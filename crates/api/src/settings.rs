@@ -24,7 +24,9 @@ pub fn say_of_new(changes: &[Change]) -> String {
 fn one(change: &Change) -> (String, Option<String>) {
     let (from, to) = (change.from.as_str(), change.to.as_str());
     let on = to == "true";
-    let begins = match change.field.as_str() {
+    // A file has no part for the connection.
+    let field = change.field.as_str();
+    let begins = match field.strip_prefix("oidc.").unwrap_or(field) {
         "idle_minutes" => {
             let now = format!("Whoever is away for {} signs in again.", time(to, 1));
             return (now, Some(time(from, 1)));
@@ -57,22 +59,20 @@ fn one(change: &Change) -> (String, Option<String>) {
         NEED_APPROVAL => return alone("Agents make risky changes without asking anyone."),
         "enabled" if on => return alone("It is turned on."),
         "enabled" => return alone("It is turned off, so nobody can open it."),
-        "oidc.pkce_required" => "It has to prove that it began the sign-in itself (PKCE)",
-        "oidc.groups_in_id_token" => {
-            "It is told the groups of whoever signs in with the sign-in itself"
-        }
-        "oidc.offline_access" => "It may stay signed in while nobody uses it",
-        "oidc.outlasts_sign_out" => "Its access outlasts a sign-out",
+        "pkce_required" => "It has to prove that it began the sign-in itself (PKCE)",
+        "groups_in_id_token" => "It is told the groups of whoever signs in with the sign-in itself",
+        "offline_access" => "It may stay signed in while nobody uses it",
+        "outlasts_sign_out" => "Its access outlasts a sign-out",
         "refuse_sent_headers" => "A request that brings one of Hallkeep's own headers is refused",
         "name" => "The name",
         "title" => "The title",
         "address" => "The address",
         "launch_address" => "The address that it opens at",
-        "oidc.redirect_addresses" => "Where people are sent after signing in",
+        "redirect_addresses" => "Where people are sent after signing in",
         "public" => "It cannot keep a secret, so it has none",
         "external_id" => "The id that it has elsewhere",
-        "oidc.logout_addresses" => "Where people are sent after signing out",
-        "oidc.tell_sign_out_address" => "Where it is told that somebody signed out",
+        "logout_addresses" => "Where people are sent after signing out",
+        "tell_sign_out_address" => "Where it is told that somebody signed out",
         "host" => "The host",
         "port" => "The port",
         "sender" => "The address that letters come from",
@@ -149,6 +149,24 @@ mod tests {
         }])
     }
 
+    /// A plan has the settings of an app by their names in the file, and the log by those of the API.
+    #[test]
+    fn a_setting_is_said_the_same_by_either_name() {
+        for name in [
+            "pkce_required",
+            "groups_in_id_token",
+            "offline_access",
+            "outlasts_sign_out",
+            "redirect_addresses",
+            "logout_addresses",
+            "tell_sign_out_address",
+        ] {
+            let in_file = said(name, "true", "false");
+            assert_eq!(said(&format!("oidc.{name}"), "true", "false"), in_file);
+            assert!(!in_file.starts_with(&name.replace('_', " ")), "{in_file}");
+        }
+    }
+
     #[test]
     fn a_setting_is_said_in_words() {
         for (field, from, to, words) in [
@@ -190,7 +208,7 @@ mod tests {
                 "The address that it opens at: \"https://a.example.com/\". Before: nothing.",
             ),
             (
-                "oidc.offline_access",
+                "offline_access",
                 "false",
                 "true",
                 "It may stay signed in while nobody uses it: yes. Before: no.",

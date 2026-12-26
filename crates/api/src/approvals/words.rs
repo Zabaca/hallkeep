@@ -2,8 +2,8 @@
 //! roles. What others wrote stands in quotes.
 
 use hallkeep_core::{
-    Agent, AgentId, AppId, Asked, Before, Came, Change, Event, GroupId, Holder, Known, KnownKind,
-    MembershipId, Mention, Named, OrganizationId, Risk, Role,
+    Agent, AgentId, AppId, Asked, Before, Came, Change, Event, GroupId, Holder, InvitedBy, Known,
+    KnownKind, MembershipId, Mention, Named, OrganizationId, Risk, Role,
 };
 use time::OffsetDateTime;
 
@@ -180,7 +180,11 @@ pub fn parts(asked: &Asked, agent: &Named<AgentId>) -> (Vec<String>, Vec<(String
             "There are {more} in this that stood for something else lately, and it is not told what. Say yes only if you know all of it."
         ));
     }
-    let (told, plain): (Vec<_>, Vec<_>) = asked.known.iter().partition(|one| stands_out(one));
+    let get_a_role = asked.get_a_role();
+    let (told, plain): (Vec<_>, Vec<_>) = asked
+        .known
+        .iter()
+        .partition(|one| get_a_role.contains(&one.id) || stands_out(one));
     says.extend(told.into_iter().filter_map(is));
     let mut folds = Vec::new();
     for kind in [KnownKind::Person, KnownKind::App] {
@@ -220,8 +224,8 @@ pub fn parts(asked: &Asked, agent: &Named<AgentId>) -> (Vec<String>, Vec<(String
 /// Whether there is something to say of it that whoever answers has to have read.
 fn stands_out(known: &Known) -> bool {
     let came = known.came.as_ref().is_some_and(|came| {
-        let handed = came.invited.as_ref().is_some_and(|by| by.handed);
-        !came.shown || handed || !came.like_them.is_empty()
+        let by_agent = |by: &InvitedBy| by.by_agent || by.handed;
+        !came.shown || came.invited.as_ref().is_some_and(by_agent) || !came.like_them.is_empty()
     });
     came || !known.before.is_empty() || !known.was_at.is_empty()
 }
@@ -267,11 +271,16 @@ fn came(came: &Came) -> Vec<String> {
         None => since,
     });
     said.extend(came.like_them.iter().map(|one| {
-        let until = one.until.map_or_else(String::new, day);
-        format!(
-            "is not {}, who had the same name or address and left on {until}",
-            quoted(&one.was)
-        )
+        let name = quoted(&one.was);
+        match one.until {
+            Some(until) => format!(
+                "is not {name}, who had the same name or address and left on {}",
+                day(until)
+            ),
+            None => {
+                format!("is not the other {name}, who is here too with the same name or address")
+            }
+        }
     }));
     said
 }
@@ -829,6 +838,39 @@ mod tests {
             ..known(KnownKind::Group)
         };
         assert_eq!(is(&plain), None);
+    }
+
+    /// Many who lose a role are put together, but for those whom an agent brought or who never showed that
+    /// their address is theirs.
+    #[test]
+    fn whoever_an_agent_brought_is_told_by_themselves() {
+        let person = |by_agent, shown| Known {
+            before: Vec::new(),
+            came: Some(Came {
+                since: OffsetDateTime::UNIX_EPOCH,
+                invited: Some(InvitedBy {
+                    by: Some("ops".to_owned()),
+                    by_agent,
+                    handed: false,
+                }),
+                shown,
+                like_them: Vec::new(),
+            }),
+            ..known(KnownKind::Person)
+        };
+        let mut all: Vec<_> = (0..7).map(|_| person(false, true)).collect();
+        all.extend([person(true, true), person(false, false)]);
+        let asked = Asked {
+            known: all,
+            ..asked(vec![Event::SignInRulesChanged {
+                changes: Vec::new(),
+            }])
+        };
+        let (says, folds) = parts(&asked, &ops());
+        assert_eq!(folds.len(), 1);
+        assert_eq!(folds[0].1.len(), 7);
+        assert!(says[1].contains("invited by the agent"), "{says:?}");
+        assert!(says[2].contains("never showed"), "{says:?}");
     }
 
     #[test]

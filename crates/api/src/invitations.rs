@@ -292,9 +292,9 @@ impl From<Invitation> for InvitationShown {
         let why = |why| {
             match why {
             NotSentWhy::Said(said) => said,
-            NotSentWhy::Installation => "Something is wrong with the mail server of whoever runs Hallkeep. Tell them. Until it works, send the invitation again with \"send\": false, and pass the link on by hand.".to_owned(),
+            NotSentWhy::Installation => "Something is wrong with the mail server of whoever runs Hallkeep. Tell them. Until it works, send the invitation again with \"hand_me_the_link\": true, and pass the link on.".to_owned(),
             NotSentWhy::InstallationUnsure => "The mail server of whoever runs Hallkeep was given this letter and did not say whether it took it, so it may have arrived. Ask the person before you send it again, and tell whoever runs Hallkeep.".to_owned(),
-            NotSentWhy::InstallationRefused => "The mail server of whoever runs Hallkeep did not take this letter. Check the address. If it is right, tell them, or send the invitation again with \"send\": false, and pass the link on by hand.".to_owned(),
+            NotSentWhy::InstallationRefused => "The mail server of whoever runs Hallkeep did not take this letter. Check the address. If it is right, tell them, or send the invitation again with \"hand_me_the_link\": true, and pass the link on.".to_owned(),
         }
         };
         let (letter, sent_at, why) = match one.sending {
@@ -553,7 +553,7 @@ fn made(
         (true, _) if link.kept_back => Note::new(
             "link_not_handed",
             "The invitation is made, and nobody has its link. An agent is not handed what lets somebody in: with it, it could join in their place.",
-            "Tell a person. Signed in, they make a new link and pass it on. Or send it again with \"hand_me_the_link\": true, which waits until a person allows it. With a mail server the link goes out by itself.",
+            "Send it again with \"hand_me_the_link\": true, which waits until a person allows it, and pass the link on then. With a mail server the link goes out by itself.",
         ),
         (true, false) => Note::new(
             "link_shown_once",
@@ -716,7 +716,7 @@ impl From<InvitationFailure> for Problem {
                 ..Self::new(
                     Code::TooManyLetters,
                     format!("The organization has had {most} letters sent within a day, which is the most there can be. Nobody was invited."),
-                    "Go on tomorrow, pass the link on by hand with \"send\": false, or name a mail server of your own with a login, which has no such limit. Whoever runs Hallkeep can allow more with HALLKEEP_MAIL_LETTERS_A_DAY.",
+                    "Go on tomorrow, pass the link on yourself with \"hand_me_the_link\": true, or name a mail server of your own with a login, which has no such limit. Whoever runs Hallkeep can allow more with HALLKEEP_MAIL_LETTERS_A_DAY.",
                 )
             },
             InvitationFailure::TooManyLettersToOne => Self {
@@ -724,7 +724,7 @@ impl From<InvitationFailure> for Problem {
                 ..Self::new(
                     Code::TooManyLetters,
                     format!("This address was sent {LETTERS_TO_ONE_IN_A_DAY} letters within a day. No other was sent."),
-                    "Ask them to look where unwanted mail goes. To pass the link on by hand, use \"send\": false.",
+                    "Ask them to look where unwanted mail goes. To pass the link on yourself, use \"hand_me_the_link\": true.",
                 )
             },
         }

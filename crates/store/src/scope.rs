@@ -5,7 +5,7 @@
 //! Both the scope and the role that the walls bind are set for the transaction alone and by the same
 //! message that begins it, so there is no moment without them and nothing to clean up after.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -14,7 +14,7 @@ use std::time::Duration;
 use hallkeep_core::{
     Acting, Actor, Event, NotAllowed, OrganizationId, PersonId, PlanFailure, SessionId, Word,
 };
-use sqlx::postgres::PgArguments;
+use sqlx::postgres::{PgArguments, PgRow};
 use sqlx::query::QueryScalar;
 use sqlx::{AssertSqlSafe, Executor, PgConnection, Postgres, Row, Transaction};
 use tokio::time::{Instant, sleep, timeout, timeout_at};
@@ -462,23 +462,58 @@ impl Tx<InOrganization> {
         if people.is_empty() {
             return Ok(BTreeSet::new());
         }
-        let mut asked = String::new();
-        for person in people {
-            let (there, id): (Settings, _) = (AsPerson(*person).into(), person.as_uuid());
-            // A UUID cannot hold a quote.
-            asked += &format!(
-                "{}; SELECT id FROM people WHERE id = '{id}' AND disabled_at IS NULL; ",
-                there.sql()
-            );
-        }
-        let back: Settings = self.scope.into();
-        asked += &back.sql();
-        let found = sqlx::raw_sql(AssertSqlSafe(asked));
-        let found = found.fetch_all(&mut *self.inner).await?;
+        let question =
+            |id: Uuid| format!("SELECT id FROM people WHERE id = '{id}' AND disabled_at IS NULL");
+        let found = self.of_each(people, question).await?;
         let found = found.iter().map(|row| row.try_get("id"));
         Ok(found
             .map(|id| Ok(PersonId::from_uuid(id?)))
             .collect::<Result<_, sqlx::Error>>()?)
+    }
+
+    /// The addresses that each of these people has shown to be theirs, in one trip as well. That is theirs
+    /// to say and not an organization's, so it is asked of members here and told of the address that is
+    /// known here.
+    pub(crate) async fn shown_addresses(
+        &mut self,
+        people: &BTreeSet<PersonId>,
+    ) -> Result<HashMap<PersonId, Vec<String>>> {
+        let mut shown: HashMap<PersonId, Vec<String>> = HashMap::new();
+        if people.is_empty() {
+            return Ok(shown);
+        }
+        let question = |id: Uuid| {
+            format!(
+                "SELECT person_id, address::text AS address FROM person_emails
+                WHERE person_id = '{id}' AND verified_at IS NOT NULL"
+            )
+        };
+        for row in self.of_each(people, question).await? {
+            let person = PersonId::from_uuid(row.try_get("person_id")?);
+            shown
+                .entry(person)
+                .or_default()
+                .push(row.try_get("address")?);
+        }
+        Ok(shown)
+    }
+
+    /// Asks the same in the scope of each person, and comes back, all in one trip.
+    async fn of_each(
+        &mut self,
+        people: &BTreeSet<PersonId>,
+        question: impl Fn(Uuid) -> String,
+    ) -> Result<Vec<PgRow>> {
+        let mut asked = String::new();
+        for person in people {
+            let there: Settings = AsPerson(*person).into();
+            // A UUID cannot hold a quote.
+            asked += &format!("{}; {}; ", there.sql(), question(person.as_uuid()));
+        }
+        let back: Settings = self.scope.into();
+        asked += &back.sql();
+        let found = sqlx::raw_sql(AssertSqlSafe(asked));
+        Ok(found.fetch_all(&mut *self.inner).await?)
     }
 }
 
@@ -889,7 +924,7 @@ mod tests {
 
     use super::*;
     use crate::Taken;
-    use crate::testing::Fixture;
+    use crate::testing::{Fixture, open};
 
     fn new_group(name: &str) -> NewGroup {
         NewGroup {
@@ -1065,7 +1100,7 @@ mod tests {
     #[tokio::test]
     async fn of_50_uses_of_a_code_at_once_one_wins() {
         let fixture = Fixture::create().await;
-        let other = Store::open(&fixture.database.url()).await.unwrap();
+        let other = open(&fixture.database.url()).await;
         let (person, code) = (fixture.a.member.person, fixture.a.member.code);
         let now = OffsetDateTime::now_utc();
         let mut tries = JoinSet::new();

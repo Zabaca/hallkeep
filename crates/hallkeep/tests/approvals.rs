@@ -559,6 +559,125 @@ async fn whoever_came_by_the_agents_hand_is_not_taken_for_somebody_else() {
     assert_ne!(about_the_other, about_the_real_one);
 }
 
+/// Refusal: whoever gets a role is told one by one, however many they are and however little there is to
+/// say of the others. Six or more in one file were put together in a line that has to be opened.
+#[tokio::test]
+async fn whoever_gets_a_role_is_never_put_together_with_others() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    let org = place.a.organization;
+    // All of them have shown that their address is theirs, so nothing else stands out.
+    let people = format!(
+        "SET session_replication_role = replica;
+        CREATE TEMP TABLE new AS SELECT n, gen_random_uuid() AS id, 'Person ' || n AS name,
+            CASE WHEN n = 6 THEN 'sam@outside.example' ELSE 'person-' || n || '@example.com' END AS address
+            FROM generate_series(1, 210) AS n;
+        INSERT INTO people (id, name) SELECT id, name FROM new;
+        INSERT INTO person_emails (id, person_id, address, verified_at)
+            SELECT gen_random_uuid(), id, address, now() FROM new;
+        INSERT INTO memberships (id, organization_id, person_id, name, address)
+            SELECT id, '{org}', id, name, address FROM new"
+    );
+    place.server.database.run(people).await;
+    let mut admin = place.signed_in(place.a.admin.person).await;
+    let own = "SELECT address FROM memberships WHERE id = ";
+    let own = format!("{own}'{}'", place.a.admin.membership);
+    let own = place.server.database.value(&own).await;
+    // So many, too, that not everything else that is named would be told.
+    for count in [6, 7, 30, 210] {
+        let address = |n: usize| match n {
+            6 => "sam@outside.example".to_owned(),
+            n => format!("person-{n}@example.com"),
+        };
+        let all: Vec<_> = (1..=count).map(address).collect();
+        let text = format!(
+            "[roles]\nadmin = {}\n",
+            json!([std::slice::from_ref(&own), &all[..]].concat())
+        );
+        let plan = json!({ "file": "hallkeep.toml", "text": text });
+        let plan = place.post("/plans", plan, &agent).await;
+        assert_eq!(plan.status, 200, "{}", plan.body);
+        let apply = format!("/plans/{}/apply", plan.body["id"].as_str().unwrap());
+        let asked = place.post(&apply, json!({}), &agent).await;
+        let page = admin.get(&asked.page()).await;
+        // What is not folded stands before the first line that opens.
+        let (open, _) = page.body.split_once("<details").unwrap();
+        for address in &all {
+            let who = format!("has the address &#34;{address}&#34;");
+            assert!(open.contains(&who), "{count}, {address}: {open}");
+        }
+        assert!(!page.body.contains("more people, who all"), "{}", page.body);
+    }
+}
+
+/// Two people of one name who are both here are told from each other.
+#[tokio::test]
+async fn somebody_with_the_name_of_another_who_is_here_is_told_from_them() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    let (org, other) = (place.a.organization, uuid::Uuid::now_v7());
+    let second = format!(
+        "SET session_replication_role = replica;
+        INSERT INTO people (id, name) VALUES ('{other}', 'Member');
+        INSERT INTO memberships (id, organization_id, person_id, name, address)
+            VALUES ('{other}', '{org}', '{other}', 'Member', 'sam@example.com')"
+    );
+    place.server.database.run(second).await;
+    let roles = format!("/people/{other}/roles");
+    let asked = place.post(&roles, json!({ "role": "admin" }), &agent).await;
+    let says = asked.body["approval"]["says"].to_string();
+    let told = "is not the other \\\"member\\\", who is here too with the same name or address";
+    assert!(says.contains(told), "{says}");
+}
+
+/// Refusal: an address with a letter of another alphabet that looks like the one of somebody here, as an
+/// admin at once and as a member first. It is refused, or shown so that the two pages differ.
+#[tokio::test]
+#[ignore = "an address is kept in plain letters when plain-addresses is joined, and not before"]
+async fn an_address_that_looks_like_anothers_is_shown_for_what_it_is() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    place.no_mail_server().await;
+    let mut admin = place.signed_in(place.a.admin.person).await;
+    let org = place.a.organization;
+    let mut pages = Vec::new();
+    for address in ["sam@example.com", "sam@\u{435}xample.com"] {
+        let at_once = json!({ "address": address, "role": "admin" });
+        let at_once = place.post("/invitations", at_once, &agent).await;
+        let first = place
+            .post("/invitations", json!({ "address": address }), &agent)
+            .await;
+        if at_once.status == 422 && first.status == 422 {
+            assert_ne!(address, "sam@example.com");
+            continue;
+        }
+        let as_admin = admin.get(&at_once.page()).await.body;
+        // They join, with the address as it is kept.
+        let kept = first.body["address"].as_str().unwrap();
+        let sam = uuid::Uuid::now_v7();
+        let joins = format!(
+            "SET session_replication_role = replica;
+            INSERT INTO people (id, name) VALUES ('{sam}', 'Sam');
+            INSERT INTO memberships (id, organization_id, person_id, name, address)
+                VALUES ('{sam}', '{org}', '{sam}', 'Sam', '{kept}')"
+        );
+        place.server.database.run(joins).await;
+        let roles = format!("/people/{sam}/roles");
+        let later = place.post(&roles, json!({ "role": "admin" }), &agent).await;
+        let as_member = admin.get(&later.page()).await.body;
+        for page in [&as_admin, &as_member] {
+            assert!(!page.contains('\u{435}'), "{page}");
+            assert!(page.contains(kept), "{kept}: {page}");
+        }
+        pages.push(kept.to_owned());
+    }
+    pages.dedup();
+    assert!(
+        pages.len() == 2 || pages == ["sam@example.com"],
+        "{pages:?}"
+    );
+}
+
 /// In a large organization, whose people open apps all day.
 #[tokio::test]
 async fn a_long_log_does_not_keep_an_agent_from_asking() {
