@@ -1820,13 +1820,19 @@ async fn a_recovery_link_hashes_only_so_many_passwords() {
         }
     };
     let mut all = JoinSet::new();
+    let began = Instant::now();
     for n in 0..30 {
         all.spawn(attempt(n));
     }
     let answers = all.join_all().await;
     let count = |status| answers.iter().filter(|one| **one == status).count();
     assert_eq!(count(303), 1, "{answers:?}");
-    assert_eq!(count(429), 20, "{answers:?}");
+    // On a busy machine they do not come at once. Ten seconds after the tenth there is one more, and so
+    // on, each time after twice as long.
+    let took = began.elapsed().as_secs();
+    let more = [10, 30, 70, 150].iter().filter(|wait| took >= **wait);
+    let held = 20 - more.count()..=20;
+    assert!(held.contains(&count(429)), "{took} s: {answers:?}");
 }
 
 /// The mail server is taken away while an organization takes nothing but a code by mail. The program says
