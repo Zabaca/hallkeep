@@ -3118,15 +3118,15 @@ async fn only_so_many_exports_run_at_once() {
     let mut unread = Vec::new();
     let begin = async |by: &As| api.request(&Method::GET, &export, by).send().await.unwrap();
     let (_, auditor) = api.key(a.organization, Role::Auditor).await;
-    let (_, admin) = api.key(a.organization, Role::Admin).await;
+    let admin = api.console(a.admin.person).await;
     let (_, owner) = api.key(a.organization, Role::Owner).await;
     for by in [&auditor, &auditor, &admin, &admin] {
         let one = begin(by).await;
         assert_eq!(one.status(), 200);
         unread.push(one);
     }
-    // Of one, and of the organization.
-    for by in [&auditor, &owner] {
+    // Of one, and of all agents together.
+    for by in [&auditor, &admin, &owner] {
         let said = api.get(&export, by).await;
         assert_eq!(
             (said.status, said.problem().as_str()),

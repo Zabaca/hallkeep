@@ -717,7 +717,10 @@ impl Store {
             let attempt = async {
                 let tx = self.begin_by(deadline, mode, scope).await?;
                 let (tx, answer) = work(tx).await?;
-                tx.commit().await?;
+                // What only read has nothing to save, and nobody waits for the end of it.
+                if matches!(mode, Mode::Changes) {
+                    tx.commit().await?;
+                }
                 Ok(answer)
             };
             let result = attempt.await;

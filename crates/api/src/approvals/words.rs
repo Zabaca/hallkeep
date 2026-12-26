@@ -498,7 +498,7 @@ mod tests {
             told,
             [
                 "Give the agent \"ops\" a key. With it, it can change everything, also who the owners and admins are, until 1 January 1970.",
-                "Add the agent \"ops\". With the role owner it can change everything, also who the owners and admins are.",
+                "Add the agent \"ops\". Whatever key it gets later, it can never do more than change everything, also who the owners and admins are.",
             ]
         );
         assert!(will(&key(true, None)).contains("see everything and change nothing"));

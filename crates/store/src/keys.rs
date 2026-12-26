@@ -18,7 +18,7 @@ use crate::Store;
 use crate::access::role;
 use crate::error::Result;
 use crate::manage::{each, listed, missing, role_in, rows_of};
-use crate::scope::{InOrganization, System, Tx};
+use crate::scope::{InOrganization, Mode, System, Tx};
 use crate::turns::Caller;
 
 /// $1 is the organization.
@@ -122,7 +122,7 @@ impl KeyStorage for Store {
             // Many can wait with a key that ends meanwhile, and the first of them finds that out.
             if self.known.line(&hash).is_some() {
                 let organization = OrganizationId::from_uuid(id);
-                let found = store.in_organization(organization, |mut tx| async move {
+                let found = store.at_one_moment(organization, |mut tx| async move {
                     let found = tx.key_rows(&[&hash[..]]).await?;
                     Ok((tx, found.into_iter().next().map(|(_, key)| key)))
                 });
@@ -151,7 +151,7 @@ impl Store {
     async fn unknown_keys(self, hashes: Vec<[u8; 32]>) -> Result<HashMap<[u8; 32], KeyRow>> {
         let (store, turn) = self.judge(UNKNOWN_KEYS, Some(Caller::Unknown)).await?;
         let hashes: &Vec<&[u8]> = &hashes.iter().map(|hash| &hash[..]).collect();
-        let found = store.system(System::FindKey, |mut tx| async move {
+        let found = store.run(Mode::OneMoment, System::FindKey, |mut tx| async move {
             let there: Vec<(Uuid, Vec<[u8; 32]>)> = sqlx::query_as(
                 "SELECT organization_id, array_agg(hash::bytea) FROM keys WHERE hash = ANY($1)
                 GROUP BY organization_id",
