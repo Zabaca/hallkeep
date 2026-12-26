@@ -475,20 +475,6 @@ impl Tx<AsPerson> {
         })
     }
 
-    /// Whether they have shown that this address is theirs.
-    pub(crate) async fn has_shown(&mut self, address: &str) -> Result<bool> {
-        let has = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT FROM person_emails
-                WHERE person_id = $1 AND verified_at IS NOT NULL
-                    AND lower(address COLLATE \"C\") = lower($2 COLLATE \"C\"))",
-        )
-        .bind(self.person())
-        .bind(address)
-        .fetch_one(self.connection())
-        .await?;
-        Ok(has)
-    }
-
     /// The id that the owner of an app has for the person, which is made once.
     async fn create_subject(&mut self, owner: OrganizationId) -> Result<()> {
         sqlx::query(

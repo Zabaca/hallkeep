@@ -6,11 +6,12 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use hallkeep_core::{
     Accepted, Acting, Actor, Event, Failure, FullySignedIn, GroupId, Has, INVITATION_LASTS,
     Invitation, InvitationFailure, InvitationFilter, InvitationId, InvitationState, Invitations,
-    Invited, InvitedAs, JobId, KeyId, KeyLowered, LETTERS_TO_ONE_IN_A_DAY, Listed, Made, MailRoute,
-    Member, MemberChange, MembershipId, Mention, Method, Named, NewInvitation, NewLink, NewMeans,
-    NewPasskey, NewPerson, NotAllowed, NotSentWhy, OPEN_INVITATIONS, OWN_LOGIN_GONE,
-    OWN_SERVER_GONE, Once, OrganizationId, Page, Permission, PersonId, Role, SENT_AGAIN_AFTER,
-    Sending, SessionId, Thing, Through, may_invite, still_invites, within_makers,
+    Invited, InvitedAs, JobId, Keeps, KeyId, KeyLowered, LETTERS_TO_ONE_IN_A_DAY, Listed, Made,
+    MailRoute, Member, MemberChange, MembershipId, Mention, Method, Named, NewInvitation, NewLink,
+    NewMeans, NewPasskey, NewPerson, NotAllowed, NotSentWhy, OPEN_INVITATIONS, OWN_LOGIN_GONE,
+    OWN_SERVER_GONE, Once, Opens, OrganizationId, Page, Permission, PersonId, Role, Rules,
+    RulesRow, SENT_AGAIN_AFTER, Sending, SessionId, Thing, Through, may_invite, still_invites,
+    within_makers,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -242,11 +243,12 @@ impl Invitations for Store {
                 return Ok((tx.anywhere(), InvitedAs::MemberAlready));
             }
             let (tx, joins) = tx.joins_with(person, &invited.address).await?;
-            let mut own = tx.as_person(person).await?;
+            let own = tx.as_person(person).await?;
             let can = InvitedAs::CanJoin {
-                needs_passkey: joins.needs_passkey,
-                is_theirs: own.has_shown(&invited.address).await?,
-                loses: joins.loses,
+                needs_passkey: joins.needs_passkey(true),
+                needs_passkey_alone: joins.needs_passkey(false),
+                is_theirs: joins.is_theirs,
+                opens: joins.opens,
             };
             Ok((own.anywhere(), can))
         })
@@ -303,6 +305,7 @@ impl Invitations for Store {
         &self,
         link: [u8; 32],
         by: &FullySignedIn,
+        keeps: &Keeps,
         passkey: Option<&NewPasskey>,
         now: OffsetDateTime,
     ) -> Result<Accepted> {
@@ -332,19 +335,25 @@ impl Invitations for Store {
             hold(person).fetch_optional(own.connection()).await?;
             let tx = own.in_organization(id).await?;
             let (tx, joins) = tx.joins_with(person, &used.address).await?;
-            if joins.needs_passkey && passkey.is_none() {
+            if joins.opens.is_unsaid(keeps) {
+                return Ok((tx, Accepted::Unsaid));
+            }
+            let all = joins.opens.addresses.len();
+            let needs_passkey = |lost: usize| joins.needs_passkey(lost < all);
+            let lost = joins.opens.clone().lost(keeps);
+            if needs_passkey(lost.len()) && passkey.is_none() {
                 return Ok((tx, Accepted::NeedsPasskey));
             }
             let mut own = tx.as_person(person).await?;
-            if let Some(passkey) = passkey.filter(|_| joins.needs_passkey) {
+            if let Some(passkey) = passkey.filter(|_| needs_passkey(lost.len())) {
                 own.add_own_passkey(passkey, now).await?;
             }
             own.gives(&used.address).await?;
-            // Another organization's admins chose it, and it would open this one to them. Whoever got in
-            // with it is out.
-            let lost = joins.loses;
+            // An admin of another organization can read what comes there, and it would open this one to them.
+            // Whoever got in with it is out.
             for address in &lost {
                 own = own.take_back(address, Some(by.session()), now).await?;
+                own.gives_no_more(address).await?;
             }
             let elsewhere = if lost.is_empty() {
                 Vec::new()
@@ -397,11 +406,29 @@ pub(crate) struct To<'a> {
 
 /// What joining does to someone who signs in here already.
 struct Joins {
+    rules: Rules,
+    has: Has,
+    belongs_to: Vec<RulesRow>,
+    /// They have shown that the address that was invited is theirs.
+    is_theirs: bool,
+    opens: Opens,
+}
+
+impl Joins {
     /// They could not get in by the organization's rules, and a passkey is all it takes. Or they would lose
-    /// their last way in.
-    needs_passkey: bool,
-    /// The addresses that stop counting as theirs.
-    loses: Vec<String>,
+    /// their last way in. Which of the other addresses they keep makes no difference, only whether any.
+    fn needs_passkey(&self, keeps_one: bool) -> bool {
+        let address = self.is_theirs || (keeps_one && !self.opens.addresses.is_empty());
+        let left = Has {
+            address,
+            gets_codes: self.has.gets_codes && address,
+            ..self.has
+        };
+        let loses = self.has.address && !address;
+        let is_last_way_in = loses && !left.lets_them_in(&self.belongs_to);
+        let takes_passkey = self.rules.methods.contains(&Method::Passkey);
+        is_last_way_in || (takes_passkey && !left.can_meet(&self.rules))
+    }
 }
 
 /// An invitation that somebody accepts.
@@ -587,6 +614,7 @@ impl Store {
                     name: used.name,
                     is_known,
                     was_here,
+                    by_mail: used.by_mail,
                     takes_passkey: takes(Method::Passkey),
                     takes_password: used.by_mail && takes(Method::Password),
                     expires_at,
@@ -1141,20 +1169,27 @@ impl Tx<InOrganization> {
         let organization = OrganizationId::from_uuid(self.organization());
         let rules = self.rules(None).await?.rules;
         let mut own = self.as_person(person).await?;
-        let mut loses = own.only_vouched_for().await?;
-        loses.retain(|lost| !lost.eq_ignore_ascii_case(address));
-        let (has, belongs_to) = (own.has().await?, own.belongs_to().await?);
-        let has_address = has.address && own.count_shown().await? > loses.len();
-        let left = Has {
-            address: has_address,
-            gets_codes: has.gets_codes && has_address,
-            ..has
+        let mut addresses = own.shown().await?;
+        let is_invited = |one: &(Uuid, String)| one.1.eq_ignore_ascii_case(address);
+        let is_theirs = addresses.iter().any(is_invited);
+        addresses.retain(|one| !is_invited(one));
+        let has = own.has().await?;
+        let made_until = if addresses.is_empty() {
+            None
+        } else {
+            own.newest_passkey().await?.max(has.password_since)
         };
-        let is_last_way_in = !loses.is_empty() && !left.lets_them_in(&belongs_to);
-        let is_asked = rules.methods.contains(&Method::Passkey) && !left.can_meet(&rules);
         let joins = Joins {
-            needs_passkey: is_last_way_in || is_asked,
-            loses,
+            belongs_to: own.belongs_to().await?,
+            rules,
+            has,
+            is_theirs,
+            opens: Opens {
+                addresses,
+                passkeys: has.passkeys,
+                has_password: has.password_since.is_some(),
+                made_until,
+            },
         };
         Ok((own.in_organization(organization).await?, joins))
     }
@@ -1232,26 +1267,38 @@ impl Tx<AsPerson> {
         Ok(())
     }
 
-    /// The addresses that count as theirs by the operator's word alone. They never gave them: an
-    /// organization showed them.
-    async fn only_vouched_for(&mut self) -> Result<Vec<String>> {
-        let addresses = sqlx::query_scalar(
-            "SELECT address::text FROM person_emails
-            WHERE person_id = $1 AND verified_at IS NOT NULL AND NOT given ORDER BY id",
+    /// They say that it is not theirs after all. So it takes more than an admin and the operator's word for
+    /// it to count again.
+    async fn gives_no_more(&mut self, address: &str) -> Result<()> {
+        sqlx::query(
+            "UPDATE person_emails SET given = false WHERE person_id = $1
+                AND lower(address COLLATE \"C\") = lower($2 COLLATE \"C\")",
+        )
+        .bind(self.person())
+        .bind(address)
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
+    /// The addresses that count as theirs.
+    async fn shown(&mut self) -> Result<Vec<(Uuid, String)>> {
+        let addresses = sqlx::query_as(
+            "SELECT id, address::text FROM person_emails
+            WHERE person_id = $1 AND verified_at IS NOT NULL ORDER BY id",
         );
         let addresses = addresses.bind(self.person());
         Ok(addresses.fetch_all(self.connection()).await?)
     }
 
-    /// How many addresses count as theirs.
-    async fn count_shown(&mut self) -> Result<usize> {
-        let count: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM person_emails WHERE person_id = $1 AND verified_at IS NOT NULL",
-        )
-        .bind(self.person())
-        .fetch_one(self.connection())
-        .await?;
-        Ok(usize::try_from(count).unwrap_or_default())
+    /// When they last made a passkey, or somebody did as them.
+    async fn newest_passkey(&mut self) -> Result<Option<OffsetDateTime>> {
+        let newest = sqlx::query_scalar(
+            "SELECT max(created_at) FROM passkeys WHERE person_id = $1
+                AND passkey_domain = (SELECT passkey_domain FROM issuers)",
+        );
+        let newest = newest.bind(self.person());
+        Ok(newest.fetch_one(self.connection()).await?)
     }
 
     /// Has an address not count as theirs any more. Whatever takes that away does it here, behind
@@ -1409,6 +1456,7 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
             session.as_uuid()
         );
     walk.prepare(sql).await;
+    let keeps = tests::everything(store, own_link, full.person()).await;
     let accepted = |done: Result<Accepted>| match done {
         Ok(Accepted::Joined) => Ok(()),
         Ok(Accepted::LinkOver | Accepted::SignedOut) => {
@@ -1419,7 +1467,7 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
     };
     let done = store.join_as_new(new_link, &tests::person(), now).await;
     walk.did("join_as_new", accepted(done)).await;
-    let done = store.join(own_link, &full, None, now).await;
+    let done = store.join(own_link, &full, &keeps, None, now).await;
     walk.did("join", accepted(done)).await;
 
     let done = store.end_membership(by, member, now).await;
@@ -1485,6 +1533,31 @@ mod tests {
             name: "Robin Vega".to_owned(),
             means: NewMeans::Passkey(passkey(id.as_uuid())),
         }
+    }
+
+    /// What someone keeps who says that all of it is theirs.
+    pub async fn everything(store: &Store, link: [u8; 32], who: PersonId) -> Keeps {
+        let Some(invited) = store.invited(link, now()).await.unwrap() else {
+            return Keeps::default();
+        };
+        match store.invited_as(&invited, who).await.unwrap() {
+            InvitedAs::MemberAlready => Keeps::default(),
+            InvitedAs::CanJoin { opens, .. } => Keeps {
+                addresses: opens.addresses.into_iter().map(|(id, _)| id).collect(),
+                made_until: opens.made_until,
+            },
+        }
+    }
+
+    /// Joins and keeps all that is theirs.
+    async fn joins(
+        store: &Store,
+        link: [u8; 32],
+        by: &FullySignedIn,
+        passkey: Option<&NewPasskey>,
+    ) -> Result<Accepted> {
+        let keeps = everything(store, link, by.person()).await;
+        store.join(link, by, &keeps, passkey, now()).await
     }
 
     fn passkey(id: Uuid) -> NewPasskey {
@@ -1572,7 +1645,7 @@ mod tests {
                     // More than one organization's line takes at once, so some are told to try again.
                     loop {
                         let joined = if one % 2 == 0 && number == 0 {
-                            store.join(hash, &signed_in, None, now()).await
+                            joins(&store, hash, &signed_in, None).await
                         } else {
                             store.join_as_new(hash, &person(), now()).await
                         };
@@ -1614,7 +1687,8 @@ mod tests {
             assert_eq!(store.invited(link, at).await, Ok(None), "{why}");
             let new = store.join_as_new(link, &person(), at).await;
             assert_eq!(new, Ok(Accepted::LinkOver), "{why}");
-            let old = store.join(link, &signed_in, None, at).await;
+            let keeps = Keeps::default();
+            let old = store.join(link, &signed_in, &keeps, None, at).await;
             assert_eq!(old, Ok(Accepted::LinkOver), "{why}");
             assert_eq!(members(&fixture, a).await, "", "{why}");
         };
@@ -1912,7 +1986,7 @@ mod tests {
         invite(store, &by, &invitation).await;
         let robin = &fixture.b.member;
         let robin = full(store, robin).await;
-        let joined = store.join(hash(4), &robin, None, now()).await;
+        let joined = joins(store, hash(4), &robin, None).await;
         assert_eq!(joined, Ok(Accepted::Joined));
         assert_eq!(verified(&fixture, "mallory@example.com").await, "false");
     }
@@ -1974,13 +2048,22 @@ mod tests {
         };
         invite(store, &by, &named).await;
         let link = store.invited(hash(1), now()).await.unwrap().unwrap();
-        let can = |is_theirs| InvitedAs::CanJoin {
-            needs_passkey: false,
-            is_theirs,
-            loses: Vec::new(),
+        // The address that is invited is not asked about.
+        let invited_as = async || match store.invited_as(&link, robin.person()).await {
+            Ok(InvitedAs::CanJoin {
+                needs_passkey: false,
+                needs_passkey_alone: false,
+                is_theirs,
+                opens,
+            }) => {
+                let others = opens.addresses.into_iter().map(|(_, address)| address);
+                assert_eq!(others.collect::<Vec<_>>(), ["member-b@example.com"]);
+                assert!(opens.passkeys == 1 && opens.made_until.is_some());
+                is_theirs
+            }
+            other => panic!("{other:?}"),
         };
-        let invited_as = async || store.invited_as(&link, robin.person()).await;
-        assert_eq!(invited_as().await, Ok(can(false)));
+        assert!(!invited_as().await);
         for (at, is_theirs) in [("NULL", false), ("now()", true)] {
             let show = format!(
                 "DELETE FROM person_emails WHERE address = 'robin@example.com';
@@ -1989,11 +2072,11 @@ mod tests {
                 robin.person().as_uuid()
             );
             fixture.database.run(show).await;
-            assert_eq!(invited_as().await, Ok(can(is_theirs)));
+            assert_eq!(invited_as().await, is_theirs);
         }
         let people = "SELECT count(*) FROM people";
         let before = fixture.database.value(people).await;
-        let joined = store.join(hash(1), &robin, None, now()).await;
+        let joined = joins(store, hash(1), &robin, None).await;
         assert_eq!(joined, Ok(Accepted::Joined));
         assert_eq!(fixture.database.value(people).await, before);
         let there = "Robin of B robin@example.com auditor+staff";
@@ -2004,7 +2087,7 @@ mod tests {
 
         // Who belongs there leaves another link as it is.
         invite(store, &by, &new("second@example.com", hash(2))).await;
-        let joined = store.join(hash(2), &robin, None, now()).await;
+        let joined = joins(store, hash(2), &robin, None).await;
         assert_eq!(joined, Ok(Accepted::MemberAlready));
         let invited = store.invited_as(&link, robin.person()).await;
         assert_eq!(invited, Ok(InvitedAs::MemberAlready));
@@ -2025,7 +2108,7 @@ mod tests {
         fixture.database.run(leave).await;
         invite(store, &by, &new("third@example.com", hash(3))).await;
         for who in signed_in {
-            let joined = store.join(hash(3), &who, None, now()).await;
+            let joined = joins(store, hash(3), &who, None).await;
             assert_eq!(joined, Ok(Accepted::SignedOut));
         }
         assert_eq!(members(&fixture, a).await, there);
@@ -2098,7 +2181,7 @@ mod tests {
         let session = start.await.unwrap().unwrap();
         let again = decide_fully_signed_in(store, robin.person, session, now()).await;
         let again = again.unwrap().unwrap();
-        let joined = store.join(hash(2), &again, None, now()).await;
+        let joined = joins(store, hash(2), &again, None).await;
         assert_eq!(joined, Ok(Accepted::LinkOver), "made before they left");
 
         let back = NewInvitation {
@@ -2106,7 +2189,7 @@ mod tests {
             ..new("back@example.com", hash(4))
         };
         invite(store, &operator, &back).await;
-        let joined = store.join(hash(4), &again, None, now()).await;
+        let joined = joins(store, hash(4), &again, None).await;
         assert_eq!(joined, Ok(Accepted::Joined));
         let is = store.person(&operator, robin.membership).await.unwrap();
         assert_eq!(is.ended_at, None);
@@ -2147,11 +2230,11 @@ mod tests {
         let needs =
             |invited| matches!(invited, InvitedAs::CanJoin { needs_passkey, .. } if needs_passkey);
         assert!(needs(invited));
-        let joined = store.join(hash(1), &robin, None, now()).await;
+        let joined = joins(store, hash(1), &robin, None).await;
         assert_eq!(joined, Ok(Accepted::NeedsPasskey));
         assert_eq!(members(&fixture, a).await, "");
         let passkey = passkey(Uuid::now_v7());
-        let joined = store.join(hash(1), &robin, Some(&passkey), now()).await;
+        let joined = joins(store, hash(1), &robin, Some(&passkey)).await;
         assert_eq!(joined, Ok(Accepted::Joined));
         let ids = store.passkey_ids(person, "login.example.com").await;
         assert_eq!(ids, Ok(vec![passkey.credential_id]));
@@ -2592,7 +2675,7 @@ mod tests {
                 assert_eq!(joined, Ok(Accepted::Joined));
             } else {
                 let owner = full(store, &fixture.b.admin).await;
-                let joined = store.join(hash(2), &owner, None, now()).await;
+                let joined = joins(store, hash(2), &owner, None).await;
                 assert_eq!(joined, Ok(Accepted::Joined));
                 let inside = decide_inside(
                     store,
@@ -2666,7 +2749,7 @@ mod tests {
         let by = inside(store, b, &b.admin).await;
         invite(store, &by, &new("work@example.com", hash(1))).await;
         let member = full(store, &a.member).await;
-        let joined = store.join(hash(1), &member, None, now()).await;
+        let joined = joins(store, hash(1), &member, None).await;
         assert_eq!(joined, Ok(Accepted::Joined));
         let again = vouch(theirs, None).await;
         assert!(matches!(again, Vouched::OnlyShown(_)), "{again:?}");
@@ -2693,9 +2776,10 @@ mod tests {
         fixture.database.run(back).await;
     }
 
-    /// The same trick in another order: the operator's word comes first.
+    /// An admin can have had any address verified for them, whatever they gave themselves. So what they do
+    /// not keep stops counting, wherever they come from.
     #[tokio::test]
-    async fn an_address_that_they_never_gave_stops_counting_when_they_join_another_organization() {
+    async fn an_address_that_they_do_not_keep_stops_counting_when_they_join_another_organization() {
         let fixture = Fixture::create().await;
         let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
         let (by_a, by_b) = (
@@ -2703,27 +2787,38 @@ mod tests {
             inside(store, b, &b.admin).await,
         );
         let person = a.member.person;
-        let show = async |side: &Side, address: &str| {
+        // Given or not, as by a letter that was passed on, or by the operator's word.
+        let counts = async |address: &str, given: bool| {
             let sql = format!(
-                "UPDATE memberships SET address = '{address}'
-                WHERE person_id = '{}' AND organization_id = '{}'",
-                person.as_uuid(),
-                side.organization
+                "DELETE FROM person_emails WHERE person_id = '{0}' AND address = '{address}';
+                INSERT INTO person_emails (id, person_id, address, verified_at, given)
+                    VALUES (uuidv7(), '{0}', '{address}', now(), {given})",
+                person.as_uuid()
             );
             fixture.database.run(sql).await;
-            let vouched = store.vouch(address, None, true, now()).await.unwrap();
-            assert!(matches!(vouched, Vouched::Now(_)), "{vouched:?}");
         };
-        let loses = async |number: u8| {
+        let asked = async |number: u8| {
             let link = store.invited(hash(number), now()).await.unwrap().unwrap();
             match store.invited_as(&link, person).await.unwrap() {
-                InvitedAs::CanJoin { loses, .. } => loses,
+                InvitedAs::CanJoin { opens, .. } => opens,
                 InvitedAs::MemberAlready => panic!("they left"),
             }
         };
-        let join = async |number: u8| {
+        let addresses = async |number: u8| {
+            let all = asked(number).await.addresses.into_iter();
+            all.map(|(_, address)| address).collect::<Vec<_>>()
+        };
+        // They keep the addresses that are named, and made their passkey themselves.
+        let join = async |number: u8, keeps: &[&str]| {
+            let opens = asked(number).await;
+            let kept = opens.addresses.into_iter();
+            let kept = kept.filter(|(_, address)| keeps.contains(&&**address));
+            let keeps = Keeps {
+                addresses: kept.map(|(id, _)| id).collect(),
+                made_until: opens.made_until,
+            };
             let member = full(store, &a.member).await;
-            let joined = store.join(hash(number), &member, None, now()).await;
+            let joined = store.join(hash(number), &member, &keeps, None, now()).await;
             assert_eq!(joined, Ok(Accepted::Joined));
         };
         let log = async || {
@@ -2734,46 +2829,113 @@ mod tests {
             fixture.database.value(sql).await
         };
 
-        show(a, "admins-own@example.com").await;
+        counts("admins-own@example.com", true).await;
         for (number, address) in [(1, "work@example.com"), (2, "Admins-Own@example.com")] {
             invite(store, &by_b, &new(address, hash(number))).await;
         }
-        assert_eq!(loses(1).await, ["admins-own@example.com"]);
-        // To accept an invitation to that very address is to give it.
-        assert_eq!(loses(2).await, [""; 0]);
-        join(1).await;
+        let both = ["member-a@example.com", "admins-own@example.com"];
+        assert_eq!(addresses(1).await, both);
+        // To accept an invitation to that very address is to say that it is theirs.
+        assert_eq!(addresses(2).await, both[..1]);
+        join(1, &both[..1]).await;
         assert_eq!(verified(&fixture, "admins-own@example.com").await, "false");
-        // What they had shown themselves stays.
         assert_eq!(verified(&fixture, "member-a@example.com").await, "true");
         assert_eq!(log().await, "org-a system member, org-b system member-a");
+        // The operator's word does not bring it back at an admin's wish: they gave it, and then said no.
+        let show = "UPDATE memberships SET address = 'admins-own@example.com' WHERE id = ";
+        let show = format!("{show}'{}'", a.member.membership);
+        fixture.database.run(show).await;
         let again = store.vouch("admins-own@example.com", None, true, now());
         assert!(matches!(again.await, Ok(Vouched::OnlyShown(_))));
 
         // They leave the first, the second does the same, and they come back to the first beside it.
         let ended = store.end_membership(&by_a, a.member.membership, now());
         ended.await.unwrap();
-        show(b, "others-own@example.com").await;
+        counts("others-own@example.com", false).await;
         invite(store, &by_a, &new("back@example.com", hash(3))).await;
-        assert_eq!(loses(3).await, ["others-own@example.com"]);
-        join(3).await;
+        assert_eq!(
+            addresses(3).await,
+            ["member-a@example.com", "others-own@example.com"]
+        );
+        join(3, &both[..1]).await;
         assert_eq!(verified(&fixture, "others-own@example.com").await, "false");
         assert_eq!(log().await.matches("org-a").count(), 2);
         assert_eq!(log().await.matches("org-b").count(), 2);
 
         // Nor is it taken along by somebody who has left the one and then joins the other.
-        let of_b = "SELECT id FROM memberships WHERE ended_at IS NULL AND address = 'others-own@example.com'";
+        let of_b = format!(
+            "SELECT id FROM memberships WHERE ended_at IS NULL AND person_id = '{}'
+                AND organization_id = '{}'",
+            person.as_uuid(),
+            b.organization
+        );
         let of_b = fixture.database.value(of_b).await.parse().unwrap();
         let ended = store.end_membership(&by_b, MembershipId::from_uuid(of_b), now());
         ended.await.unwrap();
-        show(a, "admins-own@example.com").await;
+        counts("admins-own@example.com", true).await;
         let ended = store.end_membership(&by_a, a.member.membership, now());
         ended.await.unwrap();
         // As if they had signed in again, which they can.
         sign_in_again(&fixture).await;
         invite(store, &by_b, &new("work@example.com", hash(4))).await;
-        assert_eq!(loses(4).await, ["admins-own@example.com"]);
-        join(4).await;
-        assert_eq!(verified(&fixture, "admins-own@example.com").await, "false");
+        assert_eq!(addresses(4).await, both);
+        join(4, &[]).await;
+        for address in both {
+            assert_eq!(verified(&fixture, address).await, "false");
+        }
+    }
+
+    /// Whoever came in by an address of theirs can have made a passkey. The page shows what there is, and
+    /// what it did not show is not theirs until they say so.
+    #[tokio::test]
+    async fn whoever_joins_says_that_they_made_what_opens_their_account() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let by = inside(store, b, &b.admin).await;
+        invite(store, &by, &new("work@example.com", hash(1))).await;
+        let member = full(store, &a.member).await;
+        let person = member.person();
+        let tries = async |keeps: &Keeps| store.join(hash(1), &member, keeps, None, now()).await;
+        let shown = everything(store, hash(1), person).await;
+        let unsaid = Keeps {
+            made_until: None,
+            ..shown.clone()
+        };
+        assert_eq!(tries(&unsaid).await, Ok(Accepted::Unsaid));
+
+        // Another passkey, then a password, and then an address, each while the page is open.
+        let add = format!(
+            "INSERT INTO passkeys (id, person_id, passkey_domain, credential_id, credential, name)
+            VALUES (uuidv7(), '{}', 'login.example.com', 'another', '{{}}', 'theirs')",
+            person.as_uuid()
+        );
+        fixture.database.run(add).await;
+        assert_eq!(tries(&shown).await, Ok(Accepted::Unsaid));
+        let shown = everything(store, hash(1), person).await;
+        let set = format!(
+            "INSERT INTO passwords VALUES ('{0}', 'hash', now())
+                ON CONFLICT (person_id) DO UPDATE SET changed_at = now()",
+            person.as_uuid()
+        );
+        fixture.database.run(set).await;
+        assert_eq!(tries(&shown).await, Ok(Accepted::Unsaid));
+        assert_eq!(members(&fixture, b).await, "", "nothing was done");
+        let shown = everything(store, hash(1), person).await;
+        let add = format!(
+            "INSERT INTO person_emails (id, person_id, address, verified_at, given)
+            VALUES (uuidv7(), '{}', 'late@example.com', now(), true)",
+            person.as_uuid()
+        );
+        fixture.database.run(add).await;
+        // Another person's address is none to keep.
+        let others = "SELECT id FROM person_emails WHERE address = 'admin-a@example.com'";
+        let others = fixture.database.value(others).await.parse().unwrap();
+        let mut shown = shown;
+        shown.addresses.push(others);
+        assert_eq!(tries(&shown).await, Ok(Accepted::Joined));
+        assert_eq!(verified(&fixture, "late@example.com").await, "false");
+        assert_eq!(verified(&fixture, "member-a@example.com").await, "true");
+        assert_eq!(verified(&fixture, "admin-a@example.com").await, "true");
     }
 
     /// Somebody new joins with a password only by a letter that shows whose the address is.
@@ -2871,14 +3033,23 @@ mod tests {
         let needs = async |number: u8| {
             let link = store.invited(hash(number), now()).await.unwrap().unwrap();
             match store.invited_as(&link, person).await.unwrap() {
-                InvitedAs::CanJoin { needs_passkey, .. } => needs_passkey,
+                InvitedAs::CanJoin {
+                    needs_passkey,
+                    needs_passkey_alone,
+                    ..
+                } => (needs_passkey, needs_passkey_alone),
                 InvitedAs::MemberAlready => panic!("they are not there"),
             }
         };
-        // To accept an invitation to that address is to keep it.
-        assert!(needs(1).await && !needs(2).await);
+        // Only when they do not keep it. To accept an invitation to that address is to keep it.
+        assert_eq!(needs(1).await, (false, true));
+        assert_eq!(needs(2).await, (false, false));
         let member = full(store, &a.member).await;
-        let refused = store.join(hash(1), &member, None, now()).await;
+        let none = Keeps {
+            addresses: vec![],
+            ..everything(store, hash(1), person).await
+        };
+        let refused = store.join(hash(1), &member, &none, None, now()).await;
         assert_eq!(refused, Ok(Accepted::NeedsPasskey));
         assert_eq!(verified(&fixture, "admins-own@example.com").await, "true");
 
@@ -2890,8 +3061,8 @@ mod tests {
         );
         fixture.database.run(other).await;
         let passkey = passkey(person.as_uuid());
-        let joined = store.join(hash(1), &member, Some(&passkey), now()).await;
-        assert_eq!(joined, Ok(Accepted::Joined));
+        let joined = store.join(hash(1), &member, &none, Some(&passkey), now());
+        assert_eq!(joined.await, Ok(Accepted::Joined));
         assert_eq!(verified(&fixture, "admins-own@example.com").await, "false");
         // Whoever got in elsewhere with that address is out, and whoever has just joined is not.
         let open = format!(
@@ -2941,7 +3112,7 @@ mod tests {
             };
             let join = {
                 let store = store.clone();
-                async move { store.join(hash(1), &member, None, now()).await.unwrap() }
+                async move { joins(&store, hash(1), &member, None).await.unwrap() }
             };
             let (vouched, joined) = if vouched_first {
                 let vouched = tokio::spawn(vouch);

@@ -545,8 +545,7 @@ pub struct OwnAddress {
     pub id: Uuid,
     pub address: String,
     pub is_verified: bool,
-    /// Whether they gave it themselves. One that they did not stops counting when they join another
-    /// organization.
+    /// Whether they gave it themselves, and not only an organization that shows it.
     pub is_given: bool,
     /// The titles of their organizations that show it as theirs.
     pub shown_by: Vec<String>,

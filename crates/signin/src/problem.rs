@@ -133,7 +133,11 @@ impl ProblemPage<'_> {
     fn is_about_ways_in(&self) -> bool {
         matches!(
             self.shown.code,
-            "sign_in_again" | "last_way_in" | "means_gone" | "address_not_shown"
+            "sign_in_again"
+                | "last_way_in"
+                | "means_gone"
+                | "address_not_shown"
+                | "own_means_unsaid"
         )
     }
 }

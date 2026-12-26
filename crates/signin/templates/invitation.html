@@ -14,7 +14,8 @@
 {% block script %}{% if !invited.is_known %}<script src="/assets/{{ frame.assets }}/scripts/passkey.js" defer></script>{% endif %}{% endblock %}
 {% block title %}Join {{ invited.to }}{% endblock %}
 {% block question %}Join {{ invited.to }}{% endblock %}
-{% block more %}<p class="lede">This invitation is for <b class="address">{{ invited.address }}</b>. It works until {{ self.until() }}.</p>{% endblock %}
+{% block more %}<p class="lede">This invitation is for <b class="address">{{ invited.address }}</b>. It works until {{ self.until() }}.</p>{% if invited.by_mail && !invited.is_known %}
+<p class="lede">Whoever reads the mail that comes there can get in as you. So go on only if that is nobody but you.</p>{% endif %}{% endblock %}
 {% block note %}Is that not your address, or do you not know {{ invited.to }}? Close this page. Nothing has happened yet.{% endblock %}
 {% block answer %}
 {% if invited.is_known %}<p class="big">You sign in here with this address already. Sign in, and then join as who you are.</p>

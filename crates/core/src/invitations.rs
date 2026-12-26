@@ -2,7 +2,9 @@
 
 use std::future::Future;
 
+use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
+use uuid::Uuid;
 
 use crate::manage::Setter;
 use crate::means::NewMeans;
@@ -198,6 +200,9 @@ pub struct Invited {
     /// Whether somebody with this address belonged to this organization and has left. It knows that by
     /// itself.
     pub was_here: bool,
+    /// Whether the link itself shows that the address belongs to whoever has it: it went there in a letter
+    /// from the installation's own mail server, and to nobody else.
+    pub by_mail: bool,
     /// Whether the organization lets people in with a passkey.
     pub takes_passkey: bool,
     /// Whether somebody new can join with a password: the organization lets people in with one, and the
@@ -212,15 +217,53 @@ pub enum InvitedAs {
     /// They belong there already, and the invitation stays as it is.
     MemberAlready,
     /// They can join. `needs_passkey` when the organization takes nothing but passkeys and they have none:
-    /// once they belong there, they could not add one any more. `is_theirs` when they have shown that the
-    /// address that was invited is theirs, and so the organization's apps would see it. `loses` has the
-    /// addresses that stop counting as theirs with it: they never gave them, and the operator took it from
-    /// another organization that they are.
+    /// once they belong there, they could not add one any more. `needs_passkey_alone` also when nothing
+    /// would be left for them to sign in with, once they keep none of the other addresses. `is_theirs` when
+    /// they have shown that the address that was invited is theirs, and so the organization's apps would see
+    /// it.
     CanJoin {
         needs_passkey: bool,
+        needs_passkey_alone: bool,
         is_theirs: bool,
-        loses: Vec<String>,
+        opens: Opens,
     },
+}
+
+/// What opens somebody's account besides the address that was invited. An admin of theirs can have brought
+/// any of it about, such as by an invitation to a mailbox of their own that they passed on. So whoever joins
+/// says what is theirs, before it opens another organization too.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Opens {
+    /// Each other address that counts as theirs.
+    pub addresses: Vec<(Uuid, String)>,
+    pub passkeys: usize,
+    pub has_password: bool,
+    /// When the newest of their passkeys and their password was made. None when nobody could have come in
+    /// by one of the addresses to make it, and so there is nothing to ask about them.
+    pub made_until: Option<OffsetDateTime>,
+}
+
+/// What somebody who joins says is theirs.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Keeps {
+    /// Of [`Opens::addresses`]. Each other one stops counting.
+    pub addresses: Vec<Uuid>,
+    /// They made their passkeys and their password themselves, up to the newest that they were shown.
+    pub made_until: Option<OffsetDateTime>,
+}
+
+impl Opens {
+    /// Whether they have not said yet that their passkeys and their password are their own.
+    pub fn is_unsaid(&self, keeps: &Keeps) -> bool {
+        self.made_until > keeps.made_until
+    }
+
+    /// The addresses that stop counting.
+    pub fn lost(self, keeps: &Keeps) -> Vec<String> {
+        let lost = self.addresses.into_iter();
+        let lost = lost.filter(|(id, _)| !keeps.addresses.contains(id));
+        lost.map(|(_, address)| address).collect()
+    }
 }
 
 /// Somebody who signs in here for the first time.
@@ -244,6 +287,8 @@ pub enum Accepted {
     /// They have to make a passkey with it. Nor does anybody new join with a password by a link that shows no
     /// address to be theirs.
     NeedsPasskey,
+    /// They have not said that their passkeys and their password are their own, or there is a newer one.
+    Unsaid,
     /// Their session has ended since, or they were disabled.
     SignedOut,
 }
@@ -359,10 +404,12 @@ pub trait Invitations: Storage {
     /// Uses the link up for someone who has shown all that it takes to be them. A membership of theirs
     /// that has ended begins again, with nothing of what it had. No address of theirs is verified by it:
     /// whoever has the mailbox could have passed the link on to them, to get into what is theirs later.
+    /// For the same reason every other address stops counting that they do not keep.
     fn join(
         &self,
         link: [u8; 32],
         by: &FullySignedIn,
+        keeps: &Keeps,
         passkey: Option<&NewPasskey>,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Accepted, Self::Error>> + Send;

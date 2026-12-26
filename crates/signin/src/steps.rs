@@ -9,7 +9,7 @@ use axum::http::StatusCode;
 use axum::http::header::{HeaderValue, SET_COOKIE};
 use axum::response::{IntoResponse, Response};
 use axum::{Form, Json};
-use hallkeep_core::{OrganizationId, RequestId, StepId};
+use hallkeep_core::{Keeps, OrganizationId, RequestId, StepId};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -67,6 +67,8 @@ pub enum Step {
         person: Uuid,
         /// What somebody new calls themselves. None for someone who signs in here already.
         name: Option<String>,
+        /// What of their own stays with somebody who signs in here already.
+        keeps: Keeps,
     },
 }
 
