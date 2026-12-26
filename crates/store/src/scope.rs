@@ -794,7 +794,7 @@ mod tests {
 
     use super::*;
     use crate::Taken;
-    use crate::testing::Fixture;
+    use crate::testing::{Fixture, open};
 
     fn new_group(name: &str) -> NewGroup {
         NewGroup {
@@ -970,7 +970,7 @@ mod tests {
     #[tokio::test]
     async fn of_50_uses_of_a_code_at_once_one_wins() {
         let fixture = Fixture::create().await;
-        let other = Store::open(&fixture.database.url()).await.unwrap();
+        let other = open(&fixture.database.url()).await;
         let (person, code) = (fixture.a.member.person, fixture.a.member.code);
         let now = OffsetDateTime::now_utc();
         let mut tries = JoinSet::new();

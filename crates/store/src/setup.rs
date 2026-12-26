@@ -27,7 +27,7 @@ pub const USUAL_CONNECTIONS: u32 = 20;
 /// With fewer, a single organization could take all that there are for changes.
 pub const FEWEST_CONNECTIONS: u32 = 8;
 /// Of those, the ones for signing in. See [`Store::with_connections`].
-const CONNECTIONS: u32 = USUAL_CONNECTIONS / 5 * 2;
+pub(crate) const CONNECTIONS: u32 = USUAL_CONNECTIONS / 5 * 2;
 /// How many notes that people are there are written at once, over the connections for signing in.
 pub(crate) const NOTING: usize = 2;
 /// How long a copy waits while another sets the database up, and longer than one that went away in
@@ -291,7 +291,7 @@ async fn answers(connection: &mut PgConnection) -> Result<bool, sqlx::Error> {
     }
 }
 
-fn options(url: &str) -> Result<PgConnectOptions, SetupError> {
+pub(crate) fn options(url: &str) -> Result<PgConnectOptions, SetupError> {
     // The library takes any scheme and would then fail on something less clear.
     if !["postgres://", "postgresql://"]
         .iter()
