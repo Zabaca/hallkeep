@@ -26,7 +26,7 @@ A real agent with only the public docs and a key connects an app and is stopped 
 
 ## Result of the first part: approval, narrower keys, ending an agent
 
-MCP, and the transcript of a real agent, come with the second part (`17b-mcp`).
+MCP is the second part, with a Result of its own below.
 
 **What there is**
 
@@ -70,3 +70,35 @@ MCP, and the transcript of a real agent, come with the second part (`17b-mcp`).
 - An agent that waits out 30 days after a new name is not found out by the name any more, only by where the app leads and how many have it.
 - A look-up of a key takes 3 trips to the database where it took 5. Under heavy load that measured about 3.4 ms against 5 to 14; it was not measured on a quiet machine.
 - Four tests that measure time failed once here with a load of 55 on the machine, and passed alone and in every later run: `a_caller_who_asks_too_much`, `others_are_answered_while_a_plan_is_worked_out`, `plans_do_not_keep_an_admin_from_ending_a_stolen_key`, `a_plan_that_loses_the_database_is_tried_again`.
+
+## Result of the second part: MCP
+
+**What there is**
+
+- `hallkeep mcp` over standard input and output, with a key or a profile, and `/mcp` over HTTP, with a person's sign-in or an agent's key. Nine tools, the same in both. How it is used is in [docs/mcp](../mcp/README.md).
+- A page on which a person lets a program in, to look only or to change things.
+- The program finds its way by itself: the documents of RFC 9728 and RFC 8414, then `/connect`, then `/mcp/token`.
+
+**Proven**
+
+- The official inspector (2.21.0) lists and calls the tools over both ways and names no fault, also with `--strict`. The first time it named 40 warnings, all of one kind: a field with two types. They are gone. Its own sign-in in a browser was not tried.
+- End to end against the running program: a program finds its way in and works until it is ended; what does not get in is refusals R30 and R31.
+- The page at 360 and 1440 px, light and dark, with axe.
+- Not yet: the trial with a real agent, which the lead runs.
+
+**Decided here**
+
+- *Tools ask the API,* over HTTP from the command and inside the program from `/mcp`, and never the store.
+- *A sign-in apart from that of apps,* though the ticket says "by its own OIDC": the person signs in on the same pages and by the same rules, and what the program gets says nothing about who they are. ADR 0006 has the reasons, also for no dynamic registration.
+- *At most an admin,* for 30 days. A token for an hour, a code for a minute and once; a code used twice ends the agent. A refresh token is replaced each time. The same one sent again within 30 seconds gets its answer again, and later it ends the agent. A person has ten of these, and the oldest makes room.
+- *What it changes takes a sign-in from the last 15 minutes* when it is let in, and what is risky waits as for any agent.
+- *A program at an address with `http`* is taken only by a number in a network that the operator allowed.
+- *The answer goes back by a page that sends the browser on,* because the policy of the pages lets no form lead elsewhere.
+- *An invitation has a tool,* with `new_link` for one that is open. Explaining a sign-in comes when 18 is on main, offboarding is 34.
+
+**Left**
+
+- A program that knows only dynamic registration cannot be let in by a sign-in. How many those still are was not counted.
+- The marks on what others wrote help a model and force it to nothing.
+- A sentence is cut at 600 characters for a model, and says less then than the page: whoever approves reads the page.
+- A proxy that changes `Host` makes `/mcp` answer 403.

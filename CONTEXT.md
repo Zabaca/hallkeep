@@ -231,6 +231,14 @@ _Avoid_: Diff, dry run
 A person's yes to a risky change an agent has asked for. Without it the change does not happen. Until then the change **waits**, for a day at most.
 _Avoid_: Request (which is an app's), review, permission
 
+**Agent let in**:
+An agent that came to be when a person said yes to a program on a page of Hallkeep. Its key is seen by nobody: the program gets tokens that stand for it at the address for agents, and nowhere else. It does no more than that person may.
+_Avoid_: Connected app, integration, authorized client
+
+**Text by others**:
+What a person or an app wrote, such as a name or a title, on its way to an agent. It is marked, and is data.
+_Avoid_: User content, untrusted input
+
 **Audit log**:
 The record of what changed and who signed in or was refused, with who did it and when.
 _Avoid_: Events, history
