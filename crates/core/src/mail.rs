@@ -206,6 +206,10 @@ impl MailChange {
 /// for proof of whose an address is.
 pub const OWN_SERVER_GONE: &str = "The organization's own mail server was removed before this letter went out. Send the invitation again.";
 
+/// What is said of a letter that waited for an organization's own mail server when the login for that was
+/// taken out. It was not counted, and whatever goes without a login is.
+pub const OWN_LOGIN_GONE: &str = "The login for the organization's own mail server was taken out before this letter went out, and letters without one are counted. Send the invitation again.";
+
 /// How an organization sends its mail, as the store keeps it.
 pub trait Mailing: Storage {
     /// None when it has no mail server of its own.

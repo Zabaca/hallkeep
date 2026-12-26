@@ -178,7 +178,8 @@ impl Store {
     }
 
     /// Takes the word of whoever runs the machine that an address belongs to the person who has given it
-    /// as theirs. It counts in every organization of theirs, so no admin can do it. `organization` is the
+    /// as theirs, or of whom an organization shows it. It counts in every organization of theirs, so no
+    /// admin can do it. `organization` is the
     /// short name of one that they belong to, for when several people gave the same. Without `is_sure` it
     /// only says whose it would be: anybody can be invited with any address and accept that themselves.
     pub async fn vouch(
@@ -207,6 +208,9 @@ impl Store {
             if !is_sure {
                 return Ok((tx, Vouched::Would(one.shown())));
             }
+            let mut own = tx.as_person(one.person).await?;
+            own.gives(address).await?;
+            let mut tx = own.enter(System::Operator).await?;
             sqlx::query(
                 "UPDATE person_emails SET verified_at = $3 WHERE verified_at IS NULL AND id = (
                     SELECT id FROM person_emails WHERE person_id = $1
@@ -273,7 +277,8 @@ impl Tx<System> {
         Ok(tx)
     }
 
-    /// Everybody who has given this address as theirs and belongs to an organization now.
+    /// Everybody who has given this address as theirs or is shown with it, and belongs to an organization
+    /// now.
     async fn who_gave(&mut self, address: &str) -> Result<Vec<Candidate>> {
         let mut all = self.places_with(address, false).await?;
         // Whoever has shown that it is theirs is the one, whoever else typed it.
@@ -293,8 +298,11 @@ impl Tx<System> {
                     AND lower(v.address COLLATE \"C\") = lower($1 COLLATE \"C\")
                     AND v.verified_at IS NOT NULL) AS is_verified
             FROM memberships m JOIN organizations o ON o.id = m.organization_id
-            WHERE (m.ended_at IS NULL OR $2) AND m.person_id IN (SELECT person_id FROM person_emails
-                WHERE lower(address COLLATE \"C\") = lower($1 COLLATE \"C\"))
+            WHERE (m.ended_at IS NULL OR $2) AND m.person_id IN (
+                SELECT person_id FROM person_emails
+                WHERE lower(address COLLATE \"C\") = lower($1 COLLATE \"C\")
+                UNION SELECT person_id FROM memberships
+                WHERE lower(address COLLATE \"C\") = lower($1 COLLATE \"C\") AND ended_at IS NULL)
             ORDER BY m.person_id, o.name",
         )
         .bind(address)

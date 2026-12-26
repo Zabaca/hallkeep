@@ -3323,6 +3323,35 @@ async fn a_person_is_changed_by_their_version_and_taken_out() {
     assert_eq!(api.delete(&admin, &owner).await.problem(), "last_owner");
 }
 
+/// That can be the installation's own, which nobody is to give a bad name.
+#[tokio::test]
+async fn few_letters_try_a_mail_server_without_a_login() {
+    let api = Api::start().await;
+    let agent = api.admin(&api.fixture.a).await;
+    let mail = format!("{HERE}/mail");
+    api.delete(&mail, &agent).await.good();
+    let own = json!({ "host": "smtp.example.com", "sender": "login@example.com" });
+    let own = api.patch(&mail, own, &agent).await.good();
+    assert_eq!(own["notes"][0]["code"], "letters_are_counted");
+    let test = format!("{mail}/test");
+    let try_it = async |to: &str| api.post(&test, json!({ "address": to }), &agent).await;
+    for number in 0..5 {
+        // One that did not go does not count.
+        assert_eq!(try_it("nobody@example.com").await.good()["sent"], false);
+        let good = try_it("robin@example.com").await.good();
+        assert_eq!(good["sent"], true, "{number}");
+    }
+    let refused = try_it("robin@example.com").await;
+    let wait: u32 = refused.header("retry-after").parse().unwrap();
+    assert!((86_000..=86_400).contains(&wait), "{wait}");
+    assert!(refused.json()["fix"].as_str().unwrap().contains("login"));
+    assert_eq!(refused.problem(), "too_many_letters");
+    let login = json!({ "login": "hallkeep", "password": "correct-horse-battery" });
+    let with = api.patch(&mail, login, &agent).await.good();
+    assert_eq!(with["notes"], json!([]));
+    assert_eq!(try_it("robin@example.com").await.good()["sent"], true);
+}
+
 /// The password goes in and never comes out, and to no server but the one it was given for.
 #[tokio::test]
 async fn the_password_of_a_mail_server_is_never_shown_or_sent_elsewhere() {

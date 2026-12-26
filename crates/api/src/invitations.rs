@@ -18,7 +18,7 @@ use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::{Fields, Read, each, flag, text, wrong};
 use crate::organization::PersonLowered;
-use crate::people::{Person, one};
+use crate::people::Person;
 use crate::problem::{Code, Fault, Problem};
 use crate::route::{Answer, Call, Parameter, Route, Takes, a_reference, page};
 use crate::shown::{ActorShown, List, Note, RoleShown, Short};
@@ -76,7 +76,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<InvitationMade>(),
             invite,
         )
-        .more("The link is sent to the address when there is a mail server, and otherwise it is in this answer, to be passed on. Whoever has it can join with it, so pass it on only to the person it is for. Nobody invites as a role above their own. The link stops working when whoever made it may no longer give what it gives. Whether the address belongs to somebody in another organization is never said. An organization can have 500 open invitations. Through the mail server of whoever runs Hallkeep it can send 200 letters in a day, or as many as they set, and 5 of those to one address. Links that are passed on by hand and a mail server of the organization's own have no limit but the first.")
+        .more("The link is sent to the address when there is a mail server, and otherwise it is in this answer, to be passed on. Whoever has it can join with it, so pass it on only to the person it is for. Nobody invites as a role above their own. The link stops working when whoever made it may no longer give what it gives. Whether the address belongs to somebody in another organization is never said. An organization can have 500 open invitations. It can send 200 letters in a day, or as many as whoever runs Hallkeep sets, and 5 of those to one address. Links that are passed on by hand, and letters through a mail server of the organization's own that it has a login for, have no limit but the first.")
         .takes::<PersonToInvite>()
         .creates(),
         Route::inside(
@@ -106,10 +106,10 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             "change_person",
             "Changes what the organization calls a person, and leaves the rest as it is.",
             Permission::ManagePeople,
-            Shape::of::<Person>(),
+            Shape::of::<PersonChanged>(),
             change_person,
         )
-        .more("The address is what this organization wrote down. They do not sign in by it, and it proves nothing about whose it is. Another organization that has the same person keeps its own.")
+        .more("The address is what this organization wrote down. They do not sign in by it, and it proves nothing about whose it is: apps are told of it only once the person has shown that it is theirs, and until then of none. Another organization that has the same person keeps its own.")
         .takes::<PersonToChange>()
         .versioned()
         .tells_version(),
@@ -124,6 +124,15 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
         )
         .more("They are signed out of its apps, lose their roles, groups and access, and the keys that they made stop working. The answer lists those keys. The last owner cannot leave. To have them back, invite them again: they begin with nothing but what that invitation gives."),
     ]
+}
+
+/// A person as the organization shows them now.
+#[derive(Serialize, ToSchema)]
+pub struct PersonChanged {
+    #[serde(flatten)]
+    person: Person,
+    /// What else to know. Often there is nothing.
+    notes: Vec<Note>,
 }
 
 /// An invitation, without its link.
@@ -587,7 +596,21 @@ async fn change_person<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem>
     let person = call
         .storage
         .change_person(&call.by, id, call.version, &change);
-    Ok(one(person.await.map_err(failed)?))
+    let person = person.await.map_err(failed)?;
+    // Said of every address: whether it is known to be theirs is not the organization's to learn here.
+    let shown = change.address.map(|address| {
+        Note::new(
+            "address_to_be_shown",
+            format!("Apps are told {address} once they have shown that it is theirs, and see no address of them until then."),
+            "Whoever runs Hallkeep can say that it is, with \"hallkeep vouch\" on the machine itself.",
+        )
+    });
+    let version = person.version;
+    let changed = PersonChanged {
+        person: person.into(),
+        notes: shown.into_iter().collect(),
+    };
+    Ok(Answer::of(&changed).at_version(version))
 }
 
 async fn end_membership<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
@@ -632,8 +655,8 @@ impl From<InvitationFailure> for Problem {
                 retry_after: Some(60 * 60),
                 ..Self::new(
                     Code::TooManyLetters,
-                    format!("The organization has had {most} letters sent within a day through the mail server of whoever runs Hallkeep. Nobody was invited."),
-                    "Go on tomorrow, pass the link on by hand with \"send\": false, or name a mail server of your own, which has no such limit. Whoever runs Hallkeep can allow more.",
+                    format!("The organization has had {most} letters sent within a day, which is the most there can be. Nobody was invited."),
+                    "Go on tomorrow, pass the link on by hand with \"send\": false, or name a mail server of your own with a login, which has no such limit. Whoever runs Hallkeep can allow more with HALLKEEP_MAIL_LETTERS_A_DAY.",
                 )
             },
             InvitationFailure::TooManyLettersToOne => Self {

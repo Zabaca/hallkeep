@@ -191,7 +191,7 @@ pub async fn vouch(
                 .map(|one| format!("\n  {}", called(one)))
                 .collect();
             Err(format!(
-                "Several people gave this address as theirs:{list}\nIt can be only one's. Say whose it is with --organization and the short name of an organization that only they belong to. Nothing was changed. [address_unclear]"
+                "Several people are shown with this address or gave it as theirs:{list}\nIt can be only one's. Say whose it is with --organization and the short name of an organization that only they belong to. Nothing was changed. [address_unclear]"
             ))
         }
         Vouched::Nobody => {
@@ -200,7 +200,7 @@ pub async fn vouch(
                 |name| format!("Nobody in an organization called {name}"),
             );
             Err(format!(
-                "{there} gave this address as theirs. It is the one that they were invited with, or typed when they set Hallkeep up. Nothing was changed. [address_not_found]"
+                "{there} has this address. It is one that an organization shows of them, that they were invited with, or that they typed when they set Hallkeep up. Nothing was changed. [address_not_found]"
             ))
         }
         Vouched::Another => Err(format!(

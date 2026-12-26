@@ -8,19 +8,20 @@ use zeroize::Zeroizing;
 use crate::jobs::{NotDone, With};
 use crate::mail::{Opened, PATIENT};
 
-/// Nobody gets the link of an invitation that does not work at this moment.
-async fn is_needed(with: &With, job: &Job) -> Result<(), NotDone> {
+/// Nobody gets the link of an invitation that does not work at this moment. `is_counted` when only letters
+/// that were counted may go this way.
+async fn is_needed(with: &With, job: &Job, is_counted: bool) -> Result<(), NotDone> {
     let Whose::Organization(id) = job.whose else {
         return Ok(());
     };
     let now = OffsetDateTime::now_utc();
-    let held_back = with.store.letter_held_back(id, job.id, now).await;
-    let held_back = held_back.map_err(NotDone::silence)?;
+    let held_back = with.store.letter_held_back(id, job.id, is_counted, now);
+    let held_back = held_back.await.map_err(NotDone::silence)?;
     held_back.map_or(Ok(()), |why| Err(NotDone::gone(why)))
 }
 
 pub async fn send(with: &With, job: &Job) -> Result<(), NotDone> {
-    is_needed(with, job).await?;
+    is_needed(with, job, true).await?;
     // It opens again with the right key ring, or it never does and is given up with the rest.
     let mail = open_letter(&with.ring, job).map_err(NotDone::silence)?;
     Ok(with.mailer.send(&mail).await?)
@@ -29,11 +30,11 @@ pub async fn send(with: &With, job: &Job) -> Result<(), NotDone> {
 /// Through the organization's own mail server and never through the installation's, also when its own was
 /// removed a moment ago: the letter was not counted for that one.
 pub async fn send_own(with: &With, job: &Job, organization: OrganizationId) -> Result<(), NotDone> {
-    is_needed(with, job).await?;
     let own = with.store.mail_server_of(organization).await;
     let Some(own) = own.map_err(NotDone::silence)? else {
         return Err(NotDone::gone(OWN_SERVER_GONE));
     };
+    is_needed(with, job, own.server.login.is_none()).await?;
     let own = opened(&with.ring, organization, own).map_err(NotDone::silence)?;
     let mail = open_letter(&with.ring, job).map_err(NotDone::silence)?;
     Ok(with.mailer.send_through(&own, &mail, PATIENT).await?)

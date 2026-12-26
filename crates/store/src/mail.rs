@@ -170,6 +170,17 @@ impl Tx<InOrganization> {
         row.as_ref().map(read).transpose()
     }
 
+    /// Whether its own mail server knows the organization by a login.
+    pub(crate) async fn has_own_login(&mut self) -> Result<bool> {
+        let has: Option<bool> = sqlx::query_scalar(
+            "SELECT login IS NOT NULL FROM mail_settings WHERE organization_id = $1",
+        )
+        .bind(self.organization())
+        .fetch_optional(self.connection())
+        .await?;
+        Ok(has.unwrap_or(false))
+    }
+
     /// The password that is there stays when the change says nothing of it.
     async fn save_mail_server(&mut self, server: &MailServer, change: &MailChange) -> Result<()> {
         let given = change.login.as_ref();

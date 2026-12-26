@@ -8,9 +8,9 @@ use hallkeep_core::{
     InvitationFailure, InvitationFilter, InvitationId, InvitationState, Invitations, Invited,
     InvitedAs, JobId, KeyId, KeyLowered, LETTERS_TO_ONE_IN_A_DAY, Listed, Made, MailRoute, Member,
     MemberChange, MembershipId, Mention, Method, Named, NewInvitation, NewLink, NewPasskey,
-    NewPerson, NotAllowed, NotSentWhy, OPEN_INVITATIONS, OWN_SERVER_GONE, Once, OrganizationId,
-    Page, Permission, PersonId, Role, SENT_AGAIN_AFTER, Sending, Thing, Through, may_invite,
-    still_invites, within_makers,
+    NewPerson, NotAllowed, NotSentWhy, OPEN_INVITATIONS, OWN_LOGIN_GONE, OWN_SERVER_GONE, Once,
+    OrganizationId, Page, Permission, PersonId, Role, SENT_AGAIN_AFTER, Sending, Thing, Through,
+    may_invite, still_invites, within_makers,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -242,10 +242,10 @@ impl Invitations for Store {
             }
             let needs_passkey = tx.needs_passkey(person).await?;
             let mut own = tx.as_person(person).await?;
-            let told = own.address_told(&invited.address).await?;
+            let is_theirs = own.has_shown(&invited.address).await?;
             let can = InvitedAs::CanJoin {
                 needs_passkey,
-                told,
+                is_theirs,
             };
             Ok((own.anywhere(), can))
         })
@@ -328,6 +328,7 @@ impl Invitations for Store {
                 tx = own.in_organization(id).await?;
             }
             let mut own = tx.as_person(person).await?;
+            own.gives(&used.address).await?;
             let name = match &used.name {
                 Some(name) => name.clone(),
                 None => own.name().await?,
@@ -426,7 +427,7 @@ macro_rules! select_invitations {
     ($rest:literal) => {
         concat!(
             "SELECT i.id, i.address::text, i.name::text, r.key::text AS role, i.created_at,
-                i.expires_at, i.used_at, i.revoked_at, i.by_mail, i.letter_id,
+                i.expires_at, i.used_at, i.revoked_at, i.by_mail, i.counted, i.letter_id,
                 i.made_by_membership, i.made_by_agent, i.made_with,
                 coalesce(m.name::text, a.name::text) AS made_by_name,
                 (SELECT coalesce(jsonb_agg(jsonb_build_array(g.id, g.name, g.title)
@@ -480,12 +481,14 @@ fn sending(row: &PgRow) -> Result<Sending> {
 }
 
 impl Store {
-    /// Why the letter of an invitation is not to go out, if it is not: its link would not work. Of a letter
-    /// that is no invitation's nothing is said.
+    /// Why the letter of an invitation is not to go out, if it is not: its link would not work, or it was not
+    /// counted and `is_counted` says that whatever goes there now is. Of a letter that is no invitation's
+    /// nothing is said.
     pub async fn letter_held_back(
         &self,
         organization: OrganizationId,
         letter: JobId,
+        is_counted: bool,
         now: OffsetDateTime,
     ) -> Result<Option<&'static str>> {
         self.in_organization(organization, |mut tx| async move {
@@ -499,8 +502,9 @@ impl Store {
             };
             let (one, made_by) = (read(&row)?, MadeBy::of(&row)?);
             let one = tx.judged(one, made_by, &mut BTreeMap::new(), now).await?;
+            let was_counted: bool = row.try_get("counted")?;
             let why = match one.state {
-                InvitationState::Open => None,
+                InvitationState::Open => (is_counted && !was_counted).then_some(OWN_LOGIN_GONE),
                 InvitationState::Suspended => Some(MAY_NOT_NOW),
                 InvitationState::Accepted(_)
                 | InvitationState::Ended(_)
@@ -715,8 +719,10 @@ impl Tx<InOrganization> {
             .letter
             .as_ref()
             .is_some_and(|letter| letter.through == MailRoute::Installation);
+        // Whether there is a login is read here, where nobody changes it until this is saved.
+        let counted = by_mail || (link.letter.is_some() && !self.has_own_login().await?);
         if !is_operator {
-            let letters_a_day = by_mail.then_some(letters_a_day);
+            let letters_a_day = counted.then_some(letters_a_day);
             self.within_limits(to.address, letters_a_day, now).await?;
         }
         let (membership, agent) = match by.actor() {
@@ -732,8 +738,8 @@ impl Tx<InOrganization> {
         let made = sqlx::query(
             "INSERT INTO invitations (organization_id, id, address, name, role_id, token_hash,
                 expires_at, by_mail, letter_id, made_by_membership, made_by_agent, made_with,
-                created_at)
-            SELECT organization_id, $2, $3, $4, id, $6, $7, $8, $9, $10, $11, $12,
+                counted, created_at)
+            SELECT organization_id, $2, $3, $4, id, $6, $7, $8, $9, $10, $11, $12, $13,
                 clock_timestamp()
             FROM roles WHERE organization_id = $1 AND app_id IS NULL AND key = $5",
         )
@@ -749,6 +755,7 @@ impl Tx<InOrganization> {
         .bind(membership)
         .bind(agent)
         .bind(with)
+        .bind(counted)
         .execute(self.connection())
         .await?;
         if made.rows_affected() == 0 {
@@ -826,7 +833,7 @@ impl Tx<InOrganization> {
         }))
     }
 
-    /// `letters_a_day` is None for one that brings no letter of the installation's.
+    /// `letters_a_day` is None for one that brings no letter which is counted.
     async fn within_limits(
         &mut self,
         address: &str,
@@ -857,8 +864,8 @@ impl Tx<InOrganization> {
         Ok(())
     }
 
-    /// How many letters went out within a day through the installation's mail server, or are to, and how many
-    /// of them to this address. A letter counts once more for each time that it was sent, or is to be,
+    /// How many letters that are counted went out within a day, or are to, and how many of them to this
+    /// address. A letter counts once more for each time that it was sent, or is to be,
     /// because the mail server did not say whether it took it. Those count as long as the last of them
     /// does, so there are never more than this says.
     async fn letters_sent(&mut self, address: &str, now: OffsetDateTime) -> Result<(i64, i64)> {
@@ -872,7 +879,7 @@ impl Tx<InOrganization> {
                 lower(i.address COLLATE \"C\") = lower($2 COLLATE \"C\") AS is_to_one
                 FROM invitations i
                 LEFT JOIN jobs j ON j.organization_id = i.organization_id AND j.id = i.letter_id
-                WHERE i.organization_id = $1 AND i.by_mail AND i.created_at > $5) sent",
+                WHERE i.organization_id = $1 AND i.counted AND i.created_at > $5) sent",
         )
         .bind(self.organization())
         .bind(address)
@@ -886,8 +893,7 @@ impl Tx<InOrganization> {
     }
 
     /// Whether the letter of an invitation can go out once more, when it may have arrived. Nobody else is
-    /// invited here until this is saved. What is no invitation's, or goes through the organization's own mail
-    /// server, has no such limit.
+    /// invited here until this is saved. What is no invitation's, or is not counted, has no such limit.
     pub(crate) async fn has_room_for_copy(
         &mut self,
         letter: JobId,
@@ -897,7 +903,7 @@ impl Tx<InOrganization> {
         self.hold_still().await?;
         let address: Option<String> = sqlx::query_scalar(
             "SELECT address::text FROM invitations
-            WHERE organization_id = $1 AND letter_id = $2 AND by_mail",
+            WHERE organization_id = $1 AND letter_id = $2 AND counted",
         )
         .bind(self.organization())
         .bind(letter.as_uuid())
@@ -1144,6 +1150,21 @@ impl Tx<AsPerson> {
         self.add_passkey(&domain, passkey, now).await
     }
 
+    /// Notes an address as one that they can show to be theirs. That says nothing of whose it is.
+    pub(crate) async fn gives(&mut self, address: &str) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO person_emails (id, person_id, address) SELECT $1, $2, $3
+            WHERE NOT EXISTS (SELECT FROM person_emails WHERE person_id = $2
+                AND lower(address COLLATE \"C\") = lower($3 COLLATE \"C\"))",
+        )
+        .bind(Uuid::now_v7())
+        .bind(self.person())
+        .bind(address)
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
     async fn name(&mut self) -> Result<String> {
         let name = sqlx::query_scalar("SELECT name::text FROM people WHERE id = $1");
         let name = name.bind(self.person());
@@ -1282,6 +1303,9 @@ mod tests {
     use crate::manage::tests::{agent, inside};
     use crate::testing::{Fixture, Member as Person, Side};
     use crate::{NewOrganization, Vouched};
+
+    const WITH_LOGIN: &str = "UPDATE mail_settings SET login = 'hallkeep', password = 'sealed'";
+    const WITHOUT_LOGIN: &str = "UPDATE mail_settings SET login = NULL, password = NULL";
 
     pub fn by_hand(hash: [u8; 32]) -> NewLink {
         NewLink { hash, letter: None }
@@ -1751,7 +1775,7 @@ mod tests {
         let robin = full(store, robin).await;
         let joined = store.join(hash(4), &robin, None, now()).await;
         assert_eq!(joined, Ok(Accepted::Joined));
-        assert_eq!(verified(&fixture, "mallory@example.com").await, "nobody");
+        assert_eq!(verified(&fixture, "mallory@example.com").await, "false");
     }
 
     /// Refusal R13. The admin is told the same, and whoever has a link that anyone could have got.
@@ -1810,13 +1834,23 @@ mod tests {
             ..new("robin@example.com", hash(1))
         };
         invite(store, &by, &named).await;
-        // Its apps would see the address that they have shown, and not the one that was invited.
-        let can = InvitedAs::CanJoin {
-            needs_passkey: false,
-            told: Some("member-b@example.com".to_owned()),
-        };
         let link = store.invited(hash(1), now()).await.unwrap().unwrap();
-        assert_eq!(store.invited_as(&link, robin.person()).await, Ok(can));
+        let can = |is_theirs| InvitedAs::CanJoin {
+            needs_passkey: false,
+            is_theirs,
+        };
+        let invited_as = async || store.invited_as(&link, robin.person()).await;
+        assert_eq!(invited_as().await, Ok(can(false)));
+        for (at, is_theirs) in [("NULL", false), ("now()", true)] {
+            let show = format!(
+                "DELETE FROM person_emails WHERE address = 'robin@example.com';
+                INSERT INTO person_emails (id, person_id, address, verified_at)
+                    VALUES (uuidv7(), '{}', 'Robin@example.com', {at})",
+                robin.person().as_uuid()
+            );
+            fixture.database.run(show).await;
+            assert_eq!(invited_as().await, Ok(can(is_theirs)));
+        }
         let people = "SELECT count(*) FROM people";
         let before = fixture.database.value(people).await;
         let joined = store.join(hash(1), &robin, None, now()).await;
@@ -2049,10 +2083,10 @@ mod tests {
             let ended = if is_open { "NULL" } else { "now()" };
             format!(
                 "INSERT INTO invitations (id, organization_id, address, role_id, token_hash,
-                    expires_at, revoked_at, by_mail, letter_id)
+                    expires_at, revoked_at, by_mail, counted, letter_id)
                 SELECT gen_random_uuid(), '{}', n || '-{kind}@example.com', '{}',
                     sha256(('{kind}' || n)::bytea), now() + interval '1 day', {ended}, true,
-                    gen_random_uuid()
+                    true, gen_random_uuid()
                 FROM generate_series(1, {count}) n",
                 a.organization, a.roles.member
             )
@@ -2067,7 +2101,7 @@ mod tests {
         };
         let refused = store.invite(&by, &letter, None, now()).await;
         let too_many = InvitationFailure::TooManyLetters(LETTERS_IN_A_DAY);
-        assert_eq!(refused, Err(too_many.into()));
+        assert_eq!(refused, Err(too_many.clone().into()));
         // Whoever runs it allows more. Six are there from before.
         let sent = LETTERS_IN_A_DAY + LETTERS_TO_ONE_IN_A_DAY;
         let refusing = store.with_letters_a_day(sent);
@@ -2076,7 +2110,17 @@ mod tests {
         let allowing = store.with_letters_a_day(sent + 1).with_connections(20);
         let made = invite(&allowing, &by, &letter).await;
         store.end_invitation(&by, made.id, now()).await.unwrap();
-        // By hand, or through a mail server of its own, that is no matter.
+        // By hand that is no matter, nor through a mail server of its own that it has a login for. Without
+        // one that server can be the installation's under any name.
+        let own = |number: u8| NewInvitation {
+            link: by_mail(hash(number), a.organization, MailRoute::Organization),
+            ..new("one-more@example.com", hash(number))
+        };
+        let refused = store.invite(&by, &own(73), None, now()).await;
+        assert_eq!(refused, Err(too_many.into()));
+        fixture.database.run(WITH_LOGIN).await;
+        let made = invite(store, &by, &own(74)).await;
+        store.end_invitation(&by, made.id, now()).await.unwrap();
         invite(store, &by, &new("one-more@example.com", hash(71))).await;
         fixture
             .database
@@ -2244,7 +2288,8 @@ mod tests {
             assert_eq!(failed.unwrap().unwrap().again_at, None);
         }
 
-        // Of an organization's own mail server only the number of times is limited.
+        // Where an organization has a login of its own only the number of times is limited.
+        fixture.database.run(WITH_LOGIN).await;
         for number in 10..16 {
             let address = format!("own-{number}@example.com");
             invite(
@@ -2284,13 +2329,30 @@ mod tests {
         let letter = new.link.letter.as_ref().unwrap().job.id;
         invite(store, &by, &new).await;
         let held = async |at| {
-            let held = store.letter_held_back(a.organization, letter, at).await;
-            held.unwrap()
+            let held = store.letter_held_back(a.organization, letter, true, at);
+            held.await.unwrap()
         };
         assert_eq!(held(now()).await, None);
         assert_eq!(held(now() + INVITATION_LASTS).await, Some(NOT_NEEDED));
-        let other = store.letter_held_back(a.organization, JobId::new(), now());
+        let other = store.letter_held_back(a.organization, JobId::new(), true, now());
         assert_eq!(other.await, Ok(None));
+        // One that was not counted goes only where it need not be.
+        for (number, login, is_held) in [
+            (2, WITHOUT_LOGIN, None),
+            (3, WITH_LOGIN, Some(OWN_LOGIN_GONE)),
+        ] {
+            fixture.database.run(login).await;
+            let own = NewInvitation {
+                link: by_mail(hash(number), a.organization, MailRoute::Organization),
+                ..tests::new(&format!("own-{number}@example.com"), hash(number))
+            };
+            let letter = own.link.letter.as_ref().unwrap().job.id;
+            invite(store, &by, &own).await;
+            for (is_counted, expected) in [(false, None), (true, is_held)] {
+                let held = store.letter_held_back(a.organization, letter, is_counted, now());
+                assert_eq!(held.await, Ok(expected), "{login}");
+            }
+        }
         // Whoever invited may not any more, and later they may again.
         let role = |sql: &str| {
             format!(
@@ -2483,6 +2545,14 @@ mod tests {
         assert_eq!(none, Ok(None));
         let now = vouch("robin@example.com", Some("org-a")).await;
         assert!(matches!(now, Vouched::Now(_)), "{now:?}");
+        // One that only an organization shows of them, since an admin changed it.
+        let show = "UPDATE memberships SET address = 'new@example.com'
+            WHERE address = 'vega@example.com'";
+        fixture.database.run(show).await;
+        let shown = vouch("New@example.com", None).await;
+        assert!(matches!(shown, Vouched::Now(_)), "{shown:?}");
+        assert_eq!(verified(&fixture, "New@example.com").await, "true");
+        assert_eq!(verified(&fixture, "vega@example.com").await, "false");
         let log = "SELECT string_agg(actor || organization_id, '') FROM audit_log
             WHERE kind = 'address_taken_back'";
         let written = format!("operator{}", b.organization);

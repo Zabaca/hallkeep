@@ -28,6 +28,10 @@ pub const HANGS_UP: &str = "(hangs up)";
 #[allow(dead_code, reason = "each program that takes this in uses some of it")]
 pub const HANGS_UP_IN_THE_LETTER: &str = "(hangs up in the letter)";
 
+/// Whoever has an address there is refused in words that most servers use for whoever sends.
+#[allow(dead_code, reason = "each program that takes this in uses some of it")]
+pub const REFUSED: &str = "@refused.example.com";
+
 /// What it answers at each step.
 #[derive(Clone, Copy, Debug)]
 pub struct Answers {
@@ -235,7 +239,11 @@ impl Talk {
                 }
                 "RCPT" => {
                     self.to = between(rest);
-                    self.answers.recipient
+                    if self.to.ends_with(REFUSED) {
+                        "554 5.7.1 Relay access denied"
+                    } else {
+                        self.answers.recipient
+                    }
                 }
                 "DATA" => {
                     say(&mut stream, self.answers.data).await?;

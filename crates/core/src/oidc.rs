@@ -231,7 +231,8 @@ pub trait Connections: AccessStorage {
         owner: OrganizationId,
     ) -> impl Future<Output = Result<Option<KnownSignIn>, Self::Error>> + Send;
 
-    /// Who someone is to the apps of `owner`, before it is decided through which organization they come.
+    /// Who someone is to the apps of `owner`, before it is decided through which organization they come. So
+    /// there is no address in it yet.
     fn profile(
         &self,
         person: PersonId,

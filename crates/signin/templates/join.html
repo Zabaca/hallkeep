@@ -6,7 +6,7 @@
 {% block note %}You have not joined yet. Is the invitation not for you? Close this page.{% endblock %}
 {% block answer %}
 <p class="big">You are signed in as <b>{{ name }}</b>. If you join, {{ invited.to }} decides what opens for you there.</p>
-<p>{% if self.told_as_invited() %}Its apps will see your address {{ invited.address }}.{% else if let Some(told) = told %}Its apps will see your address <b class="address">{{ told }}</b>, because you have not shown that {{ invited.address }} is yours.{% else %}Its apps will see no address of yours, because you have not shown that {{ invited.address }} is yours.{% endif %}</p>
+<p>{% if is_theirs %}Its apps will see your address {{ invited.address }}.{% else %}Its apps will see no address until you have shown that <b class="address">{{ invited.address }}</b> is yours. Whoever runs Hallkeep can say that it is.{% endif %}</p>
 {% if makes_passkey %}<form data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/invitation/{{ link }}" data-form="{{ frame.form }}" novalidate>
 <input type="hidden" name="session" value="{{ session }}">
 <p>{{ invited.to }} lets people in with a passkey only, and you have none yet.</p>

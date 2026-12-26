@@ -129,8 +129,9 @@ pub struct MailSettings {
     /// A file with that in it.
     #[arg(long, env = "HALLKEEP_MAIL_SENDER_NAME_FILE", value_name = "FILE")]
     mail_sender_name_file: Option<PathBuf>,
-    /// How many invitations each organization may send through this mail server in a day, from 1 to
-    /// 100000. To one address it is 5, whatever this says. [default: 200]
+    /// How many invitations each organization may send in a day through this mail server, or through one
+    /// of its own that it has no login for, from 1 to 100000. To one address it is 5, whatever this says.
+    /// [default: 200]
     #[arg(long, env = "HALLKEEP_MAIL_LETTERS_A_DAY", value_name = "NUMBER")]
     mail_letters_a_day: Option<String>,
     /// A file with that in it.
@@ -402,6 +403,8 @@ pub enum NotSent {
         "The mail server asks for no login on this connection. Take the login and the password out, or check the port."
     )]
     NoLogin,
+    #[error("There is a login for the mail server, and no password. Give both again.")]
+    NoPassword,
     #[error(
         "The mail server did not take the login ({0}). Check the name and the password. Some servers want a password made for programs."
     )]
@@ -444,6 +447,7 @@ impl NotSent {
             Self::HungUp => "mail_hung_up",
             Self::TurnedAway(_) => "mail_turned_away",
             Self::NoLogin => "mail_no_login",
+            Self::NoPassword => "mail_no_password",
             Self::Login(_) => "mail_login_refused",
             Self::Sender(_) => "mail_sender_refused",
             Self::Relay(_) => "mail_relay_refused",
@@ -460,6 +464,18 @@ impl NotSent {
         match self {
             Self::Recipient(answer) | Self::Letter(answer) => answer >= 500,
             Self::NoAddress => true,
+            _ => false,
+        }
+    }
+
+    /// Whether it can be about this letter or about whoever sends. Servers say no in many ways once they know
+    /// whom a letter is from and for. With 421 a server ends the talk, whatever it was about.
+    pub fn is_in_doubt(self) -> bool {
+        match self {
+            Self::Sender(answer)
+            | Self::Relay(answer)
+            | Self::Recipient(answer)
+            | Self::Letter(answer) => answer != 421 && !self.is_refusal(),
             _ => false,
         }
     }
@@ -620,7 +636,12 @@ impl Mailer {
                 None => not_secured(&error),
             })?;
         }
-        if let (Some(login), Some(password)) = (&server.login, &opened.password) {
+        if let Some(login) = &server.login {
+            // Never without it in silence: letters that go without a login are counted.
+            let Some(password) = &opened.password else {
+                connection.abort().await;
+                return Err(NotSent::NoPassword);
+            };
             let credentials = Credentials::new(login.clone(), password.as_str().to_owned());
             const WAYS: [Mechanism; 2] = [Mechanism::Plain, Mechanism::Login];
             if connection.server_info().get_auth_mechanism(&WAYS).is_none() {
@@ -684,7 +705,7 @@ async fn announce(
     }
     // An answer of another kind than the one that belongs here is to something else.
     let ready = connection.command(commands::Data).await;
-    let ready = ready.map_err(|error| at(&error, NotSent::TurnedAway))?;
+    let ready = ready.map_err(|error| at(&error, NotSent::Letter))?;
     if ready.code().severity != Severity::PositiveIntermediate {
         return Err(NotSent::NotUnderstood);
     }
@@ -713,9 +734,10 @@ fn words_of(error: &SmtpError) -> String {
     said.unwrap_or_default().to_lowercase()
 }
 
-/// Whom a refusal of a recipient is about. Many servers say only here that they do not let Hallkeep send,
-/// or not as this sender, and that is so for every letter. They tell it by a second number (RFC 3463) or in
-/// words, and some by neither: then it is about the recipient.
+/// Whom a refusal of a recipient seems to be about. Many servers say only here that they do not let Hallkeep
+/// send, or not as this sender. They tell it by a second number (RFC 3463) or in words, and some by neither:
+/// then it is about the recipient. Some say the same of one address that they refuse, so no other letter
+/// waits because of it ([`NotSent::is_in_doubt`]).
 fn at_recipient(answer: u16, said: &str) -> NotSent {
     // An address in it can hold any word.
     let words: Vec<_> = said
@@ -954,6 +976,22 @@ mod tests {
         assert_eq!((server.letters(), server.logins()), (Vec::new(), 0));
     }
 
+    /// Letters without a login are counted, so none goes without the one that it was to have.
+    #[tokio::test]
+    async fn a_login_that_cannot_be_used_is_never_left_out_in_silence() {
+        let server = TestServer::start(Security::None, Answers::default()).await;
+        // The server asks for none.
+        let own = with_login(opened(&server, MailSecurity::None));
+        let sent = mailer(Some(own), None).send(&mail()).await;
+        assert_eq!(sent, Err(NotSent::NoLogin));
+        let server = TestServer::start(Security::Tls, Answers::default()).await;
+        let mut own = with_login(opened(&server, MailSecurity::Tls));
+        own.password = None;
+        let sent = mailer(Some(own), Some(&server)).send(&mail()).await;
+        assert_eq!(sent, Err(NotSent::NoPassword));
+        assert_eq!((server.letters(), server.logins()), (Vec::new(), 0));
+    }
+
     /// What is about one letter, and what is about all that go there.
     #[tokio::test]
     async fn each_answer_is_said_as_what_it_is() {
@@ -1012,8 +1050,8 @@ mod tests {
                     data: "554 no",
                     ..usual()
                 },
-                NotSent::TurnedAway(554),
-                false,
+                NotSent::Letter(554),
+                true,
             ),
             (
                 Answers {
@@ -1120,6 +1158,7 @@ mod tests {
             NotSent::NotUnderstood,
             NotSent::TurnedAway(554),
             NotSent::NoLogin,
+            NotSent::NoPassword,
             NotSent::Sender(550),
             NotSent::HungUp,
             NotSent::Relay(554),
@@ -1343,8 +1382,20 @@ mod tests {
                 "{said}"
             );
         }
-        for ours in [NotSent::Relay(554), NotSent::Sender(550)] {
-            assert!(!ours.is_refusal(), "{ours}");
+        // And which of them hold up no other letter, and are asked again soon.
+        for (why, is_in_doubt) in [
+            (NotSent::Relay(554), true),
+            (NotSent::Sender(550), true),
+            (NotSent::Recipient(450), true),
+            (NotSent::Letter(451), true),
+            (NotSent::Recipient(421), false),
+            (NotSent::Letter(552), false),
+            (NotSent::Recipient(550), false),
+            (NotSent::Login(535), false),
+            (NotSent::TurnedAway(554), false),
+            (NotSent::NotConfirmed, false),
+        ] {
+            assert_eq!(why.is_in_doubt(), is_in_doubt, "{why}");
         }
     }
 

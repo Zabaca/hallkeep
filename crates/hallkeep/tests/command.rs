@@ -1052,6 +1052,7 @@ async fn somebody_is_invited_and_let_go_with_the_command() {
         .types("person change sam@example.com --name Samira --address samira@example.com")
         .good();
     assert!(said.contains("version 2"), "{said}");
+    assert!(said.contains("see no address of them until then"), "{said}");
     let said = owner
         .types("person change samira@example.com --address samira")
         .bad(7, "request_wrong");
@@ -1116,6 +1117,14 @@ async fn a_mail_server_is_named_tried_and_removed_with_the_command() {
         .types("mail change --host smtp.example.com")
         .bad(7, "password_needed_again");
     assert!(said.contains("--password-file"), "{said}");
+    let said = owner.types("mail change --login=").good();
+    assert!(said.contains("HALLKEEP_MAIL_LETTERS_A_DAY"), "{said}");
+    assert!(
+        owner
+            .types("mail show")
+            .good()
+            .contains("its letters count")
+    );
     // What does not go is a failure of the command, with what to do.
     let said = owner.types(test).bad(1, "mail_not_reached");
     assert!(said.contains("Check its name"), "{said}");

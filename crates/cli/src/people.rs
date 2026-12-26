@@ -199,7 +199,10 @@ pub(crate) async fn membership(server: &Server, command: &Membership) -> Done {
             Ok(Said::new(changed, |person| {
                 let [name, address, version] =
                     ["/name", "/address", "/version"].map(|at| text(person, at));
-                format!("They are {name} with the address {address} now, at version {version}.")
+                format!(
+                    "They are {name} with the address {address} now, at version {version}.{}",
+                    notes(person)
+                )
             }))
         }
         Membership::End { person } => {
@@ -423,7 +426,8 @@ fn about_mail(mail: &Value) -> String {
         ("Version", text(mail, "/version")),
     ]);
     format!(
-        "Invitations go through the organization's own mail server.\n{about}\n\nTry it with \"hallkeep mail test ADDRESS\"."
+        "Invitations go through the organization's own mail server.\n{about}{}\n\nTry it with \"hallkeep mail test ADDRESS\".",
+        notes(mail)
     )
 }
 

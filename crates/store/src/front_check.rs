@@ -592,10 +592,14 @@ mod tests {
         assert!(session.is_for(&guarded, now));
         assert_eq!(session.person, a.member.person);
         assert_eq!(session.app_session, a.member.app_session);
-        assert_eq!(
-            session.profile.address.as_deref(),
-            Some("member-a@example.com")
-        );
+        // What the organization shows of them, and only once it is known to be theirs.
+        assert_eq!(session.profile.address, None);
+        let shown = "UPDATE person_emails SET address = 'member@example.com'
+            WHERE address = 'member-a@example.com'";
+        fixture.database.run(shown).await;
+        let (_, session) = find(HOST, COOKIE).await.unwrap();
+        let told = session.unwrap().profile.address;
+        assert_eq!(told.as_deref(), Some("member@example.com"));
         let (other, session) = find("notes.example.com", COOKIE).await.unwrap();
         assert!(!session.unwrap().is_for(&other, now));
 

@@ -5,8 +5,9 @@ use std::sync::{Mutex, PoisonError};
 
 use axum::http::Method;
 use hallkeep_core::{
-    MAIL_PORTS, Mail, MailChange, MailFailure, MailSecurity, MailServer, MailSettings,
-    OrganizationId, Permission, SealedPassword,
+    LETTERS_IN_A_DAY, LETTERS_TO_ONE_IN_A_DAY, MAIL_PORTS, Mail, MailChange, MailFailure,
+    MailSecurity, MailServer, MailSettings, OrganizationId, Permission, SealedPassword,
+    Undelivered,
 };
 use hallkeep_keys::mail_password_place;
 use serde::Serialize;
@@ -29,6 +30,9 @@ pub const NAMES: &[(&str, &str)] = &[];
 /// How often an organization can try its mail server in an hour. Each is a letter to anybody, and a
 /// connection to wherever the settings say.
 const TRIES_IN_AN_HOUR: usize = 20;
+/// How many of these letters can go out in a day through a mail server that it has no login for, beside its
+/// invitations. That can be the one of whoever runs Hallkeep under any name.
+const TRIES_WITHOUT_LOGIN: usize = 5;
 
 pub fn routes<S: Storage>() -> Vec<Route<S>> {
     vec![
@@ -52,7 +56,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<MailShown>(),
             change,
         )
-        .more("New settings need `host` and `sender`. With another host, port or security, the password has to be given again. A mail server in a network that is not public is reached only when whoever runs Hallkeep allows that network. Codes and recovery never go this way, and a link that does is no proof of whose the address is. Try it afterwards with `POST .../mail/test`.")
+        .more("New settings need `host` and `sender`. With another host, port or security, the password has to be given again. A mail server in a network that is not public is reached only when whoever runs Hallkeep allows that network. Codes and recovery never go this way, and a link that does is no proof of whose the address is. Without a login, its letters count like those through the mail server of whoever runs Hallkeep: 200 in a day, or as many as they set with HALLKEEP_MAIL_LETTERS_A_DAY, and 5 of those to one address. With a login of the organization's own there is no such limit. Try it afterwards with `POST .../mail/test`.")
         .takes::<MailToChange>()
         .versioned()
         .tells_version(),
@@ -94,6 +98,8 @@ pub struct MailShown {
     /// a change that rests on what you read.
     #[schema(example = 1)]
     version: i64,
+    /// What else to know. Often there is nothing.
+    notes: Vec<Note>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -222,8 +228,18 @@ fn shown<S>(call: &Call<S>, settings: Option<MailSettings>) -> Answer {
     } else {
         ThroughShown::Nothing
     };
+    let server = settings.as_ref().map(|settings| &settings.server);
+    let has_no_login = server.is_some_and(|server| server.login.is_none());
+    let counted = has_no_login.then(|| {
+        Note::new(
+            "letters_are_counted",
+            format!("The organization has no login for this mail server, so its letters count like those through the one of whoever runs Hallkeep: {LETTERS_IN_A_DAY} in a day, or as many as they set, and {LETTERS_TO_ONE_IN_A_DAY} of those to one address."),
+            "For more, give \"login\" and \"password\" if the mail server takes one, or ask whoever runs Hallkeep to set HALLKEEP_MAIL_LETTERS_A_DAY.",
+        )
+    });
     let shown = MailShown {
         through,
+        notes: counted.into_iter().collect(),
         server: settings.map(|settings| settings.server.into()),
         version,
     };
@@ -357,27 +373,57 @@ async fn remove<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     Ok(shown(&call, None))
 }
 
-/// When each organization tried its mail server in the last hour.
+/// When each organization tried its mail server.
 #[derive(Default)]
-pub struct Tests(Mutex<HashMap<OrganizationId, Vec<OffsetDateTime>>>);
+pub struct Tests {
+    all: Times,
+    /// The letters that went out, or may have, where it has no login.
+    without_login: Times,
+}
 
-impl Tests {
+/// When each organization did something, for as long as that counts.
+#[derive(Default)]
+struct Times(Mutex<HashMap<OrganizationId, Vec<OffsetDateTime>>>);
+
+impl Times {
     /// Counts one more, or says when there can be one again.
-    fn one_more(&self, of: OrganizationId, now: OffsetDateTime) -> Result<(), Duration> {
-        let hour = Duration::HOUR;
+    fn one_more(
+        &self,
+        of: OrganizationId,
+        now: OffsetDateTime,
+        (most, within): (usize, Duration),
+    ) -> Result<(), Duration> {
         let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         all.retain(|_, times| {
-            times.retain(|time| now - *time < hour);
+            times.retain(|time| now - *time < within);
             !times.is_empty()
         });
         let times = all.entry(of).or_default();
         match times.first() {
-            Some(first) if times.len() >= TRIES_IN_AN_HOUR => Err(*first + hour - now),
+            Some(first) if times.len() >= most => Err(*first + within - now),
             _ => {
                 times.push(now);
                 Ok(())
             }
         }
+    }
+
+    /// Takes one back that came to nothing.
+    fn one_less(&self, of: OrganizationId, at: OffsetDateTime) {
+        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(times) = all.get_mut(&of)
+            && let Some(at) = times.iter().position(|time| *time == at)
+        {
+            times.remove(at);
+        }
+    }
+}
+
+/// `fix` ends with when it can be tried again, which the answer says in its header too.
+fn tried_too_often(wait: Duration, detail: String, fix: &str) -> Problem {
+    Problem {
+        retry_after: Some(wait.whole_seconds().max(1).unsigned_abs()),
+        ..Problem::new(Code::TooManyLetters, detail, fix)
     }
 }
 
@@ -388,17 +434,28 @@ async fn test<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let organization = call.by.organization();
     let server = call.storage.mail_server_to_test(&call.by).await;
     let server = server.map_err(failed)?;
-    if let Err(wait) = call.tests.one_more(organization, call.now) {
-        return Err(Problem {
-            retry_after: Some(wait.whole_seconds().max(1).unsigned_abs()),
-            ..Problem::new(
-                Code::TooManyLetters,
-                format!(
-                    "The mail server was tried {TRIES_IN_AN_HOUR} times within an hour. Nothing was sent."
-                ),
-                "Wait, then try it again. Invitations are sent all the same.",
-            )
-        });
+    let tests = &call.tests;
+    let in_an_hour = (TRIES_IN_AN_HOUR, Duration::HOUR);
+    if let Err(wait) = tests.all.one_more(organization, call.now, in_an_hour) {
+        let detail = format!(
+            "The mail server was tried {TRIES_IN_AN_HOUR} times within an hour. Nothing was sent."
+        );
+        let fix = "Wait, then try it again. Invitations are sent all the same.";
+        return Err(tried_too_often(wait, detail, fix));
+    }
+    let has_no_login = server.server.login.is_none();
+    if has_no_login {
+        let in_a_day = (TRIES_WITHOUT_LOGIN, Duration::DAY);
+        let counted = tests
+            .without_login
+            .one_more(organization, call.now, in_a_day);
+        if let Err(wait) = counted {
+            let detail = format!(
+                "{TRIES_WITHOUT_LOGIN} letters went out within a day to try this mail server, which the organization has no login for. Nothing was sent."
+            );
+            let fix = "Give \"login\" and \"password\" if the mail server takes one, or go on tomorrow. Invitations are sent all the same.";
+            return Err(tried_too_often(wait, detail, fix));
+        }
     }
     let mail = Mail {
         to,
@@ -410,6 +467,11 @@ async fn test<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         good_until: None,
     };
     let sent = call.post.send_through(organization, server, &mail).await;
+    // What was not sent does not count, but for what may have been.
+    let has_failed = |why: &Undelivered| why.code != "mail_not_confirmed";
+    if has_no_login && sent.as_ref().is_err_and(has_failed) {
+        tests.without_login.one_less(organization, call.now);
+    }
     let reason = sent
         .err()
         .map(|why| Note::new(why.code, why.detail, why.fix));
@@ -508,19 +570,20 @@ mod tests {
 
     #[test]
     fn a_mail_server_is_tried_so_often_in_an_hour() {
-        let (tests, start) = (Tests::default(), datetime!(2027-01-10 09:00 UTC));
+        let (tests, start) = (Times::default(), datetime!(2027-01-10 09:00 UTC));
+        let most = (20, Duration::HOUR);
         let (one, other) = (OrganizationId::new(), OrganizationId::new());
         for minute in 0..20 {
             let now = start + Duration::minutes(minute);
-            assert_eq!(tests.one_more(one, now), Ok(()));
+            assert_eq!(tests.one_more(one, now, most), Ok(()));
         }
         let now = start + Duration::minutes(30);
-        assert_eq!(tests.one_more(one, now), Err(Duration::minutes(30)));
-        assert_eq!(tests.one_more(other, now), Ok(()));
+        assert_eq!(tests.one_more(one, now, most), Err(Duration::minutes(30)));
+        assert_eq!(tests.one_more(other, now, most), Ok(()));
         let now = start + Duration::minutes(60);
-        assert_eq!(tests.one_more(one, now), Ok(()));
-        assert!(tests.one_more(one, now).is_err());
-        let _ = tests.one_more(one, start + Duration::DAY);
+        assert_eq!(tests.one_more(one, now, most), Ok(()));
+        assert!(tests.one_more(one, now, most).is_err());
+        let _ = tests.one_more(one, start + Duration::DAY, most);
         assert_eq!(tests.0.lock().unwrap().len(), 1);
     }
 }

@@ -11,7 +11,7 @@ mod support;
 use std::time::Duration;
 
 use aws_lc_rs::digest::{SHA256, digest};
-use mail_server::{Answers, HANGS_UP, Security, TestServer};
+use mail_server::{Answers, HANGS_UP, REFUSED, Security, TestServer};
 use reqwest::Url;
 use serde_json::{Value, json};
 use support::{Browser, ISSUER, Page, Passkey, SESSION, Server, altered, link_in, run, text};
@@ -255,14 +255,14 @@ async fn a_link_that_was_passed_on_proves_no_address_and_the_operators_word_does
     );
 }
 
-/// An organization learns from its apps no name that somebody has elsewhere, and an address only when the
-/// page has said so before they joined.
+/// An organization learns from its apps no name or address that somebody has elsewhere, whatever it shows of
+/// them and whenever.
 #[tokio::test]
 async fn an_app_is_told_what_its_organization_shows() {
     let server = Server::start().await;
     let (mut owner, _) = server.set_up().await;
     let app = App::add(&mut owner).await;
-    let private = "private@example.com";
+    let (private, work) = ("private@example.com", "work@example.com");
     let create = ["organization", "create", "Southwind", "--owner", private];
     let link = link_in(&run(&server.database, &create).1).unwrap();
     let mut browser = server.browser();
@@ -270,26 +270,58 @@ async fn an_app_is_told_what_its_organization_shows() {
         .make(&link, called("Private Sam"), &mut Passkey::new())
         .await;
     assert_eq!(new.onward(), "/");
-    let work = json!({ "address": "work@example.com", "name": "Work Sam", "groups": ["staff"] });
-    let link = invite(&mut owner, work).await;
+    let new = json!({ "address": work, "name": "Work Sam", "groups": ["staff"] });
+    let link = invite(&mut owner, new).await;
     let page = browser.get(&link).await;
-    assert!(page.body.contains("will see no address of yours"));
-    let (good, said) = run(&server.database, &["vouch", private, "--yes"]);
-    assert!(good, "{said}");
-    let page = browser.get(&link).await;
-    let says = format!("Its apps will see your address <b class=\"address\">{private}</b>");
-    assert!(page.body.contains(&says), "{}", page.body);
+    let none = format!(
+        "Its apps will see no address until you have shown that <b class=\"address\">{work}</b> is yours."
+    );
+    assert!(page.body.contains(&none), "{}", page.body);
     assert_eq!(press_join(&mut browser, &link, &page).await.onward(), "/");
 
-    let told = app.opened_by(&mut browser).await;
-    let shown = |told: &Value| (told["name"].clone(), told["email"].clone());
-    assert_eq!(shown(&told), (json!("Work Sam"), json!(private)));
-    // As it is once they have typed a code that was sent there.
-    let shown_now = "INSERT INTO person_emails (id, person_id, address, verified_at)
-        SELECT uuidv7(), person_id, address, now() FROM memberships WHERE address LIKE 'work@%'";
-    server.database.run(shown_now).await;
-    let told = app.opened_by(&mut browser).await;
-    assert_eq!(shown(&told), (json!("Work Sam"), json!("work@example.com")));
+    let shown = |told: &Value| (told["name"].clone(), told.get("email").cloned());
+    let as_sam = |address: Option<&str>| (json!("Work Sam"), address.map(|address| json!(address)));
+    assert_eq!(shown(&app.opened_by(&mut browser).await), as_sam(None));
+    // Nor when the one that Southwind shows is theirs, which Northwind never heard of.
+    let vouch = |address: &str| {
+        let (good, said) = run(&server.database, &["vouch", address, "--yes"]);
+        assert!(good, "{said}");
+    };
+    vouch(private);
+    assert_eq!(shown(&app.opened_by(&mut browser).await), as_sam(None));
+    vouch(work);
+    assert_eq!(
+        shown(&app.opened_by(&mut browser).await),
+        as_sam(Some(work))
+    );
+
+    // An admin shows something else, and is told what comes of it. Nothing says whether it is theirs.
+    let people = owner.get(&format!("{HERE}/people")).await.json();
+    let mut people = people["items"].as_array().unwrap().iter();
+    let sam = people.find(|one| one["address"] == work).unwrap();
+    let sam = format!("{HERE}/people/{}", sam["id"].as_str().unwrap());
+    let said = |notes: &Value, address: &str| {
+        let detail = notes[0]["detail"].as_str().unwrap();
+        assert_eq!(notes[0]["code"], "address_to_be_shown");
+        detail.replace(address, "it")
+    };
+    let mut all_said = Vec::new();
+    for (address, told) in [("other@example.com", None), (work, Some(work))] {
+        let changed = owner.patch(&sam, &json!({ "address": address })).await;
+        assert_eq!(changed.status, 200, "{}", changed.body);
+        all_said.push(said(&changed.json()["notes"], address));
+        assert_eq!(shown(&app.opened_by(&mut browser).await), as_sam(told));
+    }
+    assert_eq!(all_said[0], all_said[1]);
+    let named = owner.patch(&sam, &json!({ "name": "Sam Ito" })).await;
+    assert_eq!(named.json()["notes"], json!([]));
+
+    // Whoever has shown it already reads so before they join.
+    let create = ["organization", "create", "Eastwind", "--owner", work];
+    let link = link_in(&run(&server.database, &create).1).unwrap();
+    let page = browser.get(&link).await;
+    let sees = format!("Its apps will see your address {work}.");
+    assert!(page.body.contains(&sees), "{}", page.body);
 }
 
 /// Without a mail server: whoever comes back is offered the way that begins their membership again, and
@@ -510,9 +542,11 @@ async fn a_letter_for_a_server_that_was_removed_goes_no_other_way() {
     let mail = TestServer::start(Security::None, Answers::default()).await;
     let server = Server::start_with(Some(mail.port)).await;
     let (mut owner, _) = server.set_up().await;
-    // Nobody listens there.
-    let own =
-        json!({ "host": "127.0.0.1", "port": 2525, "security": "none", "sender": "a@example.com" });
+    // Nobody listens there. With a login of its own the organization can send as many as it likes.
+    let own = json!({
+        "host": "127.0.0.1", "port": 2525, "sender": "a@example.com",
+        "login": "northwind", "password": "correct-horse-battery",
+    });
     let mut last: Option<String> = None;
     for _ in 1..=7 {
         let set = owner.patch(&format!("{HERE}/mail"), &own).await;
@@ -569,6 +603,82 @@ async fn a_letter_for_a_server_that_was_removed_goes_no_other_way() {
         }
     }
     assert_eq!(mail.letters().len(), 5);
+}
+
+/// The installation's mail server has many names, and may ask nobody on its own network for a login. So
+/// whatever goes without one is counted as if it went through there.
+#[tokio::test]
+async fn letters_through_a_mail_server_without_a_login_are_counted() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    let (mail, invitations) = (format!("{HERE}/mail"), format!("{HERE}/invitations"));
+    // Nobody listens there.
+    let own =
+        json!({ "host": "127.0.0.1", "port": 2525, "security": "none", "sender": "a@example.com" });
+    let set = owner.patch(&mail, &own).await;
+    assert_eq!(set.status, 200, "{}", set.body);
+    for said in [set.json(), owner.get(&mail).await.json()] {
+        assert_eq!(said["notes"][0]["code"], "letters_are_counted", "{said}");
+        let fix = said["notes"][0]["fix"].as_str().unwrap();
+        assert!(fix.contains("HALLKEEP_MAIL_LETTERS_A_DAY"), "{fix}");
+    }
+    let much = owner
+        .post(&invitations, &json!({ "address": "much@example.com" }))
+        .await;
+    let mut id = much.json()["id"].as_str().unwrap().to_owned();
+    for number in 2..=6 {
+        let sent = format!("{invitations}/{id}/send-again");
+        let sent = owner.post(&sent, &json!({})).await;
+        assert_eq!(sent.status < 300, number <= 5, "{number}: {}", sent.body);
+        if number <= 5 {
+            id = sent.json()["id"].as_str().unwrap().to_owned();
+        } else {
+            assert_eq!(sent.json()["code"], "too_many_letters");
+        }
+    }
+    // With a login there is no such limit, for as long as there is one.
+    let login = json!({
+        "login": "northwind", "password": "correct-horse-battery", "security": "tls",
+    });
+    let set = owner.patch(&mail, &login).await;
+    assert_eq!(set.json()["notes"], json!([]), "{}", set.body);
+    let sent = format!("{invitations}/{id}/send-again");
+    let sent = owner.post(&sent, &json!({})).await;
+    assert_eq!(sent.status, 200, "{}", sent.body);
+    let id = sent.json()["id"].as_str().unwrap().to_owned();
+    let none = owner.patch(&mail, &json!({ "login": null })).await;
+    assert_eq!(none.status, 200, "{}", none.body);
+    let due = "DELETE FROM silent_lines; UPDATE jobs SET next_at = now() WHERE done_at IS NULL";
+    server.database.run(due).await;
+    let one = says(&mut owner, &id, "was taken out before this letter went out").await;
+    assert_eq!(one["letter"]["state"], "not_sent");
+}
+
+/// Some mail servers refuse one address in the words that others use for whoever sends.
+#[tokio::test]
+async fn a_letter_waits_behind_none_that_is_refused() {
+    let mail = TestServer::start(Security::None, Answers::default()).await;
+    let server = Server::start_with(Some(mail.port)).await;
+    let (mut owner, _) = server.set_up().await;
+    let invitations = format!("{HERE}/invitations");
+    for number in 0..12 {
+        let refused = json!({ "address": format!("n{number}{REFUSED}") });
+        let made = owner.post(&invitations, &refused).await;
+        assert_eq!(made.status, 201, "{}", made.body);
+    }
+    let made = owner.post(&invitations, &json!({ "address": SAM })).await;
+    let id = made.json()["id"].as_str().unwrap().to_owned();
+    let asked = std::time::Instant::now();
+    link_in_letter(&mail, 1).await;
+    assert!(
+        asked.elapsed() < Duration::from_secs(8),
+        "{:?}",
+        asked.elapsed()
+    );
+    says(&mut owner, &id, "\"sent\"").await;
+    // The others go on being tried, each by itself.
+    let waiting = "SELECT count(*) FROM jobs WHERE kind = 'send_mail' AND done_at IS NULL";
+    assert_eq!(server.database.value(waiting).await, "12");
 }
 
 /// Refusal R12: someone who is signed in is asked, and joins as who they are or not at all.

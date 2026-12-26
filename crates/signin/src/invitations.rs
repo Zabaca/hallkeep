@@ -108,18 +108,13 @@ struct JoinPage {
     /// They signed in too long ago to join without doing so again.
     signs_in_first: bool,
     makes_passkey: bool,
-    /// The address of theirs that the organization's apps would be told.
-    told: Option<String>,
+    /// They have shown that the address which was invited is theirs, so the organization's apps see it.
+    is_theirs: bool,
 }
 
 impl JoinPage {
     fn until(&self) -> String {
         day_and_time(self.invited.expires_at)
-    }
-
-    fn told_as_invited(&self) -> bool {
-        let told = self.told.as_ref();
-        told.is_some_and(|told| told.eq_ignore_ascii_case(&self.invited.address))
     }
 }
 
@@ -204,7 +199,7 @@ async fn shown<S: Storage>(
             invited,
         });
     };
-    let (makes_passkey, told) = can_join(app, &invited, session.person).await?;
+    let (makes_passkey, is_theirs) = can_join(app, &invited, session.person).await?;
     let signs_in_first = fresh(app, here).await?.is_none();
     let home = app.storage.home(&session).await;
     show(&JoinPage {
@@ -215,23 +210,23 @@ async fn shown<S: Storage>(
         session: session.id.as_uuid().to_string(),
         signs_in_first,
         makes_passkey: makes_passkey && !signs_in_first,
-        told,
+        is_theirs,
     })
 }
 
-/// Whether they need a passkey for it, and the address that the organization's apps would be told.
+/// Whether they need a passkey for it, and whether the address that was invited is known to be theirs.
 async fn can_join<S: Storage>(
     app: &App<S>,
     invited: &Invited,
     person: PersonId,
-) -> Result<(bool, Option<String>), Problem> {
+) -> Result<(bool, bool), Problem> {
     let invited_as = app.storage.invited_as(invited, person).await;
     match invited_as.map_err(Problem::stored::<S>)? {
         InvitedAs::MemberAlready => Err(MEMBER_ALREADY),
         InvitedAs::CanJoin {
             needs_passkey,
-            told,
-        } => Ok((needs_passkey, told)),
+            is_theirs,
+        } => Ok((needs_passkey, is_theirs)),
     }
 }
 

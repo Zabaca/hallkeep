@@ -226,7 +226,7 @@ impl Jobs for Store {
                     }
                     (silence.since, silence.failures)
                 }
-                Met::Refusal => {
+                Met::Refusal | Met::Doubt => {
                     tx.note_answer(&job.line).await?;
                     (refused_at.unwrap_or(now), None)
                 }
@@ -416,7 +416,7 @@ impl Tx<System> {
         let refused_at = sqlx::query_scalar(
             "UPDATE jobs SET next_at = coalesce($3, next_at), last_error = $4,
                 done_at = CASE WHEN $3 IS NULL THEN $5 END,
-                refused_at = CASE WHEN $6 THEN coalesce(refused_at, $5) ELSE refused_at END,
+                refused_at = CASE WHEN $6 OR $8 THEN coalesce(refused_at, $5) ELSE refused_at END,
                 refusals = refusals + $6::integer, unsure = unsure + $7::integer
             WHERE id = $1 AND attempts = $2 AND done_at IS NULL
             RETURNING refused_at",
@@ -428,6 +428,7 @@ impl Tx<System> {
         .bind(now)
         .bind(met == Some(Met::Refusal))
         .bind(met == Some(Met::Unsure))
+        .bind(met == Some(Met::Doubt))
         .fetch_optional(self.connection())
         .await?;
         Ok(refused_at)
@@ -1141,6 +1142,48 @@ mod tests {
         assert_eq!(log, "system Wiki 400 20");
         let waits = "SELECT count(*) FROM jobs WHERE kind = 'tell_signed_out' AND done_at IS NULL";
         assert_eq!(fixture.database.value(waits).await, "0");
+    }
+
+    /// Also one that was tried before, when nobody was there for a while.
+    #[tokio::test]
+    async fn a_letter_waits_behind_none_that_the_mail_server_refuses() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let letter = async |key: &str| {
+            let job = new(a.organization, None, key, Work::SendMail);
+            queue(&fixture, a.organization, &job).await.unwrap();
+            job.id
+        };
+        for number in 0..40 {
+            letter(&format!("refused {number}")).await;
+        }
+        let good = letter("good").await;
+        let start = now();
+        for job in store.take_jobs(&nothing(), start).await.unwrap() {
+            let failed = store.job_failed(&job, Met::Silence, "Nobody.", start);
+            failed.await.unwrap();
+        }
+        // As if all had met that.
+        let tried = "UPDATE jobs SET attempts = 1 WHERE kind = 'send_mail'";
+        fixture.database.run(tried).await;
+        let mut at = start + pause_after(1);
+        let mut refused = 0;
+        'all: loop {
+            assert!(refused <= 40, "it waited for others to be asked again");
+            for job in store.take_jobs(&nothing(), at).await.unwrap() {
+                at += Duration::milliseconds(100);
+                if job.id == good {
+                    store.job_done(&job, at).await.unwrap();
+                    break 'all;
+                }
+                refused += 1;
+                let failed = store.job_failed(&job, Met::Doubt, "554", at).await;
+                let failed = failed.unwrap().unwrap();
+                assert!(is_at(failed.again_at.unwrap(), at + pause_after(2)));
+                assert!(is_at(failed.since, at));
+            }
+        }
+        assert!(at < start + Duration::seconds(20), "{}", at - start);
     }
 
     /// Nobody waits for the pause that the last address earned, and nothing goes there any more.

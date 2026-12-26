@@ -19,7 +19,8 @@ pub const OPEN_INVITATIONS: i64 = 500;
 
 /// How many letters one organization sends in a day through the mail server of whoever runs the
 /// installation, unless they say otherwise. Everybody's codes go through that one, so nobody is to give it a
-/// bad name.
+/// bad name. A mail server of its own that asks for no login can be that same one under any name, so letters
+/// through it count as well.
 pub const LETTERS_IN_A_DAY: i64 = 200;
 
 /// The most that whoever runs the installation can make of that.
@@ -205,11 +206,11 @@ pub enum InvitedAs {
     /// They belong there already, and the invitation stays as it is.
     MemberAlready,
     /// They can join. `needs_passkey` when the organization takes nothing but passkeys and they have none:
-    /// once they belong there, they could not add one any more. `told` is the address that the
-    /// organization's apps would see: the one that was invited only when they have shown it to be theirs.
+    /// once they belong there, they could not add one any more. `is_theirs` when they have shown that the
+    /// address that was invited is theirs, and so the organization's apps would see it.
     CanJoin {
         needs_passkey: bool,
-        told: Option<String>,
+        is_theirs: bool,
     },
 }
 

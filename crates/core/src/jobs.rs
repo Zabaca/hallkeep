@@ -402,6 +402,9 @@ pub enum Met {
     Silence,
     /// The place answered, and does not take this one. That says nothing about any other.
     Refusal,
+    /// The place answered, and its no can be about this one or about whoever sends. What is next in the line
+    /// finds that out by itself, so nothing waits for it.
+    Doubt,
     /// It was handed over, and nobody said whether it was taken. It may be done.
     Unsure,
     /// There is no such place any more, or nothing to do there, so this one is over.
@@ -428,6 +431,11 @@ impl Job {
     pub fn again_at(&self, met: Met, now: OffsetDateTime) -> Option<OffsetDateTime> {
         let (at, is_over) = match met {
             Met::Silence => (now, now >= self.created_at + GIVEN_UP_AFTER),
+            // The line goes on, so this one has the pause that the line has after a silence.
+            Met::Doubt => (
+                now + pause_after(self.attempts),
+                now >= self.created_at + GIVEN_UP_AFTER,
+            ),
             Met::Refusal => {
                 let before = usize::try_from(self.refusals).unwrap_or(usize::MAX);
                 let pause = ASKED_AGAIN_AFTER.get(before).copied();
@@ -477,6 +485,10 @@ pub trait Jobs: Storage {
     /// is the job's own, which is tried some more times in a day and then given up; the line goes on. So it
     /// does when nobody said whether a letter was taken: that one is sent twice more at most, and only while
     /// there is room for a copy among the letters that its organization may send in a day.
+    ///
+    /// After a doubt the line goes on too, and only this one waits, each time longer. A mail server that
+    /// refuses all that Hallkeep sends is asked with each letter, and one good letter waits behind none that
+    /// is refused.
     ///
     /// That an app cannot be told that people signed out is in the log of the organization that it
     /// belongs to as soon as it was silent twice. When it is given up, that is counted, see
@@ -869,6 +881,19 @@ mod tests {
             }
         }
         assert_eq!(job.again_at(Met::Silence, before), Some(before));
+    }
+
+    #[test]
+    fn whatever_is_in_doubt_waits_for_itself_and_is_given_up_after_a_day() {
+        let mut job = job(Work::SendMail);
+        let day = job.created_at + GIVEN_UP_AFTER;
+        let before = day - Duration::SECOND;
+        for (attempts, seconds) in [(1, 10), (2, 30), (4, 270), (u32::MAX, 900)] {
+            job.attempts = attempts;
+            let again = before + Duration::seconds(seconds);
+            assert_eq!(job.again_at(Met::Doubt, before), Some(again));
+            assert_eq!(job.again_at(Met::Doubt, day), None);
+        }
     }
 
     #[test]

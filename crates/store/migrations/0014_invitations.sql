@@ -9,6 +9,9 @@ ALTER TABLE invitations
     ADD COLUMN made_with uuid,
     -- The job that sends the link. It is not a foreign key, because jobs go after a while.
     ADD COLUMN letter_id uuid,
+    -- Whether the letter is one of those that an organization can send only so many of in a day: all but
+    -- those that go through a mail server which knows the organization by a login.
+    ADD COLUMN counted boolean NOT NULL DEFAULT false,
     ADD CHECK (made_with IS NULL OR made_by_agent IS NOT NULL),
     ADD CHECK (letter_id IS NOT NULL OR NOT by_mail),
     ADD FOREIGN KEY (organization_id, made_with) REFERENCES keys (organization_id, id);

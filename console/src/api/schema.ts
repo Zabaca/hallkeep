@@ -536,7 +536,7 @@ export interface paths {
         put?: never;
         /**
          * Invites somebody into the organization by a link, which works once and for seven days.
-         * @description The link is sent to the address when there is a mail server, and otherwise it is in this answer, to be passed on. Whoever has it can join with it, so pass it on only to the person it is for. Nobody invites as a role above their own. The link stops working when whoever made it may no longer give what it gives. Whether the address belongs to somebody in another organization is never said. An organization can have 500 open invitations. Through the mail server of whoever runs Hallkeep it can send 200 letters in a day, or as many as they set, and 5 of those to one address. Links that are passed on by hand and a mail server of the organization's own have no limit but the first. Needs the permission `manage_people`.
+         * @description The link is sent to the address when there is a mail server, and otherwise it is in this answer, to be passed on. Whoever has it can join with it, so pass it on only to the person it is for. Nobody invites as a role above their own. The link stops working when whoever made it may no longer give what it gives. Whether the address belongs to somebody in another organization is never said. An organization can have 500 open invitations. It can send 200 letters in a day, or as many as whoever runs Hallkeep sets, and 5 of those to one address. Links that are passed on by hand, and letters through a mail server of the organization's own that it has a login for, have no limit but the first. Needs the permission `manage_people`.
          */
         post: operations["invite"];
         delete?: never;
@@ -656,7 +656,7 @@ export interface paths {
         head?: never;
         /**
          * Names a mail server of the organization's own, or changes what is sent of it.
-         * @description New settings need `host` and `sender`. With another host, port or security, the password has to be given again. A mail server in a network that is not public is reached only when whoever runs Hallkeep allows that network. Codes and recovery never go this way, and a link that does is no proof of whose the address is. Try it afterwards with `POST .../mail/test`. Needs the permission `change_organization`.
+         * @description New settings need `host` and `sender`. With another host, port or security, the password has to be given again. A mail server in a network that is not public is reached only when whoever runs Hallkeep allows that network. Codes and recovery never go this way, and a link that does is no proof of whose the address is. Without a login, its letters count like those through the mail server of whoever runs Hallkeep: 200 in a day, or as many as they set with HALLKEEP_MAIL_LETTERS_A_DAY, and 5 of those to one address. With a login of the organization's own there is no such limit. Try it afterwards with `POST .../mail/test`. Needs the permission `change_organization`.
          */
         patch: operations["change_mail"];
         trace?: never;
@@ -784,7 +784,7 @@ export interface paths {
         head?: never;
         /**
          * Changes what the organization calls a person, and leaves the rest as it is.
-         * @description The address is what this organization wrote down. They do not sign in by it, and it proves nothing about whose it is. Another organization that has the same person keeps its own. Needs the permission `manage_people`.
+         * @description The address is what this organization wrote down. They do not sign in by it, and it proves nothing about whose it is: apps are told of it only once the person has shown that it is theirs, and until then of none. Another organization that has the same person keeps its own. Needs the permission `manage_people`.
          */
         patch: operations["change_person"];
         trace?: never;
@@ -1822,6 +1822,8 @@ export interface components {
         };
         /** @description How invitations are sent. */
         MailSettings: {
+            /** @description What else to know. Often there is nothing. */
+            notes: components["schemas"]["Note"][];
             server: components["schemas"]["MailServer"] | null;
             through: components["schemas"]["MailThrough"];
             /**
@@ -2192,6 +2194,11 @@ export interface components {
              * @example 1
              */
             version: number;
+        };
+        /** @description A person as the organization shows them now. */
+        PersonChanged: components["schemas"]["Person"] & {
+            /** @description What else to know. Often there is nothing. */
+            notes: components["schemas"]["Note"][];
         };
         /** @description Part of a list. */
         PersonList: {
@@ -5806,6 +5813,13 @@ export interface operations {
                 content: {
                     /**
                      * @example {
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
                      *       "server": {
                      *         "host": "smtp.example.com",
                      *         "login": "hallkeep",
@@ -5855,6 +5869,13 @@ export interface operations {
                 content: {
                     /**
                      * @example {
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
                      *       "server": {
                      *         "host": "smtp.example.com",
                      *         "login": "hallkeep",
@@ -5917,6 +5938,13 @@ export interface operations {
                 content: {
                     /**
                      * @example {
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
                      *       "server": {
                      *         "host": "smtp.example.com",
                      *         "login": "hallkeep",
@@ -6349,13 +6377,20 @@ export interface operations {
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "joined_at": "2027-01-10T09:30:00Z",
                      *       "name": "Robin Vega",
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
                      *       "roles": [
                      *         "admin"
                      *       ],
                      *       "version": 1
                      *     }
                      */
-                    "application/json": components["schemas"]["Person"];
+                    "application/json": components["schemas"]["PersonChanged"];
                 };
             };
             default: components["responses"]["Problem"];
