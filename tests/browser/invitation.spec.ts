@@ -90,6 +90,39 @@ test("someone of another organization joins as who they are, and opens an app", 
   app.stop();
 });
 
+test("somebody new joins with a password where no passkey counts", async ({
+  hallkeep,
+  device: _,
+  page,
+  browser,
+}) => {
+  await setUp(hallkeep, page);
+  hallkeep.manage();
+  hallkeep.run("person", "invite", "sam@example.com");
+  const rules = { methods: ["password"], second_step: false };
+  await hallkeep.database`UPDATE organizations SET rules = ${hallkeep.database.json(rules)}`;
+  const sams = await (await browser.newContext()).newPage();
+  await sams.goto(await hallkeep.mailbox.invitation("sam@example.com"));
+  await expect(sams.getByRole("button", { name: "Make your passkey" })).toHaveCount(0);
+  await sams.getByRole("link", { name: "Set a password to join" }).click();
+  await sams.getByLabel("Your name").fill("Sam Ito");
+  await expect(sams.getByLabel("You sign in with")).toHaveValue("sam@example.com");
+  await sams.getByLabel("Your new password").fill("sam@example.com");
+  await sams.keyboard.press("Enter");
+  // What they typed as their name is still there.
+  await expect(sams.getByText("This is little more than your name")).toBeVisible();
+  await expect(sams.getByLabel("Your name")).toHaveValue("Sam Ito");
+  await sams.getByLabel("Your new password").fill("seven green boats");
+  await sams.keyboard.press("Enter");
+  await expect(sams).toHaveURL(`${hallkeep.address}/apps`);
+  await sams.getByRole("button", { name: "Sign out" }).click();
+  await sams.goto(`${hallkeep.address}/sign-in/password`);
+  await sams.getByLabel("Your email address").fill("sam@example.com");
+  await sams.getByLabel("Your password").fill("seven green boats");
+  await sams.keyboard.press("Enter");
+  await expect(sams).toHaveURL(`${hallkeep.address}/apps`);
+});
+
 for (const colorScheme of ["light", "dark"] as const) {
   for (const width of [360, 1440]) {
     test(`an invitation at ${width} px in ${colorScheme}`, async ({

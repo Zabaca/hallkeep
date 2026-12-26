@@ -19,9 +19,9 @@ export class Mailbox {
     readonly port: number,
   ) {}
 
-  static async open(): Promise<Mailbox> {
+  static async open(host = "127.0.0.1"): Promise<Mailbox> {
     const server = createServer();
-    server.listen(0, "127.0.0.1");
+    server.listen(0, host);
     await once(server, "listening");
     const address = server.address();
     if (address === null || typeof address === "string") throw new Error("no port");

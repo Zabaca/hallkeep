@@ -1,4 +1,6 @@
 {% extends "door.html" %}
+{% macro show_address() %}{% if !is_theirs && sends_mail %}<form method="post" action="{{ frame.issuer }}/invitation/{{ link }}/address"><input type="hidden" name="form" value="{{ frame.form }}"><input type="hidden" name="session" value="{{ session }}"><button class="b">First send me a code</button></form>
+{% endif %}{% endmacro %}
 {% block script %}{% if makes_passkey %}<script src="/assets/{{ frame.assets }}/scripts/passkey.js" defer></script>{% endif %}{% endblock %}
 {% block title %}Join {{ invited.to }}{% endblock %}
 {% block question %}Join {{ invited.to }} as {{ name }}?{% endblock %}
@@ -14,10 +16,10 @@
 {% include "trouble.html" %}
 <button class="b yes key">{% include "key.html" %}<span>Make a passkey and join<small>Your fingerprint, face or screen lock</small></span></button>
 </form>
+<div class="stack">{% call show_address() %}{% endcall %}</div>
 {% else %}<div class="stack">
 <form method="post" action="{{ frame.issuer }}/invitation/{{ link }}/join"><input type="hidden" name="form" value="{{ frame.form }}"><input type="hidden" name="session" value="{{ session }}"><button class="b yes">{% if signs_in_first %}Sign in again to join{% else %}Join as {{ name }}{% endif %}</button></form>
-</div>
-{% endif %}{% if !is_theirs && sends_mail %}<form method="post" action="{{ frame.issuer }}/invitation/{{ link }}/address"><input type="hidden" name="form" value="{{ frame.form }}"><input type="hidden" name="session" value="{{ session }}"><button class="b">First send me a code</button></form>
+{% call show_address() %}{% endcall %}</div>
 {% endif %}<details class="other">
 <summary>I am not {{ name }}</summary>
 <div class="stack">

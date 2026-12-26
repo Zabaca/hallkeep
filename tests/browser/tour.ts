@@ -2,6 +2,7 @@
 // is for whoever walks: one looks for what a person would run into, the other takes a picture.
 
 import type { Page } from "@playwright/test";
+import { linkIn } from "./device.ts";
 import type { Hallkeep } from "./hallkeep.ts";
 import { digitsOf } from "./post.ts";
 
@@ -118,12 +119,26 @@ export async function tour(hallkeep: Hallkeep, page: Page, at: (name: string) =>
   await db`INSERT INTO organizations (id, name, title, rules) VALUES (${vet}, 'lakeside-vet',
     'Lakeside Vet', '{"methods": ["passkey"], "second_step": false}')`;
   await db`INSERT INTO memberships (id, organization_id, person_id, name, address)
-    SELECT gen_random_uuid(), ${vet}, person_id, name, address FROM memberships`;
+    SELECT gen_random_uuid(), ${vet}, person_id, name, 'robin.vega@vet.example.com' FROM memberships`;
   await open("/ways-in");
   for (const part of await page.locator("summary").all()) await part.click();
   await at("ways-in-two-places");
+  // Invited to a third at another address, and then somebody new to the first.
+  const made = hallkeep.run("organization", "create", "Harbor Books", "--owner", "books@example.com");
+  await page.goto(linkIn(made));
+  await at("join");
   await open("/apps");
   await press("Sign out");
+  hallkeep.manage("northwind-dental");
+  hallkeep.run("person", "invite", "sam@example.com");
+  await page.goto(await hallkeep.mailbox.invitation("sam@example.com"));
+  await at("invitation");
+  await page.getByRole("link", { name: "Set a password instead" }).click();
+  await at("join-password");
+  await page.getByLabel("Your name").fill("Sam Ito");
+  await page.getByLabel("Your new password").fill("sam@example.com");
+  await press("Join and sign in");
+  await at("join-password-mistake");
   // An owner whom only a code by mail would let in, and who gets none.
   await db`UPDATE organizations SET rules = '{"methods": ["email_code"]}' WHERE name = 'northwind-dental'`;
   await db`UPDATE person_emails SET verified_at = NULL`;
