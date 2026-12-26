@@ -397,8 +397,8 @@ mod tests {
     use std::time::Duration;
 
     use hallkeep_core::{
-        AppChange, KeyStorage, Management, NewKey, Page, Ref, SessionId, Sessions, SignedInBy,
-        decide_access, decide_inside, decide_key,
+        AppChange, Connections, KeyStorage, Management, NewKey, Page, Ref, SessionId, Sessions,
+        SignedInBy, decide_access, decide_inside, decide_key,
     };
     use sqlx::{AssertSqlSafe, Executor};
     use time::OffsetDateTime;
@@ -650,25 +650,31 @@ mod tests {
         assert!(changed.is_ok());
     }
 
-    /// A slow server lets a person in late, and does not turn them away.
+    /// Half of the connections serve one line, so it takes longer than one for all of them, and longest
+    /// where all who use an app wait. A slow server lets them in late, and does not turn them away.
     #[tokio::test]
-    async fn a_person_waits_for_their_turn_all_the_time_they_have() {
+    async fn a_person_waits_longer_for_their_turn_than_for_a_connection_and_an_app_longest() {
         let fixture = Fixture::create().await;
         let store = fixture.store.with_patience(Duration::from_secs(4));
-        let (person, now) = (fixture.a.admin.person, OffsetDateTime::now_utc());
-        let started = store.start_session(person, SignedInBy::Passkey, [1; 32], now);
-        started.await.unwrap().unwrap();
-        let mut others = Vec::new();
-        for _ in 0..store.people.at_once {
-            let other = Caller::SignedIn(Uuid::now_v7());
-            others.push(store.for_person(person, other).await.unwrap());
+        // No connection is asked for from here on, so the time that passes need not be real.
+        tokio::time::pause();
+        let person = fixture.a.admin.person;
+        for (store, seconds) in [(store.asked_by(fixture.a.app), 16), (store, 8)] {
+            let one_more = || store.for_person(person, Caller::SignedIn(Uuid::now_v7()));
+            let mut others = Vec::new();
+            for _ in 0..store.people.at_once {
+                others.push(one_more().await.unwrap());
+            }
+            let started = Instant::now();
+            assert_eq!(one_more().await.err(), Some(Error::Busy));
+            assert_eq!(started.elapsed().as_secs(), seconds);
+            let release = async {
+                sleep(Duration::from_secs(seconds - 1)).await;
+                drop(others);
+            };
+            let (turn, ()) = tokio::join!(one_more(), release);
+            assert!(turn.is_ok());
         }
-        let release = async {
-            sleep(Duration::from_millis(2500)).await;
-            drop(others);
-        };
-        let (session, ()) = tokio::join!(store.session([1; 32], now), release);
-        assert!(session.unwrap().is_some());
     }
 
     /// A change that hangs begins again, as long as nobody waits for it to end something.
