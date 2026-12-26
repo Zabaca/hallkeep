@@ -314,6 +314,13 @@ code {
   padding: 0;
   font-weight: 650;
 }
+.choice summary {
+  width: fit-content;
+  font-size: var(--text-small);
+  text-decoration: underline;
+  text-underline-offset: 0.3em;
+  cursor: pointer;
+}
 .choice label {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);

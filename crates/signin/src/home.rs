@@ -75,7 +75,7 @@ impl<S: Storage> App<S> {
         }
         let mut belongs_to = means.belongs_to.iter();
         let there = belongs_to.find(|row| row.organization == organization)?;
-        means.has.next_for(&there.rules, missing, self.sends_mail)
+        means.has.next_for(&there.rules, missing)
     }
 
     /// Where someone goes whom none of their organizations lets in yet, so that they do not stand

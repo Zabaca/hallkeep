@@ -9,11 +9,12 @@ use hallkeep_core::{
     Acting, Attempt, CODE_LASTS, Changed, CodeFor, CodeToSend, Event, FIRST_STEP_LASTS, FirstStep,
     FullySignedIn, Has, KeptPasskey, KeptPassword, KeptTotp, LINK_LASTS, MOST_LINKS, MailedCode,
     Means, MeansChange, MembershipId, Method, NewJob, NewMeans, NotAllowed, OrganizationId,
-    OwnAddress, OwnMeans, Permission, PersonId, RecoverWith, Recovering, RecoveryRow, RequestId,
-    SecondStep, SessionId, SignedInBy, StartedBy, Thing, ToRecover, TriedCode, recovery_needs,
+    OwnAddress, OwnKey, OwnMeans, Permission, PersonId, RecoverWith, Recovering, RecoveryRow,
+    RequestId, SecondStep, SessionId, SignedInBy, StartedBy, Thing, ToRecover, TriedCode,
+    recovery_needs,
 };
-use sqlx::Row;
 use sqlx::postgres::PgRow;
+use sqlx::{PgConnection, Row};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -369,7 +370,6 @@ impl Means for Store {
         &self,
         by: &FullySignedIn,
         change: &MeansChange,
-        codes: bool,
         now: OffsetDateTime,
     ) -> Result<Changed> {
         let (person, session) = (by.person(), by.session());
@@ -383,7 +383,7 @@ impl Means for Store {
             if enabled != Some(true) || open != Some(true) {
                 return Ok((tx, Changed::SessionOver));
             }
-            let changed = tx.change_means(change, session, codes, now).await?;
+            let changed = tx.change_means(change, session, now).await?;
             Ok((tx, changed))
         });
         match changed.await {
@@ -445,6 +445,10 @@ impl Means for Store {
         .await
     }
 
+    async fn own_keys(&self, person: PersonId, now: OffsetDateTime) -> Result<Vec<OwnKey>> {
+        self.as_person(person, |tx| tx.own_keys(false, now)).await
+    }
+
     async fn shown_in_recovery(
         &self,
         link: [u8; 32],
@@ -476,6 +480,9 @@ impl Means for Store {
     async fn recover(&self, recovery: &RecoverWith, now: OffsetDateTime) -> Result<bool> {
         let person = recovery.person;
         self.as_person(person, |mut tx| async move {
+            if !recovery.keeps_old {
+                tx = tx.hold_places().await?;
+            }
             hold(person).fetch_optional(tx.connection()).await?;
             let found = tx
                 .recovering(&recovery.link, &recovery.browser, now)
@@ -497,6 +504,8 @@ impl Means for Store {
                     .bind(tx.person())
                     .execute(tx.connection())
                     .await?;
+                // Whoever was signed in as them can have made a key, and others with that.
+                (tx, _) = tx.own_keys(true, now).await?;
             }
             if found.takes_away(is_password, keeps_old) {
                 tx.end_other_sessions(None, now).await?;
@@ -738,34 +747,47 @@ impl Tx<System> {
     }
 }
 
+/// What a person has to sign in with. The one place that finds it, for their own pages and for whatever
+/// asks whether someone can still get in. The scope has to be theirs.
+pub(crate) async fn has(
+    connection: &mut PgConnection,
+    person: PersonId,
+    sends_mail: bool,
+) -> Result<Has> {
+    let row = sqlx::query(
+        "SELECT
+            (SELECT count(*) FROM passkeys WHERE person_id = $1
+                AND passkey_domain = (SELECT passkey_domain FROM issuers)) AS passkeys,
+            (SELECT changed_at FROM passwords WHERE person_id = $1) AS password_since,
+            EXISTS (SELECT FROM second_steps WHERE person_id = $1 AND kind = 'totp'
+                AND confirmed_at IS NOT NULL) AS second_step,
+            (SELECT count(*) FROM second_steps WHERE person_id = $1
+                AND kind = 'recovery_code' AND used_at IS NULL) AS recovery_codes,
+            EXISTS (SELECT FROM person_emails WHERE person_id = $1
+                AND verified_at IS NOT NULL) AS address",
+    )
+    .bind(person.as_uuid())
+    .fetch_one(connection)
+    .await?;
+    let count = |name| {
+        let count: i64 = row.try_get(name)?;
+        Ok::<_, Error>(usize::try_from(count).unwrap_or_default())
+    };
+    let address = row.try_get("address")?;
+    Ok(Has {
+        passkeys: count("passkeys")?,
+        password_since: row.try_get("password_since")?,
+        second_step: row.try_get("second_step")?,
+        recovery_codes: count("recovery_codes")?,
+        address,
+        gets_codes: address && sends_mail,
+    })
+}
+
 impl Tx<AsPerson> {
     pub(crate) async fn has(&mut self) -> Result<Has> {
-        let row = sqlx::query(
-            "SELECT
-                (SELECT count(*) FROM passkeys WHERE person_id = $1
-                    AND passkey_domain = (SELECT passkey_domain FROM issuers)) AS passkeys,
-                (SELECT changed_at FROM passwords WHERE person_id = $1) AS password_since,
-                EXISTS (SELECT FROM second_steps WHERE person_id = $1 AND kind = 'totp'
-                    AND confirmed_at IS NOT NULL) AS second_step,
-                (SELECT count(*) FROM second_steps WHERE person_id = $1
-                    AND kind = 'recovery_code' AND used_at IS NULL) AS recovery_codes,
-                EXISTS (SELECT FROM person_emails WHERE person_id = $1
-                    AND verified_at IS NOT NULL) AS address",
-        )
-        .bind(self.person())
-        .fetch_one(self.connection())
-        .await?;
-        let count = |name| {
-            let count: i64 = row.try_get(name)?;
-            Ok::<_, Error>(usize::try_from(count).unwrap_or_default())
-        };
-        Ok(Has {
-            passkeys: count("passkeys")?,
-            password_since: row.try_get("password_since")?,
-            second_step: row.try_get("second_step")?,
-            recovery_codes: count("recovery_codes")?,
-            address: row.try_get("address")?,
-        })
+        let (person, sends_mail) = (PersonId::from_uuid(self.person()), self.sends_mail);
+        has(self.connection(), person, sends_mail).await
     }
 
     /// Sets the person's password, or changes it. The hash is made before, since that takes long. It
@@ -787,12 +809,11 @@ impl Tx<AsPerson> {
         &mut self,
         change: &MeansChange,
         session: SessionId,
-        codes: bool,
         now: OffsetDateTime,
     ) -> Result<Changed> {
         let has = self.has().await?;
         let belongs_to = self.belongs_to().await?;
-        let lets_in = |has: Has| has.lets_them_in(&belongs_to, codes);
+        let lets_in = |has: Has| has.lets_them_in(&belongs_to);
         // What went, unless nothing did.
         let gone = match change {
             MeansChange::RenamePasskey { id, name } => {

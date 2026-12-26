@@ -1,8 +1,12 @@
 //! What each code, link and change is refused for, and that one of many at once wins.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use hallkeep_core::{
-    Decision, JobId, NewPasskey, Proven, RecoveryNeeds, Sessions, SignInRefusal, SignIns, Whose,
-    Work, decide_access, decide_fully_signed_in, decide_inside,
+    Decision, JobId, KeyId, Made, Management, NewKey, NewPasskey, Proven, RecoveryNeeds, Role,
+    Sessions, SignInRefusal, SignIns, Whose, Work, decide_access, decide_fully_signed_in,
+    decide_inside, decide_key,
 };
 use time::Duration;
 use tokio::task::JoinSet;
@@ -56,7 +60,7 @@ async fn full(store: &Store, member: &Member) -> FullySignedIn {
 async fn begin_totp(store: &Store, by: &FullySignedIn) -> Uuid {
     let (id, sealed) = (Uuid::now_v7(), vec![1]);
     let begin = MeansChange::BeginTotp { id, sealed };
-    let begun = store.change_means(by, &begin, true, now()).await;
+    let begun = store.change_means(by, &begin, now()).await;
     assert_eq!(begun, Ok(Changed::Done));
     id
 }
@@ -257,15 +261,15 @@ async fn digits_and_recovery_codes_count_once() {
     };
     let other = full(store, &fixture.a.admin).await;
     assert_eq!(
-        store.change_means(&other, &confirm, true, now()).await,
+        store.change_means(&other, &confirm, now()).await,
         Ok(Changed::Gone)
     );
     assert_eq!(
-        store.change_means(&by, &confirm, true, now()).await,
+        store.change_means(&by, &confirm, now()).await,
         Ok(Changed::Done)
     );
     assert_eq!(
-        store.change_means(&by, &confirm, true, now()).await,
+        store.change_means(&by, &confirm, now()).await,
         Ok(Changed::Gone)
     );
     let has = store.has(person).await.unwrap();
@@ -303,7 +307,7 @@ async fn digits_and_recovery_codes_count_once() {
         codes: vec![[50; 32]],
     };
     assert_eq!(
-        store.change_means(&by, &codes, true, now()).await,
+        store.change_means(&by, &codes, now()).await,
         Ok(Changed::Done)
     );
     assert_eq!(
@@ -341,9 +345,7 @@ async fn of_two_ways_in_that_are_removed_at_once_one_stays() {
             async move {
                 let by = decide_fully_signed_in(&store, person, session, now()).await?;
                 let remove = MeansChange::RemovePasskey { id };
-                let done = store
-                    .change_means(&by.unwrap(), &remove, true, now())
-                    .await?;
+                let done = store.change_means(&by.unwrap(), &remove, now()).await?;
                 assert_ne!(done, Changed::SessionOver);
                 Ok(done == Changed::Done)
             }
@@ -359,7 +361,7 @@ async fn the_last_way_in_stays() {
     let (store, member, database) = (&fixture.store, &fixture.a.member, &fixture.database);
     let by = full(store, member).await;
     let id = passkeys_of(store, member.person).await[0];
-    let change = async |change| store.change_means(&by, &change, true, now()).await.unwrap();
+    let change = async |change| store.change_means(&by, &change, now()).await.unwrap();
     assert_eq!(
         change(MeansChange::RemovePasskey { id }).await,
         Changed::LastWayIn
@@ -408,7 +410,10 @@ async fn a_code_that_cannot_be_sent_is_no_way_in_that_is_left() {
     fixture.database.run(takes).await;
     let by = full(store, member).await;
     let id = passkeys_of(store, member.person).await[0];
-    let remove = async |change, codes| store.change_means(&by, &change, codes, now()).await;
+    let remove = async |change, mail| {
+        let store = store.with_mail(mail);
+        store.change_means(&by, &change, now()).await
+    };
     let done = remove(MeansChange::RemovePasskey { id }, false).await;
     assert_eq!(done, Ok(Changed::Done));
     let last = remove(MeansChange::RemovePassword, false).await;
@@ -517,7 +522,7 @@ async fn a_second_step_that_was_begun_belongs_to_its_session() {
     assert_eq!(begun(&one).await, Some(seen));
     // The fixture has one that belongs to nobody any more, and it is not shown either.
     assert_eq!(begun(&two).await, None);
-    let done = store.change_means(&two, &confirm(seen), true, now()).await;
+    let done = store.change_means(&two, &confirm(seen), now()).await;
     assert_eq!(done, Ok(Changed::Gone));
     // Each has its own, and a new one takes the place only of one's own.
     let own = begin_totp(store, &two).await;
@@ -530,7 +535,7 @@ async fn a_second_step_that_was_begun_belongs_to_its_session() {
         (begun(&one).await, begun(&two).await),
         (Some(seen), Some(anew))
     );
-    let done = store.change_means(&two, &confirm(own), true, now()).await;
+    let done = store.change_means(&two, &confirm(own), now()).await;
     assert_eq!(done, Ok(Changed::Gone));
     // Nor does the session that takes the place of one get its key.
     let more = Proven::SignIn(SignedInBy::EmailCode);
@@ -542,7 +547,7 @@ async fn a_second_step_that_was_begun_belongs_to_its_session() {
         hash: "new".to_owned(),
     };
     assert_eq!(
-        store.change_means(&two, &set, true, now()).await,
+        store.change_means(&two, &set, now()).await,
         Ok(Changed::Done)
     );
     assert_eq!(begun(&two).await, None);
@@ -552,7 +557,7 @@ async fn a_second_step_that_was_begun_belongs_to_its_session() {
     );
     assert_eq!(fixture.database.value(left).await, "0");
     let last = begin_totp(store, &two).await;
-    let done = store.change_means(&two, &confirm(last), true, now()).await;
+    let done = store.change_means(&two, &confirm(last), now()).await;
     assert_eq!(done, Ok(Changed::Done));
     assert_eq!(store.totp(person).await.unwrap().unwrap().id, last);
 }
@@ -575,7 +580,7 @@ async fn a_recovery_under_way_ends_when_something_is_taken_away() {
         let (store, member) = (&fixture.store, &fixture.a.member);
         let (person, by) = (member.person, full(store, member).await);
         let set = confirm(begin_totp(store, &by).await);
-        let done = store.change_means(&by, &set, true, now()).await;
+        let done = store.change_means(&by, &set, now()).await;
         assert_eq!(done, Ok(Changed::Done));
         send(&fixture, None, LINK).await;
         let step = SecondStep::RecoveryCode;
@@ -586,7 +591,7 @@ async fn a_recovery_under_way_ends_when_something_is_taken_away() {
             "codes" => codes(),
             _ => rename(passkeys_of(store, person).await[0]),
         };
-        let done = store.change_means(&by, &change, true, now()).await;
+        let done = store.change_means(&by, &change, now()).await;
         assert_eq!(done, Ok(Changed::Done));
         let recovery = recover_with(person, a_passkey(1));
         let recovered = store.recover(&recovery, now()).await;
@@ -648,7 +653,7 @@ async fn whoever_got_in_with_what_is_taken_away_is_out() {
         ),
     ] {
         begin([at; 32]).await;
-        let done = store.change_means(&by, &change, true, now()).await;
+        let done = store.change_means(&by, &change, now()).await;
         assert_eq!(done, Ok(Changed::Done), "{at}");
         assert_eq!(is_open([at; 32]).await, !ends, "{at}");
         assert!(is_open([20; 32]).await, "{at}");
@@ -658,12 +663,12 @@ async fn whoever_got_in_with_what_is_taken_away_is_out() {
     let change = MeansChange::RemovePassword;
     let disable = "UPDATE people SET disabled_at = now()";
     fixture.database.run(disable).await;
-    let refused = store.change_means(&by, &change, true, now()).await;
+    let refused = store.change_means(&by, &change, now()).await;
     assert_eq!(refused, Ok(Changed::SessionOver));
     let enable = "UPDATE people SET disabled_at = NULL";
     fixture.database.run(enable).await;
     store.end_session(person, own, now()).await.unwrap();
-    let refused = store.change_means(&by, &change, true, now()).await;
+    let refused = store.change_means(&by, &change, now()).await;
     assert_eq!(refused, Ok(Changed::SessionOver));
 }
 
@@ -688,7 +693,7 @@ async fn what_was_shown_before_something_was_taken_away_signs_nobody_in() {
         hash: "new".to_owned(),
     };
     let by = by.unwrap().unwrap();
-    let done = store.change_means(&by, &change, true, now()).await;
+    let done = store.change_means(&by, &change, now()).await;
     assert_eq!(done, Ok(Changed::Done));
     for (by, why) in ways {
         let start = store.start_session(person, by, [71; 32], shown_at).await;
@@ -782,7 +787,7 @@ async fn an_address_is_verified_for_one_person() {
         person.as_uuid()
     );
     database.run(add).await;
-    let verified = async |address| store.change_means(&by, &verify(address), true, now()).await;
+    let verified = async |address| store.change_means(&by, &verify(address), now()).await;
     assert_eq!(verified(SHARED).await, Ok(Changed::Taken));
     assert_eq!(verified("elsewhere@example.com").await, Ok(Changed::Gone));
     assert_eq!(verified("New@example.com").await, Ok(Changed::Done));
@@ -871,7 +876,7 @@ async fn a_second_step_on_the_page_of_a_link_counts_in_that_browser() {
     let (store, member) = (&fixture.store, &fixture.a.member);
     let (person, by) = (member.person, full(store, member).await);
     let confirm = confirm(begin_totp(store, &by).await);
-    let done = store.change_means(&by, &confirm, true, now()).await;
+    let done = store.change_means(&by, &confirm, now()).await;
     assert_eq!(done, Ok(Changed::Done));
     let to = send(&fixture, None, LINK).await;
     assert_eq!(to.needs, Some(RecoveryNeeds::SecondStep));
@@ -1149,7 +1154,7 @@ async fn a_password_from_a_recovery_opens_no_app_before_the_second_step() {
         },
     ] {
         assert_eq!(
-            store.change_means(&by, &change, true, now()).await,
+            store.change_means(&by, &change, now()).await,
             Ok(Changed::Done)
         );
     }
@@ -1157,4 +1162,157 @@ async fn a_password_from_a_recovery_opens_no_app_before_the_second_step() {
     let shown = Proven::SecondStep(SecondStep::Totp);
     let session = store.step_up(person, session, shown, [61; 32], now()).await;
     assert!(opens(session.unwrap().unwrap(), now()).await);
+}
+
+async fn make_key(store: &Store, by: &Acting, agent: &str, number: u8) -> Result<KeyId> {
+    let key = NewKey {
+        agent: agent.to_owned(),
+        role: Some(Role::Admin),
+        // One that is made with another ends before it.
+        expires_at: now() + Duration::DAY - Duration::minutes(number.into()),
+        hash: [number; 32],
+        may_end_sooner: false,
+    };
+    let made = store.add_key(by, &key, None, now()).await?;
+    Ok(match made {
+        Made::Now(key) | Made::Before(key) => key.id,
+    })
+}
+
+async fn with_key(store: &Store, number: u8) -> Option<Acting> {
+    decide_key(store, [number; 32], now()).await.unwrap().ok()
+}
+
+const EVERYONE_IS_ADMIN: &str = "INSERT INTO membership_roles
+        (organization_id, membership_id, role_id)
+    SELECT m.organization_id, m.id, r.id FROM memberships m
+    JOIN roles r ON r.organization_id = m.organization_id AND r.key = 'admin' AND r.app_id IS NULL
+    WHERE m.ended_at IS NULL ON CONFLICT DO NOTHING";
+
+/// Whoever was signed in as them can have made keys, and keys with those. What the same agents made with
+/// a key of somebody else is not theirs.
+#[tokio::test]
+async fn keys_that_go_back_to_them_end_with_what_they_had() {
+    for keeps_old in [true, false] {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        fixture.database.run(EVERYONE_IS_ADMIN).await;
+        let (here, there) = (
+            acting(store, a, &a.shared).await,
+            acting(store, b, &b.shared).await,
+        );
+        let other = acting(store, a, &a.admin).await;
+        make_key(store, &here, "deploy", 1).await.unwrap();
+        let by_key = with_key(store, 1).await.unwrap();
+        make_key(store, &by_key, "backup", 2).await.unwrap();
+        make_key(store, &there, "deploy", 3).await.unwrap();
+        make_key(store, &other, "deploy", 4).await.unwrap();
+        let by_other = with_key(store, 4).await.unwrap();
+        make_key(store, &by_other, "report", 5).await.unwrap();
+        // The one between is gone, and what it made says itself whose it is.
+        make_key(store, &with_key(store, 2).await.unwrap(), "copy", 6)
+            .await
+            .unwrap();
+        let second =
+            "UPDATE keys SET ended_at = now() WHERE hash = decode(repeat('02', 32), 'hex')";
+        fixture.database.run(second).await;
+
+        let named = |keys: Vec<OwnKey>| {
+            let names = keys.into_iter().map(|key| (key.agent, key.place));
+            names.collect::<BTreeSet<_>>()
+        };
+        let expected = [
+            ("deploy", "Organization a"),
+            ("copy", "Organization a"),
+            ("deploy", "Organization b"),
+        ];
+        let expected = expected.map(|(agent, place)| (agent.to_owned(), place.to_owned()));
+        let found = store.own_keys(fixture.shared, now()).await.unwrap();
+        assert_eq!(found.len(), 3);
+        assert_eq!(named(found), BTreeSet::from(expected));
+
+        let start = async |side: &Side, link| {
+            let started = started(side, side.shared.membership);
+            let to = store.to_recover(None, Some(started), now()).await;
+            let to = to.unwrap().unwrap();
+            keep_link(store, link, &to, Some(side.organization)).await;
+        };
+        start(a, LINK).await;
+        start(b, [6; 32]).await;
+        let recovery = RecoverWith {
+            keeps_old,
+            ..recover_with(fixture.shared, a_passkey(1))
+        };
+        assert_eq!(store.recover(&recovery, now()).await, Ok(true));
+        for (number, works) in [
+            (1, keeps_old),
+            (3, keeps_old),
+            (6, keeps_old),
+            (4, true),
+            (5, true),
+        ] {
+            let acts = with_key(store, number).await.is_some();
+            assert_eq!(acts, works, "{number} {keeps_old}");
+        }
+        let left = store.own_keys(fixture.shared, now()).await.unwrap();
+        assert_eq!(left.is_empty(), !keeps_old);
+        for (side, count) in [(a, 2), (b, 1)] {
+            let log = format!(
+                "SELECT count(*) FROM audit_log WHERE kind = 'key_ended'
+                    AND organization_id = '{}' AND actor_id = '{}'",
+                side.organization, side.shared.membership
+            );
+            let count = if keeps_old { 0 } else { count };
+            assert_eq!(fixture.database.value(log).await, count.to_string());
+        }
+    }
+}
+
+/// Thieves with their session and with keys of theirs make more all the while.
+#[tokio::test]
+async fn no_key_that_is_made_meanwhile_outlasts_a_recovery() {
+    const THIEVES: u8 = 6;
+    const EACH: u8 = 20;
+    let fixture = Fixture::create().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    fixture.database.run(EVERYONE_IS_ADMIN).await;
+    let person = a.member.person;
+    let own = acting(store, a, &a.member).await;
+    send(&fixture, Some(a), LINK).await;
+    let made = Arc::new(AtomicUsize::new(0));
+    let mut thieves = JoinSet::new();
+    for thief in 0..THIEVES {
+        let (store, made, mut by) = (store.clone(), made.clone(), own.clone());
+        thieves.spawn(async move {
+            for at in 0..EACH {
+                let number = 1 + thief * EACH + at;
+                let name = format!("thief-{number}");
+                match make_key(&store, &by, &name, number).await {
+                    Ok(_) => made.fetch_add(1, Ordering::Relaxed),
+                    Err(Error::NotAllowed(_)) => return true,
+                    Err(error) => panic!("{error}"),
+                };
+                // Half of them go on with the session, and half with each key that they made.
+                if thief % 2 == 0 {
+                    match with_key(&store, number).await {
+                        Some(next) => by = next,
+                        None => return true,
+                    }
+                }
+            }
+            false
+        });
+    }
+    while made.load(Ordering::Relaxed) < 10 {
+        assert!(thieves.try_join_next().is_none(), "one gave up too soon");
+        tokio::task::yield_now().await;
+    }
+    let recovery = RecoverWith {
+        keeps_old: false,
+        ..recover_with(person, a_passkey(1))
+    };
+    assert_eq!(store.recover(&recovery, now()).await, Ok(true));
+    // Each of them was in the middle of it.
+    assert!(thieves.join_all().await.into_iter().all(|refused| refused));
+    assert_eq!(store.own_keys(person, now()).await, Ok(vec![]));
 }

@@ -76,6 +76,7 @@ pub fn router(
     sends_mail: bool,
     limits: Limits,
 ) -> Router {
+    let store = &store.with_mail(sends_mail);
     let health = Router::new()
         .route("/healthz", get(async || health(true)))
         .route("/readyz", get(ready))

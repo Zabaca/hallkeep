@@ -13,6 +13,18 @@ export async function tour(hallkeep: Hallkeep, page: Page, at: (name: string) =>
   const open = (path: string) => page.goto(`${hallkeep.address}${path}`);
   const press = (name: string) => page.getByRole("button", { name }).click();
   const code = page.getByLabel(/^The six digits/);
+  // Agents whose keys go back to them.
+  const agents = async (...names: string[]) => {
+    const db = hallkeep.database;
+    for (const name of names) {
+      const id = crypto.randomUUID();
+      await db`INSERT INTO agents (organization_id, id, name, role_id)
+        SELECT organization_id, ${id}, ${name}, id FROM roles WHERE key = 'member' AND app_id IS NULL`;
+      await db`INSERT INTO keys (organization_id, id, agent_id, hash, expires_at, made_by_membership)
+        SELECT organization_id, gen_random_uuid(), ${id}, sha256(${name}::text::bytea),
+          now() + interval '1 day', id FROM memberships`;
+    }
+  };
 
   await open("/ways-in");
   await at("ways-in");
@@ -79,12 +91,15 @@ export async function tour(hallkeep: Hallkeep, page: Page, at: (name: string) =>
   await page.goto(link);
   await at("recover-second-step");
   await code.fill(digitsOf(key, 1));
+  await agents("backup", "deploy");
   await press("Go on");
   await at("recover");
   await press("Make your passkey");
   await page.getByText("Choose one of the two.").waitFor();
   await at("recover-mistake");
+  await agents("invoices", "reports", "search-index", "a-name-as-long-as-one-can-be-for-an-agent-that-works-at-night");
   await page.getByRole("link", { name: "Set a password instead" }).click();
+  await page.getByText("6 keys for agents were made in your name").click();
   await at("recover-password");
   await page.getByLabel("Your new password").fill("eight red kites here");
   await page.getByRole("radio", { name: /^Remove it/ }).check();

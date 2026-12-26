@@ -78,10 +78,7 @@ pub async fn fresh<S: Storage>(
         .iter()
         .filter(|proof| is_fresh(proof.at, now));
     let recent: Vec<Proven> = recent.map(|proof| proof.proven).collect();
-    let next = means
-        .has
-        .next_of_own(&means.belongs_to, &recent, app.sends_mail);
-    match next {
+    match means.has.next_of_own(&means.belongs_to, &recent) {
         Some(show) => show_first(page_for(show)),
         None => Err(Problem::from(&NOT_ENOUGH)),
     }
@@ -105,7 +102,7 @@ pub async fn change<S: Storage>(
     change: &MeansChange,
 ) -> Result<OffsetDateTime, Problem> {
     let now = OffsetDateTime::now_utc();
-    let changed = app.storage.change_means(by, change, app.sends_mail, now);
+    let changed = app.storage.change_means(by, change, now);
     Err(match changed.await.map_err(Problem::stored::<S>)? {
         Changed::Done => return Ok(now),
         Changed::LastWayIn => Problem::from(&LAST_WAY_IN),

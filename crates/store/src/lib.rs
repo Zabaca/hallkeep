@@ -98,6 +98,8 @@ pub struct Store {
     /// The app that asks, if it is one that has shown who it is. It has a line of its own among those of
     /// people.
     asked_by: Option<AppId>,
+    /// Whether Hallkeep has a mail server. Without one a code by mail lets nobody in.
+    sends_mail: bool,
     memory: Arc<tries::Memory>,
     pages: Arc<Pages>,
     /// How many transactions were begun.
@@ -163,6 +165,14 @@ impl Store {
     pub fn with_patience(&self, patience: Duration) -> Self {
         Self {
             patience,
+            ..self.clone()
+        }
+    }
+
+    /// The same, for a Hallkeep that has a mail server or has none. Until it is said there is none.
+    pub fn with_mail(&self, sends_mail: bool) -> Self {
+        Self {
+            sends_mail,
             ..self.clone()
         }
     }

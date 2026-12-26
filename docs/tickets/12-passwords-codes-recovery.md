@@ -52,9 +52,11 @@ Browser tests go through each path, wrong turns included. A timing test over 200
 - *Asking for a recovery is counted apart from asking for a code* (`Try::RecoveryAsked`), and links of strangers apart from those of each organization. So nobody uses up someone's way back.
 - *A link works from before its letter goes out,* since a letter can be read at once. It counts among the five that may wait once the mail server took it (`sent_at`), or one that is away would use them up.
 - *A new password in a recovery signs out everywhere else,* also when they keep the rest, as it does on `/ways-in`. The page and the letter say so.
-- *"Remove it" ends the apps too that would outlast signing out,* and "Keep it" leaves them. The page says which. ADR 0007 has why.
+- *"Remove it" ends the apps too that would outlast signing out, and the keys for agents that go back to the person,* with those made by such keys. "Keep it" leaves both. The page says so and names the keys before the choice: up to five agents at once, more behind a click. ADR 0007 has why.
+- *A key is a person's when it says that it goes back to them* (`goes_back_to`), also in `end_keys` of ticket 17. That one went by the agent before, and also ended what the agent had made with somebody else's key.
+- *Such a recovery holds the person's organizations before the person,* the order of every change, so no key is made while theirs are ended.
 - *Nobody starts a recovery for themselves* (`own_recovery`), from the console or with a key that goes back to them. The way out is another admin, or `hallkeep recover-owner`.
-- *A code by email is a way in only where mail is sent,* when the last way in is looked for.
+- *What someone has to sign in with has one answer* (`Has`), for the last way in, for what they are asked for next, and for whether rules leave an owner who can get in. A code by email is in it only where mail is sent, and a password only with an address that was shown to be theirs.
 - *New recovery codes end the links that wait,* because an old code may have been typed on the page of one. They end no session.
 - *Whoever started a recovery is told the same* whether or not the person has a verified address.
 - *Rules that cannot be read* let nobody change anything by a detour.
@@ -70,7 +72,6 @@ Browser tests go through each path, wrong turns included. A timing test over 200
 - *A hash from elsewhere that takes longer than a second to check* would show by its time that its person exists. Those that cost more than the limits in `passwords.rs` are not checked at all.
 - *The clocks of the copies have to agree* to the second, or a sign-in right after a password was changed is asked for again.
 - *With 13:* its `Postbox` knows whether mail is sent. Whoever joins `main` second has `start_recovery` answer `NoMailServer` when it is not.
-- *An admin's sign-in from hours ago can still change the sign-in rules to one step,* and then no recovery asks for two. That is what an admin may do (ticket 11). It is in the log.
-- *Keys that someone made stay* when they recover, also with "Remove it". An admin ends them.
-- *Whether an owner could get in* (`has_means` in the store's `organization.rs`, ticket 11) still counts a code by email where no mail is sent, and a password without an address that was shown to be theirs.
+- *An admin's sign-in from hours ago can still change the sign-in rules to one step,* and then no recovery asks for two. Ticket 17 has it.
+- *Taking the mail server away* where the rules take only a code by email locks that organization out. `hallkeep recover-owner` gets an owner back in.
 - *Not measured:* a flood of passwords against a release build, and hashing on a small server.

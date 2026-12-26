@@ -10,7 +10,9 @@ use axum::extract::State;
 use axum::extract::rejection::QueryRejection;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
-use hallkeep_core::{Mail, NewJob, NewMeans, RecoverWith, Recovering, SignedInBy, Try, Whose};
+use hallkeep_core::{
+    Mail, NewJob, NewMeans, OwnKey, RecoverWith, Recovering, SignedInBy, Try, Whose,
+};
 use hallkeep_keys::{TokenHash, TokenKind, letter, recovery_asked};
 use serde::Deserialize;
 use time::OffsetDateTime;
@@ -18,8 +20,8 @@ use webauthn_rs::prelude::RegisterPublicKeyCredential;
 
 use crate::means::{New, check, new_password, wrong_code};
 use crate::pages::{
-    AskRecoveryPage, Frame, RecoverPage, RecoverPasswordPage, RecoveryAskedPage, Wrong, show,
-    show_as,
+    AskRecoveryPage, Frame, KeysShown, RecoverPage, RecoverPasswordPage, RecoveryAskedPage, Wrong,
+    show, show_as,
 };
 use crate::problem::{Problem, Told, WrongField};
 use crate::setup::wrong_address;
@@ -128,12 +130,31 @@ async fn enough<S: Storage>(
     Ok((hash, found))
 }
 
-fn page_of(here: &Here, link: String, found: Recovering, wrong: Option<Wrong>) -> RecoverPage {
+/// What their keys are, for whoever has shown enough. A link that is short of something says nothing of
+/// them.
+async fn keys_of<S: Storage>(app: &App<S>, found: &Recovering) -> Result<Vec<OwnKey>, Problem> {
+    if found.needs.is_some() {
+        return Ok(Vec::new());
+    }
+    let keys = app
+        .storage
+        .own_keys(found.person, OffsetDateTime::now_utc());
+    keys.await.map_err(Problem::stored::<S>)
+}
+
+fn page_of(
+    here: &Here,
+    link: String,
+    found: Recovering,
+    keys: &[OwnKey],
+    wrong: Option<Wrong>,
+) -> RecoverPage {
     RecoverPage {
         frame: Frame::of(here),
         link,
         name: found.name,
         needs: found.needs,
+        keys: KeysShown::of(keys),
         takes_password: found.takes_password && found.address.is_some(),
         wrong,
     }
@@ -145,7 +166,8 @@ pub async fn page<S: Storage>(
     Part(link): Part<String>,
 ) -> Result<Response, Problem> {
     let (_, found) = working(&app, &here, &link).await?;
-    show(&page_of(&here, link, found, None))
+    let keys = keys_of(&app, &found).await?;
+    show(&page_of(&here, link, found, &keys, None))
 }
 
 #[derive(Deserialize)]
@@ -169,7 +191,7 @@ pub async fn second_step<S: Storage>(
     let step = match check(&app, &here, person, &typed.code).await? {
         Ok(step) => step,
         Err(reference) => {
-            let page = page_of(&here, link, found, Some(wrong_code(reference)));
+            let page = page_of(&here, link, found, &[], Some(wrong_code(reference)));
             return show_as(StatusCode::FORBIDDEN, &page);
         }
     };
@@ -232,6 +254,7 @@ impl<S: Storage> App<S> {
         &self,
         here: &Here,
         found: &Recovering,
+        keys: &[OwnKey],
         with_password: bool,
         keeps_old: bool,
     ) -> Result<Option<NewJob>, Problem> {
@@ -254,11 +277,16 @@ impl<S: Storage> App<S> {
             }
             (false, false) => "What you signed in with before goes on working.",
         };
+        let keys = if keeps_old || keys.is_empty() {
+            ""
+        } else {
+            " The keys for agents that were made in your name have stopped working too."
+        };
         let mail = Mail {
             to: address.clone(),
             subject: "You are back in".to_owned(),
             text: format!(
-                "Hello {},\n\nSomeone has just got back in as you with a recovery link, and set up a new way to sign in at {}. {old}\n\nIf that was you, there is nothing to do. If it was not, tell an admin of your organization now: they can keep whoever it is out.",
+                "Hello {},\n\nSomeone has just got back in as you with a recovery link, and set up a new way to sign in at {}. {old}{keys}\n\nIf that was you, there is nothing to do. If it was not, tell an admin of your organization now: they can keep whoever it is out.",
                 found.name, here.site.title
             ),
             code: None,
@@ -279,11 +307,12 @@ impl<S: Storage> App<S> {
         means: NewMeans,
         keeps_old: bool,
     ) -> Result<OffsetDateTime, Problem> {
+        let keys = keys_of(self, found).await?;
         let recovery = RecoverWith {
             link,
             browser: here.browser(),
             person: found.person,
-            letter: self.came_back(here, found, means.is_password(), keeps_old)?,
+            letter: self.came_back(here, found, &keys, means.is_password(), keeps_old)?,
             means,
             keeps_old,
         };
@@ -330,6 +359,7 @@ fn password_page_of(
     here: &Here,
     link: String,
     found: &Recovering,
+    keys: &[OwnKey],
     old: Option<bool>,
     wrong: Option<&'static str>,
     wrong_old: Option<&'static str>,
@@ -340,6 +370,7 @@ fn password_page_of(
         address: found.address.clone().unwrap_or_default(),
         loses_step: found.loses_step(true, true),
         had_password: found.replaces_password(true),
+        keys: KeysShown::of(keys),
         old,
         wrong,
         wrong_old,
@@ -352,7 +383,9 @@ pub async fn password_page<S: Storage>(
     Part(link): Part<String>,
 ) -> Result<Response, Problem> {
     let (_, found) = enough(&app, &here, &link).await?;
-    show(&password_page_of(&here, link, &found, None, None, None))
+    let keys = keys_of(&app, &found).await?;
+    let page = password_page_of(&here, link, &found, &keys, None, None, None);
+    show(&page)
 }
 
 #[derive(Deserialize)]
@@ -374,8 +407,10 @@ pub async fn password<S: Storage>(
         return Err(Problem::from(&MORE_NEEDED));
     };
     let old = typed.choice.keeps_old();
+    let keys = keys_of(&app, &found).await?;
     let again = |wrong, wrong_old| {
-        let page = password_page_of(&here, link.clone(), &found, old, wrong, wrong_old);
+        let link = link.clone();
+        let page = password_page_of(&here, link, &found, &keys, old, wrong, wrong_old);
         show_as(StatusCode::UNPROCESSABLE_ENTITY, &page)
     };
     let Some(keeps_old) = old else {

@@ -71,7 +71,7 @@ impl Fixture {
         let store = Store::open(&database.url())
             .await
             .expect("the store opens on an empty database");
-        Self::fill(database, store).await
+        Self::fill(database, store.with_mail(true)).await
     }
 
     /// The same in a database that is already set up.

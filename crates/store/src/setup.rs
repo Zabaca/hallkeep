@@ -186,12 +186,11 @@ impl Store {
         let others = (all / 5).max(2);
         let signing_in = all.saturating_sub(judging + 2 * others).max(1);
         let options = PgConnectOptions::clone(&self.pool.connect_options());
-        Self::over_new(
-            options,
-            self.role,
-            self.patience,
-            [signing_in, judging, others],
-        )
+        let connections = [signing_in, judging, others];
+        Self {
+            sends_mail: self.sends_mail,
+            ..Self::over_new(options, self.role, self.patience, connections)
+        }
     }
 
     /// `connections` are those for signing in. There are half as many of each other kind.
@@ -245,6 +244,7 @@ impl Store {
             counting: Arc::new(Turns::with(half(signing_in))),
             people: Arc::new(Turns::with(half(signing_in))),
             asked_by: None,
+            sends_mail: false,
             memory: Arc::default(),
             pages: Arc::default(),
             #[cfg(any(test, feature = "testing"))]

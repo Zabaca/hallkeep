@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use hallkeep_core::{Acting, AppId, NotAllowed, OrganizationId, PersonId, SessionId, Word};
+use hallkeep_core::{Acting, AppId, Has, NotAllowed, OrganizationId, PersonId, SessionId, Word};
 use sqlx::postgres::PgArguments;
 use sqlx::query::QueryScalar;
 use sqlx::{AssertSqlSafe, Executor, PgConnection, Postgres, Row, Transaction};
@@ -19,6 +19,7 @@ use tokio::time::{Instant, sleep, timeout_at};
 use uuid::Uuid;
 
 use crate::error::{Error, Result};
+use crate::means::has;
 use crate::sessions::{not_disabled, still_open};
 use crate::turns::{Caller, Turn, Turns};
 use crate::{Lane, Store};
@@ -229,6 +230,8 @@ pub struct Tx<S> {
     by: Option<(PersonId, Option<SessionId>)>,
     /// On what word it is made, for every entry of the audit log that it writes.
     pub(crate) word: Word,
+    /// As in [`Store`].
+    pub(crate) sends_mail: bool,
 }
 
 /// Counts as an open transaction until it is dropped.
@@ -280,6 +283,7 @@ impl<S> Tx<S> {
             open: self.open,
             by: self.by,
             word: self.word,
+            sends_mail: self.sends_mail,
         }
     }
 
@@ -292,6 +296,7 @@ impl<S> Tx<S> {
             open: self.open,
             by: self.by,
             word: self.word,
+            sends_mail: self.sends_mail,
         })
     }
 
@@ -389,6 +394,19 @@ impl Tx<InOrganization> {
 }
 
 impl Tx<InOrganization> {
+    /// What somebody has to sign in with, asked in their own scope as in [`Tx::ask_as`]. An organization
+    /// may not see it, so it shows in nothing but what is decided by it.
+    pub(crate) async fn has_as(&mut self, id: PersonId) -> Result<Has> {
+        let there: Settings = AsPerson(id).into();
+        let back: Settings = self.scope.into();
+        self.inner.execute(AssertSqlSafe(there.sql())).await?;
+        let found = has(&mut self.inner, id, self.sends_mail).await;
+        let returned = self.inner.execute(AssertSqlSafe(back.sql())).await;
+        let found = found?;
+        returned?;
+        Ok(found)
+    }
+
     /// Which of these people are not disabled, asked in the scope of each and in one trip.
     pub(crate) async fn enabled(
         &mut self,
@@ -664,6 +682,7 @@ impl Store {
             open: Open::new(&self.open),
             by: None,
             word: Word::default(),
+            sends_mail: self.sends_mail,
         })
     }
 }

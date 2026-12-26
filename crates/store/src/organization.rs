@@ -7,10 +7,10 @@ use std::collections::{BTreeSet, HashMap};
 use hallkeep_core::{
     AccessId, Acting, Actor, AppId, AppRole, AppRoleChange, AppRow, Event, Failure, Given, Group,
     GroupChange, GroupId, KeyLowered, Listed, Made, Member, MembershipId, MembershipRow, Mention,
-    Method, Named, NewAppRole, OFFERS_TO_ONE, OFFERS_WAITING, Offer, OfferId, Once, OpenedApp,
-    Opening, OpeningFilter, OrganizationFailure, OrganizationId, OrganizationRow, Organizations,
-    Page, Permission, PersonId, REFUSED_FOR, Ref, Role, RoleId, Rules, RulesChange, RulesNow,
-    Served, Settings, SettingsChange, Thing, Through, judge_opening, would_let_in,
+    Named, NewAppRole, OFFERS_TO_ONE, OFFERS_WAITING, Offer, OfferId, Once, OpenedApp, Opening,
+    OpeningFilter, OrganizationFailure, OrganizationId, OrganizationRow, Organizations, Page,
+    Permission, PersonId, REFUSED_FOR, Ref, Role, RoleId, Rules, RulesChange, RulesNow, Served,
+    Settings, SettingsChange, Thing, Through, judge_opening, would_let_in,
 };
 use serde_json::Value;
 use sqlx::Row;
@@ -814,26 +814,10 @@ impl Tx<InOrganization> {
         }
     }
 
-    /// Whether someone has what it takes to sign in by these rules: a passkey, or a password or an
-    /// address of theirs, with a second step where one is asked for. An outside login is the
+    /// Whether someone has what it takes to sign in by these rules. An outside login is the
     /// organization's, and there is none yet (ticket 44).
     pub(crate) async fn has_means(&mut self, person: PersonId, rules: &Rules) -> Result<bool> {
-        let question = sqlx::query_scalar(
-            "SELECT ($2 AND EXISTS (SELECT FROM passkeys WHERE person_id = $1))
-                OR ((NOT $5 OR EXISTS (SELECT FROM second_steps WHERE person_id = $1
-                        AND kind = 'totp' AND confirmed_at IS NOT NULL))
-                    AND (($3 AND EXISTS (SELECT FROM passwords WHERE person_id = $1))
-                        OR ($4 AND EXISTS (SELECT FROM person_emails WHERE person_id = $1
-                            AND verified_at IS NOT NULL))))",
-        );
-        let may = |method| rules.methods.contains(&method);
-        let question = question
-            .bind(person.as_uuid())
-            .bind(may(Method::Passkey))
-            .bind(may(Method::Password))
-            .bind(may(Method::EmailCode))
-            .bind(rules.second_step);
-        self.ask_as(person, question).await
+        Ok(self.has_as(person).await?.can_meet(rules))
     }
 }
 
@@ -1418,7 +1402,7 @@ pub(crate) mod tests {
     use std::time::Instant;
 
     use hallkeep_core::{
-        AppChange, Decision, EntryFilter, GrantFilter, Holder, Management, Missing, NewKey,
+        AppChange, Decision, EntryFilter, GrantFilter, Holder, Management, Method, Missing, NewKey,
         NotAllowed, Reason, decide_access, decide_inside,
     };
     use time::Duration;
@@ -1880,6 +1864,40 @@ pub(crate) mod tests {
         let entries = store.entries(&operator, &kinds, page()).await.unwrap();
         assert_eq!(entries.items.len(), 2, "what was refused is not in the log");
         assert!(entries.items[1].details.contains("passkey, password"));
+    }
+
+    /// Refusal R19: a code that nobody sends lets no owner in, and neither does a password that there is no
+    /// address to type with.
+    #[tokio::test]
+    async fn rules_that_no_owner_can_meet_without_mail_or_an_address_are_refused() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let operator = Acting::operator(a.organization);
+        set_roles(&fixture, a, &a.member, &[Role::Owner]).await;
+        let owner = a.member.person.as_uuid();
+        let step =
+            format!("UPDATE second_steps SET confirmed_at = now() WHERE person_id = '{owner}'");
+        fixture.database.run(step).await;
+        let shut_out = failure(OrganizationFailure::RulesShutOutOwners);
+        let code = methods(&[Method::EmailCode]);
+        let without = store.with_mail(false);
+        let refused = without.change_rules(&operator, None, &code, now()).await;
+        assert_eq!(refused, Err(shut_out.clone()));
+        let changed = store.change_rules(&operator, None, &code, now()).await;
+        changed.unwrap();
+        // With those rules, someone else who only gets codes is no other owner without mail either.
+        set_roles(&fixture, a, &a.admin, &[Role::Owner]).await;
+        let last = a.admin.membership;
+        let taken = without.take_role(&operator, last, Role::Owner).await;
+        assert_eq!(taken.map(drop), Err(LAST_OWNER));
+        store.take_role(&operator, last, Role::Owner).await.unwrap();
+
+        let unread =
+            format!("UPDATE person_emails SET verified_at = NULL WHERE person_id = '{owner}'");
+        fixture.database.run(unread).await;
+        let password = methods(&[Method::Password]);
+        let refused = store.change_rules(&operator, None, &password, now()).await;
+        assert_eq!(refused, Err(shut_out));
     }
 
     /// Refusal R21: the role that counts is the one that whoever makes the rules has when they are made.

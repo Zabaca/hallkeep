@@ -544,6 +544,7 @@ mod tests {
         second_step: false,
         recovery_codes: 0,
         address: true,
+        gets_codes: true,
     };
 
     /// Proven and seen an hour ago.

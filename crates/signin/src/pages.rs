@@ -1,9 +1,11 @@
 //! What each page shows. The words are in `templates/`.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use askama::Template;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
-use hallkeep_core::{Home, Next, OwnMeans, RecoveryNeeds};
+use hallkeep_core::{Home, Next, OwnKey, OwnMeans, RecoveryNeeds};
 use time::{OffsetDateTime, UtcOffset};
 
 use crate::assets;
@@ -76,6 +78,51 @@ pub struct RecoveryAskedPage {
     pub frame: Frame,
 }
 
+/// The keys for agents that go back to someone who recovers.
+pub struct KeysShown {
+    pub count: usize,
+    /// The agents that have them, each once.
+    pub agents: Vec<String>,
+}
+
+impl KeysShown {
+    /// So many names are read in one sentence. More are behind a click.
+    const FEW: usize = 5;
+
+    pub fn of(keys: &[OwnKey]) -> Self {
+        let places: BTreeSet<_> = keys.iter().map(|key| &key.place).collect();
+        let mut counted = BTreeMap::new();
+        for key in keys {
+            *counted.entry((&key.agent, &key.place)).or_insert(0) += 1;
+        }
+        let name = |((agent, place), count): ((&String, &String), i32)| {
+            let mut name = agent.clone();
+            if places.len() > 1 {
+                name += &format!(" at {place}");
+            }
+            if count > 1 {
+                name += &format!(" ({count} keys)");
+            }
+            name
+        };
+        Self {
+            count: keys.len(),
+            agents: counted.into_iter().map(name).collect(),
+        }
+    }
+
+    pub fn are_few(&self) -> bool {
+        self.agents.len() <= Self::FEW
+    }
+
+    pub fn said(&self) -> String {
+        match self.count {
+            1 => "1 key for an agent was made in your name".to_owned(),
+            count => format!("{count} keys for agents were made in your name"),
+        }
+    }
+}
+
 #[derive(Template)]
 #[template(path = "recover.html")]
 pub struct RecoverPage {
@@ -84,6 +131,7 @@ pub struct RecoverPage {
     pub name: String,
     /// What has to be shown beside the link before anything is set up.
     pub needs: Option<RecoveryNeeds>,
+    pub keys: KeysShown,
     pub takes_password: bool,
     pub wrong: Option<Wrong>,
 }
@@ -99,6 +147,7 @@ pub struct RecoverPasswordPage {
     pub loses_step: bool,
     /// Whether they have a password, which this one takes the place of.
     pub had_password: bool,
+    pub keys: KeysShown,
     /// Whether what they had is to go on working, as far as they have said.
     pub old: Option<bool>,
     pub wrong: Option<&'static str>,

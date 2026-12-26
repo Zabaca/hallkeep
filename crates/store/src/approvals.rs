@@ -1,15 +1,17 @@
 //! What waits for a person's word, and the end of an agent (ticket 17).
 
 use hallkeep_core::{
-    Acting, AgentId, Approvals, Event, KeyId, KeysOf, Named, NotAllowed, Permission, Role,
+    Acting, Actor, AgentId, Approvals, Event, KeyId, KeysOf, MembershipId, Named, NotAllowed,
+    OrganizationId, OwnKey, Permission, PersonId, Role,
 };
 use sqlx::Row;
 use time::OffsetDateTime;
+use uuid::Uuid;
 
 use crate::Store;
 use crate::error::Result;
 use crate::manage::role_in;
-use crate::scope::{InOrganization, Tx};
+use crate::scope::{AsPerson, InOrganization, Tx};
 use crate::tokens::Ended;
 
 impl Tx<InOrganization> {
@@ -28,19 +30,15 @@ impl Tx<InOrganization> {
                 Some(id.as_uuid())
             }
         };
-        // One that has ended still says who made those that came from it.
+        // Each says itself whom it goes back to, also when the one that it was made with has ended. What
+        // the same agent made with a key of somebody else is not theirs.
         let rows = sqlx::query(
-            "WITH RECURSIVE theirs AS (
-                SELECT id, agent_id FROM keys
-                WHERE organization_id = $1 AND ($2::uuid IS NULL OR made_by_membership = $2)
-                UNION
-                SELECT k.id, k.agent_id FROM keys k JOIN theirs t ON k.made_by_agent = t.agent_id
-                WHERE k.organization_id = $1)
-            SELECT k.id, k.agent_id, a.name::text AS agent_name, r.key::text AS role
-            FROM keys k JOIN theirs USING (id)
+            "SELECT k.id, k.agent_id, a.name::text AS agent_name, r.key::text AS role
+            FROM keys k
             JOIN agents a ON a.organization_id = k.organization_id AND a.id = k.agent_id
             JOIN roles r ON r.organization_id = a.organization_id AND r.id = a.role_id
             WHERE k.organization_id = $1 AND k.ended_at IS NULL AND k.expires_at > $3
+                AND ($2::uuid IS NULL OR coalesce(k.made_by_membership, k.goes_back_to) = $2)
             ORDER BY k.id",
         )
         .bind(self.organization())
@@ -58,6 +56,84 @@ impl Tx<InOrganization> {
         });
         keys.collect()
     }
+
+    /// Ends each of these that has not ended yet, and writes it down.
+    async fn end_each(
+        &mut self,
+        keys: Vec<(KeyId, Named<AgentId>, Role)>,
+        by: Actor,
+        now: OffsetDateTime,
+    ) -> Result<Vec<KeyId>> {
+        let mut ended = Vec::with_capacity(keys.len());
+        for (key, agent, _) in keys {
+            if self.mark_key_ended(key, now).await? {
+                self.record(by, &Event::KeyEnded { agent, key }).await?;
+                ended.push(key);
+            }
+        }
+        Ok(ended)
+    }
+}
+
+/// A person's own keys, wherever they belong.
+impl Tx<AsPerson> {
+    /// Their memberships that have not ended, with the titles of the organizations, in the order in which
+    /// these are held.
+    async fn own_places(&mut self) -> Result<Vec<(OrganizationId, MembershipId, String)>> {
+        let rows: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
+            "SELECT m.organization_id, m.id, o.title::text FROM memberships m
+            JOIN organizations o ON o.id = m.organization_id
+            WHERE m.person_id = $1 AND m.ended_at IS NULL ORDER BY m.organization_id",
+        )
+        .bind(self.person())
+        .fetch_all(self.connection())
+        .await?;
+        let place = |(organization, membership, title)| {
+            let organization = OrganizationId::from_uuid(organization);
+            (organization, MembershipId::from_uuid(membership), title)
+        };
+        Ok(rows.into_iter().map(place).collect())
+    }
+
+    /// Waits for the change that is being made in each of their organizations, and lets no other begin.
+    /// It comes before the person is held, as in every change. So no key is made while theirs are ended.
+    pub(crate) async fn hold_places(mut self) -> Result<Self> {
+        let person = PersonId::from_uuid(self.person());
+        let places = self.own_places().await?;
+        let mut tx = self.anywhere();
+        for (organization, _, _) in places {
+            let mut there = tx.in_organization(organization).await?;
+            there.hold().await?;
+            tx = there.anywhere();
+        }
+        tx.as_person(person).await
+    }
+
+    /// The keys that go back to them, with the agents and the organizations. With `end` they end here,
+    /// and each organization has it in its log.
+    pub(crate) async fn own_keys(
+        mut self,
+        end: bool,
+        now: OffsetDateTime,
+    ) -> Result<(Self, Vec<OwnKey>)> {
+        let person = PersonId::from_uuid(self.person());
+        let places = self.own_places().await?;
+        let (mut tx, mut found) = (self.anywhere(), Vec::new());
+        for (organization, membership, place) in places {
+            let mut there = tx.in_organization(organization).await?;
+            let keys = there.keys_of(KeysOf::Person(membership), now).await?;
+            found.extend(keys.iter().map(|(_, agent, _)| OwnKey {
+                agent: agent.name.clone(),
+                place: place.clone(),
+            }));
+            if end {
+                let by = Actor::Person(membership);
+                there.end_each(keys, by, now).await?;
+            }
+            tx = there.anywhere();
+        }
+        Ok((tx.as_person(person).await?, found))
+    }
 }
 
 impl Approvals for Store {
@@ -72,14 +148,7 @@ impl Approvals for Store {
             if keys.iter().any(|(_, _, role)| !own.reaches(*role)) {
                 return Err(NotAllowed::AboveOwnRole.into());
             }
-            let mut ended = Vec::with_capacity(keys.len());
-            for (key, agent, _) in keys {
-                if tx.mark_key_ended(key, now).await? {
-                    let event = Event::KeyEnded { agent, key };
-                    tx.record(by.actor(), &event).await?;
-                    ended.push(key);
-                }
-            }
+            let ended = tx.end_each(keys, by.actor(), now).await?;
             Ok((tx, ended, Ended::no_access()))
         })
         .await
@@ -99,7 +168,7 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use hallkeep_core::{Made, Management, MembershipId, NewKey, decide_key};
+    use hallkeep_core::{Made, Management, NewKey, decide_key};
     use tokio::task::JoinSet;
 
     use super::*;
@@ -130,12 +199,15 @@ mod tests {
             let acting = decide_key(store, [number; 32], now).await.unwrap();
             acting.map_err(|refused| refused.to_string())
         };
-        // The admin's, one made with it, and one made with that.
+        // The admin's, one made with it, and one made with that. The first agent has another key, from
+        // someone else, and what it makes with that is not the admin's.
         let first = make(&admin, "one", 101).await;
         let second = make(&with(101).await.unwrap(), "two", 102).await;
         store.end_key(&owner, first, now).await.unwrap();
         let third = make(&with(102).await.unwrap(), "three", 103).await;
         let another = make(&owner, "four", 104).await;
+        make(&owner, "one", 105).await;
+        make(&with(105).await.unwrap(), "five", 106).await;
 
         let nobody = store.end_keys(&owner, KeysOf::Person(MembershipId::new()), now);
         assert!(nobody.await.is_err());
@@ -143,6 +215,7 @@ mod tests {
         let ended = store.end_keys(&owner, theirs, now).await;
         assert_eq!(ended, Ok(vec![second, third]));
         assert!(with(102).await.is_err() && with(103).await.is_err());
+        assert!(with(105).await.is_ok() && with(106).await.is_ok());
         assert_eq!(store.end_keys(&owner, theirs, now).await, Ok(vec![]));
 
         // Nothing ends when one is above whoever asks.
@@ -159,7 +232,7 @@ mod tests {
             .end_keys(&by, KeysOf::Organization, now)
             .await
             .unwrap();
-        assert!(ended.contains(&another) && ended.len() == 2, "{ended:?}");
+        assert!(ended.contains(&another) && ended.len() == 4, "{ended:?}");
         assert!(with(104).await.is_err());
         let refused = store.end_keys(&by, KeysOf::Organization, now).await;
         assert_eq!(refused, Err(Error::NotAllowed(NotAllowed::Permission)));
@@ -169,7 +242,7 @@ mod tests {
         assert_eq!(working(a.organization).await, "0");
         assert_eq!(working(b.organization).await, "1");
         let noted = "SELECT count(*) FROM audit_log WHERE kind = 'key_ended'";
-        assert_eq!(fixture.database.value(noted).await, "5");
+        assert_eq!(fixture.database.value(noted).await, "7");
     }
 
     /// Whoever has stolen a key makes others with it, and more with those, while an owner ends them all.

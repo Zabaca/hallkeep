@@ -38,6 +38,8 @@ pub struct Has {
     pub recovery_codes: usize,
     /// Whether an address was shown to be theirs. Without one there is no signing in with a password.
     pub address: bool,
+    /// Whether a code can be sent to it: there is one, and Hallkeep has a mail server.
+    pub gets_codes: bool,
 }
 
 impl Rules {
@@ -74,30 +76,28 @@ pub(crate) fn asked_of_own<'a>(rules: impl IntoIterator<Item = &'a Rules>) -> Ve
 
 impl Has {
     /// Whether they could satisfy these with what they have.
-    pub(crate) fn can_meet(&self, rules: &Rules) -> bool {
-        let has_two = !rules.second_step || self.second_step;
-        rules.methods.iter().any(|method| match method {
-            Method::Passkey => self.passkeys > 0,
-            Method::Password => self.password_since.is_some() && self.address && has_two,
-            Method::EmailCode => self.address && has_two,
-            Method::OutsideLogin => false,
-        })
+    pub fn can_meet(&self, rules: &Rules) -> bool {
+        self.first_for(rules).is_some()
+    }
+
+    /// Whether they have a password, and an address to type it with.
+    fn has_password(&self) -> bool {
+        self.password_since.is_some() && self.address
     }
 
     /// Whether they can still sign in with this, and do so as each of their organizations wants or then
     /// set up what is missing there. Nothing is removed that would make this false: see
-    /// [`MeansChange`]. `codes` is whether codes can be sent.
-    pub fn lets_them_in(&self, belongs_to: &[RulesRow], codes: bool) -> bool {
+    /// [`MeansChange`].
+    pub fn lets_them_in(&self, belongs_to: &[RulesRow]) -> bool {
         if self.passkeys > 0 {
             return true;
         }
         let asked = asked_of_own(belongs_to.iter().map(|row| &row.rules));
         let needs_two = asked.iter().any(Rules::asks_for_two);
-        let takes_codes = codes
-            && asked
-                .iter()
-                .any(|rules| rules.methods.contains(&Method::EmailCode));
-        let first = self.address && (self.password_since.is_some() || takes_codes);
+        let takes_codes = asked
+            .iter()
+            .any(|rules| rules.methods.contains(&Method::EmailCode));
+        let first = self.has_password() || (self.gets_codes && takes_codes);
         first && (!needs_two || self.second_step)
     }
 
@@ -164,18 +164,14 @@ pub enum Next {
 }
 
 impl Has {
-    /// The first of their own means that these rules take. `codes` is whether codes can be sent.
-    fn first_for(&self, rules: &Rules, codes: bool) -> Option<Show> {
+    /// The first of their own means that these rules take.
+    fn first_for(&self, rules: &Rules) -> Option<Show> {
         let has_two = !rules.second_step || self.second_step;
-        let has_password = self.password_since.is_some() && self.address;
+        let (password, code) = (self.has_password() && has_two, self.gets_codes && has_two);
         [
             (Method::Passkey, self.passkeys > 0, Show::Passkey),
-            (Method::Password, has_password && has_two, Show::Password),
-            (
-                Method::EmailCode,
-                self.address && codes && has_two,
-                Show::EmailCode,
-            ),
+            (Method::Password, password, Show::Password),
+            (Method::EmailCode, code, Show::EmailCode),
         ]
         .into_iter()
         .find(|(method, has, _)| *has && rules.methods.contains(method))
@@ -184,7 +180,7 @@ impl Has {
 
     /// What opens an organization that said that this is missing. It is exactly what that one asks for,
     /// and nothing more. None when there is nothing they can do about it themselves.
-    pub fn next_for(&self, rules: &Rules, missing: &Missing, codes: bool) -> Option<Next> {
+    pub fn next_for(&self, rules: &Rules, missing: &Missing) -> Option<Next> {
         if rules.unread {
             return None;
         }
@@ -192,14 +188,14 @@ impl Has {
         if *missing == Missing::SecondStep && self.second_step {
             return Some(Next::Show(Show::SecondStep));
         }
-        if let Some(show) = self.first_for(&rules, codes) {
+        if let Some(show) = self.first_for(&rules) {
             return Some(Next::Show(show));
         }
         let one_step = Rules {
             second_step: false,
             ..rules.clone()
         };
-        if self.first_for(&one_step, codes).is_some() {
+        if self.first_for(&one_step).is_some() {
             Some(Next::SetUp(SetUp::SecondStep))
         } else if rules.methods.contains(&Method::Passkey) {
             Some(Next::SetUp(SetUp::Passkey))
@@ -213,12 +209,7 @@ impl Has {
     /// What to ask someone for next, until [`crate::decide_fully_signed_in`] agrees. `recent` is what
     /// they showed lately. Nothing in it is asked for again, so this comes to an end. None when they have
     /// nothing else that would do.
-    pub fn next_of_own(
-        &self,
-        belongs_to: &[RulesRow],
-        recent: &[Proven],
-        codes: bool,
-    ) -> Option<Show> {
+    pub fn next_of_own(&self, belongs_to: &[RulesRow], recent: &[Proven]) -> Option<Show> {
         let shown = |by| recent.contains(&Proven::SignIn(by));
         let passkey = shown(SignedInBy::Passkey);
         let (password, code) = (shown(SignedInBy::Password), shown(SignedInBy::EmailCode));
@@ -243,7 +234,7 @@ impl Has {
             let one = (password && takes(Method::Password)) || (code && takes(Method::EmailCode));
             let is_met =
                 (passkey && takes(Method::Passkey)) || (one && (second || !rules.second_step));
-            (!is_met).then(|| self.first_for(&rules, codes)).flatten()
+            (!is_met).then(|| self.first_for(&rules)).flatten()
         });
         if let Some(show) = wanted.into_iter().find(is_new) {
             return Some(show);
@@ -263,7 +254,7 @@ impl Has {
             ..usual.clone()
         };
         let all = [&usual, &password_alone, &mail];
-        let mut all = all.iter().filter_map(|rules| self.first_for(rules, codes));
+        let mut all = all.iter().filter_map(|rules| self.first_for(rules));
         all.find(is_new).filter(|_| !passkey)
     }
 }
@@ -467,6 +458,15 @@ impl NewMeans {
     }
 }
 
+/// A key that goes back to someone: they made it, or it was made with one that does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnKey {
+    /// The name of the agent that has it.
+    pub agent: String,
+    /// The title of the organization.
+    pub place: String,
+}
+
 /// How a recovery ends.
 #[derive(Clone)]
 pub struct RecoverWith {
@@ -475,8 +475,8 @@ pub struct RecoverWith {
     pub person: PersonId,
     pub means: NewMeans,
     /// Whether what they had goes on working, but for what the new way in takes the place of. Otherwise
-    /// all of it goes, and so do the sign-ins to apps that would outlast signing out: the person says
-    /// that someone else may have had their things.
+    /// all of it goes, and so do the sign-ins to apps that would outlast signing out and the keys that
+    /// go back to them: the person says that someone else may have had their things.
     pub keeps_old: bool,
     /// The letter that says so.
     pub letter: Option<NewJob>,
@@ -687,12 +687,11 @@ pub trait Means: Storage {
 
     /// Makes a change for someone who has shown all that it takes to be them. When it takes something
     /// away, or changes the password, it ends all their other sessions, the recovery links that wait and
-    /// any second step that was begun. `codes` is whether codes can be sent, which is a way in as well.
+    /// any second step that was begun.
     fn change_means(
         &self,
         by: &FullySignedIn,
         change: &MeansChange,
-        codes: bool,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Changed, Self::Error>> + Send;
 
@@ -718,6 +717,13 @@ pub trait Means: Storage {
         browser: [u8; 32],
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Option<Recovering>, Self::Error>> + Send;
+
+    /// The keys that go back to someone in all their organizations and work now.
+    fn own_keys(
+        &self,
+        person: PersonId,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Vec<OwnKey>, Self::Error>> + Send;
 
     /// Notes that a second step was shown on the page of a link, for this browser alone.
     fn shown_in_recovery(
@@ -769,6 +775,7 @@ mod tests {
         Has {
             password_since: Some(NOW - Duration::DAY),
             address: true,
+            gets_codes: true,
             ..Has::default()
         }
     }
@@ -786,6 +793,7 @@ mod tests {
         };
         let address = Has {
             address: true,
+            gets_codes: true,
             ..Has::default()
         };
         let with_step = Has {
@@ -794,6 +802,7 @@ mod tests {
         };
         let no_address = Has {
             address: false,
+            gets_codes: false,
             ..with_step
         };
         for (has, belongs_to, is_in) in [
@@ -816,16 +825,23 @@ mod tests {
         ] {
             let belongs_to: Vec<_> = belongs_to.into_iter().cloned().collect();
             assert_eq!(
-                has.lets_them_in(&belongs_to, true),
+                has.lets_them_in(&belongs_to),
                 is_in,
                 "{has:?} {belongs_to:?}"
             );
         }
         // Where no mail is sent a code is no way in, and all else is as it was.
-        assert!(!address.lets_them_in(std::slice::from_ref(&codes), false));
-        assert!(password().lets_them_in(&[codes], false));
-        assert!(with_step.lets_them_in(std::slice::from_ref(&usual), false));
-        assert!(passkey.lets_them_in(&[usual], false));
+        let unsent = |has| Has {
+            gets_codes: false,
+            ..has
+        };
+        let strict = row(&[EmailCode], true);
+        assert!(with_step.can_meet(&strict.rules) && !unsent(with_step).can_meet(&strict.rules));
+        assert!(!no_address.can_meet(&usual.rules));
+        assert!(!unsent(address).lets_them_in(std::slice::from_ref(&codes)));
+        assert!(unsent(password()).lets_them_in(&[codes]));
+        assert!(unsent(with_step).lets_them_in(std::slice::from_ref(&usual)));
+        assert!(unsent(passkey).lets_them_in(&[usual]));
     }
 
     #[test]
@@ -956,6 +972,7 @@ mod tests {
         let passkey = Has {
             passkeys: 1,
             address: true,
+            gets_codes: true,
             ..Has::default()
         };
         let with_step = Has {
@@ -1021,16 +1038,20 @@ mod tests {
             (&[EmailCode], false, nothing, &method, None),
         ] {
             let rules = row(methods, second_step).rules;
-            let found = has.next_for(&rules, missing, true);
+            let found = has.next_for(&rules, missing);
             assert_eq!(found, next, "{rules:?} {has:?} {missing:?}");
         }
-        assert_eq!(passkey.next_for(&Rules::unreadable(), &method, true), None);
+        assert_eq!(passkey.next_for(&Rules::unreadable(), &method), None);
         let mailed = row(&[EmailCode], false).rules;
-        assert_eq!(passkey.next_for(&mailed, &method, false), None);
+        let unsent = Has {
+            gets_codes: false,
+            ..passkey
+        };
+        assert_eq!(unsent.next_for(&mailed, &method), None);
     }
 
     /// Everything that someone could show here at all.
-    fn all_of(has: &Has, codes: bool) -> Vec<Proven> {
+    fn all_of(has: &Has) -> Vec<Proven> {
         let mut all = Vec::new();
         if has.passkeys > 0 {
             all.push(Proven::SignIn(SignedInBy::Passkey));
@@ -1038,7 +1059,7 @@ mod tests {
         if has.password_since.is_some() && has.address {
             all.push(Proven::SignIn(SignedInBy::Password));
         }
-        if has.address && codes {
+        if has.gets_codes {
             all.push(Proven::SignIn(SignedInBy::EmailCode));
         }
         if has.second_step && !all.is_empty() {
@@ -1077,6 +1098,7 @@ mod tests {
                 passkeys, second_step, address,
                 password_since: has_password.then_some(NOW - Duration::DAY),
                 recovery_codes: 0,
+                gets_codes: address && codes,
             };
             let is_in = |shown: &[Proven]| {
                 let session = crate::SessionRow {
@@ -1086,11 +1108,11 @@ mod tests {
                 };
                 session.fully_signed_in(&rules, &has, NOW).is_ok()
             };
-            let all = all_of(&has, codes);
+            let all = all_of(&has);
             let first = all.get(begins_with).filter(|proven| matches!(proven, Proven::SignIn(_)));
             let mut shown: Vec<_> = first.copied().into_iter().collect();
             while !is_in(&shown) {
-                let Some(next) = has.next_of_own(&belongs_to, &shown, codes) else {
+                let Some(next) = has.next_of_own(&belongs_to, &shown) else {
                     prop_assert!(!is_in(&all), "{:?} would do for {:?}", all, belongs_to);
                     break;
                 };

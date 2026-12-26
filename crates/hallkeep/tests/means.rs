@@ -1327,3 +1327,68 @@ async fn no_clock_tells_a_known_address_from_an_unknown_one() {
         assert!(sure < 4.0, "{path}: {sure}");
     }
 }
+
+/// Agents may depend on a key, so what goes is named before the choice.
+#[tokio::test]
+async fn whoever_recovers_is_told_which_keys_go() {
+    let mut place = Place::with_a_password().await;
+    place.kim().await;
+    place.run(KIM_IS_ADMIN).await;
+    place.rules(TWO_STEPS).await;
+    let mut kim = place.server.browser();
+    password(&mut kim, KIM, PASSWORD).await.onward();
+    let page = asks_for_a_code(&mut kim, KIM).await;
+    let digits = digits_in(&place.letter(KIM, 0).await);
+    kim.fill_in(&page, &[("code", &digits)]).await.onward();
+    second_step(&mut kim).await;
+    let here = "/api/v1/organizations/northwind-dental";
+    let http = reqwest::Client::new();
+    let mut keys = Vec::new();
+    for agent in ["deploy", "backup"] {
+        let new = json!({ "agent": agent, "role": "auditor" });
+        let made = kim.post(&format!("{here}/keys"), &new).await.json();
+        keys.push(made["secret"].as_str().unwrap().to_owned());
+    }
+    let url = format!("{}{here}/apps", place.server.base);
+    let asks = async |key: &String| {
+        let asked = http.get(&url).bearer_auth(key).send().await.unwrap();
+        asked.status().as_u16()
+    };
+    assert_eq!(asks(&keys[0]).await, 200);
+
+    // A link that is short of something says nothing of them.
+    let mut own = place.server.browser();
+    own.fill_in("/recover", &[("address", KIM)]).await.onward();
+    let short = own
+        .get(&recovery_link_in(&place.letter(KIM, 1).await))
+        .await;
+    assert!(!short.body.contains("deploy"), "{}", short.body);
+
+    let named = "2 keys for agents were made in your name: backup, deploy.";
+    for (at, (old, status)) in [("keep", 200), ("remove", 401)].into_iter().enumerate() {
+        let kim = place.value("SELECT md5('kim here')::uuid").await;
+        let start = format!("{here}/people/{kim}/recovery");
+        assert_eq!(place.browser.post(&start, &json!({})).await.status, 200);
+        let link = recovery_link_in(&place.letter(KIM, 2 + 2 * at).await);
+        for path in [link.clone(), format!("{link}/password")] {
+            let page = own.get(&path).await.body;
+            assert!(page.contains(named), "{page}");
+            assert!(page.contains("Those keys stop working."), "{page}");
+            assert!(page.contains("go on, and so do those keys."), "{page}");
+        }
+        place.all_sent().await;
+        let sent = [("password", "eight red kites here"), ("old", old)];
+        let done = own.fill_in(&format!("{link}/password"), &sent).await;
+        assert_eq!(done.onward(), "/");
+        let letter = place.letter(KIM, 3 + 2 * at).await;
+        let is_said = letter.contains("have stopped working too");
+        assert_eq!(is_said, old == "remove", "{letter}");
+        for key in &keys {
+            assert_eq!(asks(key).await, status, "{old}");
+        }
+    }
+    let log =
+        "SELECT string_agg(actor_name || ' ' || (details -> 'agent' ->> 'name'), ', ' ORDER BY id)
+        FROM audit_log WHERE kind = 'key_ended' AND organization_id IS NOT NULL";
+    assert_eq!(place.value(log).await, "Kim Aziz deploy, Kim Aziz backup");
+}

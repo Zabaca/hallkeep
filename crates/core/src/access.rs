@@ -1103,14 +1103,16 @@ mod tests {
             any::<bool>(),
             0..2_usize,
             any::<bool>(),
+            any::<bool>(),
         )
             .prop_map(
-                |(passkeys, set, second_step, recovery_codes, address)| Has {
+                |(passkeys, set, second_step, recovery_codes, address, mail)| Has {
                     passkeys,
                     password_since: set.map(|minutes| NOW - Duration::minutes(minutes)),
                     second_step,
                     recovery_codes,
                     address,
+                    gets_codes: address && mail,
                 },
             )
     }

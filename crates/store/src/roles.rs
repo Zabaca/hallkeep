@@ -175,10 +175,7 @@ impl Tx<InOrganization> {
         let role = if by.organization().as_uuid() != organization {
             None
         } else {
-            sqlx::query("SELECT FROM organizations WHERE id = $1 FOR NO KEY UPDATE")
-                .bind(organization)
-                .execute(self.connection())
-                .await?;
+            self.hold().await?;
             match (by.actor(), by.through()) {
                 (Actor::Person(id), Through::Session { person, session })
                     if self.is_enabled(person).await?
@@ -202,6 +199,15 @@ impl Tx<InOrganization> {
         };
         role.filter(|role| role.may(permission))
             .ok_or_else(|| NotAllowed::Permission.into())
+    }
+
+    /// Waits until no other change is being made in this organization, and lets none begin.
+    pub(crate) async fn hold(&mut self) -> Result<()> {
+        sqlx::query("SELECT FROM organizations WHERE id = $1 FOR NO KEY UPDATE")
+            .bind(self.organization())
+            .execute(self.connection())
+            .await?;
+        Ok(())
     }
 
     /// What a key does now, with its agent's role and its makers' looked at, and the person it goes back
