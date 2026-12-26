@@ -92,11 +92,18 @@ if [ "$passes" -eq 2 ]; then
   # many elsewhere that are about the same.
   names="$(sed -nE 's#^crates/[^/]+/src/([^:]+)\.rs:.*#\1#p' "$first/share.txt" |
     tr '/' '\n' | sort -u | sed -E '/^(lib|main|mod)$/d; s/.*/test(~&)/' | paste -sd '|' -)"
+  # Those that go through all of crates/oidc are the program crates/hallkeep/tests/oidc.rs, and their
+  # own names do not say so. They are many, so the quick ones go before them.
+  programs="$(sed -nE 's#^crates/([^/]+)/src/([^:]+)\.rs:.*#\1/\2#p' "$first/share.txt" |
+    tr '/-' '\n_' | sort -u | while read -r name; do
+      [ ! -e "crates/hallkeep/tests/$name.rs" ] || echo "binary(=$name)"
+    done | paste -sd '|' -)"
   {
     cat .config/nextest.toml
-    if [ -n "$names" ]; then
-      printf '\n[[profile.mutants.overrides]]\nfilter = "%s"\npriority = 100\n' "$names"
-    fi
+    # Of two that fit a test the first one counts.
+    override='\n[[profile.mutants.overrides]]\nfilter = "%s"\npriority = %s\n'
+    [ -z "$names" ] || printf "$override" "$names" 100
+    [ -z "$programs" ] || printf "$override" "$programs" 40
   } >"$first/nextest.toml"
 
   # A test that fails on the code as it is would make every mutant look caught. cargo mutants tries
