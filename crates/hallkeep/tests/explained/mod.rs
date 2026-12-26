@@ -1716,8 +1716,60 @@ async fn how_to_sign_in_is_said_by_the_rules_of_now() {
     let rules = "hallkeep rules change --method passkey --method password --second-step false";
     world.helper.good(rules);
     let told = world.helper.explain(&second);
-    told.has(&["Open Wiki again and sign in."]);
+    told.has(&["Open Wiki again and sign in with a passkey or a password."]);
     assert!(!told.said.contains("after a second step"), "{}", told.said);
+}
+
+/// Someone whose sign-in is over, and who would be sent back with the passkey that they came with.
+#[tokio::test]
+async fn nobody_is_sent_to_sign_in_in_a_way_that_counts_no_more() {
+    let mut world = World::new().await;
+    let set = async |world: &World, rules: Value| {
+        let sql = format!("UPDATE organizations SET rules = '{rules}'");
+        world.run(&sql).await;
+    };
+    let ran_out = world
+        .is_refused(&Reason::ProofMissing(Missing::SignIn))
+        .await;
+    set(&world, json!({})).await;
+    let tokens = world.tokens().await;
+    for access in ["remove", "grant"] {
+        let line = format!("hallkeep access {access} --app wiki --person robin@example.com");
+        world.helper.good(&line);
+    }
+    let taken = world.refresh(&tokens, &[]).await;
+    world.tokens().await;
+    let references = [&ran_out, &taken].map(|page| reference_in(page).unwrap());
+    let all_have = |world: &World, says: &str, is_right: bool| {
+        for reference in &references {
+            let told = world.helper.explain(reference);
+            told.has(&[says]);
+            assert_eq!(told.said.contains(NOT_WRONG), is_right, "{}", told.said);
+            let no_more = "How they signed in before is not enough here any more";
+            assert_eq!(told.said.contains(no_more), !is_right, "{}", told.said);
+        }
+    };
+    let as_before = "Open Wiki again and sign in. Nothing";
+    all_have(&world, as_before, true);
+    for (rules, says) in [
+        (
+            json!({ "methods": ["password"] }),
+            "sign in with a password and then a second step. How",
+        ),
+        (
+            json!({ "methods": ["password"], "second_step": false }),
+            "sign in with a password. How",
+        ),
+        (
+            json!({ "methods": ["password", "outside_login"] }),
+            "sign in with a password or an outside login, and a second step after a password. How",
+        ),
+    ] {
+        set(&world, rules).await;
+        all_have(&world, says, false);
+    }
+    set(&world, json!({ "methods": ["password", "passkey"] })).await;
+    all_have(&world, as_before, true);
 }
 
 /// An app that had shown its secret is not said to be anyone.

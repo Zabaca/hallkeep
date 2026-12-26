@@ -229,7 +229,7 @@ impl Method {
     }
 
     /// A passkey asks for the finger or PIN as well, and an outside login has its own rules.
-    fn is_enough_alone(self) -> bool {
+    pub fn is_enough_alone(self) -> bool {
         matches!(self, Self::Passkey | Self::OutsideLogin)
     }
 }
@@ -437,6 +437,17 @@ impl AppSessionRow {
     }
 }
 
+impl Rules {
+    /// Whether somebody who proves the same again gets into this organization, or what they lack. It is
+    /// the decision that says so.
+    pub fn take(&self, organization: OrganizationId, proven: &[Proven]) -> Result<(), Missing> {
+        let now = OffsetDateTime::UNIX_EPOCH;
+        let proofs = proven.iter().map(|proven| ProofRow::new(*proven, now));
+        let counts = |proven: Proven| proven.counts_for(organization);
+        counted(proofs.collect(), counts, self).map(|_| ())
+    }
+}
+
 /// Holds proofs that are recent enough against an organization's rules. `counts` says which of them
 /// mean anything there.
 ///
@@ -548,6 +559,32 @@ mod tests {
             methods: methods.iter().copied().collect(),
             second_step,
             ..Rules::default()
+        }
+    }
+
+    #[test]
+    fn rules_take_the_same_again_only_while_it_is_enough() {
+        let (here, elsewhere) = (OrganizationId::new(), OrganizationId::new());
+        let outside = |of| Proven::SignIn(SignedInBy::OutsideLogin(of));
+        let method = |methods: &[Method]| Err(Missing::Method(methods.iter().copied().collect()));
+        let (passkey, password) = (Method::Passkey, Method::Password);
+        for (methods, second_step, proven, taken) in [
+            (&[passkey, password][..], true, &[PASSKEY][..], Ok(())),
+            (&[password], true, &[PASSKEY], method(&[password])),
+            (&[password], true, &[PASSWORD], Err(Missing::SecondStep)),
+            (&[password], true, &[PASSWORD, TOTP], Ok(())),
+            (&[password], false, &[PASSWORD], Ok(())),
+            (&[password], false, &[TOTP], Err(Missing::SignIn)),
+            (&[Method::OutsideLogin], true, &[outside(here)], Ok(())),
+            (
+                &[Method::OutsideLogin],
+                true,
+                &[outside(elsewhere)],
+                method(&[Method::OutsideLogin]),
+            ),
+        ] {
+            let rules = rules(methods, second_step);
+            assert_eq!(rules.take(here, proven), taken, "{rules:?} {proven:?}");
         }
     }
 

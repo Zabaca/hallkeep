@@ -577,7 +577,7 @@ impl<'a> Teller<'a> {
     /// What there is to do about it.
     fn fix_now(&self, now: InTheWay<'_>) -> Fix {
         match now {
-            InTheWay::Refused(reason) => self.fix_refused(reason),
+            InTheWay::Refused(reason) => self.fix_refused(reason, None),
             InTheWay::Removed(Some(now)) => elsewhere(
                 WhoFixes::AppKeeper,
                 format!(
@@ -612,6 +612,41 @@ impl<'a> Teller<'a> {
             (Some(Ok(_)), Some(_)) => " Nothing is set up wrong.",
             _ => "",
         }
+    }
+
+    /// To open the app again, and what to add when that is all there is to do. Where how they signed in
+    /// before is not known to be enough by the rules of now, it is said what is.
+    fn sign_in_again(&self, attempt: Option<&Attempted>) -> (String, &'static str) {
+        let app = self.app();
+        let before = attempt.and_then(|attempt| attempt.opened.as_ref());
+        let before = before.map(|(_, with)| with);
+        // Rules that nobody can meet are what is to be mended first.
+        let rules = self.found.rules.as_ref();
+        let Some(rules) = rules.filter(|rules| rules.fault().is_none()) else {
+            return (format!("Open {app} again and sign in."), "");
+        };
+        let counts = before.map(|with| rules.take(self.by.organization(), with).is_ok());
+        if counts == Some(true) {
+            let again = format!("Open {app} again and sign in.");
+            return (again, self.nothing_is_wrong());
+        }
+        let ways = |ways: &mut dyn Iterator<Item = &Way>| either(ways.map(|way| way_in(*way)));
+        let mut again = format!(
+            "Open {app} again and sign in with {}",
+            ways(&mut rules.methods.iter())
+        );
+        let needs_more = |way: &&Way| rules.second_step && !way.is_enough_alone();
+        if rules.methods.iter().all(|way| needs_more(&way)) {
+            again.push_str(" and then a second step");
+        } else if rules.methods.iter().any(|way| needs_more(&way)) {
+            let after = ways(&mut rules.methods.iter().filter(needs_more));
+            again.push_str(&format!(", and a second step after {after}"));
+        }
+        again.push('.');
+        if counts.is_some() {
+            again.push_str(" How they signed in before is not enough here any more.");
+        }
+        (again, "")
     }
 
     /// What had ended the sign-in that the app came for.
@@ -652,6 +687,7 @@ impl<'a> Teller<'a> {
     /// The app came for a sign-in that was over. What to do is for what ended it.
     fn fix_over(&self, attempt: Option<&Attempted>) -> Option<Fix> {
         let app = self.app();
+        let (again, nothing_is_wrong) = self.sign_in_again(attempt);
         let more = match attempt.and_then(|attempt| attempt.ended) {
             Some((_, EndedBy::TokenTwice)) => return self.fix(&Cause::Replayed, attempt),
             Some((_, EndedBy::Code(why))) => {
@@ -661,14 +697,13 @@ impl<'a> Teller<'a> {
                 " If nobody signed out of it, look in the log of {app} at that time why it did."
             ),
             Some((_, EndedBy::AppOff | EndedBy::MembershipEnded | EndedBy::AccessTaken)) => {
-                self.nothing_is_wrong().to_owned()
+                nothing_is_wrong.to_owned()
             }
             None => format!(
                 " If it goes on and nobody signs out, look in the log of {app} what it did before."
             ),
         };
-        let detail = format!("Open {app} again and sign in.{more}");
-        Some(elsewhere(WhoFixes::Person, detail))
+        Some(elsewhere(WhoFixes::Person, again + &more))
     }
 
     /// When the app got somebody in after this, which it could not have with what is wrong here.
@@ -1055,7 +1090,7 @@ impl<'a> Teller<'a> {
         let keeper = |detail: String| Some(elsewhere(WhoFixes::AppKeeper, detail));
         let again = "Then open the app again, from its beginning.";
         match cause {
-            Cause::Refused(reason) => Some(self.fix_refused(reason)),
+            Cause::Refused(reason) => Some(self.fix_refused(reason, attempt)),
             // Only the organization that the app belongs to sees what it sent, and can change it.
             Cause::Request(..) if self.is_anothers() => Some(elsewhere(
                 WhoFixes::OtherOrganization,
@@ -1111,7 +1146,8 @@ impl<'a> Teller<'a> {
                 )),
                 RequestFault::CodeOver | RequestFault::RefreshOver => self.fix_over(attempt),
                 RequestFault::RefreshExpired => {
-                    Some(elsewhere(WhoFixes::Person, format!("Open {app} again and sign in.{}", self.nothing_is_wrong())))
+                    let (again, nothing_is_wrong) = self.sign_in_again(attempt);
+                    Some(elsewhere(WhoFixes::Person, again + nothing_is_wrong))
                 }
                 RequestFault::CodeRedirectAddress => keeper(format!(
                     "{the_app} has to name the same address both times, letter for letter: when it sends people to sign in, and when it comes for its tokens. {again}"
@@ -1165,7 +1201,7 @@ impl<'a> Teller<'a> {
         app.is_some_and(|app| matches!(app.state, AppState::OfAnother))
     }
 
-    fn fix_refused(&self, reason: &Reason) -> Fix {
+    fn fix_refused(&self, reason: &Reason, attempt: Option<&Attempted>) -> Fix {
         let (app, the_app, them) = (self.app(), self.the_app(), self.them());
         match reason {
             Reason::Disabled => elsewhere(
@@ -1217,7 +1253,8 @@ impl<'a> Teller<'a> {
             Reason::ProofMissing(missing) => {
                 let detail = match &self.missing_now(missing) {
                     Missing::SignIn => {
-                        format!("Open {app} again and sign in.{}", self.nothing_is_wrong())
+                        let (again, nothing_is_wrong) = self.sign_in_again(attempt);
+                        again + nothing_is_wrong
                     }
                     Missing::AnotherWay => format!(
                         "Open {app} again, choose to sign in as someone else, and use a passkey or a password of your own."
