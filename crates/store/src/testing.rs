@@ -55,6 +55,18 @@ pub async fn hold_line(store: &Store, of: Uuid) -> impl Sized + use<> {
     turns
 }
 
+/// How many wait for a turn there.
+pub fn waiting_in(store: &Store, line: Uuid) -> usize {
+    store.people.waiting(line)
+}
+
+/// Waits there behind those who do, and has a turn until this is dropped.
+pub async fn turn_in(store: &Store, line: Uuid) -> impl Sized + use<> {
+    let until = Instant::now() + std::time::Duration::from_secs(60);
+    let turn = store.people.wait(line, Some(Caller::Unknown), until);
+    turn.await.expect("there is a turn in a minute")
+}
+
 /// How many transactions this store and its clones began.
 pub fn begun(store: &Store) -> u32 {
     store.begun.load(Ordering::Relaxed)

@@ -9,7 +9,6 @@ use hallkeep_core::{
 use sqlx::Row;
 use sqlx::postgres::PgRow;
 use time::OffsetDateTime;
-use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::Store;
@@ -62,11 +61,10 @@ impl Tokens for Store {
             return Ok(Refreshed::Unknown);
         };
         let app_session = Caller::SignedIn(row.app_session.as_uuid());
-        let waits = Instant::now();
         let (store, turn) = self.for_person(row.of.person, app_session).await?;
         // An app that lost the answer has all of its time to ask again, however long this waited. It is in
         // time if it asks by then, however long that waits.
-        let used_at = now + waits.elapsed();
+        let used_at = now + turn.waited();
         let next = &next;
         let refresh = || {
             store.system(System::FindToken, |mut tx| async move {
@@ -447,7 +445,7 @@ mod tests {
     use tokio::time::timeout;
 
     use super::*;
-    use crate::testing::{Fixture, Member, Side, end_membership, hold_line};
+    use crate::testing::{Fixture, Member, Side, end_membership, hold_line, waiting_in};
 
     const FIRST: [u8; 32] = [1; 32];
     /// Much longer than anything takes that waits for nothing.
@@ -975,7 +973,7 @@ mod tests {
         let waits_a_second = async |salt, at| {
             let others = hold_line(store, line).await;
             let release = async {
-                while !store.people.has_someone_waiting(line) {
+                while waiting_in(store, line) == 0 {
                     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
                 }
                 tokio::time::sleep(std::time::Duration::from_secs(1)).await;
