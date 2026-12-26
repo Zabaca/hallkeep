@@ -722,15 +722,17 @@ impl Tx<InOrganization> {
         agent: Option<AgentId>,
         now: OffsetDateTime,
     ) -> Result<Vec<(KeyId, Named<AgentId>, Role)>> {
-        // One that has ended still says who made those that came from it.
+        // Each says itself which person it goes back to. What an agent made with a key of somebody else is
+        // not theirs. Of an agent, one that has ended still says who made those that came from it.
         let rows = sqlx::query(
             "WITH RECURSIVE theirs AS (
                 SELECT id, agent_id FROM keys
-                WHERE organization_id = $1 AND ($2::uuid IS NULL OR made_by_membership = $2)
+                WHERE organization_id = $1
+                    AND ($2::uuid IS NULL OR coalesce(made_by_membership, goes_back_to) = $2)
                     AND ($4::uuid IS NULL OR agent_id = $4)
                 UNION
                 SELECT k.id, k.agent_id FROM keys k JOIN theirs t ON k.made_by_agent = t.agent_id
-                WHERE k.organization_id = $1)
+                WHERE k.organization_id = $1 AND $4::uuid IS NOT NULL)
             SELECT k.id, k.agent_id, a.name::text AS agent_name, r.key::text AS role
             FROM keys k JOIN theirs USING (id)
             JOIN agents a ON a.organization_id = k.organization_id AND a.id = k.agent_id

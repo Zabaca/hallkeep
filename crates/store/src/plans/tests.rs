@@ -1298,6 +1298,20 @@ async fn a_long_plan_makes_room_for_an_end() {
     assert_eq!(applies.await.unwrap().unwrap_err(), Error::Busy);
     assert_eq!(title(&fixture).await, "Staff");
 
+    // In another copy of the program too, which knows nothing of who waits here.
+    let copy = Store::open(&fixture.database.url()).await.unwrap();
+    let (_, stolen) = agent(store, a, "stolen-too", [3; 32]).await;
+    let applies = {
+        let by = operator.clone();
+        tokio::spawn(async move { copy.apply_plan(&by, made.id, now()).await })
+    };
+    while fixture.database.value(at_work).await == "0" {
+        assert!(!applies.is_finished());
+    }
+    let ended = store.end_key(&operator, stolen, now()).await;
+    assert!(ended.is_ok(), "{ended:?}");
+    assert_eq!(applies.await.unwrap().unwrap_err(), Error::Busy);
+
     let quick = "DROP TRIGGER slow_groups ON groups; DROP TRIGGER slow_marks ON managed";
     fixture.database.run(quick).await;
     assert!(store.apply_plan(&operator, made.id, now()).await.is_ok());
