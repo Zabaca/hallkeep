@@ -1332,10 +1332,10 @@ async fn a_strangers_link_that_somebody_follows_stops_no_app() {
     assert_eq!(sign_ins(&world)["state"], "not_known");
 }
 
-/// One closed tab is nothing. When it goes on so it is the app, and still no reason to make it less safe:
+/// One closed tab is nothing. When it goes on so it can be the app, and is no reason to make it less safe:
 /// whoever has a page can send people to the app's own address and nothing more.
 #[tokio::test]
-async fn an_app_that_comes_for_nobody_any_more_has_stopped() {
+async fn an_app_that_comes_for_nobody_any_more_is_not_known_to_work() {
     let mut world = World::new().await;
     world.tokens().await;
     until_kept(&world).await;
@@ -1346,7 +1346,7 @@ async fn an_app_that_comes_for_nobody_any_more_has_stopped() {
         .get(&world.wiki.asking(&without))
         .await;
     let reference = reference_in(&page).unwrap();
-    for state in ["works", "works", "stopped"] {
+    for state in ["works", "works", "not_known"] {
         world.code().await;
         world
             .run("UPDATE auth_codes SET expires_at = now() WHERE used_at IS NULL AND expires_at > now()")

@@ -85,7 +85,8 @@ pub enum AppStanding {
 pub enum AgainstTheApp {
     /// It gets nobody in like this.
     AtOnce,
-    /// It can be a page that was loaded a second time or left open. When it goes on so, it is the app.
+    /// It can be a page that was loaded a second time or left open. When it goes on so it can be the app, or
+    /// somebody who sends people to it: so it is not known any more whether the app works.
     InARow,
     Nothing,
 }

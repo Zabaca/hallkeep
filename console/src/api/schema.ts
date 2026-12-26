@@ -1348,9 +1348,9 @@ export interface components {
         /**
          * @description `never_tried`: nobody has come to it yet. `works`: it got somebody in since it was last set in another
          *     way, and nothing that counts went wrong since. `stopped`: an app that worked came with somebody's code
-         *     and could not use it, or did nothing with three sign-ins one after the other, and nobody got in since.
-         *     Without `ever_worked` nobody ever got in, and whatever went wrong counts. `not_known`: nobody signed in
-         *     since it was set in another way, or so long ago that it cannot be told.
+         *     and could not use it, and nobody got in since. Without `ever_worked` nobody ever got in, and whatever
+         *     went wrong counts. `not_known`: nobody signed in since it was set in another way, or so long ago that it
+         *     cannot be told, or nothing came of the last three sign-ins, which somebody else can cause.
          * @enum {string}
          */
         AppSignInsState: "never_tried" | "works" | "stopped" | "not_known";

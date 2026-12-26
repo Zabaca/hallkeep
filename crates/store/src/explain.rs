@@ -40,7 +40,7 @@ const A_FEW: u32 = 5;
 /// How many of the last tries of each app are looked at.
 const LAST_TRIES: u32 = 30;
 
-/// So many sign-ins one after the other that an app does nothing with are no closed tabs.
+/// So many sign-ins, one after the other, that nothing came of are more than closed tabs.
 const IN_A_ROW: usize = 3;
 
 /// Whether an app came for a sign-in `s` with its code `c`. A sign-in without a code was fetched, since
@@ -196,15 +196,11 @@ impl Known {
         own.or(self.others.map(|_| Works::ForOthers))
     }
 
-    /// The first of the last sign-ins that the app did nothing with, when there are so many of them that it
-    /// is the app. `tries` are the newest, the newest first.
-    fn lost_in_a_row(
-        &self,
-        tries: &[Tried],
-        fetched: &HashMap<Uuid, Fetched>,
-    ) -> Option<OffsetDateTime> {
+    /// Whether nothing came of so many of the last sign-ins that it is not known any more whether it works.
+    /// `tries` are the newest, the newest first.
+    fn lost_in_a_row(&self, tries: &[Tried], fetched: &HashMap<Uuid, Fetched>) -> bool {
         let after = self.worked_at().unwrap_or(self.set_at).max(self.set_at);
-        let mut lost: Vec<(Uuid, OffsetDateTime)> = Vec::new();
+        let mut lost = HashSet::new();
         for one in tries.iter().take_while(|one| one.at > after) {
             let Some(sign_in) = one.sign_in else {
                 continue;
@@ -213,21 +209,15 @@ impl Known {
                 (true, Some(Fetched::Never)) => true,
                 (true, Some(Fetched::NotYet)) => false,
                 // One that was fetched and then sent again was found at its fault.
-                (true, _) if lost.iter().any(|(known, _)| *known == sign_in) => true,
+                (true, _) if lost.contains(&sign_in) => true,
                 (true, _) => break,
                 (false, _) => one.against_the_app() == AgainstTheApp::InARow,
             };
-            if !is_lost {
-                continue;
-            }
-            match lost.iter_mut().find(|(known, _)| *known == sign_in) {
-                Some((_, at)) => *at = one.at,
-                None => lost.push((sign_in, one.at)),
+            if is_lost {
+                lost.insert(sign_in);
             }
         }
-        let is_the_app = lost.len() >= IN_A_ROW;
-        let first = lost.iter().map(|(_, at)| *at).min();
-        first.filter(|_| is_the_app)
+        lost.len() >= IN_A_ROW
     }
 
     /// Whether somebody was let in and something is still wrong with it, for an app that never worked.
@@ -253,14 +243,19 @@ impl Known {
                 reference: wrong.first().and_then(|last| last.reference.clone()),
             };
         }
-        let failed = self.fails_since().map(|at| (at, AgainstTheApp::AtOnce));
-        let lost = || self.lost_in_a_row(tries, fetched);
-        let stopped = failed.or_else(|| lost().map(|at| (at, AgainstTheApp::InARow)));
-        if let Some((since, with)) = stopped {
+        let gone_wrong = match self.fails_since() {
+            Some(since) => Some((AppStanding::Stopped { since }, AgainstTheApp::AtOnce)),
+            // Somebody else can be behind that, as with `works`, so it does not say that the app stopped.
+            None if self.lost_in_a_row(tries, fetched) => {
+                Some((AppStanding::NotKnown, AgainstTheApp::InARow))
+            }
+            None => None,
+        };
+        if let Some((standing, with)) = gone_wrong {
             let mut since_set = tries.iter().take_while(is_since);
             let last = since_set.find(|one| one.against_the_app() == with);
             return AppSignIns {
-                standing: AppStanding::Stopped { since },
+                standing,
                 ever_worked,
                 reference: last.and_then(|last| last.reference.clone()),
             };
@@ -757,7 +752,7 @@ impl Tx<InOrganization> {
         // Where nobody of the organization got back, somebody of another one may have.
         let lost = known
             .iter()
-            .filter(|(app, one)| one.lost_in_a_row(of(app), &fetched).is_some());
+            .filter(|(app, one)| one.lost_in_a_row(of(app), &fetched));
         let lost: Vec<_> = lost.map(|(app, one)| (*app, one.set_at)).collect();
         let (tx, came) = tx.last_came(&lost, false).await?;
         for (app, at) in came {
@@ -1742,7 +1737,14 @@ mod tests {
                 works(9),
                 None,
             ),
-            ("three", worked(9), row(), lost.to_vec(), stopped(3), None),
+            (
+                "three",
+                worked(9),
+                row(),
+                lost.to_vec(),
+                AppStanding::NotKnown,
+                None,
+            ),
             (
                 "three from before it worked",
                 worked(1),
@@ -1785,7 +1787,7 @@ mod tests {
                     (named(5), Fetched::Yes),
                     (named(6), Fetched::Yes),
                 ],
-                stopped(6),
+                AppStanding::NotKnown,
                 Some(1),
             ),
             (
