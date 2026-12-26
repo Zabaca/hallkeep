@@ -2993,6 +2993,7 @@ pub(crate) mod tests {
             if !some.more {
                 return all;
             }
+            assert!(all.len() < 10_000, "the list never ends");
         }
     }
 

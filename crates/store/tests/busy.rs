@@ -20,7 +20,7 @@ use hallkeep_core::{
     NotAllowed, Page, PendingRequest, PersonId, Ref, Role, SessionId, Sessions, SignedInBy,
     Through, Tries, Try, Waiting, decide_access, decide_again, decide_inside, decide_key,
 };
-use hallkeep_store::testing::{Fixture, Side, end_membership};
+use hallkeep_store::testing::{Fixture, Side, end_membership, until, within_a_minute};
 use hallkeep_store::{Error, Result, Store};
 use sqlx::{AssertSqlSafe, Executor, PgConnection};
 use time::OffsetDateTime;
@@ -281,15 +281,6 @@ async fn key(fixture: &Fixture, number: u8) -> [u8; 32] {
     new.hash
 }
 
-/// Looks again and again, for much longer than anything takes on a slow machine.
-async fn until(what: &str, is_so: impl AsyncFn() -> bool) {
-    let started = Instant::now();
-    while !is_so().await {
-        assert!(started.elapsed().as_secs() < 60, "never came: {what}");
-        sleep(Duration::from_millis(10)).await;
-    }
-}
-
 /// Until so many statements wait for what another has locked.
 async fn until_waiting(fixture: &Fixture, count: usize) {
     let waiting = format!(
@@ -493,7 +484,7 @@ async fn floods_are_ended(count: usize) -> bool {
         );
         saved.push((fixture.database.value(&by_it).await, by_it));
     }
-    flood.join_all().await;
+    within_a_minute("a flood of ended keys", flood.join_all()).await;
     let told_to_wait = told_to_wait.load(Ordering::Relaxed);
     println!(
         "10 keys that flood, {count} copies: the longest end took {longest:?}, and {usual:?} on a quiet server; {told_to_wait} times one was told to wait"
@@ -553,7 +544,7 @@ async fn used_session_is_over(how: &str) -> bool {
     println!("{how} while the session opens apps without a pause: {took:?}");
     assert_eq!(ended, Ok(()));
     // Each of them finds that it is over.
-    flood.join_all().await;
+    within_a_minute("a flood of a session that is over", flood.join_all()).await;
     took < Duration::from_secs(1)
 }
 
@@ -791,7 +782,8 @@ async fn ends_without_a_pause(count: usize) -> bool {
     assert!(turns < 2 * thieves.len(), "{turns} went before the agent");
     let everyone = "UPDATE keys SET ended_at = now() WHERE ended_at IS NULL";
     fixture.database.run(everyone).await;
-    let ends: usize = flood.join_all().await.into_iter().sum();
+    let ends = within_a_minute("a flood of ended keys", flood.join_all()).await;
+    let ends: usize = ends.into_iter().sum();
     println!(
         "199 keys that take things away {ends} times, {count} copies: an admin's end took {ended:?}, their agent's {by_agent:?} behind {turns} others ({}), and a change {changed:?}",
         if done.is_ok() {

@@ -16,6 +16,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use hallkeep_core::{AppId, PersonId, Sessions, SignedInBy};
 use hallkeep_keys::{RandomToken, TokenHash, TokenKind};
+use hallkeep_store::testing::until;
 use jsonwebtoken::jwk::JwkSet;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
 use reqwest::Url;
@@ -1052,9 +1053,10 @@ async fn lose_access_meanwhile(server: &Server, asked: impl Future<Output = Page
         let held = "SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database
             WHERE d.datname = current_database() AND l.locktype = 'advisory'
                 AND l.classid = 0 AND l.objid = 12";
-        while server.database.value(held).await == "0" {
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
+        until("the table is held", async || {
+            server.database.value(held).await != "0"
+        })
+        .await;
         asked.await
     };
     let ((), page) = tokio::join!(holds, asks);
@@ -1103,9 +1105,10 @@ async fn an_app_that_is_closed_while_someone_opens_it_says_so() {
             let closed = "SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database
                 WHERE d.datname = current_database() AND l.locktype = 'advisory'
                     AND l.classid = 0 AND l.objid = 11";
-            while server.database.value(closed).await == "0" {
-                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-            }
+            until("the way is being closed", async || {
+                server.database.value(closed).await != "0"
+            })
+            .await;
             browser.get(&app.asking(&[("prompt", prompt)])).await
         };
         let ((), page) = tokio::join!(server.database.run(closes), opens);

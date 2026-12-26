@@ -962,7 +962,9 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::changes::Walk;
-    use crate::testing::{Fixture, Member as Person, Side, end_membership, keys_after_ending};
+    use crate::testing::{
+        Fixture, Member as Person, Side, end_membership, keys_after_ending, until,
+    };
 
     const HASH: [u8; 32] = [0xcd; 32];
     const PAGE: Page<KeyId> = Page {
@@ -1431,9 +1433,10 @@ pub(crate) mod tests {
         let open = "SELECT count(*) FROM pg_stat_activity
             WHERE datname = current_database() AND pid <> pg_backend_pid()";
         let own = fixture.database.pool().size();
-        while fixture.database.value(open).await.parse::<u32>().unwrap() > own {
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
+        until("the connections are gone", async || {
+            fixture.database.value(open).await.parse::<u32>().unwrap() <= own
+        })
+        .await;
         let deadlocks = "SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()";
         assert_eq!(fixture.database.value(deadlocks).await, "0");
     }

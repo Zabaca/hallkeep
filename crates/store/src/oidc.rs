@@ -624,7 +624,7 @@ mod tests {
     use tokio::task::JoinSet;
 
     use super::*;
-    use crate::testing::{Fixture, Member, Side};
+    use crate::testing::{Fixture, Member, Side, all_turns, until};
 
     const BROWSER: [u8; 32] = [1; 32];
 
@@ -676,6 +676,7 @@ mod tests {
         let mut round = 0_u32;
         while round < 60 || seen.len() < 2 {
             round += 1;
+            assert!(round < 2_000, "the two never meet: {seen:?}");
             let app = AppId::new();
             let add = format!(
                 "INSERT INTO apps (id, organization_id, issuer_id, name, title)
@@ -1053,10 +1054,8 @@ mod tests {
         let take = |app, side: &Side, hash| store.take_code(app, side.organization, hash, now());
         let first = take(a.app, a, a.member.code).await;
         assert!(matches!(first, Ok(CodeTaken::Taken(_))));
-        let mut others = Vec::new();
-        while let Ok(turn) = store.for_person(a.member.person, Caller::Unknown).await {
-            others.push(turn);
-        }
+        let one_more = async || store.for_person(a.member.person, Caller::Unknown).await;
+        let others = all_turns(one_more).await;
         let again = take(a.app, a, a.member.code).await;
         assert!(matches!(again, Err(Error::Busy)));
         // Nobody else waits for that.
@@ -1189,15 +1188,6 @@ mod tests {
             "SELECT count(*) FROM app_sessions s WHERE person_id = '{me}' AND NOT sign_in_is_over(s)"
         );
         fixture.database.value(open).await
-    }
-
-    /// Looks again and again, for much longer than anything takes on a slow machine.
-    async fn until(what: &str, is_so: impl AsyncFn() -> bool) {
-        let started = Instant::now();
-        while !is_so().await {
-            assert!(started.elapsed().as_secs() < 60, "never came: {what}");
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
     }
 
     async fn two_wait(fixture: &Fixture) -> bool {

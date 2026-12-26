@@ -11,6 +11,7 @@ mod support;
 use std::time::Duration;
 
 use aws_lc_rs::digest::{SHA256, digest};
+use hallkeep_store::testing::until;
 use mail_server::{Answers, HANGS_UP, REFUSED, Security, TestServer, UNKNOWN};
 use reqwest::Url;
 use serde_json::{Value, json};
@@ -332,9 +333,10 @@ async fn whoever_is_signed_out_while_they_join_comes_back_to_the_invitation() {
         let held = "SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database
             WHERE d.datname = current_database() AND l.locktype = 'advisory'
                 AND l.classid = 0 AND l.objid = 11";
-        while server.database.value(held).await == "0" {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        until("the session is being ended", async || {
+            server.database.value(held).await != "0"
+        })
+        .await;
         press_join(&mut sam, &link, &page).await
     };
     let ((), pressed) = tokio::join!(server.database.run(ends), presses);
