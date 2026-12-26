@@ -26,6 +26,10 @@ The lead adds a line here at each decision that changes what people meet. Each c
 | The owner of an app opened to another organization sees that it works for them, not when | Less to go by when something fails there | 18 |
 | One network has 500 wrong tries at passwords, then one each 20 seconds | A machine inside an office can keep new browsers there from signing in by password for a while. Passkeys and known browsers go on | 10b |
 | An agent's risky change waits for a person, and the person it works for may say yes, since they could make the change by hand | Nobody needs a second person for it; whoever wants two pairs of eyes does not get them from this | 17 |
+| An approval says what a thing was called before for 30 days only. After that its address and how many people have it are what gives a renamed app away | An agent that renames an app and waits a month is noticed only by whoever reads those two | 17 |
+| A new owner that a configuration file names is named by their id, not by their address | Whoever writes the file looks the id up once | 13, 16 |
+| Whoever came back to an organization is given their role by hand once, not by a file that named them before | One more step after a return | 13, 16 |
+| A person's own risky changes need a sign-in from the last 15 minutes | They sign in again now and then, and come back to where they were | 17 |
 | Without a mail server, somebody who is no owner and lost everything does not come back alone | An admin invites them again | 12 |
 
 ## Done when
