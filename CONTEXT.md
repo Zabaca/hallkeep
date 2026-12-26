@@ -162,11 +162,11 @@ An admin's offer of a membership, which becomes one when the person accepts. It 
 _Avoid_: Invite (as a noun), sign-up link
 
 **Verified address**:
-An address that is known to be a person's: a link or a code that Hallkeep itself sent there came back, or the operator **vouched** for it. Only such an address is told to apps. The address that an organization shows of a member proves nothing.
+An address that is known to be a person's: a link or a code that Hallkeep itself sent there came back, or the operator **vouched** for it. Only such an address is told to apps: the one that the organization shows through which the person came, or else the first that was verified. The address that an organization shows of a member proves nothing by itself.
 _Avoid_: Confirmed email
 
 **Vouch**:
-To take the operator's word, at the machine itself, that an address belongs to the person who gave it. No admin can, because it counts in every organization.
+To take the operator's word, at the machine itself, that an address belongs to the person who gave it. No admin can, because it counts in every organization. It can be taken back.
 _Avoid_: Confirm, approve
 
 **Offboarding**:

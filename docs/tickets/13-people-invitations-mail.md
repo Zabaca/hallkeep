@@ -35,15 +35,20 @@ Built 2026-12-25. An admin or an agent invites somebody by address, a letter or 
 | Grafana 13, with the stand-in taken out of the example | signs in with the address that `add-grafana` vouched for |
 | Another organization's app while 20 organizations have silent or slow apps | told at once. Before, up to 20 s |
 | The same with 200 | at most 6 s the first time and none after that, on the test's clock. Before, up to 133 s |
+| A mail server's name that leads to a public address and to one inside by turns, 500 connections, with a DNS server made for it | asked for once for each connection. 250 went to the public one, 250 were refused, and none came to the one inside. A name that has both at once only ever led to the public one |
+| A role taken from the inviter while their invitation is accepted, each of the two first | whichever holds the organization first counts. An invitation that comes second gives nothing |
 
 **Decided here**
 
 - *What an invitation gives is judged when it is accepted.* It gives no more than whoever made it may give at that moment. If they lost the role, left, or came back after leaving, the link is over. One that an agent made is `suspended` when the agent's key was ended or replaced, and sending it again cures that. A key that ran out by itself still counts.
 - *Nobody joins by opening a link.* Someone who is signed in is shown who would join, and the button is good for that session alone. It takes a sign-in from the last 15 minutes.
 - *A verified address* comes from a letter of the installation's own mail server, to somebody new, or from `hallkeep vouch` (ADR 0002). An organization's own mail server verifies nothing, because its admins may read what goes through it. Someone who is here already gets no address verified by joining. The owner made at setup uses `vouch`, or a code by mail (12).
-- *An app is told a person's oldest verified address,* and not the one that an organization shows of them.
+- *An app is told what the organization shows* through which the person came: the name, and the address once it is verified for that person. Until then it is told their oldest verified one, or none, and the page to join says which before they press the button.
 - *What an answer tells.* No admin learns that an address is known elsewhere: it is not looked up when they invite, so there is no time to measure either. The page behind a link says it only when the installation's own letter brought the link. `organization create` does not look, so it cannot say.
 - *An organization's own mail server* is reached only at port 25, 465, 587 or 2525, and only at public addresses. **An installation in a private network** names that network in `HALLKEEP_OUTGOING_NETWORKS`, which then counts for apps as well. The operator's own mail server may stand anywhere. A new host, port or kind of security needs the password again, so it goes to no other server than the one it was given for.
+- *A letter for an organization's own mail server goes no other way.* When that server is removed, what still waits for it is over, and the invitation says to send it again. Sent again it goes through the installation's, is counted there, and verifies an address as such a letter does. What the installation's server answered is not told to an admin, only that it did not take the letter.
+- *`vouch` says whose address it is,* and does it with `--yes`: an admin can invite any address and accept that themselves. `--take-back` undoes it, also for an address that a letter verified.
+- *`recover-owner` takes `--organization`* beside `--address`, because an organization can show any address of its people, also that of another's owner.
 - *Limits:* for each organization 200 letters a day, 5 a day to one address, and 20 test letters an hour. The last is counted by each copy of the program for itself.
 - *Slow apps* have places of their own. A job that takes longer than a second gives its place to another and goes on among the slow ones, and all that goes to apps of that organization counts as slow for an hour. So there are 64 places for whoever is quick and 128 for whoever is not (`share_out` in `core`). Each copy of the program finds out for itself who is slow, and one that starts anew knows of nobody.
 - An invitation is removed three weeks after its time. The audit log keeps who invited whom.
@@ -52,7 +57,9 @@ Built 2026-12-25. An admin or an agent invites somebody by address, a letter or 
 
 - **Somebody new can join only by making a passkey,** also where the organization takes passwords, because passwords are 12's and are not in this branch. Where an organization takes no passkeys, they join and then lack a way in that counts there. 12 has the check and the storing of a password ready for this page (`means::new_password`, `set_password`). Whichever of the two is merged second joins them.
 
-- What an organization is called stands in letters from the installation's own server. An admin can write something misleading there, within the limits above.
+- What an organization and its people are called stands in letters from the installation's own server. An admin can write something misleading there, within the limits above, but nothing that a mail program makes a link or a number to call of: then the letter says "an organization", or leaves the name of whoever invites out.
+- The test letter tells an admin whether a mail server is not public (`mail_not_public`) or was not reached. So they learn whether a name leads inside, though not where, 20 times an hour.
+- `vouch` knows only addresses that somebody gave as theirs. One that an organization only shows of someone who was here before is verified by a code to it (12).
 - If the link of a first owner is lost, `hallkeep key create --owner --organization NAME` and `hallkeep invitation send-again` make another. `organization create` says so.
 - Nothing ends the last owner's membership, so the browser test of Grafana still does that in the database.
 - `busy::an_office_behind_one_address_signs_in_at_once` failed once in three runs, with the machine's load at about 100: five of 500 were told to wait two seconds. It passed alone, and in a second run of all 16. Nothing here changes how tries are counted.

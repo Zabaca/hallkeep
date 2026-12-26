@@ -292,8 +292,8 @@ async fn an_app_is_told_what_its_organization_shows() {
     assert_eq!(shown(&told), (json!("Work Sam"), json!("work@example.com")));
 }
 
-/// Refusal R19: what goes through the installation's mail server is counted, whatever an admin does with
-/// a server of their own.
+/// What goes through the installation's mail server is counted, whatever an admin does with a server of
+/// their own.
 #[tokio::test]
 async fn a_letter_for_a_server_that_was_removed_goes_no_other_way() {
     let mail = TestServer::start(Security::None, Answers::default()).await;

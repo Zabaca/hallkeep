@@ -1479,7 +1479,7 @@ mod tests {
         }
     }
 
-    /// Refusal R12: one of the two goes first, and an invitation that comes second gives nothing.
+    /// Refusal R19: one of the two goes first, and an invitation that comes second gives nothing.
     #[tokio::test]
     async fn a_role_that_is_taken_while_the_invitation_is_used_counts() {
         for take_first in [true, false] {
