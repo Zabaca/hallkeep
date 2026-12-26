@@ -1145,6 +1145,52 @@ async fn an_address_that_is_nearly_right_is_put_beside_the_right_one() {
     }
 }
 
+/// Its address comes and goes with the front check, and is never put in the list.
+#[tokio::test]
+async fn the_address_of_a_front_check_is_one_that_the_app_has() {
+    let mut world = World::new().await;
+    let back = |host: &str| format!("https://{host}/_hallkeep/back");
+    let to = async |world: &mut World, address: &str| {
+        let page = world.asks(&[("redirect_uri", address)]).await;
+        reference_in(&page)
+    };
+    let early = to(&mut world, &back("wiki.example.com")).await.unwrap();
+    let told = world.helper.explain(&early);
+    told.has(&["has no front check", "hallkeep front-check add wiki --host"]);
+    assert_eq!(told.commands(), [""; 0]);
+    world
+        .helper
+        .good("hallkeep front-check add wiki --host wiki.example.com");
+    world
+        .helper
+        .explain(&early)
+        .has(&["That is mended by now."]);
+    assert_eq!(to(&mut world, &back("wiki.example.com")).await, None);
+
+    // Held against it as against the others, and the command names those of the list alone.
+    let wrong = format!("{}/", back("wiki.example.com"));
+    let wrong = to(&mut world, &wrong).await.unwrap();
+    let told = world.helper.explain(&wrong);
+    let registered = &told.json["compared"]["registered"];
+    assert_eq!(registered, &json!(back("wiki.example.com")));
+    assert_eq!(told.commands(), [""; 0]);
+    let slash = format!("{}/", world.wiki.redirect);
+    let wrong = to(&mut world, &slash).await.unwrap();
+    let told = world.helper.explain(&wrong);
+    world.helper.mends(&told);
+    assert_eq!(to(&mut world, &slash).await, None);
+    assert_eq!(to(&mut world, &back("wiki.example.com")).await, None);
+
+    // Somebody has a page of before still open.
+    world
+        .helper
+        .good("hallkeep front-check change wiki --host docs.example.com");
+    let late = to(&mut world, &back("wiki.example.com")).await.unwrap();
+    let told = world.helper.explain(&late);
+    assert_eq!(told.who_mends(), "person");
+    told.has(&["by an old link", &back("docs.example.com")]);
+}
+
 #[tokio::test]
 async fn a_stranger_has_no_command_printed_about_someone_who_got_in() {
     let mut world = World::new().await;

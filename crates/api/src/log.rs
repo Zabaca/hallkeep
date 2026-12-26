@@ -247,6 +247,10 @@ pub struct Details {
     by: Option<Short>,
     #[schema(nullable = false)]
     accepted: Option<bool>,
+    // 15
+    /// Where people opened the app until its host was freed for another organization.
+    #[schema(nullable = false, example = "wiki.example.com")]
+    host: Option<String>,
     // 16
     /// The id of the plan, and the name of its file.
     #[schema(nullable = false)]
@@ -661,6 +665,10 @@ fn did(event: &Event) -> String {
             app(one)
         ),
         Event::FrontCheckEnded { app: one } => format!("ended the front check of {}", app(one)),
+        Event::HostFreed { app: one, host } => format!(
+            "freed the host {host} for others, which ended the front check of {}",
+            app(one)
+        ),
         Event::FrontCheckChanged { app: one, changes } => {
             format!(
                 "changed {} of the front check of {}",

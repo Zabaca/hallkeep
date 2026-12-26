@@ -11,8 +11,8 @@ use uuid::Uuid;
 use crate::session::Counted;
 use crate::{
     Acting, AppId, AppSessionId, AppSessionRow, MembershipId, Mention, Method, Named,
-    OrganizationId, Permission, PersonId, ProofRow, Proven, Role, Rules, SecondStep, SessionId,
-    SessionRow, SignedInBy, Storage, Through,
+    OrganizationId, Permission, PersonId, ProofRow, Proven, Role, Rules, RulesRow, SecondStep,
+    SessionId, SessionRow, SignedInBy, Storage, Through,
 };
 
 /// Where the decision reads. Only the `store` crate implements this.
@@ -32,6 +32,13 @@ pub trait AccessStorage: Storage {
         person: PersonId,
         app_session: AppSessionId,
     ) -> impl Future<Output = Result<AppSessionRows, Self::Error>> + Send;
+
+    /// The same with the session at Hallkeep that the sign-in goes with now, from the same moment.
+    fn there_rows(
+        &self,
+        person: PersonId,
+        app_session: AppSessionId,
+    ) -> impl Future<Output = Result<ThereRows, Self::Error>> + Send;
 }
 
 /// What there is to judge.
@@ -53,6 +60,14 @@ pub struct AppSessionRows {
     /// All of the person's memberships, with their access to the app that this is a sign-in to.
     pub memberships: Vec<MembershipRow>,
     pub app: Option<AppRow>,
+}
+
+/// What there is to judge where each request of a person is seen.
+#[derive(Clone, Debug)]
+pub struct ThereRows {
+    pub again: AppSessionRows,
+    /// None when it is gone, or the sign-in to the app is.
+    pub session: Option<SessionRow>,
 }
 
 #[derive(Clone, Debug)]
@@ -333,6 +348,7 @@ pub fn judge_opening(
         expires_at: now + Duration::HOUR,
         last_seen_at: now,
         idle: Duration::ZERO,
+        seen_in: Vec::new(),
         proofs: proofs.map(|proven| ProofRow::new(proven, now)).to_vec(),
     };
     let rows = AccessRows {
@@ -380,6 +396,33 @@ pub async fn decide_again<S: AccessStorage>(
 ) -> Result<Result<Granted, Refused>, S::Error> {
     let rows = storage.app_session_rows(person, app_session).await?;
     Ok(judge_again(person, rows, now))
+}
+
+/// Someone may go on in an app, and has just asked it for something.
+#[derive(Debug)]
+#[must_use]
+pub struct StillThere {
+    pub granted: Granted,
+    /// When they were last seen, as far as the organization they came through is concerned, once that is
+    /// so long ago that it is to be noted anew.
+    pub last_seen: Option<OffsetDateTime>,
+}
+
+/// [`decide_again`] for an app of which Hallkeep sees every request, as behind a front check. How long
+/// the person was away can be told there, so it counts.
+///
+/// What they have proven is held against the rules a second time, in the session that they have at
+/// Hallkeep, exactly as when they open the app from there. So nobody goes on here whom Hallkeep would
+/// ask to sign in, and nobody is sent there who comes back at once and is sent there again. The rules
+/// are those of the one organization that they came through, as everywhere.
+pub async fn decide_while_there<S: AccessStorage>(
+    storage: &S,
+    person: PersonId,
+    app_session: AppSessionId,
+    now: OffsetDateTime,
+) -> Result<Result<StillThere, Refused>, S::Error> {
+    let rows = storage.there_rows(person, app_session).await?;
+    Ok(judge_while_there(person, rows, now))
 }
 
 /// Whether a person may act in an organization itself: its console, and the API with the console's
@@ -652,11 +695,9 @@ fn judge_trying(
     }
 }
 
-fn judge_again(
-    person: PersonId,
-    rows: AppSessionRows,
-    now: OffsetDateTime,
-) -> Result<Granted, Refused> {
+/// A sign-in to an app that has not ended, with the app and the membership that it rests on. What was
+/// proven is still to be judged.
+fn signed_in_at(rows: AppSessionRows) -> Result<(AppSessionRow, AppRow, Live), Refused> {
     let signed_in = rows
         .app_session
         .filter(|signed_in| signed_in.ended_at.is_none())
@@ -667,8 +708,33 @@ fn judge_again(
     // A person has one membership in an organization, so there are no others.
     let through = Some(signed_in.organization);
     let (app, member, _) = openings(rows.app, rows.memberships, through)?;
+    Ok((signed_in, app, member))
+}
+
+fn judge_again(
+    person: PersonId,
+    rows: AppSessionRows,
+    now: OffsetDateTime,
+) -> Result<Granted, Refused> {
+    let (signed_in, app, member) = signed_in_at(rows)?;
     let proofs = member.asks(signed_in.proofs_for(&member.organization.rules, now))?;
     Ok(member.granted(app, person, signed_in.session, proofs))
+}
+
+fn judge_while_there(
+    person: PersonId,
+    rows: ThereRows,
+    now: OffsetDateTime,
+) -> Result<StillThere, Refused> {
+    let session = session_of(rows.session, now)?;
+    let (signed_in, app, member) = signed_in_at(rows.again)?;
+    let rules = &member.organization.rules;
+    member.proofs(&session, now)?;
+    let proofs = member.asks(signed_in.proofs_for(rules, now))?;
+    Ok(StillThere {
+        last_seen: session.to_be_noted_for(member.row.organization, rules, now),
+        granted: member.granted(app, person, signed_in.session, proofs),
+    })
 }
 
 fn judge_inside(
@@ -705,9 +771,15 @@ fn judge_fully_signed_in(
         .memberships
         .into_iter()
         .filter(|row| row.ended_at.is_none());
-    let rules: Vec<_> = live.filter_map(|row| Some(row.shown?.rules)).collect();
+    let rules = |row: MembershipRow| {
+        Some(RulesRow {
+            organization: row.organization,
+            rules: row.shown?.rules,
+        })
+    };
+    let belongs_to: Vec<_> = live.filter_map(rules).collect();
     let auth_time = session
-        .fully_signed_in(&rules, now)
+        .fully_signed_in(&belongs_to, now)
         .map_err(|missing| Refused::at([], missing.into()))?;
     Ok(FullySignedIn {
         person,
@@ -724,7 +796,7 @@ mod tests {
     use time::macros::datetime;
 
     use super::*;
-    use crate::SignInStep;
+    use crate::{SeenRow, SignInStep};
 
     const NOW: OffsetDateTime = datetime!(2027-01-10 12:00 UTC);
 
@@ -749,10 +821,16 @@ mod tests {
             an_organization().prop_map(|of| Proven::SignIn(SignedInBy::OutsideLogin(of))),
             Just(Proven::SecondStep(SecondStep::Totp)),
         ];
-        (proven, 0_i64..1500, 0_i64..200).prop_map(|(proven, age, idle)| ProofRow {
+        let idle_by = vec(weighted(0.2, 0_i64..200), 3);
+        let proof = (proven, 0_i64..1500, 0_i64..200, idle_by);
+        proof.prop_map(|(proven, age, idle, idle_by)| ProofRow {
             proven,
             at: NOW - Duration::minutes(age),
             idle: Duration::minutes(idle),
+            idle_by: (1..)
+                .zip(idle_by)
+                .filter_map(|(number, idle)| Some((organization(number), Duration::minutes(idle?))))
+                .collect(),
         })
     }
 
@@ -763,12 +841,21 @@ mod tests {
             expires_in in -200_i64..2000,
             away in 0_i64..300,
             idle in 0_i64..200,
+            seen_in in vec(weighted(0.3, (0_i64..300, 0_i64..200)), 3),
             proofs in vec(proof(), 0..5),
         ) -> SessionRow {
+            let seen_in = (1..).zip(seen_in).filter_map(|(number, seen)| {
+                let (away, idle) = seen?;
+                Some(SeenRow {
+                    organization: organization(number),
+                    last_seen_at: NOW - Duration::minutes(away),
+                    idle: Duration::minutes(idle),
+                })
+            }).collect();
             let expires_at = NOW + Duration::minutes(expires_in);
             let last_seen_at = NOW - Duration::minutes(away);
             let idle = Duration::minutes(idle);
-            SessionRow { person_disabled_at, revoked_at, expires_at, last_seen_at, idle, proofs }
+            SessionRow { person_disabled_at, revoked_at, expires_at, last_seen_at, idle, seen_in, proofs }
         }
     }
 
@@ -857,10 +944,27 @@ mod tests {
         }
     }
 
+    /// By the organization itself, and where it saw nothing of them, by Hallkeep.
+    fn seen_by(session: &SessionRow, organization: OrganizationId) -> (OffsetDateTime, Duration) {
+        for row in &session.seen_in {
+            if row.organization == organization {
+                return (row.last_seen_at, row.idle);
+            }
+        }
+        (session.last_seen_at, session.idle)
+    }
+
     /// Whether what was proven is enough, worked out from the other end.
     fn is_enough(session: &SessionRow, organization: OrganizationId, rules: &Rules) -> bool {
+        let (last_seen_at, idle) = seen_by(session, organization);
         let is_fresh = |proof: &&ProofRow| {
-            let away = [proof.idle, session.idle, NOW - session.last_seen_at];
+            let mut before = proof.idle;
+            for (by, idle) in &proof.idle_by {
+                if *by == organization {
+                    before = *idle;
+                }
+            }
+            let away = [before, idle, NOW - last_seen_at];
             NOW - proof.at < Duration::hours(rules.longest_hours.into())
                 && away
                     .iter()
@@ -1045,6 +1149,7 @@ mod tests {
                     expires_at: NOW + Duration::minutes(away + 1),
                     last_seen_at: NOW,
                     idle: Duration::ZERO,
+                    seen_in: Vec::new(),
                     proofs,
                 });
                 let (person, session) = (PersonId::new(), SessionId::new());
@@ -1110,6 +1215,7 @@ mod tests {
                     expires_at: NOW,
                     last_seen_at: NOW,
                     idle: Duration::ZERO,
+                    seen_in: Vec::new(),
                     proofs: signed_in.methods.iter().map(proof).collect(),
                 };
                 let patient = Rules { idle_minutes: u16::MAX, ..rules.clone() };
@@ -1131,6 +1237,40 @@ mod tests {
                     let is_proof = matches!(refused.reason, Reason::ProofMissing(_));
                     prop_assert_eq!(could, is_proof && !refused.places.is_empty());
                 }
+            }
+        }
+
+        /// Where each request is seen, it takes what it takes to go on, and beside that a session at
+        /// Hallkeep that would open the app there, the time away included.
+        #[test]
+        fn nobody_goes_on_where_they_are_seen_whom_hallkeep_would_ask_to_sign_in(
+            app_session in weighted(0.98, app_session()), rows in rows(),
+        ) {
+            let AccessRows { session, memberships, app } = rows;
+            let again = AppSessionRows { app_session: app_session.clone(), memberships, app };
+            let person = PersonId::new();
+            let goes_on = judge_again(person, again.clone(), NOW);
+            let of = |row: &&MembershipRow| {
+                app_session.as_ref().is_some_and(|one| one.organization == row.organization)
+            };
+            let member = again.memberships.iter().find(of);
+            let place = member.and_then(|row| Some((row.organization, row.shown.clone()?)));
+            let limit = place.as_ref().map_or(0, |(_, shown)| shown.rules.idle_minutes);
+            let noted_every = Duration::MINUTE.min(Duration::minutes(limit.into()) / 2);
+            let is_seen = session.as_ref().is_some_and(|session| {
+                !session.is_over(NOW) && session.person_disabled_at.is_none()
+                    && place.as_ref().is_some_and(|(of, shown)| is_enough(session, *of, &shown.rules))
+            });
+            let rows = ThereRows { again, session: session.clone() };
+            match judge_while_there(person, rows, NOW) {
+                Ok(there) => {
+                    prop_assert!(is_seen);
+                    let (seen, _) = seen_by(&session.unwrap(), place.unwrap().0);
+                    prop_assert!(there.last_seen.is_none_or(|last| last == seen));
+                    prop_assert_eq!(there.last_seen.is_some(), seen <= NOW - noted_every);
+                    prop_assert_eq!(format!("{:?}", there.granted), format!("{:?}", goes_on.unwrap()));
+                }
+                Err(_) => prop_assert!(!is_seen || goes_on.is_err()),
             }
         }
 
@@ -1212,6 +1352,7 @@ mod tests {
                     }
                 }
                 if asked == 0 {
+                    session.seen_in.clear();
                     prop_assert!(is_enough(&session, organization(1), &Rules::default()));
                 }
             }
@@ -1296,6 +1437,7 @@ mod tests {
                 expires_at: NOW + Duration::HOUR,
                 last_seen_at: NOW,
                 idle: Duration::ZERO,
+                seen_in: Vec::new(),
                 proofs: vec![ProofRow::new(Proven::SignIn(SignedInBy::Passkey), NOW)],
             }),
             memberships: vec![member(1), member(2), member(3)],

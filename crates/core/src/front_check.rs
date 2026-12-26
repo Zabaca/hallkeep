@@ -6,8 +6,8 @@ use time::{Duration, OffsetDateTime};
 
 use crate::manage::Setter;
 use crate::{
-    Acting, AppId, AppSessionId, Change, Made, Mention, Once, OrganizationId, PersonId, Profile,
-    Ref, Storage,
+    Acting, AppId, AppSessionId, Change, Granted, Made, Mention, Once, OrganizationId, PersonId,
+    Profile, Ref, Storage,
 };
 
 /// What is under this on an app's own host is ours, and the proxy sends it to Hallkeep and never to
@@ -41,6 +41,29 @@ pub fn origin_of(host: &str) -> String {
 /// has for its front check.
 pub fn back_address(host: &str) -> String {
     format!("{}{OWN_PATH}back", origin_of(host))
+}
+
+/// Whether an address in an app's list is such a one, of whatever host. It is ignored there: an older
+/// version of the program kept it in the list, and one that still runs beside this can write it again.
+pub fn is_back_address(address: &str) -> bool {
+    let rest = ["https://", "http://"].map(|scheme| address.strip_prefix(scheme));
+    let path = rest.into_iter().flatten().next().and_then(|rest| {
+        let at = rest.find('/').filter(|at| *at > 0)?;
+        rest.get(at..)
+    });
+    path.and_then(|path| path.strip_prefix(OWN_PATH)) == Some("back")
+}
+
+/// How long a host is kept for the organization it was freed for, at the longest.
+pub const HOST_KEPT_FOR: Duration = Duration::days(7);
+
+/// Who has a host, for whoever runs the installation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HostHolder {
+    pub organization: OrganizationId,
+    /// None when an app of theirs has a front check there. Otherwise nobody's has, and the host is kept
+    /// for them until then.
+    pub kept_until: Option<OffsetDateTime>,
 }
 
 /// The front check of an app, as those who set it up see it.
@@ -109,7 +132,7 @@ pub struct Guarded {
 }
 
 /// What a cookie on an app's own host stands for. It says who it was made for, and not that they may
-/// come in: that is for [`crate::decide_again`] to say, each time.
+/// come in: that is for [`crate::decide_while_there`] to say, each time.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FrontSession {
     pub person: PersonId,
@@ -119,22 +142,19 @@ pub struct FrontSession {
     pub host: String,
     pub created_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
-    /// Whether the session that the person had at Hallkeep when it was made is still open, or the one
-    /// that has taken its place since.
-    pub signed_in: bool,
     /// What the app's owner is told of the person.
     pub profile: Profile,
 }
 
 impl FrontSession {
     /// Whether it was made for this app at this host, since the app is there, and is not
-    /// over (refusal R16). Signing out of Hallkeep ends it: nobody else would tell the app.
+    /// over (refusal R16). Whether the person is still signed in at Hallkeep is not asked here:
+    /// [`crate::decide_while_there`] judges that session.
     pub fn is_for(&self, guarded: &Guarded, now: OffsetDateTime) -> bool {
         self.app == guarded.app
             && self.host == guarded.host
             && self.created_at >= guarded.host_since
             && self.expires_at > now
-            && self.signed_in
     }
 }
 
@@ -204,6 +224,21 @@ pub trait FrontChecks: Storage {
         cookie_hash: Option<[u8; 32]>,
     ) -> impl Future<Output = Result<Option<(Guarded, Option<FrontSession>)>, Self::Error>> + Send;
 
+    /// Notes that a person is there, who was let through just now: whoever was refused has no
+    /// [`Granted`]. It counts for the organization that they came through and for no other, and with it is
+    /// kept how long they had been away.
+    ///
+    /// `last_seen` is from [`StillThere`](crate::StillThere). Of many requests at once, also at several copies of
+    /// the program, one writes, and none waits: while something else holds the session, it is left to
+    /// the next request. A few are written at once, so that most connections are left to who signs in, and
+    /// nobody has a place among those while they wait behind other requests of their own.
+    fn note_there(
+        &self,
+        granted: &Granted,
+        last_seen: OffsetDateTime,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+
     /// Whether it was made. It is not when the sign-in to the app has ended since.
     fn start_front_session(
         &self,
@@ -249,6 +284,18 @@ mod tests {
             ),
         ] {
             assert_eq!(back_address(host), back);
+            assert!(is_back_address(back));
+        }
+        for other in [
+            "https://wiki.example.com/callback",
+            "https://wiki.example.com/_hallkeep/back/2",
+            "https://wiki.example.com/_hallkeep/back?a=b",
+            "https://wiki.example.com/a/_hallkeep/back",
+            "https:///_hallkeep/back",
+            "com.example.app:/_hallkeep/back",
+            "",
+        ] {
+            assert!(!is_back_address(other), "{other}");
         }
     }
 
@@ -272,7 +319,6 @@ mod tests {
             host: guarded.host.clone(),
             created_at: NOW - Duration::HOUR,
             expires_at: NOW + Duration::SECOND,
-            signed_in: true,
             profile: Profile {
                 subject: None,
                 name: "Robin".to_owned(),
@@ -281,7 +327,7 @@ mod tests {
         };
         assert!(session.is_for(&guarded, NOW));
         type Spoil = fn(&mut FrontSession);
-        let spoiled: [(&str, Spoil); 5] = [
+        let spoiled: [(&str, Spoil); 4] = [
             ("app", |session| session.app = AppId::new()),
             ("host", |session| {
                 session.host = "notes.example.com".to_owned();
@@ -290,7 +336,6 @@ mod tests {
                 session.created_at -= Duration::SECOND;
             }),
             ("over", |session| session.expires_at = NOW),
-            ("signed out", |session| session.signed_in = false),
         ];
         for (what, spoil) in spoiled {
             let mut other = session.clone();

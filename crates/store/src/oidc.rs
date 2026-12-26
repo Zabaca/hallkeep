@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use hallkeep_core::{
     AppId, AppSessionId, AppSignIn, CameAs, CameFrom, ClaimsAsked, CodeIssued, CodeOf, CodeRow,
     CodeTaken, ConnectedApp, Connections, EndedBy, Event, Granted, KnownSignIn, Mention, NewCode,
-    OrganizationId, PersonId, Profile, RequestId, SessionId,
+    OrganizationId, PersonId, Profile, RequestId, SessionId, back_address, is_back_address,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -26,9 +26,11 @@ impl Store {
             let rows = sqlx::query(
                 "SELECT a.id, a.name::text, a.title::text, a.organization_id, c.client_id, c.client_secret_hash,
                     c.pkce_required, c.redirect_addresses, c.logout_addresses, c.groups_in_id_token,
-                    c.offline_access
+                    c.offline_access, f.host AS front_host
                 FROM oidc_connections c
                 JOIN apps a ON a.organization_id = c.organization_id AND a.id = c.app_id
+                LEFT JOIN front_checks f
+                    ON f.organization_id = c.organization_id AND f.app_id = c.app_id
                 WHERE c.client_id = ANY($1)",
             )
             .bind(ids)
@@ -54,7 +56,8 @@ impl Store {
                 JOIN apps a ON a.organization_id = c.organization_id AND a.id = c.app_id
                 CROSS JOIN unnest(c.redirect_addresses) AS address
                 CROSS JOIN substring(address FROM '^[^:/?]+://[^/?]+') AS origin
-                WHERE a.disabled_at IS NULL AND origin = ANY($1)",
+                WHERE a.disabled_at IS NULL AND origin = ANY($1)
+                    AND address !~ '^https?://[^/]+/_hallkeep/back$'",
             )
             .bind(origins)
             .fetch_all(tx.connection())
@@ -399,6 +402,10 @@ fn without_what_is_the_apps(event: &Event) -> Event {
 fn connected_app(row: &PgRow) -> Result<ConnectedApp, sqlx::Error> {
     let secret: Option<Vec<u8>> = row.try_get("client_secret_hash")?;
     let secret = secret.map(<[u8; 32]>::try_from).transpose();
+    let mut redirect_addresses: Vec<String> = row.try_get("redirect_addresses")?;
+    redirect_addresses.retain(|address| !is_back_address(address));
+    let front_host: Option<&str> = row.try_get("front_host")?;
+    redirect_addresses.extend(front_host.map(back_address));
     Ok(ConnectedApp {
         app: Mention {
             id: AppId::from_uuid(row.try_get("id")?),
@@ -409,7 +416,7 @@ fn connected_app(row: &PgRow) -> Result<ConnectedApp, sqlx::Error> {
         client_id: row.try_get("client_id")?,
         secret: secret.map_err(|_| sqlx::Error::Decode("a hash of another length".into()))?,
         pkce_required: row.try_get("pkce_required")?,
-        redirect_addresses: row.try_get("redirect_addresses")?,
+        redirect_addresses,
         logout_addresses: row.try_get("logout_addresses")?,
         groups_in_id_token: row.try_get("groups_in_id_token")?,
         offline_access: row.try_get("offline_access")?,
@@ -927,9 +934,14 @@ mod tests {
         let app = store.connected_app(&id).await.unwrap().unwrap();
         assert_eq!((app.app.id, app.owner), (a.app, a.organization));
         assert_eq!((app.app.title.as_str(), &app.client_id), ("Wiki", &id));
+        let host = "SELECT host FROM front_checks WHERE app_id = ";
+        let host = fixture.database.value(format!("{host}'{}'", a.app)).await;
         assert_eq!(
             app.redirect_addresses,
-            ["https://wiki.example.com/callback"]
+            [
+                "https://wiki.example.com/callback".to_owned(),
+                back_address(&host)
+            ]
         );
         assert!(app.secret.is_some() && app.pkce_required && !app.groups_in_id_token);
         fixture
@@ -941,7 +953,7 @@ mod tests {
             .await;
         let app = store.connected_app(&id).await.unwrap().unwrap();
         assert!(app.secret.is_none() && app.groups_in_id_token);
-        assert_eq!(app.redirect_addresses.len(), 2);
+        assert_eq!(app.redirect_addresses.len(), 3);
         assert_eq!(store.connected_app("none").await, Ok(None));
 
         for (origin, is) in [

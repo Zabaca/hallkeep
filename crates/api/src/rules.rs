@@ -57,20 +57,30 @@ pub fn outside_id(value: &Value) -> Read<String> {
     title(value)
 }
 
-/// Addresses at the app that Hallkeep may send people to. They are kept exactly as they are sent.
+/// Where people may be sent after signing in.
+pub fn redirect_addresses(value: &Value, public: bool) -> Read<Vec<String>> {
+    addresses_by(value, |sent| values::redirect_address(sent, public))
+}
+
+/// Other addresses at the app that Hallkeep may send people to.
 pub fn addresses(value: &Value, public: bool) -> Read<Vec<String>> {
+    addresses_by(value, |sent| values::address(sent, public))
+}
+
+/// They are kept exactly as they are sent.
+fn addresses_by(value: &Value, read: impl Fn(&str) -> values::Read<String>) -> Read<Vec<String>> {
     let list = each(value, MOST_ADDRESSES, FEWER_ADDRESSES, |value| {
-        held(value, |sent| values::address(sent, public))
+        held(value, &read)
     })?;
     no_twice(list, "This address is in the list before.")
 }
 
-pub fn some_addresses(value: &Value, public: bool) -> Read<Vec<String>> {
-    let list = addresses(value, public)?;
+pub fn some_redirect_addresses(value: &Value, public: bool) -> Read<Vec<String>> {
+    let list = redirect_addresses(value, public)?;
     if list.is_empty() {
         return wrong(
             "There is no address, so nobody could be sent back to the app.",
-            "Give at least one. The app's own documentation says which, often under \"redirect URI\" or \"callback URL\".",
+            "Give at least one. The app's own documentation says which, often under \"redirect URI\" or \"callback URL\". An app that knows nothing of sign-in needs none once it has a front check.",
         );
     }
     Ok(list)
@@ -101,7 +111,7 @@ mod tests {
 
     #[test]
     fn a_list_of_addresses_has_none_twice_and_not_too_many() {
-        let some = |list: Value| some_addresses(&list, false);
+        let some = |list: Value| some_redirect_addresses(&list, false);
         assert!(some(json!(["https://a.example.com"])).is_ok());
         assert!(some(json!([])).is_err());
         assert!(addresses(&json!([]), false).is_ok());
@@ -112,5 +122,25 @@ mod tests {
             .collect();
         assert!(some(json!(many)).is_err());
         assert!(some(json!(many[..50])).is_ok());
+    }
+
+    #[test]
+    fn an_address_of_the_front_check_is_not_for_the_list() {
+        let some = |list: Value| some_redirect_addresses(&list, false);
+        let own = [
+            "https://a.example.com/_hallkeep/back",
+            "https://a.example.com/x",
+            "http://localhost:3000/_hallkeep/x?y",
+            "https://a.example.com/x/../_hallkeep/back",
+        ];
+        let faults = some(json!(own)).unwrap_err();
+        let at: Vec<_> = faults.iter().map(|fault| fault.field.as_str()).collect();
+        assert_eq!(at, ["[0]", "[2]", "[3]"]);
+        for other in [
+            "https://a.example.com/a/_hallkeep/back",
+            "https://_hallkeep.example.com/",
+        ] {
+            assert!(some(json!([other])).is_ok());
+        }
     }
 }

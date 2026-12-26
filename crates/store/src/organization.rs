@@ -1916,8 +1916,8 @@ pub(crate) mod tests {
         let missing = Missing::Method(BTreeSet::from([Method::EmailCode]));
         assert_eq!(refused, Err(failure(RulesShutOutMaker(missing))));
         let sql = format!(
-            "UPDATE sessions SET last_seen_at = now() - interval '1 minute', idle_seconds = 1200
-            WHERE id = '{}'",
+            "UPDATE session_presence SET last_seen_at = now() - interval '1 minute',
+                idle_seconds = 1200 WHERE session_id = '{}'",
             a.admin.session.as_uuid()
         );
         fixture.database.run(sql).await;

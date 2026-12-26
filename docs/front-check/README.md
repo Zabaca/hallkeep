@@ -18,7 +18,7 @@ In all of them the app is `wiki:3000`, people open it at `https://wiki.example.c
 1. Add the app, put the front check before it, and say who may open it:
 
    ```sh
-   hallkeep app add wiki --public --redirect https://wiki.example.com/_hallkeep/back
+   hallkeep app add wiki --public
    hallkeep front-check add wiki --host wiki.example.com    # prints the proxy's key, once
    hallkeep access grant --app wiki --group staff
    ```
@@ -97,6 +97,19 @@ To take an app off Hallkeep, do it in this order:
 
 The other way round nobody gets in either, because the proxy is refused. But a proxy that goes on asking for an app that is not there leads to a hurried change, and the change that brings the site back quickest is to take out the check, which opens the app to everyone. A host whose front check has ended can also be registered by someone else. Their front check has another key, so your proxy lets none of their people in.
 
+## When someone else has the host
+
+A host has one front check in the whole installation, and whoever comes first has it. `host_taken` does not say who that is. If the host is yours, ask whoever runs this Hallkeep. On its server they see whose it is, and take it from them for you:
+
+```sh
+hallkeep free-host wiki.example.com    # says who has it, and changes nothing
+hallkeep free-host wiki.example.com --from southwind --for northwind-dental
+```
+
+The other app is closed at that moment, and the key of its proxy opens nothing. That organization finds it in its audit log, without your name. The host is kept for yours until your front check is there, for seven days at most. Whoever else asks for it is told `host_taken`, as before. When the seven days are over and nobody came, Hallkeep's log says so (`kept_host_unused`), and anyone can take it.
+
+`--for-anyone` in place of `--for` keeps it for nobody. Then the organization that lost it can take it straight back. A host that is kept for the wrong organization is given on in the same way, with that one after `--from`.
+
 ## What it costs
 
 Each request asks Hallkeep, which reads from its database whether the person may still open the app, and signs a token. Nothing is kept from one request to the next, so whoever loses access is out at the next one.
@@ -110,14 +123,26 @@ Measured through each proxy with everything on one busy laptop in Docker, 1,000 
 | Traefik | 0.9 ms | 4.6 ms | 6.0 ms | 10.4 ms | 1,482 |
 | Envoy | 0.9 ms | 4.4 ms | 6.8 ms | 9.5 ms | 1,642 |
 
-Times are medians. A page with 50 pictures asks 51 times. Pictures and styles that are no secret can come from another host that has no front check.
+Times are medians. Since they were taken, each request also reads how long the person was away. That is made up for by two questions less to the database, so it costs nothing more.
+
+A page with 50 pictures asks 51 times. Pictures and styles that are no secret can come from another host that has no front check.
+
+## While Hallkeep is updated
+
+This is for whoever runs Hallkeep with several copies, and only for the update that brings `free-host`. While copies of the version before still run beside new ones:
+
+- **Someone who signs in to an app behind a front check gets 400 at an older copy.** Where people come back to is no longer in the list that those read. Whoever is signed in to the app goes on. So stop the older copies soon, or all of them first, which closes the apps until a new one is there.
+- **An older copy lets people on however long they were away,** and what they do there is not noted. A new one can then ask them to sign in earlier than it had to.
+- **What an older copy writes into an app's list of redirect addresses for a front check is ignored.** Nothing has to be put right afterwards.
 
 ## Good to know
 
 - **When Hallkeep or its database is away, the app is closed.**
 - **A WebSocket is asked about when it opens.** One that is open stays so when access ends, until either side closes it. Have the app or the proxy close them after a time, if that matters.
-- **Someone who is signed in to the app signs in again after a day at the latest.** When they sign out of Hallkeep, or their session there ends, or they lose access, the app is closed at the next request. With access given back they sign in anew. The time after which an organization signs people out who do nothing does not count at the app yet.
+- **Someone who is signed in to the app signs in again after a day at the latest.** When they sign out of Hallkeep, or their session there ends, or they lose access, the app is closed at the next request. With access given back they sign in anew.
+- **Whoever is away for longer than the organization's rules allow signs in again** (`idle_minutes`), at the app as at Hallkeep. Each request that is let through counts as a sign of the person, for the organization through which they came. Someone who belongs to several and works all morning in the app of one can have to sign in again for another whose rules are stricter. It is noted about once a minute, so it can be up to a minute early.
+- **A page that asks by itself keeps its person signed in,** such as a dashboard that loads anew every minute in a tab that nobody looks at. That cannot be told from someone at work. `longest_hours` ends such a session all the same. If that matters, set it to a working day.
 - **Each app needs a host of its own.** Browsers do not tell ports apart for cookies, nor paths. Whoever answers on another port of that name gets the app's cookie from whoever goes there, and can open the app as them.
 - **The app sees the cookie of the front check.** It opens that app and nothing else, not even Hallkeep.
 - **A program with no browser** cannot sign in here. It gets 401 and what to do about it, as JSON.
-- **If you replace the app's list of redirect addresses,** keep `https://wiki.example.com/_hallkeep/back` in it, or nobody can sign in.
+- **Where people come back to after signing in** (`https://wiki.example.com/_hallkeep/back`) belongs to the front check. It is shown beside the app's redirect addresses and is not in that list, so whatever you do with the list, the front check goes on.

@@ -180,8 +180,8 @@ pub enum AppCommand {
         #[arg(long)]
         title: Option<String>,
         /// Where people may be sent after they signed in. The app's documentation calls it redirect
-        /// URI or callback URL. Repeat it for more
-        #[arg(long = "redirect", value_name = "ADDRESS", required = true)]
+        /// URI or callback URL. Repeat it for more. An app that gets a front check needs none
+        #[arg(long = "redirect", value_name = "ADDRESS")]
         redirects: Vec<String>,
         /// Where people may be sent after they signed out. Repeat it for more
         #[arg(long = "logout", value_name = "ADDRESS")]
@@ -272,7 +272,8 @@ pub struct AppToChange {
     /// were given access can again, also in other organizations that it is open to
     #[arg(long, value_name = "true|false")]
     pub enabled: Option<bool>,
-    /// Where people may be sent after they signed in. These take the place of all that are there
+    /// Where people may be sent after they signed in. These take the place of all that are there, but
+    /// for that of its front check
     #[arg(long = "redirect", value_name = "ADDRESS")]
     pub redirects: Vec<String>,
     /// Where people may be sent after they signed out. These take the place of all that are there

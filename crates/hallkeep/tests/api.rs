@@ -1419,6 +1419,14 @@ async fn an_app_is_added_with_all_that_its_settings_need() {
         (409, "app_is_public")
     );
 
+    // For a front check.
+    let closed = json!({ "name": "closed", "oidc": { "public": true } });
+    let closed = api.post(APPS, closed, &admin).await.good();
+    assert_eq!(closed["oidc"]["front_check_address"], Value::Null);
+    assert_eq!(codes(&closed), ["nobody_has_access", "no_redirect_address"]);
+    let said = api.post(APPS, json!({ "name": "b" }), &admin).await;
+    assert_eq!(said.json()["field"], "oidc");
+
     let taken = api.post(APPS, wiki2(), &admin).await;
     assert_eq!(
         (taken.status, taken.problem().as_str()),
@@ -1488,13 +1496,20 @@ async fn a_change_leaves_the_rest_and_an_old_one_is_refused() {
         (json!({ "version": 3 }), "version"),
         (json!({ "oidc": { "public": true } }), "oidc.public"),
         (
-            json!({ "oidc": { "redirect_addresses": [] } }),
-            "oidc.redirect_addresses",
+            json!({ "oidc": { "redirect_addresses": ["https://a.example.com", "https://a.example.com/_hallkeep/back"] } }),
+            "oidc.redirect_addresses[1]",
         ),
     ] {
         let said = patch(body, None).await;
         assert_eq!((said.status, &said.json()["field"]), (422, &json!(field)));
     }
+    // This one has a front check, and an app without one would be left with nowhere to go.
+    api.post(APPS, wiki2(), &admin).await.good();
+    let none = json!({ "oidc": { "redirect_addresses": [] } });
+    let request = api.request(&Method::PATCH, &format!("{APPS}/notes"), &admin);
+    let said = api.send(request.json(&none)).await;
+    let field = json!("oidc.redirect_addresses");
+    assert_eq!((said.status, &said.json()["field"]), (422, &field));
     let request = api.request(&Method::DELETE, &wiki, &admin);
     let said = api.send(request.header("if-match", "\"2\"")).await;
     assert_eq!(said.problem(), "version_old");

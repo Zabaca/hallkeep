@@ -148,6 +148,7 @@ pub fn known_words(sent: &str, known: &[&str]) -> String {
 /// What apps call the pages that people come back to. A part of a path is kept when it is one of these:
 /// it is then our own word that is written down, and not what an app sent.
 const USUAL_WORDS: &[&str] = &[
+    "_hallkeep",
     "api",
     "auth",
     "authenticate",

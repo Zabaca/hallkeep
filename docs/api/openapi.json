@@ -917,6 +917,11 @@
             },
             "type": "array"
           },
+          "host": {
+            "description": "Where people opened the app until its host was freed for another organization.",
+            "example": "wiki.example.com",
+            "type": "string"
+          },
           "invitation": {
             "description": "The id of the invitation, whom it is for, and what comes with it.",
             "format": "uuid",
@@ -1144,6 +1149,7 @@
               "front_check_changed",
               "proxy_key_made",
               "front_check_ended",
+              "host_freed",
               "plan_applied",
               "approval_asked",
               "approval_answered",
@@ -2392,6 +2398,14 @@
             "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
             "type": "string"
           },
+          "front_check_address": {
+            "description": "Where the app's front check takes people back after they signed in, which is allowed beside the\nlist. It comes and goes with the front check, and cannot be changed here.",
+            "example": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "groups_in_id_token": {
             "description": "Whether the ID token names the person's groups and roles too, for an app that reads them only\nthere.",
             "example": false,
@@ -2448,6 +2462,7 @@
           "public",
           "pkce_required",
           "redirect_addresses",
+          "front_check_address",
           "logout_addresses",
           "groups_in_id_token",
           "offline_access",
@@ -2488,7 +2503,7 @@
             "type": "boolean"
           },
           "redirect_addresses": {
-            "description": "Where people may be sent after they signed in, which the app's documentation calls its\nredirect URI or callback URL. Compared exactly. `https`, or `http` on the same machine.",
+            "description": "Where people may be sent after they signed in, which the app's documentation calls its\nredirect URI or callback URL. Compared exactly. `https`, or `http` on the same machine. Leave it\nout for an app that knows nothing of sign-in and gets a front check, which brings its own.",
             "items": {
               "type": "string"
             },
@@ -2502,9 +2517,6 @@
             "type": "string"
           }
         },
-        "required": [
-          "redirect_addresses"
-        ],
         "type": "object"
       },
       "OidcToChange": {
@@ -2532,12 +2544,11 @@
             "type": "boolean"
           },
           "redirect_addresses": {
-            "description": "All of them: those that are left out stop working.",
+            "description": "All of them: those that are left out stop working. That of the app's front check is not among\nthem and stays. Only with a front check can the list be empty.",
             "items": {
               "type": "string"
             },
             "maxItems": 50,
-            "minItems": 1,
             "type": "array"
           },
           "tell_sign_out_address": {
@@ -3217,6 +3228,7 @@
         },
         "properties": {
           "idle_minutes": {
+            "description": "A page behind a front check that asks by itself in an open tab counts as a sign of its person, so\nonly `longest_hours` ends such a session.",
             "format": "int32",
             "maximum": 44640,
             "minimum": 1,
@@ -3462,7 +3474,7 @@
         "description": "What people have to prove before the organization lets them in.",
         "properties": {
           "idle_minutes": {
-            "description": "After how many minutes without a sign of them they have to sign in again.",
+            "description": "After how many minutes without a sign of them they have to sign in again, or up to a minute\nsooner. Each request to an app behind a front check that they open through this organization is a\nsign of them, and what they do in another organization's apps is none. A page that asks by itself\nin an open tab counts too, so only `longest_hours` ends such a session.",
             "example": 1440,
             "format": "int32",
             "minimum": 0,
@@ -4212,6 +4224,7 @@
                       "name": "grafana-prod",
                       "oidc": {
                         "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "front_check_address": null,
                         "groups_in_id_token": false,
                         "logout_addresses": [],
                         "offline_access": false,
@@ -4306,6 +4319,7 @@
                   ],
                   "oidc": {
                     "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "front_check_address": null,
                     "groups_in_id_token": false,
                     "logout_addresses": [],
                     "offline_access": false,
@@ -4391,6 +4405,7 @@
                   ],
                   "oidc": {
                     "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "front_check_address": null,
                     "groups_in_id_token": false,
                     "logout_addresses": [],
                     "offline_access": false,
@@ -4620,6 +4635,7 @@
                   "name": "grafana-prod",
                   "oidc": {
                     "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "front_check_address": null,
                     "groups_in_id_token": false,
                     "logout_addresses": [],
                     "offline_access": false,
@@ -4691,6 +4707,7 @@
                   ],
                   "oidc": {
                     "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "front_check_address": null,
                     "groups_in_id_token": false,
                     "logout_addresses": [],
                     "offline_access": false,
@@ -4822,6 +4839,7 @@
                   ],
                   "oidc": {
                     "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "front_check_address": null,
                     "groups_in_id_token": false,
                     "logout_addresses": [],
                     "offline_access": false,
@@ -6264,6 +6282,7 @@
                   ],
                   "oidc": {
                     "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "front_check_address": null,
                     "groups_in_id_token": false,
                     "logout_addresses": [],
                     "offline_access": false,
@@ -6411,6 +6430,7 @@
                 "front_check_changed",
                 "proxy_key_made",
                 "front_check_ended",
+                "host_freed",
                 "plan_applied",
                 "approval_asked",
                 "approval_answered",
@@ -6627,6 +6647,7 @@
                 "front_check_changed",
                 "proxy_key_made",
                 "front_check_ended",
+                "host_freed",
                 "plan_applied",
                 "approval_asked",
                 "approval_answered",

@@ -22,7 +22,7 @@ use hallkeep_core::{
     Acting, App, AppFound, AppId, AppState, AskedAt, Attempted, Cause, Compared, Difference,
     Differs, EndedBy, Event, ExplainFailure, Fetched, LEFT_OUT, MembershipId, Mention,
     Method as Way, Missing, Permission, Reason, Ref, RequestFault, Role, Rules, SignInFound,
-    SignInStep, Works, compare, could_be, is_as_sent, may_return_to, to_register,
+    SignInStep, Works, compare, could_be, is_as_sent, is_back_address, may_return_to, to_register,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -816,9 +816,9 @@ impl<'a> Teller<'a> {
         let own = self.own_app();
         // Of an address that is not stored as it was sent it cannot be said that it is there now.
         let sent = attempt.and_then(sent).filter(|sent| is_as_sent(sent));
-        let has = |addresses: fn(&App) -> &Vec<String>, public: bool| {
+        let has = |addresses: fn(&App) -> Vec<String>, public: bool| {
             let has = own.zip(sent);
-            has.is_some_and(|(app, sent)| may_return_to(addresses(app), public, sent))
+            has.is_some_and(|(app, sent)| may_return_to(&addresses(app), public, sent))
         };
         match cause {
             Cause::Refused(reason) => match reason {
@@ -833,10 +833,8 @@ impl<'a> Teller<'a> {
                 Reason::Disabled | Reason::ProofMissing(_) => false,
             },
             Cause::Request(why, _) => match why {
-                RequestFault::RedirectAddress => {
-                    has(|app| &app.oidc.redirect_addresses, self.is_public())
-                }
-                RequestFault::SignOutAddress => has(|app| &app.oidc.logout_addresses, false),
+                RequestFault::RedirectAddress => has(all_redirects, self.is_public()),
+                RequestFault::SignOutAddress => has(|app| app.oidc.logout_addresses.clone(), false),
                 RequestFault::PkceMissing => own.is_some_and(|app| !app.oidc.pkce_required),
                 RequestFault::RefreshNotAllowed => own.is_some_and(|app| app.oidc.offline_access),
                 // What the app sends next is not known.
@@ -876,18 +874,17 @@ impl<'a> Teller<'a> {
         };
         let own = self.own_app();
         let (now, public) = match why {
-            RequestFault::RedirectAddress => {
-                let now = own.map(|app| &app.oidc.redirect_addresses);
-                (now, self.is_public())
+            RequestFault::RedirectAddress => (own.map(all_redirects), self.is_public()),
+            RequestFault::SignOutAddress => {
+                (own.map(|app| app.oidc.logout_addresses.clone()), false)
             }
-            RequestFault::SignOutAddress => (own.map(|app| &app.oidc.logout_addresses), false),
             // This is held against the one that the code was sent to, port and all.
             RequestFault::CodeRedirectAddress => (None, false),
             _ => return None,
         };
         let sent = sent(attempt)?;
         let now = now.filter(|now| !may_return_to(now, public, sent));
-        compare(sent, now.unwrap_or(allowed), public)
+        compare(sent, now.as_ref().unwrap_or(allowed), public)
     }
 
     fn is_public(&self) -> bool {
@@ -1109,7 +1106,11 @@ impl<'a> Teller<'a> {
                 ),
                 RequestFault::AppNotProven => Some(self.fix_secret(attempt)),
                 RequestFault::RedirectAddress => {
-                    Some(self.fix_address(attempt, REDIRECT, |app| &app.oidc.redirect_addresses))
+                    let gone = attempt.and_then(sent).filter(|sent| is_back_address(sent));
+                    Some(match gone {
+                        Some(_) => self.fix_front_check(),
+                        None => self.fix_address(attempt, REDIRECT, |app| &app.oidc.redirect_addresses),
+                    })
                 }
                 RequestFault::SignOutAddress => {
                     Some(self.fix_address(attempt, "logout_addresses", |app| &app.oidc.logout_addresses))
@@ -1400,15 +1401,45 @@ impl<'a> Teller<'a> {
     }
 
     /// An address is changed in the app itself, unless it is another one of the same app.
+    /// An address that a front check brings, and that nobody can put in the list.
+    fn fix_front_check(&self) -> Fix {
+        let app = self.app();
+        let now = self
+            .own_app()
+            .and_then(|app| app.oidc.front_check_address.as_deref());
+        match now {
+            Some(now) => elsewhere(
+                WhoFixes::Person,
+                format!(
+                    "Open {app} anew at the place that its front check has now, and not by an old link or a page that was left open. People come back from signing in to {now}."
+                ),
+            ),
+            None => elsewhere(
+                WhoFixes::AppKeeper,
+                format!(
+                    "{} has no front check, and only one can bring this address. If it is to have one: \"hallkeep front-check add {} --host ...\".",
+                    self.the_app(),
+                    self.app_name()
+                ),
+            ),
+        }
+    }
+
+    /// `listed` are those that can be changed under the name `field`.
     fn fix_address(
         &self,
         attempt: Option<&Attempted>,
         field: &str,
-        addresses: fn(&App) -> &Vec<String>,
+        listed: fn(&App) -> &Vec<String>,
     ) -> Fix {
         let app = self.app();
         let public = self.is_public();
-        let has = self.own_app().map(addresses);
+        let listed = self.own_app().map(listed);
+        let has = match self.own_app().filter(|_| field == REDIRECT) {
+            Some(app) => Some(all_redirects(app)),
+            None => listed.cloned(),
+        };
+        let has = has.as_deref();
         if let Some(like) = has.and_then(|has| added_since(attempt?, has)) {
             return elsewhere(
                 WhoFixes::Person,
@@ -1455,11 +1486,17 @@ impl<'a> Teller<'a> {
         }
         let is_elsewhere = |one: &Difference| matches!(one.what, Differs::Host | Differs::Port);
         let is_elsewhere = compared.differences.iter().any(is_elsewhere);
-        let is_added = has.filter(|_| compared.is_at_the_same_place());
+        let is_added = listed.filter(|_| compared.is_at_the_same_place());
         let with_it =
             is_added.map(|has| [has.as_slice(), &[to_register(&compared.sent, public)]].concat());
         // Only what the API takes, or there would be a command that cannot work.
-        let with_it = with_it.filter(|all| rules::addresses(&json!(all), public).is_ok());
+        let with_it = with_it.filter(|all| {
+            let all = json!(all);
+            match field {
+                REDIRECT => rules::redirect_addresses(&all, public).is_ok(),
+                _ => rules::addresses(&all, public).is_ok(),
+            }
+        });
         if let Some(all) = with_it {
             return self.admin(
                 Permission::ManageApps,
@@ -1894,6 +1931,15 @@ fn is_the_apps(cause: &Cause, attempt: Option<&Attempted>) -> bool {
             | RequestFault::SignOutHint => true,
         },
     }
+}
+
+/// Everywhere that people may come back to: beside the list, where its front check takes them.
+fn all_redirects(app: &App) -> Vec<String> {
+    let listed = app.oidc.redirect_addresses.iter();
+    listed
+        .chain(&app.oidc.front_check_address)
+        .cloned()
+        .collect()
 }
 
 /// An address that the app has now and did not have then, which can be the one that it sent. Only for one
