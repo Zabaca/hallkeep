@@ -215,6 +215,15 @@ pub enum Event {
         key: KeyId,
         #[serde(with = "time::serde::rfc3339")]
         expires_at: OffsetDateTime,
+        /// The agent's. None in an entry from before it was written down.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        role: Option<Role>,
+        /// It changes nothing, whatever the role of the agent.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        read_only: bool,
+        /// The only apps that it changes something of, when it is for named ones.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        apps: Option<Vec<Mention<AppId>>>,
     },
     KeyEnded {
         agent: Named<AgentId>,
@@ -898,9 +907,13 @@ mod tests {
                     agent: agent.clone(),
                     key,
                     expires_at: datetime!(2027-01-10 12:00 UTC),
+                    role: Some(Role::Admin),
+                    read_only: true,
+                    apps: Some(vec![app.clone()]),
                 },
                 json!({ "kind": "key_made", "agent": ops, "key": id,
-                    "expires_at": "2027-01-10T12:00:00Z" }),
+                    "expires_at": "2027-01-10T12:00:00Z", "role": "admin", "read_only": true,
+                    "apps": [wiki] }),
             ),
             (
                 Event::KeyEnded {

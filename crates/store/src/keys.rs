@@ -4,18 +4,20 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use hallkeep_core::{
-    Acting, Actor, AgentId, Key, KeyId, KeyRow, KeyStorage, Listed, Maker, MembershipId, Named,
-    OrganizationId, Page, PersonId, Role, Thing, Through, highest, within_makers,
+    Acting, Actor, AgentId, AppId, Key, KeyId, KeyRow, KeyStorage, Listed, Maker, MembershipId,
+    Mention, Named, NewKey, OrganizationId, Page, PersonId, Role, Thing, Through, highest,
+    within_key,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
+use sqlx::types::Json;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::Store;
 use crate::access::role;
 use crate::error::Result;
-use crate::manage::{listed, missing, role_in, rows_of};
+use crate::manage::{each, listed, missing, role_in, rows_of};
 use crate::scope::{InOrganization, System, Tx};
 use crate::turns::Caller;
 
@@ -26,7 +28,11 @@ macro_rules! select_keys {
             "SELECT k.id, k.created_at, k.expires_at, least(k.ended_at, a.ended_at) AS ended_at,
                 k.last_used_at, a.id AS agent_id, a.name::text AS agent_name, r.key::text AS role,
                 k.made_by_membership, k.made_by_agent,
-                coalesce(m.name::text, b.name::text) AS made_by_name
+                coalesce(m.name::text, b.name::text) AS made_by_name, k.read_only, k.only_named_apps,
+                ARRAY(SELECT jsonb_build_object('id', p.id, 'name', p.name, 'title', p.title)
+                    FROM key_apps o JOIN apps p ON p.id = o.app_id
+                    WHERE o.organization_id = k.organization_id AND o.key_id = k.id
+                    ORDER BY p.name) AS apps
             FROM keys k
             JOIN agents a ON a.organization_id = k.organization_id AND a.id = k.agent_id
             JOIN roles r ON r.organization_id = a.organization_id AND r.id = a.role_id
@@ -58,7 +64,10 @@ fn made_by(row: &PgRow) -> Result<Maker> {
     })
 }
 
+/// Without what it does now, which takes a look at whoever it goes back to: see [`Tx::with_does`].
 fn read(row: &PgRow) -> Result<Key> {
+    let apps: Vec<Json<Mention<AppId>>> = row.try_get("apps")?;
+    let named: bool = row.try_get("only_named_apps")?;
     Ok(Key {
         id: KeyId::from_uuid(row.try_get("id")?),
         agent: Named {
@@ -66,6 +75,9 @@ fn read(row: &PgRow) -> Result<Key> {
             name: row.try_get("agent_name")?,
         },
         role: role_in(row, "role")?,
+        read_only: row.try_get("read_only")?,
+        apps: named.then(|| apps.into_iter().map(|Json(app)| app).collect()),
+        does: None,
         created_at: row.try_get("created_at")?,
         expires_at: row.try_get("expires_at")?,
         ended_at: row.try_get("ended_at")?,
@@ -79,7 +91,7 @@ fn read(row: &PgRow) -> Result<Key> {
 macro_rules! select_key_rows {
     ($rest:literal) => {
         concat!(
-            "SELECT k.hash::bytea, k.id, k.expires_at, k.ended_at, k.agent_id,
+            "SELECT k.hash::bytea, k.id, k.expires_at, k.ended_at, k.agent_id, k.read_only,
                 a.ended_at AS agent_ended_at, r.key::text AS role,
                 k.made_by_agent IS NOT NULL AS by_agent, s.key::text AS maker_role,
                 m.id IS NOT NULL AS by_person,
@@ -166,7 +178,7 @@ impl Store {
 /// What a key does now, if it does anything. It decides only where the next one waits.
 fn does(key: &KeyRow, now: OffsetDateTime) -> Option<Role> {
     let ended = key.ended_at.is_some() || key.agent_ended_at.is_some();
-    let role = within_makers(key.role, &key.makers);
+    let role = key.role_now();
     role.filter(|_| !ended && now < key.expires_at)
 }
 
@@ -265,6 +277,7 @@ impl Tx<InOrganization> {
                 organization,
                 agent: AgentId::from_uuid(row.try_get("agent_id")?),
                 role: role_in(row, "role")?,
+                read_only: row.try_get("read_only")?,
                 agent_ended_at: row.try_get("agent_ended_at")?,
                 makers,
             };
@@ -288,8 +301,8 @@ impl Tx<InOrganization> {
     /// The role of the agent that a key belongs to, while both last. Whoever ends one of them waits
     /// until the transaction is done.
     pub(crate) async fn role_by_key(&mut self, id: KeyId) -> Result<Option<Role>> {
-        let name: Option<String> = sqlx::query_scalar(
-            "SELECT r.key::text FROM keys k
+        let found: Option<(String, bool)> = sqlx::query_as(
+            "SELECT r.key::text, k.read_only FROM keys k
             JOIN agents a ON a.organization_id = k.organization_id AND a.id = k.agent_id
             JOIN roles r ON r.organization_id = a.organization_id AND r.id = a.role_id
             WHERE k.organization_id = $1 AND k.id = $2 AND k.ended_at IS NULL
@@ -300,7 +313,48 @@ impl Tx<InOrganization> {
         .bind(id.as_uuid())
         .fetch_optional(self.connection())
         .await?;
-        Ok(name.map(|name| role(&name)).transpose()?)
+        let role = |(name, read_only): (String, _)| Ok(within_key(role(&name)?, read_only));
+        found.map(role).transpose()
+    }
+
+    /// The key as it is judged when it is sent, for a change that waited meanwhile.
+    pub(crate) async fn key_row_of(&mut self, id: KeyId) -> Result<Option<KeyRow>> {
+        let rows = sqlx::query(select_key_rows!("AND k.id = $2"))
+            .bind(self.organization())
+            .bind(id.as_uuid())
+            .fetch_all(self.connection())
+            .await?;
+        Ok(self.with_makers(&rows).await?.pop().map(|(key, _)| key))
+    }
+
+    /// The keys with what each of them does now.
+    async fn with_does(&mut self, mut keys: Vec<Key>) -> Result<Vec<Key>> {
+        let now = OffsetDateTime::now_utc();
+        let rows = sqlx::query(select_key_rows!("AND k.id = ANY($2)"))
+            .bind(self.organization())
+            .bind(each(&keys, |key| key.id.as_uuid()))
+            .fetch_all(self.connection())
+            .await?;
+        let rows = self.with_makers(&rows).await?;
+        let does: HashMap<_, _> = rows
+            .iter()
+            .map(|(key, _)| (key.id, does(key, now)))
+            .collect();
+        for key in &mut keys {
+            key.does = does.get(&key.id).copied().flatten();
+        }
+        Ok(keys)
+    }
+
+    /// Those with these ids.
+    pub(crate) async fn keys_by_id(&mut self, ids: &[KeyId]) -> Result<Vec<Key>> {
+        let rows = sqlx::query(select_keys!("AND k.id = ANY($2) ORDER BY k.id"))
+            .bind(self.organization())
+            .bind(each(ids, |id| id.as_uuid()))
+            .fetch_all(self.connection())
+            .await?;
+        self.with_does(rows.iter().map(read).collect::<Result<_>>()?)
+            .await
     }
 
     pub(crate) async fn keys(&mut self, page: Page<KeyId>) -> Result<Listed<Key>> {
@@ -312,7 +366,11 @@ impl Tx<InOrganization> {
         .bind(rows_of(page))
         .fetch_all(self.connection())
         .await?;
-        listed(rows, page.limit, read)
+        let listed = listed(rows, page.limit, read)?;
+        Ok(Listed {
+            items: self.with_does(listed.items).await?,
+            ..listed
+        })
     }
 
     pub(crate) async fn key(&mut self, id: KeyId) -> Result<Key> {
@@ -321,7 +379,9 @@ impl Tx<InOrganization> {
             .bind(id.as_uuid())
             .fetch_optional(self.connection())
             .await?;
-        read(&row.ok_or(missing(Thing::Key))?)
+        let key = read(&row.ok_or(missing(Thing::Key))?)?;
+        let key = self.with_does(vec![key]).await?.pop();
+        key.ok_or(missing(Thing::Key))
     }
 
     /// The agent that has this name now.
@@ -360,7 +420,8 @@ impl Tx<InOrganization> {
         id: KeyId,
         agent: AgentId,
         by: &Acting,
-        hash: &[u8; 32],
+        new: &NewKey,
+        apps: Option<&[Mention<AppId>]>,
         expires_at: OffsetDateTime,
     ) -> Result<()> {
         let with = match by.through() {
@@ -374,19 +435,31 @@ impl Tx<InOrganization> {
         };
         sqlx::query(
             "INSERT INTO keys (organization_id, id, agent_id, hash, expires_at,
-                made_by_membership, made_by_agent, goes_back_to)
+                made_by_membership, made_by_agent, goes_back_to, read_only, only_named_apps)
             VALUES ($1, $2, $3, $4, $5, $6, $7,
                 (SELECT coalesce(made_by_membership, goes_back_to) FROM keys
-                WHERE organization_id = $1 AND id = $8))",
+                WHERE organization_id = $1 AND id = $8), $9, $10)",
         )
         .bind(self.organization())
         .bind(id.as_uuid())
         .bind(agent.as_uuid())
-        .bind(hash.as_slice())
+        .bind(new.hash.as_slice())
         .bind(expires_at)
         .bind(membership)
         .bind(maker)
         .bind(with)
+        .bind(new.read_only)
+        .bind(apps.is_some())
+        .execute(self.connection())
+        .await?;
+        let Some(apps) = apps else { return Ok(()) };
+        sqlx::query(
+            "INSERT INTO key_apps (organization_id, key_id, app_id)
+            SELECT DISTINCT $1::uuid, $2::uuid, app FROM unnest($3::uuid[]) AS app",
+        )
+        .bind(self.organization())
+        .bind(id.as_uuid())
+        .bind(each(apps, |app| app.id.as_uuid()))
         .execute(self.connection())
         .await?;
         Ok(())
@@ -460,6 +533,8 @@ mod tests {
         let new = NewKey {
             agent: "agent".to_owned(),
             role: Some(Role::Admin),
+            read_only: false,
+            apps: None,
             expires_at: now + time::Duration::DAY,
             may_end_sooner: false,
             hash,
@@ -583,6 +658,8 @@ mod tests {
         let new = NewKey {
             agent: "agent".to_owned(),
             role: Some(Role::Admin),
+            read_only: false,
+            apps: None,
             expires_at: now + time::Duration::DAY,
             may_end_sooner: false,
             hash: [1; 32],
@@ -617,6 +694,7 @@ mod tests {
             organization: OrganizationId::new(),
             agent: AgentId::new(),
             role: Role::Admin,
+            read_only: false,
             agent_ended_at: None,
             makers: Vec::new(),
         };

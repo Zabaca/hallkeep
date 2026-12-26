@@ -393,6 +393,7 @@ impl Tx<InOrganization> {
     /// what the organization is, and nobody else who opens an app waits for it. A job writes the ends
     /// down after it and tells the apps, as with every other end (migration 0009).
     pub(crate) async fn end_what_rests_on(&mut self, what: Gives) -> Result<Ended> {
+        self.watch_ways(&[what]).await?;
         self.confirm_before_ends().await?;
         let (kind, id, membership) = what.parts();
         sqlx::query("SELECT end_admissions_by($1, $2, $3)")
@@ -407,6 +408,7 @@ impl Tx<InOrganization> {
     /// The same for many ways of one kind, a trip to the database for all of them, and here they are gone
     /// afterwards. None when one of them was not there.
     pub(crate) async fn take_ways(&mut self, ways: &[Gives]) -> Result<Option<Ended>> {
+        self.watch_ways(ways).await?;
         self.confirm_before_ends().await?;
         let ended = self.told().await?;
         let Some(first) = ways.first() else {
@@ -430,6 +432,9 @@ impl Tx<InOrganization> {
         apps: &[AppId],
         at: Option<OrganizationId>,
     ) -> Result<Ended> {
+        if at.is_none_or(|at| at.as_uuid() == self.organization()) {
+            self.watch_apps(apps).await?;
+        }
         self.confirm_before_ends().await?;
         // This transaction does not see what is other organizations'.
         sqlx::query("SELECT queue_ends_to_own(app, $2) FROM unnest($1::uuid[]) AS app")

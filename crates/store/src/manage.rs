@@ -220,10 +220,12 @@ impl Store {
         W: Fn(Tx<InOrganization>, Judged) -> F,
         F: Future<Output = Result<(Tx<InOrganization>, T)>>,
     {
-        let work = &work;
+        let (work, yes) = (&work, self.yes.as_deref());
         self.change_in(by.organization(), None, |mut tx| async move {
-            let role = tx.still_may(by, permission).await?;
-            work(tx, Judged(role)).await
+            let role = tx.may_with(yes, by, permission).await?;
+            let (mut tx, done) = work(tx, Judged(role)).await?;
+            tx.weigh().await?;
+            Ok((tx, done))
         })
         .await
     }
@@ -244,10 +246,11 @@ impl Store {
         W: Fn(Tx<InOrganization>, TakingAway) -> F,
         F: Future<Output = Result<(Tx<InOrganization>, T, Ended)>>,
     {
-        let work = &work;
+        let (work, yes) = (&work, self.yes.as_deref());
         self.change_in(by.organization(), Some(by.into()), |mut tx| async move {
-            let role = tx.still_may(by, permission).await?;
-            let (tx, done, _) = work(tx, TakingAway(Judged(role))).await?;
+            let role = tx.may_with(yes, by, permission).await?;
+            let (mut tx, done, _) = work(tx, TakingAway(Judged(role))).await?;
+            tx.weigh().await?;
             Ok((tx, done))
         })
         .await
@@ -269,15 +272,16 @@ impl Store {
         W: Fn(Tx<InOrganization>, ByPlan) -> F,
         F: Future<Output = Result<(Tx<InOrganization>, T, Ended)>>,
     {
-        let work = &work;
+        let (work, yes) = (&work, self.yes.as_deref());
         self.plan_in(by, takes_away, |mut tx| async move {
-            let judged = Judged(tx.still_may(by, permission).await?);
+            let judged = Judged(tx.may_with(yes, by, permission).await?);
             let judged = if takes_away {
                 ByPlan::Taking(TakingAway(judged))
             } else {
                 ByPlan::Changing(judged)
             };
             let (mut tx, done, _) = work(tx, judged).await?;
+            tx.weigh().await?;
             tx.write_entries().await?;
             Ok((tx, done))
         })
@@ -391,22 +395,25 @@ impl Tx<InOrganization> {
         if off && taking.is_none() {
             return Err(Error::NotAllowed(NotAllowed::Permission));
         }
+        if off {
+            self.watch_apps(&[was.id]).await?;
+        }
         self.save_app(&was, &becomes, now).await?;
         let becomes = App {
             version: was.version + 1,
             ..becomes
         };
-        if off {
-            // Whoever was given access elsewhere loses it as well. What else was changed is not told
-            // there.
-            let off = changes.iter().filter(|change| change.field == "enabled");
+        if was.enabled != becomes.enabled {
+            // Whoever was given access elsewhere loses it as well, or has it again. What else was changed
+            // is not told there.
+            let switched = changes.iter().filter(|change| change.field == "enabled");
             let event = Event::AppChanged {
                 app: app_named(&becomes),
-                changes: off.cloned().collect(),
+                changes: switched.cloned().collect(),
             };
             let others = self.others_with_access(was.id, None).await?;
             let what: Vec<_> = others.map(|there| (there, event.clone())).collect();
-            self.record_there(&what).await?;
+            self.record_elsewhere(&what, becomes.enabled).await?;
         }
         let event = Event::AppChanged {
             app: app_named(&becomes),
@@ -438,7 +445,8 @@ impl Tx<InOrganization> {
             let app = apps.iter().find(|app| app.id == id)?.clone();
             Some((there, Event::AppClosedTo { app, organization }))
         });
-        self.record_there(&closed.collect::<Vec<_>>()).await?;
+        self.record_elsewhere(&closed.collect::<Vec<_>>(), false)
+            .await?;
         let ended = self.delete_apps(&ids).await?;
         for app in apps {
             let app = app.clone();
@@ -858,12 +866,25 @@ impl Management for Store {
                 let event = Event::AgentAdded { agent, role };
                 tx.record(by.actor(), &event).await?;
             }
-            tx.create_key(id, agent.id, by, &new.hash, expires_at)
+            let apps = match &new.apps {
+                Some(named) => {
+                    let mut apps = Vec::with_capacity(named.len());
+                    for app in named {
+                        apps.push(tx.own_app(app).await?);
+                    }
+                    Some(apps)
+                }
+                None => None,
+            };
+            tx.create_key(id, agent.id, by, new, apps.as_deref(), expires_at)
                 .await?;
             let event = Event::KeyMade {
                 agent,
                 key: id,
                 expires_at,
+                role: Some(role),
+                read_only: new.read_only,
+                apps,
             };
             tx.record(by.actor(), &event).await?;
             let key = tx.key(id).await?;
@@ -990,6 +1011,8 @@ pub(crate) mod tests {
         NewKey {
             agent: agent.to_owned(),
             role: Some(Role::Admin),
+            read_only: false,
+            apps: None,
             expires_at: OffsetDateTime::now_utc() + Duration::DAY,
             may_end_sooner: false,
             hash,
@@ -1249,6 +1272,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_key_goes_back_to_a_person_and_stays_shut_when_they_come_back() {
         let fixture = Fixture::create().await;
+        fixture.agents_need_no_approval().await;
         let (store, a) = (&fixture.store, &fixture.a);
         let operator = Acting::operator(a.organization);
         let judged = async |hash| {
@@ -1416,6 +1440,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_key_makes_none_that_outlives_it_and_says_who_made_it() {
         let fixture = Fixture::create().await;
+        fixture.agents_need_no_approval().await;
         let (store, a) = (&fixture.store, &fixture.a);
         let now = OffsetDateTime::now_utc();
         let (by_key, own) = agent(store, a, "ops", HASH).await;

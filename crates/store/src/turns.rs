@@ -773,6 +773,8 @@ mod tests {
             let new = NewKey {
                 agent: format!("agent-{hash}"),
                 role: Some(Role::Admin),
+                read_only: false,
+                apps: None,
                 expires_at: now + time::Duration::DAY,
                 may_end_sooner: false,
                 hash: [hash; 32],

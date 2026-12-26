@@ -10,8 +10,8 @@ use time::{Duration, OffsetDateTime};
 use crate::manage::Setter;
 use crate::{
     AccessId, Acting, AppId, Change, Group, GroupId, KeyLowered, Listed, Made, Member,
-    MembershipId, Mention, Method, Missing, Named, OfferId, Once, OrganizationId, Page, Reason,
-    Ref, Role, RoleId, Rules, RulesFault, SessionRow, Storage, Words,
+    MembershipId, Mention, Method, Missing, NEED_APPROVAL, Named, OfferId, Once, OrganizationId,
+    Page, Reason, Ref, Role, RoleId, Rules, RulesFault, SessionRow, Storage, Words,
 };
 
 /// How long the audit log is kept, in days: what an organization may choose.
@@ -37,6 +37,8 @@ pub struct Settings {
     pub organization: Mention<OrganizationId>,
     /// After how many days an entry of the audit log goes by itself.
     pub audit_kept_days: u16,
+    /// Whether a risky change by an agent waits until a person has allowed it.
+    pub agents_need_approval: bool,
     /// Counts the changes to these and to the sign-in rules.
     pub version: i64,
     pub created_at: OffsetDateTime,
@@ -48,6 +50,8 @@ pub struct SettingsChange {
     pub name: Option<String>,
     pub title: Option<String>,
     pub audit_kept_days: Option<u16>,
+    /// Only a person changes this one.
+    pub agents_need_approval: Option<bool>,
 }
 
 impl Settings {
@@ -60,6 +64,8 @@ impl Settings {
         set.text("title", &mut becomes.organization.title, &change.title);
         let days = &mut becomes.audit_kept_days;
         set.number("audit_kept_days", days, change.audit_kept_days);
+        let asked = &mut becomes.agents_need_approval;
+        set.switch(NEED_APPROVAL, asked, change.agents_need_approval);
         (becomes, changes)
     }
 }
@@ -512,6 +518,7 @@ mod tests {
         let settings = Settings {
             organization: mention(OrganizationId::new()),
             audit_kept_days: 365,
+            agents_need_approval: true,
             version: 1,
             created_at: OffsetDateTime::UNIX_EPOCH,
         };
@@ -519,6 +526,7 @@ mod tests {
             name: Some("wiki".to_owned()),
             title: Some("Wiki".to_owned()),
             audit_kept_days: Some(365),
+            agents_need_approval: Some(true),
         };
         for nothing in [SettingsChange::default(), same] {
             assert_eq!(settings.changed(&nothing), (settings.clone(), vec![]));
@@ -527,14 +535,17 @@ mod tests {
             name: Some("notes".to_owned()),
             title: Some("Notes".to_owned()),
             audit_kept_days: Some(30),
+            agents_need_approval: Some(false),
         });
         assert_eq!(becomes.organization.name, "notes");
         assert_eq!(becomes.organization.title, "Notes");
         assert_eq!(becomes.audit_kept_days, 30);
+        assert!(!becomes.agents_need_approval);
         let all = [
             "name: wiki -> notes",
             "title: Wiki -> Notes",
             "audit_kept_days: 365 -> 30",
+            "agents_need_approval: true -> false",
         ];
         assert_eq!(said(&changes), all);
     }

@@ -32,6 +32,8 @@ pub async fn create(
     let key = NewKey {
         agent: agent.to_owned(),
         role: Some(Role::Owner),
+        read_only: false,
+        apps: None,
         expires_at: now + Duration::days(days.into()),
         may_end_sooner: false,
         hash: *secret.hash().as_bytes(),

@@ -196,6 +196,8 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let new = agent.map(|agent| NewKey {
         agent,
         role,
+        read_only: false,
+        apps: None,
         expires_at: call.now + Duration::days(days.unwrap_or(USUAL_DAYS)),
         may_end_sooner: days.is_none(),
         hash: *secret.hash().as_bytes(),

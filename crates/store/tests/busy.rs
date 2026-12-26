@@ -270,6 +270,8 @@ async fn key(fixture: &Fixture, number: u8) -> [u8; 32] {
     let new = NewKey {
         agent: format!("agent-{number}"),
         role: Some(Role::Admin),
+        read_only: false,
+        apps: None,
         expires_at: now + time::Duration::DAY,
         may_end_sooner: false,
         hash: [number + 1; 32],
@@ -798,6 +800,8 @@ async fn keys_that_read_are_ended() -> bool {
         let new = NewKey {
             agent: "reader".to_owned(),
             role: Some(Role::Auditor),
+            read_only: false,
+            apps: None,
             expires_at: OffsetDateTime::now_utc() + time::Duration::DAY,
             may_end_sooner: false,
             hash: [9; 32],

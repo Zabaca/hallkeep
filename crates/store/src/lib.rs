@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use hallkeep_core::{
     AppId, AppSessionId, ConnectedApp, Guarded, Installation, Outage, PersonId, RefreshRow,
-    RequestId,
+    RequestId, Yes,
 };
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -98,6 +98,8 @@ pub struct Store {
     /// The app that asks, if it is one that has shown who it is. It has a line of its own among those of
     /// people.
     asked_by: Option<AppId>,
+    /// A person's yes to the one change that this copy of it is for.
+    yes: Option<Arc<Yes>>,
     memory: Arc<tries::Memory>,
     pages: Arc<Pages>,
     /// How many transactions were begun.

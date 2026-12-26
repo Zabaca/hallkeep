@@ -19,6 +19,7 @@ impl Tx<InOrganization> {
     /// What a plan does is written down all at once in the end, by [`Tx::write_entries`]: a trip to the
     /// database for each took longer than a large plan may.
     pub async fn record(&mut self, actor: Actor, event: &Event) -> Result<()> {
+        self.watched.saw(event);
         if self.word.plan.is_some() {
             self.entries.push((actor, event.clone()));
             return Ok(());
@@ -85,6 +86,35 @@ impl Tx<InOrganization> {
             ..Entry::by(Actor::System, event)
         };
         entry.write(self.connection()).await
+    }
+
+    /// Whoever allowed a change says so, in the log of the change itself.
+    pub(crate) async fn record_answer(
+        &mut self,
+        by: Actor,
+        approval: ApprovalId,
+        event: &Event,
+    ) -> Result<()> {
+        let entry = Entry {
+            organization: Some(self.organization()),
+            word: Word {
+                approval: Some(approval),
+                ..Word::default()
+            },
+            ..Entry::by(by, event)
+        };
+        entry.write(self.connection()).await
+    }
+
+    /// [`Tx::record_there`] for what gives an app to their people, or takes it from them. That is
+    /// weighed with the rest of the change.
+    pub(crate) async fn record_elsewhere(
+        &mut self,
+        what: &[(OrganizationId, Event)],
+        gain: bool,
+    ) -> Result<()> {
+        self.watched.saw_elsewhere(what, gain);
+        self.record_there(what).await
     }
 
     /// Writes in the logs of other organizations what this one did to each, such as closing an app that

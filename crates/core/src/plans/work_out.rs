@@ -443,6 +443,8 @@ impl Work<'_> {
             name: None,
             title: wanted.title.clone(),
             audit_kept_days: days.filter(|_| shorter.is_none()),
+            // For people alone, so no file says it.
+            agents_need_approval: None,
         };
         let (becomes, changes) = was.changed(&change);
         self.is.settings = becomes.clone();

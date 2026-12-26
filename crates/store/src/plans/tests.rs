@@ -944,6 +944,8 @@ async fn a_plan_takes_the_role_of_the_one_who_applies_it_last() {
     let new = NewKey {
         agent: "pipeline".to_owned(),
         role: Some(Admin),
+        read_only: false,
+        apps: None,
         expires_at: now() + time::Duration::DAY,
         may_end_sooner: true,
         hash: [9; 32],
@@ -993,6 +995,8 @@ async fn a_plan_takes_the_role_of_the_one_who_applies_it_last() {
         let new = NewKey {
             agent: format!("has-{}", role.as_str()),
             role: Some(role),
+            read_only: false,
+            apps: None,
             hash,
             ..new.clone()
         };

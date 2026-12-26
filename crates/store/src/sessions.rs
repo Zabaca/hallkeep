@@ -4,14 +4,50 @@ use hallkeep_core::{
     ToSignOut, session_ends_at,
 };
 use sqlx::postgres::PgRow;
-use sqlx::{Error as SqlError, Row};
+use sqlx::{Error as SqlError, PgConnection, Row};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::Store;
 use crate::error::{Error, Result};
-use crate::scope::{AsPerson, Question, System, Tx};
+use crate::scope::{AsPerson, InOrganization, Question, System, Tx};
 use crate::turns::Caller;
+
+/// A session with what was proven in it, in the scope of its person.
+async fn session_row(
+    connection: &mut PgConnection,
+    person: Uuid,
+    id: Uuid,
+) -> Result<Option<SessionRow>> {
+    let session = sqlx::query(
+        "SELECT p.disabled_at, s.revoked_at, s.expires_at, s.last_seen_at, s.idle_seconds
+            FROM sessions s JOIN people p ON p.id = s.person_id
+            WHERE s.person_id = $1 AND s.id = $2",
+    )
+    .bind(person)
+    .bind(id)
+    .fetch_optional(&mut *connection)
+    .await?;
+    let Some(session) = session else {
+        return Ok(None);
+    };
+    let proofs = sqlx::query(
+        "SELECT method, organization_id, proven_at, idle_seconds FROM session_proofs
+            WHERE person_id = $1 AND session_id = $2 ORDER BY id",
+    )
+    .bind(person)
+    .bind(id)
+    .fetch_all(&mut *connection)
+    .await?;
+    Ok(Some(SessionRow {
+        person_disabled_at: session.try_get("disabled_at")?,
+        revoked_at: session.try_get("revoked_at")?,
+        expires_at: session.try_get("expires_at")?,
+        last_seen_at: session.try_get("last_seen_at")?,
+        idle: idle(&session)?,
+        proofs: proofs.iter().map(proof).collect::<Result<_, _>>()?,
+    }))
+}
 
 /// How many sign-ins to one app may be open that were begun with the same session.
 #[derive(Clone, Copy)]
@@ -312,6 +348,43 @@ pub(crate) fn open_now(person: PersonId, session: SessionId) -> Question<'static
         .bind(session.as_uuid())
 }
 
+impl Tx<InOrganization> {
+    /// A session as it is now, or the one that has taken its place since, for a change that asks how long
+    /// ago somebody signed in.
+    pub(crate) async fn last_session_row(
+        &mut self,
+        person: PersonId,
+        session: SessionId,
+    ) -> Result<Option<SessionRow>> {
+        let last = sqlx::query_scalar(
+            "WITH RECURSIVE line AS (
+                SELECT id FROM sessions WHERE person_id = $1 AND id = $2
+                UNION
+                SELECT s.id FROM sessions s JOIN line ON s.replaces = line.id WHERE s.person_id = $1)
+            SELECT id FROM line WHERE NOT EXISTS (
+                SELECT FROM sessions n WHERE n.person_id = $1 AND n.replaces = line.id)",
+        );
+        self.visit(person).await?;
+        let found = async {
+            let last: Option<Uuid> = last
+                .bind(person.as_uuid())
+                .bind(session.as_uuid())
+                .fetch_optional(self.connection())
+                .await?;
+            match last {
+                Some(last) => session_row(self.connection(), person.as_uuid(), last).await,
+                None => Ok(None),
+            }
+        };
+        let found = found.await;
+        let returned = self.come_back().await;
+        // What failed first says why.
+        let found = found?;
+        returned?;
+        Ok(found)
+    }
+}
+
 impl Tx<AsPerson> {
     /// Writes down that the person signed in to an app. Everything about it is from the decision that
     /// let them in, so that nobody can say it was in another way, at another time or as someone else.
@@ -454,34 +527,8 @@ impl Tx<AsPerson> {
 
     /// The person's session as it is, whether it is over or not.
     pub(crate) async fn session_row(&mut self, id: SessionId) -> Result<Option<SessionRow>> {
-        let session = sqlx::query(
-            "SELECT p.disabled_at, s.revoked_at, s.expires_at, s.last_seen_at, s.idle_seconds
-            FROM sessions s JOIN people p ON p.id = s.person_id
-            WHERE s.person_id = $1 AND s.id = $2",
-        )
-        .bind(self.person())
-        .bind(id.as_uuid())
-        .fetch_optional(self.connection())
-        .await?;
-        let Some(session) = session else {
-            return Ok(None);
-        };
-        let proofs = sqlx::query(
-            "SELECT method, organization_id, proven_at, idle_seconds FROM session_proofs
-            WHERE person_id = $1 AND session_id = $2 ORDER BY id",
-        )
-        .bind(self.person())
-        .bind(id.as_uuid())
-        .fetch_all(self.connection())
-        .await?;
-        Ok(Some(SessionRow {
-            person_disabled_at: session.try_get("disabled_at")?,
-            revoked_at: session.try_get("revoked_at")?,
-            expires_at: session.try_get("expires_at")?,
-            last_seen_at: session.try_get("last_seen_at")?,
-            idle: idle(&session)?,
-            proofs: proofs.iter().map(proof).collect::<Result<_, _>>()?,
-        }))
+        let person = self.person();
+        session_row(self.connection(), person, id.as_uuid()).await
     }
 
     /// The person's sign-in to an app as it is, and the app.

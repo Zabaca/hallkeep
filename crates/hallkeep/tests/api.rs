@@ -124,6 +124,8 @@ impl Api {
         let new = NewKey {
             agent: format!("test-{}", role.as_str()),
             role: Some(role),
+            read_only: false,
+            apps: None,
             expires_at: OffsetDateTime::now_utc() + Duration::days(200),
             may_end_sooner: false,
             hash: *secret.hash().as_bytes(),
@@ -645,6 +647,8 @@ async fn a_key_that_opens_nothing_is_told_why() {
     let new = NewKey {
         agent: "brief".to_owned(),
         role: Some(Role::Admin),
+        read_only: false,
+        apps: None,
         expires_at: OffsetDateTime::now_utc() + Duration::milliseconds(300),
         may_end_sooner: false,
         hash: *secret.hash().as_bytes(),

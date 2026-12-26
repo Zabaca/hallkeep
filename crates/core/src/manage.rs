@@ -284,7 +284,16 @@ pub struct GrantFilter {
 pub struct Key {
     pub id: KeyId,
     pub agent: Named<AgentId>,
+    /// The agent's.
     pub role: Role,
+    /// It changes nothing, whatever that role allows.
+    pub read_only: bool,
+    /// The only apps that it changes something of. None when it is for all that the role allows. Those
+    /// that were removed since are not named.
+    pub apps: Option<Vec<Mention<AppId>>>,
+    /// What it does now, which is less than the agent's role when whoever made it may do less, or when it
+    /// only reads. None when it does nothing.
+    pub does: Option<Role>,
     pub created_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
     /// When the key ended, or its agent.
@@ -318,6 +327,10 @@ pub struct NewKey {
     pub agent: String,
     /// Needed for a new agent. For one that is there it has to be the role it has.
     pub role: Option<Role>,
+    /// Whether it only reads.
+    pub read_only: bool,
+    /// The only apps that it may change something of. They are the organization's own.
+    pub apps: Option<Vec<Ref<AppId>>>,
     /// Not after the end of the key that makes this one, so that the end of a key bounds whoever
     /// holds it.
     pub expires_at: OffsetDateTime,

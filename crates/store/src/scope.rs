@@ -20,6 +20,7 @@ use sqlx::{AssertSqlSafe, Executor, PgConnection, Postgres, Row, Transaction};
 use tokio::time::{Instant, sleep, timeout_at};
 use uuid::Uuid;
 
+use crate::approvals::Watched;
 use crate::error::{Error, Result};
 use crate::sessions::{not_disabled, still_open};
 use crate::turns::{Caller, Turn, Turns};
@@ -239,10 +240,14 @@ pub struct Tx<S> {
     /// The person on whose word this change is made: with a session of theirs, or by a key that goes back
     /// to them. See [`Tx::confirm`].
     by: Option<(PersonId, Option<SessionId>)>,
+    /// The same for whoever allowed it, when an agent makes it.
+    allowed_by: Option<(PersonId, Option<SessionId>)>,
     /// On what word it is made, for every entry of the audit log that it writes.
     pub(crate) word: Word,
     /// What a plan did so far. It is written down in the end: see [`Tx::record`].
     pub(crate) entries: Vec<(Actor, Event)>,
+    /// What it did so far, to judge in the end whether it has to wait for a person's word.
+    pub(crate) watched: Watched,
 }
 
 /// Counts as an open transaction until it is dropped.
@@ -293,8 +298,10 @@ impl<S> Tx<S> {
             scope: Anywhere,
             open: self.open,
             by: self.by,
+            allowed_by: self.allowed_by,
             word: self.word,
             entries: self.entries,
+            watched: self.watched,
         }
     }
 
@@ -306,8 +313,10 @@ impl<S> Tx<S> {
             scope,
             open: self.open,
             by: self.by,
+            allowed_by: self.allowed_by,
             word: self.word,
             entries: self.entries,
+            watched: self.watched,
         })
     }
 
@@ -318,9 +327,16 @@ impl<S> Tx<S> {
     ///
     /// The scope is that person's afterwards.
     pub(crate) async fn confirm(&mut self) -> Result<()> {
-        let Some((person, session)) = self.by.take() else {
-            return Ok(());
-        };
+        for (person, session) in [self.by.take(), self.allowed_by.take()]
+            .into_iter()
+            .flatten()
+        {
+            self.confirm_one(person, session).await?;
+        }
+        Ok(())
+    }
+
+    async fn confirm_one(&mut self, person: PersonId, session: Option<SessionId>) -> Result<()> {
         let settings: Settings = AsPerson(person).into();
         self.inner.execute(AssertSqlSafe(settings.sql())).await?;
         // The person first: nobody replaces a session while their row is held.
@@ -374,10 +390,30 @@ impl Tx<InOrganization> {
         self.by = Some((person, session));
     }
 
+    /// Whoever this was by until now has allowed it, and someone else makes it. Both have to be good still
+    /// when it is saved.
+    pub(crate) fn was_allowed(&mut self) {
+        self.allowed_by = self.by.take();
+    }
+
     /// [`Tx::confirm`] for what is about to end sign-ins to apps, which can be those of whoever makes
     /// this change. Signing out takes the person first and then their sign-ins, and so does this.
     pub(crate) async fn confirm_before_ends(&mut self) -> Result<()> {
         self.confirm().await?;
+        let back: Settings = self.scope.into();
+        self.inner.execute(AssertSqlSafe(back.sql())).await?;
+        Ok(())
+    }
+
+    /// Goes into a person's own scope for something that the organization cannot see. Whoever calls this
+    /// comes back by [`Tx::come_back`], also when that fails.
+    pub(crate) async fn visit(&mut self, id: PersonId) -> Result<()> {
+        let there: Settings = AsPerson(id).into();
+        self.inner.execute(AssertSqlSafe(there.sql())).await?;
+        Ok(())
+    }
+
+    pub(crate) async fn come_back(&mut self) -> Result<()> {
         let back: Settings = self.scope.into();
         self.inner.execute(AssertSqlSafe(back.sql())).await?;
         Ok(())
@@ -737,8 +773,10 @@ impl Store {
             scope,
             open: Open::new(&self.open),
             by: None,
+            allowed_by: None,
             word: Word::default(),
             entries: Vec::new(),
+            watched: Watched::default(),
         })
     }
 }
