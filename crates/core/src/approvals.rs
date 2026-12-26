@@ -637,6 +637,20 @@ impl Asked {
         event.risk().filter(has).or(stops.filter(has))
     }
 
+    /// The people that it is about: their place here, a role of theirs, their address or a recovery. None of
+    /// them answers it, neither with a yes nor with a no.
+    pub fn about(&self) -> BTreeSet<MembershipId> {
+        let about = self.events.iter().filter_map(|event| match event {
+            Event::RoleGiven { to: who, .. }
+            | Event::RoleTaken { from: who, .. }
+            | Event::MembershipEnded { member: who, .. }
+            | Event::MemberChanged { member: who, .. }
+            | Event::RecoveryStarted { member: who } => Some(who.id),
+            _ => None,
+        });
+        about.collect()
+    }
+
     /// Who gets a role by it. Whoever answers has to have read who each of them is.
     pub fn get_a_role(&self) -> BTreeSet<Uuid> {
         let events = self.events.iter();
@@ -689,6 +703,29 @@ impl ApprovalState {
     }
 }
 
+/// Whether the person that an agent works for can allow what it asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MayAllow {
+    Yes,
+    /// Their role does not reach as far.
+    AboveOwnRole,
+    /// It is about them, so somebody else answers. If there is nobody else who can, they do.
+    AboutThemselves,
+    /// There is no such person.
+    Nobody,
+}
+
+impl MayAllow {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Yes => "yes",
+            Self::AboveOwnRole => "above_own_role",
+            Self::AboutThemselves => "about_themselves",
+            Self::Nobody => "nobody",
+        }
+    }
+}
+
 /// A change that an agent asked for and that a person has to allow.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Approval {
@@ -697,6 +734,8 @@ pub struct Approval {
     pub key: KeyId,
     /// The person that the key goes back to. None for one that was made at the machine.
     pub on_word_of: Option<Named<MembershipId>>,
+    /// Whether that person can allow it themselves.
+    pub may_allow: MayAllow,
     pub asked: Asked,
     pub state: ApprovalState,
     pub created_at: OffsetDateTime,
@@ -914,6 +953,8 @@ pub enum ApprovalFailure {
     Changed(Box<Asked>),
     /// The person signed in too long ago for this.
     SignInAgain,
+    /// It is about whoever would answer it, so somebody else does.
+    AboutThemselves,
     /// Whether agents need approval, and what is allowed, is for people.
     ForPeople,
     /// The key is good for named apps alone, and this is about something else.

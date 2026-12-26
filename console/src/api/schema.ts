@@ -1535,6 +1535,12 @@ export interface components {
              */
             says: string[];
             state: components["schemas"]["ApprovalState"];
+            /**
+             * @description Whether that person can allow it: `yes`, `above_own_role` when their role does not reach as far,
+             *     `about_themselves` when it is about them and somebody else has to, or `nobody`.
+             * @example yes
+             */
+            they_may_allow: string;
         };
         /** @description Part of a list. */
         ApprovalList: {
@@ -3665,7 +3671,8 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -3883,7 +3890,8 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -3976,7 +3984,8 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -4138,7 +4147,8 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -4216,7 +4226,8 @@ export interface operations {
                      *           "says": [
                      *             "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *           ],
-                     *           "state": "waits"
+                     *           "state": "waits",
+                     *           "they_may_allow": "yes"
                      *         }
                      *       ],
                      *       "next": null
@@ -4276,7 +4287,8 @@ export interface operations {
                      *       "says": [
                      *         "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *       ],
-                     *       "state": "waits"
+                     *       "state": "waits",
+                     *       "they_may_allow": "yes"
                      *     }
                      */
                     "application/json": components["schemas"]["Approval"];
@@ -4571,7 +4583,8 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -4703,7 +4716,8 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -4896,7 +4910,8 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -5049,7 +5064,8 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -5289,7 +5305,8 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -5398,7 +5415,8 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -5523,7 +5541,8 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -5637,7 +5656,8 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -5762,7 +5782,8 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -5896,7 +5917,8 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -6170,7 +6192,8 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -6303,7 +6326,8 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -6407,7 +6431,8 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -6547,7 +6572,8 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -7061,7 +7087,8 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -7185,7 +7212,8 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -7288,7 +7316,8 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -7469,7 +7498,8 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -7572,7 +7602,8 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -7831,7 +7862,8 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -7989,7 +8021,8 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -8104,7 +8137,8 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -8330,7 +8364,8 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -8425,7 +8460,8 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -8579,7 +8615,8 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -8731,7 +8768,8 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -8846,7 +8884,8 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -8935,7 +8974,8 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -9071,7 +9111,8 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -9153,7 +9194,8 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -9418,7 +9460,8 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -9546,7 +9589,8 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -9737,7 +9781,8 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -9850,7 +9895,8 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -10332,7 +10378,8 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -10490,7 +10537,8 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",

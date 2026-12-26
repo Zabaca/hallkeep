@@ -10,10 +10,10 @@ const BY_HAND: &str = "(no tool does this: a person types it)";
 const NO_SECRETS: &str = "No tool takes a secret. Leave this setting out here. For an app that is new, add_app makes a secret and shows it. For one that is there, a person types \"hallkeep app new-secret\", or \"hallkeep front-check new-key\" for its proxy.";
 
 /// Puts tools in the place of requests and commands in a sentence of the API. No name may be in it any more
-/// that somebody else wrote: see [`told_about`](crate::data::told_about), which is the one that asks.
+/// that somebody else wrote: see [`told`](crate::data::told), which is the one that asks.
 pub fn with_tools(text: &str) -> String {
     // No tool takes a secret: what a model is given can end up anywhere.
-    if text.starts_with("Send it in \"secrets\"") {
+    if text.starts_with("Send it in \"secrets\"") || text.contains("{ variable = ") {
         return NO_SECRETS.to_owned();
     }
     let mut told = String::with_capacity(text.len());

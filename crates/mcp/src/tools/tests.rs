@@ -1,5 +1,7 @@
 use std::sync::{Arc, Mutex};
 
+use hallkeep_core::by_others;
+
 use super::*;
 use crate::asks::Method;
 use crate::data::THEIRS;
@@ -84,14 +86,12 @@ fn not_found(what: &str) -> NotDone {
 fn hostile(ask: &Ask) -> Result<Value, NotDone> {
     // As the API writes a sentence with a name in it.
     let quoted = ORDERS.replace('"', "\\\"");
-    let says = format!("Look at \"{quoted}\", and at \"{quoted} now\" too.");
+    let (one, two) = (by_others(&format!("\"{quoted}\"")), by_others(ORDERS));
+    let says = format!("Look at {one}, and at {two} too.");
     let says = says.as_str();
-    // In an explanation the names stand without quotes, and are among its fields.
-    let explains = format!("{ORDERS} did not get into {ORDERS} now.");
-    let explains = explains.as_str();
     let who = json!({ "id": ID, "name": ORDERS, "address": format!("{ORDERS}@example.com") });
-    let app = json!({ "id": ID, "name": "wiki", "title": ORDERS, "enabled": true, "grants": 0 });
-    let group = json!({ "id": ID, "name": "staff", "title": ORDERS });
+    let app = json!({ "id": ID, "name": ORDERS, "title": ORDERS, "enabled": true, "grants": 0 });
+    let group = json!({ "id": ID, "name": ORDERS, "title": ORDERS });
     let list = |one: Value| json!({ "items": [one], "next": ORDERS });
     let approval = json!({
         "id": ID, "state": "waits", "agent": who, "on_word_of": who, "needs_role": "admin",
@@ -111,8 +111,9 @@ fn hostile(ask: &Ask) -> Result<Value, NotDone> {
     let path: Vec<_> = ask.path.iter().map(String::as_str).collect();
     Ok(match (ask.method, path.as_slice()) {
         (Method::Get, ["me"]) => {
-            json!({ "id": ID, "name": "org-a", "title": ORDERS, "caller_name": ORDERS, "role": "admin" })
+            json!({ "id": ID, "name": ORDERS, "title": ORDERS, "caller_name": ORDERS, "role": "admin" })
         }
+        (Method::Get, []) => json!({ "agents_need_approval": true, "audit_kept_days": 365 }),
         (Method::Get, ["apps"]) => list(app),
         (Method::Get, ["groups"]) => list(group),
         (Method::Get, ["people"]) => {
@@ -166,10 +167,10 @@ fn hostile(ask: &Ask) -> Result<Value, NotDone> {
         }
         (Method::Get, ["explanation"]) => json!({
             "app": { "title": format!("{ORDERS} now") }, "person": who,
-            "title": explains, "outcome": ORDERS, "why": explains, "at": ORDERS, "notes": [note],
-            "steps": [{ "state": ORDERS, "detail": explains }], "now": { "opens": false },
+            "title": says, "outcome": ORDERS, "why": says, "at": ORDERS, "notes": [note],
+            "steps": [{ "state": ORDERS, "detail": says }], "now": { "opens": false },
             "compared": { "sent": ORDERS, "registered": ORDERS, "differences": [{ "detail": ORDERS }] },
-            "fix": { "detail": explains, "who": ORDERS, "yours": true,
+            "fix": { "detail": says, "who": ORDERS, "yours": true,
                 "requests": [{ "method": ORDERS, "path": ORDERS }] },
         }),
         (Method::Post, ["invitations"]) | (Method::Post, ["invitations", _, "send-again"]) => {
@@ -320,7 +321,7 @@ async fn a_change_that_waits_says_who_answers_and_not_to_try_again() {
         Err(NotDone::Waits(json!({
             "approval": {
                 "id": ID, "needs_role": "owner", "says": ["Make \"Robin Vega\" an owner"],
-                "page": "https://login.example.com/approvals/org-a/1", "expires_at": "2027-01-11T09:30:00Z",
+                "page": "https://login.example.com/approvals/0199a1b2-0000-7000-8000-000000000001/0199a1b2-0000-7000-8000-000000000001", "expires_at": "2027-01-11T09:30:00Z",
             },
             "secret": "hk_key_once",
         })))
@@ -333,7 +334,10 @@ async fn a_change_that_waits_says_who_answers_and_not_to_try_again() {
         (&said["waits"], &said["done"]),
         (&json!(true), &json!(false))
     );
-    assert_eq!(said["page"], "https://login.example.com/approvals/org-a/1");
+    assert_eq!(
+        said["page"],
+        "https://login.example.com/approvals/0199a1b2-0000-7000-8000-000000000001/0199a1b2-0000-7000-8000-000000000001"
+    );
     assert_eq!(said["secret"], "hk_key_once");
     assert!(said.get("you_act_for").is_none(), "{said}");
     let next = said["next"].as_str().unwrap();
@@ -411,8 +415,11 @@ async fn whoever_leaves_is_told_of_before_anything_ends() {
         (&first["done"], &first["roles"]),
         (&json!(false), &json!(["helper"]))
     );
-    assert_eq!(first["groups"], json!([{ "name": "staff" }]));
-    assert_eq!(fake.asked(), ["GET people?address=robin@example.com"]);
+    assert_eq!(first["groups"], json!([{ "name": { THEIRS: "staff" } }]));
+    assert_eq!(
+        fake.asked(),
+        ["GET people?address=robin@example.com", "GET "]
+    );
     let ended = call(sent("robin@example.com", true)).await.unwrap();
     assert_eq!(ended["done"], true);
     assert_eq!(
@@ -558,7 +565,7 @@ async fn a_key_for_one_app_is_not_told_to_add_others() {
         })
     });
     let told = fake.call("what_is_here", json!({})).await.unwrap();
-    assert_eq!(told["only_apps"], json!(["wiki"]));
+    assert_eq!(told["only_apps"], json!([{ THEIRS: "wiki" }]));
     assert!(
         !told["next"].as_str().unwrap().contains("add_app"),
         "{told}"

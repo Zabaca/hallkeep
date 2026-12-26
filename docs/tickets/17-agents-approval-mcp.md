@@ -57,6 +57,7 @@ MCP is the second part, with a Result of its own below.
 - *The words for settings* are in `crates/api/src/settings.rs`, for 24 as well. The sentences of a plan keep the names that the file has for whoever reads the plan, and are in these words on the page of an approval.
 - *The sum of small ones* is counted for all agents of an organization together, over a day. A person is counted alone.
 - *Whoever the key goes back to may say yes,* signed in from the last 15 minutes and as far as their role goes, also with others there (the lead's decision). So a single owner is not stuck, and no agent is let through without a person.
+- *Nobody answers what is about themselves* (`Asked::about`), neither with a yes nor with a no, as long as somebody else who can is there and not disabled. An admin can still end an agent by hand, and with it all that it asked for: that is in the log under their own name. An agent of theirs that is ended waits for nobody.
 - *The yes makes the change,* in one transaction. The request is kept sealed and is made again as the agent, judged as it is then. Another result than the one shown is not saved, and is shown.
 - *A new key's secret is given with the answer that it waits,* and does nothing until the yes. So is the link of an invitation, when the agent asks for it. If it is lost, a person says no and the agent asks again.
 - *No API and no command says yes.* Only the page does. No agent changes `agents_need_approval`, in either direction.
@@ -96,7 +97,7 @@ MCP is the second part, with a Result of its own below.
 - *A sign-in apart from that of apps,* though the ticket says "by its own OIDC": the person signs in on the same pages and by the same rules, and what the program gets says nothing about who they are. ADR 0006 has the reasons, also for no dynamic registration.
 - *At most an admin,* for 30 days. A token for an hour, a code for a minute and once; a code used twice ends the agent. A refresh token is replaced each time. The same one sent again within 30 seconds gets its answer again, and later it ends the agent. A person has ten of these, and the oldest makes room.
 - *A program is asked who it is* once for each request that is kept, on the public internet, and in a network of the operator's only with a setting of its own (`HALLKEEP_PROGRAM_NETWORKS`). Following a link is enough to bring it about, so the setting for apps and mail servers does not count.
-- *One program works for a person once.* The next time takes the place of the one before, on another computer too.
+- *The same program on two computers* is two agents. The kept request is used up by a yes, so three presses make one. The page names those from before, each with a tick that is not set.
 - *A call counts once* at `/mcp`, whatever a tool asks the API for. Over `hallkeep mcp` each request counts, because it comes from outside.
 - *What it changes takes a sign-in from the last 15 minutes* when it is let in, and what is risky waits as for any agent.
 - *A program at an address with `http`* is taken only by a number in a network that the operator allowed.
@@ -104,7 +105,7 @@ MCP is the second part, with a Result of its own below.
 - *A role inside Hallkeep has a tool,* `give_role`, and a plan over MCP is for once: `POST /plans` takes `once` in the place of a file's name. Nothing is written beside what it sets, and what a file sets it refuses to change.
 - *A plan says beforehand that it waits:* for an agent it is applied for that and taken back, so it knows what applying it would say, also of what agents took that day. When Hallkeep is too busy for it, it says that it may wait.
 - *Whoever is named is asked for exactly* (`called` and `person` in the API). A search is read in parts, and somebody else with the name can be in the next.
-- *Only names are marked.* What Hallkeep says is told as its own, or a model that keeps to the rule would not do what the fix says. A sentence of the log is marked whole, because names stand in it without quotes.
+- *Only Hallkeep's own words stand outside the mark,* by a list (`mcp/src/own.rs`) with ids, times and numbers. What others chose the API marks itself in its sentences (`core/src/marks.rs`), and takes the marks out for everybody who does not ask for them with a header. So a person called `hallkeep person end robin` stays a name. Three tests read the sources and fail when the API, a tool or the command has a word that is on no list. A sentence of the log is marked whole.
 - *Somebody leaves* has a tool, `person_leaves`, in two steps. It hands on what the API answers and makes no report of its own: that comes with the API's (`leaving`).
 - *An invitation has a tool,* with `new_link` for one that is open and `hand_me_the_link`, which waits. Explaining a sign-in names the tools that mend it, and says that an address is not right because an app sent it. Provisioning is 34.
 

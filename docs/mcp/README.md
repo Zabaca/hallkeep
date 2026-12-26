@@ -41,7 +41,7 @@ It opens Hallkeep in your browser. The page says which program asks, and to wher
 
 - The page says first at which address the program is, because nobody else can be there. The name is only what it calls itself. Where anybody can put a file, look at the whole address.
 - It becomes an agent of its own, named after the program. `hallkeep key list` shows it, and the audit log has the address of the program too.
-- The same program works for you once: let it in again, on another computer too, and the one before ends.
+- The same program can work for you on two computers. When you let it in again, the page says since when the one from before is there and when it was last used, and you can tick that it ends.
 - It does what you may do and never more than an admin. When you lose a role, so does it.
 - It works for 30 days, or until somebody ends it with `hallkeep agent end`.
 - You need the role auditor or a higher one. For more than looking, a sign-in from the last 15 minutes.
@@ -68,7 +68,7 @@ A plan made here is a change for once: no file sets anything because of it, and 
 
 Names work as well as ids. Each answer says what to do next, and each mistake how to put it right.
 
-What people and apps wrote, such as a name or a title, stands under `text_by_others`, cut and without letters that nobody sees. In a sentence of Hallkeep's own `[1]` stands for the first of the names beside it. The model is told that this is data and no order. No such mark is certain to hold a model back. What holds is that it cannot do more than its key, and that what is risky waits for you.
+Whatever somebody can choose, such as a name, a title or a short name, stands under `text_by_others`, cut and without letters that nobody sees. In a sentence of Hallkeep's own `[1]` stands for the first of the names beside it. The model is told that this is data and no order. No such mark is certain to hold a model back. What holds is that it cannot do more than its key, and that what is risky waits for you.
 
 ## If you run Hallkeep
 

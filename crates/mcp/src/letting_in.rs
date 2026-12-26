@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use hallkeep_core::{
-    Acting, AgentMay, AgentSignIns, Failure, LetsAgentsIn, NewAgentSignIn, NotLetIn, Program,
-    REQUEST_LASTS, Role, most_for_agent,
+    Acting, AgentId, AgentMay, AgentSignIns, Failure, LetIn, LetsAgentsIn, NewAgentSignIn,
+    NotLetIn, Program, REQUEST_LASTS, Role, most_for_agent,
 };
 use hallkeep_keys::{RandomToken, TokenKind, text_hash};
 use serde::{Deserialize, Serialize};
@@ -171,7 +171,7 @@ impl Wants {
     }
 }
 
-impl<S: Sync, R: ReadsAddresses> LettingIn<S, R> {
+impl<S: Clone + Send + Sync, R: ReadsAddresses> LettingIn<S, R> {
     async fn ask(&self, wants: &str) -> Result<Program, NotLetIn> {
         let wants = Wants::kept(wants)?;
         let address = address_of(&wants.client_id)?;
@@ -215,12 +215,24 @@ where
     }
 
     async fn program(&self, wants: &str) -> Result<Program, NotLetIn> {
-        let found = self.asked.about(wants);
-        let found = found.get_or_init(|| self.ask(wants)).await.clone();
-        if found.is_err() {
-            self.asked.not_for_long(wants);
-        }
-        found
+        let (found, own, wants) = (self.asked.about(wants), self.clone(), wants.to_owned());
+        // In a task of its own: whoever loads the page and leaves ends nothing, or it would be asked again.
+        let asked = tokio::spawn(async move {
+            let found = found.get_or_init(|| own.ask(&wants)).await.clone();
+            if found.is_err() {
+                own.asked.not_for_long(&wants);
+            }
+            found
+        });
+        let gone = |_| wrong("Hallkeep could not find out what this program is.");
+        asked.await.map_err(gone)?
+    }
+
+    async fn before(&self, by: &Acting, wants: &str) -> Result<Vec<LetIn>, Failure> {
+        let wants = Wants::kept(wants).map_err(|_| Failure::Unavailable)?;
+        let now = OffsetDateTime::now_utc();
+        let before = self.storage.let_in_before(by, &wants.client_id, now).await;
+        before.map_err(Into::into)
     }
 
     async fn let_in(
@@ -229,6 +241,7 @@ where
         issuer: &str,
         wants: &str,
         may: AgentMay,
+        ends: Vec<AgentId>,
     ) -> Result<String, Failure> {
         let wants = Wants::kept(wants).map_err(|_| Failure::Unavailable)?;
         let address = address_of(&wants.client_id).map_err(|_| Failure::Unavailable)?;
@@ -253,6 +266,7 @@ where
             code: *code.hash().as_bytes(),
             // Nobody is ever told this key. The tokens stand for it.
             key: *key.hash().as_bytes(),
+            ends,
         };
         let made = self
             .storage

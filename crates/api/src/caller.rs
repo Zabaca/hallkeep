@@ -10,6 +10,7 @@ use hallkeep_core::{
 use hallkeep_keys::{Cookies, TokenHash, TokenKind, sent_by_own_page};
 use time::OffsetDateTime;
 
+use crate::plans::words::quoted;
 use crate::problem::{Code, Problem};
 use crate::{App, Storage, rules};
 
@@ -204,8 +205,8 @@ impl Caller {
                 }
                 Err(Problem {
                     fix: format!(
-                        "This key is for the organization \"{}\" and no other. Use that name in the address.",
-                        own.name
+                        "This key is for the organization {} and no other. Use that name in the address.",
+                        quoted(&own.name)
                     ),
                     ..Problem::no_organization()
                 })

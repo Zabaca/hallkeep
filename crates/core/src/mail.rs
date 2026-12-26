@@ -44,6 +44,14 @@ pub fn day_and_time(at: OffsetDateTime) -> String {
         .unwrap_or_default()
 }
 
+/// The day of it: "17 January 2027".
+pub fn day(at: OffsetDateTime) -> String {
+    let form = format_description!("[day padding:none] [month repr:long] [year]");
+    at.to_offset(UtcOffset::UTC)
+        .format(form)
+        .unwrap_or_default()
+}
+
 /// How what is said to a mail server is kept from others on the way.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MailSecurity {

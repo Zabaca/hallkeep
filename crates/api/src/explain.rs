@@ -33,6 +33,7 @@ use crate::Storage;
 use crate::caller::failed;
 use crate::description::Shape;
 use crate::log::{ToldAppShown, proof, reference, way_in};
+use crate::plans::words::named;
 use crate::problem::{Code, Problem};
 use crate::route::{Answer, Call, Parameter, Route, Takes, a_reference, an_id};
 use crate::rules;
@@ -583,9 +584,9 @@ impl<'a> Teller<'a> {
                 format!(
                     "{} was removed here, and there is another app with the name {} now. If that is the same one, added again, it has a client_id and a secret of its own, which have to be in its settings: \"GET {}/apps/{}\" shows the client_id.",
                     self.the_app(),
-                    now.name,
+                    named(&now.name),
                     self.at(),
-                    now.name
+                    named(&now.name)
                 ),
             ),
             InTheWay::Removed(None) => elsewhere(
@@ -717,24 +718,24 @@ impl<'a> Teller<'a> {
 
     fn app(&self) -> String {
         let app = self.found.app.as_ref();
-        app.map_or_else(|| "the app".to_owned(), |app| app.name.title.clone())
+        app.map_or_else(|| "the app".to_owned(), |app| named(&app.name.title))
     }
 
     /// The app at the beginning of a sentence.
     fn the_app(&self) -> String {
         let app = self.found.app.as_ref();
-        app.map_or_else(|| "The app".to_owned(), |app| app.name.title.clone())
+        app.map_or_else(|| "The app".to_owned(), |app| named(&app.name.title))
     }
 
     fn who(&self) -> String {
         let person = self.found.person.as_ref();
-        person.map_or_else(|| "Someone".to_owned(), |person| person.name.clone())
+        person.map_or_else(|| "Someone".to_owned(), |person| named(&person.name))
     }
 
     /// The person in the middle of a sentence.
     fn them(&self) -> String {
         let person = self.found.person.as_ref();
-        person.map_or_else(|| "the person".to_owned(), |person| person.name.clone())
+        person.map_or_else(|| "the person".to_owned(), |person| named(&person.name))
     }
 
     /// The app with all its settings, when it is this organization's own.
@@ -1189,7 +1190,7 @@ impl<'a> Teller<'a> {
             Cause::Opened => {
                 let roles = match &self.found.opens {
                     Some(Ok(roles)) if !roles.is_empty() => {
-                        format!(" It is told these roles: {}.", listed(roles.iter().map(String::as_str)))
+                        format!(" It is told these roles: {}.", listed(roles.iter().map(|role| named(role))))
                     }
                     _ => " It is told no role, because none was given.".to_owned(),
                 };
@@ -1306,7 +1307,7 @@ impl<'a> Teller<'a> {
                 format!("Ask the organization that {app} belongs to to offer it to this one."),
             );
         };
-        let offers = format!("/apps/{}/offers", own.name);
+        let offers = format!("/apps/{}/offers", named(&own.name));
         if self.found.person.is_none() {
             let to = FillIn {
                 name: "to",
@@ -1414,7 +1415,8 @@ impl<'a> Teller<'a> {
             Some(now) => elsewhere(
                 WhoFixes::Person,
                 format!(
-                    "Open {app} anew at the place that its front check has now, and not by an old link or a page that was left open. People come back from signing in to {now}."
+                    "Open {app} anew at the place that its front check has now, and not by an old link or a page that was left open. People come back from signing in to {}.",
+                    named(now)
                 ),
             ),
             None => elsewhere(
@@ -1447,7 +1449,8 @@ impl<'a> Teller<'a> {
             return elsewhere(
                 WhoFixes::Person,
                 format!(
-                    "Open {app} again. An address like the one that was sent was added since: {like}. Whether it is the very same cannot be told, because not all of what was sent is kept."
+                    "Open {app} again. An address like the one that was sent was added since: {}. Whether it is the very same cannot be told, because not all of what was sent is kept.",
+                    named(like)
                 ),
             );
         }
@@ -1458,7 +1461,7 @@ impl<'a> Teller<'a> {
                 match has {
                     Some(has) => format!(
                         "Set the address to return to in {app} to {}.",
-                        either(has.iter().map(String::as_str))
+                        either(has.iter().map(|one| named(one)))
                     ),
                     None => format!(
                         "{} has no such address here. If the one that it sent is its own, change the app and give that one.",
@@ -1469,7 +1472,7 @@ impl<'a> Teller<'a> {
         };
         let first = format!(
             "Set the address in {app} to {}, letter for letter.",
-            compared.registered
+            named(&compared.registered)
         );
         let add = format!(
             "send it as \"{field}\" with \"PATCH {at}/apps/{name}\", together with every one that is there now, which \"GET {at}/apps/{name}\" shows. What is sent takes the place of all of them, and one that is left out stops working.",
@@ -1483,7 +1486,7 @@ impl<'a> Teller<'a> {
                     "{} gets people in with an address that it has here{}, and the one that was sent is not among those. If {app} did send it by mistake, set the address there to {}, letter for letter. Only if {app} is to be reached at the one that was sent as well, look at that twice, because whoever answers there can sign in to {app} as your people. Then {add}",
                     self.the_app(),
                     when(last),
-                    compared.registered
+                    named(&compared.registered)
                 ),
             );
         }
@@ -1523,8 +1526,9 @@ impl<'a> Teller<'a> {
         elsewhere(WhoFixes::AppKeeper, detail)
     }
 
-    fn app_name(&self) -> &str {
-        self.found.app.as_ref().map_or("", |app| &app.name.name)
+    fn app_name(&self) -> String {
+        let app = self.found.app.as_ref();
+        app.map_or_else(String::new, |app| named(&app.name.name))
     }
 
     /// Where the routes of the organization begin.
@@ -1759,11 +1763,11 @@ impl<'a> Teller<'a> {
                 ),
                 Some(person) if is_from_a_browser => format!(
                     "This came with the browser of {}. That does not say that {app} sent them: a link on any page can ask for this in its name.",
-                    person.name
+                    named(&person.name)
                 ),
                 Some(person) => format!(
                     "This came with something that was given out for {}. Whoever has that can send it in the name of {app}, and so can they, so it need not be its own.",
-                    person.name
+                    named(&person.name)
                 ),
             };
             // For these the fix says it.
@@ -2056,21 +2060,21 @@ fn when(works: Works) -> String {
 }
 
 /// `a, b and c`.
-fn listed<'a>(all: impl Iterator<Item = &'a str>) -> String {
+fn listed(all: impl Iterator<Item = impl Into<String>>) -> String {
     with_word(all, "and")
 }
 
 /// `a, b or c`.
-fn either<'a>(all: impl Iterator<Item = &'a str>) -> String {
+fn either(all: impl Iterator<Item = impl Into<String>>) -> String {
     with_word(all, "or")
 }
 
-fn with_word<'a>(all: impl Iterator<Item = &'a str>, word: &str) -> String {
-    let all: BTreeSet<_> = all.collect();
+fn with_word(all: impl Iterator<Item = impl Into<String>>, word: &str) -> String {
+    let all: BTreeSet<String> = all.map(Into::into).collect();
     let mut all: Vec<_> = all.into_iter().collect();
-    let last = all.pop().unwrap_or("nothing");
+    let last = all.pop().unwrap_or_else(|| "nothing".to_owned());
     if all.is_empty() {
-        last.to_owned()
+        last
     } else {
         format!("{} {word} {last}", all.join(", "))
     }

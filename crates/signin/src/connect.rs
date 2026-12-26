@@ -5,6 +5,8 @@
 //! who is there, what they are shown and what they answered. An agent that is let in here is one like
 //! any other, so what it may not do without a person it may not do either when it came this way.
 
+use std::collections::BTreeMap;
+
 use askama::Template;
 use axum::extract::rejection::{FormRejection, QueryRejection};
 use axum::extract::{Query, RawQuery, State};
@@ -13,9 +15,9 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
 use axum::{Extension, Form, Router};
 use hallkeep_core::{
-    Acting, AgentMay, ApprovalFailure, Failure, LetsAgentsIn, MOST_KEYS, Mention, NotLetIn,
-    OrganizationId, Outage, PendingRequest, PersonId, Program, RequestId, Role, Session, Try,
-    Visitor, most_for_agent,
+    Acting, AgentId, AgentMay, ApprovalFailure, Failure, LetIn, LetsAgentsIn, MOST_KEYS, Mention,
+    NotLetIn, OrganizationId, Outage, PendingRequest, PersonId, Program, RequestId, Role, Session,
+    Try, Visitor, day, most_for_agent,
 };
 use serde::Deserialize;
 use time::OffsetDateTime;
@@ -83,6 +85,35 @@ fn back_to(here: &Here, title: String, back: String) -> Result<Response, Problem
     })
 }
 
+/// So much of a host fits on a phone.
+const LONGEST_HOST: usize = 40;
+const LONGEST_ADDRESS: usize = 120;
+
+/// A text without its middle when it is too long. Most of what is left is its end, because the end of a host
+/// says whose it is and anybody can put anything before that.
+fn short(text: &str, most: usize) -> String {
+    let count = text.chars().count();
+    if count <= most {
+        return text.to_owned();
+    }
+    let begins: String = text.chars().take(most / 4).collect();
+    let ends: String = text.chars().skip(count - (most - most / 4 - 1)).collect();
+    format!("{begins}\u{2026}{ends}")
+}
+
+/// What is known of one that they let in before, so that they can tell which of their computers it is on.
+fn known_of(one: &LetIn, now: OffsetDateTime) -> String {
+    let used = match one.last_used_at {
+        None => "not used yet".to_owned(),
+        Some(at) if at.date() == now.date() => "last used today".to_owned(),
+        Some(at) => format!("last used on {}", day(at)),
+    };
+    format!(
+        "You let it in before, on {}, {used}. End that one.",
+        day(one.at)
+    )
+}
+
 #[derive(Template)]
 #[template(path = "connect.html")]
 struct AskPage {
@@ -94,6 +125,8 @@ struct AskPage {
     organization: Mention<OrganizationId>,
     /// The most that it could do, if that is more than looking.
     most: Option<Role>,
+    /// Those of the same program that work for them already: the id of each, and what is known of it.
+    before: Vec<(String, String)>,
     trouble: Option<Trouble>,
 }
 
@@ -106,7 +139,28 @@ enum Trouble {
 
 impl AskPage {
     fn question(&self) -> String {
-        format!("Let a program from {} work for you?", self.program.host)
+        let host = short(&self.program.host, LONGEST_HOST);
+        format!("Let a program from {host} work for you?")
+    }
+
+    /// The whole address, or its two ends when it would push the buttons out of sight.
+    fn address(&self) -> String {
+        let address = &self.program.address;
+        if address.len() <= LONGEST_ADDRESS {
+            return address.clone();
+        }
+        let (scheme, rest) = address.split_once("://").unwrap_or(("", address));
+        let host = rest.split('/').next().unwrap_or_default();
+        let path = rest.get(host.len()..).unwrap_or_default();
+        format!(
+            "{scheme}://{}{}",
+            short(host, LONGEST_HOST),
+            short(path, LONGEST_HOST)
+        )
+    }
+
+    fn is_cut(&self) -> bool {
+        self.program.address.len() > LONGEST_ADDRESS
     }
 
     fn most(&self) -> &'static str {
@@ -168,7 +222,7 @@ impl<S: Storage> App<S> {
         if taken.map_err(Problem::stored::<S>)? {
             Ok(())
         } else {
-            Err(Problem::RequestOver)
+            Err(Problem::ProgramAnswered)
         }
     }
 
@@ -179,7 +233,7 @@ impl<S: Storage> App<S> {
         request: Option<&str>,
     ) -> Result<Came, Problem> {
         let found = self.request(here, request).await?;
-        let (request, kept) = found.ok_or(Problem::RequestOver)?;
+        let (request, kept) = found.ok_or(Problem::ProgramAnswered)?;
         // Another page's, whose data is something else.
         if kept.continue_at != PAGE {
             return Err(Problem::RequestOver);
@@ -216,8 +270,12 @@ fn ask(
     request: RequestId,
     program: Program,
     (organization, by): (Mention<OrganizationId>, &Acting),
+    before: &[LetIn],
     trouble: Option<Trouble>,
 ) -> Result<Response, Problem> {
+    let now = OffsetDateTime::now_utc();
+    let before = before.iter();
+    let before = before.map(|one| (one.agent.to_string(), known_of(one, now)));
     let most = most_for_agent(by.role());
     show(&AskPage {
         frame: Frame::of(here),
@@ -226,6 +284,7 @@ fn ask(
         program,
         organization,
         most: (most > Role::Auditor).then_some(most),
+        before: before.collect(),
         trouble,
     })
 }
@@ -239,7 +298,7 @@ async fn page<S: Storage, L: LetsAgentsIn>(
     let Query(asked) = asked.unwrap_or_default();
     let Some(session) = here.session(&app).await? else {
         let found = app.request(&here, asked.request.as_deref()).await?;
-        let (request, _) = found.ok_or(Problem::RequestOver)?;
+        let (request, _) = found.ok_or(Problem::ProgramAnswered)?;
         let sign_in = here.link(&onward("/sign-in", request, None));
         return Ok(Redirect::to(&sign_in).into_response());
     };
@@ -263,7 +322,11 @@ async fn page<S: Storage, L: LetsAgentsIn>(
     };
     // Only now, so that nobody who has not signed in has Hallkeep ask anything of anyone.
     match lets_in.program(&came.wants).await {
-        Ok(program) => ask(&here, came.request, program, (organization, &by), None),
+        Ok(program) => {
+            let before = lets_in.before(&by, &came.wants).await.map_err(not_read)?;
+            let inside = (organization, &by);
+            ask(&here, came.request, program, inside, &before, None)
+        }
         Err(not) => not_let_in(&here, not),
     }
 }
@@ -277,6 +340,17 @@ struct Answered {
     /// The hash of what they were shown.
     seen: String,
     answer: Answer,
+    /// `end-ID` for each of those from before that is to end.
+    #[serde(flatten)]
+    others: BTreeMap<String, String>,
+}
+
+impl Answered {
+    fn ends(&self) -> Vec<AgentId> {
+        let ends = self.others.keys();
+        let ends = ends.filter_map(|name| name.strip_prefix("end-"));
+        ends.filter_map(|id| id.parse().ok()).collect()
+    }
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -314,15 +388,17 @@ async fn answer<S: Storage, L: LetsAgentsIn>(
         Ok(program) => program,
         Err(not) => return not_let_in(&here, not),
     };
+    let before = lets_in.before(&by, &came.wants).await.map_err(not_read)?;
     let again = |request, program, trouble| {
         let inside = (organization.clone(), &by);
-        ask(&here, request, program, inside, Some(trouble))
+        ask(&here, request, program, inside, &before, Some(trouble))
     };
     if program.seen != sent.seen {
         return again(came.request, program, Trouble::Changed);
     }
     app.take(&here, came.request).await?;
-    match lets_in.let_in(&by, &issuer, &came.wants, may).await {
+    let ends = sent.ends();
+    match lets_in.let_in(&by, &issuer, &came.wants, may, ends).await {
         Ok(back) => back_to(
             &here,
             format!("The program from {} can work for you now", program.host),
@@ -340,10 +416,16 @@ async fn answer<S: Storage, L: LetsAgentsIn>(
                 fix: "Nobody was let in. \"hallkeep key list\" shows them, with when each was used last, and \"hallkeep key end\" ends one that nobody needs. Then begin again in the program.".to_owned(),
             },
         ),
-        Err(Failure::NotAllowed(_)) => Err(Problem::NotFound),
-        Err(Failure::Unavailable | Failure::Interrupted) => Err(outage(Outage::Away)),
-        Err(Failure::Busy) => Err(outage(Outage::Busy)),
-        Err(error) => Err(Problem::failed(format!("{error:?}"))),
+        Err(error) => Err(not_read(error)),
+    }
+}
+
+fn not_read(error: Failure) -> Problem {
+    match error {
+        Failure::NotAllowed(_) => Problem::NotFound,
+        Failure::Unavailable | Failure::Interrupted => outage(Outage::Away),
+        Failure::Busy => outage(Outage::Busy),
+        error => Problem::failed(format!("{error:?}")),
     }
 }
 
@@ -351,5 +433,22 @@ fn outage(outage: Outage) -> Problem {
     Problem::Outage {
         outage,
         reference: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_end_of_a_long_host_is_always_there() {
+        let host = format!("claude.ai.login-here.{}evil.example", "a.".repeat(80));
+        let shown = short(&host, LONGEST_HOST);
+        assert_eq!(shown.chars().count(), LONGEST_HOST);
+        assert!(shown.starts_with("claude.ai.\u{2026}") && shown.ends_with("evil.example"));
+        assert_eq!(
+            short("agent.example.com", LONGEST_HOST),
+            "agent.example.com"
+        );
     }
 }

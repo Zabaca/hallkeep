@@ -11,9 +11,8 @@ use serde_json::{Map, Value, json};
 
 use crate::asks::{Answer, Ask, Asks, NotDone, ask, change};
 use crate::data::{
-    address, entry as log_entry, file, plain, plain_words, theirs, told, told_about,
+    address, entry as log_entry, file, own, theirs, told, told_of_a_file, told_request,
 };
-use crate::requests::tool_for;
 
 /// What a model is told before it has used any tool.
 pub const INSTRUCTIONS: &str = "\
@@ -493,7 +492,7 @@ fn items<'a>(value: &'a Value, at: &str) -> impl Iterator<Item = &'a Value> {
 /// Something with a short name and a title. The title is left out where it says the same.
 fn short(value: &Value) -> Value {
     let (name, title) = (text(value, "/name"), text(value, "/title"));
-    let mut shown = json!({ "name": plain(name) });
+    let mut shown = json!({ "name": theirs(name) });
     if title != name {
         put(&mut shown, "title", theirs(title));
     }
@@ -503,7 +502,7 @@ fn short(value: &Value) -> Value {
 fn person(value: &Value) -> Value {
     let mut shown = json!({
         "name": theirs(text(value, "/name")),
-        "id": plain(text(value, "/id")),
+        "id": own(text(value, "/id")),
     });
     let address = text(value, "/address");
     if !address.is_empty() {
@@ -525,7 +524,7 @@ fn shown<'a>(list: &'a Value, at: &str, one: impl Fn(&'a Value) -> Value) -> Val
 /// What Hallkeep adds to a change that it made, as that a file will set it back. It names the file.
 fn warned(mut answer: Value, warning: Option<String>) -> Value {
     if let Some(warning) = warning {
-        put(&mut answer, "but", told(&warning));
+        put(&mut answer, "but", told_of_a_file(&warning));
     }
     answer
 }
@@ -534,27 +533,23 @@ fn warned(mut answer: Value, warning: Option<String>) -> Value {
 fn with_more(answer: &mut Value, list: &Value) {
     let more = text(list, "/next");
     if !more.is_empty() {
-        put(answer, "more", plain(more));
+        put(answer, "more", own(more));
     }
 }
 
 fn notes(answer: &Value) -> Value {
-    notes_about(answer, &[])
-}
-
-fn notes_about(answer: &Value, names: &[&str]) -> Value {
     shown(answer, "/notes", |note| {
         json!({
-            "code": plain(text(note, "/code")),
-            "says": told_about(text(note, "/detail"), names),
-            "fix": told_about(text(note, "/fix"), names),
+            "code": own(text(note, "/code")),
+            "says": told(text(note, "/detail")),
+            "fix": told(text(note, "/fix")),
         })
     })
 }
 
 fn rules(rules: &Value) -> Value {
     json!({
-        "ways_to_sign_in": shown(rules, "/methods", |method| plain(text(method, ""))),
+        "ways_to_sign_in": shown(rules, "/methods", |method| own(text(method, ""))),
         "second_step": rules.get("second_step"),
         "idle_minutes": rules.get("idle_minutes"),
         "longest_hours": rules.get("longest_hours"),
@@ -563,12 +558,12 @@ fn rules(rules: &Value) -> Value {
 
 fn waiting(approval: &Value) -> Value {
     json!({
-        "id": plain(text(approval, "/id")),
-        "state": plain(text(approval, "/state")),
+        "id": own(text(approval, "/id")),
+        "state": own(text(approval, "/state")),
         "asked_by": theirs(text(approval, "/agent/name")),
         "what": shown(approval, "/says", |says| told(text(says, ""))),
         "page": address(text(approval, "/page")),
-        "until": plain(text(approval, "/expires_at")),
+        "until": own(text(approval, "/expires_at")),
     })
 }
 
@@ -582,22 +577,27 @@ pub fn waits(said: &Value) -> Value {
     let mut answer = json!({
         "waits": true,
         "done": false,
-        "approval": plain(text(approval, "/id")),
+        "approval": own(text(approval, "/id")),
         "what": shown(approval, "/says", |says| told(text(says, ""))),
         "page": address(text(approval, "/page")),
-        "until": plain(text(approval, "/expires_at")),
+        "until": own(text(approval, "/expires_at")),
         "next": format!(
-            "Nothing was done yet. Give the page to {role} of the organization, who allows it or not. Do not send it again: once it is allowed, Hallkeep makes the change itself. what_is_here with what=waiting shows how it went."
+            "Nothing was done yet. Give the page to {role} of the organization, who allows it or not. Nobody answers what is about themselves. Do not send it again: once it is allowed, Hallkeep makes the change itself. what_is_here with what=waiting shows how it went. Meanwhile you may do smaller parts that need nobody's yes, such as taking them out of a group, if the one you act for asked for as much: then what is left waits, and the page shows it."
         ),
     });
     let on_word_of = text(approval, "/on_word_of/name");
     if !on_word_of.is_empty() {
         put(&mut answer, "you_act_for", theirs(on_word_of));
-        put(
-            &mut answer,
-            "who_answers",
-            "The one you act for can allow it too, when their role is high enough.".into(),
-        );
+        let can = match text(approval, "/they_may_allow") {
+            "yes" => "The one you act for can allow it themselves.",
+            "about_themselves" => {
+                "It is about the one you act for, so somebody else answers it, unless there is nobody else who can."
+            }
+            _ => {
+                "The one you act for cannot allow it: their role is not high enough. Somebody else has to."
+            }
+        };
+        put(&mut answer, "who_answers", can.into());
     }
     if own_address(text(approval, "/page")).is_some() {
         put(
@@ -605,6 +605,9 @@ pub fn waits(said: &Value) -> Value {
             "where_the_page_opens",
             "Only in a browser on the machine that Hallkeep runs on.".into(),
         );
+    }
+    if let Some(by_hand) = said.get(BY_HAND) {
+        put(&mut answer, BY_HAND, by_hand.clone());
     }
     // It works from the moment that a person allows it, and is not shown again.
     if let Some(secret) = said.get("secret").and_then(Value::as_str) {
@@ -616,14 +619,14 @@ pub fn waits(said: &Value) -> Value {
 /// A mistake, with what to do.
 pub fn mistake(said: &Value) -> Value {
     let mut shown = json!({
-        "code": plain(text(said, "/code")),
+        "code": own(text(said, "/code")),
         "says": told(text(said, "/detail")),
         "fix": told(text(said, "/fix")),
     });
     let faults: Vec<_> = items(said, "/faults")
         .map(|fault| {
             let mut one = json!({
-                "at": plain(text(fault, "/field")),
+                "at": own(text(fault, "/field")),
                 "says": told(text(fault, "/detail")),
                 "fix": told(text(fault, "/fix")),
             });
@@ -664,11 +667,7 @@ async fn one_person<A: Asks>(asks: &A, sent: &str) -> Result<Value, NotDone> {
     let list = ask(asks, list).await?;
     let found: Vec<_> = items(&list, "/items").collect();
     match found.as_slice() {
-        [] => Err(NotDone::refused(
-            "person_not_found",
-            "Nobody in the organization has just this email address or name.",
-            "Look for them with what_is_here, what=people and search, and give the address that it shows.",
-        )),
+        [] => Err(nobody(asks, by, sent).await?),
         [one] => Ok((*one).clone()),
         several => Err(NotDone::refused(
             "person_unclear",
@@ -684,6 +683,39 @@ async fn one_person<A: Asks>(asks: &A, sent: &str) -> Result<Value, NotDone> {
             "Give the id of the one who is meant. what_is_here with what=people and search shows them.",
         )),
     }
+}
+
+/// Why there is nobody with just this name or address: they left, or it is only a part of a name.
+async fn nobody<A: Asks>(asks: &A, by: &'static str, sent: &str) -> Result<NotDone, NotDone> {
+    let few = |name, value: &str| {
+        let list = Ask::get(["people"]).with(name, Some(value));
+        list.with("limit", Some("2"))
+    };
+    let left = ask(asks, few(by, sent).with("ended", Some("true"))).await?;
+    if items(&left, "/items").next().is_some() {
+        return Ok(NotDone::refused(
+            "person_left",
+            "Whoever has this address or name has left the organization. Nothing was done.",
+            "search_log with about shows when, and who ended it. invite_person brings them back, with nothing but what the invitation gives.",
+        ));
+    }
+    let alike = match by {
+        "address" => 0,
+        _ => items(&ask(asks, few("search", sent)).await?, "/items").count(),
+    };
+    Ok(NotDone::refused(
+        "person_not_found",
+        match alike {
+            0 => "Nobody in the organization has just this email address or name.",
+            1 => {
+                "Nobody in the organization is called just this. One person has it as a part of their name or address, and may be somebody else."
+            }
+            _ => {
+                "Nobody in the organization is called just this. Several people have it as a part of their name or address."
+            }
+        },
+        "Look with what_is_here, what=people and search, and name the one who is meant by the address that it shows.",
+    ))
 }
 
 async fn what_is_here<A: Asks>(asks: &A, sent: WhatIsHere) -> Done {
@@ -717,8 +749,8 @@ async fn what_is_here<A: Asks>(asks: &A, sent: WhatIsHere) -> Done {
             answer = json!({
                 "people": shown(&people, "/items", |one| {
                     let mut shown_as = person(one);
-                    put(&mut shown_as, "roles", shown(one, "/roles", |role| plain(text(role, ""))));
-                    put(&mut shown_as, "groups", shown(one, "/groups", |group| plain(text(group, "/name"))));
+                    put(&mut shown_as, "roles", shown(one, "/roles", |role| own(text(role, ""))));
+                    put(&mut shown_as, "groups", shown(one, "/groups", |group| theirs(text(group, "/name"))));
                     shown_as
                 }),
                 "next": "Name a person to the other tools by their address or their id.",
@@ -789,7 +821,7 @@ async fn what_is_here<A: Asks>(asks: &A, sent: WhatIsHere) -> Done {
                     "left_out",
                     json!({
                         "count": part.left_out.len(),
-                        "first": names.map(|name| plain(name)).collect::<Vec<_>>(),
+                        "first": names.map(|name| theirs(name)).collect::<Vec<_>>(),
                         "says": "The file is longer than an answer, so these are not in it. Ask again with search: one of these names, or a part such as rules, groups or apps.",
                     }),
                 );
@@ -891,7 +923,7 @@ async fn overview<A: Asks>(asks: &A) -> Done {
     };
     let mut answer = json!({
         "organization": short(&me),
-        "you": { "name": theirs(text(&me, "/caller_name")), "role": plain(role) },
+        "you": { "name": theirs(text(&me, "/caller_name")), "role": own(role) },
         "apps": shown(&apps, "/items", app),
         "groups": shown(&groups, "/items", short),
         "rules": rules(&now),
@@ -904,7 +936,7 @@ async fn overview<A: Asks>(asks: &A) -> Done {
         "next": next,
     });
     if only {
-        let apps = shown(&me, "/only_apps", |app| plain(text(app, "/name")));
+        let apps = shown(&me, "/only_apps", |app| theirs(text(app, "/name")));
         put(&mut answer, "only_apps", apps);
     }
     if !text(&apps, "/next").is_empty() || !text(&groups, "/next").is_empty() {
@@ -920,10 +952,10 @@ async fn overview<A: Asks>(asks: &A) -> Done {
 
 fn app(value: &Value) -> Value {
     let mut shown = short(value);
-    put(&mut shown, "id", plain(text(value, "/id")));
+    put(&mut shown, "id", own(text(value, "/id")));
     let client = text(value, "/oidc/client_id");
     if !client.is_empty() {
-        put(&mut shown, "client_id", plain(client));
+        put(&mut shown, "client_id", own(client));
     }
     if value.get("enabled") == Some(&Value::Bool(false)) {
         put(&mut shown, "turned_off", true.into());
@@ -936,18 +968,18 @@ fn app(value: &Value) -> Value {
 
 fn key(value: &Value) -> Value {
     let mut shown_as = json!({
-        "id": plain(text(value, "/id")),
+        "id": own(text(value, "/id")),
         "agent": theirs(text(value, "/agent/name")),
-        "state": plain(text(value, "/state")),
-        "role_of_its_agent": plain(text(value, "/role")),
-        "does": value.get("does").and_then(Value::as_str).map(plain),
-        "until": plain(text(value, "/expires_at")),
+        "state": own(text(value, "/state")),
+        "role_of_its_agent": own(text(value, "/role")),
+        "does": value.get("does").and_then(Value::as_str).map(own),
+        "until": own(text(value, "/expires_at")),
     });
     if let Some(Value::Array(_)) = value.get("apps") {
         put(
             &mut shown_as,
             "only_for_apps",
-            shown(value, "/apps", |app| plain(text(app, "/name"))),
+            shown(value, "/apps", |app| theirs(text(app, "/name"))),
         );
     }
     shown_as
@@ -961,11 +993,11 @@ fn opening(value: &Value) -> Value {
     let through = shown(value, "/access", |access| {
         let mut one = match text(access, "/group/name") {
             "" => json!({ "given_to": "this person" }),
-            group => json!({ "given_to": "group", "group": plain(group) }),
+            group => json!({ "given_to": "group", "group": theirs(group) }),
         };
         let role = text(access, "/role");
         if !role.is_empty() {
-            put(&mut one, "role_in_the_app", plain(role));
+            put(&mut one, "role_in_the_app", theirs(role));
         }
         one
     });
@@ -985,7 +1017,7 @@ async fn who_can_use<A: Asks>(asks: &A, sent: WhoCanUse) -> Done {
     let Some(whom) = sent.person else {
         let list = ask(asks, list.with("opens", Some("true"))).await?;
         let mut answer = json!({
-            "app": plain(&sent.app),
+            "app": theirs(&sent.app),
             "people": shown(&list, "/items", opening),
             "next": "give_access lets more in, end_access takes it away. Ask with person to learn why someone cannot open it.",
         });
@@ -1004,7 +1036,7 @@ async fn who_can_use<A: Asks>(asks: &A, sent: WhoCanUse) -> Done {
     };
     let opens = found.get("opens") == Some(&Value::Bool(true));
     Ok(json!({
-        "app": plain(&sent.app),
+        "app": theirs(&sent.app),
         "person": opening(found),
         "next": if opens {
             "end_access takes away what was given to them or to the group."
@@ -1032,55 +1064,61 @@ async fn explain_sign_in<A: Asks>(asks: &A, sent: ExplainSignIn) -> Done {
             ));
         }
     };
-    let told = ask(asks, ask_for).await?;
-    // They stand in its sentences without quotes.
-    let names = [text(&told, "/app/title"), text(&told, "/person/name")];
-    let sentence = |text: &str| told_about(text, &names);
+    let found = ask(asks, ask_for).await?;
+    let is_about_now = text(&found, "/at").is_empty();
     let mut answer = json!({
-        "what": sentence(text(&told, "/title")),
-        "outcome": plain(text(&told, "/outcome")),
-        "why": sentence(text(&told, "/why")),
-        "steps": shown(&told, "/steps", |step| json!({
-            "state": plain(text(step, "/state")),
-            "says": sentence(text(step, "/detail")),
+        "what": told(text(&found, "/title")),
+        "outcome": own(text(&found, "/outcome")),
+        "why": told(text(&found, "/why")),
+        "steps": shown(&found, "/steps", |step| json!({
+            "state": own(text(step, "/state")),
+            "says": told(text(step, "/detail")),
         })),
-        "notes": notes_about(&told, &names),
+        "notes": notes(&found),
     });
-    if !text(&told, "/at").is_empty() {
-        put(&mut answer, "at", plain(text(&told, "/at")));
+    if is_about_now {
+        let settings = ask(asks, Ask::get([])).await?;
+        let days = settings.get("audit_kept_days").and_then(Value::as_u64);
+        let kept = days.map_or_else(String::new, |days| format!(" It is kept for {days} days."));
+        put(
+            &mut answer,
+            "found",
+            format!("No sign-in of theirs to this app that stopped is in the log.{kept} So this says what happens if they come now.").into(),
+        );
+    } else {
+        put(&mut answer, "at", own(text(&found, "/at")));
     }
-    if told.get("compared").is_some_and(Value::is_object) {
+    if found.get("compared").is_some_and(Value::is_object) {
         let compared = json!({
-            "sent_by_the_app": theirs(text(&told, "/compared/sent")),
-            "registered_here": theirs(text(&told, "/compared/registered")),
-            "differs": shown(&told, "/compared/differences", |one| log_entry(text(one, "/detail"))),
+            "sent_by_the_app": theirs(text(&found, "/compared/sent")),
+            "registered_here": theirs(text(&found, "/compared/registered")),
+            "differs": shown(&found, "/compared/differences", |one| log_entry(text(one, "/detail"))),
         });
         put(&mut answer, "addresses", compared);
     }
-    if let Some(opens) = told
+    if let Some(opens) = found
         .pointer("/now/opens")
         .filter(|opens| opens.is_boolean())
     {
         put(&mut answer, "opens_now", opens.clone());
     }
-    let next = if told.get("mended") == Some(&Value::Bool(true)) {
+    let next = if found.get("mended") == Some(&Value::Bool(true)) {
         "What stopped it is mended by now. Have them try again."
-    } else if told.get("fix").is_some_and(Value::is_object) {
+    } else if found.get("fix").is_some_and(Value::is_object) {
         let fix = json!({
-            "says": sentence(text(&told, "/fix/detail")),
-            "who": plain(text(&told, "/fix/who")),
-            "with": shown(&told, "/fix/requests", |request| {
-                let request = format!("{} {}", text(request, "/method"), text(request, "/path"));
-                plain_words(&tool_for(&request))
+            "says": told(text(&found, "/fix/detail")),
+            "who": own(text(&found, "/fix/who")),
+            "with": shown(&found, "/fix/requests", |request| {
+                told_request(&format!("{} {}", text(request, "/method"), text(request, "/path")))
             }),
         });
         put(&mut answer, "fix", fix);
-        if told.pointer("/fix/yours") == Some(&Value::Bool(true)) {
+        if found.pointer("/fix/yours") == Some(&Value::Bool(true)) {
             "Do what the fix says with the tools under with, if it is what your people want. An address that an app sent is not right because it was sent."
         } else {
             "Somebody else has to mend this: who says who. Tell them what the fix says."
         }
-    } else if items(&told, "/notes").any(|note| text(note, "/code") == "app_turned_away") {
+    } else if items(&found, "/notes").any(|note| text(note, "/code") == "app_turned_away") {
         "Nothing about this person has to be mended. The app itself was turned away, as the notes say."
     } else {
         "There is nothing to mend."
@@ -1144,17 +1182,17 @@ async fn search_log<A: Asks>(asks: &A, sent: SearchLog) -> Done {
 
 fn entry(value: &Value) -> Value {
     let mut shown = json!({
-        "at": plain(text(value, "/at")),
-        "kind": plain(text(value, "/kind")),
+        "at": own(text(value, "/at")),
+        "kind": own(text(value, "/kind")),
         "says": log_entry(text(value, "/sentence")),
         "by": {
-            "kind": plain(text(value, "/actor/kind")),
+            "kind": own(text(value, "/actor/kind")),
             "name": theirs(text(value, "/actor/name")),
         },
     });
     let reference = text(value, "/reference");
     if !reference.is_empty() {
-        put(&mut shown, "reference", plain(reference));
+        put(&mut shown, "reference", own(reference));
     }
     for (field, at) in [
         ("on_word_of", "/on_word_of/name"),
@@ -1212,7 +1250,7 @@ async fn add_app<A: Asks>(asks: &A, sent: AddApp) -> Done {
     let mut enter = json!({
         "issuer": at("/issuer"),
         "discovery_address": at("/discovery_address"),
-        "client_id": plain(text(settings, "/client_id")),
+        "client_id": own(text(settings, "/client_id")),
         "scopes": {
             "enough_for_most": "openid profile email",
             "groups": "add it if the app is to know the short names of their groups",
@@ -1244,17 +1282,17 @@ async fn add_app<A: Asks>(asks: &A, sent: AddApp) -> Done {
     Ok(warned(answer, warning))
 }
 
-/// The field of the API and its value for whoever gets or loses access.
+/// The field of the API and its value for whoever gets or loses access, and the person when it is one.
 async fn holder<A: Asks>(
     asks: &A,
     group: Option<String>,
     person: Option<String>,
-) -> Result<(&'static str, String), NotDone> {
+) -> Result<(&'static str, String, Option<Value>), NotDone> {
     match (group, person) {
-        (Some(group), None) => Ok(("group", group)),
-        (None, Some(person)) => {
-            let person = one_person(asks, &person).await?;
-            Ok(("person", text(&person, "/id").to_owned()))
+        (Some(group), None) => Ok(("group", group, None)),
+        (None, Some(whom)) => {
+            let whom = one_person(asks, &whom).await?;
+            Ok(("person", text(&whom, "/id").to_owned(), Some(whom.clone())))
         }
         _ => Err(NotDone::refused(
             "arguments_wrong",
@@ -1264,26 +1302,27 @@ async fn holder<A: Asks>(
     }
 }
 
-/// An access, by whom it is and what it opens.
-fn access(value: &Value) -> Value {
+/// An access, by whom it is and what it opens. `who` is the person with their address, which tells them
+/// from another of the same name.
+fn access(value: &Value, who: Option<Value>) -> Value {
     let mut shown = json!({ "app": short(value.get("app").unwrap_or(&Value::Null)) });
     match value.get("group").filter(|group| group.is_object()) {
         Some(group) => put(&mut shown, "group", short(group)),
         None => put(
             &mut shown,
             "person",
-            person(value.get("person").unwrap_or(&Value::Null)),
+            person(who.as_ref().or(value.get("person")).unwrap_or(&Value::Null)),
         ),
     }
     let role = text(value, "/role");
     if !role.is_empty() {
-        put(&mut shown, "role_in_the_app", plain(role));
+        put(&mut shown, "role_in_the_app", theirs(role));
     }
     shown
 }
 
 async fn give_access<A: Asks>(asks: &A, sent: GiveAccess) -> Done {
-    let (to, whom) = holder(asks, sent.group, sent.person).await?;
+    let (to, whom, who) = holder(asks, sent.group, sent.person).await?;
     let mut body = json!({ "app": sent.app });
     put(&mut body, to, whom.into());
     if let Some(role) = sent.role {
@@ -1295,14 +1334,14 @@ async fn give_access<A: Asks>(asks: &A, sent: GiveAccess) -> Done {
     } = change(asks, Ask::post(["access"], body)).await?;
     let answer = json!({
         "done": true,
-        "access": access(&given),
+        "access": access(&given, who),
         "next": "They can open it as soon as the app itself is connected: until its settings from add_app are in it, nobody gets in. who_can_use shows everyone who can.",
     });
     Ok(warned(answer, warning))
 }
 
 async fn end_access<A: Asks>(asks: &A, sent: EndAccess) -> Done {
-    let (of, whom) = holder(asks, sent.group, sent.person).await?;
+    let (of, whom, who) = holder(asks, sent.group, sent.person).await?;
     let list = Ask::get(["access"])
         .with("app", Some(sent.app))
         .with(of, Some(whom))
@@ -1321,7 +1360,7 @@ async fn end_access<A: Asks>(asks: &A, sent: EndAccess) -> Done {
     } = change(asks, Ask::delete(["access", id])).await?;
     let answer = json!({
         "done": true,
-        "ended": access(&ended),
+        "ended": access(&ended, who),
         "next": "A person can still have it through a group: who_can_use with person tells.",
     });
     Ok(warned(answer, warning))
@@ -1330,14 +1369,14 @@ async fn end_access<A: Asks>(asks: &A, sent: EndAccess) -> Done {
 fn invitation(value: &Value) -> Value {
     let mut shown_as = json!({
         "address": theirs(text(value, "/address")),
-        "role": plain(text(value, "/role")),
-        "groups": shown(value, "/groups", |group| plain(text(group, "/name"))),
-        "state": plain(text(value, "/state")),
-        "until": plain(text(value, "/expires_at")),
+        "role": own(text(value, "/role")),
+        "groups": shown(value, "/groups", |group| theirs(text(group, "/name"))),
+        "state": own(text(value, "/state")),
+        "until": own(text(value, "/expires_at")),
     });
     let letter = text(value, "/letter/state");
     if !letter.is_empty() {
-        put(&mut shown_as, "letter", plain(letter));
+        put(&mut shown_as, "letter", own(letter));
     }
     for at in ["/why", "/letter/why"] {
         if !text(value, at).is_empty() {
@@ -1411,7 +1450,7 @@ async fn invite_person<A: Asks>(asks: &A, sent: InvitePerson) -> Done {
 
 fn plan(value: &Value) -> Value {
     json!({
-        "plan": plain(text(value, "/id")),
+        "plan": own(text(value, "/id")),
         "changes": shown(value, "/changes", |change| told(text(change, "/says"))),
         "for_people": shown(value, "/effects", |effect| told(text(effect, "/says"))),
         "stays_though_the_file_does_not_name_it": shown(value, "/left", |left| told(text(left, "/says"))),
@@ -1431,7 +1470,7 @@ async fn give_role<A: Asks>(asks: &A, sent: GiveRole) -> Done {
     let mut answer = json!({
         "done": true,
         "person": person(&now),
-        "roles": shown(&now, "/roles", |role| plain(text(role, ""))),
+        "roles": shown(&now, "/roles", |role| own(text(role, ""))),
         "next": "The highest of their roles counts, from now on.",
     });
     let keys = shown(&now, "/keys", |key| theirs(text(key, "/agent/name")));
@@ -1440,6 +1479,9 @@ async fn give_role<A: Asks>(asks: &A, sent: GiveRole) -> Done {
     }
     Ok(warned(answer, warning))
 }
+
+/// What is left for people to do when somebody leaves, also in the answer that it waits.
+const BY_HAND: &str = "left_to_do_by_hand";
 
 async fn person_leaves<A: Asks>(asks: &A, sent: PersonLeaves) -> Done {
     let whom = one_person(asks, &sent.person).await?;
@@ -1455,22 +1497,43 @@ async fn person_leaves<A: Asks>(asks: &A, sent: PersonLeaves) -> Done {
         "Hallkeep cannot see the accounts inside apps, so somebody has to remove theirs in each app that they used: search_log with who={id} and kind=app_opened shows which those are. An app that checks tokens by itself can let them in for up to five minutes more. What ran with a key that stopped needs a new one."
     );
     if !sent.now {
+        let settings = ask(asks, Ask::get([])).await?;
+        let has = |role: &str| items(&whom, "/roles").any(|one| text(one, "") == role);
+        let asks_first = settings.get("agents_need_approval") != Some(&Value::Bool(false));
+        let will_wait = match (has("owner"), has("admin")) {
+            (true, _) if asks_first => {
+                "Yes. Another owner has to allow it, and not the one who leaves."
+            }
+            (_, true) if asks_first => {
+                "Yes. An admin or an owner has to allow it, and not the one who leaves."
+            }
+            _ => "No, unless agents have taken access from many people within a day.",
+        };
         return Ok(json!({
             "done": false,
             "person": person(&whom),
             "groups": shown(&whom, "/groups", short),
-            "roles": shown(&whom, "/roles", |role| plain(text(role, ""))),
+            "roles": shown(&whom, "/roles", |role| own(text(role, ""))),
             "will_end": "Their membership, every sign-in of theirs to an app, their access, these groups and roles, the keys that they made, and the invitations that they sent and nobody accepted yet.",
-            "left_to_do_by_hand": by_hand,
+            BY_HAND: by_hand,
+            "will_it_wait": will_wait,
             "next": "Nothing was done yet. who_can_use with person says for an app whether they can open it now. Check that this is the one who leaves, then call person_leaves again with now. The last owner cannot leave.",
         }));
     }
-    let Answer { said, warning } = change(asks, Ask::delete(["people", id])).await?;
+    let ended = change(asks, Ask::delete(["people", id])).await;
+    let Answer { said, warning } = ended.map_err(|error| match error {
+        // Whoever reads this may not come back to it once it is allowed.
+        NotDone::Waits(mut said) => {
+            put(&mut said, BY_HAND, by_hand.clone().into());
+            NotDone::Waits(said)
+        }
+        refused @ NotDone::Refused(_) => refused,
+    })?;
     let answer = json!({
         "done": true,
         "person": person(&said),
         "agents_whose_keys_do_less": shown(&said, "/keys", |key| theirs(text(key, "/agent/name"))),
-        "left_to_do_by_hand": by_hand,
+        BY_HAND: by_hand,
         "next": "They can sign in to nothing here any more. Tell your people what is left to do by hand. invite_person brings them back, with nothing but what the invitation gives.",
     });
     Ok(warned(answer, warning))
@@ -1498,7 +1561,7 @@ async fn plan_changes<A: Asks>(asks: &A, sent: PlanChanges) -> Done {
     } else {
         "Nothing was changed yet. Check that this is what was asked for, and nothing beside it. Then give the plan to apply_plan within an hour."
     };
-    put(&mut answer, "until", plain(text(&made, "/expires_at")));
+    put(&mut answer, "until", own(text(&made, "/expires_at")));
     put(&mut answer, "next", next.into());
     Ok(answer)
 }
@@ -1507,8 +1570,8 @@ async fn apply_plan<A: Asks>(asks: &A, sent: ApplyPlan) -> Done {
     let done = ask(asks, Ask::post(["plans", &sent.plan, "apply"], json!({}))).await?;
     let new_apps = shown(&done, "/new_apps", |app| {
         json!({
-            "name": plain(text(app, "/app")),
-            "client_id": plain(text(app, "/client_id")),
+            "name": theirs(text(app, "/app")),
+            "client_id": own(text(app, "/client_id")),
             "issuer": address(text(app, "/issuer")),
         })
     });

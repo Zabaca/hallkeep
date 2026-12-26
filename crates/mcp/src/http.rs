@@ -8,7 +8,7 @@ use axum::http::{HeaderMap, HeaderName, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, post};
 use axum::{Json, Router};
-use hallkeep_core::{Attempt, CameFrom, MayTry, Try, WithKey, judge_key};
+use hallkeep_core::{AgentToken, Attempt, CameFrom, MayTry, Try, WithKey, judge_key};
 use hallkeep_keys::{TokenHash, TokenKind};
 use rmcp::transport::streamable_http_server::session::never::NeverSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
@@ -168,22 +168,35 @@ impl<S: Storage> App<S> {
         }
     }
 
-    /// The hash of the key that whoever calls has, or that their token stands for. None for a token that
-    /// was made for anything else, such as an app, whoever signed in with it.
-    async fn key(&self, shown: &str, now: OffsetDateTime) -> Result<Option<[u8; 32]>, S::Error> {
+    /// Who shows this: a key, or a token that stands for one. A token that was made for anything else, such as
+    /// an app, is none of them, whoever signed in with it.
+    async fn who(&self, shown: &str, now: OffsetDateTime) -> Result<Shows, S::Error> {
         let key = if let Ok(token) = TokenHash::of_presented(TokenKind::Agent, shown) {
-            self.storage.key_of_token(*token.as_bytes(), now).await?
+            match self.storage.key_of_token(*token.as_bytes(), now).await? {
+                Some(AgentToken::Works(key)) => key,
+                Some(AgentToken::RanOut) => return Ok(Shows::Over),
+                None => return Ok(Shows::Nothing),
+            }
+        } else if let Ok(key) = TokenHash::of_presented(TokenKind::Key, shown) {
+            *key.as_bytes()
         } else {
-            let key = TokenHash::of_presented(TokenKind::Key, shown).ok();
-            key.map(|key| *key.as_bytes())
-        };
-        let Some(key) = key else {
-            return Ok(None);
+            return Ok(Shows::Nothing);
         };
         // The API asks it again for everything that is done.
         let row = self.storage.key_row(key).await?;
-        Ok(judge_key(row, now).is_ok().then_some(key))
+        Ok(match (row.is_some(), judge_key(row, now)) {
+            (_, Ok(_)) => Shows::Key(key),
+            (true, Err(_)) => Shows::Over,
+            (false, Err(_)) => Shows::Nothing,
+        })
     }
+}
+
+enum Shows {
+    Key([u8; 32]),
+    /// Something that worked once. It is not counted: a good program sends it until it is told to get the next.
+    Over,
+    Nothing,
 }
 
 async fn call<S: Storage>(State(app): State<App<S>>, request: Request) -> Response {
@@ -203,9 +216,10 @@ async fn call<S: Storage>(State(app): State<App<S>>, request: Request) -> Respon
     };
     let from = request.extensions().get::<CameFrom>().copied();
     let now = OffsetDateTime::now_utc();
-    let key = match app.key(shown, now).await {
-        Ok(Some(key)) => key,
-        Ok(None) => return app.turned_away(shown, from).await,
+    let key = match app.who(shown, now).await {
+        Ok(Shows::Key(key)) => key,
+        Ok(Shows::Over) => return not_let_in(&app.issuer, true),
+        Ok(Shows::Nothing) => return app.turned_away(shown, from).await,
         Err(error) => return away::<S>(&error),
     };
     // Once for each call, however many requests of the API a tool makes of it.

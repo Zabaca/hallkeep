@@ -6,6 +6,7 @@ use std::fmt::Write;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
+use hallkeep_core::marks::KEEPS_MARKS;
 use hallkeep_core::{CameFrom, WithKey};
 use serde_json::Value;
 use tower_service::Service;
@@ -56,6 +57,7 @@ impl Within {
         let mut request = Request::builder()
             .method(method)
             .uri(at)
+            .header(KEEPS_MARKS, "1")
             .extension(self.key);
         if let Some(from) = self.from {
             request = request.extension(from);

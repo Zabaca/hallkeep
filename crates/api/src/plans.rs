@@ -7,7 +7,7 @@ use axum::http::{HeaderValue, Method};
 use hallkeep_config::{Faults, File, Kept, LONGEST, LONGEST_NAME, SecretKind, SecretRef};
 use hallkeep_core::{
     AccessId, Acting, Actor, AppId, Does, Effort, Failure, GroupId, Kind, MOST_WAYS, Permission,
-    Plan, PlanEntry, PlanFailure, PlanId, Pointed, Ref, Role, Thing, Wanted,
+    Plan, PlanEntry, PlanFailure, PlanId, Pointed, Ref, Role, Thing, Wanted, without_marks,
 };
 use hallkeep_keys::{RandomToken, TokenKind};
 use serde::Serialize;
@@ -402,7 +402,7 @@ impl PlanShown {
                 "file_lets_go",
                 format!(
                     "The file set these and does not name them any more: {}. They stay as they are, and no file sets them from then on.",
-                    words::first_of(&tells.lets_go)
+                    words::first_named(&tells.lets_go)
                 ),
                 "To have the file go on setting them, put them back into it and plan it again.",
             ));
@@ -913,7 +913,8 @@ pub async fn warning<S: Storage>(
     };
     let warns = file.map(|file| {
         // A header has only the letters of ASCII.
-        let file: String = words::quoted(&file)
+        // It is no sentence with marks: what stands in quotes in it is the name of the file.
+        let file: String = without_marks(&words::quoted(&file))
             .chars()
             .flat_map(|letter| {
                 let plain = letter.is_ascii();
@@ -965,7 +966,7 @@ impl From<PlanFailure> for Problem {
                 } else {
                     format!(
                         "Somebody changed these since the plan was made: {}.",
-                        words::first_of(&names)
+                        words::first_named(&names)
                     )
                 };
                 Self::new(

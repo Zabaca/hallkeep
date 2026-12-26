@@ -663,6 +663,38 @@ async fn a_smaller_role_in_the_same_file_is_told_too() {
     }
 }
 
+/// Refusal: whoever a change is about answers it. They read that somebody else does, and nothing waits for
+/// them. Whoever does answer is in the log.
+#[tokio::test]
+async fn nobody_answers_what_is_about_themselves() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    let (kim, boss) = (&place.a.admin, &place.a.member);
+    place.make_admin(boss.membership.as_uuid()).await;
+    let gone = format!("/people/{}", kim.membership);
+    let asked = place.ask(Method::DELETE, &gone, None, &agent).await;
+    let path = asked.page();
+    let mut browser = place.signed_in(kim.person).await;
+    let page = browser.get(&path).await;
+    assert!(
+        page.body
+            .contains("This is about you, so somebody else answers it")
+    );
+    assert!(!page.body.contains("name=\"answer\""), "{}", page.body);
+    let list = browser.get("/approvals").await;
+    assert!(list.body.contains("Nothing waits for you"), "{}", list.body);
+    for answer in ["yes", "no"] {
+        let sent = format!("form={}&seen=x&answer={answer}", list.form_token());
+        browser.submit(&path, sent).await;
+    }
+    let state = "SELECT count(*) FROM approvals WHERE answered_at IS NULL AND outdated_at IS NULL";
+    assert_eq!(place.server.database.value(state).await, "1");
+    let mut boss = place.signed_in(boss.person).await;
+    assert_eq!(answers(&mut boss, &path, "yes").await.status, 303);
+    let log = place.get("/audit-log?kind=membership_ended", &agent).await;
+    assert_eq!(log["items"][0]["approved_by"]["name"], "member", "{log}");
+}
+
 /// Two people of one name who are both here are told from each other.
 #[tokio::test]
 async fn somebody_with_the_name_of_another_who_is_here_is_told_from_them() {

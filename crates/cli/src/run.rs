@@ -922,6 +922,7 @@ async fn key<M: Args>(server: &Server, command: &KeyCommand<M>) -> Done {
                         text(key, "/role"),
                         does(key),
                         text(key, "/state"),
+                        time(key, "/created_at"),
                         time(key, "/expires_at"),
                         used.filter(|used| !used.is_empty())
                             .unwrap_or_else(|| "never".to_owned()),
@@ -934,6 +935,7 @@ async fn key<M: Args>(server: &Server, command: &KeyCommand<M>) -> Done {
                     "ROLE",
                     "DOES",
                     "STATE",
+                    "SINCE",
                     "UNTIL",
                     "LAST USED",
                     "MADE BY",

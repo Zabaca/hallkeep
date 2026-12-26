@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use hallkeep_core::{
     Agent, AgentId, AppId, Asked, Before, Came, Change, Event, GroupId, Holder, InvitedBy, Known,
-    KnownKind, MembershipId, Mention, Named, OrganizationId, Risk, Role,
+    KnownKind, MembershipId, Mention, Named, OrganizationId, Risk, Role, by_others,
 };
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -765,7 +765,7 @@ fn will(event: &Event) -> String {
             format!("Apply the configuration file {}.", quoted(file))
         }
         // Nobody asks for these, and one that comes later is still told.
-        other => format!("It {}.", log::did(other)),
+        other => format!("It {}.", by_others(&log::did(other))),
     }
 }
 
@@ -806,9 +806,41 @@ pub fn ends(agent: &Agent) -> String {
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::KeyId;
+    use hallkeep_core::{KeyId, without_marks};
 
     use super::*;
+
+    // As everybody but a model reads them.
+    fn title(asked: &Asked) -> String {
+        without_marks(&super::title(asked))
+    }
+
+    fn says(asked: &Asked, agent: &Named<AgentId>) -> Vec<String> {
+        let says = super::says(asked, agent);
+        says.iter().map(|one| without_marks(one)).collect()
+    }
+
+    fn will(event: &Event) -> String {
+        without_marks(&super::will(event))
+    }
+
+    /// Whatever somebody chose is marked in each sentence, also in one that is only for the log.
+    #[test]
+    fn what_others_chose_is_marked() {
+        let to = Named {
+            id: MembershipId::new(),
+            name: "Ada".to_owned(),
+        };
+        let given = Event::RoleGiven {
+            to,
+            role: Role::Admin,
+        };
+        for says in [&super::will(&given), &super::title(&asked(vec![given]))] {
+            let parts = hallkeep_core::marks::parts(says);
+            let theirs = hallkeep_core::marks::Part::ByOthers("\"Ada\"");
+            assert_eq!(parts[1], theirs, "{says}");
+        }
+    }
 
     fn asked(events: Vec<Event>) -> Asked {
         Asked {

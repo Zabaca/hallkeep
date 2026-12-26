@@ -14,6 +14,7 @@ use uuid::Uuid;
 use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::flag;
+use crate::plans::words::named;
 use crate::problem::Problem;
 use crate::route::{Answer, Call, Route, SEARCH, page, search};
 use crate::shown::{List, Note};
@@ -244,6 +245,7 @@ impl AppInFull {
     fn of<S>(app: App, call: &Call<S>, secret: Option<&RandomToken>) -> Self {
         let addresses = OidcAddresses::of(&call.issuer);
         let organization = call.organization();
+        let name = named(&app.name);
         let mut notes = Vec::new();
         if app.grants == 0 {
             notes.push(Note::new(
@@ -251,7 +253,7 @@ impl AppInFull {
                 "Nobody can open this app yet, not even an owner.",
                 format!(
                     "Give a person or a group access: \"POST /api/v1/organizations/{organization}/access\" with {{\"app\": \"{0}\", \"group\": \"...\"}}, or \"hallkeep access grant --app {0} --group ...\".",
-                    app.name
+                    name
                 ),
             ));
         }
@@ -261,7 +263,7 @@ impl AppInFull {
                 "Nobody can sign in to this app yet: it has neither a front check nor an address to send people back to.",
                 format!(
                     "Put a front check before it: \"POST /api/v1/organizations/{organization}/apps/{0}/front-check\", or \"hallkeep front-check add {0} --host ...\". If the app signs people in by itself, give its \"oidc.redirect_addresses\", or \"hallkeep app change {0} --redirect ...\".",
-                    app.name
+                    name
                 ),
             ));
         }
@@ -284,7 +286,7 @@ impl AppInFull {
                 "The app has a client secret. Hallkeep keeps only its hash, so nobody can be shown it again.",
                 format!(
                     "If it is lost, make another: \"POST /api/v1/organizations/{organization}/apps/{0}/secret\", or \"hallkeep app new-secret {0}\". The one before then stops working.",
-                    app.name
+                    name
                 ),
             ));
         }

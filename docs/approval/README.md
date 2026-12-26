@@ -61,6 +61,7 @@ The link opens a page that says in plain words who asks, for whom, and what woul
 - Say yes only to what you expect. The agent may have read something that talked it into this. Names on the page were written by others, and stand in quotes. An agent may rename things, so the page also says where an app leads, how many people have it, and what it was called in the last 30 days. Of a person it says since when they belong here, who invited them, whether they have shown that the address is theirs, and whether somebody else with that name is here or has just left. Whoever gets a role is told by themselves, however many they are.
 - When something has changed since the page was opened, nothing is done, and the page shows what would happen now.
 - Whoever the agent works for may say yes too, when their role is high enough: they could make the change themselves. They can always say no.
+- Nobody answers what is about themselves, neither with a yes nor with a no: that they leave, a role that they get or lose, their address, a recovery for them. Somebody else does. When there is nobody else who can, they do, as they could by hand.
 - When it can no longer be done, because somebody left or did it already, your yes says so, and it waits no longer.
 - What another version of Hallkeep wrote down and this one cannot show can only be refused.
 

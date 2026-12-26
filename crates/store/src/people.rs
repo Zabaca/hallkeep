@@ -401,7 +401,7 @@ impl Tx<InOrganization> {
             AND ($6 OR m.ended_at IS NULL)
             AND NOT EXISTS (SELECT FROM unnest($7::text[]) word
                 WHERE strpos(lower(m.name || ' ' || m.address), lower(word)) = 0)
-            AND ($8::text IS NULL OR lower(m.name) = lower($8))
+            AND ($8::text IS NULL OR hallkeep.as_read(m.name) = hallkeep.as_read($8))
             ORDER BY m.id LIMIT $3"
         ))
         .bind(self.organization())

@@ -4,9 +4,9 @@ use std::collections::HashMap;
 
 use hallkeep_core::{
     AGENT_CODE_LASTS, AGENT_SIGN_IN_LASTS, AGENT_TOKEN_LASTS, ASKED_TWICE_WITHIN, Acting, Actor,
-    AgentCode, AgentId, AgentSignIns, AgentTokenRefused, AgentTokens, Event, Failure, Key, KeyId,
-    MOST_AGENT_SIGN_INS, MOST_KEYS, MembershipId, Named, NewAgentSignIn, NewKey, NotAllowed,
-    OrganizationId, Permission, Through, most_for_agent,
+    AgentCode, AgentId, AgentSignIns, AgentToken, AgentTokenRefused, AgentTokens, Event, Failure,
+    Key, KeyId, LetIn, MOST_AGENT_SIGN_INS, MOST_KEYS, MembershipId, Named, NewAgentSignIn, NewKey,
+    NotAllowed, OrganizationId, Permission, Through, most_for_agent,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -15,10 +15,48 @@ use time::OffsetDateTime;
 use crate::Store;
 use crate::error::Result;
 use crate::keys::UNKNOWN_KEYS;
+use crate::manage::each;
 use crate::scope::{InOrganization, Mode, System, Tx};
 use crate::turns::Caller;
 
 impl AgentSignIns for Store {
+    async fn let_in_before(
+        &self,
+        by: &Acting,
+        client_id: &str,
+        now: OffsetDateTime,
+    ) -> Result<Vec<LetIn>> {
+        let Actor::Person(member) = by.actor() else {
+            return Ok(Vec::new());
+        };
+        self.read(by, |mut tx| async move {
+            let rows = sqlx::query(
+                "SELECT a.id, s.created_at, k.last_used_at FROM agent_sign_ins s
+                JOIN keys k ON k.organization_id = s.organization_id AND k.id = s.key_id
+                JOIN agents a ON a.organization_id = k.organization_id AND a.id = k.agent_id
+                WHERE k.organization_id = $1 AND k.made_by_membership = $2 AND s.client_id = $3
+                    AND k.ended_at IS NULL AND a.ended_at IS NULL AND k.expires_at > $4
+                ORDER BY s.created_at DESC, k.id DESC",
+            )
+            .bind(tx.organization())
+            .bind(member.as_uuid())
+            .bind(client_id)
+            .bind(now)
+            .fetch_all(tx.connection())
+            .await?;
+            let before = rows.iter().map(|row| {
+                Ok(LetIn {
+                    agent: AgentId::from_uuid(row.try_get("id")?),
+                    at: row.try_get("created_at")?,
+                    last_used_at: row.try_get("last_used_at")?,
+                })
+            });
+            let before = before.collect::<Result<_>>()?;
+            Ok((tx, before))
+        })
+        .await
+    }
+
     async fn let_agent_in(
         &self,
         by: &Acting,
@@ -34,8 +72,7 @@ impl AgentSignIns for Store {
             if !own.reaches(new.role) || most_for_agent(new.role) != new.role {
                 return Err(NotAllowed::AboveOwnRole.into());
             }
-            tx.make_room_for_agent(by, member, &new.client_id, now)
-                .await?;
+            tx.make_room_for_agent(by, member, new, now).await?;
             let id = KeyId::new();
             let agent = Named {
                 id: AgentId::new(),
@@ -191,7 +228,7 @@ impl AgentSignIns for Store {
         &self,
         access: [u8; 32],
         now: OffsetDateTime,
-    ) -> Result<Option<[u8; 32]>> {
+    ) -> Result<Option<AgentToken>> {
         // Anyone can make one up, so all that are asked for at this moment are looked up together.
         let found = self.together(
             |store| &store.pages.agent_tokens,
@@ -199,10 +236,13 @@ impl AgentSignIns for Store {
             Self::agent_tokens,
         );
         // Whether the key works is judged with each request that is made with it.
-        Ok(found
-            .await?
-            .filter(|(_, ends)| now < *ends)
-            .map(|(key, _)| key))
+        Ok(found.await?.map(|(key, ends)| {
+            if now < ends {
+                AgentToken::Works(key)
+            } else {
+                AgentToken::RanOut
+            }
+        }))
     }
 }
 
@@ -329,32 +369,34 @@ impl Store {
 }
 
 impl Tx<InOrganization> {
-    /// Makes room for one more of this person's: the same program takes the place of the one before, and of
-    /// all others the oldest goes when there are too many.
+    /// Makes room for one more of this person's: those of the same program that they chose end, and the
+    /// oldest when there are too many.
     async fn make_room_for_agent(
         &mut self,
         by: &Acting,
         member: MembershipId,
-        client_id: &str,
+        new: &NewAgentSignIn,
         now: OffsetDateTime,
     ) -> Result<()> {
         let over = sqlx::query(
-            "SELECT a.id, a.name::text, same FROM (
-                SELECT k.agent_id, s.client_id = $4 AS same, row_number() OVER (
-                    PARTITION BY s.client_id = $4 ORDER BY s.created_at DESC, k.id DESC) AS place
+            "SELECT a.id, a.name::text, chosen FROM (
+                SELECT k.agent_id, s.client_id = $4 AND k.agent_id = ANY($6) AS chosen,
+                    row_number() OVER (ORDER BY s.client_id = $4 AND k.agent_id = ANY($6),
+                        s.created_at DESC, k.id DESC) AS place
                 FROM agent_sign_ins s
                 JOIN keys k ON k.organization_id = s.organization_id AND k.id = s.key_id
                 JOIN agents a ON a.organization_id = k.organization_id AND a.id = k.agent_id
                 WHERE k.organization_id = $1 AND k.made_by_membership = $2 AND k.ended_at IS NULL
                     AND a.ended_at IS NULL AND k.expires_at > $3) AS theirs
             JOIN agents a ON a.organization_id = $1 AND a.id = agent_id
-            WHERE same OR place >= $5",
+            WHERE chosen OR place >= $5",
         )
         .bind(self.organization())
         .bind(member.as_uuid())
         .bind(now)
-        .bind(client_id)
+        .bind(&new.client_id)
         .bind(i64::from(MOST_AGENT_SIGN_INS))
+        .bind(each(&new.ends, |agent| agent.as_uuid()))
         .fetch_all(self.connection())
         .await?;
         for row in over {
@@ -362,8 +404,8 @@ impl Tx<InOrganization> {
                 id: AgentId::from_uuid(row.try_get("id")?),
                 name: row.try_get("name")?,
             };
-            let same: bool = row.try_get("same")?;
-            let by = if same { by.actor() } else { Actor::System };
+            let chosen: bool = row.try_get("chosen")?;
+            let by = if chosen { by.actor() } else { Actor::System };
             self.end_agent_with(by, &agent, now).await?;
         }
         Ok(())
@@ -437,6 +479,7 @@ mod tests {
             code_challenge: "c".repeat(43),
             code: [number; 32],
             key: [number + 100; 32],
+            ends: Vec::new(),
         }
     }
 
@@ -612,10 +655,13 @@ mod tests {
         );
         assert_eq!(
             store.key_of_token([10; 32], now).await.unwrap(),
-            Some([101; 32])
+            Some(AgentToken::Works([101; 32]))
         );
         let later = now + AGENT_TOKEN_LASTS;
-        assert_eq!(store.key_of_token([10; 32], later).await.unwrap(), None);
+        assert_eq!(
+            store.key_of_token([10; 32], later).await.unwrap(),
+            Some(AgentToken::RanOut)
+        );
         // What stands for the key is not the key, nor the other way round.
         assert!(decide_key(store, [10; 32], now).await.unwrap().is_err());
         assert_eq!(store.key_of_token([101; 32], now).await.unwrap(), None);
@@ -661,14 +707,14 @@ mod tests {
         assert_eq!(store.key_of_token([10; 32], now).await.unwrap(), None);
         assert_eq!(
             store.key_of_token([30; 32], now).await.unwrap(),
-            Some([101; 32])
+            Some(AgentToken::Works([101; 32]))
         );
         // Asked again at once it gets the same, with an access token that works.
         let soon = now + ASKED_TWICE_WITHIN - Duration::SECOND;
         assert_eq!(refresh(11, PROGRAM, 40, 41, soon).await, Ok([31; 32]));
         assert_eq!(
             store.key_of_token([40; 32], soon).await.unwrap(),
-            Some([101; 32])
+            Some(AgentToken::Works([101; 32]))
         );
         assert_eq!(refresh(31, PROGRAM, 50, 51, soon).await, Ok([51; 32]));
         // Two before is nobody's any more, and one before ends all of it.
@@ -747,17 +793,62 @@ mod tests {
         let admin = inside(store, a, &a.admin).await;
         for number in 0..12 {
             let at = now + Duration::seconds(number.into());
-            // Each another program, or it would take the place of the one before.
-            let one = NewAgentSignIn {
-                client_id: format!("{PROGRAM}-{number}"),
-                ..new(Role::Auditor, number)
-            };
-            store.let_agent_in(&admin, &one, at).await.unwrap();
+            store
+                .let_agent_in(&admin, &new(Role::Auditor, number), at)
+                .await
+                .unwrap();
         }
         let ended = "SELECT string_agg(get_byte(s.code, 0)::text, ' ' ORDER BY s.created_at)
             FROM agent_sign_ins s JOIN keys k ON k.id = s.key_id WHERE k.ended_at IS NOT NULL
                 AND s.client_id LIKE 'https://claude%'";
         assert_eq!(fixture.database.value(ended).await, "0 1");
+    }
+
+    /// The same program on another computer goes on, unless whoever lets it in ends it. Nobody ends one of
+    /// somebody else, or of another program, by naming it.
+    #[tokio::test]
+    async fn the_one_from_before_ends_when_it_is_chosen_and_only_then() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let now = OffsetDateTime::now_utc();
+        let admin = inside(store, a, &a.admin).await;
+        let other = NewAgentSignIn {
+            client_id: OTHER.to_owned(),
+            ..new(Role::Auditor, 1)
+        };
+        let other = store.let_agent_in(&admin, &other, now).await.unwrap();
+        let (stranger, _) = agent(store, a, "ops", [9; 32]).await;
+        let Actor::Agent(stranger) = stranger.actor() else {
+            panic!("{stranger:?}")
+        };
+        let first = store
+            .let_agent_in(&admin, &new(Role::Auditor, 2), now)
+            .await;
+        let first = first.unwrap();
+        let before = async || {
+            let before = store.let_in_before(&admin, PROGRAM, now).await.unwrap();
+            before.into_iter().map(|one| one.agent).collect::<Vec<_>>()
+        };
+        let later = now + Duration::SECOND;
+        let second = store
+            .let_agent_in(&admin, &new(Role::Auditor, 3), later)
+            .await;
+        let second = second.unwrap();
+        assert_eq!(before().await, [second.agent.id, first.agent.id]);
+        let third = NewAgentSignIn {
+            ends: vec![first.agent.id, other.agent.id, stranger],
+            ..new(Role::Auditor, 4)
+        };
+        let later = now + Duration::seconds(2);
+        let third = store.let_agent_in(&admin, &third, later).await.unwrap();
+        assert_eq!(before().await, [third.agent.id, second.agent.id]);
+        let others = store.let_in_before(&admin, OTHER, now).await.unwrap();
+        assert_eq!(others.len(), 1);
+        assert!(decide_key(store, [9; 32], now).await.unwrap().is_ok());
+        assert!(decide_key(store, [102; 32], now).await.unwrap().is_err());
+        let log =
+            "SELECT count(*) || actor FROM audit_log WHERE kind = 'agent_ended' GROUP BY actor";
+        assert_eq!(fixture.database.value(log).await, "1person");
     }
 
     #[tokio::test]

@@ -11,7 +11,7 @@ use axum::http::{Method, StatusCode};
 use hallkeep_core::{
     APPROVAL_LASTS, Acting, Actor, Agent, AgentId, Approval, ApprovalFailure, ApprovalFilter,
     ApprovalId, ApprovalState, Approves, Failure, MOST_WAIT, MOST_WAIT_OF_AGENT, MembershipId,
-    NotDone, Once, Permission, PlanId, Risk, Thing, Through, ToAsk, Told, Yes,
+    NotDone, Once, Permission, PlanId, Risk, Thing, Through, ToAsk, Told, Yes, without_marks,
 };
 use hallkeep_keys::{Place, Purpose, Sealed};
 use serde::{Deserialize, Serialize};
@@ -213,6 +213,10 @@ pub struct ApprovalShown {
     /// that was made at the machine itself.
     #[schema(required = true)]
     on_word_of: Option<Who>,
+    /// Whether that person can allow it: `yes`, `above_own_role` when their role does not reach as far,
+    /// `about_themselves` when it is about them and somebody else has to, or `nobody`.
+    #[schema(example = "yes")]
+    they_may_allow: &'static str,
     /// The plan that it applies.
     #[schema(required = true, example = json!(null))]
     plan: Option<Uuid>,
@@ -249,6 +253,7 @@ impl ApprovalShown {
             agent: Who::of(approval.agent, AgentId::as_uuid),
             key: approval.key.as_uuid(),
             on_word_of: approval.on_word_of.map(of_person),
+            they_may_allow: approval.may_allow.as_str(),
             plan: approval.asked.plan.map(PlanId::as_uuid),
             created_at: approval.created_at,
             expires_at: approval.expires_at,
@@ -616,12 +621,17 @@ impl<S: Storage> Approver<S> {
             (plan, notes) = plans::told(&self.app, by, id).await?;
         }
         let (says, folds) = words::parts(asked, &approval.agent);
+        // A page has its own quotes, and nobody who reads it needs the marks.
+        let each = |all: Vec<String>| all.iter().map(|one| without_marks(one)).collect();
+        let folds = folds.into_iter();
         Ok(Told {
-            title: words::title(asked),
-            says,
-            folds,
-            plan,
-            notes,
+            title: without_marks(&words::title(asked)),
+            says: each(says),
+            folds: folds
+                .map(|(title, all)| (without_marks(&title), each(all)))
+                .collect(),
+            plan: each(plan),
+            notes: each(notes),
         })
     }
 }
@@ -630,8 +640,8 @@ impl From<Problem> for NotDone {
     fn from(problem: Problem) -> Self {
         Self {
             why: problem.approval.map(|why| *why),
-            detail: problem.detail,
-            fix: problem.fix,
+            detail: without_marks(&problem.detail),
+            fix: without_marks(&problem.fix),
         }
     }
 }
@@ -704,6 +714,11 @@ impl From<ApprovalFailure> for Problem {
                 Code::SignInAgain,
                 "This is a change that takes a sign-in from the last 15 minutes. Nothing was changed.",
                 "Sign in again, then make the change once more.",
+            ),
+            ApprovalFailure::AboutThemselves => Self::new(
+                Code::NotPermitted,
+                "This is about whoever wants to answer it, so somebody else does. Nothing was changed.",
+                "Ask another person whose role reaches as far.",
             ),
             ApprovalFailure::ForPeople => Self::new(
                 Code::ForPeople,

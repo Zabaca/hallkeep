@@ -104,6 +104,13 @@ impl<'a> Ask<'a> {
         self
     }
 
+    /// For what goes on to a model: what others chose is marked in the sentences of the answer.
+    pub fn keeping_marks(mut self) -> Self {
+        self.headers
+            .push((hallkeep_mcp::KEEPS_MARKS, "1".to_owned()));
+        self
+    }
+
     /// For what the server does only once for each key, whether one is given or not.
     pub fn once(mut self, key: Option<&str>) -> Self {
         self.if_lost = match key {

@@ -455,6 +455,25 @@ const LONGEST_DOCUMENT: usize = 32 * 1024;
 impl ReadsAddresses for Outgoing {
     async fn read(&self, address: &str) -> Result<Vec<u8>, String> {
         let request = Request::get("/").header(header::ACCEPT, "application/json");
+        // Over plain http anybody on the way could answer for the program. So that is for the networks that
+        // the operator named, and not for what is public.
+        let is_named = |address: &Url| {
+            let number = match address.host()? {
+                Host::Ipv4(four) => IpAddr::from(four),
+                Host::Ipv6(six) => IpAddr::from(six),
+                Host::Domain(_) => return None,
+            };
+            let named = self.programs.0.iter();
+            named
+                .into_iter()
+                .any(|network| network.contains(&meant(number)))
+                .then_some(())
+        };
+        let is_safe = Url::parse(address)
+            .is_ok_and(|address| address.scheme() == "https" || is_named(&address).is_some());
+        if !is_safe {
+            return Err("Its address does not begin with https. Only in a network that whoever runs Hallkeep names with HALLKEEP_PROGRAM_NETWORKS it can be without.".to_owned());
+        }
         // Whoever follows a link brings this about, so it goes nowhere on the word of another setting.
         let there = self.within(self.programs.clone());
         // One byte more, to see that there is more.
@@ -569,7 +588,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         for host in ["127.0.0.1", "localhost", "[::ffff:127.0.0.1]"] {
-            let address = format!("http://{host}:{port}/client.json");
+            let address = format!("https://{host}:{port}/client.json");
             let why = outgoing("").read(&address).await.unwrap_err();
             assert!(why.contains("not public"), "{host}: {why}");
         }
@@ -864,5 +883,21 @@ mod tests {
         drop(listener);
         let sent = outgoing.send_form(&address, "token=abc".to_owned()).await;
         assert_eq!(sent, Err(NotTaken::NotReached));
+    }
+
+    /// Refusal: a program known by an address over plain http, but in a network that is named for that.
+    #[tokio::test]
+    async fn a_program_is_asked_over_https_or_in_a_named_network() {
+        for (address, named) in [
+            ("http://203.0.114.9/client.json", ""),
+            ("http://203.0.114.9/client.json", "10.0.0.0/8"),
+            ("http://agent.example.com/client.json", "10.0.0.0/8"),
+        ] {
+            let why = outgoing(named).read(address).await.unwrap_err();
+            assert!(
+                why.contains("does not begin with https"),
+                "{address}: {why}"
+            );
+        }
     }
 }

@@ -10,9 +10,9 @@ use hallkeep_core::{
     APPROVAL_LASTS, Acting, Actor, Agent, AgentId, AppId, Approval, ApprovalFailure,
     ApprovalFilter, ApprovalId, ApprovalState, Approvals, Asked, Before, Came, Did, Event, Failure,
     InvitedBy, KeyId, KeysOf, Known, KnownKind, LEADS, Listed, MOST_NAMED, MOST_WAIT,
-    MOST_WAIT_OF_AGENT, MembershipId, NAMES_TOLD, Named, NotAllowed, OrganizationId, Page,
-    Permission, PersonId, PlanId, Reach, Ref, Risk, Role, SessionId, Thing, Through, ToAsk, Yes,
-    judge_key, origins_in, signed_in_lately,
+    MOST_WAIT_OF_AGENT, MayAllow, MembershipId, NAMES_TOLD, Named, NotAllowed, OrganizationId,
+    Page, Permission, PersonId, PlanId, Reach, Ref, Risk, Role, SessionId, Thing, Through, ToAsk,
+    Yes, judge_key, origins_in, signed_in_lately,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -336,12 +336,44 @@ impl Tx<InOrganization> {
         if !role.reaches(waits.asked.needs) {
             return Err(NotAllowed::AboveOwnRole.into());
         }
+        self.answered_by_others(&waits, by).await?;
         // Also whoever the agent works for: they could make the change themselves, so it is their word all
         // the same, with a sign-in from now, and the log says whose it was.
         if !self.signed_in_lately(person, session, now).await? {
             return Err(ApprovalFailure::SignInAgain.into());
         }
         Ok(waits)
+    }
+
+    /// Refuses whoever the change is about, as long as somebody else is there who can answer it. Otherwise
+    /// they may as they could by hand, such as the only owner about their own address.
+    async fn answered_by_others(&mut self, waits: &Approval, by: &Acting) -> Result<()> {
+        let about = waits.asked.about();
+        if !matches!(by.actor(), Actor::Person(member) if about.contains(&member)) {
+            return Ok(());
+        }
+        let roles = Role::ALL.into_iter();
+        let roles: Vec<_> = roles
+            .filter(|role| role.reaches(waits.asked.needs))
+            .map(Role::as_str)
+            .collect();
+        let others: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT DISTINCT m.person_id FROM memberships m
+            JOIN membership_roles h ON h.organization_id = m.organization_id AND h.membership_id = m.id
+            JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
+            WHERE m.organization_id = $1 AND m.ended_at IS NULL AND m.id <> ALL($2) AND r.key = ANY($3)",
+        )
+        .bind(self.organization())
+        .bind(ids(&about))
+        .bind(&roles)
+        .fetch_all(self.connection())
+        .await?;
+        let others = others.into_iter().map(PersonId::from_uuid).collect();
+        if self.enabled(&others).await?.is_empty() {
+            Ok(())
+        } else {
+            Err(ApprovalFailure::AboutThemselves.into())
+        }
     }
 
     /// Whether they signed in within the last minutes, with all that the organization asks for.
@@ -1052,6 +1084,9 @@ macro_rules! select_approvals {
             "SELECT p.id, p.agent_id, a.name::text AS agent_name, p.key_id, p.change, p.created_at,
                 p.expires_at, p.answered_at, p.approved, w.id AS answered_by,
                 w.name::text AS answered_name, m.id AS word_of, m.name::text AS word_name,
+                ARRAY(SELECT r.key::text FROM membership_roles h
+                    JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
+                    WHERE h.organization_id = p.organization_id AND h.membership_id = m.id) AS word_roles,
                 p.expires_at <= $2 AS expired, p.outdated_at IS NOT NULL AS outdated,
                 k.ended_at IS NOT NULL OR a.ended_at IS NOT NULL OR k.expires_at <= $2
                     OR m.ended_at IS NOT NULL OR k.created_at <= m.last_ended_at AS gone
@@ -1090,6 +1125,16 @@ fn read_approval(row: &PgRow) -> Result<Approval> {
         tracing::warn!("what waits for approval was written by another version: {error}");
         Asked::unreadable()
     });
+    let on_word_of = member("word_of", "word_name")?;
+    let roles: Vec<String> = row.try_get("word_roles")?;
+    let reaches =
+        |role: &String| Role::from_name(role).is_some_and(|role| role.reaches(asked.needs));
+    let may_allow = match &on_word_of {
+        None => MayAllow::Nobody,
+        Some(_) if !roles.iter().any(reaches) => MayAllow::AboveOwnRole,
+        Some(who) if asked.about().contains(&who.id) => MayAllow::AboutThemselves,
+        Some(_) => MayAllow::Yes,
+    };
     Ok(Approval {
         id: ApprovalId::from_uuid(row.try_get("id")?),
         agent: Named {
@@ -1097,7 +1142,8 @@ fn read_approval(row: &PgRow) -> Result<Approval> {
             name: row.try_get("agent_name")?,
         },
         key: KeyId::from_uuid(row.try_get("key_id")?),
-        on_word_of: member("word_of", "word_name")?,
+        on_word_of,
+        may_allow,
         asked,
         state,
         created_at: row.try_get("created_at")?,
@@ -1627,6 +1673,7 @@ impl Approvals for Store {
             if !own.reaches(waits.asked.needs) && !waits.on_word_of.as_ref().is_some_and(is_own) {
                 return Err(NotAllowed::Permission.into());
             }
+            tx.answered_by_others(&waits, by).await?;
             tx.mark_answered(id, by.actor(), false, now).await?;
             tx.word.approval = Some(id);
             let event = Event::ApprovalAnswered {

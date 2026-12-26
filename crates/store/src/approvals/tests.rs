@@ -1031,6 +1031,70 @@ async fn whoever_an_agent_works_for_answers_as_anyone_with_their_role() {
     assert_eq!(no.state, ApprovalState::Refused);
 }
 
+/// Refusal R26. Whoever a change is about answers it neither with a yes nor with a no, also when the agent
+/// works for them, as long as somebody else can. Otherwise they do what they could do by hand.
+#[tokio::test]
+async fn whoever_a_change_is_about_does_not_answer_it() {
+    let fixture = Fixture::create().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let boss = owner(&fixture).await;
+    let kim = a.admin.membership;
+    let admin = inside(store, a, &a.admin).await;
+    let theirs = key_for("theirs", Role::Admin, 5);
+    store.add_key(&admin, &theirs, None, now()).await.unwrap();
+    let agents = [owners_agent(&fixture, "ops", 1).await, with(store, 5).await];
+    let another = hallkeep_core::MemberChange {
+        address: Some("kim-now@example.com".to_owned()),
+        ..hallkeep_core::MemberChange::default()
+    };
+    for agent in &agents {
+        for asked in [
+            waits(store.end_membership(agent, kim, now()).await),
+            waits(store.take_role(agent, kim, Role::Admin).await),
+            waits(store.change_person(agent, kim, None, &another).await),
+        ] {
+            assert_eq!(asked.about(), [kim].into());
+            let new = to_ask(asked.clone());
+            let approval = store.ask(agent, &new, now()).await.unwrap();
+            let is_theirs = approval
+                .on_word_of
+                .as_ref()
+                .is_some_and(|word| word.id == kim);
+            let may = if is_theirs {
+                MayAllow::AboutThemselves
+            } else {
+                MayAllow::Nobody
+            };
+            assert_eq!(approval.may_allow, may);
+            let about = || refused(ApprovalFailure::AboutThemselves);
+            let id = approval.id;
+            assert_eq!(store.may_allow(&admin, id).await, Err(about()));
+            let no = store.refuse(&admin, id, now()).await;
+            assert_eq!(no.map(drop), Err(about()));
+            let yes = store.with_yes(Yes {
+                approval: id,
+                by: admin.clone(),
+                seen: asked.seen,
+            });
+            let yes = yes.end_membership(agent, kim, now()).await;
+            assert_eq!(yes.map(drop), Err(about()));
+            assert_eq!(store.may_allow(&boss, id).await, Ok(()));
+            store.refuse(&boss, id, now()).await.unwrap();
+        }
+    }
+    // With nobody else who could, they may. Somebody who is disabled is nobody else.
+    let asked = waits(store.change_person(&agents[1], kim, None, &another).await);
+    let new = to_ask(asked);
+    let id = store.ask(&agents[1], &new, now()).await.unwrap().id;
+    let alone = format!(
+        "UPDATE people SET disabled_at = now() WHERE id <> '{}'",
+        a.admin.person.as_uuid()
+    );
+    fixture.database.run(alone).await;
+    assert_eq!(store.may_allow(&admin, id).await, Ok(()));
+    store.refuse(&admin, id, now()).await.unwrap();
+}
+
 /// Refusal R26. Of many who say yes at once, one makes the change, and it is made once.
 #[tokio::test]
 async fn a_yes_that_is_said_many_times_at_once_counts_once() {

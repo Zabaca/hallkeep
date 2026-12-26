@@ -4,7 +4,7 @@
 use hallkeep_config::values::{NO_EVERYONE, is_unseen, means_everyone};
 use hallkeep_core::{
     About, Change, Does, Effect, Elsewhere, Kind, MOST_APP_ROLES, Misfit, People, PlanEntry,
-    PlanFault, Role, Spot, Tells, There,
+    PlanFault, Role, Spot, Tells, There, by_others,
 };
 
 use crate::problem::{Code, Fault};
@@ -14,7 +14,7 @@ use crate::shown::Note;
 pub const NAMED: usize = 10;
 
 /// What others wrote, in quotes that it cannot get out of, and with nothing in it that a terminal takes
-/// for an order or that nobody sees.
+/// for an order or that nobody sees. It is marked as theirs.
 pub fn quoted(text: &str) -> String {
     let mut quoted = String::from("\"");
     for letter in text.chars() {
@@ -27,21 +27,30 @@ pub fn quoted(text: &str) -> String {
         }
     }
     quoted.push('"');
-    quoted
+    by_others(&quoted)
+}
+
+/// The same without quotes, for a short name or an address.
+pub fn named(text: &str) -> String {
+    let hidden = |letter: char| letter != ' ' && (letter.is_control() || is_unseen(letter));
+    by_others(&text.replace(hidden, "\u{fffd}"))
+}
+
+/// Several of them.
+fn each_named(names: &[String]) -> Vec<String> {
+    names.iter().map(|name| named(name)).collect()
 }
 
 /// By its title, and by its short name, which only has small letters, digits and hyphens.
 pub fn called(title: &str, name: &str) -> String {
-    format!("{} ({name})", quoted(title))
+    format!("{} ({})", quoted(title), named(name))
 }
 
 fn one(about: &About) -> String {
     match about {
         About::Group { title, name } => format!("the group {}", called(title, name)),
         About::Person { name, address } => {
-            let hidden = |letter: char| letter.is_control() || is_unseen(letter);
-            let address = address.replace(hidden, "\u{fffd}");
-            format!("{} <{address}>", quoted(name))
+            format!("{} <{}>", quoted(name), named(address))
         }
     }
 }
@@ -70,6 +79,11 @@ pub fn count(count: usize, one: &str, more: &str) -> String {
     } else {
         format!("{count} {more}")
     }
+}
+
+/// The first of these, which others named.
+pub fn first_named(names: &[String]) -> String {
+    first_of(&each_named(names))
 }
 
 /// The first of them, and how many more there are.
@@ -124,7 +138,7 @@ pub fn of_entry(entry: &PlanEntry, reader: Reader) -> String {
     let who = all(&entry.who, entry.who.len());
     let app = quoted(entry.of.as_deref().unwrap_or_default());
     let role = match &entry.role {
-        Some(role) => format!(" with the role {role}"),
+        Some(role) => format!(" with the role {}", named(role)),
         None => String::new(),
     };
     let changes = |what: String| with_settings(format!("Change {what}"), entry);
@@ -235,7 +249,8 @@ pub fn of_elsewhere(one: &Elsewhere) -> Note {
         There::LoseRole(role) => Note::new(
             "other_organizations_lose",
             format!(
-                "{open} Its people there lose the access that they have with the role {role} too, and are not counted here."
+                "{open} Its people there lose the access that they have with the role {} too, and are not counted here.",
+                named(role)
             ),
             BEFOREHAND,
         ),
@@ -280,7 +295,7 @@ pub fn of_waiting(needs: Option<Role>) -> Note {
 pub fn of_new_apps(tells: &Tells) -> Vec<Note> {
     // With one, the request to send is whole.
     let app = |names: &[String]| match names {
-        [only] => only.clone(),
+        [only] => named(only),
         _ => "{app}".to_owned(),
     };
     let (access, secret, key) = (
@@ -292,7 +307,10 @@ pub fn of_new_apps(tells: &Tells) -> Vec<Note> {
     if !access.is_empty() {
         notes.push(Note::new(
             "nobody_can_open",
-            format!("Nobody can open these new apps yet: {}.", first_of(access)),
+            format!(
+                "Nobody can open these new apps yet: {}.",
+                first_named(access)
+            ),
             "Say who can in the file, with \"access\" in the app, such as access = [\"staff\"].",
         ));
     }
@@ -301,7 +319,7 @@ pub fn of_new_apps(tells: &Tells) -> Vec<Note> {
             "secret_unknown",
             format!(
                 "These apps get a secret that nobody knows, because the file refers to none: {}.",
-                first_of(secret)
+                first_named(secret)
             ),
             format!(
                 "Make one that is shown to you with \"POST /api/v1/organizations/{{organization}}/apps/{}/secret\" after this was applied, or refer to one in the file.",
@@ -314,7 +332,7 @@ pub fn of_new_apps(tells: &Tells) -> Vec<Note> {
             "proxy_key_unknown",
             format!(
                 "The proxies before these apps get a key that nobody knows, because the file refers to none: {}.",
-                first_of(key)
+                first_named(key)
             ),
             format!(
                 "Make one that is shown to you with \"POST /api/v1/organizations/{{organization}}/apps/{}/front-check/proxy-key\" after this was applied, or refer to one in the file.",
@@ -329,7 +347,7 @@ fn names(names: &[String]) -> String {
     if names.is_empty() {
         "There are none yet.".to_owned()
     } else {
-        format!("There are: {}.", names.join(", "))
+        format!("There are: {}.", each_named(names).join(", "))
     }
 }
 
@@ -339,7 +357,7 @@ pub fn of_fault(fault: PlanFault) -> Fault {
     let (code, detail, fix) = match fault.why {
         Misfit::OtherOrganization(is) => (
             Code::OtherOrganization,
-            format!("The file is for another organization. This one is {is}."),
+            format!("The file is for another organization. This one is {}.", named(&is)),
             "Use a key of the organization that the file is for. If it is meant for this one, change the name here.".to_owned(),
         ),
         Misfit::RulesNobodyMeets(why) => (
@@ -423,12 +441,12 @@ pub fn of_fault(fault: PlanFault) -> Fault {
         ),
         Misfit::OutsideIdTaken(group) => (
             Code::ExternalIdTaken,
-            format!("The group {group} has this outside id, and it is there only once."),
+            format!("The group {} has this outside id, and it is there only once.", named(&group)),
             "Take it from that group in the same file, with external_id = \"\", or give another.".to_owned(),
         ),
         Misfit::HostTaken(app) => (
             Code::HostTaken,
-            format!("The app {app} has a front check at this host already."),
+            format!("The app {} has a front check at this host already.", named(&app)),
             "Give each app a host of its own.".to_owned(),
         ),
         Misfit::NoAddress => (

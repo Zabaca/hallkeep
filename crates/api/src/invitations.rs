@@ -19,7 +19,7 @@ use crate::description::Shape;
 use crate::fields::{Fields, Read, each, flag, text, wrong};
 use crate::organization::PersonLowered;
 use crate::people::Person;
-use crate::plans::words::quoted;
+use crate::plans::words::{named, quoted};
 use crate::problem::{Code, Fault, Problem};
 use crate::route::{Answer, Call, Parameter, Route, Takes, a_reference, page};
 use crate::shown::{ActorShown, List, Note, RoleShown, Short};
@@ -662,7 +662,7 @@ async fn change_person<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem>
     let shown = change.address.map(|address| {
         Note::new(
             "address_to_be_shown",
-            format!("Apps are told {address} once they have shown that it is theirs, and see no address of them until then."),
+            format!("Apps are told {} once they have shown that it is theirs, and see no address of them until then.", named(&address)),
             "Whoever runs Hallkeep can say that it is with \"hallkeep vouch\", if they belong to no other organization. Anybody else has to accept an invitation to it first.",
         )
     });

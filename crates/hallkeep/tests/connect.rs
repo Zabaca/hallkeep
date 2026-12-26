@@ -6,7 +6,7 @@
 
 mod support;
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
@@ -30,6 +30,8 @@ struct Program {
     says: Arc<Mutex<(StatusCode, String)>>,
     /// How often it was asked who it is.
     asked: Arc<AtomicUsize>,
+    /// It takes three seconds to answer.
+    slow: Arc<AtomicBool>,
     begun: AtomicUsize,
 }
 
@@ -41,9 +43,20 @@ impl Program {
         let answer = says.clone();
         let asked = Arc::<AtomicUsize>::default();
         let count = asked.clone();
+        let slow = Arc::<AtomicBool>::default();
+        let is_slow = slow.clone();
         let answers = get(move || {
             count.fetch_add(1, Ordering::Relaxed);
-            std::future::ready(answer.lock().unwrap().clone())
+            let (says, is_slow) = (
+                answer.lock().unwrap().clone(),
+                is_slow.load(Ordering::Relaxed),
+            );
+            async move {
+                if is_slow {
+                    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                }
+                says
+            }
         });
         let routes = Router::new().route("/client.json", answers);
         tokio::spawn(axum::serve(listener, routes).into_future());
@@ -51,6 +64,7 @@ impl Program {
             id,
             says,
             asked,
+            slow,
             begun: AtomicUsize::new(0),
         };
         program.says("Clerk");
@@ -267,7 +281,7 @@ async fn a_program_finds_its_way_in_and_works_until_it_is_ended() {
     for part in [
         "Let a program from 127.0.0.1 work for you?",
         &format!("<b>{}</b>", program.id),
-        "It calls itself Clerk.",
+        "<b class=\"theirs\">Clerk</b>",
     ] {
         assert!(page.body.contains(part), "{part}: {}", page.body);
     }
@@ -581,34 +595,47 @@ async fn a_program_does_not_write_who_vouches_for_it() {
     );
     let (question, name) = (
         page.body.find("<h1>Let a program from 127.0.0.1"),
-        page.body.find("It calls itself Claude, and"),
+        page.body.find("<b class=\"theirs\">Claude, and"),
     );
     assert!(question.unwrap() < name.unwrap(), "{}", page.body);
 }
 
-/// The same program let in again takes the place of the one before. Another one does not.
+/// A person can have two computers. The program on the first goes on when it is let in on the second, unless
+/// they tick that it ends.
 #[tokio::test(flavor = "multi_thread")]
-async fn one_program_works_for_a_person_once() {
-    let (place, program, other) = (
-        Place::new().await,
-        Program::new().await,
-        Program::new().await,
-    );
+async fn the_same_program_works_on_two_computers() {
+    let (place, program) = (Place::new().await, Program::new().await);
     let mut admin = place.admin().await;
-    let mut tokens = Vec::new();
-    for one in [&program, &other, &program] {
-        let code = place.let_in(&mut admin, one, "look").await;
-        let given = place.exchange(one, &code).await.1;
-        tokens.push(given["access_token"].as_str().unwrap().to_owned());
-    }
+    let token = async |code: String| {
+        let given = place.exchange(&program, &code).await.1;
+        given["access_token"].as_str().unwrap().to_owned()
+    };
+    let page = place.asked(&mut admin, &program).await;
+    assert!(!page.body.contains("You let it in before"), "{}", page.body);
+    let first = token(place.let_in(&mut admin, &program, "look").await).await;
+    assert_eq!(place.status(&first).await, 200);
+    let second = token(place.let_in(&mut admin, &program, "look").await).await;
+    let here = place.calls(&first, "what_is_here", json!({})).await;
+    assert!(here["organization"].is_object(), "{here}");
+
+    let page = place.asked(&mut admin, &program).await;
+    assert_eq!(page.body.matches("You let it in before, on ").count(), 2);
+    assert!(!page.body.contains("checked"), "{}", page.body);
+    // The last one stands first, and was not used yet.
+    let (_, after) = page.body.split_once("name=\"end-").unwrap();
+    let last = after.split('"').next().unwrap();
+    assert!(after.contains("not used yet") && after.contains("last used today"));
+    let sent = format!("{}&end-{last}=yes", answers(&page, "look"));
+    let done = admin.submit("/connect/ask", sent).await;
+    let third = token(param(&back(&done), "code").unwrap()).await;
     let mut works = Vec::new();
-    for token in &tokens {
+    for token in [&first, &second, &third] {
         works.push(place.status(token).await);
     }
-    assert_eq!(works, [401, 200, 200]);
-    // The log says which program each was, and that the first ended.
+    assert_eq!(works, [200, 401, 200]);
+    // The log says which program each was, and that one ended.
     let log = place
-        .calls(&tokens[2], "search_log", json!({ "kind": "agent_added" }))
+        .calls(&third, "search_log", json!({ "kind": "agent_added" }))
         .await;
     let says = log["entries"][0]["says"]["text_by_others"].as_str();
     assert!(says.unwrap().contains(&program.id), "{log}");
@@ -618,6 +645,80 @@ async fn one_program_works_for_a_person_once() {
     assert_eq!(kept.split(' ').count(), 6, "{kept}");
     let ended = "SELECT count(*) FROM audit_log WHERE kind = 'agent_ended'";
     assert_eq!(place.server.database.value(ended).await, "1");
+}
+
+/// Whoever loads the page and leaves does not have the program asked again, and of many presses at once one
+/// is an answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_is_asked_once_and_let_in_once() {
+    let (place, program) = (Place::new().await, Program::new().await);
+    program.slow.store(true, Ordering::Relaxed);
+    let mut admin = place.admin().await;
+    let kept = admin.get(&program.sends(&[])).await.onward();
+    for _ in 0..10 {
+        let soon = std::time::Duration::from_millis(100);
+        let left = tokio::time::timeout(soon, admin.get(&kept)).await;
+        assert!(left.is_err(), "it takes longer than they wait");
+    }
+    let page = admin.get(&kept).await;
+    assert_eq!(page.status, 200);
+    assert_eq!(program.asked.load(Ordering::Relaxed), 1);
+
+    let sent = answers(&page, "look");
+    let mut presses = tokio::task::JoinSet::new();
+    for _ in 0..20 {
+        let mut browser = place.server.browser();
+        browser.cookies.extend(admin.cookies.clone());
+        let sent = sent.clone();
+        presses.spawn(async move { browser.submit("/connect/ask", sent).await });
+    }
+    let pages = presses.join_all().await;
+    let done = pages.iter().filter(|page| page.status == 200).count();
+    assert_eq!(done, 1);
+    let other = pages.iter().find(|page| page.status != 200).unwrap();
+    assert!(
+        other
+            .body
+            .contains("If you pressed twice, your first answer counts"),
+        "{}",
+        other.body
+    );
+    let count = "SELECT count(*) FROM agent_sign_ins";
+    assert_eq!(place.server.database.value(count).await, "1");
+}
+
+/// A token that has run out was real, so its program is told how to get the next, however many made-up ones
+/// came from the same place.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_token_that_ran_out_is_told_so_and_calls_have_an_end() {
+    let (place, program) = (Arc::new(Place::new().await), Program::new().await);
+    let mut admin = place.admin().await;
+    let code = place.let_in(&mut admin, &program, "look").await;
+    let given = place.exchange(&program, &code).await.1;
+    let access = given["access_token"].as_str().unwrap().to_owned();
+    let mut all = tokio::task::JoinSet::new();
+    for _ in 0..400 {
+        let (place, access) = (place.clone(), access.clone());
+        all.spawn(async move { place.status(&access).await });
+    }
+    let good = all.join_all().await;
+    let good = good.into_iter().filter(|status| *status == 200).count();
+    assert!((100..200).contains(&good), "{good}");
+
+    let made_up = RandomToken::new(TokenKind::Agent).unwrap();
+    let mut last = 0;
+    for _ in 0..105 {
+        last = place.status(made_up.expose()).await;
+    }
+    assert_eq!(last, 429);
+    let out = "UPDATE agent_sign_ins SET access_ends_at = now() - interval '1 second'";
+    place.server.database.run(out).await;
+    for _ in 0..150 {
+        let asked = place.asks("tools/list", json!({})).bearer_auth(&access);
+        let told = asked.send().await.unwrap();
+        assert_eq!(told.status(), 401);
+        assert!(told.headers().contains_key("www-authenticate"));
+    }
 }
 
 /// Refusal: more than looking for whoever may only look, anything at all for whoever may not even read,
@@ -643,6 +744,13 @@ async fn nobody_gives_a_program_more_than_they_have() {
         "{}",
         page.body
     );
+    // Whatever the page says, an owner gives no more than an admin has.
+    let done = admin.submit("/connect/ask", answers(&page, "change")).await;
+    let code = param(&back(&done), "code").unwrap();
+    let given = place.exchange(&program, &code).await.1;
+    let access = given["access_token"].as_str().unwrap();
+    let here = place.calls(access, "what_is_here", json!({})).await;
+    assert_eq!(here["you"]["role"], "admin", "{here}");
     role("auditor").await;
     let page = place.asked(&mut admin, &program).await;
     assert!(!page.body.contains("change things too"), "{}", page.body);

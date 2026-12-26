@@ -15,7 +15,10 @@ use axum::extract::{Path, Request};
 use axum::http::request::Parts;
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use hallkeep_core::{Acting, Actor, Once, Page, Permission, Postbox, Ref, Thing, Words};
+use hallkeep_core::marks::KEEPS_MARKS;
+use hallkeep_core::{
+    Acting, Actor, Once, Page, Permission, Postbox, Ref, Thing, Words, without_marks,
+};
 use hallkeep_keys::{KeyRing, TokenKind};
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -255,7 +258,8 @@ impl<S: Storage> Route<S> {
     }
 
     pub(crate) async fn answer(self: Arc<Self>, app: Arc<App<S>>, request: Request) -> Response {
-        match timeout(ANSWERED_WITHIN, self.run(&app, request)).await {
+        let keeps_marks = request.headers().contains_key(KEEPS_MARKS);
+        let answer = match timeout(ANSWERED_WITHIN, self.run(&app, request)).await {
             Ok(Ok(answer)) => answer.into_response(),
             Ok(Err(problem)) => problem.into_response(),
             Err(_) => Problem {
@@ -267,6 +271,23 @@ impl<S: Storage> Route<S> {
                 )
             }
             .into_response(),
+        };
+        if keeps_marks
+            || answer
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .is_some_and(|kind| kind == LINES)
+        {
+            return answer;
+        }
+        // It is all there already, so this waits for nothing.
+        let (parts, body) = answer.into_parts();
+        match to_bytes(body, usize::MAX).await {
+            Ok(body) => match str::from_utf8(&body) {
+                Ok(text) => Response::from_parts(parts, Body::from(without_marks(text))),
+                Err(_) => Response::from_parts(parts, Body::from(body)),
+            },
+            Err(error) => Problem::failed(error).into_response(),
         }
     }
 

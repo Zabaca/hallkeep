@@ -26,6 +26,7 @@ impl Asks for WithKey {
         };
         let query = ask.query.into_iter();
         let sent = query.fold(sent, |sent, (name, value)| sent.with(name, Some(value)));
+        let sent = sent.keeping_marks();
         // What it says beside an answer is about this one.
         let server = self.0.anew();
         let said = server.ask(sent).await.map_err(not_done)?;

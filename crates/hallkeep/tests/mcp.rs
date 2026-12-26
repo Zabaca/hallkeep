@@ -183,7 +183,7 @@ async fn an_agent_connects_an_app_and_is_stopped_at_making_an_admin() {
     let mut agent = place.agent(&key);
 
     let here = agent.does("what_is_here", json!({}));
-    assert_eq!(here["organization"]["name"], "org-a");
+    assert_eq!(here["organization"]["name"], theirs("org-a"));
     assert_eq!(
         here["you"],
         json!({ "name": theirs("ops"), "role": "admin" })
@@ -203,10 +203,11 @@ async fn an_agent_connects_an_app_and_is_stopped_at_making_an_admin() {
     let nobody = agent.does("who_can_use", json!({ "app": "notes" }));
     assert_eq!(nobody["people"], json!([]));
     let groups = agent.does("what_is_here", json!({ "what": "groups" }));
-    let group = groups["groups"][0]["name"].as_str().unwrap().to_owned();
+    let group = groups["groups"][0]["name"]["text_by_others"].as_str();
+    let group = group.unwrap().to_owned();
     let give = json!({ "app": "notes", "group": group });
     let given = agent.does("give_access", give.clone());
-    assert_eq!(given["access"]["group"]["name"], group.as_str());
+    assert_eq!(given["access"]["group"]["name"], theirs(&group));
     assert_eq!(
         agent.fails("give_access", give)["code"],
         "already_has_access"
@@ -214,7 +215,7 @@ async fn an_agent_connects_an_app_and_is_stopped_at_making_an_admin() {
     let who = agent.does("who_can_use", json!({ "app": "notes" }));
     let first = who["people"][0].clone();
     assert_eq!(first["can_open_it"], true, "{who}");
-    assert_eq!(first["through"][0]["group"], group.as_str());
+    assert_eq!(first["through"][0]["group"], theirs(&group));
 
     // One of a few changes: it makes someone an admin, so all of it waits.
     let member = place.a.member.membership;
@@ -304,7 +305,7 @@ async fn an_agent_connects_an_app_and_is_stopped_at_making_an_admin() {
     assert!(told["opens_now"].is_boolean(), "{told}");
 
     let ended = agent.does("end_access", json!({ "app": "notes", "group": group }));
-    assert_eq!(ended["ended"]["app"]["name"], "notes");
+    assert_eq!(ended["ended"]["app"]["name"], theirs("notes"));
     let gone = agent.fails("end_access", json!({ "app": "notes", "group": group }));
     assert_eq!(gone["code"], "access_not_found");
     let log = agent.does("search_log", json!({ "about": "notes" }));
@@ -406,6 +407,44 @@ async fn nothing_is_done_for_one_of_two_people_with_the_same_name() {
         json!({ "person": "Kim Number", "role": "helper" }),
     );
     assert_eq!(none["code"], "person_not_found");
+    assert!(
+        none["says"]
+            .as_str()
+            .unwrap()
+            .contains("Several people have it as a part")
+    );
+    // Two that somebody reads as one name are one name, however they are written.
+    let twins = [
+        ("Jos\u{e9} Mar", "Jose\u{301} Mar"),
+        ("Kim Six", "Kim  Six"),
+        ("Kim Seven", "Kim\u{a0}Seven"),
+        ("Kim Eight", "Kim\u{200b} Eight"),
+        ("Gro\u{df} Karl", "GROSS KARL"),
+    ];
+    for (n, (one, two)) in twins.iter().enumerate() {
+        for (twin, name) in [("a", one), ("b", two)] {
+            let add = format!(
+                "SET session_replication_role = replica;
+                INSERT INTO people (id, name) VALUES (md5('{twin}{n}')::uuid, '{name}');
+                INSERT INTO memberships (id, organization_id, person_id, name, address)
+                    VALUES (md5('{twin}{n}')::uuid, '{}', md5('{twin}{n}')::uuid, '{name}',
+                        'twin-{twin}{n}@example.com')",
+                place.a.organization
+            );
+            place.server.database.run(add).await;
+        }
+        for name in [one, two] {
+            let said = agent.fails("give_role", json!({ "person": name, "role": "helper" }));
+            assert_eq!(said["code"], "person_unclear", "{name:?}: {said}");
+        }
+    }
+    // Whom it was given to is told with the address, which no two have.
+    let given = json!({ "app": app, "person": "kim-7@example.com" });
+    let given = agent.does("give_access", given);
+    assert_eq!(
+        given["access"]["person"]["address"],
+        theirs("kim-7@example.com")
+    );
     // One whose address is a part of those of many others is among them wherever they stand.
     let one = json!({ "app": app, "person": "kim-6@example.com" });
     let told = agent.does("who_can_use", one);
@@ -463,10 +502,16 @@ async fn somebody_leaves_with_a_tool() {
     let done = agent.does("person_leaves", json!({ "person": member, "now": true }));
     assert_eq!(done["done"], true, "{done}");
     assert_eq!(place.server.database.value(&ended).await, "true");
-    let again = agent.fails("person_leaves", json!({ "person": member, "now": true }));
-    assert_eq!(again["code"], "person_left");
+    for who in [member.as_str(), "member@example.com"] {
+        let again = agent.fails("person_leaves", json!({ "person": who, "now": true }));
+        assert_eq!(again["code"], "person_left", "{again}");
+    }
     let admin = place.a.admin.membership.to_string();
+    let first = agent.does("person_leaves", json!({ "person": admin }));
+    let will = first["will_it_wait"].as_str().unwrap();
+    assert!(will.starts_with("Yes. An admin or an owner"), "{first}");
     let waits = agent.does("person_leaves", json!({ "person": admin, "now": true }));
+    assert!(waits["left_to_do_by_hand"].is_string(), "{waits}");
     assert_eq!(
         (&waits["waits"], &waits["done"]),
         (&json!(true), &json!(false))
@@ -561,7 +606,7 @@ async fn programs_of_either_age_are_understood_and_the_end_is_quiet() {
     older.send(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": call }));
     assert_eq!(
         older.hears()["result"]["structuredContent"]["organization"]["name"],
-        "org-a"
+        theirs("org-a")
     );
 
     for mut one in [agent, older] {

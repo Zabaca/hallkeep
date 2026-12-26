@@ -588,6 +588,41 @@ async fn title(fixture: &Fixture) -> String {
     fixture.database.value(sql).await
 }
 
+/// Whether it waits is found out by doing it, and nothing of that is left: not what it changes, not in the
+/// log, and it can be applied afterwards.
+#[tokio::test]
+async fn a_plan_that_is_only_tried_leaves_nothing() {
+    let fixture = unmanaged().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let (by, _) = agent(store, a, "ops", [9; 32]).await;
+    let everything = "SELECT md5(concat(
+        (SELECT string_agg(t::text, ',' ORDER BY id) FROM groups t),
+        (SELECT string_agg(t::text, ',' ORDER BY id) FROM audit_log t),
+        (SELECT string_agg(t::text, ',' ORDER BY object_id) FROM managed t),
+        (SELECT string_agg(t::text, ',' ORDER BY membership_id, role_id) FROM membership_roles t),
+        (SELECT string_agg(t::text, ',' ORDER BY id) FROM plans t),
+        (SELECT string_agg(t::text, ',' ORDER BY id) FROM approvals t)))";
+    let small = store.make_plan(&by, &titled("New"), now()).await.unwrap();
+    let admins = [a.admin.membership, a.member.membership];
+    let large = store
+        .make_plan(&by, &roles(&[(Admin, &admins)]), now())
+        .await;
+    let large = large.unwrap();
+    let before = fixture.database.value(everything).await;
+    for (plan, needs) in [(&small, None), (&large, Some(Admin))] {
+        for _ in 0..2 {
+            let waits = store.would_wait(&by, plan.id, now()).await;
+            assert_eq!(waits, Ok(needs));
+        }
+        assert_eq!(fixture.database.value(everything).await, before);
+    }
+    let done = store.apply_plan(&by, small.id, now()).await.unwrap();
+    assert!(done.applied_at.is_some());
+    assert_eq!(title(&fixture).await, "New");
+    // One that would be refused waits for nobody.
+    assert_eq!(store.would_wait(&by, small.id, now()).await, Ok(None));
+}
+
 /// Refusal (R27): a plan is applied once, however many do it at the same moment.
 #[tokio::test]
 async fn of_50_who_apply_one_plan_at_once_one_does() {

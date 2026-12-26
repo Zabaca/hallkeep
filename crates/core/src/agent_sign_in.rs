@@ -9,12 +9,11 @@ use std::future::Future;
 
 use time::{Duration, OffsetDateTime};
 
-use crate::{Acting, Failure, Key, Role, Storage};
+use crate::{Acting, AgentId, Failure, Key, Role, Storage};
 
 /// After this the person has to let it in again.
 pub const AGENT_SIGN_IN_LASTS: Duration = Duration::days(30);
-/// How many of one person work at once in an organization, each another program: the same one takes the
-/// place of the one before. The oldest ends when there is another.
+/// How many of one person work at once in an organization. The oldest ends when there is another.
 pub const MOST_AGENT_SIGN_INS: u16 = 10;
 /// How long the program has to exchange its code.
 pub const AGENT_CODE_LASTS: Duration = Duration::minutes(1);
@@ -39,6 +38,25 @@ pub struct NewAgentSignIn {
     pub code_challenge: String,
     pub code: [u8; 32],
     pub key: [u8; 32],
+    /// Those of the same program and person that end with it.
+    pub ends: Vec<AgentId>,
+}
+
+/// A token that an agent was given.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgentToken {
+    /// It stands for the key with this hash.
+    Works([u8; 32]),
+    /// Its hour is over, and its program has to get the next.
+    RanOut,
+}
+
+/// An agent that a person let in and that works still.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LetIn {
+    pub agent: AgentId,
+    pub at: OffsetDateTime,
+    pub last_used_at: Option<OffsetDateTime>,
 }
 
 /// What a program sends to get its first tokens.
@@ -72,6 +90,15 @@ pub enum AgentTokenRefused {
 }
 
 pub trait AgentSignIns: Storage {
+    /// Those that this person let in before from the same program, the last first. It can be the same
+    /// program on another computer, which nobody can tell.
+    fn let_in_before(
+        &self,
+        by: &Acting,
+        client_id: &str,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Vec<LetIn>, Self::Error>> + Send;
+
     /// Makes the agent with its key. Only for a person, up to their own role and to
     /// [`most_for_agent`]. When it may change something their sign-in has to be a recent one.
     fn let_agent_in(
@@ -101,12 +128,12 @@ pub trait AgentSignIns: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Result<[u8; 32], AgentTokenRefused>, Self::Error>> + Send;
 
-    /// The hash of the key that an access token stands for, while both work.
+    /// What an access token stands for. None when there is none like it.
     fn key_of_token(
         &self,
         access: [u8; 32],
         now: OffsetDateTime,
-    ) -> impl Future<Output = Result<Option<[u8; 32]>, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<Option<AgentToken>, Self::Error>> + Send;
 }
 
 /// A program that sent somebody here to be let in, as far as it can be known.
@@ -141,13 +168,22 @@ pub trait LetsAgentsIn: Clone + Send + Sync + 'static {
     /// Asks the program's own host about it, once for each `wants`.
     fn program(&self, wants: &str) -> impl Future<Output = Result<Program, NotLetIn>> + Send;
 
-    /// Makes the agent, and gives the address that takes the person back.
+    /// Those of the same program that work for this person already.
+    fn before(
+        &self,
+        by: &Acting,
+        wants: &str,
+    ) -> impl Future<Output = Result<Vec<LetIn>, Failure>> + Send;
+
+    /// Makes the agent, ends those of the same program that they chose, and gives the address that takes
+    /// the person back.
     fn let_in(
         &self,
         by: &Acting,
         issuer: &str,
         wants: &str,
         may: AgentMay,
+        ends: Vec<AgentId>,
     ) -> impl Future<Output = Result<String, Failure>> + Send;
 
     /// The address that takes a person back who said no.

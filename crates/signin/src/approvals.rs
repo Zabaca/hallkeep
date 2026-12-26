@@ -134,6 +134,17 @@ async fn list<S: Storage, A: Approves>(
         let filter = ApprovalFilter { waiting: true };
         let found = app.storage.approvals(&by, filter, all, now).await;
         for approval in found.map_err(Problem::stored::<S>)?.items {
+            // What is about them is not theirs to answer, unless there is nobody else.
+            let is_about_them = matches!(by.actor(), hallkeep_core::Actor::Person(member)
+                if approval.asked.about().contains(&member));
+            if is_about_them {
+                let may = app.storage.may_allow(&by, approval.id).await;
+                if let Err(Failure::Approval(ApprovalFailure::AboutThemselves)) =
+                    may.map_err(Into::into)
+                {
+                    continue;
+                }
+            }
             let told = approver.told(&by, &approval).await;
             waiting.push(Waiting {
                 organization: organization.title.clone(),
@@ -161,6 +172,8 @@ enum Can {
     OnlyRefuse,
     /// It cannot be shown here, so nobody can say yes to it.
     Unreadable,
+    /// It is about them, so somebody else answers it.
+    IsAboutThem,
     /// Their role does not reach that far.
     Look,
     /// It is over.
@@ -309,6 +322,7 @@ impl<S: Storage> App<S> {
             Ok(()) => Can::Answer,
             Err(Failure::Approval(ApprovalFailure::SignInAgain)) => Can::SignInAgain,
             Err(Failure::Approval(ApprovalFailure::NoLongerWaits(_))) => Can::Nothing,
+            Err(Failure::Approval(ApprovalFailure::AboutThemselves)) => Can::IsAboutThem,
             Err(Failure::NotAllowed(_)) if own => Can::OnlyRefuse,
             Err(Failure::NotAllowed(_)) => Can::Look,
             Err(error) => return Err(failed(error)),

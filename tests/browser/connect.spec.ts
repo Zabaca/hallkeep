@@ -172,6 +172,11 @@ for (const colorScheme of ["light", "dark"] as const) {
         });
       };
       await page.goto(program.sends(hallkeep.address));
+      await page.getByRole("button", { name: "Yes, to look only" }).click();
+      await page.getByText("Back in the program").waitFor();
+      // The second time it says that there is one, which goes on unless it is ticked.
+      await page.goto(program.sends(hallkeep.address, "again"));
+      await expect(page.getByRole("checkbox")).not.toBeChecked();
       await look("connect");
       await hallkeep.database.unsafe(`SET session_replication_role = replica;
         UPDATE hallkeep.session_proofs SET proven_at = now() - interval '1 hour';

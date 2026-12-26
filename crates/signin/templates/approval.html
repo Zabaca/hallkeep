@@ -2,7 +2,7 @@
 {% block script %}{% endblock %}
 {% block title %}{{ self.question() }}{% endblock %}
 {% block question %}{{ self.question() }}{% endblock %}
-{% block tone %}{% if can == Can::Nothing || can == Can::Look %}over{% else %}accent{% endif %}{% endblock %}
+{% block tone %}{% if can == Can::Nothing || can == Can::Look || can == Can::IsAboutThem %}over{% else %}accent{% endif %}{% endblock %}
 {% block more %}
 <ul class="says">
 {% for one in &told.says %}<li>{{ one }}</li>
@@ -47,6 +47,8 @@
 <div class="stack">
 {% include "approval_no.html" %}
 </div>
+{% when Can::IsAboutThem %}
+<p class="big">This is about you, so somebody else answers it: {{ self.whoever()|lower }}. You can only read it.</p>
 {% when Can::Look %}
 <p class="big">{{ self.whoever() }} has to answer this. You can only read it.</p>
 {% when Can::Nothing %}
