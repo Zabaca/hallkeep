@@ -165,11 +165,22 @@ pub trait Storage: Send + Sync {
     fn outage(error: &Self::Error) -> Option<Outage>;
 }
 
-/// Why the database did not do its work this time.
+/// Why Hallkeep could not do its work this time, where that is no fault in the program.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outage {
-    /// It cannot be reached, or went away in the middle.
+    /// The database cannot be reached, or went away in the middle.
     Away,
-    /// It has as much to do as it can.
+    /// The database has as much to do as it can.
     Busy,
+    /// There is no signing key yet. It is made as soon as Hallkeep is set up.
+    Starting,
+    /// The signing key does not open, which only whoever runs Hallkeep can put right.
+    KeyClosed,
+}
+
+impl Outage {
+    /// After how many seconds it is worth trying again, where that is known.
+    pub fn retry_after(self) -> Option<u32> {
+        (self == Self::Starting).then_some(3)
+    }
 }

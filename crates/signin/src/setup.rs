@@ -1,6 +1,8 @@
 //! Setting an installation up: its first organization, with its owner and their passkey. It is there
 //! until it has been done once.
 
+use std::time::Duration;
+
 use axum::Extension;
 use axum::extract::State;
 use axum::response::Response;
@@ -8,6 +10,7 @@ use hallkeep_core::{NewInstallation, PersonId, SignedInBy, Try};
 use hallkeep_keys::{TokenHash, TokenKind};
 use serde::Deserialize;
 use time::OffsetDateTime;
+use tokio::time::timeout;
 use webauthn_rs::prelude::RegisterPublicKeyCredential;
 
 use crate::pages::{Frame, SetupPage, show};
@@ -15,6 +18,10 @@ use crate::problem::{Problem, WrongField};
 use crate::site::{Here, Part};
 use crate::steps::{Answer, Sent, Step, go};
 use crate::{App, Storage};
+
+/// How long the end of setup waits for the first signing key. With what the database may take before
+/// it, that is less than a request may take.
+const FIRST_KEY: Duration = Duration::from_secs(5);
 
 const OVER: Problem = Problem::LinkOver {
     command: "hallkeep setup-link",
@@ -132,7 +139,10 @@ pub async fn finish<S: Storage>(
     }
     app.set_up.notify_one();
     let session = here.start_session(&app, person, SignedInBy::Passkey);
-    Ok(go(&here.link("/"), session.await?.ok()))
+    let session = session.await?.ok();
+    // So that the first app they open can sign them in. It is set up without it too.
+    let _ = timeout(FIRST_KEY, app.keys.clone().wait_for(Result::is_ok)).await;
+    Ok(go(&here.link("/"), session))
 }
 
 /// What is wrong with a name that people will read.

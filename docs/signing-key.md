@@ -1,0 +1,44 @@
+# When the signing key does not open
+
+Hallkeep signs what it tells apps with a signing key, which the database holds encrypted. The key ring opens it. When it does not open, nobody can sign in to an app, `/readyz` answers 503, and `hallkeep ready` says `signing_key_closed`. People still sign in to Hallkeep itself, unless something in front of it, such as a load balancer, goes by `/readyz` and sends nobody there.
+
+Hallkeep's log says each minute which of these it is:
+
+| Code in the log | What it is | What to do |
+|---|---|---|
+| `ring_key_missing` | The key was sealed with a ring key that is not in the key ring of this copy | Put that line back into the key ring, in every copy, and restart Hallkeep |
+| `encrypted_value_damaged`, `signing_key_mismatch` | The row of the key was changed | Find out who can write to the database. Restore the row from a backup, or make a new key as below |
+| `signing_key_unknown` | A later version of Hallkeep wrote it, or the row was changed | Run that version, or a later one. Otherwise as in the line above |
+
+When Hallkeep does not start at all and says `key_ring_wrong`, its whole key ring is another one. Look for the copy of the right one first: with it nothing is lost.
+
+There is no command for what follows yet. Both ways are SQL for whoever owns the tables, or for a superuser. Make a backup of the database first. With the `compose.yaml` of this repository, `docker compose exec postgres psql -U hallkeep hallkeep` opens the database.
+
+## A new signing key
+
+**What stops:** whatever Hallkeep has signed for apps so far is not taken any more. People may have to sign in to their apps again. Those who are signed in to Hallkeep stay so.
+
+```sql
+BEGIN;
+SELECT set_config('hallkeep.system', 'signing', true);
+DELETE FROM hallkeep.signing_keys;
+COMMIT;
+```
+
+Restart every copy of Hallkeep. It makes a new key as it starts. Apps that keep a copy of the public keys fetch the new one when they meet it, or when they are restarted.
+
+## The whole key ring is lost for good
+
+**What stops:** all of the above, and everything else that was encrypted with it stays closed: a password of a mail server has to be entered again, and letters that were waiting are not sent.
+
+```sql
+BEGIN;
+SELECT set_config('hallkeep.system', 'signing', true);
+DELETE FROM hallkeep.signing_keys;
+DELETE FROM hallkeep.key_ring_checks;
+COMMIT;
+```
+
+Then make a new key ring with `hallkeep key-ring new <file>`, give it to every copy, and start them. Copy it to a safe place that is not the database or its backups.
+
+The audit log says that a new signing key was added. It does not say that the old ones were taken out, so write that down where you keep such things.
