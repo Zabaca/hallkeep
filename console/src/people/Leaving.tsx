@@ -10,6 +10,7 @@ import { byName } from "../lib/by-name.ts";
 import { words } from "./Leaving.words.ts";
 import { moment } from "./moment.ts";
 import { keepReport } from "./report.ts";
+import { inReach } from "./roles.ts";
 import { words as shared } from "./shared.words.ts";
 import "./people.css";
 
@@ -18,11 +19,13 @@ type Person = Answer<"get", "/people/{person}">;
 /** What will end, listed before the button. */
 export default function Leaving({ id }: { id: string }) {
   const person = useRead("/people/{person}", { person: id });
+  // Whoever is leaving themselves is spoken to.
+  const voice = useOrganization().caller.id === id ? words.you : words.them;
   return (
     <Thing
       of={person.load}
       kind={words.kind}
-      title={(it) => words.title(it.name)}
+      title={(it) => voice.title(it.name)}
       under={(it) => it.address}
     >
       {(it) => <What it={it} read={person} />}
@@ -38,6 +41,7 @@ const What = ({ it, read }: { it: Person; read: Read<Person> }) => {
   const keys = useList("/keys", {});
   const invitations = useList("/invitations", {}, { state: "open" });
   const self = organization.caller.id === it.id;
+  const voice = self ? words.you : words.them;
 
   if (it.ended_at !== null) {
     return (
@@ -49,6 +53,9 @@ const What = ({ it, read }: { it: Person; read: Read<Person> }) => {
       </>
     );
   }
+
+  // The server refuses it, so the question is not asked.
+  if (!inReach(organization.role, it.roles)) return <p>{words.above}</p>;
 
   const open = opens.load.state === "ready" ? opens.load.value.map((one) => one.app) : [];
   const apps = byName(open, (app) => app.title);
@@ -68,7 +75,7 @@ const What = ({ it, read }: { it: Person; read: Read<Person> }) => {
       ? invitations.load.value.filter((one) => one.made_by.id === it.id).length
       : 0;
   const reading = [opens.load, keys.load, invitations.load].some((one) => one.state === "loading");
-  const text = words.once;
+  const text = voice.once;
 
   const count = opens.load.state === "ready" ? apps.length : undefined;
   const more = opens.more !== undefined;
@@ -111,14 +118,14 @@ const What = ({ it, read }: { it: Person; read: Read<Person> }) => {
   return (
     <>
       {self && <p>{words.self}</p>}
-      {it.roles.includes("owner") && <p>{words.owner}</p>}
+      {it.roles.includes("owner") && <p>{voice.owner}</p>}
       {reading ? (
         <p role="status">…</p>
       ) : (
         <div className="stack-tight">
           <details className="more">
             <summary>
-              {words.summary({
+              {words.summary(voice.first, {
                 apps: count,
                 more,
                 groups: groups.length,
@@ -138,19 +145,19 @@ const What = ({ it, read }: { it: Person; read: Read<Person> }) => {
           </details>
           {unread.map((what) => (
             <p key={what} className="bad">
-              {text.unread(what)}
+              {words.unread(what)}
             </p>
           ))}
         </div>
       )}
       <Section title={words.hand.title}>
-        <p>{words.hand.accounts}</p>
+        <p>{voice.accounts}</p>
         {agents.length > 0 && <p>{words.hand.keys(shared.list(agents))}</p>}
       </Section>
       {!reading && (
         <div className="waiting ask">
-          <h2>{words.ask(it.name)}</h2>
-          <ActionButton tone="main" label={words.yes(it.name)} busyLabel={words.busy} action={end}>
+          <h2>{voice.ask(it.name)}</h2>
+          <ActionButton tone="main" label={voice.yes(it.name)} busyLabel={words.busy} action={end}>
             <Button onClick={close}>{words.no}</Button>
           </ActionButton>
         </div>

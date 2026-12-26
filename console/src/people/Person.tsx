@@ -53,7 +53,7 @@ const Here = ({ it, read }: { it: Shown; read: Read<Shown> }) => {
       {/* The rarest and gravest thing here, at the end. The line at the top finds it too. */}
       {may && (
         <Section title={words.leaving.title}>
-          <p>{words.leaving.detail}</p>
+          <p>{self ? words.leaving.self : words.leaving.detail}</p>
           <div className="buttons">
             <Button onClick={() => show(`leaving.${it.id}`)}>
               {self ? words.leaveSelf(organization.title) : words.leave(it.name)}

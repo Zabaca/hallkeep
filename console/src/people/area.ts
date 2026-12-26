@@ -1,5 +1,6 @@
 import { type Area, MOST_FOUND } from "../app/area.ts";
 import { words } from "./area.words.ts";
+import { inReach } from "./roles.ts";
 
 const LEAVING = /^(.*?\S)(?:\s+is)?\s+(?:leaving|leaves|leave)$/i;
 
@@ -28,19 +29,23 @@ export const area: Area = {
     title: words.people,
     order: 20,
     needs: "read",
-    look: async (api, typed, signal) => {
-      // "Lena is leaving" finds the way to end Lena's membership.
+    look: async (api, typed, signal, organization) => {
+      // "Lena is leaving" finds the way to end Lena's membership, for who may.
       const leaving = LEAVING.exec(typed)?.[1];
       const search = leaving ?? typed;
+      const may = leaving !== undefined && organization.may("manage_people");
       const { value } = await api.get("/people", {}, { search, limit: MOST_FOUND }, { signal });
       return {
         more: value.next !== null,
-        items: value.items.map((one) => ({
-          id: leaving === undefined ? `person.${one.id}` : `leaving.${one.id}`,
-          kind: "person",
-          title: leaving === undefined ? one.name : words.isLeaving(one.name),
-          note: one.address,
-        })),
+        items: value.items.map((one) => {
+          const ends = may && inReach(organization.role, one.roles);
+          return {
+            id: ends ? `leaving.${one.id}` : `person.${one.id}`,
+            kind: "person",
+            title: ends ? words.isLeaving(one.name) : one.name,
+            note: one.address,
+          };
+        }),
       };
     },
   },

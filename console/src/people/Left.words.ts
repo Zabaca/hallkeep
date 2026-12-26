@@ -1,6 +1,7 @@
 export const words = {
   out: (name: string) => `${name} is out`,
-  noMore: (organization: string) => `They can no longer sign in to anything at ${organization}.`,
+  noMore: (organization: string) =>
+    `They can no longer sign in with Hallkeep to anything at ${organization}.`,
   ended: (when: string, by: string | undefined) =>
     by === undefined ? `Ended ${when}.` : `Ended ${when} by ${by}.`,
   you: "you",
@@ -34,8 +35,9 @@ export const words = {
   },
   until: (time: string) =>
     `Until ${time} an app that checks tokens by itself may still accept them.`,
-  unseen:
-    "Hallkeep cannot see accounts inside apps. An app with a password of its own may let them in until their account there is removed.",
+  unseen: "Hallkeep cannot see accounts inside apps.",
+  ownPassword:
+    "An app with a password of its own may still let them in until their account there is removed.",
   kept: (days: number) =>
     `The log is kept ${days} days, and a sign-in from before that does not show.`,
   what: {

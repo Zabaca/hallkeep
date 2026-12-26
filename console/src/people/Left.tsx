@@ -119,6 +119,8 @@ export const Left = ({ person }: { person: Person }) => {
                 </li>
               ))}
             </Lines>
+            {/* Why the account is to be removed. */}
+            <p>{words.ownPassword}</p>
           </div>
         )}
         {read && !unread && used.length === 0 && <p>{words.hand.none}</p>}
@@ -160,7 +162,8 @@ export const Left = ({ person }: { person: Person }) => {
         )}
         {now < until && <p>{words.until(clockTime(new Date(until)))}</p>}
         <p className="soft small">
-          {words.unseen} {days !== undefined && words.kept(days)}
+          {words.unseen} {used.length === 0 && words.ownPassword}{" "}
+          {days !== undefined && words.kept(days)}
         </p>
       </Section>
 

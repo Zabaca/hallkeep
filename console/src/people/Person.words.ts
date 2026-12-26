@@ -7,6 +7,7 @@ export const words = {
   leaving: {
     title: "Leaving",
     detail: "Ends their membership and their access to apps. What will end is listed first.",
+    self: "Ends your membership and your access to apps. What will end is listed first.",
   },
   leave: (name: string) => `${name} is leaving`,
   leaveSelf: (organization: string) => `Leave ${organization}`,
@@ -35,7 +36,8 @@ export const words = {
   },
   signing: {
     title: "Signing in",
-    theirs: "What they have set up to sign in with is theirs. An organization is not told.",
+    theirs: "Only they can see what they have set up to sign in with.",
+    yours: "Only you can see what you have set up to sign in with.",
     lastOpened: (app: string, when: string) => `The last app they opened was ${app}, ${when}.`,
     lastWith: (app: string, when: string, means: string) =>
       `The last app they opened was ${app}, ${when}, after signing in with ${means}.`,

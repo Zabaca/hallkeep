@@ -115,12 +115,13 @@ for (const width of [1440, 360]) {
     const report = beside(page);
     await expect(report.getByRole("heading", { level: 1 })).toHaveText("Lena Ortiz is out");
     await expect(report).toContainText(
-      "They can no longer sign in to anything at Northwind Dental.",
+      "They can no longer sign in with Hallkeep to anything at Northwind Dental.",
     );
     await expect(report).toContainText(/Ended today at \d\d:\d\d by you\./);
     // What they used stands open, what they never used is folded, and no app is named twice.
     await expect(report.getByRole("button", { name: /Time clock/ })).toHaveCount(1);
     await expect(report).toContainText("They last signed in today at");
+    await expect(report.locator(".waiting")).toContainText("An app with a password of its own");
     await expect(report.getByText("2 more that they could open.")).toBeVisible();
     await expect(report.getByRole("button", { name: /Nextcloud/ })).toBeHidden();
     await expect(report).toContainText("may still accept them");
@@ -254,9 +255,15 @@ test("the last owner cannot leave, and is told what to do; nobody recovers thems
     "href",
     "/ways-in",
   );
+  await expect(beside(page)).toContainText("Only you can see what you have set up");
   await page.getByRole("button", { name: "Leave Northwind Dental" }).click();
-  await expect(beside(page)).toContainText("An organization always has an owner.");
-  await page.getByRole("button", { name: "Yes, end Robin Vega's membership" }).click();
+  await expect(beside(page).getByRole("heading", { level: 1 })).toHaveText(
+    "What ends when you leave",
+  );
+  await expect(beside(page)).toContainText("If you are the only one who can get in");
+  await expect(beside(page)).toContainText("End your membership now?");
+  await shown(page, "leaving-yourself");
+  await page.getByRole("button", { name: "Yes, end my membership" }).click();
   await expect(beside(page)).toContainText("Make somebody else an owner first");
   await shown(page, "last-owner");
 });
@@ -295,6 +302,12 @@ test("a helper starts a recovery and changes nothing else; it is told while it i
   await kim.goto(`${home}/people?open=person.${owner?.id}`);
   await expect(beside(kim)).toContainText("What they can open");
   await expect(beside(kim)).not.toContainText("They cannot sign in");
+  // The line does not offer what a helper may not do.
+  const line = kim.getByRole("combobox", { name: "Find something, or say what you want done" });
+  await line.fill("jonas is leaving");
+  await expect(kim.getByRole("option", { name: /Jonas Weber/ })).toBeVisible();
+  await expect(kim.getByRole("option", { name: /is leaving/ })).toHaveCount(0);
+  await line.fill("");
   await kim.goto(`${home}/people?open=new-person`);
   await expect(kim.getByRole("heading", { name: /not yours|cannot|allowed/i })).toBeVisible();
 });
@@ -404,4 +417,26 @@ pictures(async ({ look, page, hallkeep, people }) => {
   await look("leaving", `/people?open=leaving.${people.get("Ana Duarte")}`);
   await ask(page, hallkeep, "DELETE", `/people/${people.get("Ana Duarte")}`);
   await look("left", `/people?open=person.${people.get("Ana Duarte")}`);
+});
+
+test("an admin is not offered to end an owner, by the line or by the address", async ({
+  hallkeep,
+  device: _,
+  page,
+  browser,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  hallkeep.manage();
+  hallkeep.run("person", "invite", "kim@example.com", "--role", "admin");
+  const kim = await joins(browser, hallkeep, "kim@example.com", "Kim Lund");
+  const [owner] = await hallkeep.database`
+    SELECT id FROM memberships WHERE address = 'robin@example.com'`;
+  await kim.goto(`${home}/people`);
+  const line = kim.getByRole("combobox", { name: "Find something, or say what you want done" });
+  await line.fill("robin is leaving");
+  await expect(kim.getByRole("option", { name: /Robin Vega/ })).toBeVisible();
+  await expect(kim.getByRole("option", { name: /is leaving/ })).toHaveCount(0);
+  await kim.goto(`${home}/people?open=leaving.${owner?.id}`);
+  await expect(beside(kim)).toContainText("Only someone with their role or a higher one");
+  await expect(kim.getByRole("button", { name: /^Yes, end/ })).toHaveCount(0);
 });

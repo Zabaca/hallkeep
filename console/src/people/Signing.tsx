@@ -17,7 +17,7 @@ export const Signing = ({ id, name, roles }: { id: string; name: string; roles: 
   const organization = useOrganization();
   return (
     <Section title={text.title}>
-      <p>{text.theirs}</p>
+      <p>{organization.caller.id === id ? text.yours : text.theirs}</p>
       {organization.may("read_audit_log") && <LastOpened id={id} />}
       <Recovery id={id} name={name} roles={roles} />
     </Section>
