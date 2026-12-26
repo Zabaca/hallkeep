@@ -758,13 +758,13 @@ mod tests {
         assert_eq!(reference(after.of_nobody).as_deref(), Some("LAST"));
         // Of two in the same moment it is theirs that tells of them.
         let at_once = "SET session_replication_role = replica;
-            UPDATE audit_log SET at = date_trunc('second', now()) WHERE reference IN ('MINE', 'LAST');
+            UPDATE audit_log SET at = now() WHERE reference IN ('MINE', 'LAST');
             UPDATE audit_log_about r SET at = l.at FROM audit_log l
             WHERE l.id = r.entry_id AND l.reference IN ('MINE', 'LAST')";
         fixture.database.run(at_once).await;
         let found = of(me, a.app).await.unwrap();
         assert_eq!(reference(found.attempt).as_deref(), Some("MINE"));
-        assert_ne!(reference(found.of_nobody).as_deref(), Some("LAST"));
+        assert_eq!(found.of_nobody, None);
         // A colleague's is not theirs, and neither is another app's.
         let colleague = of(a.admin.membership, a.app).await.unwrap();
         assert_ne!(reference(colleague.attempt).as_deref(), Some("MINE"));

@@ -1088,6 +1088,23 @@ async fn access_that_is_lost_while_an_app_asks_is_gone() {
     assert_eq!(refused(&page), (401, "invalid_token".to_owned()));
 }
 
+/// Between the use of the code and the last look at what it rests on. The app and the log say that it is
+/// over, and not that the person may not open the app any more.
+#[tokio::test]
+async fn a_sign_in_that_ends_while_an_app_asks_is_over() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let code = app.code(&browser.get(&app.asking(&[])).await);
+    let ends = "CREATE FUNCTION ends() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS
+            $$ BEGIN UPDATE hallkeep.app_sessions SET ended_at = now(); RETURN NULL; END $$;
+        CREATE TRIGGER ends AFTER UPDATE ON auth_codes EXECUTE FUNCTION ends()";
+    server.database.run(ends).await;
+    let page = app.exchange(&server, &code, &[]).await;
+    assert_eq!(refused(&page), (400, "invalid_grant".to_owned()));
+    assert_eq!(noted(&server, &page).await["why"], "code_over");
+}
+
 /// Whoever opens an app in the moment that it is closed reads why it does not open.
 #[tokio::test]
 async fn an_app_that_is_closed_while_someone_opens_it_says_so() {
