@@ -177,8 +177,9 @@ async fn app(server: &Server, command: &AppCommand) -> Done {
                     place.insert(name.to_owned(), json!(given));
                 }
             }
-            if !redirects.is_empty() {
-                body["oidc"]["redirect_addresses"] = json!(redirects);
+            let oidc = body.pointer_mut("/oidc").and_then(Value::as_object_mut);
+            if let Some(oidc) = oidc.filter(|_| !redirects.is_empty()) {
+                oidc.insert("redirect_addresses".to_owned(), json!(redirects));
             }
             let ask = Ask::post(&["apps"], body).once(once.idempotency_key.as_deref());
             let app = server.ask(ask).await?;

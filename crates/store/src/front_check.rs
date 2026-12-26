@@ -630,7 +630,7 @@ mod tests {
         fixture.database.run(sql).await;
     }
 
-    /// Refusal R1. Someone belongs to a strict organization and to a patient one, and works in an app of
+    /// Refusal R22. Someone belongs to a strict organization and to a patient one, and works in an app of
     /// each. The strict one's rules hold for its own, whatever they did in the other's.
     #[tokio::test]
     async fn work_in_one_organizations_app_hides_no_time_away_from_a_stricter_one() {

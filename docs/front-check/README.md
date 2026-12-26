@@ -97,6 +97,17 @@ To take an app off Hallkeep, do it in this order:
 
 The other way round nobody gets in either, because the proxy is refused. But a proxy that goes on asking for an app that is not there leads to a hurried change, and the change that brings the site back quickest is to take out the check, which opens the app to everyone. A host whose front check has ended can also be registered by someone else. Their front check has another key, so your proxy lets none of their people in.
 
+## When someone else has the host
+
+A host has one front check in the whole installation, and whoever comes first has it. `host_taken` does not say who that is. If the host is yours, ask whoever runs this Hallkeep. On its server they see whose it is, and take it from them:
+
+```sh
+hallkeep free-host wiki.example.com                     # says who has it, and changes nothing
+hallkeep free-host wiki.example.com --from southwind    # takes it from that organization
+```
+
+The other app is closed at that moment, and the key of its proxy opens nothing. That organization finds it in its audit log. Until you put your front check there, anyone can take the host, so do it right away.
+
 ## What it costs
 
 Each request asks Hallkeep, which reads from its database whether the person may still open the app, and signs a token. Nothing is kept from one request to the next, so whoever loses access is out at the next one.
@@ -116,8 +127,10 @@ Times are medians. A page with 50 pictures asks 51 times. Pictures and styles th
 
 - **When Hallkeep or its database is away, the app is closed.**
 - **A WebSocket is asked about when it opens.** One that is open stays so when access ends, until either side closes it. Have the app or the proxy close them after a time, if that matters.
-- **Someone who is signed in to the app signs in again after a day at the latest.** When they sign out of Hallkeep, or their session there ends, or they lose access, the app is closed at the next request. With access given back they sign in anew. The time after which an organization signs people out who do nothing does not count at the app yet.
+- **Someone who is signed in to the app signs in again after a day at the latest.** When they sign out of Hallkeep, or their session there ends, or they lose access, the app is closed at the next request. With access given back they sign in anew.
+- **Whoever is away for longer than the organization's rules allow signs in again** (`idle_minutes`), at the app as at Hallkeep. Each request that is let through counts as a sign of the person, at Hallkeep too. It is noted about once a minute, so it can be up to a minute early.
+- **A page that asks by itself keeps its person signed in,** such as a dashboard that loads anew every minute in a tab that nobody looks at. That cannot be told from someone at work. `longest_hours` ends such a session all the same. If that matters, set it to a working day.
 - **Each app needs a host of its own.** Browsers do not tell ports apart for cookies, nor paths. Whoever answers on another port of that name gets the app's cookie from whoever goes there, and can open the app as them.
 - **The app sees the cookie of the front check.** It opens that app and nothing else, not even Hallkeep.
 - **A program with no browser** cannot sign in here. It gets 401 and what to do about it, as JSON.
-- **If you replace the app's list of redirect addresses,** keep `https://wiki.example.com/_hallkeep/back` in it, or nobody can sign in.
+- **Where people come back to after signing in** (`https://wiki.example.com/_hallkeep/back`) belongs to the front check. It is shown beside the app's redirect addresses and is not in that list, so whatever you do with the list, the front check goes on.

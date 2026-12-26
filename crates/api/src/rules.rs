@@ -428,7 +428,11 @@ mod tests {
             .collect();
         assert!(some(json!(many)).is_err());
         assert!(some(json!(many[..50])).is_ok());
+    }
 
+    #[test]
+    fn an_address_of_the_front_check_is_not_for_the_list() {
+        let some = |list: Value| some_redirect_addresses(&list, false);
         let own = [
             "https://a.example.com/_hallkeep/back",
             "https://a.example.com/x",

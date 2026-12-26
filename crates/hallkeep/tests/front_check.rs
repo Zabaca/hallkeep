@@ -1284,7 +1284,7 @@ async fn go_away(server: &Server, how_long: &str) {
 
 const SEEN: &str = "SELECT max(last_seen_at) FROM sessions";
 
-/// Refusal R1: whoever was away for longer than the rules allow signs in again, at the app as at
+/// Refusal R22: whoever was away for longer than the rules allow signs in again, at the app as at
 /// Hallkeep, whichever copy of the program is asked.
 #[tokio::test]
 async fn whoever_was_away_for_too_long_signs_in_again_before_the_app_opens() {

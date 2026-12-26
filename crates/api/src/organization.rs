@@ -417,7 +417,9 @@ pub struct SignInRules {
     /// Whether a second step is asked for after a password, a code or an outside login.
     #[schema(example = true)]
     second_step: bool,
-    /// After how many minutes without a sign of them they have to sign in again.
+    /// After how many minutes without a sign of them they have to sign in again, or up to a minute
+    /// sooner. Each request to an app behind a front check is a sign of them. That holds for a page
+    /// that asks by itself in an open tab too, so only `longest_hours` ends such a session.
     #[schema(example = 1440)]
     idle_minutes: u16,
     /// After how many hours they have to sign in again in any case.
@@ -468,6 +470,8 @@ pub struct RulesToChange {
     methods: Option<Vec<WayShown>>,
     #[schema(nullable = false)]
     second_step: Option<bool>,
+    /// A page behind a front check that asks by itself in an open tab counts as a sign of its person, so
+    /// only `longest_hours` ends such a session.
     #[schema(minimum = 1, maximum = 44640, nullable = false)]
     idle_minutes: Option<u16>,
     #[schema(minimum = 1, maximum = 8760, nullable = false)]

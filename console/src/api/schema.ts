@@ -1977,7 +1977,11 @@ export interface components {
          *     }
          */
         RulesToChange: {
-            /** Format: int32 */
+            /**
+             * Format: int32
+             * @description A page behind a front check that asks by itself in an open tab counts as a sign of its person, so
+             *     only `longest_hours` ends such a session.
+             */
             idle_minutes?: number;
             /** Format: int32 */
             longest_hours?: number;
@@ -2057,7 +2061,9 @@ export interface components {
         SignInRules: {
             /**
              * Format: int32
-             * @description After how many minutes without a sign of them they have to sign in again.
+             * @description After how many minutes without a sign of them they have to sign in again, or up to a minute
+             *     sooner. Each request to an app behind a front check is a sign of them. That holds for a page
+             *     that asks by itself in an open tab too, so only `longest_hours` ends such a session.
              * @example 1440
              */
             idle_minutes: number;

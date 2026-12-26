@@ -2524,6 +2524,7 @@
         },
         "properties": {
           "idle_minutes": {
+            "description": "A page behind a front check that asks by itself in an open tab counts as a sign of its person, so\nonly `longest_hours` ends such a session.",
             "format": "int32",
             "maximum": 44640,
             "minimum": 1,
@@ -2683,7 +2684,7 @@
         "description": "What people have to prove before the organization lets them in.",
         "properties": {
           "idle_minutes": {
-            "description": "After how many minutes without a sign of them they have to sign in again.",
+            "description": "After how many minutes without a sign of them they have to sign in again, or up to a minute\nsooner. Each request to an app behind a front check is a sign of them. That holds for a page\nthat asks by itself in an open tab too, so only `longest_hours` ends such a session.",
             "example": 1440,
             "format": "int32",
             "minimum": 0,
