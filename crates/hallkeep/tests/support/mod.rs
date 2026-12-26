@@ -89,7 +89,7 @@ impl Drop for Server {
 
 impl Server {
     pub async fn start() -> Self {
-        let database = TestDatabase::create().await;
+        let database = TestDatabase::ready().await;
         let store = Store::open(&database.url()).await.unwrap();
         Self::over(database, store)
     }

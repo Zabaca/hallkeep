@@ -219,7 +219,8 @@ The exact changes applying configuration files would make, worked out by the ser
 _Avoid_: Diff, dry run
 
 **Approval**:
-A person's yes to a risky change an agent has asked for. Without it the change does not happen.
+A person's yes to a risky change an agent has asked for. Without it the change does not happen. Until then the change **waits**, for a day at most.
+_Avoid_: Request (which is an app's), review, permission
 
 **Audit log**:
 The record of what changed and who signed in or was refused, with who did it and when.
