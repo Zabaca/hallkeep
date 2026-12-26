@@ -31,7 +31,8 @@ CREATE INDEX invitations_made ON invitations (organization_id, created_at);
 ALTER TABLE person_emails ADD COLUMN given boolean NOT NULL DEFAULT true;
 
 -- The last change of the name or the address of somebody here, and who made it. Null while they are as
--- they were when the person joined.
+-- they were when the person first joined. Whoever comes back is shown as the invitation says, so then it is
+-- whoever made that.
 ALTER TABLE memberships
     ADD COLUMN changed_at timestamptz,
     ADD COLUMN changed_by_membership uuid,

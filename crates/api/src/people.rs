@@ -95,7 +95,7 @@ pub struct Person {
     #[schema(value_type = Option<String>, required = true, format = DateTime, example = json!(null))]
     ended_at: Option<OffsetDateTime>,
     /// The last change of the name or the address, and who made it. Null while they are as they were when
-    /// the person joined. An address says who somebody is only as far as you trust whoever wrote it.
+    /// the person first joined. For whoever left and came back it says who invited them back. An address says who somebody is only as far as you trust whoever wrote it.
     #[schema(required = true)]
     changed: Option<PersonLastChanged>,
 }

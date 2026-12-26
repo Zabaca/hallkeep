@@ -421,6 +421,13 @@ async fn whoever_came_back_is_made_no_owner_by_a_file() {
     let by = by.unwrap().unwrap();
     let joined = hallkeep_core::Invitations::join(store, link, &by, None, now).await;
     assert_eq!(joined, Ok(hallkeep_core::Accepted::Joined));
+    // Whoever gives the role by hand sees that it was the admin who wrote name and address.
+    let shown = api.get(&person, &owner).await.good();
+    let wrote = &shown["changed"]["by"];
+    assert_eq!(
+        (&wrote["kind"], &wrote["name"]),
+        (&json!("agent"), &json!("test-admin"))
+    );
 
     let said = api.plan("a.toml", &file, json!({}), &owner).await;
     assert_eq!(said.problem(), "file_wrong");

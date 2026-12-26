@@ -2869,7 +2869,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/PersonLastChanged",
-                "description": "The last change of the name or the address, and who made it. Null while they are as they were when\nthe person joined. An address says who somebody is only as far as you trust whoever wrote it."
+                "description": "The last change of the name or the address, and who made it. Null while they are as they were when\nthe person first joined. For whoever left and came back it says who invited them back. An address says who somebody is only as far as you trust whoever wrote it."
               },
               {
                 "type": "null"

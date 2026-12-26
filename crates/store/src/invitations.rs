@@ -353,7 +353,7 @@ impl Invitations for Store {
             let mut joining = own.joining(id, person).await?;
             let membership = match place {
                 Some((id, _)) => {
-                    joining.begin_again(id, &name, &used.address).await?;
+                    joining.begin_again(id, &name, &used).await?;
                     id
                 }
                 None => joining.join_as(&name, &used.address).await?,
@@ -399,6 +399,9 @@ struct Used {
     by_mail: bool,
     letter: Option<JobId>,
     created_at: OffsetDateTime,
+    /// Whoever wrote the address. Neither when that was whoever runs the machine.
+    by_member: Option<Uuid>,
+    by_agent: Option<Uuid>,
 }
 
 /// Who invited, as their row says it.
@@ -1032,6 +1035,8 @@ impl Tx<InOrganization> {
                 .try_get::<Option<Uuid>, _>("letter_id")?
                 .map(JobId::from_uuid),
             created_at: row.try_get("created_at")?,
+            by_member: row.try_get("made_by_membership")?,
+            by_agent: row.try_get("made_by_agent")?,
         };
         let by = self.stands(MadeBy::of(&row)?).await?;
         let by = by.role_for(used.created_at);
@@ -1273,20 +1278,23 @@ impl Tx<Joining> {
     }
 
     /// Begins one that has ended again. The database emptied it when it ended, so nothing is given back
-    /// here, nor what another system knew them by. The apps know them by the same id as before.
-    async fn begin_again(&mut self, id: MembershipId, name: &str, address: &str) -> Result<()> {
+    /// here, nor what another system knew them by. The apps know them by the same id as before. Whoever
+    /// invited them wrote the address that they are shown with now.
+    async fn begin_again(&mut self, id: MembershipId, name: &str, used: &Used) -> Result<()> {
         let (organization, person) = self.both();
         sqlx::query(
             "UPDATE memberships SET ended_at = NULL, external_id = NULL, name = $4, address = $5,
-                version = version + 1, changed_at = NULL, changed_by_membership = NULL,
-                changed_by_agent = NULL
+                version = version + 1, changed_at = clock_timestamp(),
+                changed_by_membership = $6, changed_by_agent = $7
             WHERE organization_id = $1 AND person_id = $2 AND id = $3",
         )
         .bind(organization)
         .bind(person)
         .bind(id.as_uuid())
         .bind(name)
-        .bind(address)
+        .bind(&used.address)
+        .bind(used.by_member)
+        .bind(used.by_agent)
         .execute(self.connection())
         .await?;
         Ok(())
@@ -2049,14 +2057,20 @@ mod tests {
             role: Role::Helper,
             ..new("back@example.com", hash(4))
         };
-        invite(store, &operator, &back).await;
+        let other = a.member.membership;
+        let admin = store.give_role(&operator, other, Role::Admin).await;
+        admin.unwrap();
+        let admin = inside(store, a, &a.member).await;
+        invite(store, &admin, &back).await;
         let joined = store.join(hash(4), &again, None, now()).await;
         assert_eq!(joined, Ok(Accepted::Joined));
         let is = store.person(&operator, robin.membership).await.unwrap();
         assert_eq!(is.ended_at, None);
         assert_eq!(is.roles, BTreeSet::from([Role::Helper]));
         assert_eq!((is.groups, is.external_id), (vec![], None));
-        assert_eq!((&*is.address, is.changed), ("back@example.com", None));
+        assert_eq!(is.address, "back@example.com");
+        let wrote = is.changed.unwrap().by;
+        assert!(matches!(wrote, hallkeep_core::Maker::Person(one) if one.id == other));
         assert_eq!(fixture.database.value(&*subject).await, known_as);
         let access = "SELECT count(*) FROM access WHERE membership_id = ";
         let access = format!("{access}'{}'", robin.membership);
