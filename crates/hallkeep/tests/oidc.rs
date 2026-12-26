@@ -1143,6 +1143,41 @@ async fn an_app_whose_code_was_lost_with_the_database_begins_again() {
     assert_eq!(userinfo(&server, &tokens["access_token"]).await.status, 200);
 }
 
+/// What was turned away before it did anything did not use the code up, so it is worth another try, and
+/// not another sign-in.
+#[tokio::test]
+async fn a_code_that_nothing_was_done_with_still_works() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let code = app.code(&browser.get(&app.asking(&[])).await);
+    let stall = "CREATE FUNCTION stalls() RETURNS trigger LANGUAGE plpgsql AS
+            $$ BEGIN RAISE EXCEPTION 'too long' USING ERRCODE = '57014'; END $$;
+        CREATE TRIGGER stalls BEFORE UPDATE ON auth_codes EXECUTE FUNCTION stalls()";
+    server.database.run(stall).await;
+    let page = app.exchange(&server, &code, &[]).await;
+    assert_eq!(refused(&page), (503, "temporarily_unavailable".to_owned()));
+    let mends = "DROP TRIGGER stalls ON auth_codes";
+    server.database.run(mends).await;
+    app.tokens(&server, &code).await;
+}
+
+/// Whether the code was used is not known when the database goes away while that is being saved.
+#[tokio::test]
+async fn an_app_whose_code_may_be_used_up_begins_again() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let code = app.code(&browser.get(&app.asking(&[])).await);
+    let goes_away = "CREATE FUNCTION goes_away() RETURNS trigger LANGUAGE plpgsql AS
+            $$ BEGIN RAISE EXCEPTION 'gone' USING ERRCODE = '57P01'; END $$;
+        CREATE CONSTRAINT TRIGGER goes_away AFTER UPDATE ON auth_codes
+            DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION goes_away()";
+    server.database.run(goes_away).await;
+    let page = app.exchange(&server, &code, &[]).await;
+    assert_eq!(refused(&page), (400, "invalid_grant".to_owned()));
+}
+
 /// Nothing is seen of these here.
 #[derive(Clone)]
 struct NoPages;

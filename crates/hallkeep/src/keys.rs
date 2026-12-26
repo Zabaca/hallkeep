@@ -24,6 +24,10 @@ const AGAIN: Duration = Duration::from_secs(60);
 /// How soon again while there is no signing key, without which nobody can sign in to an app.
 const SOON: Duration = Duration::from_secs(2);
 
+/// How long after it was worked out a change is still stored. A machine can stand still for days in
+/// between, and a key would then count as published since before any app could see it.
+const LATE: time::Duration = time::Duration::MINUTE;
+
 /// Why Hallkeep does not start.
 #[derive(Debug, thiserror::Error)]
 pub enum StartError {
@@ -46,6 +50,10 @@ pub enum KeysError {
         "The stored signing key {id} is not one this version of Hallkeep knows. Run the version that wrote it, or a later one."
     )]
     Unknown { id: Uuid },
+    #[error(
+        "It took longer than a minute to work out what changes in the signing keys, so nothing was changed. It is tried again. If this goes on, the machine is too slow."
+    )]
+    Late,
 }
 
 impl StartError {
@@ -65,6 +73,7 @@ impl KeysError {
             Self::Store(error) => error.code(),
             Self::Library(error) => error.code(),
             Self::Unknown { .. } => "signing_key_unknown",
+            Self::Late => "signing_keys_late",
         }
     }
 }
@@ -76,9 +85,23 @@ pub struct Opened {
     ring: Arc<KeyRing>,
     /// The keys as they were last read, for whoever signs.
     keys: watch::Sender<Result<Arc<Keys>, NoKeys>>,
-    /// What could not be saved the last time, with the keys it was worked out from. It is not made
-    /// again while those are the same.
-    unsaved: Mutex<Option<(Vec<SigningKeyRow>, Vec<SigningKeyChange>)>>,
+    /// What could not be saved the last time, so that no key is made for each try.
+    unsaved: Mutex<Option<Judged>>,
+}
+
+/// What has to change in the signing keys.
+struct Judged {
+    /// The keys it was worked out from.
+    rows: Vec<SigningKeyRow>,
+    changes: Vec<SigningKeyChange>,
+    /// By the clock of this machine, before a key was made.
+    at: OffsetDateTime,
+}
+
+impl Judged {
+    fn is_late(&self) -> bool {
+        OffsetDateTime::now_utc() - self.at >= LATE
+    }
 }
 
 impl Opened {
@@ -150,24 +173,12 @@ impl Opened {
     }
 
     async fn rotate_keys_of(&self, issuer: IssuerId, now: OffsetDateTime) -> Result<(), KeysError> {
-        let mut rows = self.store.signing_keys(issuer).await?;
-        let mut unsaved = self.unsaved.lock().await;
-        let changes = match unsaved.take() {
-            Some((judged, changes)) if judged == rows => changes,
-            _ => self.judge(issuer, &rows, now).await?,
+        let rows = self.store.signing_keys(issuer).await?;
+        let judged = match self.unsaved.lock().await.take() {
+            Some(judged) if judged.rows == rows && !judged.is_late() => judged,
+            _ => self.judge(issuer, rows, now).await?,
         };
-        if !changes.is_empty() {
-            let store = &self.store;
-            let changed = store.change_signing_keys(issuer, now, &rows, &changes);
-            match changed.await {
-                Ok(changed) => rows = changed,
-                Err(error) => {
-                    *unsaved = Some((rows, changes));
-                    return Err(error.into());
-                }
-            }
-        }
-        drop(unsaved);
+        let rows = self.save(issuer, judged, now).await?;
         // One that does not open is noticed here, and not first by someone who signs in.
         let rows = read(&rows)?;
         let (published, left_out) = KeySet::published(&self.ring, &rows, issuer.as_uuid(), now);
@@ -195,15 +206,39 @@ impl Opened {
     async fn judge(
         &self,
         issuer: IssuerId,
-        rows: &[SigningKeyRow],
+        rows: Vec<SigningKeyRow>,
         now: OffsetDateTime,
-    ) -> Result<Vec<SigningKeyChange>, KeysError> {
-        let (ring, keys, id) = (self.ring(), read(rows)?, Uuid::now_v7());
+    ) -> Result<Judged, KeysError> {
+        let at = OffsetDateTime::now_utc();
+        let (ring, keys, id) = (self.ring(), read(&rows)?, Uuid::now_v7());
         let (issuer, algorithm) = (issuer.as_uuid(), Algorithm::default());
         let judged = spawn_blocking(move || rotate(&ring, issuer, algorithm, &keys, id, now));
         // Only a panic ends it early.
         let changes = judged.await.map_err(|_| LibraryFailed)??;
-        changes.into_iter().map(stored).collect()
+        let changes = changes.into_iter().map(stored).collect::<Result<_, _>>()?;
+        Ok(Judged { rows, changes, at })
+    }
+
+    /// The keys as they are then.
+    async fn save(
+        &self,
+        issuer: IssuerId,
+        judged: Judged,
+        now: OffsetDateTime,
+    ) -> Result<Vec<SigningKeyRow>, KeysError> {
+        if judged.changes.is_empty() {
+            return Ok(judged.rows);
+        }
+        if judged.is_late() {
+            return Err(KeysError::Late);
+        }
+        let Judged { rows, changes, .. } = &judged;
+        let saved = self.store.change_signing_keys(issuer, now, rows, changes);
+        let saved = saved.await;
+        if saved.is_err() {
+            *self.unsaved.lock().await = Some(judged);
+        }
+        Ok(saved?)
     }
 
     /// What was read before goes on until it is too old.
@@ -492,20 +527,22 @@ mod tests {
         assert_eq!(keys.unwrap_err(), NoKeys::Closed);
     }
 
+    const FULL: &str = "CREATE TRIGGER full_disk BEFORE INSERT ON signing_keys
+        FOR EACH ROW EXECUTE FUNCTION full_disk()";
+
     #[tokio::test]
     async fn a_signing_key_that_could_not_be_saved_is_kept_for_the_next_try() {
         let fixture = Fixture::create().await;
         let database = &fixture.database;
         let full = "DELETE FROM key_ring_checks; DELETE FROM signing_keys;
             CREATE FUNCTION full_disk() RETURNS trigger LANGUAGE plpgsql AS
-                $$ BEGIN RAISE EXCEPTION 'no space left'; END $$;
-            CREATE TRIGGER full_disk BEFORE INSERT ON signing_keys
-                FOR EACH ROW EXECUTE FUNCTION full_disk()";
+                $$ BEGIN RAISE EXCEPTION 'no space left'; END $$";
         database.run(full).await;
+        database.run(FULL).await;
         let opened = open(database, &ring()).await.unwrap();
         let look = || opened.look_after_signing_keys(OffsetDateTime::now_utc());
         let made = async || match opened.unsaved.lock().await.as_ref() {
-            Some((_, changes)) => match changes.as_slice() {
+            Some(judged) => match judged.changes.as_slice() {
                 [SigningKeyChange::Add(key)] => Some(key.id),
                 other => panic!("{other:?}"),
             },
@@ -515,15 +552,35 @@ mod tests {
         let first = made().await.unwrap();
         assert_eq!(look().await, SOON);
         assert_eq!(made().await, Some(first));
+        // What is a minute old is not kept, nor saved when it took that long to make.
+        opened.unsaved.lock().await.as_mut().unwrap().at -= LATE;
+        assert_eq!(look().await, SOON);
+        let second = made().await.unwrap();
+        assert_ne!(first, second);
+        database.run("DROP TRIGGER full_disk ON signing_keys").await;
+        let issuer = opened.store.issuers().await.unwrap()[0];
+        let mut late = opened.unsaved.lock().await.take().unwrap();
+        late.at -= LATE;
+        let now = OffsetDateTime::now_utc();
+        let refused = opened.save(issuer, late, now).await.unwrap_err();
+        assert_eq!(refused.code(), "signing_keys_late");
+        assert_eq!(opened.store.signing_keys(issuer).await.unwrap(), []);
+
+        database.run(FULL).await;
+        assert_eq!(look().await, SOON);
+        let first = made().await.unwrap();
         database.run("DROP TRIGGER full_disk ON signing_keys").await;
         assert_eq!(look().await, EVERY);
         assert_eq!(made().await, None);
         let stored = database.value("SELECT id::text FROM signing_keys").await;
         assert_eq!(stored, first.to_string());
         // What was worked out from other keys is not used: another copy was faster.
-        let issuer = opened.store.issuers().await.unwrap()[0];
         let rows = opened.store.signing_keys(issuer).await.unwrap();
-        let old = (Vec::new(), vec![SigningKeyChange::Retire(first)]);
+        let old = Judged {
+            rows: Vec::new(),
+            changes: vec![SigningKeyChange::Retire(first)],
+            at: OffsetDateTime::now_utc(),
+        };
         *opened.unsaved.lock().await = Some(old);
         assert_eq!(look().await, EVERY);
         assert_eq!(opened.store.signing_keys(issuer).await.unwrap(), rows);

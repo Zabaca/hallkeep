@@ -271,6 +271,13 @@ mod tests {
         end: Duration::from_millis(1500),
     };
 
+    /// Whoever asks again in time finds the salt there, however long that waits.
+    #[test]
+    fn a_salt_outlasts_every_request_that_can_need_it() {
+        let kept = hallkeep_core::SALT_KEPT_FOR - hallkeep_core::ASKED_TWICE_WITHIN;
+        assert!(kept >= LIMITS.request);
+    }
+
     struct Running {
         address: String,
         stop: oneshot::Sender<()>,
