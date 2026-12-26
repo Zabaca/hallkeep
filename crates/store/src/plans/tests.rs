@@ -1298,9 +1298,7 @@ async fn a_long_plan_makes_room_for_an_end() {
         let by = operator.clone();
         tokio::spawn(async move { copy.apply_plan(&by, made.id, now()).await })
     };
-    while fixture.database.value(at_work).await == "0" {
-        assert!(!applies.is_finished());
-    }
+    fixture.database.until_one_sleeps().await;
     let ended = store.end_key(&operator, stolen, now()).await;
     assert!(ended.is_ok(), "{ended:?}");
     assert_eq!(applies.await.unwrap().unwrap_err(), Error::Busy);
