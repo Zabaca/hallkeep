@@ -132,7 +132,7 @@ fn hostile(ask: &Ask) -> Result<Value, NotDone> {
         (Method::Get, ["approvals"]) => list(approval),
         (Method::Get, ["export"]) => json!({ "text": ORDERS, "files": [ORDERS] }),
         (Method::Get, ["audit-log"]) => list(json!({
-            "at": "2027-01-10T09:30:00Z", "kind": ORDERS, "sentence": ORDERS,
+            "at": "2027-01-10T09:30:00Z", "kind": ORDERS, "sentence": ORDERS, "reference": ORDERS,
             "actor": { "kind": "app", "name": ORDERS }, "on_word_of": who, "approved_by": who,
         })),
         (Method::Get, ["access"]) => list(access),
@@ -557,31 +557,25 @@ async fn wrong_arguments_are_told_with_those_there_are() {
 }
 
 #[test]
-fn advice_names_tools_and_no_request() {
-    for (fix, told) in [
+fn an_address_of_the_machine_itself_is_told_for_a_container() {
+    for (issuer, there) in [
         (
-            "See \"GET /api/v1/organizations/{organization}/people\".",
-            "See \"what_is_here with what=people\".",
+            "http://localhost:8080",
+            Some("http://host.docker.internal:8080,"),
         ),
+        ("http://localhost", Some("http://host.docker.internal,")),
         (
-            "Do \"POST /api/v1/organizations/x/access\" or \"hallkeep access\".",
-            "Do \"give_access\" or \"hallkeep access\".",
+            "http://127.0.0.1:80",
+            Some("http://host.docker.internal:80,"),
         ),
-        (
-            "\"GET /api/v1/me\" lists them.",
-            "\"what_is_here\" lists them.",
-        ),
-        (
-            "\"PATCH /api/v1/organizations/x/rules\"",
-            "\"plan_changes\"",
-        ),
-        (
-            "\"GET /api/v1/organizations/x/apps/wiki/people\"",
-            "\"who_can_use\"",
-        ),
-        ("Send \"to\" again.", "Send \"to\" again."),
+        ("https://login.example.com", None),
+        ("https://localhost.example.com", None),
     ] {
-        assert_eq!(with_tools(fix), told);
+        let told = in_a_container(issuer);
+        assert_eq!(told.is_some(), there.is_some(), "{issuer}");
+        if let (Some(told), Some(there)) = (told, there) {
+            assert!(told.contains(there), "{told}");
+        }
     }
 }
 

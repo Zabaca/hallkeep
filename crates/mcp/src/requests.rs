@@ -1,0 +1,321 @@
+//! What Hallkeep says names its own requests and commands. Whoever reads it here has tools, so each is
+//! told as the tool that does it. All that a tool is answered goes through [`in_tools`], so no tool has to
+//! think of it.
+
+use serde_json::Value;
+
+const METHODS: [&str; 5] = ["GET ", "POST ", "PATCH ", "PUT ", "DELETE "];
+const API: &str = "/api/v1";
+/// The fields of an answer that hold sentences. Names, files and what an app sent are in others.
+const SENTENCES: [&str; 4] = ["detail", "fix", "says", "why"];
+/// Beside a command that no tool stands for.
+const BY_HAND: &str = "(no tool does this: a person types it)";
+
+/// Puts tools in the place of requests and commands in every sentence of an answer.
+pub fn in_tools(answer: &mut Value) {
+    match answer {
+        Value::Array(all) => all.iter_mut().for_each(in_tools),
+        Value::Object(fields) => {
+            for (name, value) in fields {
+                if SENTENCES.contains(&name.as_str()) {
+                    each_text(value);
+                }
+                in_tools(value);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn each_text(value: &mut Value) {
+    match value {
+        Value::String(text) => *text = with_tools(text),
+        Value::Array(all) => all.iter_mut().for_each(each_text),
+        _ => {}
+    }
+}
+
+pub fn with_tools(text: &str) -> String {
+    let mut told = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((before, request, after)) = next_request(rest) {
+        told.push_str(before);
+        told.push_str(&tool_for(request));
+        // The command that does the same, which stands beside many of them.
+        rest = after;
+        if let Some((_, after)) = after
+            .strip_prefix("\", or \"hallkeep ")
+            .and_then(|command| command.split_once('"'))
+        {
+            told.push('"');
+            rest = after;
+        }
+    }
+    told.push_str(rest);
+    commands_in(&told)
+}
+
+/// The first request in a text, with what is before and after it.
+fn next_request(text: &str) -> Option<(&str, &str, &str)> {
+    let (at, _) = text.match_indices(API).find(|(at, _)| {
+        let before = text.get(..*at).unwrap_or_default();
+        METHODS.iter().any(|method| before.ends_with(method))
+    })?;
+    let before = text.get(..at)?;
+    let method = METHODS.iter().find(|method| before.ends_with(*method))?;
+    let begins = at - method.len();
+    let path = text.get(at..)?;
+    let ends = path
+        .find(|letter: char| letter.is_whitespace() || "\"`".contains(letter))
+        .unwrap_or(path.len());
+    // At the end of a sentence that has no quotes around it.
+    let path = path
+        .get(..ends)?
+        .trim_end_matches(['.', ',', ';', ':', ')']);
+    let ends = at + path.len();
+    Some((
+        text.get(..begins)?,
+        text.get(begins..ends)?,
+        text.get(ends..)?,
+    ))
+}
+
+/// The commands between quotes.
+fn commands_in(text: &str) -> String {
+    let parts: Vec<_> = text.split('"').collect();
+    let mut told = String::with_capacity(text.len());
+    let mut skip_quote = false;
+    for (place, part) in parts.iter().enumerate() {
+        if place > 0 && !std::mem::take(&mut skip_quote) {
+            told.push('"');
+        }
+        // Every second one stands between two.
+        let is_command = place % 2 == 1 && part.starts_with("hallkeep ");
+        match TOOLS_OF_COMMANDS
+            .iter()
+            .find(|(command, _)| is_command && part.starts_with(command))
+        {
+            // The same twice is once enough.
+            Some((_, tool))
+                if told.contains(&format!("\"{tool}\"")) && told.ends_with(", or \"") =>
+            {
+                told.truncate(told.len() - ", or \"".len());
+                skip_quote = true;
+            }
+            Some((_, tool)) => told.push_str(tool),
+            None => told.push_str(part),
+        }
+        let was_command = place > 1
+            && place % 2 == 0
+            && parts.get(place - 1).is_some_and(|before| {
+                before.starts_with("hallkeep ")
+                    && !TOOLS_OF_COMMANDS
+                        .iter()
+                        .any(|(command, _)| before.starts_with(command))
+            });
+        if was_command {
+            told.truncate(told.len() - part.len());
+            told.push_str(&format!(" {BY_HAND}{part}"));
+        }
+    }
+    told
+}
+
+const TOOLS_OF_COMMANDS: [(&str, &str); 9] = [
+    ("hallkeep access grant", "give_access"),
+    ("hallkeep access remove", "end_access"),
+    ("hallkeep app add", "add_app"),
+    ("hallkeep app change", "plan_changes"),
+    ("hallkeep front-check add", "plan_changes"),
+    ("hallkeep person invite", "invite_person"),
+    ("hallkeep plan", "plan_changes"),
+    ("hallkeep export", "what_is_here with what=file"),
+    ("hallkeep explain", "explain_sign_in"),
+];
+
+/// The tool that sends this request, or the command where there is none.
+pub fn tool_for(request: &str) -> String {
+    let told = known(request);
+    told.unwrap_or_else(|| "a request of the API that no tool sends".to_owned())
+}
+
+fn known(request: &str) -> Option<String> {
+    let (method, path) = request.split_once(' ')?;
+    if path == "/api/v1/me" {
+        return Some("what_is_here".to_owned());
+    }
+    let inside = path.strip_prefix("/api/v1/organizations/")?;
+    let (_, inside) = inside.split_once('/')?;
+    let (inside, query) = inside.split_once('?').unwrap_or((inside, ""));
+    let shows = |what: &str| format!("what_is_here with what={what}");
+    let with = |tool: &str| {
+        if query.is_empty() {
+            tool.to_owned()
+        } else {
+            format!("{tool} with {}", query.replace('&', " and "))
+        }
+    };
+    let parts: Vec<_> = inside.split('/').collect();
+    Some(match (method, parts.as_slice()) {
+        ("GET", ["explanation"]) => with("explain_sign_in"),
+        ("GET", ["audit-log"]) => with("search_log"),
+        ("GET", ["audit-log", "export"]) => "search_log".to_owned(),
+        ("GET", ["apps", app, "people"]) => format!("who_can_use with app={app}"),
+        // Only a file has them.
+        ("GET", ["apps", _, "roles"]) | ("GET", ["export"]) => shows("file"),
+        ("GET", ["apps", app, "organizations"]) => format!("hallkeep app opened-to {app}"),
+        ("GET", ["apps-from-others"]) => "hallkeep app from-others".to_owned(),
+        ("GET", ["offers"]) => "hallkeep offer list".to_owned(),
+        ("GET", ["apps", ..]) => shows("apps"),
+        // Who is in it is told with each person.
+        ("GET", ["groups", _, "members"]) | ("GET", ["people", ..]) => shows("people"),
+        ("GET", ["groups", ..]) => shows("groups"),
+        ("GET", ["invitations", ..]) => shows("invitations"),
+        ("GET", ["keys" | "agents", ..]) => shows("keys"),
+        ("GET", ["rules"]) => shows("rules"),
+        ("GET", ["approvals", ..]) => shows("waiting"),
+        ("GET", ["access"]) => "who_can_use".to_owned(),
+        ("GET", ["mail"]) => "hallkeep mail show".to_owned(),
+        ("POST", ["apps"]) => "add_app".to_owned(),
+        ("POST", ["access"]) => "give_access".to_owned(),
+        ("DELETE", ["access", ..]) => "end_access".to_owned(),
+        ("POST", ["invitations"]) => "invite_person".to_owned(),
+        ("POST", ["invitations", _, "send-again"]) => "invite_person with new_link".to_owned(),
+        ("POST", ["plans", _, "apply"]) => "apply_plan".to_owned(),
+        ("POST", ["plans"])
+        | ("POST", ["groups", ..] | ["apps", _, "roles"] | ["apps", _, "front-check"])
+        | ("PATCH", ["rules"] | ["groups", ..] | ["apps", ..] | [""]) => "plan_changes".to_owned(),
+        // What a person has to do by hand, or no file can say.
+        ("POST", ["people", person, "roles"]) => format!("hallkeep person give-role {person}"),
+        ("DELETE", ["people", person]) => format!("hallkeep person end {person}"),
+        ("PATCH", ["mail"]) => "hallkeep mail change".to_owned(),
+        ("POST", ["keys"]) => "hallkeep key create".to_owned(),
+        ("POST", ["apps", app, "secret"]) => format!("hallkeep app new-secret {app}"),
+        ("POST", ["apps", app, "front-check", "proxy-key"]) => {
+            format!("hallkeep front-check new-key {app}")
+        }
+        ("POST", ["apps", app, "offers"]) => format!("hallkeep offer make {app} --to"),
+        ("DELETE", ["apps", app, "organizations", ..]) => format!("hallkeep app close {app} --to"),
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::Path;
+
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_request_is_told_as_the_tool_that_sends_it() {
+        for (said, told) in [
+            (
+                "See \"GET /api/v1/organizations/{organization}/people\".",
+                "See \"what_is_here with what=people\".",
+            ),
+            (
+                "Give access: \"POST /api/v1/organizations/x/access\" with {\"app\": \"a\"}, or \"hallkeep access grant --app a\".",
+                "Give access: \"give_access\" with {\"app\": \"a\"}.",
+            ),
+            (
+                "Add it: \"POST /api/v1/organizations/x/apps/a/front-check\", or \"hallkeep front-check add a --host ...\". Then go on.",
+                "Add it: \"plan_changes\". Then go on.",
+            ),
+            (
+                "Make another: \"POST /api/v1/organizations/x/apps/a/secret\", or \"hallkeep app new-secret a\". The one before stops.",
+                "Make another: \"hallkeep app new-secret a\" (no tool does this: a person types it). The one before stops.",
+            ),
+            (
+                "\"GET /api/v1/organizations/x/explanation?reference=8AJ5-GNYW\" explains it.",
+                "\"explain_sign_in with reference=8AJ5-GNYW\" explains it.",
+            ),
+            (
+                "Ask \"GET /api/v1/organizations/x/explanation?person=PERSON&app=APP\".",
+                "Ask \"explain_sign_in with person=PERSON and app=APP\".",
+            ),
+            (
+                "\"GET /api/v1/organizations/x/audit-log?kind=tries_refused\" shows it.",
+                "\"search_log with kind=tries_refused\" shows it.",
+            ),
+            (
+                "It is as GET /api/v1/me gives. Then `PATCH /api/v1/organizations/x/rules`.",
+                "It is as what_is_here gives. Then `plan_changes`.",
+            ),
+            (
+                "Type \"hallkeep vouch\" at the machine, or \"hallkeep plan\".",
+                "Type \"hallkeep vouch\" (no tool does this: a person types it) at the machine, or \"plan_changes\".",
+            ),
+            ("Send \"to\" again.", "Send \"to\" again."),
+            ("It is called \"hallkeep\".", "It is called \"hallkeep\"."),
+            (
+                "See \"POST /api/v1/unheard-of\".",
+                "See \"a request of the API that no tool sends\".",
+            ),
+        ] {
+            assert_eq!(with_tools(said), told);
+        }
+    }
+
+    #[test]
+    fn sentences_are_told_in_tools_and_names_are_left() {
+        let request = "\"GET /api/v1/me\"";
+        let mut answer = json!({
+            "name": request, "text": request, "detail": request,
+            "fix": { "detail": request, "path": "/api/v1/me" },
+            "approval": { "says": [request, request] }, "notes": [{ "fix": request }],
+        });
+        in_tools(&mut answer);
+        let tool = "\"what_is_here\"";
+        assert_eq!(
+            answer,
+            json!({
+                "name": request, "text": request, "detail": tool,
+                "fix": { "detail": tool, "path": "/api/v1/me" },
+                "approval": { "says": [tool, tool] }, "notes": [{ "fix": tool }],
+            })
+        );
+    }
+
+    /// The sentences of the API, wherever it says them: each request in them is one that is known here.
+    #[test]
+    fn every_request_that_the_api_names_has_a_tool_or_a_command() {
+        fn read(folder: &Path, unknown: &mut Vec<String>, seen: &mut usize) {
+            for one in fs::read_dir(folder).unwrap() {
+                let path = one.unwrap().path();
+                if path.is_dir() {
+                    read(&path, unknown, seen);
+                    continue;
+                }
+                // The description is read by programs and not in an answer.
+                if path.ends_with("description.rs") || path.ends_with("tests.rs") {
+                    continue;
+                }
+                let text = fs::read_to_string(&path).unwrap();
+                let code = text.lines().take_while(|line| *line != "#[cfg(test)]");
+                for line in code.filter(|line| !line.trim_start().starts_with("//")) {
+                    let line = line
+                        .replace("{{", "{")
+                        .replace("}}", "}")
+                        .replace("\\\"", "\"");
+                    let mut rest = line.as_str();
+                    while let Some((_, request, after)) = next_request(rest) {
+                        *seen += 1;
+                        // One of any list, which its caller fills in.
+                        if known(request).is_none() && !request.ends_with("/{list}") {
+                            unknown.push(request.to_owned());
+                        }
+                        rest = after;
+                    }
+                }
+            }
+        }
+        let api = Path::new(env!("CARGO_MANIFEST_DIR")).join("../api/src");
+        let (mut unknown, mut seen) = (Vec::new(), 0);
+        read(&api, &mut unknown, &mut seen);
+        assert!(seen > 30, "{seen}");
+        assert_eq!(unknown, Vec::<String>::new());
+    }
+}

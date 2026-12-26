@@ -2,6 +2,8 @@
 
 An AI model that speaks the Model Context Protocol (MCP) can run an organization with ten tools. There are two ways in. Neither lets it do more than the key or the person behind it, and what is risky [waits for a person](../approval/README.md) here too.
 
+This page is one of several. The others, and all that the links here lead to, are at https://github.com/Zabaca/hallkeep. [examples/grafana](../../examples/grafana/README.md) there has every setting that an app needs, with Grafana as the app.
+
 ## With a key, on your own machine
 
 ```sh

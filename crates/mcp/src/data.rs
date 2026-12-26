@@ -62,6 +62,11 @@ pub fn words(text: &str) -> String {
     cut(&clean(text), 2 * LONGEST_SENTENCE)
 }
 
+/// The same as a value.
+pub fn plain_words(text: &str) -> Value {
+    words(text).into()
+}
+
 /// What Hallkeep says is wrong. Where it names something of others, such as a file, that stands in quotes,
 /// and then all of it is marked.
 pub fn said(text: &str) -> Value {

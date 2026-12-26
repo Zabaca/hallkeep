@@ -4,6 +4,8 @@
 
 use serde_json::{Value, json};
 
+use crate::requests::{in_tools, with_tools};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Method {
     Get,
@@ -91,7 +93,16 @@ pub(crate) async fn change<A: Asks>(asks: &A, ask: Ask) -> Result<Answer, NotDon
         !part.is_empty() && letters.all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
     };
     if ask.path.iter().all(is_name) {
-        asks.send(ask).await
+        let mut done = asks.send(ask).await;
+        // Here, where every answer comes by, its sentences are put in the words of these tools.
+        match &mut done {
+            Ok(answer) => {
+                in_tools(&mut answer.said);
+                answer.warning = answer.warning.as_deref().map(with_tools);
+            }
+            Err(NotDone::Waits(said) | NotDone::Refused(said)) => in_tools(said),
+        }
+        done
     } else {
         // It is not repeated: it can be a secret, given in the wrong place.
         Err(NotDone::refused(

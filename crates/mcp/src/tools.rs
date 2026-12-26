@@ -10,7 +10,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
 use crate::asks::{Answer, Ask, Asks, NotDone, ask, change};
-use crate::data::{address, file, plain, sentence, theirs, words};
+use crate::data::{address, file, plain, plain_words, sentence, theirs, words};
+use crate::requests::tool_for;
 
 /// What a model is told before it has used any tool.
 pub const INSTRUCTIONS: &str = "\
@@ -151,7 +152,8 @@ struct GiveAccess {
     group: Option<String>,
     /// The person who gets it: their email address or their id. Give this or `group`.
     person: Option<String>,
-    /// What it makes them in the app: one of the app's own roles. Most apps have none.
+    /// What it makes them in the app: the short name of one of the app's own roles. Most apps have none.
+    /// what_is_here with what=file shows those of each app, and plan_changes makes them.
     role: Option<String>,
 }
 
@@ -549,19 +551,19 @@ pub fn waits(said: &Value) -> Value {
     answer
 }
 
-/// A mistake, with what to do in the words of these tools.
+/// A mistake, with what to do.
 pub fn mistake(said: &Value) -> Value {
     let mut shown = json!({
         "code": plain(text(said, "/code")),
         "says": crate::data::said(text(said, "/detail")),
-        "fix": words(&with_tools(text(said, "/fix"))),
+        "fix": words(text(said, "/fix")),
     });
     let faults: Vec<_> = items(said, "/faults")
         .map(|fault| {
             let mut one = json!({
                 "at": words(text(fault, "/field")),
                 "says": crate::data::said(text(fault, "/detail")),
-                "fix": words(&with_tools(text(fault, "/fix"))),
+                "fix": words(text(fault, "/fix")),
             });
             if let Some(line) = fault.get("line").filter(|line| line.is_u64()) {
                 put(&mut one, "line", line.clone());
@@ -573,46 +575,6 @@ pub fn mistake(said: &Value) -> Value {
         put(&mut shown, "faults", faults.into());
     }
     shown
-}
-
-/// The API's advice names its own requests in quotes. Whoever reads it here has tools.
-fn with_tools(fix: &str) -> String {
-    let parts: Vec<_> = fix
-        .split('"')
-        .map(|part| {
-            let request = part.split_once(' ').filter(|(method, path)| {
-                ["GET", "POST", "PATCH", "DELETE"].contains(method) && path.starts_with("/api/")
-            });
-            request.map_or(part, |(method, path)| tool_for(method, path))
-        })
-        .collect();
-    parts.join("\"")
-}
-
-fn tool_for(method: &str, path: &str) -> &'static str {
-    let inside = path.split('/').skip(5).collect::<Vec<_>>();
-    match (method, inside.as_slice()) {
-        ("GET", ["apps", _, "people", ..]) => "who_can_use",
-        ("GET", ["apps", ..]) => "what_is_here with what=apps",
-        ("GET", ["groups", ..]) => "what_is_here with what=groups",
-        ("GET", ["people", ..]) => "what_is_here with what=people",
-        ("GET", ["invitations", ..]) => "what_is_here with what=invitations",
-        ("POST", ["invitations"]) => "invite_person",
-        ("POST", ["invitations", _, "send-again"]) => "invite_person with new_link",
-        ("GET", ["keys" | "agents", ..]) => "what_is_here with what=keys",
-        ("GET", ["rules", ..]) => "what_is_here with what=rules",
-        ("GET", ["approvals", ..]) => "what_is_here with what=waiting",
-        ("GET", ["export", ..]) => "what_is_here with what=file",
-        ("GET", ["audit-log", ..]) => "search_log",
-        ("GET", ["explanation"]) => "explain_sign_in",
-        ("GET", _) => "what_is_here",
-        ("POST", ["apps"]) => "add_app",
-        ("POST", ["access"]) => "give_access",
-        ("DELETE", ["access", ..]) => "end_access",
-        ("POST", ["plans", _, "apply"]) => "apply_plan",
-        // Whatever else changes something is a line in a file, or for a person.
-        _ => "plan_changes",
-    }
 }
 
 fn is_id(sent: &str) -> bool {
@@ -789,6 +751,10 @@ async fn overview<A: Asks>(asks: &A) -> Done {
 fn app(value: &Value) -> Value {
     let mut shown = short(value);
     put(&mut shown, "id", plain(text(value, "/id")));
+    let client = text(value, "/oidc/client_id");
+    if !client.is_empty() {
+        put(&mut shown, "client_id", plain(client));
+    }
     if value.get("enabled") == Some(&Value::Bool(false)) {
         put(&mut shown, "turned_off", true.into());
     }
@@ -837,11 +803,7 @@ fn opening(value: &Value) -> Value {
     let why = text(value, "/reason/detail");
     if !opens && !why.is_empty() {
         put(&mut shown_as, "why_not", sentence(why));
-        put(
-            &mut shown_as,
-            "fix",
-            sentence(&with_tools(text(value, "/reason/fix"))),
-        );
+        put(&mut shown_as, "fix", sentence(text(value, "/reason/fix")));
     }
     shown_as
 }
@@ -940,7 +902,8 @@ async fn explain_sign_in<A: Asks>(asks: &A, sent: ExplainSignIn) -> Done {
             "says": sentence(text(&told, "/fix/detail")),
             "who": plain(text(&told, "/fix/who")),
             "with": shown(&told, "/fix/requests", |request| {
-                tool_for(text(request, "/method"), text(request, "/path")).into()
+                let request = format!("{} {}", text(request, "/method"), text(request, "/path"));
+                plain_words(&tool_for(&request))
             }),
         });
         put(&mut answer, "fix", fix);
@@ -949,6 +912,8 @@ async fn explain_sign_in<A: Asks>(asks: &A, sent: ExplainSignIn) -> Done {
         } else {
             "Somebody else has to mend this: who says who. Tell them what the fix says."
         }
+    } else if items(&told, "/notes").any(|note| text(note, "/code") == "app_turned_away") {
+        "Nothing about this person has to be mended. The app itself was turned away, as the notes say."
     } else {
         "There is nothing to mend."
     };
@@ -1003,7 +968,7 @@ async fn search_log<A: Asks>(asks: &A, sent: SearchLog) -> Done {
     let list = ask(asks, list).await?;
     let mut answer = json!({
         "entries": shown(&list, "/items", entry),
-        "next": "Search again with kind, who, about or a time to see less, or send what is under more as after for older entries.",
+        "next": "Search again with kind, who, about or a time to see less, or send what is under more as after for older entries. explain_sign_in takes the reference of an entry about a sign-in.",
     });
     with_more(&mut answer, &list);
     Ok(answer)
@@ -1019,6 +984,10 @@ fn entry(value: &Value) -> Value {
             "name": theirs(text(value, "/actor/name")),
         },
     });
+    let reference = text(value, "/reference");
+    if !reference.is_empty() {
+        put(&mut shown, "reference", plain(reference));
+    }
     for (field, at) in [
         ("on_word_of", "/on_word_of/name"),
         ("approved_by", "/approved_by/name"),
@@ -1029,6 +998,21 @@ fn entry(value: &Value) -> Value {
         }
     }
     shown
+}
+
+/// What to enter instead when Hallkeep's address is this machine's own name for itself, which in a
+/// container is the container.
+fn in_a_container(issuer: &str) -> Option<String> {
+    let (way, rest) = issuer.split_once("://")?;
+    let port = ["localhost", "127.0.0.1", "[::1]"]
+        .iter()
+        .find_map(|here| rest.strip_prefix(here))?;
+    if !port.is_empty() && !port.starts_with(':') {
+        return None;
+    }
+    Some(format!(
+        "This Hallkeep is at the address by which a machine calls itself, and in a container that is the container. The app then reaches it at {way}://host.docker.internal{port}, or by the name of its container in the same network. Enter token_address, userinfo_address and keys_address with that, one by one, and leave discovery_address out. issuer and authorization_address stay as they are, because the browser goes there. The three answer by any of these names."
+    ))
 }
 
 async fn add_app<A: Asks>(asks: &A, sent: AddApp) -> Done {
@@ -1057,7 +1041,11 @@ async fn add_app<A: Asks>(asks: &A, sent: AddApp) -> Done {
         "issuer": at("/issuer"),
         "discovery_address": at("/discovery_address"),
         "client_id": plain(text(settings, "/client_id")),
-        "scopes": shown(settings, "/scopes", |scope| plain(text(scope, ""))),
+        "scopes": {
+            "enough_for_most": "openid profile email",
+            "groups": "add it if the app is to know the short names of their groups",
+            "roles": "add it if the app is to know what they are in it, by the roles that it has here",
+        },
         "if_it_does_not_find_the_rest_itself": {
             "authorization_address": at("/authorization_address"),
             "token_address": at("/token_address"),
@@ -1065,6 +1053,9 @@ async fn add_app<A: Asks>(asks: &A, sent: AddApp) -> Done {
             "keys_address": at("/keys_address"),
         },
     });
+    if let Some(there) = in_a_container(text(settings, "/issuer")) {
+        put(&mut enter, "if_the_app_runs_in_a_container", there.into());
+    }
     let next = if secret.is_empty() {
         "Enter these in the app's own settings. Then let people in with give_access: nobody can open it yet."
     } else {
@@ -1133,7 +1124,7 @@ async fn give_access<A: Asks>(asks: &A, sent: GiveAccess) -> Done {
     let answer = json!({
         "done": true,
         "access": access(&given),
-        "next": "They can open it now. who_can_use shows everyone who can.",
+        "next": "They can open it as soon as the app itself is connected: until its settings from add_app are in it, nobody gets in. who_can_use shows everyone who can.",
     });
     Ok(warned(answer, warning))
 }
