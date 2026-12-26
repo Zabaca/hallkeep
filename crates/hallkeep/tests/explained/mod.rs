@@ -2088,6 +2088,13 @@ async fn a_test_sign_in_shows_what_the_app_would_be_told_and_makes_nothing() {
     let styles = world.server.browser().get(styles).await;
     assert!(styles.header("cache-control").contains("immutable"));
 
+    // Nor is an address missed that the app does not ask for.
+    let sent = world.wiki.asking(&[("scope", "openid profile")]);
+    let own = world.try_link(&format!("--sent '{ISSUER}{sent}'"));
+    let page = world.tries(&mut browser, &own).await;
+    assert!(page.body.contains("<dt>name</dt>"), "{}", page.body);
+    assert!(!page.body.contains("asks for your email address"));
+
     // What it shows is what the app gets once they come.
     let told = world.helper.explain(ROBIN);
     world.helper.mends(&told);
