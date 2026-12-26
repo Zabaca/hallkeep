@@ -7,9 +7,10 @@
 #
 # It goes in two passes, both with the tests of the whole workspace. The first uses nextest, which
 # stops at the first test that fails, where `cargo test` finishes the test program it is in, and runs
-# the quick ones first (.config/nextest.toml). What it did not catch goes to the second, which uses
-# `cargo test` and alone says what survived. Without nextest, or with arguments that choose the tests
-# (`--test-package`, `--test-workspace`, `--test-tool`, or anything after `--`), there is only the second.
+# first the tests that are named after the files of these mutants, then the quick ones
+# (.config/nextest.toml). What it did not catch goes to the second, which uses `cargo test` and alone
+# says what survived. Without nextest, or with arguments that choose the tests (`--test-package`,
+# `--test-tool`, anything after `--` and the like), there is only the second.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -34,6 +35,8 @@ if ! command -v cargo-nextest >/dev/null; then
 fi
 # Each verdict is printed as it comes, so the log of a run that was cut off says what it judged.
 say="--caught --unviable"
+baseline="--baseline=skip"
+limit=yes
 unsharded=(--in-diff target/mutants.diff)
 value=
 for argument in "$@"; do
@@ -44,9 +47,11 @@ for argument in "$@"; do
   case "$argument" in
     --shard) value=yes ;;
     --shard=*) ;;
-    # Given twice they are an error.
+    # Given twice, these are an error.
+    --baseline | --baseline=*) baseline= unsharded+=("$argument") ;;
+    -t | --timeout | --timeout=*) limit= unsharded+=("$argument") ;;
     -v | --caught | -V | --unviable) say= unsharded+=("$argument") ;;
-    -- | --list | --list-files | --check | --test-package | --test-package=* | --test-workspace | --test-workspace=* | --test-tool | --test-tool=*)
+    -- | --list | --list-files | --check | --cargo-test-arg | --cargo-test-arg=* | --test-package | --test-package=* | --test-workspace | --test-workspace=* | --test-tool | --test-tool=*)
       passes=1
       break
       ;;
@@ -72,11 +77,33 @@ export HALLKEEP_TEST_DATABASE_URL
 
 if [ "$passes" -eq 2 ]; then
   echo "== First pass: with nextest, until one test fails"
+  # The tests of crates/store/src/plans/setup.rs have `plans` and `setup` in their names, and so have
+  # many elsewhere that are about the same.
+  names="$(sed -nE 's#^crates/[^/]+/src/([^:]+)\.rs:.*#\1#p' target/mutants.first/share.txt |
+    tr '/' '\n' | sort -u | sed -E '/^(lib|main|mod)$/d; s/.*/test(~&)/' | paste -sd '|' -)"
+  {
+    cat .config/nextest.toml
+    if [ -n "$names" ]; then
+      printf '\n[[profile.mutants.overrides]]\nfilter = "%s"\npriority = 100\n' "$names"
+    fi
+  } >target/mutants.first/nextest.toml
+
+  # A test that fails on the code as it is would make every mutant look caught. cargo mutants tries
+  # beforehand only the tests of the crates that it changes, so this tries them all.
+  export NEXTEST_PROFILE=mutants
+  config="--config-file=$PWD/target/mutants.first/nextest.toml"
+  cargo test --quiet --workspace --no-run
+  SECONDS=0
+  if ! cargo nextest run --workspace "$config"; then
+    echo "scripts/mutants: tests fail on the code as it is, so nothing is judged." >&2
+    exit 4
+  fi
+  # Running into the limit decides nothing in this pass, so twice what they took is enough.
+  [ -z "$limit" ] || limit="--timeout=$((SECONDS > 150 ? SECONDS * 2 : 300))"
+
   code=0
-  # Running into the limit decides nothing here, so it is shorter, in seconds.
-  NEXTEST_PROFILE=mutants CARGO_MUTANTS_MINIMUM_TEST_TIMEOUT=300 cargo mutants \
-    --in-diff target/mutants.diff --test-tool nextest --output target/mutants.first \
-    $say "$@" || code=$?
+  cargo mutants --in-diff target/mutants.diff --output target/mutants.first $say $baseline $limit \
+    --test-tool nextest --cargo-test-arg="$config" "$@" || code=$?
   # 2 is a survivor and 3 one that ran into the limit. Anything else judged nothing.
   case "$code" in
     0 | 2 | 3) ;;
