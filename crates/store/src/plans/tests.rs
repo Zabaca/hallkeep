@@ -1275,23 +1275,17 @@ async fn a_long_plan_makes_room_for_an_end() {
     let alone = store.apply_plan(&operator, made.id, now()).await;
     let too_long = Error::from(PlanFailure::TooLong);
     assert_eq!(alone.unwrap_err(), too_long);
-    fixture
-        .database
-        .run("DROP TRIGGER slow_log ON audit_log")
-        .await;
+    // It has been given up, and may still sleep. This waits for that, or it would be taken for the next.
+    let it_is_over =
+        "BEGIN; LOCK TABLE groups, managed; DROP TRIGGER slow_log ON audit_log; COMMIT";
+    fixture.database.run(it_is_over).await;
 
     let applies = {
         let (store, by) = (store.clone(), operator.clone());
         tokio::spawn(async move { store.apply_plan(&by, made.id, now()).await })
     };
-    // Later than any plan is left alone. What is left of this one is longer than an end waits.
-    let at_work = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()
-        AND wait_event = 'PgSleep' AND now() - xact_start > interval '0.6 s'";
-    until("the plan is at work", async || {
-        assert!(!applies.is_finished());
-        fixture.database.value(at_work).await != "0"
-    })
-    .await;
+    // It has begun something, and what is left of it is longer than an end waits.
+    fixture.database.until_one_sleeps().await;
     let ended = store.end_key(&operator, stolen, now()).await;
     assert!(ended.is_ok(), "{ended:?}");
     assert_eq!(applies.await.unwrap().unwrap_err(), Error::Busy);
