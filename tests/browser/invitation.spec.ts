@@ -123,6 +123,39 @@ test("somebody new joins with a password where no passkey counts", async ({
   await expect(sams).toHaveURL(`${hallkeep.address}/apps`);
 });
 
+test("whoever says that no address is theirs alone makes a passkey to join", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  await setUp(hallkeep, page);
+  const db = hallkeep.database;
+  hallkeep.run("vouch", "robin@example.com", "--yes");
+  const made = hallkeep.run("organization", "create", "Southwind", "--owner", "work@example.com");
+  await db`INSERT INTO passwords (person_id, hash, changed_at)
+    SELECT person_id, 'none', now() - interval '1 day' FROM passkeys`;
+  await db`UPDATE organizations SET rules = ${db.json({ methods: ["passkey", "password"], second_step: false })}`;
+  await db`DELETE FROM passkeys`;
+  await page.goto(linkIn(made));
+  const theirs = page.getByRole("checkbox", { name: /^robin@example.com/ });
+  const myself = page.getByRole("checkbox", { name: /myself/ });
+  await expect(theirs).not.toBeChecked();
+  // The browser says that the box about what they made is missing.
+  await page.getByRole("button", { name: "Join as Robin Vega" }).click();
+  expect(await myself.evaluate((box: HTMLInputElement) => box.validity.valueMissing)).toBe(true);
+  await myself.check();
+  await page.getByRole("button", { name: "Join as Robin Vega" }).click();
+  await expect(page.getByText("You ticked no other address")).toBeVisible();
+  await expect(theirs).toHaveCount(0);
+  await page.getByRole("button", { name: "Make a passkey and join" }).click();
+  await expect(page.getByRole("alert")).toContainText("First look at how you sign in");
+  await myself.check();
+  await page.getByRole("button", { name: "Make a passkey and join" }).click();
+  await expect(page).toHaveURL(new RegExp(`^${hallkeep.address}/console`));
+  const [left] = await db`SELECT count(verified_at)::int AS count FROM person_emails`;
+  expect(left?.count).toBe(0);
+});
+
 for (const colorScheme of ["light", "dark"] as const) {
   for (const width of [360, 1440]) {
     test(`an invitation at ${width} px in ${colorScheme}`, async ({

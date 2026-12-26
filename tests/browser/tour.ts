@@ -127,6 +127,14 @@ export async function tour(hallkeep: Hallkeep, page: Page, at: (name: string) =>
   const made = hallkeep.run("organization", "create", "Harbor Books", "--owner", "books@example.com");
   await page.goto(linkIn(made));
   await at("join");
+  await db`DELETE FROM passkeys`;
+  await page.reload();
+  await at("join-needs-one");
+  await page.getByRole("checkbox", { name: /myself/ }).check();
+  await at("join-ticked");
+  await press("Join as Robin Vega");
+  await page.getByText("You ticked no other address").waitFor();
+  await at("join-none");
   await open("/apps");
   await press("Sign out");
   hallkeep.manage("northwind-dental");
@@ -139,6 +147,10 @@ export async function tour(hallkeep: Hallkeep, page: Page, at: (name: string) =>
   await page.getByLabel("Your new password").fill("sam@example.com");
   await press("Join and sign in");
   await at("join-password-mistake");
+  // A link that was passed on does less.
+  await db`UPDATE organizations SET rules = '{"methods": ["password"]}' WHERE name = 'northwind-dental'`;
+  await page.goto(linkIn(hallkeep.run("person", "invite", "kim@example.com", "--by-hand")));
+  await at("invitation-by-hand");
   // An owner whom only a code by mail would let in, and who gets none.
   await db`UPDATE organizations SET rules = '{"methods": ["email_code"]}' WHERE name = 'northwind-dental'`;
   await db`UPDATE person_emails SET verified_at = NULL`;

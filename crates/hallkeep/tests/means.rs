@@ -963,7 +963,6 @@ async fn how_one_signs_in_is_changed_only_right_after_signing_in() {
         "/ways-in/password/remove".to_owned(),
         "/ways-in/second-step/remove".to_owned(),
         "/ways-in/recovery-codes".to_owned(),
-        format!("/ways-in/addresses/{nobody}"),
         format!("/ways-in/codes/{nobody}"),
         "/ways-in/second-step".to_owned(),
     ] {
@@ -982,6 +981,10 @@ async fn how_one_signs_in_is_changed_only_right_after_signing_in() {
         assert!(page.body.contains("href=\"/ways-in\""), "{path}");
         assert!(!page.body.contains("Load the page again"), "{path}");
     }
+    // The page of their apps leads to this one too, so whoever presses its button is asked to sign in.
+    let path = format!("/ways-in/addresses/{nobody}");
+    let sent = place.browser.send_in(&path, &form, &[]).await;
+    assert_eq!(sent.onward(), "/sign-in?then=ways-in");
     for (path, then) in [
         ("/ways-in", "ways-in"),
         ("/passkeys/new", "passkey"),

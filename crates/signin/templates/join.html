@@ -1,7 +1,7 @@
 {% extends "door.html" %}
 {% macro show_address() %}{% if !is_theirs && !is_taken && sends_mail %}<form method="post" action="{{ frame.issuer }}/invitation/{{ link }}/address"><input type="hidden" name="form" value="{{ frame.form }}"><input type="hidden" name="session" value="{{ session }}"><button class="b">First send me a code</button></form>
 {% endif %}{% endmacro %}
-{% macro mine() %}{% if !opens.addresses.is_empty() %}<fieldset class="f choice">
+{% macro mine() %}{% if !opens.addresses.is_empty() %}<fieldset class="f choice asked">
 <legend>What else opens your account</legend>
 <p class="hint">It would open what you have at {{ invited.to }} too. An admin elsewhere can have set it up, so tick only what is really yours.</p>
 {% if !keeps_none %}{% for (id, address) in &opens.addresses %}<label><input type="checkbox" name="mine-{{ id }}" value="yes"><span><b class="address">{{ address }}</b><small>This is mine, and only I read its mail.</small></span></label>

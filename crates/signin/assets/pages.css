@@ -341,6 +341,26 @@ code {
 .choice input:checked {
   border-width: 0.4375rem;
 }
+.choice input[type="checkbox"] {
+  display: grid;
+  place-items: center;
+  border-radius: 0.3125rem;
+}
+.choice input[type="checkbox"]:checked {
+  border-width: 2px;
+  background: var(--on-accent);
+}
+.choice input[type="checkbox"]:checked::before {
+  width: 0.875rem;
+  height: 0.875rem;
+  background: var(--accent);
+  clip-path: polygon(14% 47%, 0 62%, 38% 98%, 100% 22%, 85% 8%, 37% 68%);
+  content: "";
+}
+.big + form,
+.asked {
+  margin-top: var(--space-5);
+}
 .choice small {
   display: block;
   font-size: var(--text-small);
@@ -378,6 +398,9 @@ code {
 }
 .note b {
   display: block;
+}
+.note form {
+  margin-top: var(--space-3);
 }
 .unseen {
   position: absolute;
