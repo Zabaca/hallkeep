@@ -637,7 +637,8 @@ fn judge_trying(
         app.serves.insert(owner);
     }
     for member in &mut mended.memberships {
-        if member.organization == owner && member.access.is_empty() {
+        if member.organization == owner {
+            // Beside access that they have, this adds nothing.
             member.access.push(None);
         }
     }

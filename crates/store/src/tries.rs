@@ -1514,9 +1514,12 @@ mod tests {
         // None of them is as good as new yet.
         note(2, start);
         assert_eq!(kept(), (11 * 1001, 2 * MOST));
-        note(8, start + Duration::DAY);
+        // The moment in which each network is as good as new, after one entry that was written down.
+        let is_new = start - NOTED.every * (NOTED.at_once - 2)
+            + NOTED_OF_STRANGERS.every * NOTED_OF_STRANGERS.at_once;
+        note(8, is_new);
         assert_eq!(kept(), (19 * 1001, 2 * MOST));
-        note(1, start + Duration::DAY);
+        note(1, is_new);
         let (there, again_at) = kept();
         assert!(
             there < 10 * 1001 && again_at < 2 * MOST,

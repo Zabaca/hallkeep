@@ -131,16 +131,18 @@ pub fn known_words(sent: &str, known: &[&str]) -> String {
         }
     };
     let (mut shown, mut rest) = (String::new(), sent);
-    while !rest.is_empty() {
+    let first_mark = |text: &str| {
         let marks = BETWEEN.into_iter();
-        let marks = marks.filter_map(|mark| rest.find(mark).map(|at| (at, mark)));
-        let (ends, mark) = marks.min().unwrap_or((rest.len(), ""));
+        let marks = marks.filter_map(|mark| text.find(mark).map(|at| (at, mark)));
+        marks.min()
+    };
+    while let Some((ends, mark)) = first_mark(rest) {
         let (before, after) = rest.split_at(ends);
         shown.push_str(&word(before));
         shown.push_str(mark);
         rest = after.strip_prefix(mark).unwrap_or_default();
     }
-    shown
+    shown + &word(rest)
 }
 
 /// What apps call the pages that people come back to. A part of a path is kept when it is one of these:

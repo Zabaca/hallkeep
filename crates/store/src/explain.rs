@@ -753,6 +753,15 @@ mod tests {
         let reference = |one: Option<Attempted>| one.and_then(|one| one.reference);
         assert_eq!(reference(after.attempt).as_deref(), Some("MINE"));
         assert_eq!(reference(after.of_nobody).as_deref(), Some("LAST"));
+        // Of two in the same moment it is theirs that tells of them.
+        let at_once = "SET session_replication_role = replica;
+            UPDATE audit_log SET at = date_trunc('second', now()) WHERE reference IN ('MINE', 'LAST');
+            UPDATE audit_log_about r SET at = l.at FROM audit_log l
+            WHERE l.id = r.entry_id AND l.reference IN ('MINE', 'LAST')";
+        fixture.database.run(at_once).await;
+        let found = of(me, a.app).await.unwrap();
+        assert_eq!(reference(found.attempt).as_deref(), Some("MINE"));
+        assert_ne!(reference(found.of_nobody).as_deref(), Some("LAST"));
         // A colleague's is not theirs, and neither is another app's.
         let colleague = of(a.admin.membership, a.app).await.unwrap();
         assert_ne!(reference(colleague.attempt).as_deref(), Some("MINE"));
@@ -1038,9 +1047,10 @@ mod tests {
         };
         changed(ago(75)).await;
         assert_eq!(works(a).await, Some(Works::At(ago(70))));
-        changed(ago(60)).await;
+        // In the same moment it is not known which was first, so it does not count.
+        changed(ago(70)).await;
         assert_eq!(works(a).await, Some(Works::ForOthers));
-        changed(ago(20)).await;
+        changed(ago(30)).await;
         assert_eq!(works(a).await, None);
     }
 
@@ -1079,9 +1089,9 @@ mod tests {
         let sid = format!("{sid} '{}' LIMIT 1", a.member.person.as_uuid());
         let sid: Uuid = fixture.database.value(sid).await.parse().unwrap();
         let ask = async |opened_ago: Duration| {
-            let store = &fixture.store;
+            let (store, now) = (&fixture.store, now());
             let asked = store.in_organization(a.organization, |mut tx| async move {
-                let fetched = tx.fetched(sid, now() - opened_ago, now()).await?;
+                let fetched = tx.fetched(sid, now - opened_ago, now).await?;
                 Ok((tx, fetched))
             });
             asked.await.unwrap()
@@ -1145,6 +1155,6 @@ mod tests {
         let gone = format!("DELETE FROM app_sessions WHERE sid = '{sid}'");
         fixture.database.run(gone).await;
         assert_eq!(ask(ago).await, Fetched::Never);
-        assert_eq!(ask(Duration::hours(24)).await, Fetched::NotKnown);
+        assert_eq!(ask(GONE_UNFETCHED).await, Fetched::NotKnown);
     }
 }

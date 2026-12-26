@@ -707,7 +707,7 @@ impl<'a> Parts<'a> {
             None => ("", place),
         };
         // The colons of an address like `[::1]` are not before a port.
-        let after_bracket = place.rfind(']').map_or(0, |end| end + 1);
+        let after_bracket = place.rfind(']').unwrap_or(0);
         let (_, after) = place.split_at(after_bracket);
         let port = after.find(':').map(|at| after_bracket + at);
         let (host, port) = place.split_at(port.unwrap_or(place.len()));
@@ -750,16 +750,17 @@ pub fn fully_decoded(text: &str) -> String {
 
 /// With each `%` and number as the letter that it stands for.
 fn decoded(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut read = Vec::with_capacity(bytes.len());
-    let mut at = 0;
-    while let Some(byte) = bytes.get(at) {
-        let number = text
-            .get(at + 1..at + 3)
-            .filter(|number| *byte == b'%' && number.bytes().all(|one| one.is_ascii_hexdigit()))
-            .and_then(|number| u8::from_str_radix(number, 16).ok());
-        read.push(number.unwrap_or(*byte));
-        at += if number.is_some() { 3 } else { 1 };
+    let mut parts = text.split('%');
+    let mut read = parts.next().unwrap_or_default().as_bytes().to_vec();
+    for part in parts {
+        let letter = part.split_at_checked(2).and_then(|(number, rest)| {
+            let is_number = number.bytes().all(|one| one.is_ascii_hexdigit());
+            let letter = u8::from_str_radix(number, 16).ok()?;
+            is_number.then_some((letter, rest))
+        });
+        let (letter, rest) = letter.unwrap_or((b'%', part));
+        read.push(letter);
+        read.extend_from_slice(rest.as_bytes());
     }
     String::from_utf8_lossy(&read).into_owned()
 }
@@ -955,6 +956,7 @@ mod tests {
                 "",
             ),
             ("/callback", Incomplete, "/callback", REGISTERED),
+            ("1https://a", Incomplete, "1https://a", REGISTERED),
             (REGISTERED, Hidden, REGISTERED, REGISTERED),
         ] {
             let compared = found(sent, &[REGISTERED]);
@@ -982,6 +984,208 @@ mod tests {
         assert_eq!(phone.differences[0].what, UpperCase);
         let v6 = found("http://[::1]:80/a", &["http://[::1]/a"]);
         assert_eq!((v6.differences[0].what, v6.differences.len()), (Port, 1));
+    }
+
+    #[test]
+    fn a_letter_is_read_from_its_number() {
+        for (text, read) in [
+            ("a%2Fb%2f", "a/b/"),
+            ("%C3%A9%41", "\u{e9}A"),
+            ("%%41%4", "%A%4"),
+            ("100% %+f %zz %", "100% %+f %zz %"),
+            ("%\u{e9}", "%\u{e9}"),
+            ("", ""),
+        ] {
+            assert_eq!(decoded(text), read);
+        }
+    }
+
+    /// Whoever reads it knows what to look for: each says what was sent and what is registered.
+    #[test]
+    fn a_difference_is_told_in_a_sentence() {
+        let told = |sent: &str, registered: &str| {
+            let compared = found(sent, &[registered]);
+            compared.differences[0].detail()
+        };
+        let with_slash = format!("{REGISTERED}/");
+        for (sent, registered, detail) in [
+            (
+                with_slash.as_str(),
+                REGISTERED,
+                "What was sent has a slash at the end, and the registered address has none.",
+            ),
+            (
+                REGISTERED,
+                &with_slash,
+                "What was sent has no slash at the end, and the registered address has one.",
+            ),
+            (
+                "https://wiki.example.com:8443/callback",
+                REGISTERED,
+                "What was sent has the port 8443, and the registered address has no port.",
+            ),
+            (
+                "https://wiki.example.com/Callback",
+                REGISTERED,
+                "Capital and small letters differ: /Callback was sent, and /callback is registered.",
+            ),
+        ] {
+            assert_eq!(told(sent, registered), detail);
+        }
+    }
+
+    /// Both are read from the log, and each kind of entry says one thing.
+    #[test]
+    fn an_entry_says_where_it_stopped_and_what_ended_a_sign_in() {
+        use RequestFault::*;
+        let app = || Mention {
+            id: AppId::new(),
+            name: "wiki".to_owned(),
+            title: "Wiki".to_owned(),
+        };
+        let robin = || Named {
+            id: MembershipId::new(),
+            name: "Robin Vega".to_owned(),
+        };
+        let fault = |why| Event::AppRequestRefused {
+            app: Some(app()),
+            why,
+            sign_in: None,
+            sent: None,
+            allowed: Vec::new(),
+            asked_at: Some(AskedAt::Token),
+            told_app: None,
+        };
+        let changed = |field: &str, to: &str| Event::AppChanged {
+            app: app(),
+            changes: vec![Change {
+                field: field.to_owned(),
+                from: String::new(),
+                to: to.to_owned(),
+            }],
+        };
+        let taken = |from| Event::AccessTaken {
+            app: app(),
+            from,
+            role: None,
+        };
+        let opened = Event::AppOpened {
+            app: app(),
+            scopes: Vec::new(),
+            without: Vec::new(),
+            sign_in: None,
+            with: Vec::new(),
+        };
+        let refused = Event::AppRefused {
+            app: app(),
+            reason: Reason::NoAccess,
+            sign_in: None,
+        };
+        let replayed = Event::RefreshReplayed {
+            app: app(),
+            sign_in: None,
+        };
+        let signed_out = Event::AppSignedOut {
+            app: app(),
+            sign_in: None,
+        };
+        let left = Event::MembershipEnded {
+            member: robin(),
+            roles: BTreeSet::new(),
+        };
+        let (group, person) = (
+            Holder::Group(Mention {
+                id: crate::GroupId::new(),
+                name: "staff".to_owned(),
+                title: "Staff".to_owned(),
+            }),
+            Holder::Person(robin()),
+        );
+        let request = |why| {
+            Some((
+                Cause::Request(why, Some(AskedAt::Token)),
+                Some(Step::Fetched),
+            ))
+        };
+        let because = |cause, step| Some((cause, Some(step)));
+        for (event, fetched, cause, ended) in [
+            (
+                refused,
+                Fetched::Yes,
+                because(Cause::Refused(Reason::NoAccess), Step::Access),
+                None,
+            ),
+            (
+                replayed,
+                Fetched::Yes,
+                because(Cause::Replayed, Step::Renewed),
+                Some((EndedBy::TokenTwice, true)),
+            ),
+            (
+                opened.clone(),
+                Fetched::Never,
+                because(Cause::NotFetched, Step::Fetched),
+                None,
+            ),
+            (
+                opened.clone(),
+                Fetched::Yes,
+                Some((Cause::Opened, None)),
+                None,
+            ),
+            (opened, Fetched::NotYet, Some((Cause::Opened, None)), None),
+            (fault(CodeOver), Fetched::Yes, request(CodeOver), None),
+            (
+                fault(CodeUsed),
+                Fetched::Yes,
+                request(CodeUsed),
+                Some((EndedBy::Code(CodeUsed), true)),
+            ),
+            (
+                signed_out,
+                Fetched::Yes,
+                None,
+                Some((EndedBy::SignedOut, true)),
+            ),
+            (
+                changed("enabled", "false"),
+                Fetched::Yes,
+                None,
+                Some((EndedBy::AppOff, false)),
+            ),
+            (changed("enabled", "true"), Fetched::Yes, None, None),
+            (changed("title", "false"), Fetched::Yes, None, None),
+            (
+                left,
+                Fetched::Yes,
+                None,
+                Some((EndedBy::MembershipEnded, false)),
+            ),
+            (
+                taken(person),
+                Fetched::Yes,
+                None,
+                Some((EndedBy::AccessTaken, false)),
+            ),
+            // Whether they were in the group is not known here.
+            (taken(group), Fetched::Yes, None, None),
+        ] {
+            let found = Cause::of(&event, fetched).map(|cause| (cause.clone(), cause.step()));
+            assert_eq!(found, cause, "{event:?}");
+            let of = EndedBy::of(&event).map(|ended| (ended, ended.is_of_the_sign_in()));
+            assert_eq!(of, ended, "{event:?}");
+        }
+        let ends = RequestFault::ALL.into_iter();
+        let ends: Vec<_> = ends.filter(|why| why.ends_the_sign_in()).collect();
+        assert_eq!(
+            ends,
+            [
+                CodeUsed,
+                CodeRedirectAddress,
+                VerifierWrong,
+                VerifierNotExpected
+            ]
+        );
     }
 
     /// An app on the person's own machine takes whatever port is free, which is no mistake.
@@ -1045,6 +1249,11 @@ mod tests {
             (
                 "https://wiki.example.com/... (cut)",
                 "https://wiki.example.com/x",
+                true,
+            ),
+            (
+                "https://wiki.example.com/.../a (cut)",
+                "https://wiki.example.com/x/ab",
                 true,
             ),
             ("https://docs.example.com/... (cut)", REGISTERED, false),
