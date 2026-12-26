@@ -5,18 +5,24 @@ import { type Read, useList, useRead } from "../api/read.ts";
 import { Section, Thing } from "../app/Page.tsx";
 import { CopyAs } from "../kit/CopyAs.tsx";
 import { Loaded } from "../kit/Loaded.tsx";
+import type { AuditEntry } from "../log/Sentence.tsx";
 import { words } from "./App.words.ts";
 import { placeOf } from "./address.ts";
 import { commandOf, fileOf } from "./as-text.ts";
 import { Connect } from "./Connect.tsx";
+import { words as connectWords } from "./Connect.words.ts";
+import { Connection } from "./Connection.tsx";
 import { Ends } from "./Ends.tsx";
 import { FrontCheck } from "./FrontCheck.tsx";
+import { words as frontWords } from "./FrontCheck.words.ts";
 import { Lately } from "./Lately.tsx";
 import { kept } from "./made.ts";
 import { Settings } from "./Settings.tsx";
-import { Status } from "./Status.tsx";
-import { type Standing, standingOf } from "./standing.ts";
+import { type Again, stageOf } from "./stage.ts";
+import { fromLog, lastIn, signInsOf } from "./standing.ts";
+import { Top } from "./Top.tsx";
 import { Try } from "./Try.tsx";
+import { words as tryWords } from "./Try.words.ts";
 import { useWatch } from "./use-watch.ts";
 import { Who } from "./Who.tsx";
 import "./apps.css";
@@ -65,7 +71,7 @@ const Page = ({ read, app }: { read: Read<AppInFull>; app: AppInFull }) => {
     organization.may("read_audit_log") ? (
       <Logged read={read} app={app} front={undefined} />
     ) : (
-      <All read={read} app={app} front={undefined} standing={undefined} />
+      <All read={read} app={app} front={undefined} log={undefined} />
     )
   ) : (
     <Fronted read={read} app={app} />
@@ -78,7 +84,7 @@ const Fronted = ({ read, app }: { read: Read<AppInFull>; app: AppInFull }) => {
   return organization.may("read_audit_log") ? (
     <Logged read={read} app={app} front={front} />
   ) : (
-    <All read={read} app={app} front={front} standing={undefined} />
+    <All read={read} app={app} front={front} log={undefined} />
   );
 };
 
@@ -100,10 +106,10 @@ const Logged = (parts: Parts) => {
       </Loaded>
     );
   }
-  return <All {...parts} standing={load.state === "ready" ? standingOf(load.value) : undefined} />;
+  return <All {...parts} log={load.state === "ready" ? load.value : undefined} />;
 };
 
-const All = ({ read, app, front, standing }: Parts & { standing: Standing | undefined }) => {
+const All = ({ read, app, front, log }: Parts & { log: readonly AuditEntry[] | undefined }) => {
   const organization = useOrganization();
   const opens = useList("/apps/{app}/people", { app: app.id }, { opens: true });
   const access = useList("/access", {}, { app: app.id });
@@ -114,15 +120,39 @@ const All = ({ read, app, front, standing }: Parts & { standing: Standing | unde
   const [added] = useState(
     () => kept(app.id, "secret") !== undefined || kept(app.id, "key") !== undefined,
   );
-  // Decided when the page is opened, and kept: nothing moves while somebody is going through it.
-  const [plan] = useState(() => ({
-    isNew: added || (standing?.state === "untried" && !standing.openedBefore),
-    works: standing?.state === "opened",
-    nobody: app.grants === 0,
-  }));
+  /** Whether a secret is on the screen that is still to be saved. */
+  const [unsaved, setUnsaved] = useState(added);
+  /** Kept as it was on arriving, so that the steps do not change places under somebody's hand. */
+  const [nobody] = useState(app.grants === 0);
+  const [again, setAgain] = useState<Again>();
   const watch = useWatch(app.id);
+
+  const signIns = signInsOf(app) ?? (log === undefined ? undefined : fromLog(log));
+  const last = log === undefined ? undefined : lastIn(log);
+  const worked = last !== undefined || signIns?.state === "works";
+  const stage = stageOf({
+    enabled: app.enabled,
+    nowhere: app.notes.some((note) => note.code === "no_redirect_address"),
+    seen: watch.seen,
+    again,
+    signIns,
+    worked,
+    added,
+  });
+  const address = addressOf(app);
   const may = organization.may("manage_apps");
-  const isNew = plan.isNew && may;
+  const isNew = stage.is === "new";
+  const onAgain = (after: Again) => {
+    setAgain(after);
+    watch.start();
+  };
+  /** To Advanced, open, with a new line for an address and the cursor in it. */
+  const onType = () => {
+    const advanced = document.querySelector<HTMLDetailsElement>("details.advanced");
+    if (advanced === null) return;
+    advanced.open = true;
+    advanced.querySelector<HTMLElement>('[data-add="oidc.redirect_addresses"]')?.click();
+  };
 
   const given = access.load.state === "ready" ? access.load.value : [];
   const text = {
@@ -133,72 +163,99 @@ const All = ({ read, app, front, standing }: Parts & { standing: Standing | unde
     people: given.some((one) => one.person !== null),
   };
 
-  /** Their numbers, on a new app: who may first when nobody may, since trying it would stop there. */
-  const order = plan.nobody ? ["who", "connect", "try"] : ["connect", "try", "who"];
-  const stepOf = (part: string) => (isNew ? order.indexOf(part) + 1 : undefined);
+  /**
+   * On a new app, the steps in their order: who may first when nobody may, since trying it would
+   * stop there. Otherwise what stops it comes before who it is for, and who it is for before how.
+   */
+  const stuck = ["stuck", "again", "unfinished"].includes(stage.is);
+  const newOrder = nobody ? ["who", "connect", "try"] : ["connect", "try", "who"];
+  const order = isNew ? newOrder : stuck ? ["connect", "who"] : ["who", "connect"];
+  const stepOf = (part: string) => (isNew && may ? order.indexOf(part) + 1 : undefined);
+  const numbered = (part: string, title: string) => {
+    const step = stepOf(part);
+    return step === undefined ? title : `${step}. ${title}`;
+  };
 
-  const parts: Record<string, React.ReactNode> = {
-    who: <Who key="who" app={app.id} title={app.title} step={stepOf("who")} />,
-    connect:
-      front === undefined ? (
-        <Connect
-          key="connect"
-          read={read}
-          app={app}
-          step={stepOf("connect")}
-          users={users}
-          closed={plan.works}
-        />
+  const tried = (
+    <Try
+      app={{
+        id: app.id,
+        title: app.title,
+        address,
+        client: front === undefined ? app.settings.client_id : undefined,
+      }}
+      watch={watch}
+      waits={isNew && app.grants > 0 && !unsaved}
+    />
+  );
+  const step = stepOf("connect");
+  const connection = (
+    <Connection
+      key="connect"
+      title={
+        front === undefined
+          ? step === undefined
+            ? connectWords.title(app.title)
+            : connectWords.step(step, app.title)
+          : step === undefined
+            ? frontWords.title
+            : frontWords.step(step)
+      }
+      since={app.created_at}
+      folded={!isNew}
+      waits={unsaved}
+    >
+      {front === undefined ? (
+        <Connect read={read} app={app} step={step} users={users} onSecret={setUnsaved} />
       ) : (
-        <FrontCheck
-          key="connect"
-          read={front}
-          title={app.title}
-          step={stepOf("connect")}
-          closed={plan.works}
-        />
-      ),
+        <FrontCheck read={front} title={app.title} onSecret={setUnsaved} />
+      )}
+      {/* Where the top of the page waits for a try, it is not watched here as well. */}
+      {(stage.is === "works" || stage.is === "unknown") && tried}
+    </Connection>
+  );
+  const parts: Record<string, React.ReactNode> = {
+    who: <Who key="who" app={app.id} title={app.title} step={stepOf("who")} calm={unsaved} />,
+    connect: connection,
     try: (
-      <Try
-        key="try"
-        app={{
-          id: app.id,
-          title: app.title,
-          address: addressOf(app),
-          client: front === undefined ? app.settings.client_id : undefined,
-        }}
-        watch={watch}
-        step={stepOf("try")}
-        waits={isNew && !plan.nobody && standing?.state !== "opened"}
-      />
+      <Section key="try" title={numbered("try", tryWords.title)}>
+        {tried}
+      </Section>
     ),
   };
-  const shown = isNew ? order : ["who", "connect", "try"];
 
   return (
     <>
       {app.set_by_file !== null && <p>{words.file(app.set_by_file)}</p>}
-      <Status
-        read={read}
-        app={app}
-        standing={standing}
-        added={added}
-        isNew={isNew}
-        tried={watch.seen !== undefined}
-        onMended={watch.start}
-      />
-      {shown.map((part) => parts[part])}
+      {/* Of an app whose log is not the reader's to read, nothing is said that is not known. */}
+      {(signIns !== undefined || stage.is !== "unknown") && (
+        <Top
+          read={read}
+          app={app}
+          stage={stage}
+          added={added}
+          last={last}
+          address={address}
+          first={!worked}
+          watching={watch.watching}
+          onAgain={onAgain}
+          onType={onType}
+        />
+      )}
+      {order.map((part) => parts[part])}
       {organization.may("read_audit_log") && (
         <Section title={words.lately}>
           <Lately app={app.id} />
         </Section>
       )}
-      <Settings read={read} app={app} front={front} />
-      <div className="stack-tight">
-        {may && <Ends read={read} app={app} users={users} />}
-        <div>
-          <CopyAs command={commandOf(text)} file={fileOf(text)} />
-        </div>
+      <Settings
+        read={read}
+        app={app}
+        front={front}
+        end={may && <Ends read={read} app={app} users={users} />}
+      />
+      <div>
+        <CopyAs command={commandOf(text)} file={fileOf(text)} />
       </div>
     </>
   );

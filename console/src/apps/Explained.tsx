@@ -2,7 +2,7 @@ import { useApi, useOrganization } from "../api/organization.ts";
 import { readAgain, useRead } from "../api/read.ts";
 import type { components } from "../api/schema.ts";
 import { Addresses } from "../kit/Addresses.tsx";
-import { ActionButton } from "../kit/Button.tsx";
+import { ActionButton, Button } from "../kit/Button.tsx";
 import { type Step, Steps } from "../kit/Steps.tsx";
 import { ready } from "../lib/load.ts";
 import { addedAtSamePlace } from "./address.ts";
@@ -10,6 +10,21 @@ import { type About, words } from "./Explained.words.ts";
 import { forPeople, type Safe, safeOf } from "./explaining.ts";
 
 export type Explanation = components["schemas"]["Explanation"];
+
+/** The part of an address that differs when only the path does. */
+const pathOf = (address: string): string => {
+  const url = new URL(address);
+  return `${url.pathname}${url.search}`;
+};
+
+/** The API's sentence speaks of somebody by name; to the reader it speaks of "you". */
+const toThem = (of: Explanation, app: string) => {
+  const own = words.yours[of.code]?.(app);
+  const stopped = !["renewed", "signed_out"].includes(of.stopped_at ?? "");
+  const title = of.outcome === "stopped" ? words.youStopped : words.youWouldStop;
+  const known = ["stopped", "would_stop"].includes(of.outcome) && stopped;
+  return { title: known ? title : of.title, why: own ?? of.why };
+};
 
 /** Notes about what a program can ask next. */
 const LEFT_UNSAID = ["last_sign_in", "not_seen_from_here", "app_turned_away"];
@@ -52,36 +67,41 @@ export const asks = (of: Explanation): boolean =>
 export const Explained = ({
   of,
   onMended,
+  onType,
   first = false,
 }: {
   of: Explanation;
   /** Whether nobody has got in yet, as far as this page knows. */
   first?: boolean;
-  /** After a button of it was pressed. */
-  onMended?: (() => void) | undefined;
+  /** After a button of it was pressed, with the address that it added. */
+  onMended?: ((address?: string) => void) | undefined;
+  /** Where the reader can type an address that is not offered as a button. */
+  onType?: (() => void) | undefined;
 }) => {
-  const { caller } = useOrganization();
+  const { caller, may } = useOrganization();
   const app = of.app?.title ?? "";
   const self = of.person?.id === caller.id;
   const { compared, fix } = of;
   const safe = fix?.yours === true ? safeOf(fix.requests) : undefined;
   if (first && safe !== undefined && compared !== null && of.app !== null && asks(of)) {
+    // Nobody could have known it beforehand: it is the next question, and not a failure.
     return (
-      <div className="stack-tight">
-        <p className="works">{words.question(app)}</p>
-        <p>{words.asked(app)}</p>
-        <Addresses
-          sent={{ label: words.sent(app), address: compared.sent }}
-          allowed={{ label: words.may, address: compared.registered }}
-        />
-        <Fix safe={safe} app={of.app} person={of.person} self={self} onMended={onMended} yes />
+      <div className="waiting fix stack-tight">
+        <p className="works">
+          {words.question(app)} <code>{pathOf(compared.sent)}</code>
+        </p>
+        <p>{words.usual}</p>
+        <Fix safe={safe} app={of.app} person={of.person} self={self} onMended={onMended} first />
       </div>
     );
   }
+  const said = self ? toThem(of, app) : of;
+  // Not all of what was sent is written down, so it cannot be added as it stands.
+  const partly = !of.mended && safe === undefined && compared?.sent.includes("...") === true;
   return (
     <div className="stack-tight">
-      <p className="explained-title">{of.title}</p>
-      {of.why !== "" && <p>{of.why}</p>}
+      <p className="explained-title">{said.title}</p>
+      {said.why !== "" && <p>{said.why}</p>}
       {compared !== null && (
         <Addresses
           sent={{ label: words.sent(app), address: compared.sent }}
@@ -92,6 +112,17 @@ export const Explained = ({
         <p className="works">{words.mended(app)}</p>
       ) : fix !== null && safe !== undefined && of.app !== null ? (
         <Fix safe={safe} app={of.app} person={of.person} self={self} onMended={onMended} />
+      ) : partly ? (
+        <div className="stack-tight">
+          <p>{words.partly(app)}</p>
+          {onType !== undefined && may("manage_apps") && (
+            <div className="buttons">
+              <Button tone="main" onClick={onType}>
+                {words.type}
+              </Button>
+            </div>
+          )}
+        </div>
       ) : (
         fix !== null && (
           <p>{forPeople(fix.detail, compared === null ? undefined : words.underAdvanced)}</p>
@@ -120,21 +151,21 @@ const Fix = ({
   person,
   self,
   onMended,
-  yes = false,
+  first = false,
 }: {
   safe: Safe;
-  /** Whether the button answers a question. */
-  yes?: boolean;
+  /** Whether the button answers the question of a new app. */
+  first?: boolean;
   app: Short;
   person: Explanation["person"];
   self: boolean;
-  onMended?: (() => void) | undefined;
+  onMended?: ((address?: string) => void) | undefined;
 }) => {
   const api = useApi();
   const there = useRead("/apps/{app}", { app: app.id });
-  const done = () => {
+  const done = (address?: string) => {
     readAgain();
-    onMended?.();
+    onMended?.(address);
   };
 
   if (safe.kind === "access") {
@@ -175,22 +206,30 @@ const Fix = ({
   const front = oidc.front_check_address === null ? [] : [oidc.front_check_address];
   const added = addedAtSamePlace([...has, ...front], safe.wanted);
   if (added === undefined) return null;
-  return (
+  const button = (
+    <ActionButton
+      tone="main"
+      label={first ? words.yes : words.allow}
+      busyLabel={words.allowing}
+      action={async () => {
+        // To what is there now, so that nothing that was added meanwhile is lost.
+        const now = await there.fresh();
+        const all = now.value.oidc[safe.field];
+        // What was typed when it was added was where the app is, and stood in for this one.
+        const typed = first && all.length === 1 && all[0] === now.value.launch_address;
+        const kept = typed ? [] : all;
+        const oidc = { [safe.field]: [...kept, ...added.filter((one) => !kept.includes(one))] };
+        await api.patch("/apps/{app}", { app: app.id }, { oidc }, { version: now.version });
+        done(added.join(" "));
+      }}
+    />
+  );
+  return first ? (
+    button
+  ) : (
     <div className="waiting fix stack-tight">
       <p>{words.allowOnly(app.title)}</p>
-      <ActionButton
-        tone="main"
-        label={yes ? words.yes : words.allow}
-        busyLabel={words.allowing}
-        action={async () => {
-          // To what is there now, so that nothing that was added meanwhile is lost.
-          const now = await there.fresh();
-          const all = now.value.oidc[safe.field];
-          const oidc = { [safe.field]: [...all, ...added.filter((one) => !all.includes(one))] };
-          await api.patch("/apps/{app}", { app: app.id }, { oidc }, { version: now.version });
-          done();
-        }}
-      />
+      {button}
     </div>
   );
 };

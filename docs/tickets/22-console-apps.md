@@ -32,37 +32,46 @@ Browser tests: add Grafana, copy, try, give access, sign in to the real one from
 
 **Built**
 
-- *Apps:* the list, with who each was given to. Add an app: its name, its address, whether it has a setting for single sign-on (yes is chosen; "I am not sure" says how to find out), and who can use it (whoever adds it is ticked). Short name and "cannot keep a secret" are under Advanced.
-- *One page for an app, which changes with where one is.* New: paste, try, let people in, numbered. Nobody has access: choosing who comes first. Stuck: what stopped it leads the page, with what mends it. Working: it says so at the top with who last got in, and the values are folded away.
-- *Nobody need know what a redirect address is.* The address that was typed is registered as it is. When the app comes back to a page of its own, the page asks "Is this a page of Grafana?", shows both addresses, and one press allows it. Only at a place that the app has already, only when the API offers that very request, and only paths.
-- *Try it* opens the app in a new tab and watches the reader's own sign-in, step by step. The test sign-in of 18 is linked for what the app is told, and anybody else can be checked without anything coming of it.
-- *Explain:* from the app's page, from "Why?" beside an entry, and from a reference number. A button only for what gives back what was meant to work: an address of the app, access, turning it on. Everything else is said in words.
+- *Adding:* three questions (what it is called, its address, who can use it) and whether it has a setting for single sign-on, with yes chosen and "I am not sure" saying how to find out. The button and "Cancel". The short name is made of what it is called.
+- *One page for an app, which shows what this moment needs.* New: paste, try, let people in, numbered, with one thing at a time in the accent. Stuck: what stopped it and what mends it at the top. Working: "It works" and who came last, then who can use it, then one line for the connection with the values, a new secret and the try in it. When the reader's own try changes it, the page goes to the top.
+- *Nobody need know what a redirect address is.* The typed address is registered. When the app comes back to a page of its own, the page asks one question, "Grafana wants people sent back to /login/generic_oauth", and "Allow it" puts that address in the place of the typed one.
+- *Try it* opens the app in a new tab and watches the reader's own sign-in. The test sign-in of 18 is linked for what the app is told, and anybody else can be checked without anything coming of it.
+- *Explain:* from the page, from "Why?" beside an entry, and from a reference number. It says "you" to whoever it is about. A button only for what gives back what was meant to work: an address of the app, access, turning it on. Where an address was not written down whole, the page says why there is no button and opens the field for it.
 - *A front check:* the file of `docs/front-check` for Caddy, nginx, Traefik or Envoy with the app's host in it, and the proxy's key once.
-- New secret, new proxy key, turning off and removing each say first who loses what. "Copy as" on the list and on each app.
+- A new secret, a new proxy key, turning off and removing each say first who loses what. Turning off and removing are at the end of Advanced. A row of the list says something only when the app does not work, nobody can use it, or it is off.
 - Every setting of an app and of its front check is under Advanced. Roles inside an app and offers to other organizations are not set here: the page says that they are there and which command changes them.
 
-**Measured** in the real program: the first load is 134 KB gzip of the 200 allowed, and 53 KB of typefaces; the kit with React 143 KB of 150. Walked in a browser with an app that comes back to `/login/generic_oauth`: two fields typed, ten presses in the console from "Add an app" to a group let in, two of which are not there when the callback address is typed at the start. The add form shows 67 words, the new app's page 111 down to the button that tries it.
+**What a person reads and presses** from "Add an app" to "It works", with an app that comes back to `/login/generic_oauth`: nine presses in the console, before and after, and two fields typed. Words on the panel at each step, before the second round of changes and after it:
 
-**Tested.** `scripts/check`. In a browser against the real program: the walk, at both widths, light and dark; a wrong address and a missing grant each mended from the number that was shown; an address at another host is never a button; the front check; every setting made through the API shown and kept; whoever may only look. A real Grafana is added in the console, tried and opened (`console-apps-grafana.spec.ts`, which `scripts/test-containers` runs).
+| | The form | Added | Stopped | Allowed | Works | In all |
+|---|---|---|---|---|---|---|
+| Before | 60 | 166 | 225 | 176 | 202 | 829 |
+| After | 55 | 161 | 105 | 112 | 108 | 541 |
 
-**The API does not say, so the page works it out or leaves it out**
+The counts of after were taken before the lead's points 8 to 10, which add the allowed address and two longer labels.
 
-- *Whether an app works.* It is read from the app's own entries of the audit log, the newest 50, and for the last person let in from `GET /explanation`, which says whether the app came for its tokens. When the API says it itself, `standing.ts` goes.
-- *Whether the owner's address is verified.* So the home of the console does not say what 12 left for this ticket. A person's own log is in no route either.
+**Measured** in the real program: the first load is 134 KB gzip of the 200 allowed, and 53 KB of typefaces; the kit with React 143 KB of 150.
+
+**Tested.** `bun run check` and the browser tests against the real program: the walk, at both widths, light and dark; a wrong address and a missing grant each mended from the number that was shown; an address at another host is never a button; a path that is not written down whole, typed in; the front check; every setting made through the API shown and kept; whoever may only look. A real Grafana is added in the console, tried and opened (`console-apps-grafana.spec.ts`, which `scripts/test-containers` runs).
+
+**The API does not say yet, so the page works it out or leaves it out**
+
+- *Whether an app works.* The pages read `sign_ins` of the app, in the shape of the branch `for-the-console`. While it is not there, `standing.ts` makes it of the app's entries in the log, the newest 50, and the list cannot say "Does not work". Whether anybody ever got in, which decides between a question and a failure, is read from the log in both cases: the field does not say it.
+- *Whether the owner's address is verified.* So the home of the console does not yet say what 12 left for this ticket. A person's own log is in no route.
 - *What an app would be told,* other than as the page of the test sign-in.
 - *An agent's change that waits:* there is no route for it yet, so nothing is shown. Its line belongs at the top of the app's page.
 
 **Decided here**
 
-- The typed address stays among the app's redirect addresses beside the one that was allowed later. A code could be sent to the app's own front page, with PKCE as for any other.
-- An app's title and short name are under Advanced with the rest of its settings.
+- The typed address is replaced only for an app that nobody got into, whose one redirect address is its launch address.
+- An app that cannot keep a secret is added with the command (`--public`): the new form asks nothing of it, and it cannot be changed later.
 - Apps of other organizations that are open to this one are not in the list.
 
-**Touched outside.** `audit/Reference.tsx`: a button from a number to why it stopped. `log/Sentence.tsx`: "gave yourself access" in place of "gave you access". `Dockerfile` and `.dockerignore`: the console's build reads `docs/front-check`. `tests/browser`: `app.ts` can be set up from pasted values; `held()` taken out of `pictures()`; `console.spec.ts` opens Advanced, where the fields that it saves now are; `playwright.config.ts` and `scripts/test-containers` run the Grafana test.
+**Touched outside.** `audit/Reference.tsx`: a button from a number to why it stopped. `log/Sentence.tsx`: "gave yourself access". `save/SavingForm.tsx`: "Cancel" for a new thing. `app/Lines.tsx`: what a screen reader hears for a line's button. `Dockerfile` and `.dockerignore`: the console's build reads `docs/front-check`. `tests/browser`: `app.ts` can be set up from pasted values; `held()` taken out of `pictures()`; `console.spec.ts` opens Advanced, where the fields that it saves now are; `playwright.config.ts` and `scripts/test-containers` run the Grafana test.
 
 **Left, and weak**
 
 - Chromium only, and no screen reader was tried.
 - The try is watched for five minutes, by asking every two seconds.
-- The question about a page of the app is asked only of an app that nobody has got into. Where the API leaves a part of the address out ("..."), as with a path of words that it does not know, there is no button, and the page says what to set.
-- Grafana takes nobody without an email address, and the console cannot say that this is why.
+- Grafana takes nobody without an email address, and the console cannot yet say that this is why.
+

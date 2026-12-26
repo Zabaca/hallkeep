@@ -6,7 +6,6 @@ export const words = {
   client: "Client ID",
   secret: "Client secret",
   secretLabel: "client secret",
-  kept: "Shown only when it was made",
   none: "This app has none: it cannot keep a secret.",
   issuer: "Issuer address",
   also: "Also called issuer URL or provider URL.",
@@ -20,7 +19,7 @@ export const words = {
   scopes: "Scopes",
   all: "What the app asks for",
   moreLabel: "Other addresses",
-  lost: "Make a new secret",
+  lost: "Make a new one",
   confirm: {
     title: (app: string) => `Make a new secret for ${app}?`,
     stops: (app: string) =>

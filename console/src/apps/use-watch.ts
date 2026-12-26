@@ -1,15 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useApi, useOrganization } from "../api/organization.ts";
 import { readAgain } from "../api/read.ts";
-import type { Explanation } from "./Explained.tsx";
+import { type Explanation, isIn } from "./stage.ts";
 
 const EVERY = 2_000;
 /** Somebody who has not come by then is setting the app up, or gave up. */
 const LONGEST = 5 * 60_000;
-
-/** Whether they are in, and the app has what it came for. */
-export const isIn = (one: Explanation): boolean =>
-  one.outcome === "opened" && one.steps.some((s) => s.step === "fetched" && s.state === "done");
 
 /**
  * Looks out for the reader's own next sign-in to an app, from `start` on, and says what came of it

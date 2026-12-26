@@ -4,7 +4,6 @@ import { thingId } from "../app/areas.ts";
 import { Thing } from "../app/Page.tsx";
 import { useOpen } from "../frame/use-open.ts";
 import { shortName } from "../groups/short-name.ts";
-import { Advanced } from "../kit/Advanced.tsx";
 import { Checks, Field } from "../kit/Form.tsx";
 import { ready } from "../lib/load.ts";
 import { ProblemError, toProblem } from "../lib/problem.ts";
@@ -25,7 +24,7 @@ export default function AddApp() {
   const api = useApi();
   const organization = useOrganization();
   const { caller } = organization;
-  const { show } = useOpen();
+  const { show, close } = useOpen();
   const groups = useList("/groups", {});
   const mayGive = organization.may("manage_access");
   const adding = useAdding({
@@ -35,8 +34,6 @@ export default function AddApp() {
       address: "",
       sso: "yes" as "yes" | "no" | "unsure",
       who: [caller.id] as readonly string[],
-      name: "",
-      public: false as boolean,
     },
     send: async (values, once) => {
       const title = values.title.trim();
@@ -46,12 +43,17 @@ export default function AddApp() {
       if (values.address.trim() === "") throw missing(at, words.noAddress);
       if (values.sso === "unsure") throw missing("sso", words.notSure);
       const address = withScheme(values.address);
-      const name = values.name || shortName(title) || "app";
-      const oidc = front
-        ? { public: true }
-        : { redirect_addresses: [address], public: values.public };
+      // For commands and files. It can be changed on the app's page.
+      const name = shortName(title) || "app";
+      const oidc = front ? { public: true } : { redirect_addresses: [address] };
       const launch_address = front ? address : launchOf(address);
-      const made = await api.post("/apps", {}, { name, title, launch_address, oidc }, { once });
+      const asked = { name, title, launch_address, oidc };
+      const made = await api.post("/apps", {}, asked, { once }).catch((thrown) => {
+        // The short name is made of what they typed, so that is where it is said.
+        if (toProblem(thrown).code !== "name_taken") throw thrown;
+        const { code } = toProblem(thrown);
+        throw new ProblemError({ code, title: words.taken, detail: "", field: "title" });
+      });
       const app = made.value;
       keep(app.id, "secret", app.settings.client_secret);
       if (front) {
@@ -87,13 +89,10 @@ export default function AddApp() {
   const address = adding.field("address");
   const sso = adding.field("sso");
   const who = adding.field("who");
-  const name = adding.field("name");
-  const isPublic = adding.field("public");
   const front = sso.value === "no";
   const all = groups.load.state === "ready" ? groups.load.value : [];
   // Not every group of a large organization: the rest are let in on the app's page.
   const offered = all.filter((group, at) => at < OFFERED || who.value.includes(group.id));
-  const unusual = [name.value !== "", isPublic.value].filter(Boolean).length;
 
   return (
     <Thing of={ready(null)} kind={words.kind} title={() => words.title}>
@@ -104,6 +103,10 @@ export default function AddApp() {
           submit={words.submit}
           busy={words.busy}
           labels={words.labels}
+          cancel={() => {
+            adding.undo();
+            close();
+          }}
         >
           <Field {...title} label={words.name} />
           <Field
@@ -141,26 +144,6 @@ export default function AddApp() {
               onChange={who.onChange}
             />
           )}
-          <Advanced count={front ? 1 : 2} unusual={unusual}>
-            <Field
-              {...name}
-              value={name.value === "" ? shortName(title.value) : name.value}
-              label={words.short}
-              help={words.shortHelp}
-              mono
-            />
-            {!front && (
-              <label className="check">
-                <input
-                  type="checkbox"
-                  checked={isPublic.value}
-                  onChange={(event) => isPublic.onChange(event.target.checked)}
-                />
-                <b>{words.public}</b>
-                <span className="soft">{words.publicNote}</span>
-              </label>
-            )}
-          </Advanced>
         </SavingForm>
       )}
     </Thing>

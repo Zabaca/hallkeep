@@ -2,16 +2,15 @@ import { useEffect, useState } from "react";
 import { useApi, useOrganization } from "../api/organization.ts";
 import { useRead } from "../api/read.ts";
 import { Line, Lines } from "../app/Lines.tsx";
-import { Section } from "../app/Page.tsx";
-import { buttonClass } from "../kit/Button.tsx";
 import { Field } from "../kit/Form.tsx";
 import { Loaded } from "../kit/Loaded.tsx";
 import { Name } from "../kit/Name.tsx";
 import { Steps } from "../kit/Steps.tsx";
 import { ready } from "../lib/load.ts";
-import { Explained, type Explanation, offers, stepsOf } from "./Explained.tsx";
+import { Explained, type Explanation, stepsOf } from "./Explained.tsx";
+import { Open } from "./Open.tsx";
 import { words } from "./Try.words.ts";
-import { isIn, type useWatch } from "./use-watch.ts";
+import type { useWatch } from "./use-watch.ts";
 
 interface Tried {
   id: string;
@@ -34,95 +33,56 @@ const TestLink = ({ app }: { app: Tried }) =>
 
 type Watch = ReturnType<typeof useWatch>;
 
+/** Opening the app to sign in, what it would be told, and what others would meet. */
 export const Try = ({
   app,
   watch,
-  step,
   waits,
 }: {
   app: Tried;
   /** For the reader's own next sign-in. */
   watch: Watch;
-  /** Its number among the steps of a new app. */
-  step?: number | undefined;
   /** Whether trying it is what there is to do now. */
   waits: boolean;
 }) => {
   const organization = useOrganization();
-  const title = step === undefined ? words.title : `${step}. ${words.title}`;
   // What happened is told from the log, which is not everybody's to read.
-  if (!organization.may("read_audit_log")) {
-    return (
-      <Section title={title}>
-        <TestLink app={app} />
-      </Section>
-    );
-  }
+  if (!organization.may("read_audit_log")) return <TestLink app={app} />;
   return (
-    <Section title={title}>
-      <Watched app={app} watch={watch} step={step} waits={waits} />
+    <>
+      <Now app={app} watch={watch} waits={waits} />
       <TestLink app={app} />
       <details className="quiet-details">
         <summary>{words.other}</summary>
         <Other app={app} />
       </details>
-    </Section>
+    </>
   );
 };
 
-const Watched = ({
-  app,
-  watch,
-  step,
-  waits,
-}: {
-  app: Tried;
-  watch: Watch;
-  step: number | undefined;
-  waits: boolean;
-}) => {
+const Now = ({ app, watch, waits }: { app: Tried; watch: Watch; waits: boolean }) => {
   const { caller } = useOrganization();
   const { watching, seen, start } = watch;
   const about = { app: app.title, self: seen?.person?.id === caller.id };
-  const works = seen !== undefined && isIn(seen);
-  const stopped = seen?.outcome === "stopped";
-  // With a button that mends it there is one thing to press, and it is not this one.
-  const mends = seen !== undefined && stopped && offers(seen);
   return (
     <div className="stack-tight">
       {!watching && (
         <p>{app.client === undefined ? words.howFront(app.title) : words.how(app.title)}</p>
       )}
-      <div aria-live="polite" className="stack-tight">
+      <div aria-live="polite">
         {watching && seen === undefined && (
           <Steps
             of={ready([{ id: "wait", state: "running" as const, text: words.waiting(app.title) }])}
           />
         )}
-        {works && (
-          <div className="stack-tight">
-            <p className="works">{words.works}</p>
-            <Steps of={ready(stepsOf(seen, about))} />
-          </div>
-        )}
-        {seen !== undefined && !works && stopped && (
-          <Explained of={seen} onMended={start} first={step !== undefined} />
-        )}
-        {seen !== undefined && !works && !stopped && <Steps of={ready(stepsOf(seen, about))} />}
+        {seen !== undefined && <Steps of={ready(stepsOf(seen, about))} />}
       </div>
-      {app.address !== undefined && !works && !mends && (
-        <div className="buttons">
-          <a
-            className={buttonClass(waits && !watching ? "go" : "main")}
-            href={app.address}
-            target="_blank"
-            rel="noopener"
-            onClick={start}
-          >
-            {watching ? words.again(app.title) : words.open(app.title)}
-          </a>
-        </div>
-      )}
+      <Open
+        address={app.address}
+        label={watching ? words.again(app.title) : words.open(app.title)}
+        waits={waits && !watching}
+        onPress={start}
+      />
     </div>
   );
 };

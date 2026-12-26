@@ -1,3 +1,4 @@
+import { type ReactNode, useEffect, useRef } from "react";
 import type { Answer } from "../api/client.ts";
 import { useApi, useOrganization } from "../api/organization.ts";
 import { type Read, useList } from "../api/read.ts";
@@ -70,7 +71,10 @@ export const Settings = ({
   read,
   app,
   front,
+  end,
 }: {
+  /** What ends it, at the end of all that. */
+  end?: ReactNode;
   read: Read<AppInFull>;
   app: AppInFull;
   /** Its front check, when it has one and it was read. */
@@ -97,6 +101,7 @@ export const Settings = ({
           <Shown labels={words.frontLabels} values={checkFieldsOf(check)} />
         ))}
       <Elsewhere app={app.id} />
+      {end}
     </Advanced>
   );
 };
@@ -272,35 +277,53 @@ const AddressList = ({
   help,
   value,
   onChange,
-}: FieldOf<readonly string[]> & { label: string; help?: string | undefined }) => (
-  <fieldset className="field">
-    <legend>{label}</legend>
-    {help !== undefined && <p className="help">{help}</p>}
-    {value.map((one, at) => (
-      // biome-ignore lint/suspicious/noArrayIndexKey: the API names what is wrong by its place
-      <div key={at} className="listed">
-        <Field
-          name={`${name}[${at}]`}
-          label={words.nth(label, at + 1)}
-          value={one}
-          onChange={(next) => onChange(value.map((old, i) => (i === at ? next : old)))}
-          mono
-        />
-        <button
-          type="button"
-          className="link-button"
-          aria-label={words.removeOf(label, at + 1)}
-          onClick={() => onChange(value.filter((_, i) => i !== at))}
+}: FieldOf<readonly string[]> & { label: string; help?: string | undefined }) => {
+  const box = useRef<HTMLFieldSetElement>(null);
+  const added = useRef(false);
+  useEffect(() => {
+    if (!added.current) return;
+    added.current = false;
+    const all = box.current?.querySelectorAll("input");
+    all?.[value.length - 1]?.focus();
+  }, [value.length]);
+  return (
+    <fieldset className="field" ref={box}>
+      <legend>{label}</legend>
+      {help !== undefined && <p className="help">{help}</p>}
+      {value.map((one, at) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: the API names what is wrong by its place
+        <div key={at} className="listed">
+          <Field
+            name={`${name}[${at}]`}
+            label={words.nth(label, at + 1)}
+            value={one}
+            onChange={(next) => onChange(value.map((old, i) => (i === at ? next : old)))}
+            mono
+          />
+          <button
+            type="button"
+            className="link-button"
+            aria-label={words.removeOf(label, at + 1)}
+            onClick={() => onChange(value.filter((_, i) => i !== at))}
+          >
+            {words.remove}
+          </button>
+        </div>
+      ))}
+      <div>
+        <Button
+          data-add={name}
+          onClick={() => {
+            added.current = true;
+            onChange([...value, ""]);
+          }}
         >
-          {words.remove}
-        </button>
+          {words.another}
+        </Button>
       </div>
-    ))}
-    <div>
-      <Button onClick={() => onChange([...value, ""])}>{words.another}</Button>
-    </div>
-  </fieldset>
-);
+    </fieldset>
+  );
+};
 
 /** What of an app is not changed here, and where it is. */
 const Elsewhere = ({ app }: { app: string }) => {

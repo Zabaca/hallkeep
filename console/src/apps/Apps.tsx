@@ -1,3 +1,4 @@
+import type { Answer } from "../api/client.ts";
 import { useOrganization } from "../api/organization.ts";
 import { useList } from "../api/read.ts";
 import { thingId } from "../app/areas.ts";
@@ -5,33 +6,29 @@ import { Page, PageHead } from "../app/Page.tsx";
 import { useOpen } from "../frame/use-open.ts";
 import { Button } from "../kit/Button.tsx";
 import { CopyAs } from "../kit/CopyAs.tsx";
-import { RuledList } from "../kit/RuledList.tsx";
+import { RuledList, type State } from "../kit/RuledList.tsx";
 import { byName } from "../lib/by-name.ts";
 import { ready } from "../lib/load.ts";
 import { More } from "../log/Happened.tsx";
 import { words } from "./Apps.words.ts";
+import { signInsOf } from "./standing.ts";
 
-/** How many names of those who have access a line shows. */
-const NAMED = 2;
+type Listed = Answer<"get", "/apps">["items"][number];
+
+/** What is wrong with an app, which its row says, and only then. */
+const troubleOf = (app: Listed): State | undefined => {
+  if (!app.enabled) return { tone: "plain", text: words.off };
+  if (signInsOf(app)?.state === "stopped") return { tone: "bad", text: words.broken };
+  return app.grants === 0 ? { tone: "plain", text: words.nobody } : undefined;
+};
 
 export default function Apps() {
   const organization = useOrganization();
   const apps = useList("/apps", {});
-  const access = useList("/access", {});
   const { open, show } = useOpen();
   const { load, more } = apps;
   // Sorted once all of them are here; before that, a name could come after the end of the list.
   const all = load.state === "ready" && more === undefined;
-
-  const whoHas = (app: string, grants: number): string => {
-    if (grants === 0) return words.nobody;
-    // Said by name only when all the access that there is was read.
-    if (access.load.state !== "ready" || access.more !== undefined) return words.given(grants);
-    const names = access.load.value
-      .filter((one) => one.app.id === app)
-      .map((one) => one.group?.title ?? one.person?.name ?? "");
-    return words.some(names.slice(0, NAMED), Math.max(0, names.length - NAMED));
-  };
 
   return (
     <Page title={words.title}>
@@ -54,7 +51,7 @@ export default function Apps() {
                     id: thingId("app", app.id),
                     kind: "app" as const,
                     name: app.title,
-                    meta: app.enabled ? whoHas(app.id, app.grants) : words.off,
+                    state: troubleOf(app),
                   })),
                 )
               : load

@@ -42,10 +42,26 @@ export const words = {
   may: "It may use",
   mend: "How to mend it",
   allow: "Allow this address",
-  question: (app: string) => `Almost there. Is this a page of ${app}?`,
-  asked: (app: string) =>
-    `To finish signing you in, ${app} asks to have you sent back to an address that Hallkeep did not know yet.`,
-  yes: "Yes, allow this address",
+  question: (app: string) => `${app} wants people sent back to`,
+  usual: "That is usual: an app has a page of its own for it.",
+  yes: "Allow it",
+  partly: (app: string) =>
+    `There is no button for this one: Hallkeep does not write down every part of an address, since a secret could stand in it, and shows "..." for the rest. Copy the whole address from the settings of ${app} and type it in.`,
+  type: "Type the address in",
+  youStopped: "You did not get in.",
+  youWouldStop: "You cannot get in.",
+  /** Why, to the reader about themselves, by the API's code. */
+  yours: {
+    no_access: (app: string) => `Neither you nor a group of yours was given access to ${app}.`,
+    person_disabled: () => "You are disabled in this whole Hallkeep.",
+    membership_ended: () => "Your membership here has ended.",
+    sign_in_missing: () => "You signed in longer ago than this organization takes.",
+    another_way_missing: () => "You have to sign in another way here.",
+    sign_in_method_missing: () =>
+      "This organization asks for another way to sign in than you used.",
+    second_step_missing: () =>
+      "This organization asks for a second step after the password, and you have not done one.",
+  } as Record<string, ((app: string) => string) | undefined>,
   allowing: "Allowing…",
   allowOnly: (app: string) =>
     `Only if that address belongs to ${app}. People are sent there with what signs them in.`,

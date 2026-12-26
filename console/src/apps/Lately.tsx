@@ -1,3 +1,4 @@
+import { useOrganization } from "../api/organization.ts";
 import { useList } from "../api/read.ts";
 import { useOpen } from "../frame/use-open.ts";
 import { Log } from "../kit/Log.tsx";
@@ -13,6 +14,7 @@ const STOPPED = ["app_refused", "app_request_refused", "refresh_replayed"];
 export const Lately = ({ app }: { app: string }) => {
   const log = useList("/audit-log", {}, { about: app }, 10);
   const { show } = useOpen();
+  const { caller } = useOrganization();
   const lines = (load: Load<AuditEntry[]>) =>
     load.state !== "ready"
       ? load
@@ -24,7 +26,13 @@ export const Lately = ({ app }: { app: string }) => {
             return {
               id: entry.id,
               at: entry.at,
-              sentence: <Sentence entry={entry} />,
+              // Short here: all that was sent is one press away, behind "Why?".
+              sentence:
+                entry.kind === "app_request_refused" ? (
+                  words.wrong(entry.actor.id === caller.id, entry.actor.name)
+                ) : (
+                  <Sentence entry={entry} />
+                ),
               undo:
                 reference !== null && STOPPED.includes(entry.kind)
                   ? { label: words.why, busyLabel: words.why, action: why }

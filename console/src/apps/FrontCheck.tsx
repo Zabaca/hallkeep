@@ -2,19 +2,16 @@ import { useEffect, useState } from "react";
 import type { Answer } from "../api/client.ts";
 import { useApi, useOrganization } from "../api/organization.ts";
 import { type Read, readAgain } from "../api/read.ts";
-import { Section } from "../app/Page.tsx";
 import { Confirm } from "../kit/Confirm.tsx";
 import { CopyButton } from "../kit/CopyButton.tsx";
 import { Loaded } from "../kit/Loaded.tsx";
 import { SecretOnce } from "../kit/SecretOnce.tsx";
-import { Values } from "../kit/Values.tsx";
-import { ready } from "../lib/load.ts";
 import { Choice } from "./Choice.tsx";
-import { Folded } from "./Folded.tsx";
 import { words } from "./FrontCheck.words.ts";
 import { heldTo } from "./held-to.ts";
 import { forget, keep, kept } from "./made.ts";
 import { forHost, type ProxyKind, proxies } from "./proxies.ts";
+import { Saved } from "./Saved.tsx";
 
 type Check = Answer<"get", "/apps/{app}/front-check">;
 
@@ -29,24 +26,29 @@ const chosenBefore = (): ProxyKind => {
 export const FrontCheck = ({
   read,
   title,
-  step,
-  closed,
+  onSecret,
 }: {
   read: Read<Check>;
   title: string;
-  step?: number | undefined;
-  closed: boolean;
+  /** Whether a key is on the screen that is still to be saved. */
+  onSecret: (waits: boolean) => void;
 }) => (
-  <Section title={step === undefined ? words.title : words.step(step)}>
-    <Folded closed={closed}>
-      <Loaded of={read.load} what={words.title}>
-        {(check) => <Setup read={read} check={check} title={title} />}
-      </Loaded>
-    </Folded>
-  </Section>
+  <Loaded of={read.load} what={words.title}>
+    {(check) => <Setup read={read} check={check} title={title} onSecret={onSecret} />}
+  </Loaded>
 );
 
-const Setup = ({ read, check, title }: { read: Read<Check>; check: Check; title: string }) => {
+const Setup = ({
+  read,
+  check,
+  title,
+  onSecret,
+}: {
+  read: Read<Check>;
+  check: Check;
+  title: string;
+  onSecret: (waits: boolean) => void;
+}) => {
   const api = useApi();
   const organization = useOrganization();
   const app = check.app.id;
@@ -103,12 +105,40 @@ const Setup = ({ read, check, title }: { read: Read<Check>; check: Check; title:
       <p>{words.change(title)}</p>
       <p>{words.key}</p>
       {key === undefined ? (
-        <Values
-          label={words.keyName}
-          of={ready([{ label: words.keyName, value: null, note: words.kept }])}
-        />
+        <Saved label={words.keyName}>
+          {organization.may("manage_apps") && (
+            <Confirm
+              trigger={words.newKey}
+              tone="plain"
+              title={words.confirm.title(title)}
+              lost={[words.confirm.old, words.confirm.closed(title)]}
+              yes={{
+                label: words.confirm.yes,
+                busyLabel: words.confirm.busy,
+                action: () =>
+                  heldTo(read, async (version) => {
+                    const path = "/apps/{app}/front-check/proxy-key";
+                    const made = await api.post(path, { app }, undefined, { version });
+                    keep(app, "key", made.value.proxy_key);
+                    setKey(made.value.proxy_key ?? undefined);
+                    onSecret(true);
+                    readAgain();
+                  }),
+              }}
+              no={words.confirm.no}
+            />
+          )}
+        </Saved>
       ) : (
-        <SecretOnce label={words.keyLabel} value={key} onKept={() => forget(app, "key")} />
+        <SecretOnce
+          label={words.keyLabel}
+          value={key}
+          onKept={() => {
+            forget(app, "key");
+            setKey(undefined);
+            onSecret(false);
+          }}
+        />
       )}
       <p>
         <b>{words.only(title)}</b>
@@ -119,29 +149,6 @@ const Setup = ({ read, check, title }: { read: Read<Check>; check: Check; title:
         .map((note) => (
           <p key={note.code}>{note.detail}</p>
         ))}
-      {organization.may("manage_apps") && key === undefined && (
-        <div>
-          <Confirm
-            trigger={words.newKey}
-            tone="plain"
-            title={words.confirm.title(title)}
-            lost={[words.confirm.old, words.confirm.closed(title)]}
-            yes={{
-              label: words.confirm.yes,
-              busyLabel: words.confirm.busy,
-              action: () =>
-                heldTo(read, async (version) => {
-                  const path = "/apps/{app}/front-check/proxy-key";
-                  const made = await api.post(path, { app }, undefined, { version });
-                  keep(app, "key", made.value.proxy_key);
-                  setKey(made.value.proxy_key ?? undefined);
-                  readAgain();
-                }),
-            }}
-            no={words.confirm.no}
-          />
-        </div>
-      )}
     </div>
   );
 };

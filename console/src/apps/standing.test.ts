@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type Happening, standingOf } from "./standing.ts";
+import { fromLog, type Happening, lastIn, signInsOf } from "./standing.ts";
 
 const robin = { id: "1", name: "Robin Vega" };
 const nobody = { id: null, name: null };
@@ -12,18 +12,17 @@ const happened = (kind: string, minute: number, actor: Happening["actor"] = robi
 /** The newest first, as the log gives it. */
 const log = (...all: Happening[]) => all.reverse();
 
-describe("how an app stands", () => {
-  test("untried when nobody has opened it", () => {
-    expect(standingOf(log(happened("app_added", 1), happened("access_given", 2)))).toEqual({
-      state: "untried",
-      changed: undefined,
-      openedBefore: false,
-    });
+describe("whether an app gets people in, as the log has it", () => {
+  test("never tried when nobody has come to it", () => {
+    const all = log(happened("app_added", 1), happened("access_given", 2));
+    expect(fromLog(all).state).toBe("never_tried");
+    expect(lastIn(all)).toBeUndefined();
   });
 
-  test("opened when somebody was let in since it was last changed", () => {
+  test("works when somebody was let in since it was last changed", () => {
     const all = log(happened("app_changed", 1), happened("app_opened", 2));
-    expect(standingOf(all)).toEqual({ state: "opened", at: "2027-01-10T09:02:00Z", by: robin });
+    expect(fromLog(all)).toMatchObject({ state: "works", last_at: "2027-01-10T09:02:00Z" });
+    expect(lastIn(all)?.actor).toEqual(robin);
   });
 
   test.each([
@@ -32,31 +31,34 @@ describe("how an app stands", () => {
     "front_check_added",
     "front_check_changed",
     "proxy_key_made",
-  ])("untried again after %s", (change) => {
-    expect(standingOf(log(happened("app_opened", 1), happened(change, 2)))).toEqual({
-      state: "untried",
-      changed: "2027-01-10T09:02:00Z",
-      openedBefore: true,
-    });
+  ])("not known after %s", (change) => {
+    expect(fromLog(log(happened("app_opened", 1), happened(change, 2))).state).toBe("not_known");
   });
 
-  test("wrong since the first of the faults after it last let somebody in", () => {
+  test("stopped since the first of the faults after it last let somebody in", () => {
     const all = log(
       happened("app_opened", 1),
       happened("app_request_refused", 2),
       happened("app_refused", 3),
       happened("app_request_refused", 4, nobody),
     );
-    expect(standingOf(all)).toEqual({
-      state: "wrong",
-      since: "2027-01-10T09:02:00Z",
+    expect(fromLog(all)).toEqual({
+      state: "stopped",
+      last_at: null,
       reference: "REF-4",
-      openedBefore: true,
+      stopped_since: "2027-01-10T09:02:00Z",
     });
   });
 
-  test("somebody who has no access does not make it wrong", () => {
+  test("somebody who has no access does not stop it", () => {
     const all = log(happened("app_opened", 1), happened("app_refused", 2));
-    expect(standingOf(all).state).toBe("opened");
+    expect(fromLog(all).state).toBe("works");
+  });
+
+  test("the field of the API is read when the app has it", () => {
+    const said = { state: "works" as const, last_at: null, reference: null, stopped_since: null };
+    expect(signInsOf({ sign_ins: said })).toBe(said);
+    expect(signInsOf({ sign_ins: null })).toBeUndefined();
+    expect(signInsOf({})).toBeUndefined();
   });
 });

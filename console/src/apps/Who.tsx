@@ -20,9 +20,12 @@ export const Who = ({
   app,
   title,
   step,
+  calm,
 }: {
   app: string;
   title: string;
+  /** Whether something else waits for the reader first. */
+  calm: boolean;
   /** Its number among the steps of a new app. */
   step?: number | undefined;
 }) => {
@@ -48,7 +51,7 @@ export const Who = ({
       aside={count !== undefined && <span className="soft">{count}</span>}
     >
       {nobody ? (
-        <div className={may ? "waiting nobody" : "nobody"}>
+        <div className={may && !calm ? "waiting nobody" : "nobody"}>
           <p>
             <b>{words.nobody.title(title)}</b>
           </p>
@@ -68,6 +71,7 @@ export const Who = ({
                         may
                           ? {
                               label: words.take,
+                              said: words.takeFrom(person?.name ?? group?.title ?? ""),
                               busyLabel: words.taking,
                               action: async () => {
                                 await api.remove("/access/{access}", { access: grant });

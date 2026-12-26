@@ -1,8 +1,17 @@
 /*
- * How an app stands, as far as the audit log says. The API has no one answer to this yet, so it is
- * read from what happened: since the app was last changed, did anybody get in, and was the last thing
- * that it asked for right.
+ * Whether an app gets people in. The API says it in one field of the app, `sign_ins`, and the pages
+ * read that. While the program here does not say it yet, it is made of the app's entries in the log,
+ * in the same shape: `fromLog` and `Happening` go once the field is there.
  */
+
+export interface SignIns {
+  state: "never_tried" | "works" | "stopped" | "not_known";
+  /** When it last got somebody in. */
+  last_at: string | null;
+  /** Of the last that went wrong, for the explanation. */
+  reference: string | null;
+  stopped_since: string | null;
+}
 
 export interface Happening {
   kind: string;
@@ -20,36 +29,34 @@ const CHANGES = new Set([
   "proxy_key_made",
 ]);
 
-export type Standing =
-  /** Nobody has opened it, or not since it was changed. */
-  | { state: "untried"; changed: string | undefined; openedBefore: boolean }
-  /** Somebody was let in and sent on to it, and nothing was wrong since. */
-  | { state: "opened"; at: string; by: { id: string; name: string } | undefined }
-  /** The last thing that it asked for was wrong. */
-  | { state: "wrong"; since: string; reference: string | null; openedBefore: boolean };
+const none = { last_at: null, reference: null, stopped_since: null };
 
 /** `log` is what happened to one app, the newest first. */
-export const standingOf = (log: readonly Happening[]): Standing => {
+export const fromLog = (log: readonly Happening[]): SignIns => {
   const changedAt = log.findIndex((one) => CHANGES.has(one.kind));
   const lately = changedAt === -1 ? log : log.slice(0, changedAt);
-  const openedBefore = log.some((one) => one.kind === "app_opened");
   const told = lately.filter((one) => ["app_opened", "app_request_refused"].includes(one.kind));
   const [last] = told;
   if (last === undefined) {
-    return { state: "untried", changed: log[changedAt]?.at, openedBefore };
+    const tried = log.some((one) => ["app_opened", "app_request_refused"].includes(one.kind));
+    return { ...none, state: tried ? "not_known" : "never_tried" };
   }
-  if (last.kind === "app_opened") {
-    const { id, name } = last.actor;
-    const by = id === null ? undefined : { id, name: name ?? "" };
-    return { state: "opened", at: last.at, by };
-  }
+  if (last.kind === "app_opened") return { ...none, state: "works", last_at: last.at };
   // Since when: the first of those that are wrong one after the other.
   const opened = told.findIndex((one) => one.kind === "app_opened");
   const run = opened === -1 ? told : told.slice(0, opened);
   return {
-    state: "wrong",
-    since: (run.at(-1) ?? last).at,
+    ...none,
+    state: "stopped",
     reference: last.reference,
-    openedBefore,
+    stopped_since: (run.at(-1) ?? last).at,
   };
 };
+
+/** What the API says of it, when it says it. */
+export const signInsOf = (app: object): SignIns | undefined =>
+  (app as { sign_ins?: SignIns | null }).sign_ins ?? undefined;
+
+/** Who it last let in, as far as these entries go. */
+export const lastIn = (log: readonly Happening[]): Happening | undefined =>
+  log.find((one) => one.kind === "app_opened");

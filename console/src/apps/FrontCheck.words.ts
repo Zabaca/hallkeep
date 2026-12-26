@@ -13,8 +13,7 @@ export const words = {
   noFile: "The configuration could not be loaded. Load the page again.",
   keyLabel: "proxy key",
   keyName: "Proxy key",
-  kept: "Shown only when it was made",
-  newKey: "Make a new proxy key",
+  newKey: "Make a new one",
   confirm: {
     title: (app: string) => `Make a new proxy key for ${app}?`,
     old: "The key that the proxy has now stops working at once.",

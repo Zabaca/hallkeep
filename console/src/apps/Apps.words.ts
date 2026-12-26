@@ -7,10 +7,8 @@ export const words = {
     detail: "Add the first app that your people sign in to. It takes a few minutes.",
   },
   off: "Turned off",
+  broken: "Does not work",
   nobody: "Nobody can use it",
-  some: (names: string[], more: number) =>
-    more === 0 ? names.join(", ") : `${names.join(", ")} and ${more} more`,
-  given: (n: number) => `Given to ${n}`,
   command: "hallkeep app list",
   file: "hallkeep export hallkeep.toml",
 } as const;

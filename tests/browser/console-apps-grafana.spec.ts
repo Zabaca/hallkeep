@@ -82,8 +82,10 @@ test("Grafana is added in the console, tried, and opened", async ({ browser }) =
   const first = await signInFrom(page);
   await expect(first.getByText("This app cannot sign you in yet")).toBeVisible();
   await first.close();
-  await expect(page.getByText("Is this a page of Grafana?")).toBeVisible();
-  await page.getByRole("button", { name: "Yes, allow this address" }).click();
+  await expect(page.getByText("Grafana wants people sent back to")).toContainText(
+    "/login/generic_oauth",
+  );
+  await page.getByRole("button", { name: "Allow it" }).click();
   await expect(page.getByText("Waiting for Grafana to send you to Hallkeep")).toBeVisible();
 
   const second = await signInFrom(page);
@@ -91,7 +93,7 @@ test("Grafana is added in the console, tried, and opened", async ({ browser }) =
   const seen = await (await second.request.get(`${grafana}/api/user`)).json();
   expect(seen).toMatchObject({ email: "robin@example.com", name: "Robin Vega" });
   await second.close();
-  await expect(page.getByText("Grafana learned who you are")).toBeVisible();
+  await expect(page.getByText("You signed in to Grafana just now.")).toBeVisible();
 
   // And others are let in.
   const made = await page.request.post(`${hallkeep}/api/v1/organizations/northwind-dental/groups`, {
