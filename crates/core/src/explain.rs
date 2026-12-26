@@ -12,6 +12,7 @@
 //! [`judge_opening`]: crate::judge_opening
 
 use std::collections::BTreeSet;
+use std::collections::HashMap;
 use std::future::Future;
 
 use serde::{Deserialize, Serialize};
@@ -42,6 +43,38 @@ pub trait Explains: Storage {
         app: &Ref<AppId>,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<SignInFound, Self::Error>> + Send;
+
+    /// How signing in goes at each of these apps of the organization's own. One that is not its own is
+    /// left out.
+    fn app_standings(
+        &self,
+        by: &Acting,
+        apps: &[AppId],
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<HashMap<AppId, AppStanding>, Self::Error>> + Send;
+}
+
+/// How signing in to an app goes, as its owner is told. What an explanation says of whether an app works
+/// comes from the same place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AppStanding {
+    NeverTried,
+    /// It gets people in as it is set now.
+    Works(Works),
+    /// Since it was last changed nobody got in, or an app that was sent a code could do nothing with it.
+    /// Requests that anyone can send in its name never say this of an app that somebody got into.
+    Stopped {
+        /// The first that went wrong of those that are looked at.
+        since: OffsetDateTime,
+        /// Of the last, for [`Explains::sign_in_by_reference`].
+        reference: Option<String>,
+    },
+    /// Nobody signed in since it was last changed, or so long ago that it is not known whether the app got
+    /// what it came for.
+    NotKnown {
+        /// Of the last request that went wrong since somebody was let in.
+        reference: Option<String>,
+    },
 }
 
 /// Why something of it was not done. Its words are in `api`'s module of the same name.

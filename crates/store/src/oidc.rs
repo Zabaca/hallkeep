@@ -505,6 +505,11 @@ impl Tx<System> {
     }
 }
 
+/// Whether an address, $2, is a verified one of the person $1.
+pub(crate) const HAS_SHOWN: &str = "SELECT EXISTS (SELECT FROM person_emails
+    WHERE person_id = $1 AND verified_at IS NOT NULL
+        AND lower(address COLLATE \"C\") = lower($2 COLLATE \"C\"))";
+
 impl Tx<AsPerson> {
     /// What the apps of `owner` are told of someone who comes `through` this organization: the address that it
     /// shows of them once they have shown that it is theirs, and otherwise none. Nothing else that they have
@@ -541,15 +546,11 @@ impl Tx<AsPerson> {
 
     /// Whether they have shown that this address is theirs.
     pub(crate) async fn has_shown(&mut self, address: &str) -> Result<bool> {
-        let has = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT FROM person_emails
-                WHERE person_id = $1 AND verified_at IS NOT NULL
-                    AND lower(address COLLATE \"C\") = lower($2 COLLATE \"C\"))",
-        )
-        .bind(self.person())
-        .bind(address)
-        .fetch_one(self.connection())
-        .await?;
+        let has = sqlx::query_scalar(HAS_SHOWN)
+            .bind(self.person())
+            .bind(address)
+            .fetch_one(self.connection())
+            .await?;
         Ok(has)
     }
 

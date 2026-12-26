@@ -59,6 +59,9 @@ pub struct Whoami {
     pub organization: Mention<OrganizationId>,
     /// The name of the agent or of the membership.
     pub name: String,
+    /// Whether the address that the organization shows of them is a verified one, which is when apps are
+    /// told it. None for whoever is no person.
+    pub address_is_verified: Option<bool>,
 }
 
 /// A person as their organization knows them.
