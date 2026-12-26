@@ -5,8 +5,8 @@ use std::collections::HashMap;
 
 use axum::http::Method;
 use hallkeep_core::{
-    App, AppChange, AppId, AppSignIns, AppStanding, Made, NewApp, OidcAddresses, Permission,
-    Pointed, Ref, Thing, Works,
+    App, AppChange, AppId, AppSignIns, AppStanding, Made, NewApp, NotKnown, OidcAddresses,
+    Permission, Pointed, Ref, Thing, Works,
 };
 use hallkeep_keys::{RandomToken, TokenKind};
 use serde::Serialize;
@@ -217,6 +217,17 @@ pub struct SignIns {
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, required = true, format = DateTime, example = json!(null))]
     stopped_since: Option<OffsetDateTime>,
+    /// Why it is not known. Null in every other state, and while somebody is on their way in for the first
+    /// time.
+    #[schema(required = true, example = json!(null))]
+    why: Option<WhyNotKnown>,
+    /// With `changed` when that was, and with `unfinished` when the first of them was. Otherwise null.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, required = true, format = DateTime, example = json!(null))]
+    why_since: Option<OffsetDateTime>,
+    /// With `unfinished` how many sign-ins, of the last ones that are looked at. Otherwise null.
+    #[schema(required = true, example = json!(null))]
+    unfinished: Option<u32>,
     /// Of the last that went wrong, for `GET .../explanation?reference=`. Beside `works` and `not_known` it
     /// is something that anyone can have sent in the app's name, and says nothing against it. Null when
     /// nothing went wrong, and when the app was sent somebody and never came for them: then ask by the
@@ -228,8 +239,8 @@ pub struct SignIns {
 /// `never_tried`: nobody has come to it yet. `works`: it got somebody in since it was last set in another
 /// way, and nothing that counts went wrong since. `stopped`: an app that worked came with somebody's code
 /// and could not use it, and nobody got in since. Without `ever_worked` nobody ever got in, and whatever
-/// went wrong counts. `not_known`: nobody signed in since it was set in another way, or so long ago that it
-/// cannot be told, or nothing came of the last three sign-ins, which somebody else can cause.
+/// went wrong counts. `not_known`: nothing that counts is known since it was set in another way, or any more.
+/// `why` says which.
 #[derive(Clone, Copy, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 #[schema(as = AppSignInsState)]
@@ -240,6 +251,18 @@ enum SignInsState {
     NotKnown,
 }
 
+/// `changed`: nobody of this organization got in since the app was set in another way, which is usual.
+/// `long_ago`: somebody may have, and nothing that is kept says it any more. `unfinished`: at least the last
+/// three sign-ins were begun and nothing came of them, which wants a look.
+#[derive(Clone, Copy, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(as = WhyAppSignInsNotKnown)]
+enum WhyNotKnown {
+    Changed,
+    LongAgo,
+    Unfinished,
+}
+
 impl From<AppSignIns> for SignIns {
     fn from(known: AppSignIns) -> Self {
         let (state, last_at, stopped_since) = match known.standing {
@@ -247,13 +270,26 @@ impl From<AppSignIns> for SignIns {
             AppStanding::Works(Works::At(at)) => (SignInsState::Works, Some(at), None),
             AppStanding::Works(Works::ForOthers) => (SignInsState::Works, None, None),
             AppStanding::Stopped { since } => (SignInsState::Stopped, None, Some(since)),
-            AppStanding::NotKnown => (SignInsState::NotKnown, None, None),
+            AppStanding::NotKnown(_) => (SignInsState::NotKnown, None, None),
+        };
+        let (why, why_since, unfinished) = match known.standing {
+            AppStanding::NotKnown(Some(why)) => match why {
+                NotKnown::Changed { at } => (Some(WhyNotKnown::Changed), Some(at), None),
+                NotKnown::LongAgo => (Some(WhyNotKnown::LongAgo), None, None),
+                NotKnown::Unfinished { times, since } => {
+                    (Some(WhyNotKnown::Unfinished), Some(since), Some(times))
+                }
+            },
+            _ => (None, None, None),
         };
         Self {
             state,
             ever_worked: known.ever_worked,
             last_at,
             stopped_since,
+            why,
+            why_since,
+            unfinished,
             reference: known.reference,
         }
     }

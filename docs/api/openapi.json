@@ -764,6 +764,36 @@
               "string",
               "null"
             ]
+          },
+          "unfinished": {
+            "description": "With `unfinished` how many sign-ins, of the last ones that are looked at. Otherwise null.",
+            "example": null,
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "why": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WhyAppSignInsNotKnown",
+                "description": "Why it is not known. Null in every other state, and while somebody is on their way in for the first\ntime."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "why_since": {
+            "description": "With `changed` when that was, and with `unfinished` when the first of them was. Otherwise null.",
+            "example": null,
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -771,12 +801,15 @@
           "ever_worked",
           "last_at",
           "stopped_since",
+          "why",
+          "why_since",
+          "unfinished",
           "reference"
         ],
         "type": "object"
       },
       "AppSignInsState": {
-        "description": "`never_tried`: nobody has come to it yet. `works`: it got somebody in since it was last set in another\nway, and nothing that counts went wrong since. `stopped`: an app that worked came with somebody's code\nand could not use it, and nobody got in since. Without `ever_worked` nobody ever got in, and whatever\nwent wrong counts. `not_known`: nobody signed in since it was set in another way, or so long ago that it\ncannot be told, or nothing came of the last three sign-ins, which somebody else can cause.",
+        "description": "`never_tried`: nobody has come to it yet. `works`: it got somebody in since it was last set in another\nway, and nothing that counts went wrong since. `stopped`: an app that worked came with somebody's code\nand could not use it, and nobody got in since. Without `ever_worked` nobody ever got in, and whatever\nwent wrong counts. `not_known`: nothing that counts is known since it was set in another way, or any more.\n`why` says which.",
         "enum": [
           "never_tried",
           "works",
@@ -4315,6 +4348,15 @@
             "type": "object"
           }
         ]
+      },
+      "WhyAppSignInsNotKnown": {
+        "description": "`changed`: nobody of this organization got in since the app was set in another way, which is usual.\n`long_ago`: somebody may have, and nothing that is kept says it any more. `unfinished`: at least the last\nthree sign-ins were begun and nothing came of them, which wants a look.",
+        "enum": [
+          "changed",
+          "long_ago",
+          "unfinished"
+        ],
+        "type": "string"
       }
     },
     "securitySchemes": {
@@ -4883,7 +4925,10 @@
                         "last_at": "2027-01-10T09:30:00Z",
                         "reference": null,
                         "state": "never_tried",
-                        "stopped_since": null
+                        "stopped_since": null,
+                        "unfinished": null,
+                        "why": "changed",
+                        "why_since": null
                       },
                       "title": "Grafana",
                       "version": 1
@@ -5398,7 +5443,10 @@
                     "last_at": "2027-01-10T09:30:00Z",
                     "reference": null,
                     "state": "never_tried",
-                    "stopped_since": null
+                    "stopped_since": null,
+                    "unfinished": null,
+                    "why": "changed",
+                    "why_since": null
                   },
                   "title": "Grafana",
                   "version": 1
@@ -5537,7 +5585,10 @@
                     "last_at": "2027-01-10T09:30:00Z",
                     "reference": null,
                     "state": "never_tried",
-                    "stopped_since": null
+                    "stopped_since": null,
+                    "unfinished": null,
+                    "why": "changed",
+                    "why_since": null
                   },
                   "title": "Grafana",
                   "version": 1

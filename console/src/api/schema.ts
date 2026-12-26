@@ -1344,13 +1344,26 @@ export interface components {
              * @example null
              */
             stopped_since: string | null;
+            /**
+             * Format: int32
+             * @description With `unfinished` how many sign-ins, of the last ones that are looked at. Otherwise null.
+             * @example null
+             */
+            unfinished: number | null;
+            why: components["schemas"]["WhyAppSignInsNotKnown"] | null;
+            /**
+             * Format: date-time
+             * @description With `changed` when that was, and with `unfinished` when the first of them was. Otherwise null.
+             * @example null
+             */
+            why_since: string | null;
         };
         /**
          * @description `never_tried`: nobody has come to it yet. `works`: it got somebody in since it was last set in another
          *     way, and nothing that counts went wrong since. `stopped`: an app that worked came with somebody's code
          *     and could not use it, and nobody got in since. Without `ever_worked` nobody ever got in, and whatever
-         *     went wrong counts. `not_known`: nobody signed in since it was set in another way, or so long ago that it
-         *     cannot be told, or nothing came of the last three sign-ins, which somebody else can cause.
+         *     went wrong counts. `not_known`: nothing that counts is known since it was set in another way, or any more.
+         *     `why` says which.
          * @enum {string}
          */
         AppSignInsState: "never_tried" | "works" | "stopped" | "not_known";
@@ -3089,6 +3102,13 @@ export interface components {
             name: string;
             title: string;
         };
+        /**
+         * @description `changed`: nobody of this organization got in since the app was set in another way, which is usual.
+         *     `long_ago`: somebody may have, and nothing that is kept says it any more. `unfinished`: at least the last
+         *     three sign-ins were begun and nothing came of them, which wants a look.
+         * @enum {string}
+         */
+        WhyAppSignInsNotKnown: "changed" | "long_ago" | "unfinished";
     };
     responses: {
         /**
@@ -3671,7 +3691,10 @@ export interface operations {
                      *             "last_at": "2027-01-10T09:30:00Z",
                      *             "reference": null,
                      *             "state": "never_tried",
-                     *             "stopped_since": null
+                     *             "stopped_since": null,
+                     *             "unfinished": null,
+                     *             "why": "changed",
+                     *             "why_since": null
                      *           },
                      *           "title": "Grafana",
                      *           "version": 1
@@ -4039,7 +4062,10 @@ export interface operations {
                      *         "last_at": "2027-01-10T09:30:00Z",
                      *         "reference": null,
                      *         "state": "never_tried",
-                     *         "stopped_since": null
+                     *         "stopped_since": null,
+                     *         "unfinished": null,
+                     *         "why": "changed",
+                     *         "why_since": null
                      *       },
                      *       "title": "Grafana",
                      *       "version": 1
@@ -4211,7 +4237,10 @@ export interface operations {
                      *         "last_at": "2027-01-10T09:30:00Z",
                      *         "reference": null,
                      *         "state": "never_tried",
-                     *         "stopped_since": null
+                     *         "stopped_since": null,
+                     *         "unfinished": null,
+                     *         "why": "changed",
+                     *         "why_since": null
                      *       },
                      *       "title": "Grafana",
                      *       "version": 1

@@ -10,7 +10,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use hallkeep_core::{
     Acting, AgainstTheApp, App, AppFound, AppId, AppSignIns, AppStanding, AppState, AskedAt,
     Attempted, EndedBy, Event, Explains, Failure, Fetched, Member, MembershipId, Mention, Named,
-    OrganizationId, Proven, Reason, Ref, RequestFault, SignInFound, SignInStep, Thing, Works,
+    NotKnown, OrganizationId, Proven, Reason, Ref, RequestFault, SignInFound, SignInStep, Thing,
+    Works,
 };
 use serde_json::Value;
 use sqlx::Row;
@@ -41,7 +42,7 @@ const A_FEW: u32 = 5;
 const LAST_TRIES: u32 = 30;
 
 /// So many sign-ins, one after the other, that nothing came of are more than closed tabs.
-const IN_A_ROW: usize = 3;
+const IN_A_ROW: u32 = 3;
 
 /// Whether an app came for a sign-in `s` with its code `c`. A sign-in without a code was fetched, since
 /// one that was not keeps its code. Once it has ended that is not known: its end uses the code up too.
@@ -163,8 +164,11 @@ impl Tried {
 /// What is known of an app beside what was tried at it.
 #[derive(Clone, Copy, Debug)]
 struct Known {
-    /// When it was last set in another way.
+    /// When it was last set in another way, and whether that was after it was added.
     set_at: OffsetDateTime,
+    was_changed: bool,
+    /// How far back what was tried at it can be read.
+    seen_since: OffsetDateTime,
     ever_worked: bool,
     /// The first time since it last worked that it failed with somebody's code.
     went_wrong_at: Option<OffsetDateTime>,
@@ -196,11 +200,12 @@ impl Known {
         own.or(self.others.map(|_| Works::ForOthers))
     }
 
-    /// Whether nothing came of so many of the last sign-ins that it is not known any more whether it works.
+    /// So many of the last sign-ins that nothing came of that it is not known any more whether it works.
     /// `tries` are the newest, the newest first.
-    fn lost_in_a_row(&self, tries: &[Tried], fetched: &HashMap<Uuid, Fetched>) -> bool {
+    fn lost_in_a_row(&self, tries: &[Tried], fetched: &HashMap<Uuid, Fetched>) -> Option<NotKnown> {
         let after = self.worked_at().unwrap_or(self.set_at).max(self.set_at);
         let mut lost = HashSet::new();
+        let mut since = None;
         for one in tries.iter().take_while(|one| one.at > after) {
             let Some(sign_in) = one.sign_in else {
                 continue;
@@ -215,9 +220,36 @@ impl Known {
             };
             if is_lost {
                 lost.insert(sign_in);
+                since = Some(one.at);
             }
         }
-        lost.len() >= IN_A_ROW
+        let times = u32::try_from(lost.len()).ok()?;
+        since
+            .filter(|_| times >= IN_A_ROW)
+            .map(|since| NotKnown::Unfinished { times, since })
+    }
+
+    /// Why nothing is known of an app that neither works nor failed.
+    fn not_known(&self, tries: &[Tried], fetched: &HashMap<Uuid, Fetched>) -> Option<NotKnown> {
+        let since_set = || tries.iter().take_while(|one| one.at > self.set_at);
+        let let_in = || {
+            let let_in = since_set().filter(|one| one.was_let_in());
+            let_in.map(|one| one.sign_in.and_then(|sign_in| fetched.get(&sign_in)))
+        };
+        let came_to_nothing =
+            |one: Option<&Fetched>| matches!(one, Some(Fetched::Never | Fetched::NotYet));
+        // Of what is not seen it cannot be said that nobody signed in.
+        let is_all_seen =
+            self.set_at >= self.seen_since && since_set().count() < LAST_TRIES as usize;
+        if !let_in().all(came_to_nothing) {
+            Some(NotKnown::LongAgo)
+        } else if self.was_changed && is_all_seen {
+            Some(NotKnown::Changed { at: self.set_at })
+        } else if let_in().any(|one| one == Some(&Fetched::NotYet)) {
+            None
+        } else {
+            Some(NotKnown::LongAgo)
+        }
     }
 
     /// Whether somebody was let in and something is still wrong with it, for an app that never worked.
@@ -235,7 +267,7 @@ impl Known {
             let standing = match wrong.last() {
                 Some(first) => AppStanding::Stopped { since: first.at },
                 None if tries.is_empty() => AppStanding::NeverTried,
-                None => AppStanding::NotKnown,
+                None => AppStanding::NotKnown(self.not_known(tries, fetched)),
             };
             return AppSignIns {
                 standing,
@@ -246,10 +278,9 @@ impl Known {
         let gone_wrong = match self.fails_since() {
             Some(since) => Some((AppStanding::Stopped { since }, AgainstTheApp::AtOnce)),
             // Somebody else can be behind that, as with `works`, so it does not say that the app stopped.
-            None if self.lost_in_a_row(tries, fetched) => {
-                Some((AppStanding::NotKnown, AgainstTheApp::InARow))
-            }
-            None => None,
+            None => self
+                .lost_in_a_row(tries, fetched)
+                .map(|why| (AppStanding::NotKnown(Some(why)), AgainstTheApp::InARow)),
         };
         if let Some((standing, with)) = gone_wrong {
             let mut since_set = tries.iter().take_while(is_since);
@@ -260,13 +291,12 @@ impl Known {
                 reference: last.and_then(|last| last.reference.clone()),
             };
         }
-        let standing = self
-            .works()
-            .map_or(AppStanding::NotKnown, AppStanding::Works);
+        let not_known = || AppStanding::NotKnown(self.not_known(tries, fetched));
+        let standing = self.works().map_or_else(not_known, AppStanding::Works);
         // Of others it is not said when they were there, so neither what came after it.
         let let_in = tries.iter().find(|one| one.was_let_in()).map(|one| one.at);
         let after = match standing {
-            AppStanding::NotKnown => let_in,
+            AppStanding::NotKnown(_) => let_in,
             _ => self.own,
         };
         let after = after.map_or(self.set_at, |after| after.max(self.set_at));
@@ -281,6 +311,16 @@ impl Known {
         }
     }
 }
+
+/// Its id, and then as in [`Known`].
+type AboutAnApp = (
+    Uuid,
+    OffsetDateTime,
+    bool,
+    OffsetDateTime,
+    bool,
+    Option<OffsetDateTime>,
+);
 
 /// The faults with which an app does not get the tokens of a code.
 fn faults_with_a_code() -> Vec<&'static str> {
@@ -566,30 +606,33 @@ impl Tx<InOrganization> {
     /// would otherwise show in the moment that they do.
     async fn known_of(mut self, apps: &[AppId]) -> Result<(Self, HashMap<AppId, Known>)> {
         let sql = format!(
-            "SELECT a.id, {SET_AT}, w.app_id IS NOT NULL, w.went_wrong_at
-            FROM apps a LEFT JOIN apps_that_worked w
+            "SELECT a.id, {SET_AT}, {SET_AT} > a.created_at,
+                now() - o.audit_retention_days * interval '1 day', w.app_id IS NOT NULL,
+                w.went_wrong_at
+            FROM apps a JOIN organizations o ON o.id = a.organization_id LEFT JOIN apps_that_worked w
                 ON w.organization_id = a.organization_id AND w.app_id = a.id
             WHERE a.organization_id = $1 AND a.id = ANY ($2)"
         );
         let ids: Vec<_> = apps.iter().map(|app| app.as_uuid()).collect();
-        let own: Vec<(Uuid, OffsetDateTime, bool, Option<OffsetDateTime>)> =
-            sqlx::query_as(sqlx::AssertSqlSafe(sql))
-                .bind(self.organization())
-                .bind(ids)
-                .fetch_all(self.connection())
-                .await?;
-        let own = own
-            .into_iter()
-            .map(|(app, set_at, ever_worked, went_wrong_at)| {
+        let own: Vec<AboutAnApp> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .bind(self.organization())
+            .bind(ids)
+            .fetch_all(self.connection())
+            .await?;
+        let own = own.into_iter().map(
+            |(app, set_at, was_changed, seen_since, ever_worked, went_wrong_at)| {
                 let known = Known {
                     set_at,
+                    was_changed,
+                    seen_since,
                     ever_worked,
                     went_wrong_at,
                     own: None,
                     others: None,
                 };
                 (AppId::from_uuid(app), known)
-            });
+            },
+        );
         let mut known: HashMap<_, _> = own.collect();
         let all: Vec<_> = known.iter().map(|(app, one)| (*app, one.set_at)).collect();
         let (tx, came) = self.last_came(&all, true).await?;
@@ -752,16 +795,40 @@ impl Tx<InOrganization> {
         // Where nobody of the organization got back, somebody of another one may have.
         let lost = known
             .iter()
-            .filter(|(app, one)| one.lost_in_a_row(of(app), &fetched));
+            .filter(|(app, one)| one.lost_in_a_row(of(app), &fetched).is_some());
         let lost: Vec<_> = lost.map(|(app, one)| (*app, one.set_at)).collect();
-        let (tx, came) = tx.last_came(&lost, false).await?;
+        let (mut tx, came) = tx.last_came(&lost, false).await?;
         for (app, at) in came {
             known.entry(app).and_modify(|one| one.others = Some(at));
+        }
+        let quiet = known.iter().filter(|(_, one)| one.works().is_none());
+        let quiet: Vec<_> = quiet.map(|(app, _)| *app).collect();
+        for (app, at) in tx.seen_since(&quiet).await? {
+            let further = |one: &mut Known| one.seen_since = one.seen_since.max(at);
+            known.entry(app).and_modify(further);
         }
         let sign_ins = known
             .iter()
             .map(|(app, one)| (*app, one.sign_ins(of(app), &fetched)));
         Ok((tx, sign_ins.collect()))
+    }
+
+    /// Of those of these apps about which there is more in the log than is looked at, how far back that is.
+    async fn seen_since(&mut self, apps: &[AppId]) -> Result<Vec<(AppId, OffsetDateTime)>> {
+        let sql = format!(
+            "SELECT a.app, l.at FROM unnest($2::uuid[]) a (app)
+            CROSS JOIN LATERAL (
+                SELECT at FROM audit_log_about WHERE organization_id = $1 AND about = a.app
+                ORDER BY at DESC, entry_id DESC OFFSET {LOOKED_AT} - 1 LIMIT 1) l"
+        );
+        let apps: Vec<_> = apps.iter().map(|app| app.as_uuid()).collect();
+        let seen: Vec<(Uuid, OffsetDateTime)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .bind(self.organization())
+            .bind(apps)
+            .fetch_all(self.connection())
+            .await?;
+        let seen = seen.into_iter();
+        Ok(seen.map(|(app, at)| (AppId::from_uuid(app), at)).collect())
     }
 
     /// When an app last came for the tokens of a sign-in of this person to it and got them.
@@ -1547,6 +1614,8 @@ mod tests {
         let never = |n| (named(n), Fetched::Never);
         let known = Known {
             set_at: at(1000),
+            was_changed: true,
+            seen_since: at(2000),
             ever_worked: true,
             went_wrong_at: None,
             own: None,
@@ -1554,7 +1623,16 @@ mod tests {
         };
         let new = Known {
             ever_worked: false,
+            was_changed: false,
             ..known
+        };
+        let changed = AppStanding::NotKnown(Some(NotKnown::Changed { at: at(1000) }));
+        let long_ago = AppStanding::NotKnown(Some(NotKnown::LongAgo));
+        let unfinished = |times, n| {
+            AppStanding::NotKnown(Some(NotKnown::Unfinished {
+                times,
+                since: at(n),
+            }))
         };
         let worked = |n| Known {
             own: Some(at(n)),
@@ -1602,31 +1680,84 @@ mod tests {
                 new,
                 vec![let_in(1)],
                 vec![(named(1), Fetched::NotYet)],
-                AppStanding::NotKnown,
+                AppStanding::NotKnown(None),
                 None,
             ),
             (
                 "before it was set so",
-                new,
+                Known {
+                    was_changed: true,
+                    ..new
+                },
                 vec![of_nobody(1000)],
                 vec![],
-                AppStanding::NotKnown,
+                changed,
                 None,
             ),
             (
-                "nothing since",
-                known,
+                "never changed",
+                Known {
+                    was_changed: false,
+                    ..known
+                },
                 vec![],
                 vec![],
-                AppStanding::NotKnown,
+                long_ago,
                 None,
             ),
+            (
+                "the log goes back to it",
+                Known {
+                    seen_since: at(1000),
+                    ..known
+                },
+                vec![],
+                vec![],
+                changed,
+                None,
+            ),
+            (
+                "and not so far",
+                Known {
+                    seen_since: at(999),
+                    ..known
+                },
+                vec![],
+                vec![],
+                long_ago,
+                None,
+            ),
+            (
+                "a closed tab since",
+                known,
+                vec![let_in(1)],
+                vec![never(1)],
+                changed,
+                None,
+            ),
+            (
+                "as many as are looked at",
+                known,
+                (1..=LAST_TRIES).map(of_nobody).collect(),
+                vec![],
+                long_ago,
+                Some(1),
+            ),
+            (
+                "one less",
+                known,
+                (1..LAST_TRIES).map(of_nobody).collect(),
+                vec![],
+                changed,
+                Some(1),
+            ),
+            ("nothing since", known, vec![], vec![], changed, None),
             (
                 "a stranger",
                 known,
                 vec![of_nobody(1), let_in(2)],
                 vec![],
-                AppStanding::NotKnown,
+                long_ago,
                 Some(1),
             ),
             (
@@ -1634,7 +1765,7 @@ mod tests {
                 known,
                 vec![let_in(1), of_nobody(2)],
                 vec![],
-                AppStanding::NotKnown,
+                long_ago,
                 None,
             ),
             (
@@ -1642,7 +1773,7 @@ mod tests {
                 known,
                 vec![not_given(1)],
                 vec![],
-                AppStanding::NotKnown,
+                changed,
                 None,
             ),
             (
@@ -1702,7 +1833,7 @@ mod tests {
                 failed(known, 1000),
                 vec![],
                 vec![],
-                AppStanding::NotKnown,
+                changed,
                 None,
             ),
             (
@@ -1742,7 +1873,7 @@ mod tests {
                 worked(9),
                 row(),
                 lost.to_vec(),
-                AppStanding::NotKnown,
+                unfinished(3, 3),
                 None,
             ),
             (
@@ -1777,7 +1908,7 @@ mod tests {
                     .flat_map(|(again, began)| [twice(again, began), let_in(began)])
                     .collect(),
                 [2, 4, 6].map(|n| (named(n), Fetched::Yes)).to_vec(),
-                AppStanding::NotKnown,
+                unfinished(3, 6),
                 Some(1),
             ),
             (
@@ -1812,8 +1943,17 @@ mod tests {
         let fixture = Fixture::create().await;
         let (a, b, store) = (&fixture.a, &fixture.b, &fixture.store);
         let own = a.organization;
-        let ids = [(); 7].map(|()| AppId::new());
-        let [_never, garbage, works, fails, cured, forgotten, flooded] = ids;
+        let ids = [(); 8].map(|()| AppId::new());
+        let [
+            _never,
+            garbage,
+            works,
+            fails,
+            cured,
+            forgotten,
+            flooded,
+            renewing,
+        ] = ids;
         let [good, of_fails, of_cured] = [(); 3].map(|()| Uuid::now_v7());
         let came = |app: AppId, sid: Uuid, hours: u32| {
             format!(
@@ -1837,8 +1977,9 @@ mod tests {
         let mut rows = "SET session_replication_role = replica;".to_owned();
         for (n, app) in ids.iter().enumerate() {
             rows += &format!(
-                "INSERT INTO apps (id, organization_id, issuer_id, name, title, set_at)
-                SELECT '{app}', '{own}', issuer_id, 'app-{n}', 'App', now() - interval '60 days'
+                "INSERT INTO apps (id, organization_id, issuer_id, name, title, created_at, set_at)
+                SELECT '{app}', '{own}', issuer_id, 'app-{n}', 'App',
+                    now() - interval '90 days', now() - interval '60 days'
                 FROM apps LIMIT 1;
                 INSERT INTO oidc_connections (organization_id, app_id, client_id,
                     client_secret_hash, redirect_addresses, set_at)
@@ -1889,8 +2030,18 @@ mod tests {
             &why("scope", "null"),
         );
         log += &format!(" FROM generate_series(1, {LOOKED_AT}) n;");
+        // Of these nothing is on the way in, and nothing before them is seen.
+        let renews = why("refresh_over", "null").replace("token", "refresh");
+        log += &wrote(
+            renewing,
+            "app_request_refused",
+            "N",
+            "n * interval '1 minute'",
+            &renews,
+        );
+        log += &format!(" FROM generate_series(1, {LOOKED_AT}) n;");
         fixture.database.run(rows + &log).await;
-        for app in [works, fails, cured, forgotten, flooded] {
+        for app in [works, fails, cured, forgotten, flooded, renewing] {
             store.app_worked(app, own, now()).await.unwrap();
         }
         let secret = RequestFault::AppNotProven;
@@ -1932,7 +2083,11 @@ mod tests {
                 AppStanding::Works(Works::At(at)) => ("works", Some(hours(at))),
                 AppStanding::Works(Works::ForOthers) => ("works for others", None),
                 AppStanding::Stopped { since } => ("stopped", Some(hours(since))),
-                AppStanding::NotKnown => ("not known", None),
+                AppStanding::NotKnown(why) => match why {
+                    Some(NotKnown::Changed { at }) => ("changed", Some(hours(at))),
+                    Some(NotKnown::LongAgo) => ("long ago", None),
+                    _ => panic!("{why:?}"),
+                },
             };
             (standing, since, one.ever_worked, one.reference.as_deref())
         };
@@ -1943,9 +2098,10 @@ mod tests {
                 ("stopped", Some(72), false, Some("G2")),
                 ("works", Some(20), true, Some("W2")),
                 ("stopped", Some(0), true, Some("F2")),
-                ("not known", None, true, None),
-                ("not known", None, true, None),
-                ("not known", None, true, Some("S")),
+                ("changed", Some(24 * 60), true, None),
+                ("long ago", None, true, None),
+                ("long ago", None, true, Some("S")),
+                ("long ago", None, true, None),
             ]
         );
         let theirs = of(b).await;

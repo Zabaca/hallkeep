@@ -1165,7 +1165,16 @@ async fn an_app_says_whether_it_gets_people_in() {
     };
     let state = |state: &str, ever_worked: bool| {
         json!({ "state": state, "ever_worked": ever_worked, "last_at": null,
-            "stopped_since": null, "reference": null })
+            "stopped_since": null, "reference": null, "why": null, "why_since": null,
+            "unfinished": null })
+    };
+    let for_this_reason = |world: &World, why: &str, ever_worked: bool| {
+        let mut said = stands(world);
+        assert_eq!(said["why"], why, "{said}");
+        assert_eq!(said["why_since"].is_string(), why == "changed");
+        said["why"] = Value::Null;
+        said["why_since"] = Value::Null;
+        assert_eq!(said, state("not_known", ever_worked));
     };
     let says = |world: &World, what: &str| {
         for command in ["hallkeep app show wiki", "hallkeep app list"] {
@@ -1191,7 +1200,7 @@ async fn an_app_says_whether_it_gets_people_in() {
     let said = world.helper.good("hallkeep app show wiki");
     assert!(said.contains(&format!("hallkeep explain {reference}")));
     world.helper.mends(&world.helper.explain(&reference));
-    assert_eq!(stands(&world), state("not_known", false));
+    for_this_reason(&world, "changed", false);
 
     // It is sent a code, and cannot use it or never comes for it. Neither is an app that ever worked.
     world.does(RequestFault::AppNotProven).await;
@@ -1230,7 +1239,10 @@ async fn an_app_says_whether_it_gets_people_in() {
 
     // Now the app sends its secret wrongly, after it was given another one.
     world.helper.good("hallkeep app new-secret wiki");
-    assert_eq!(stands(&world), state("not_known", true));
+    for_this_reason(&world, "changed", true);
+    let said = world.helper.good("hallkeep app show wiki");
+    assert!(said.contains("nobody of this organization has got in since it was changed on "));
+    says(&world, "changed");
     let code = world.code().await;
     let page = world.exchange(&code, &[]).await;
     let stopped = stands(&world);
@@ -1253,9 +1265,12 @@ async fn an_app_says_whether_it_gets_people_in() {
     let days = "SET session_replication_role = replica; DELETE FROM app_sessions;
         DELETE FROM audit_log WHERE kind NOT IN ('app_opened', 'app_added');
         UPDATE audit_log SET at = at - interval '9 days';
-        UPDATE audit_log_about SET at = at - interval '9 days'";
+        UPDATE audit_log_about SET at = at - interval '9 days';
+        UPDATE apps SET set_at = set_at - interval '9 days';
+        UPDATE oidc_connections SET set_at = set_at - interval '9 days';
+        UPDATE app_organizations SET created_at = created_at - interval '9 days'";
     world.run(days).await;
-    assert_eq!(stands(&world), state("not_known", true));
+    for_this_reason(&world, "long_ago", true);
     let page = world.server.browser().get(&world.wiki.asking(&wrong)).await;
     let quiet = stands(&world);
     assert_eq!(quiet["state"], "not_known");
@@ -1270,7 +1285,7 @@ async fn an_app_says_whether_it_gets_people_in() {
     world
         .run("SET session_replication_role = replica; DELETE FROM audit_log")
         .await;
-    assert_eq!(stands(&world), state("not_known", true));
+    for_this_reason(&world, "long_ago", true);
 }
 
 /// Days ago it worked, and since its secret is wrong nobody gets in, though nothing was changed here.
@@ -1353,7 +1368,23 @@ async fn an_app_that_comes_for_nobody_any_more_is_not_known_to_work() {
             .await;
         assert_eq!(sign_ins(&world)["state"], state);
     }
-    assert_eq!(sign_ins(&world)["reference"], Value::Null);
+    let stands = sign_ins(&world);
+    assert_eq!(stands["reference"], Value::Null);
+    assert_eq!(
+        (&stands["why"], &stands["unfinished"]),
+        (&json!("unfinished"), &json!(3))
+    );
+    assert!(stands["why_since"].is_string());
+    let said = world.helper.good("hallkeep app show wiki");
+    assert!(
+        said.contains("it is not known whether it still works: the last 3 sign-ins were begun and not finished, since "),
+        "{said}"
+    );
+    let said = world.helper.good("hallkeep app list");
+    assert!(
+        said.contains("not known, the last 3 were not finished"),
+        "{said}"
+    );
     let told = world.helper.explain(&reference);
     assert_eq!(told.commands(), [""; 0], "{}", told.said);
     world.tokens().await;

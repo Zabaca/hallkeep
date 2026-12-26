@@ -76,8 +76,20 @@ pub enum AppStanding {
     Works(Works),
     /// Since then nobody got in.
     Stopped { since: OffsetDateTime },
-    /// Nothing is known of it since it was last set in another way, or any more.
-    NotKnown,
+    /// Nothing is known of it since it was last set in another way, or any more. None while somebody is on
+    /// their way in for the first time.
+    NotKnown(Option<NotKnown>),
+}
+
+/// Why it is not known whether an app gets people in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotKnown {
+    /// Nobody of the organization got in since it was set in another way.
+    Changed { at: OffsetDateTime },
+    /// Somebody may have since, and that is gone from what is kept.
+    LongAgo,
+    /// Nothing came of so many sign-ins, one after the other, up to now.
+    Unfinished { times: u32, since: OffsetDateTime },
 }
 
 /// What a fault that came with the code of a sign-in says against the app that sent it.
