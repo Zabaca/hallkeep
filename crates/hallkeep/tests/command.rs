@@ -589,7 +589,9 @@ async fn others_are_answered_while_a_plan_is_worked_out() {
     server.database.run(people).await;
     let list = |all: Vec<String>| format!("[{}]", all.join(", "));
     let access = list((0..20).map(|n| format!("\"g{n}\"")).collect());
-    let apps = (0..30).map(|n| {
+    // The optimized program does the same in a tenth of the time, or less.
+    let count = if cfg!(debug_assertions) { 30 } else { 300 };
+    let apps = (0..count).map(|n| {
         format!(
             "[apps.a{n}]\nredirect_addresses = [\"https://a.example.com/\"]\naccess = {access}\n"
         )
@@ -647,7 +649,7 @@ async fn others_are_answered_while_a_plan_is_worked_out() {
             answered.push(count);
         }
         let effects = plan["effects"].as_array().unwrap().len();
-        assert_eq!(effects, if text == title { 0 } else { 30 });
+        assert_eq!(effects, if text == title { 0 } else { count });
     }
     let [little_made, little_applied, much_made, much_applied] = answered[..] else {
         panic!("{answered:?}");
