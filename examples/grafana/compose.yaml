@@ -30,11 +30,9 @@ services:
       # `sub` is the one thing about a person that never changes.
       GF_AUTH_GENERIC_OAUTH_LOGIN_ATTRIBUTE_PATH: sub
       GF_AUTH_GENERIC_OAUTH_NAME_ATTRIBUTE_PATH: name
-      # Grafana takes nobody without an email address, and Hallkeep names one only when the person has
-      # shown it to be theirs. Grafana reads the ID token first, which has an `iss` and never the
-      # address, and userinfo after that, so the stand-in is only for the second.
-      # A gap that ticket 13 closes: nobody can show yet that an address is theirs.
-      GF_AUTH_GENERIC_OAUTH_EMAIL_ATTRIBUTE_PATH: email || !iss && join('@', [sub, 'hallkeep.invalid'])
+      # Grafana takes nobody without an email address, and Hallkeep names one only when it is known to be
+      # the person's: from a letter that was sent there, or by `hallkeep vouch`.
+      GF_AUTH_GENERIC_OAUTH_EMAIL_ATTRIBUTE_PATH: email
       # Who may open Grafana at all is decided in Hallkeep. This is what they may do there. It
       # goes by the ID token, which names the groups because of --groups-in-id-token.
       GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_PATH: contains(groups[*], 'grafana-admins') && 'Admin' || 'Viewer'

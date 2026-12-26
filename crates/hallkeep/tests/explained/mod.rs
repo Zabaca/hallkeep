@@ -776,10 +776,13 @@ async fn each_reason_of_the_decision_is_explained_and_the_fix_mends_it() {
                 told(
                     &explains(),
                     "admin",
-                    &["membership of Robin Vega", "invite them again"],
+                    &[
+                        "membership of Robin Vega",
+                        "\"hallkeep person invite\" and their address",
+                    ],
                 );
                 assert_eq!(world.helper.explain(ROBIN).code(), reason.code());
-                // Joining again is ticket 13's, and the database lets nothing else do it.
+                // How somebody joins again is tested with invitations, and this is what comes of it.
                 world
                     .run(
                         "SET LOCAL session_replication_role = replica;
@@ -1898,7 +1901,10 @@ async fn what_stands_in_the_way_now_is_what_there_is_to_do() {
         .run("UPDATE memberships SET ended_at = now() WHERE name = 'Robin Vega'")
         .await;
     let told = world.helper.explain(&over);
-    told.has(&["membership of Robin Vega", "invite them again"]);
+    told.has(&[
+        "membership of Robin Vega",
+        "\"hallkeep person invite\" and their address",
+    ]);
     assert!(!told.said.contains("Nothing is set up wrong"));
 }
 

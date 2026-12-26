@@ -284,6 +284,7 @@ async fn whoever_loses_access_is_signed_out_and_nobody_else_is() {
         "remove_from_group",
         "remove_group",
         "remove_app",
+        "end_membership",
         "remove_app_role",
         "give_up_app",
         "close_app to another",
@@ -309,7 +310,8 @@ async fn every_change_is_in_the_log_of_its_organization() {
     for change in done {
         let kinds = change.noted.own.split_whitespace().count();
         let expected = match change.name {
-            "add_key" => 2,
+            // An agent with its key, and an invitation in the place of another.
+            "add_key" | "invite_again" => 2,
             // One for each thing that it does, and one for the plan.
             name if name.starts_with("apply_plan") => 2,
             _ => 1,

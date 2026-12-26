@@ -337,6 +337,16 @@ pub fn of_fault(fault: PlanFault) -> Fault {
             format!("Several people here have the address {}, so it does not say who is meant.", quoted(&who)),
             "Give the person's id in place of the address. \"GET /api/v1/organizations/{organization}/people\" lists them with their ids.".to_owned(),
         ),
+        Misfit::OwnerByAddress(id, address) => (
+            Code::OwnerByAddress,
+            format!("This would make whoever is shown here with the address {} an owner, and an admin can change with which address somebody is shown.", quoted(&address)),
+            format!("Look at \"GET /api/v1/organizations/{{organization}}/people/{id}\". If that is who you mean, give the id \"{id}\" in place of the address."),
+        ),
+        Misfit::OwnerCameBack(id, name, left) => (
+            Code::OwnerCameBack,
+            format!("This would make {} an owner again, who left the organization on {} and came back. Whoever comes back begins with nothing.", quoted(&name), left.date()),
+            format!("If they are to be an owner, an owner gives them that once by hand, with \"POST /api/v1/organizations/{{organization}}/people/{id}/roles\" and the role owner. Then the file fits. Otherwise take them out of the list."),
+        ),
         Misfit::NoGroup(name, there) => (
             Code::GroupNotFound,
             format!("There is no group {}, here or in the file. {}", quoted(&name), names(&there)),

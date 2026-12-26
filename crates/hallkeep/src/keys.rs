@@ -122,6 +122,14 @@ impl Opened {
         }
     }
 
+    /// The same, with as many letters a day for each organization.
+    pub fn with_letters_a_day(self, letters: i64) -> Self {
+        Self {
+            store: self.store.with_letters_a_day(letters),
+            ..self
+        }
+    }
+
     pub fn store(&self) -> &Store {
         &self.store
     }

@@ -1,13 +1,18 @@
-//! The links that only whoever is at the machine can make: to set Hallkeep up, and to give an owner a
-//! new passkey. Each is shown once, and only its hash is stored.
+//! What only whoever is at the machine can do for people. Links to set Hallkeep up, to give an owner a
+//! new passkey, and for the first owner of another organization: each is shown once, and only its hash is
+//! stored. And their word for whose an address is.
 
-use hallkeep_core::SignIns;
+use hallkeep_cli::OrganizationToCreate;
+use hallkeep_core::{Acting, Failure, NewLink, OrganizationId, SignIns};
 use hallkeep_keys::{RandomToken, TokenKind};
 use hallkeep_signin::PublicAddress;
-use hallkeep_store::{Owner, Recovery, Store};
+use hallkeep_store::{Holder, NewOrganization, Owner, Recovery, Store, Vouched};
+use serde_json::json;
 use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 
 use crate::config::{AddressSetting, DatabaseSetting};
+use crate::mail::is_address;
 
 /// A new link to set Hallkeep up with, or None when that has been done.
 pub async fn new_setup_link(
@@ -45,6 +50,7 @@ pub async fn setup_link(
 pub async fn recover_owner(
     database: &DatabaseSetting,
     address: Option<&str>,
+    organization: Option<&str>,
 ) -> Result<String, String> {
     let url = database.alone().map_err(|faults| faults.to_string())?;
     let store = open(&url).await?;
@@ -55,7 +61,7 @@ pub async fn recover_owner(
     let token = RandomToken::new(TokenKind::Recovery)
         .map_err(|error| format!("{error} [{}]", error.code()))?;
     let hash = *token.hash().as_bytes();
-    let made = store.add_recovery_link(address, hash, OffsetDateTime::now_utc());
+    let made = store.add_recovery_link(address, organization, hash, OffsetDateTime::now_utc());
     match made.await.map_err(coded)? {
         Recovery::Made(owner) => Ok(format!(
             "{} ({}) makes a new passkey at this address. The link works once, within an hour, for whoever has it. The audit log says that it was made:\n\n  {}/recover/{}\n",
@@ -76,14 +82,200 @@ fn which(owners: &[Owner]) -> String {
         .iter()
         .map(|owner| {
             format!(
-                "\n  {}  {}, {}",
-                owner.address, owner.name, owner.organization
+                "\n  {}  {}, {} (--organization {})",
+                owner.address, owner.name, owner.organization, owner.organization_name
             )
         })
         .collect();
     format!(
-        "Say which owner with --address and one of these. Nothing was made. [owner_unclear]{list}"
+        "Say which owner with --address, and with --organization when several have the same address. Nothing was made. [owner_unclear]{list}"
     )
+}
+
+/// Makes another organization, with a link that makes whoever has it its first owner. Whether anybody
+/// signs in with the address already is not known here, so it is not said.
+pub async fn create_organization(
+    new: &OrganizationToCreate<DatabaseSetting>,
+    json: bool,
+) -> Result<String, String> {
+    let owner = new.owner.trim();
+    if !is_address(owner) {
+        return Err("--owner is not an email address. Give one and nothing else, such as robin@example.com. Nothing was made. [value_wrong]".to_owned());
+    }
+    let url = new.machine.alone().map_err(|faults| faults.to_string())?;
+    let store = open(&url).await?;
+    let coded = |error: hallkeep_store::Error| format!("{error} [{}]", error.code());
+    let Some(installation) = store.installation().await.map_err(coded)? else {
+        return Err("Hallkeep has not been set up. That makes the first organization: \"hallkeep setup-link\" prints a link for it. [not_set_up]".to_owned());
+    };
+    let token = RandomToken::new(TokenKind::Invitation)
+        .map_err(|error| format!("{error} [{}]", error.code()))?;
+    let wanted = NewOrganization {
+        title: new.title.trim().to_owned(),
+        name: new.name.clone(),
+        owner: owner.to_owned(),
+    };
+    let link = NewLink {
+        hash: *token.hash().as_bytes(),
+        letter: None,
+    };
+    let by = Acting::operator(OrganizationId::new());
+    let made = store.create_organization(&by, &wanted, &link, OffsetDateTime::now_utc());
+    let (organization, invitation) = made.await.map_err(|error| match Failure::from(error.clone()) {
+        Failure::NameTaken => "There is an organization with this short name. Give another with --name. Nothing was made. [name_taken]".to_owned(),
+        Failure::Invalid(_) => "The title has to be 1 to 200 characters on one line, and the short name 1 to 63 small letters, digits and hyphens, with no hyphen at either end. Give a short name with --name if none can be made of the title. Nothing was made. [value_wrong]".to_owned(),
+        _ => coded(error),
+    })?;
+    let link = format!("{}/invitation/{}", installation.issuer, token.expose());
+    let until = invitation.expires_at.format(&Rfc3339).unwrap_or_default();
+    if json {
+        let made = json!({
+            "id": organization.id,
+            "name": organization.name,
+            "title": organization.title,
+            "invitation": {
+                "id": invitation.id,
+                "address": invitation.address,
+                "role": invitation.role.as_str(),
+                "expires_at": until,
+                "link": link,
+            },
+        });
+        return Ok(format!("{made:#}"));
+    }
+    Ok(format!(
+        "{title} is there, as {name}. Its first owner joins at this address. The link works once, until {day}, for whoever has it, so pass it on to {owner} and to nobody else:
+
+  {link}
+
+It is never shown again. If it is lost, a key for the new organization makes another: \"hallkeep key create --owner --organization {name}\", and with that key \"hallkeep invitation send-again {owner}\".",
+        title = organization.title,
+        name = organization.name,
+        day = until.get(..10).unwrap_or(&until),
+    ))
+}
+
+/// Takes the word of whoever is at the machine for whose an address is.
+pub async fn vouch(
+    database: &DatabaseSetting,
+    address: &str,
+    organization: Option<&str>,
+    is_sure: bool,
+    json: bool,
+) -> Result<String, String> {
+    let url = database.alone().map_err(|faults| faults.to_string())?;
+    let store = open(&url).await?;
+    let address = address.trim();
+    let vouched = store.vouch(address, organization, is_sure, OffsetDateTime::now_utc());
+    let vouched = vouched
+        .await
+        .map_err(|error| format!("{error} [{}]", error.code()))?;
+    match vouched {
+        Vouched::Now(one) if json => Ok(as_json(address, &one, true, true)),
+        Vouched::Before(one) if json => Ok(as_json(address, &one, true, false)),
+        Vouched::Now(one) => Ok(format!(
+            "{address} counts as the address of {} from now on. Apps are told it at the next sign-in. The audit log says that you vouched for it. To take it back: \"hallkeep vouch {address} --take-back\".",
+            called(&one)
+        )),
+        Vouched::Would(one) => Err(format!(
+            "{address} would count as the address of {}, in every organization and for every app that asks. {} Nobody has shown that it is theirs. Whoever reads the mail that comes there will be able to sign in as them. If you know that it is theirs, say so with --yes. Nothing was changed. [not_sure]",
+            called(&one),
+            source(&one),
+        )),
+        Vouched::Before(one) => Ok(format!(
+            "{address} counted as the address of {} already. Nothing was changed.",
+            called(&one)
+        )),
+        Vouched::Which(all) => {
+            let list: String = all
+                .iter()
+                .map(|one| format!("\n  {}", called(one)))
+                .collect();
+            Err(format!(
+                "Several people are shown with this address or gave it as theirs:{list}\nIt can be only one's. Say whose it is with --organization and the short name of an organization that only they belong to. Nothing was changed. [address_unclear]"
+            ))
+        }
+        Vouched::Nobody => {
+            let there = organization.map_or_else(
+                || "Nobody who belongs to an organization".to_owned(),
+                |name| format!("Nobody in an organization called {name}"),
+            );
+            Err(format!(
+                "{there} has this address. It is one that an organization shows of them, that they were invited with, or that they typed when they set Hallkeep up. Nothing was changed. [address_not_found]"
+            ))
+        }
+        Vouched::OnlyShown(all) => {
+            let list: String = all
+                .iter()
+                .map(|one| {
+                    format!(
+                        "\n  {}, shown with it by {}",
+                        called(one),
+                        one.shown_by.join(", ")
+                    )
+                })
+                .collect();
+            Err(format!(
+                "Only an organization shows this address, of somebody who belongs to others too, so it cannot be vouched for:{list}\nIts admins can change what it shows, and whoever reads the mail that comes there would be able to sign in as that person everywhere. To count, the address has to come from the person: an admin ends their membership with \"hallkeep person end\" and invites them again at this address, and they accept that as who they are. Nothing was changed. [address_only_shown]"
+            ))
+        }
+        Vouched::Another => Err(format!(
+            "This address counts already as that of somebody who belongs to no organization now, so nothing was changed. If you know that it is not theirs any more, or that it is the same person, who came back and made a new passkey, take it back with \"hallkeep vouch {address} --take-back\", and then vouch for it again. [address_taken]"
+        )),
+    }
+}
+
+/// For programs: whose address it is, or was, whether it counts as theirs now, and whether that is new.
+fn as_json(address: &str, one: &Holder, counts: bool, changed: bool) -> String {
+    let said = json!({
+        "address": address,
+        "person": { "name": one.name, "organizations": one.organizations },
+        "counts": counts,
+        "changed": changed,
+    });
+    format!("{said:#}")
+}
+
+/// Takes back that an address counts as somebody's.
+pub async fn take_back(
+    database: &DatabaseSetting,
+    address: &str,
+    json: bool,
+) -> Result<String, String> {
+    let url = database.alone().map_err(|faults| faults.to_string())?;
+    let store = open(&url).await?;
+    let address = address.trim();
+    let taken = store.take_back_address(address).await;
+    let taken = taken.map_err(|error| format!("{error} [{}]", error.code()))?;
+    taken.map_or_else(
+        || Err(format!("{address} counts as nobody's address. Nothing was changed. [address_not_found]")),
+        |one| {
+            if json {
+                return Ok(as_json(address, &one, false, true));
+            }
+            Ok(format!(
+                "{address} does not count as the address of {} any more. Apps are not told it from now on, but they keep what they wrote down before. The audit log says that you took it back.",
+                called(&one)
+            ))
+        },
+    )
+}
+
+/// Where the address of somebody comes from, for whoever is to give their word for it.
+fn source(one: &Holder) -> String {
+    if one.gave_it {
+        "They typed it themselves, or accepted an invitation to it that an admin wrote.".to_owned()
+    } else {
+        format!(
+            "They never gave it: only {} shows it of them, whose admins can change that at any time.",
+            one.shown_by.join(", ")
+        )
+    }
+}
+
+/// Such as "Robin Vega (northwind, southwind)".
+fn called(one: &Holder) -> String {
+    format!("{} ({})", one.name, one.organizations.join(", "))
 }
 
 pub async fn open(url: &str) -> Result<Store, String> {

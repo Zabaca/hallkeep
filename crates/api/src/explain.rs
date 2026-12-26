@@ -1230,7 +1230,10 @@ impl<'a> Teller<'a> {
             Reason::NotAMember => self.fix_closed(),
             Reason::Ended => elsewhere(
                 WhoFixes::Admin,
-                format!("If {them} should be here, invite them again."),
+                format!(
+                    "If {them} should be here, invite them again, with \"POST {}/invitations\" and their address.",
+                    self.at()
+                ),
             ),
             Reason::NoAccess => {
                 let person = self.found.person.as_ref().map(|person| person.id.as_uuid());

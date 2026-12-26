@@ -210,6 +210,10 @@ impl Fields {
         value
     }
 
+    pub fn has_faults(&self) -> bool {
+        !self.faults.is_empty()
+    }
+
     /// The same where it has to be there, though none of its fields has to be.
     pub fn need_part<T>(
         &mut self,

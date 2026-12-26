@@ -1602,6 +1602,9 @@ impl Work<'_> {
         let asked = self.people(&wanted.people, &at);
         let new: Vec<_> = asked.difference(&has).copied().collect();
         let others: Vec<_> = has.difference(&asked).copied().collect();
+        if role == Role::Owner {
+            self.new_owners(&wanted.people, &has, &at);
+        }
         let entry = |does, who: &[MembershipId]| PlanEntry {
             who: who.iter().map(|one| self.about_person(*one)).collect(),
             ..entry(does, Kind::Role, at.clone(), role.as_str(), role.as_str())
@@ -1638,6 +1641,44 @@ impl Work<'_> {
             self.steps.push(Step::TakeRole(person, role));
             if let Some(person) = self.is.people.get_mut(&person) {
                 person.roles.remove(&role);
+            }
+        }
+    }
+
+    /// Who can be made an owner by a file. An admin may not make one, and the file is applied by an owner,
+    /// or by nobody who looks. So it takes nothing that an admin decides:
+    ///
+    /// - An address. An admin can give it to somebody else once whoever had it is gone. The address of
+    ///   somebody who is an owner already is out of an admin's reach.
+    /// - The id of whoever left. An admin can invite them back, and whoever comes back begins with nothing.
+    fn new_owners(&mut self, wanted: &[At<Who>], has: &BTreeSet<MembershipId>, at: &str) {
+        for who in wanted {
+            let id = match &who.is {
+                Who::Id(id) => Some(*id),
+                Who::Address(address) => {
+                    match self
+                        .by_address
+                        .get(&address.to_ascii_lowercase())
+                        .map(Vec::as_slice)
+                    {
+                        Some([only]) => Some(*only),
+                        _ => None,
+                    }
+                }
+            };
+            let Some(id) = id.filter(|id| !has.contains(id)) else {
+                continue;
+            };
+            // Nobody and several are told already.
+            let Some(person) = self.was.people.get(&id) else {
+                continue;
+            };
+            if let Some(left) = person.came_back {
+                let why = Misfit::OwnerCameBack(id, person.name.clone(), left);
+                self.fault(who.spot, at, why);
+            } else if let Who::Address(address) = &who.is {
+                let why = Misfit::OwnerByAddress(id, address.clone());
+                self.fault(who.spot, at, why);
             }
         }
     }

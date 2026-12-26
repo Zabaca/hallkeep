@@ -1,21 +1,452 @@
-//! Inviting people, and changing and ending memberships (ticket 13). Its commands stand beside
-//! the others: `Command` in `commands` flattens this one.
+//! Inviting people, changing and ending memberships, and the organization's own mail server. Its
+//! commands stand beside the others: `Command` and `PersonCommand` in `commands` flatten those of here.
+
+use std::io::Read;
+use std::path::Path;
 
 use clap::Subcommand;
+use serde_json::{Value, json};
 
+use crate::commands::Once;
+use crate::organization::{ItsVersion, given, some_of};
 use crate::place::Place;
-use crate::run::Done;
-use crate::server::Server;
+use crate::problem::{Exit, Problem, with_commands};
+use crate::run::{ALL, Done, Said, group_names, keys_that_do_less, named, notes, person_id};
+use crate::server::{Ask, Server};
+use crate::shown::{items, pairs, table, text, time};
 
 #[derive(Subcommand)]
-pub enum People {}
+pub enum People {
+    /// Invitations that were made, and what became of them. "hallkeep person invite" makes one.
+    Invitation {
+        #[command(flatten)]
+        place: Place,
+        #[command(subcommand)]
+        command: InvitationCommand,
+    },
+    /// The mail server that the organization's invitations go through.
+    Mail {
+        #[command(flatten)]
+        place: Place,
+        #[command(subcommand)]
+        command: MailCommand,
+    },
+}
+
+/// What is done to a person, beside the rest of `PersonCommand`.
+#[derive(Subcommand)]
+pub enum Membership {
+    /// Invite somebody by a link, which works once and for seven days. It is sent to them, or printed
+    /// once when Hallkeep has no mail server.
+    Invite {
+        /// Their email address
+        address: String,
+        /// What to call them until they say it themselves
+        #[arg(long)]
+        name: Option<String>,
+        /// What they become inside Hallkeep, up to your own role: owner, admin, helper, auditor or
+        /// member. Without it, member
+        #[arg(long)]
+        role: Option<String>,
+        /// A group they come into: its short name or id. Repeat it for more
+        #[arg(long = "group", value_name = "GROUP")]
+        groups: Vec<String>,
+        /// Send no letter, and print the link for you to pass on
+        #[arg(long)]
+        by_hand: bool,
+        #[command(flatten)]
+        once: Once,
+    },
+    /// Change the name and the address that the organization shows of a person.
+    Change {
+        /// Their email address or id
+        person: String,
+        #[arg(long, help = "What they are called")]
+        name: Option<String>,
+        /// Another email address. It proves nothing about whose it is
+        #[arg(long)]
+        address: Option<String>,
+        #[command(flatten)]
+        version: ItsVersion,
+    },
+    /// End a person's place in the organization. They are signed out of its apps, and keep nothing.
+    End {
+        /// Their email address or id
+        person: String,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum InvitationCommand {
+    /// List them.
+    List {
+        /// Only those that are open, accepted, ended or expired
+        #[arg(long)]
+        state: Option<String>,
+        /// Only those to this email address
+        #[arg(long)]
+        address: Option<String>,
+    },
+    /// Show one, with what became of its letter.
+    Show {
+        /// Its id, or the email address it is for
+        invitation: String,
+    },
+    /// Make a new link for the same person. The one before stops working.
+    SendAgain {
+        /// Its id, or the email address it is for
+        invitation: String,
+        /// Send no letter, and print the link for you to pass on
+        #[arg(long)]
+        by_hand: bool,
+    },
+    /// End one, so that its link stops working.
+    End {
+        /// Its id, or the email address it is for
+        invitation: String,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum MailCommand {
+    /// Show how invitations are sent.
+    Show,
+    /// Name a mail server of the organization's own, or change what is given of it.
+    Change {
+        /// Its name, such as smtp.example.com
+        #[arg(long)]
+        host: Option<String>,
+        /// 25, 465, 587 or 2525. Without it, the usual one
+        #[arg(long)]
+        port: Option<u16>,
+        /// tls, starttls or none. Without it, tls
+        #[arg(long, value_name = "HOW")]
+        security: Option<String>,
+        /// What the mail server knows Hallkeep by. Empty text takes the login and its password away
+        #[arg(long, value_name = "NAME")]
+        login: Option<String>,
+        /// A file with the password in it, or - to read it from standard input
+        #[arg(long, value_name = "FILE")]
+        password_file: Option<String>,
+        /// The address that letters come from
+        #[arg(long, value_name = "ADDRESS")]
+        sender: Option<String>,
+        /// The name that they come from
+        #[arg(long, value_name = "NAME")]
+        sender_name: Option<String>,
+        #[command(flatten)]
+        version: ItsVersion,
+    },
+    /// Send a letter through it now, and say what is wrong when it does not go.
+    Test {
+        /// An address whose mail you can read
+        address: String,
+    },
+    /// Remove it, with its password. Letters then go through the one of whoever runs Hallkeep.
+    Remove {
+        #[command(flatten)]
+        version: ItsVersion,
+    },
+}
 
 impl People {
     pub(crate) fn place(&self) -> &Place {
-        match *self {}
+        match self {
+            Self::Invitation { place, .. } | Self::Mail { place, .. } => place,
+        }
     }
 }
 
-pub async fn run(_: &Server, command: &People) -> Done {
-    match *command {}
+pub async fn run(server: &Server, command: &People) -> Done {
+    match command {
+        People::Invitation { command, .. } => invitation(server, command).await,
+        People::Mail { command, .. } => mail(server, command).await,
+    }
+}
+
+pub(crate) async fn membership(server: &Server, command: &Membership) -> Done {
+    match command {
+        Membership::Invite {
+            address,
+            name,
+            role,
+            groups,
+            by_hand,
+            once,
+        } => {
+            let body = [
+                ("address", Some(json!(address))),
+                ("name", given(name)),
+                ("role", given(role)),
+                ("groups", (!groups.is_empty()).then(|| json!(groups))),
+                ("send", by_hand.then_some(json!(false))),
+            ];
+            let ask = Ask::post(&["invitations"], some_of(body, "")?);
+            let ask = ask.once(once.idempotency_key.as_deref());
+            Ok(Said::new(server.ask(ask).await?, invited))
+        }
+        Membership::Change {
+            person,
+            name,
+            address,
+            version,
+        } => {
+            let body = [("name", given(name)), ("address", given(address))];
+            let body = some_of(body, "--name")?;
+            let id = person_id(server, person).await?;
+            let ask = Ask::patch(&["people", &id], body).if_version(version.if_version);
+            let changed = server.ask(ask).await.map_err(Problem::by_flags)?;
+            Ok(Said::new(changed, |person| {
+                let [name, address, version] =
+                    ["/name", "/address", "/version"].map(|at| text(person, at));
+                format!(
+                    "They are {name} with the address {address} now, at version {version}.{}",
+                    notes(person)
+                )
+            }))
+        }
+        Membership::End { person } => {
+            let id = person_id(server, person).await?;
+            let ask = Ask::delete(&["people", &id]);
+            Ok(Said::new(server.ask(ask).await?, |person| {
+                format!(
+                    "{} has left the organization, and opens none of its apps any more. To have them back, invite them again.{}",
+                    text(person, "/name"),
+                    keys_that_do_less(person)
+                )
+            }))
+        }
+    }
+}
+
+/// An invitation that was just made, with its link when that is to be passed on.
+fn invited(made: &Value) -> String {
+    let link = text(made, "/link");
+    let link = if link.is_empty() {
+        link
+    } else {
+        format!("\n\n  {link}")
+    };
+    format!(
+        "{} is invited as {}, until {}.{link}{}",
+        text(made, "/address"),
+        text(made, "/role"),
+        time(made, "/expires_at"),
+        notes(made)
+    )
+}
+
+/// The id of an invitation that is named by itself or by the address it is for. Of several, the one that
+/// is open, and otherwise the newest.
+async fn invitation_id(server: &Server, sent: &str) -> Result<String, Problem> {
+    let sent = sent.trim();
+    if !sent.contains('@') {
+        return Ok(named(sent)?.to_owned());
+    }
+    let ask = || Ask::get(&["invitations"]).with("address", Some(sent));
+    let found = server.list(ask, ALL).await?;
+    let found = items(&found, "/items").iter();
+    let is_open = |one: &Value| matches!(&*text(one, "/state"), "open" | "suspended");
+    let best = found.max_by_key(|one| (is_open(one), text(one, "/created_at")));
+    best.map(|one| text(one, "/id")).ok_or_else(|| {
+        Problem::new(
+            Exit::NotFound,
+            "invitation_not_found",
+            "There is no invitation to this email address.",
+            "\"hallkeep invitation list\" shows those there are, and \"hallkeep person invite\" makes one.",
+        )
+    })
+}
+
+async fn invitation(server: &Server, command: &InvitationCommand) -> Done {
+    match command {
+        InvitationCommand::List { state, address } => {
+            let ask = || {
+                Ask::get(&["invitations"])
+                    .with("state", state.as_ref())
+                    .with("address", address.as_ref())
+            };
+            Ok(Said::new(server.list(ask, ALL).await?, |list| {
+                let rows: Vec<_> = items(list, "/items")
+                    .iter()
+                    .map(|one| {
+                        [
+                            text(one, "/address"),
+                            text(one, "/role"),
+                            text(one, "/state"),
+                            letter(one),
+                            time(one, "/expires_at"),
+                            text(one, "/id"),
+                        ]
+                    })
+                    .collect();
+                if rows.is_empty() {
+                    return "No invitation fits.".to_owned();
+                }
+                table(["ADDRESS", "ROLE", "STATE", "LETTER", "UNTIL", "ID"], rows)
+            }))
+        }
+        InvitationCommand::Show { invitation } => {
+            let id = invitation_id(server, invitation).await?;
+            let one = server.ask(Ask::get(&["invitations", &id])).await?;
+            Ok(Said::new(one, about_invitation))
+        }
+        InvitationCommand::SendAgain {
+            invitation,
+            by_hand,
+        } => {
+            let id = invitation_id(server, invitation).await?;
+            let body = if *by_hand {
+                json!({ "send": false })
+            } else {
+                json!({})
+            };
+            let ask = Ask::post(&["invitations", &id, "send-again"], body);
+            Ok(Said::new(server.ask(ask).await?, invited))
+        }
+        InvitationCommand::End { invitation } => {
+            let id = invitation_id(server, invitation).await?;
+            let one = server.ask(Ask::delete(&["invitations", &id])).await?;
+            Ok(Said::new(one, |one| {
+                format!(
+                    "The invitation of {} does not work any more.",
+                    text(one, "/address")
+                )
+            }))
+        }
+    }
+}
+
+/// What became of the letter, in a word or two.
+fn letter(one: &Value) -> String {
+    match text(one, "/letter/state").as_str() {
+        "" => "by hand".to_owned(),
+        "not_sent" => "not sent".to_owned(),
+        "waiting" if !text(one, "/letter/why").is_empty() => "is tried again".to_owned(),
+        state => state.to_owned(),
+    }
+}
+
+fn about_invitation(one: &Value) -> String {
+    let groups = Some(group_names(one)).filter(|groups| !groups.is_empty());
+    let mut about = vec![
+        ("State", text(one, "/state")),
+        ("Why", with_commands(&text(one, "/why"))),
+        ("Role", text(one, "/role")),
+        ("Groups", groups.unwrap_or_else(|| "none".to_owned())),
+        ("Letter", letter(one)),
+        ("Why", with_commands(&text(one, "/letter/why"))),
+        ("Until", time(one, "/expires_at")),
+        ("Id", text(one, "/id")),
+    ];
+    // Each stands under what it is about, when there is one.
+    about.retain(|(name, why)| *name != "Why" || !why.is_empty());
+    format!("{}\n{}", text(one, "/address"), pairs(&about))
+}
+
+/// The password from a file, so that nobody on this machine sees it among the running programs.
+fn password_in(file: &str) -> Result<String, Problem> {
+    let mut password = String::new();
+    let read = if file == "-" {
+        std::io::stdin().read_to_string(&mut password)
+    } else {
+        std::fs::File::open(Path::new(file)).and_then(|mut file| file.read_to_string(&mut password))
+    };
+    read.map_err(|error| {
+        Problem::usage(
+            "file_unreadable",
+            format!(
+                "The password could not be read ({}). Nothing was sent.",
+                error.kind()
+            ),
+            "Give --password-file a file with the password in it, or - and the password on standard input.",
+        )
+    })?;
+    // An editor ends the last line, and that is not of the password.
+    Ok(password.trim_end_matches(['\r', '\n']).to_owned())
+}
+
+async fn mail(server: &Server, command: &MailCommand) -> Done {
+    let ask = match command {
+        MailCommand::Show => Ask::get(&["mail"]),
+        MailCommand::Change {
+            host,
+            port,
+            security,
+            login,
+            password_file,
+            sender,
+            sender_name,
+            version,
+        } => {
+            let password = password_file.as_deref().map(password_in).transpose()?;
+            // Nothing at all is how a flag says that it is to go.
+            let login = login.as_deref().map(str::trim);
+            let body = [
+                ("host", given(host)),
+                ("port", port.map(|port| json!(port))),
+                ("security", given(security)),
+                (
+                    "login",
+                    login.map(|login| json!((!login.is_empty()).then_some(login))),
+                ),
+                ("password", given(&password)),
+                ("sender", given(sender)),
+                ("sender_name", given(sender_name)),
+            ];
+            Ask::patch(&["mail"], some_of(body, "--host")?).if_version(version.if_version)
+        }
+        MailCommand::Test { address } => return test(server, address).await,
+        MailCommand::Remove { version } => Ask::delete(&["mail"]).if_version(version.if_version),
+    };
+    Ok(Said::new(server.ask(ask).await?, about_mail))
+}
+
+fn about_mail(mail: &Value) -> String {
+    match text(mail, "/through").as_str() {
+        "own" => {}
+        "installation" => {
+            return "Invitations go through the mail server of whoever runs Hallkeep. The organization has none of its own.".to_owned();
+        }
+        _ => {
+            return "Hallkeep has no mail server, so whoever invites somebody gets the link to pass on. Name one of the organization's own with \"hallkeep mail change --host HOST --sender ADDRESS\".".to_owned();
+        }
+    }
+    let login = Some(text(mail, "/server/login")).filter(|login| !login.is_empty());
+    let from = match text(mail, "/server/sender_name") {
+        name if name.is_empty() => text(mail, "/server/sender"),
+        name => format!("{name}, {}", text(mail, "/server/sender")),
+    };
+    let about = pairs(&[
+        ("Host", text(mail, "/server/host")),
+        ("Port", text(mail, "/server/port")),
+        ("Security", text(mail, "/server/security")),
+        ("Login", login.unwrap_or_else(|| "none".to_owned())),
+        ("Letters from", from),
+        ("Version", text(mail, "/version")),
+    ]);
+    format!(
+        "Invitations go through the organization's own mail server.\n{about}{}\n\nTry it with \"hallkeep mail test ADDRESS\".",
+        notes(mail)
+    )
+}
+
+/// One that is not sent is a failure of this command, though the server answered well.
+async fn test(server: &Server, address: &str) -> Done {
+    let ask = Ask::post(&["mail", "test"], json!({ "address": address }));
+    let tested = server.ask(ask).await?;
+    if tested.pointer("/sent") != Some(&json!(true)) {
+        let [code, detail, fix] =
+            ["/reason/code", "/reason/detail", "/reason/fix"].map(|at| text(&tested, at));
+        return Err(Problem::new(
+            Exit::Failed,
+            &code,
+            detail,
+            with_commands(&fix),
+        ));
+    }
+    Ok(Said::new(tested, |_| {
+        "The mail server took the letter. Look whether it arrives, also where unwanted mail goes."
+            .to_owned()
+    }))
 }

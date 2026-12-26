@@ -22,6 +22,7 @@ pub fn nothing() -> Setup {
             name: name.to_uppercase(),
             address: format!("{name}@example.com"),
             roles,
+            came_back: None,
         };
         (person_id(name), person)
     });
@@ -42,6 +43,7 @@ pub fn nothing() -> Setup {
         apps: BTreeMap::new(),
         marks: BTreeMap::new(),
         keys: Vec::new(),
+        own_mail_server: false,
     }
 }
 
@@ -65,6 +67,21 @@ pub fn try_wanted(text: &str) -> Result<Wanted, Faults> {
         )
     };
     Ok(file.with_hashes(hash, |_| [0xee; 32]))
+}
+
+/// The same file with ids in the place of addresses in its list of owners. Without it, it makes no owner.
+pub fn owners_by_id(text: &str) -> String {
+    let Some((before, rest)) = text.split_once("owner = [") else {
+        return text.to_owned();
+    };
+    let (owners, after) = rest.split_once(']').unwrap();
+    let by_id = PEOPLE
+        .iter()
+        .fold(owners.to_ascii_lowercase(), |owners, name| {
+            let address = format!("\"{name}@example.com\"");
+            owners.replace(&address, &format!("\"{}\"", person_id(name)))
+        });
+    format!("{before}owner = [{by_id}]{after}")
 }
 
 pub fn removing(text: &str) -> Wanted {

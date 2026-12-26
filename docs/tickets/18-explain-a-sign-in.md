@@ -73,7 +73,7 @@ For each reason in `Reason` and each refusal of the token endpoint a test brings
 - Right after very many entries were written at once, before Postgres has statistics of them, an explanation can take 0.4 to 0.8 s, or fail with `too_much_to_read`. It goes by itself.
 - When a sign-in ended is written a moment after it did, and goes with it after a day. In that moment, and after that day, something that was taken away later can still be given as the cause of an end that no organization's log has, such as signing out of Hallkeep.
 - Whoever runs Hallkeep has no command for a reference that is no organization's, nor one that enables a person.
-- "Invite them again" is said without a command until 13 has one.
+- Whoever's membership ended is to be invited again, with the name of the command and not with one ready to be sent: the explanation does not have their address.
 - An admin of an organization that an app was opened to cannot try it.
 - A test sign-in does not look at apps behind a front check, nor at `id_token_hint`, nor whether the `client_id` was sent twice. `hallkeep try --sent` says so of both beside the link, and the page does not.
 - Access that was lost with a group or a role, or because the app was closed to an organization, is not named as what ended a sign-in: the log does not say whether it was that. It is told as not known.
