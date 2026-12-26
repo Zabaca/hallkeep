@@ -24,6 +24,7 @@ The lead adds a line here at each decision that changes what people meet. Each c
 | Being there counts for the idle limit only of the organization through which somebody came | A sign-in more for whoever works for two | 15b |
 | A page that asks by itself keeps its person there, until the longest time | An open tab outlives the idle limit | 15b |
 | The owner of an app opened to another organization sees that it works for them, not when | Less to go by when something fails there | 18 |
+| One network has 500 wrong tries at passwords, then one each 20 seconds | A machine inside an office can keep new browsers there from signing in by password for a while. Passkeys and known browsers go on | 10b |
 | Without a mail server, somebody who is no owner and lost everything does not come back alone | An admin invites them again | 12 |
 
 ## Done when
