@@ -302,6 +302,10 @@ async fn a_second_step_belongs_to_one_browser_and_one_person_and_counts_once() {
         let page = other.fill_in(&step, &[("code", &phone.shows(1))]).await;
         assert_eq!(page.status, 409, "{}", page.body);
         assert!(page.body.contains("begin again"));
+        // What the page says of them is true.
+        let is_in = other.cookies.contains_key(SESSION);
+        assert_eq!(page.body.contains("you are signed in as you were"), is_in);
+        assert_eq!(page.body.contains("You were not signed in"), !is_in);
     }
     // Nor do Robin's digits count for Kim, who has no second step.
     let typed = [("code", codes[0].as_str())];
@@ -576,6 +580,11 @@ async fn whoever_lacks_a_second_step_is_led_to_it() {
     let page = kim.get("/ways-in/second-step").await;
     assert_eq!(page.status, 403, "{}", page.body);
     assert!(page.body.contains("Ask an admin of your organization"));
+    assert!(page.body.contains("hallkeep recover-owner"));
+    // An admin cannot have a link sent either, so nobody is sent to one.
+    let page = kim.get("/recover").await;
+    assert!(page.body.contains("Ask whoever runs this Hallkeep"));
+    assert!(!page.body.contains("admin of your organization"));
     assert_eq!(kim.get("/sign-in/code").await.status, 404);
     // With mail, a code is the second thing.
     place.server.start_with_mail_again(place.mail.port);
@@ -781,7 +790,82 @@ async fn the_last_way_in_stays_also_when_two_are_removed_at_once() {
     assert_eq!(told, [303, 409]);
     let last = answers.iter().find(|page| page.status == 409).unwrap();
     assert!(last.body.contains("Add another way first"), "{}", last.body);
+    assert!(last.body.contains("href=\"/ways-in\""), "{}", last.body);
     assert_eq!(place.value("SELECT count(*) FROM passkeys").await, "1");
+}
+
+/// Whoever loads a page again sends its form again.
+#[tokio::test]
+async fn codes_that_were_written_down_go_on_working_when_their_page_is_loaded_again() {
+    let mut place = Place::with_a_password().await;
+    let made = "SELECT string_agg(encode(code_hash, 'hex'), ' ' ORDER BY code_hash)
+        FROM second_steps WHERE kind = 'recovery_code'";
+    // The page that set the second step up.
+    let page = place.browser.get("/ways-in/second-step").await;
+    let id = between(&page.body, "name=\"id\" value=\"", "\"").to_owned();
+    let phone = Phone::with(between(&page.body, "<code class=\"secret\">", "<"));
+    let (form, digits) = (page.form_token(), phone.shows(0));
+    let sent = [("id", id.as_str()), ("code", &digits)];
+    let to = "/ways-in/second-step";
+    let done = place.browser.send_in(to, &form, &sent).await;
+    assert_eq!(done.status, 200, "{}", done.body);
+    let first = place.value(made).await;
+    let again = place.browser.send_in(to, &form, &sent).await;
+    assert_eq!(again.status, 409, "{}", again.body);
+    assert!(again.body.contains("Your recovery codes were shown"));
+    assert!(!again.body.contains("<li><code>"));
+    assert_eq!(place.value(made).await, first);
+
+    // The button on the page that says so makes others, and so does the one among their ways in.
+    let to = "/ways-in/recovery-codes";
+    let (mut had, mut page) = (first, again);
+    for _ in 0..2 {
+        let replaces = between(&page.body, "name=\"replaces\" value=\"", "\"");
+        let sent = [("replaces", replaces)];
+        let done = place.browser.send_in(to, &form, &sent).await;
+        assert_eq!(done.status, 200, "{}", done.body);
+        assert_eq!(done.body.matches("<li><code>").count(), 10);
+        let new = place.value(made).await;
+        assert_ne!(new, had);
+        for stale in [replaces, "", "x"] {
+            let sent = [("replaces", stale)];
+            let again = place.browser.send_in(to, &form, &sent).await;
+            assert_eq!(again.status, 409, "{}", again.body);
+            assert!(again.body.contains("Your recovery codes were shown"));
+            assert_eq!(place.value(made).await, new);
+        }
+        had = new;
+        page = place.browser.get("/ways-in").await;
+    }
+}
+
+/// What each organization takes, and what one would ask for, is there before anything is removed.
+#[tokio::test]
+async fn where_organizations_differ_the_page_says_how() {
+    let mut place = Place::with_a_password().await;
+    second_step(&mut place.browser).await;
+    let page = place.browser.get("/ways-in").await;
+    for said in ["aken by", "then asks you"] {
+        assert!(!page.body.contains(said), "{}", page.body);
+    }
+    place
+        .run(
+            r#"INSERT INTO organizations (id, name, title, rules) VALUES (md5('vet')::uuid,
+                'lakeside-vet', 'Lakeside Vet', '{"methods":["passkey"],"second_step":false}');
+            INSERT INTO memberships (id, organization_id, person_id, name, address)
+                SELECT gen_random_uuid(), md5('vet')::uuid, person_id, name, address
+                FROM memberships"#,
+        )
+        .await;
+    let page = place.browser.get("/ways-in").await;
+    let title = place
+        .value("SELECT title FROM organizations WHERE name = 'northwind-dental'")
+        .await;
+    let taken = format!("Taken by {title}, but not by Lakeside Vet.");
+    assert_eq!(page.body.matches(&taken).count(), 1, "{}", page.body);
+    let asks = "Lakeside Vet then asks you to set up a passkey before it lets you in.";
+    assert_eq!(page.body.matches("then asks you").count(), 1);
+    assert!(page.body.contains(asks), "{}", page.body);
 }
 
 #[tokio::test]
@@ -850,6 +934,8 @@ async fn how_one_signs_in_is_changed_only_right_after_signing_in() {
             page.body.contains("sign-in from the last few minutes"),
             "{path}"
         );
+        assert!(page.body.contains("href=\"/ways-in\""), "{path}");
+        assert!(!page.body.contains("Load the page again"), "{path}");
     }
     for (path, then) in [
         ("/ways-in", "ways-in"),

@@ -303,13 +303,25 @@ async fn digits_and_recovery_codes_count_once() {
     assert_eq!(store.has(person).await.unwrap().recovery_codes, 9);
 
     // New ones end the old ones.
-    let codes = MeansChange::NewRecoveryCodes {
+    let made_at = store.own_means(person).await.unwrap().codes_made_at;
+    let anew = |replaces| MeansChange::NewRecoveryCodes {
         codes: vec![[50; 32]],
+        replaces,
     };
-    assert_eq!(
-        store.change_means(&by, &codes, now()).await,
-        Ok(Changed::Done)
-    );
+    // Also of 50 that a page sends at once, and never in place of others than it was made for.
+    for other in [None, made_at.map(|at| at - Duration::SECOND)] {
+        let done = store.change_means(&by, &anew(other), now()).await;
+        assert_eq!(done, Ok(Changed::DoneBefore));
+    }
+    let by = Arc::new(by);
+    let made = won(50, |_| {
+        let (store, by, anew) = (store.clone(), by.clone(), anew(made_at));
+        async move {
+            let done = store.change_means(&by, &anew, now()).await;
+            done.map(|done| done == Changed::Done)
+        }
+    });
+    assert_eq!(made.await, 1);
     assert_eq!(
         store.use_recovery_code(person, [4; 32], now()).await,
         Ok(false)
@@ -568,8 +580,9 @@ async fn a_recovery_under_way_ends_when_something_is_taken_away() {
     let password = || MeansChange::SetPassword {
         hash: "new".to_owned(),
     };
-    let codes = || MeansChange::NewRecoveryCodes {
+    let codes = |replaces| MeansChange::NewRecoveryCodes {
         codes: vec![[2; 32]],
+        replaces,
     };
     let rename = |id| MeansChange::RenamePasskey {
         id,
@@ -588,7 +601,7 @@ async fn a_recovery_under_way_ends_when_something_is_taken_away() {
         assert_eq!(shown.await, Ok(true));
         let change = match which {
             "password" => password(),
-            "codes" => codes(),
+            "codes" => codes(store.own_means(person).await.unwrap().codes_made_at),
             _ => rename(passkeys_of(store, person).await[0]),
         };
         let done = store.change_means(&by, &change, now()).await;

@@ -52,6 +52,8 @@ export async function tour(hallkeep: Hallkeep, page: Page, at: (name: string) =>
   await press("Turn it on");
   await page.locator(".codes").waitFor();
   await at("recovery-codes");
+  await page.reload();
+  await at("recovery-codes-again");
   await page.getByRole("link", { name: "I have written them down" }).click();
   for (const part of await page.locator("summary").all()) await part.click();
   await at("ways-in-all");
@@ -97,6 +99,8 @@ export async function tour(hallkeep: Hallkeep, page: Page, at: (name: string) =>
   await press("Make your passkey");
   await page.getByText("Choose one of the two.").waitFor();
   await at("recover-mistake");
+  await page.getByRole("radio", { name: /^Keep it/ }).check();
+  await at("recover-chosen");
   await agents("invoices", "reports", "search-index", "a-name-as-long-as-one-can-be-for-an-agent-that-works-at-night");
   await page.getByRole("link", { name: "Set a password instead" }).click();
   await page.getByText("6 keys for agents were made in your name").click();
@@ -108,6 +112,16 @@ export async function tour(hallkeep: Hallkeep, page: Page, at: (name: string) =>
   await at("came-back");
   await page.goto(link);
   await at("recover-over");
+  // Two organizations that do not take the same.
+  const db = hallkeep.database;
+  const vet = crypto.randomUUID();
+  await db`INSERT INTO organizations (id, name, title, rules) VALUES (${vet}, 'lakeside-vet',
+    'Lakeside Vet', '{"methods": ["passkey"], "second_step": false}')`;
+  await db`INSERT INTO memberships (id, organization_id, person_id, name, address)
+    SELECT gen_random_uuid(), ${vet}, person_id, name, address FROM memberships`;
+  await open("/ways-in");
+  for (const part of await page.locator("summary").all()) await part.click();
+  await at("ways-in-two-places");
   await open("/apps");
   await press("Sign out");
 }

@@ -18,19 +18,21 @@
 </section>
 <section class="leaf sheet ways" aria-label="Your ways to sign in">
 <h2>Passkeys</h2>
-<ul>
+{% if let Some(taken) = self.taken(Method::Passkey) %}<p class="soft small">{{ taken }}</p>
+{% endif %}<ul>
 {% for passkey in &means.passkeys %}<li><strong>{{ passkey.name }}</strong>
 <p class="soft small">Made on {{ self::day(passkey.created_at) }}{% if let Some(at) = passkey.last_used_at %}, last used on {{ self::day(at) }}{% endif %}</p>
 <details><summary>Rename or remove<span class="unseen"> {{ passkey.name }}</span></summary>
 <form class="row" method="post" action="{{ frame.issuer }}/ways-in/passkeys/{{ passkey.id }}/name"><input type="hidden" name="form" value="{{ frame.form }}"><input class="in" name="name" value="{{ passkey.name }}" aria-label="A new name for {{ passkey.name }}" autocomplete="off" maxlength="200" required><button class="b">Rename it</button></form>
-<form method="post" action="{{ frame.issuer }}/ways-in/passkeys/{{ passkey.id }}/remove"><input type="hidden" name="form" value="{{ frame.form }}"><p>If you remove it, it opens nothing here any more, and you are signed out everywhere else.</p><button class="b">Remove this passkey</button></form>
+<form method="post" action="{{ frame.issuer }}/ways-in/passkeys/{{ passkey.id }}/remove"><input type="hidden" name="form" value="{{ frame.form }}"><p>If you remove it, it opens nothing here any more, and you are signed out everywhere else.</p>{% for asks in self.without_a_passkey() %}<p>{{ asks }}</p>{% endfor %}<button class="b">Remove this passkey</button></form>
 </details></li>
 {% endfor %}</ul>
 <p><a class="b" href="{{ frame.issuer }}/passkeys/new">Add a passkey</a></p>
 {% if takes_password %}<h2>Password</h2>
-{% if let Some(since) = means.has.password_since %}<p>You set it on {{ self::day(since) }}. <a href="{{ frame.issuer }}/ways-in/password">Change your password</a></p>
+{% if let Some(taken) = self.taken(Method::Password) %}<p class="soft small">{{ taken }}</p>
+{% endif %}{% if let Some(since) = means.has.password_since %}<p>You set it on {{ self::day(since) }}. <a href="{{ frame.issuer }}/ways-in/password">Change your password</a></p>
 <details><summary>Remove your password</summary>
-<form method="post" action="{{ frame.issuer }}/ways-in/password/remove"><input type="hidden" name="form" value="{{ frame.form }}"><p>You then sign in with what is left, and are signed out everywhere else.</p><button class="b">Remove my password</button></form>
+<form method="post" action="{{ frame.issuer }}/ways-in/password/remove"><input type="hidden" name="form" value="{{ frame.form }}"><p>You then sign in with what is left, and are signed out everywhere else.</p>{% for asks in self.without_password() %}<p>{{ asks }}</p>{% endfor %}<button class="b">Remove my password</button></form>
 </details>
 {% else if means.has.address %}<p>You have none. A passkey is safer, so set one only if you need it. <a href="{{ frame.issuer }}/ways-in/password">Set a password</a></p>
 {% else %}<p>You have none. To set one, first show below that your address is yours.</p>
@@ -38,13 +40,14 @@
 {% if means.has.second_step %}<p>After a password or a code by email you are asked for the digits of your app.</p>
 <p>{% if means.has.recovery_codes == 0 %}You have no recovery codes left.{% else if means.has.recovery_codes == 1 %}You have one recovery code left.{% else %}You have {{ means.has.recovery_codes }} recovery codes left.{% endif %}</p>
 <details><summary>Change it</summary>
-<form method="post" action="{{ frame.issuer }}/ways-in/recovery-codes"><input type="hidden" name="form" value="{{ frame.form }}"><p>New codes take the place of all you wrote down before.</p><button class="b">Make new recovery codes</button></form>
+<form method="post" action="{{ frame.issuer }}/ways-in/recovery-codes"><input type="hidden" name="form" value="{{ frame.form }}"><input type="hidden" name="replaces" value="{{ self.replaces() }}"><p>New codes take the place of all you wrote down before.</p><button class="b">Make new recovery codes</button></form>
 <p><a href="{{ frame.issuer }}/ways-in/second-step">Move it to another app or phone</a></p>
-<form method="post" action="{{ frame.issuer }}/ways-in/second-step/remove"><input type="hidden" name="form" value="{{ frame.form }}"><p>Without it, whoever has your password or reads your email can sign in as you.</p><button class="b">Remove my second step</button></form>
+<form method="post" action="{{ frame.issuer }}/ways-in/second-step/remove"><input type="hidden" name="form" value="{{ frame.form }}"><p>Without it, whoever has your password or reads your email can sign in as you.</p>{% for asks in self.without_second_step() %}<p>{{ asks }}</p>{% endfor %}<button class="b">Remove my second step</button></form>
 </details>
 {% else %}<p>You have none. With one, a stolen password is not enough to be you. <a href="{{ frame.issuer }}/ways-in/second-step">Set up a second step</a></p>
 {% endif %}{% endif %}<h2>Email</h2>
-<ul>
+{% if sends_mail && means.takes(Method::EmailCode) %}{% if let Some(taken) = self.taken(Method::EmailCode) %}<p class="soft small">Codes by email to sign in with: {{ taken }}</p>
+{% endif %}{% endif %}<ul>
 {% for own in &means.addresses %}<li><strong class="address">{{ own.address }}</strong>
 {% if own.is_verified %}<p class="soft small">Yours. If you ever cannot get in, a link can go there.</p>
 {% else if sends_mail %}<p class="soft small">Not yet shown to be yours, so no link to get back in can go there.</p>

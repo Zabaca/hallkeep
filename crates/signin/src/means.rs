@@ -10,8 +10,9 @@ use axum::http::StatusCode;
 use axum::routing::{get, post};
 use hallkeep_core::SetUp;
 
-use crate::problem::Told;
+use crate::problem::{Problem, Told};
 use crate::sign_in::Own;
+use crate::site::Here;
 use crate::{App, Storage};
 
 mod code;
@@ -21,23 +22,40 @@ mod second_step;
 
 pub use own::{Said, fresh, fresh_to_change, page_for};
 pub use password::{New, new_password};
-pub use second_step::{check, wrong_code};
+pub use second_step::{check, in_form, wrong_code};
 
 /// What was kept for the second step is not there: it is too old, was used, or is another browser's. Or
 /// what they showed was taken away or replaced while they were at it.
-pub const FIRST_STEP_OVER: Told = Told {
+const FIRST_STEP_OVER: Told = Told {
     status: StatusCode::CONFLICT,
     code: "first_step_over",
     title: "That took too long, or does not work any more",
     detail: "You were not signed in. Go back to the sign-in page and begin again.",
 };
 
+/// The same for someone who is signed in here already, as themselves or as someone else.
+const FIRST_STEP_OVER_INSIDE: Told = Told {
+    detail: "This page did nothing, and you are signed in as you were before. To sign in as someone else, sign out first and begin again.",
+    ..FIRST_STEP_OVER
+};
+
+impl<S: Storage> App<S> {
+    pub async fn first_step_over(&self, here: &Here) -> Result<Problem, Problem> {
+        let is_in = here.session(self).await?.is_some();
+        Ok(Problem::from(if is_in {
+            &FIRST_STEP_OVER_INSIDE
+        } else {
+            &FIRST_STEP_OVER
+        }))
+    }
+}
+
 /// They have nothing more to show, and what they showed is not enough.
 const NOT_ENOUGH: Told = Told {
     status: StatusCode::FORBIDDEN,
     code: "means_not_enough",
     title: "You need someone's help to go on",
-    detail: "This takes two things that show it is you, and you have only one of them here. Ask an admin of your organization to start a recovery for you. You then get a link by email.",
+    detail: "This takes two things that show it is you, and you have only one of them here. Ask an admin of your organization to start a recovery for you. You then get a link by email. If nobody there can, or no mail is sent here, whoever runs Hallkeep can make a link for an owner with the command \"hallkeep recover-owner\".",
 };
 
 const LAST_WAY_IN: Told = Told {

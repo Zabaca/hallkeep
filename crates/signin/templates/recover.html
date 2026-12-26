@@ -20,7 +20,12 @@
 <details class="other">
 <summary>I have neither</summary>
 <p>Ask an admin of your organization to start a recovery for you. They know you, and that takes the place of your second step. You then get another link.</p>
+<p>Can nobody there do that? If you are an owner, whoever runs this Hallkeep can make you a link that is enough by itself, with <code>hallkeep recover-owner</code>.</p>
 </details>
 {% else %}<p class="big">This link alone is not enough, because your organization asks for two things that show it is you. Ask an admin there to start a recovery for you. They know you, and that is the second thing. You then get another link.</p>
+<details class="other">
+<summary>Nobody there can do that</summary>
+<p>If you are an owner, whoever runs this Hallkeep can make you a link that is enough by itself, with <code>hallkeep recover-owner</code>.</p>
+</details>
 {% endif %}
 {% endblock %}

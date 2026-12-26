@@ -10,8 +10,8 @@
 <div class="f"><label for="address">Your email address</label><input class="in" id="address" name="address" type="email" autocomplete="username" value="{{ address }}"{% if wrong.is_some() %} aria-invalid="true" aria-describedby="address-wrong"{% endif %} required>{% if let Some(message) = wrong %}<p class="wrong" id="address-wrong">{{ message }}</p>{% endif %}</div>
 <button class="b yes">Send me a link</button>
 </form>
-{% else %}<p class="big">This Hallkeep sends no mail, so it cannot send you a link. Ask an admin of your organization for help.</p>
-{% endif %}<details class="other">
+{% else %}<p class="big">This Hallkeep sends no mail, so it cannot send you a link, and an admin cannot have one sent to you either. Ask whoever runs this Hallkeep: links go out once it has a mail server.</p>
+{% endif %}<details class="other"{% if !sends_mail %} open{% endif %}>
 <summary>I am an owner</summary>
 <p>Whoever runs this Hallkeep can make you a link without any mail, with <code>hallkeep recover-owner</code>.</p>
 </details>

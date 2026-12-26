@@ -6,7 +6,7 @@ use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
-    FullySignedIn, KeptTotp, MeansChange, PersonId, Proven, SecondStep, SignInRefusal, Try,
+    Changed, FullySignedIn, KeptTotp, MeansChange, PersonId, Proven, SecondStep, SignInRefusal, Try,
 };
 use hallkeep_keys::{Place, Purpose, RecoveryCode, Sealed, Totp};
 use qrcodegen::{QrCode, QrCodeEcc};
@@ -14,10 +14,11 @@ use serde::Deserialize;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::means::own::{Said, change, fresh, fresh_to_change};
-use crate::means::{FIRST_STEP_OVER, GONE};
+use crate::means::GONE;
+use crate::means::own::{Said, change, fresh, fresh_to_change, not_changed};
 use crate::pages::{
-    Frame, RecoveryCodesPage, SecondStepPage, SetSecondStepPage, Wrong, show, show_as,
+    CodesWereShownPage, Frame, RecoveryCodesPage, SecondStepPage, SetSecondStepPage, Wrong, show,
+    show_as,
 };
 use crate::problem::Problem;
 use crate::sign_in::{Asked, Own, with_cookie};
@@ -140,7 +141,9 @@ pub async fn typed_after<S: Storage>(
     let now = OffsetDateTime::now_utc();
     let step = app.storage.first_step(id, here.browser(), now).await;
     let step = step.map_err(Problem::stored::<S>)?;
-    let step = step.ok_or(Problem::from(&FIRST_STEP_OVER))?;
+    let Some(step) = step else {
+        return Err(app.first_step_over(&here).await?);
+    };
     app.storage.it_worked(looks).await;
     let second = match check(&app, &here, step.person, &typed.code).await? {
         Ok(second) => second,
@@ -152,7 +155,7 @@ pub async fn typed_after<S: Storage>(
     // Of two that were right at once, one goes on.
     let taken = app.storage.take_first_step(id, here.browser(), now).await;
     if !taken.map_err(Problem::stored::<S>)? {
-        return Err(Problem::from(&FIRST_STEP_OVER));
+        return Err(app.first_step_over(&here).await?);
     }
     let asked = Asked {
         request: step.request.map(|id| id.to_string()),
@@ -297,8 +300,16 @@ pub async fn set<S: Storage>(
     let kept = app.storage.begun_totp(&full).await;
     let kept = kept.map_err(Problem::stored::<S>)?;
     // Another page can have begun a new one, which is not what this one showed.
-    let kept = kept.filter(|kept| kept.id == typed.id);
-    let kept = kept.ok_or(Problem::from(&GONE))?;
+    let Some(kept) = kept.filter(|kept| kept.id == typed.id) else {
+        let set = app.storage.totp(person).await;
+        let set = set.map_err(Problem::stored::<S>)?;
+        // The page that showed the codes was loaded again.
+        if set.is_some_and(|set| set.id == typed.id) {
+            let next = Said::SecondStepSet.then_on(&app, &here, &asked).await?;
+            return were_shown(&app, &here, person, next).await;
+        }
+        return Err(Problem::from(&GONE));
+    };
     let totp = app.open_totp(person, kept)?;
     let Some(half_minute) = totp.half_minute(&typed.code, now) else {
         let wrong = Wrong {
@@ -332,20 +343,64 @@ pub async fn set<S: Storage>(
     Ok(response)
 }
 
+/// Says that the codes were shown, to whoever loads the page again that showed them.
+async fn were_shown<S: Storage>(
+    app: &App<S>,
+    here: &Here,
+    person: PersonId,
+    next: String,
+) -> Result<Response, Problem> {
+    let means = app.storage.own_means(person).await;
+    let means = means.map_err(Problem::stored::<S>)?;
+    let page = CodesWereShownPage {
+        frame: Frame::of(here),
+        replaces: in_form(means.codes_made_at),
+        next,
+    };
+    show_as(StatusCode::CONFLICT, &page)
+}
+
+/// Which codes a form replaces: those that were made at this moment. Nothing, when there are none.
+pub fn in_form(made_at: Option<OffsetDateTime>) -> String {
+    let nanoseconds = made_at.map(OffsetDateTime::unix_timestamp_nanos);
+    nanoseconds.map_or_else(String::new, |at| at.to_string())
+}
+
+#[derive(Deserialize)]
+pub struct Replaces {
+    #[serde(default)]
+    replaces: String,
+}
+
+impl Replaces {
+    fn read(&self) -> Option<OffsetDateTime> {
+        let nanoseconds = self.replaces.parse().ok()?;
+        OffsetDateTime::from_unix_timestamp_nanos(nanoseconds).ok()
+    }
+}
+
 pub async fn new_codes<S: Storage>(
     State(app): State<App<S>>,
-    Posted(here, _, Nothing {}): Posted<Nothing>,
+    Posted(here, _, typed): Posted<Replaces>,
 ) -> Result<Response, Problem> {
     let full = fresh_to_change(&app, &here).await?;
-    let (written, hashes) = codes()?;
-    let anew = MeansChange::NewRecoveryCodes { codes: hashes };
-    change(&app, &full, &anew).await?;
-    show(&RecoveryCodesPage {
-        frame: Frame::of(&here),
-        codes: written,
-        is_new_step: false,
-        next: here.link(Own::WaysIn.path()),
-    })
+    let next = here.link(Own::WaysIn.path());
+    let (written, codes) = codes()?;
+    let replaces = typed.read();
+    let anew = MeansChange::NewRecoveryCodes { codes, replaces };
+    let changed = app
+        .storage
+        .change_means(&full, &anew, OffsetDateTime::now_utc());
+    match changed.await.map_err(Problem::stored::<S>)? {
+        Changed::Done => show(&RecoveryCodesPage {
+            frame: Frame::of(&here),
+            codes: written,
+            is_new_step: false,
+            next,
+        }),
+        Changed::DoneBefore => were_shown(&app, &here, full.person(), next).await,
+        other => Err(not_changed(other)),
+    }
 }
 
 pub async fn remove<S: Storage>(

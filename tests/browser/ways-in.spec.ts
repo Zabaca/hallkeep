@@ -42,6 +42,9 @@ async function setSecondStep(page: Page): Promise<[string, string[]]> {
   await expect(heading(page)).toHaveText("Write these codes down");
   const codes = await page.locator(".codes code").allInnerTexts();
   expect(codes).toHaveLength(10);
+  // Loading the page again makes no others: these are the ones that were written down.
+  await page.reload();
+  await expect(heading(page)).toHaveText("Your recovery codes were shown");
   await page.getByRole("link", { name: "I have written them down" }).click();
   return [key, codes];
 }
@@ -196,6 +199,9 @@ test("a link alone is not enough where two steps are asked for, and says what is
   await page.goto(await hallkeep.mailbox.link(ROBIN));
   await expect(page.getByText("Ask an admin there to start a recovery for you.")).toBeVisible();
   await expect(page.getByRole("button")).toHaveCount(0);
+  // Robin is the only owner, so nobody there can.
+  await page.getByText("Nobody there can do that").click();
+  await expect(page.getByText("hallkeep recover-owner")).toBeVisible();
 });
 
 test("ways to sign in are named and removed, but never the last", async ({
@@ -208,8 +214,7 @@ test("ways to sign in are named and removed, but never the last", async ({
   await page.getByText("Rename or remove").click();
   await press(page, "Remove this passkey");
   await expect(page.getByText("Add another way first")).toBeVisible();
-
-  await page.goto(`${hallkeep.address}/ways-in`);
+  await page.getByRole("link", { name: "Go to how I sign in" }).click();
   await device.forgetAll();
   await page.getByRole("link", { name: "Add a passkey" }).click();
   await page.getByLabel("What to call it").fill("Phone");
@@ -234,6 +239,15 @@ test("after a while, how one signs in is changed only by signing in once more", 
   await hallkeep.database`UPDATE session_proofs SET proven_at = now() - interval '1 hour'`;
   await page.getByRole("link", { name: "How you sign in" }).click();
   await expect(page.getByText("show once more that it is you")).toBeVisible();
+  await press(page, "Use your passkey");
+  await expect(page).toHaveURL(`${hallkeep.address}/ways-in`);
+
+  // The same when it grew old while the page was open.
+  await hallkeep.database`UPDATE session_proofs SET proven_at = now() - interval '1 hour'`;
+  await page.getByText("Rename or remove").click();
+  await press(page, "Rename it");
+  await expect(heading(page)).toHaveText("Sign in again first");
+  await page.getByRole("link", { name: "Go to how I sign in" }).click();
   await press(page, "Use your passkey");
   await expect(page).toHaveURL(`${hallkeep.address}/ways-in`);
 });

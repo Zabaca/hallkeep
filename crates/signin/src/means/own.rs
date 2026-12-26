@@ -103,13 +103,20 @@ pub async fn change<S: Storage>(
 ) -> Result<OffsetDateTime, Problem> {
     let now = OffsetDateTime::now_utc();
     let changed = app.storage.change_means(by, change, now);
-    Err(match changed.await.map_err(Problem::stored::<S>)? {
-        Changed::Done => return Ok(now),
+    match changed.await.map_err(Problem::stored::<S>)? {
+        Changed::Done => Ok(now),
+        other => Err(not_changed(other)),
+    }
+}
+
+/// Why something was not changed.
+pub fn not_changed(changed: Changed) -> Problem {
+    match changed {
         Changed::LastWayIn => Problem::from(&LAST_WAY_IN),
-        Changed::Gone => Problem::from(&GONE),
+        Changed::Done | Changed::DoneBefore | Changed::Gone => Problem::from(&GONE),
         Changed::Taken => Problem::from(&TAKEN),
         Changed::SessionOver => Problem::SignInAgain,
-    })
+    }
 }
 
 /// What the page says was just done. The name is in its address, and one that is none is passed over.

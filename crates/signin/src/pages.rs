@@ -5,10 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use askama::Template;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
-use hallkeep_core::{Home, Next, OwnKey, OwnMeans, RecoveryNeeds};
+use hallkeep_core::{Has, Home, Method, Next, OwnKey, OwnMeans, RecoveryNeeds, SetUp};
 use time::{OffsetDateTime, UtcOffset};
 
 use crate::assets;
+use crate::means::in_form;
 use crate::problem::{Problem, protect};
 use crate::sign_in::Asked;
 use crate::site::Here;
@@ -252,6 +253,16 @@ pub struct RecoveryCodesPage {
     pub next: String,
 }
 
+/// In place of that page, when it is loaded again.
+#[derive(Template)]
+#[template(path = "codes_were_shown.html")]
+pub struct CodesWereShownPage {
+    pub frame: Frame,
+    /// The codes that new ones would take the place of.
+    pub replaces: String,
+    pub next: String,
+}
+
 #[derive(Template)]
 #[template(path = "ways_in.html")]
 pub struct WaysInPage {
@@ -267,6 +278,58 @@ pub struct WaysInPage {
 }
 
 impl WaysInPage {
+    /// Which organizations take this, where not all of them do.
+    fn taken(&self, method: Method) -> Option<String> {
+        let (by, not_by) = self.means.taken_by(method)?;
+        let not_by = listed(&not_by);
+        Some(if by.is_empty() {
+            format!("Not taken by {not_by}.")
+        } else {
+            format!("Taken by {}, but not by {not_by}.", listed(&by))
+        })
+    }
+
+    /// What organizations ask for that did not before, once this is all they have.
+    fn asked_then(&self, left: Has) -> Vec<String> {
+        let asks = self.means.asks_then(&left);
+        let sentence = |(title, what)| {
+            let what = match what {
+                SetUp::Passkey => "a passkey",
+                SetUp::Password => "a password",
+                SetUp::SecondStep => "a second step",
+            };
+            format!("{title} then asks you to set up {what} before it lets you in.")
+        };
+        asks.into_iter().map(sentence).collect()
+    }
+
+    fn without_a_passkey(&self) -> Vec<String> {
+        let has = self.means.has;
+        self.asked_then(Has {
+            passkeys: has.passkeys.saturating_sub(1),
+            ..has
+        })
+    }
+
+    fn without_password(&self) -> Vec<String> {
+        self.asked_then(Has {
+            password_since: None,
+            ..self.means.has
+        })
+    }
+
+    fn without_second_step(&self) -> Vec<String> {
+        self.asked_then(Has {
+            second_step: false,
+            recovery_codes: 0,
+            ..self.means.has
+        })
+    }
+
+    fn replaces(&self) -> String {
+        in_form(self.means.codes_made_at)
+    }
+
     fn title(&self) -> String {
         let has = &self.means.has;
         let password = has.password_since.is_some() && has.address;
@@ -294,6 +357,15 @@ pub struct AppsPage {
 pub fn day(at: &OffsetDateTime) -> String {
     let at = at.to_offset(UtcOffset::UTC);
     format!("{} {} {}", at.day(), at.month(), at.year())
+}
+
+/// Such as "Northwind Dental, Lakeside Vet and Harbor Books".
+fn listed(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [most @ .., last] => format!("{} and {last}", most.join(", ")),
+    }
 }
 
 fn in_words(count: usize) -> String {

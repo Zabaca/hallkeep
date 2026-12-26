@@ -127,6 +127,17 @@ struct ProblemPage<'a> {
     shown: Shown<'a>,
 }
 
+impl ProblemPage<'_> {
+    /// Whether what they were doing goes on from the page about how they sign in. It asks for a new
+    /// sign-in first, where that is what is missing.
+    fn is_about_ways_in(&self) -> bool {
+        matches!(
+            self.shown.code,
+            "sign_in_again" | "last_way_in" | "means_gone" | "address_not_shown"
+        )
+    }
+}
+
 impl Problem {
     /// Something of ours did not work. What it was goes to the log, and only a number to the person.
     pub fn failed(error: impl std::fmt::Display) -> Self {
@@ -246,7 +257,7 @@ impl Problem {
             Self::SignInAgain => (
                 "sign_in_again",
                 "Sign in again first",
-                "Nothing was changed. How you sign in opens everything you can open, so to change it Hallkeep asks for a sign-in from the last few minutes. Load the page again.",
+                "Nothing was changed. How you sign in opens everything you can open, so to change it Hallkeep asks for a sign-in from the last few minutes. Go to the page about how you sign in: it asks you for one, and then you can do this again.",
             ),
             Self::AppUnknown { .. } => (
                 "app_unknown",

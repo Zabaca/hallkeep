@@ -137,7 +137,7 @@ pub async fn new_password<S: Storage>(
 
 pub fn about(means: &OwnMeans) -> Vec<&str> {
     let addresses = means.addresses.iter().map(|one| one.address.as_str());
-    let places = means.places.iter().map(String::as_str);
+    let places = means.places.iter().map(|place| place.title.as_str());
     let name = std::iter::once(means.name.as_str());
     name.chain(addresses).chain(places).collect()
 }

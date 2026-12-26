@@ -507,6 +507,13 @@ pub struct OwnAddress {
     pub is_verified: bool,
 }
 
+/// One of a person's organizations, for their own page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnPlace {
+    pub title: String,
+    pub rules: Rules,
+}
+
 /// All that a person can sign in with, for their own page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OwnMeans {
@@ -515,8 +522,9 @@ pub struct OwnMeans {
     pub passkeys: Vec<KeptPasskey>,
     pub addresses: Vec<OwnAddress>,
     pub belongs_to: Vec<RulesRow>,
-    /// The titles of their organizations.
-    pub places: Vec<String>,
+    pub places: Vec<OwnPlace>,
+    /// When their recovery codes were made, all at once.
+    pub codes_made_at: Option<OffsetDateTime>,
     pub recovered_at: Option<OffsetDateTime>,
 }
 
@@ -525,6 +533,41 @@ impl OwnMeans {
     pub fn takes(&self, method: Method) -> bool {
         let mut rules = self.belongs_to.iter().map(|row| &row.rules);
         rules.any(|rules| rules.or_usual().methods.contains(&method))
+    }
+
+    /// The titles of those that take this way in, and of those that do not. None where all of them do,
+    /// since there is nothing to tell apart.
+    pub fn taken_by(&self, method: Method) -> Option<(Vec<&str>, Vec<&str>)> {
+        let (mut by, mut not_by) = (Vec::new(), Vec::new());
+        for place in &self.places {
+            let takes = place.rules.or_usual().methods.contains(&method);
+            let side = if takes { &mut by } else { &mut not_by };
+            side.push(place.title.as_str());
+        }
+        (!not_by.is_empty()).then_some((by, not_by))
+    }
+
+    /// Which organizations would have them set something up before they are let in again, with only this
+    /// left, and what. Those that do so already are not among them. Nobody is, when so little is left
+    /// that it would not be removed.
+    pub fn asks_then(&self, left: &Has) -> Vec<(&str, SetUp)> {
+        if !left.lets_them_in(&self.belongs_to) {
+            return Vec::new();
+        }
+        let asks = |place: &'_ OwnPlace| {
+            let rules = place.rules.or_usual();
+            if !self.has.can_meet(&rules) || left.can_meet(&rules) {
+                return None;
+            }
+            match left.next_for(&place.rules, &Missing::SignIn) {
+                Some(Next::SetUp(what)) => Some(what),
+                _ => None,
+            }
+        };
+        let places = self.places.iter();
+        places
+            .filter_map(|place| Some((place.title.as_str(), asks(place)?)))
+            .collect()
     }
 }
 
@@ -557,8 +600,11 @@ pub enum MeansChange {
         codes: Vec<[u8; 32]>,
     },
     RemoveSecondStep,
+    /// In place of those that were made then, and of no others: a page that is loaded again sends its
+    /// form again, and must not end the codes that someone has just written down.
     NewRecoveryCodes {
         codes: Vec<[u8; 32]>,
+        replaces: Option<OffsetDateTime>,
     },
     /// A code that was sent there came back.
     VerifyAddress {
@@ -574,6 +620,8 @@ pub enum Changed {
     LastWayIn,
     /// There is no such thing of theirs, or not any more.
     Gone,
+    /// It was done before, by the same form or another.
+    DoneBefore,
     /// Someone else has shown that this address is theirs.
     Taken,
     /// Their session has ended since, or they were disabled.
@@ -850,6 +898,106 @@ mod tests {
         assert!(unsent(password()).lets_them_in(&[codes]));
         assert!(unsent(with_step).lets_them_in(std::slice::from_ref(&usual)));
         assert!(unsent(passkey).lets_them_in(&[usual]));
+    }
+
+    #[test]
+    fn what_each_organization_takes_is_told_where_they_differ() {
+        use Method::*;
+        let own = |has: Has, rules: &[(&str, &RulesRow)]| OwnMeans {
+            name: "Robin".to_owned(),
+            has,
+            passkeys: vec![],
+            addresses: vec![],
+            belongs_to: rules.iter().map(|(_, row)| (*row).clone()).collect(),
+            places: rules
+                .iter()
+                .map(|(title, row)| OwnPlace {
+                    title: (*title).to_owned(),
+                    rules: row.rules.clone(),
+                })
+                .collect(),
+            codes_made_at: None,
+            recovered_at: None,
+        };
+        let usual = row(&[Passkey, Password], true);
+        let keys = row(&[Passkey], false);
+        let one_step = row(&[Password], false);
+        let codes = row(&[EmailCode], true);
+        let outside = row(&[OutsideLogin], false);
+        let unread = RulesRow {
+            rules: Rules::unreadable(),
+            ..row(&[], false)
+        };
+        let all = Has {
+            passkeys: 1,
+            second_step: true,
+            recovery_codes: 3,
+            ..password()
+        };
+        let means = own(all, &[("A", &usual), ("B", &keys), ("C", &one_step)]);
+        assert_eq!(means.taken_by(Passkey), Some((vec!["A", "B"], vec!["C"])));
+        assert_eq!(means.taken_by(Password), Some((vec!["A", "C"], vec!["B"])));
+        assert_eq!(
+            means.taken_by(EmailCode),
+            Some((vec![], vec!["A", "B", "C"]))
+        );
+        let same = own(all, &[("A", &usual), ("B", &usual)]);
+        assert_eq!(
+            (same.taken_by(Passkey), same.taken_by(Password)),
+            (None, None)
+        );
+
+        let no_passkey = Has { passkeys: 0, ..all };
+        let no_password = Has {
+            password_since: None,
+            ..all
+        };
+        let no_step = Has {
+            second_step: false,
+            recovery_codes: 0,
+            ..all
+        };
+        let no_way = Has {
+            passkeys: 0,
+            ..no_step
+        };
+        let (passkey, word, step) = (SetUp::Passkey, SetUp::Password, SetUp::SecondStep);
+        for (rules, left, asks) in [
+            (
+                vec![("A", &usual), ("B", &keys)],
+                no_passkey,
+                vec![("B", passkey)],
+            ),
+            (
+                vec![("A", &usual), ("B", &one_step)],
+                no_password,
+                vec![("B", word)],
+            ),
+            (
+                vec![("A", &usual), ("B", &codes)],
+                no_step,
+                vec![("B", step)],
+            ),
+            // As it was.
+            (vec![("A", &usual)], no_passkey, vec![]),
+            (vec![("A", &keys)], all, vec![]),
+            (vec![("A", &outside), ("B", &unread)], no_password, vec![]),
+            // It would not be removed.
+            (vec![("A", &usual), ("B", &one_step)], no_way, vec![]),
+        ] {
+            assert_eq!(
+                own(all, &rules).asks_then(&left),
+                asks,
+                "{rules:?} {left:?}"
+            );
+        }
+        // It asks for that today already.
+        let means = own(no_passkey, &[("A", &usual), ("B", &keys)]);
+        let left = Has {
+            recovery_codes: 0,
+            ..no_passkey
+        };
+        assert_eq!(means.asks_then(&left), []);
     }
 
     #[test]

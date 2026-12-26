@@ -9,9 +9,9 @@ use hallkeep_core::{
     Acting, Attempt, CODE_LASTS, Changed, CodeFor, CodeToSend, Event, FIRST_STEP_LASTS, FirstStep,
     FullySignedIn, Has, KeptPasskey, KeptPassword, KeptTotp, LINK_LASTS, MOST_LINKS, MailedCode,
     Means, MeansChange, MembershipId, Method, NewJob, NewMeans, NotAllowed, OrganizationId,
-    OwnAddress, OwnKey, OwnMeans, Permission, PersonId, RecoverWith, Recovering, RecoveryRow,
-    RequestId, SecondStep, SessionId, SignedInBy, StartedBy, Thing, ToRecover, TriedCode,
-    recovery_needs,
+    OwnAddress, OwnKey, OwnMeans, OwnPlace, Permission, PersonId, RecoverWith, Recovering,
+    RecoveryRow, RequestId, SecondStep, SessionId, SignedInBy, StartedBy, Thing, ToRecover,
+    TriedCode, recovery_needs,
 };
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
@@ -344,21 +344,31 @@ impl Means for Store {
                     .bind(tx.person())
                     .fetch_one(tx.connection())
                     .await?;
-            let places = sqlx::query_scalar(
-                "SELECT o.title::text FROM organizations o
+            let codes_made_at = tx.codes_made_at().await?;
+            let belongs_to = tx.belongs_to().await?;
+            let titles: Vec<(Uuid, String)> = sqlx::query_as(
+                "SELECT o.id, o.title::text FROM organizations o
                 JOIN memberships m ON m.organization_id = o.id
                 WHERE m.person_id = $1 AND m.ended_at IS NULL ORDER BY o.title",
             )
             .bind(tx.person())
             .fetch_all(tx.connection())
             .await?;
+            let place = |(id, title): (Uuid, String)| {
+                let mut rows = belongs_to.iter();
+                let row = rows.find(|row| row.organization.as_uuid() == id)?;
+                let rules = row.rules.clone();
+                Some(OwnPlace { title, rules })
+            };
+            let places = titles.into_iter().filter_map(place).collect();
             let means = OwnMeans {
                 name,
                 has,
                 passkeys: passkeys.iter().map(passkey).collect::<Result<_>>()?,
                 addresses: addresses.into_iter().map(address).collect(),
-                belongs_to: tx.belongs_to().await?,
+                belongs_to,
                 places,
+                codes_made_at,
                 recovered_at,
             };
             Ok((tx, means))
@@ -790,6 +800,17 @@ impl Tx<AsPerson> {
         has(self.connection(), person, sends_mail).await
     }
 
+    async fn codes_made_at(&mut self) -> Result<Option<OffsetDateTime>> {
+        let made_at = sqlx::query_scalar(
+            "SELECT max(created_at) FROM second_steps
+            WHERE person_id = $1 AND kind = 'recovery_code'",
+        )
+        .bind(self.person())
+        .fetch_one(self.connection())
+        .await?;
+        Ok(made_at)
+    }
+
     /// Sets the person's password, or changes it. The hash is made before, since that takes long. It
     /// opens nothing by itself, and says nothing of who may do it: that is for the caller.
     pub(crate) async fn set_password(&mut self, hash: &str, now: OffsetDateTime) -> Result<()> {
@@ -911,9 +932,12 @@ impl Tx<AsPerson> {
                     .await?;
                 true
             }
-            MeansChange::NewRecoveryCodes { codes } => {
+            MeansChange::NewRecoveryCodes { codes, replaces } => {
                 if !has.second_step {
                     return Ok(Changed::Gone);
+                }
+                if self.codes_made_at().await? != *replaces {
+                    return Ok(Changed::DoneBefore);
                 }
                 self.replace_codes(codes, now).await?;
                 return Ok(Changed::Done);
