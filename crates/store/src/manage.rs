@@ -416,7 +416,6 @@ impl Tx<InOrganization> {
         Ok((becomes, Ended::by_the_database()))
     }
 
-    /// Whoever calls this has held them already.
     pub(crate) async fn remove_apps(
         &mut self,
         _: &TakingAway,
@@ -424,6 +423,15 @@ impl Tx<InOrganization> {
         apps: &[Mention<AppId>],
     ) -> Result<Ended> {
         let ids = each(apps, |app| app.id);
+        // An organization that accepts an offer meanwhile is waited for, or it would not be told below. One
+        // that comes later waits, and finds no offer.
+        sqlx::query(
+            "SELECT FROM apps WHERE organization_id = $1 AND id = ANY ($2) ORDER BY id FOR UPDATE",
+        )
+        .bind(self.organization())
+        .bind(each(&ids, |id| id.as_uuid()))
+        .execute(self.connection())
+        .await?;
         // Their people there lose them as well.
         let others = self.others_served(&ids).await?.into_iter();
         let closed = others.filter_map(|(id, there, organization)| {

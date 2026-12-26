@@ -1508,6 +1508,52 @@ async fn each_app_that_goes_in_a_plan_is_told_and_so_is_whoever_has_it() {
     assert_eq!(closed, BTreeSet::from([a.app, second]));
 }
 
+/// An organization that says yes to an offer while the app is removed is told that it is gone.
+#[tokio::test]
+async fn whoever_accepts_an_app_while_it_is_removed_is_told() {
+    for by_plan in [false, true] {
+        let fixture = unmanaged().await;
+        let (store, database) = (&fixture.store, &fixture.database);
+        let (a, b) = (&fixture.a, &fixture.b);
+        let file_sets = format!(
+            "INSERT INTO managed (organization_id, kind, object_id, file)
+                VALUES ('{}', 'app', '{}', 'a.toml')",
+            a.organization, a.app
+        );
+        database.run(file_sets).await;
+        let by = Acting::operator(a.organization);
+        let there = Acting::operator(b.organization);
+        let wiki = Ref::Id(a.app);
+        let offer = store.offer_app(&by, &wiki, b.organization, None, now());
+        let offer = offer.await.unwrap().into_inner().id;
+        let made = plan(&fixture, &file("a.toml")).await;
+        // It has the app, and still has to take out the offer.
+        let mut holder = database.superuser().await;
+        let hold = format!("BEGIN; SELECT FROM app_offers WHERE id = '{offer}' FOR UPDATE");
+        holder.execute(AssertSqlSafe(hold)).await.unwrap();
+        let removes = async {
+            database.until_one_waits().await;
+            if by_plan {
+                store.apply_plan(&by, made.id, now()).await.map(drop)
+            } else {
+                store.remove_app(&by, &wiki, None).await.map(drop)
+            }
+        };
+        let lets_go = async {
+            database.until_waiting(2, || false).await;
+            holder.execute("ROLLBACK").await.unwrap();
+        };
+        let (accepted, removed, ()) =
+            tokio::join!(store.accept_offer(&there, offer), removes, lets_go);
+        assert!(accepted.is_ok(), "{accepted:?}");
+        assert_eq!(removed, Ok(()), "by a plan: {by_plan}");
+        let entries = store.entries(&there, &EntryFilter::default(), PAGE).await;
+        let last = &entries.unwrap().items[0];
+        let is_told = matches!(event(last), Event::AppClosedTo { app, .. } if app.id == a.app);
+        assert!(is_told, "by a plan: {by_plan}, {last:?}");
+    }
+}
+
 /// Two organizations can take ways into the same apps at once, each in the order of its own file. Whoever
 /// waits for one app holds none that comes after it, so neither waits for the other for good.
 #[tokio::test]
