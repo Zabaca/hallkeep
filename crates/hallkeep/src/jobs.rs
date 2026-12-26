@@ -21,7 +21,7 @@ use time::format_description::well_known::Rfc3339;
 use tokio::task::{Id, JoinError, JoinSet};
 use tokio::time::{sleep, timeout};
 
-use crate::mail::Mailer;
+use crate::mail::{Mailer, NotSent};
 use crate::outgoing::Outgoing;
 
 mod letters;
@@ -58,6 +58,17 @@ impl NotDone {
         Self {
             met: Met::Refusal,
             why: why.to_string(),
+        }
+    }
+}
+
+/// A letter that its own server refuses is the letter's fault. Anything else is about all that go there.
+impl From<NotSent> for NotDone {
+    fn from(why: NotSent) -> Self {
+        if why.is_refusal() {
+            Self::refusal(why)
+        } else {
+            Self::silence(why)
         }
     }
 }

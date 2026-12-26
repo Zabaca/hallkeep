@@ -64,6 +64,9 @@ struct App<S> {
     /// For what is kept sealed, such as the secret of a second step.
     #[allow(dead_code, reason = "tickets 12 and 13 seal with it")]
     ring: Arc<KeyRing>,
+    /// Whether the installation has a mail server. Without one, nothing is offered that needs a letter.
+    #[allow(dead_code, reason = "tickets 12 and 13 ask it")]
+    sends_mail: bool,
 }
 
 /// The pages. `address` counts until setup has stored it, and `set_up` is told when that is done.
@@ -72,12 +75,14 @@ pub fn routes<S: Storage>(
     address: PublicAddress,
     set_up: Arc<Notify>,
     ring: Arc<KeyRing>,
+    sends_mail: bool,
 ) -> Router {
     let app = App {
         storage,
         address: Arc::new(address),
         set_up,
         ring,
+        sends_mail,
     };
     Router::new()
         .route("/", get(home::front::<S>))
