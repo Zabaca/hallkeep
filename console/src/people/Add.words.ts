@@ -21,8 +21,9 @@ export const words = {
   make: (n: number) => (n > 1 ? `Make ${n} links` : "Make the link"),
   busy: "Adding…",
   nothingTyped: "Type an email address",
-  tooMany: (most: number) => `Add ${most} at a time at most`,
-  tooManyFix: "Send the rest after these.",
+  sending: (done: number, of: number) => `Adding ${done + 1} of ${of}…`,
+  sent: (done: number, of: number) => `${done} of ${of} sent`,
+  notAddress: (address: string) => `${address} is not an email address`,
   done: {
     all: (who: readonly string[]) =>
       who.length === 1
@@ -35,7 +36,6 @@ export const words = {
     letter: (address: string) => `A letter with the link is on its way to ${address}.`,
     letterHelp: "If it does not arrive, open the invitation to see what the mail server said.",
     instead: "Make a link to hand on instead",
-    insteadSaid: (address: string) => `Make a link to hand on to ${address} instead`,
     insteadHelp: "The link in the letter stops working then.",
     making: "Making it…",
     lost: (address: string) => `The link for ${address} was shown before, and is not shown again.`,
@@ -48,7 +48,14 @@ export const words = {
         : "Pass each on to the person it is for, and to nobody else: whoever has a link can join with it.",
     saved: (n: number) =>
       n === 1 ? "You saved the link. It is not shown again." : "You saved the links.",
-    notTried: (address: string) => `${address} was not tried.`,
+    notTried: (n: number) => (n === 1 ? "1 was not tried" : `${n} were not tried`),
+    refused: "Not invited",
+    isNot: "is not an email address",
+    letters: (n: number) => `${n} letters with links are on their way.`,
+    whom: "See to whom, or make a link instead",
+    linkInstead: "Link instead",
+    linkInsteadSaid: (address: string) => `Link instead for ${address}`,
+    openSaid: (label: string, address: string) => `${label}: ${address}`,
     again: "Try those again",
     more: "Add more people",
     close: "Done",
@@ -56,6 +63,5 @@ export const words = {
     openPerson: "Open their page",
     looking: "Looking…",
     notFound: "It is not there any more.",
-    see: (address: string) => `See the invitation to ${address}`,
   },
 } as const;

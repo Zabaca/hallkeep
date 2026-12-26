@@ -223,6 +223,10 @@ test("addresses that are taken are said one by one, with the way to them", async
   await page.goto(`${home}/people?open=new-person`);
   await page.getByRole("button", { name: "Send the invitation" }).click();
   await expect(page.getByText("Type an email address")).toBeVisible();
+  // A wrong one is said to be wrong, at the field.
+  await page.getByLabel("Email address").fill("nonsense");
+  await page.getByRole("button", { name: "Send the invitation" }).click();
+  await expect(page.getByText("nonsense is not an email address")).toBeVisible();
   // One alone keeps what was typed, with the problem at its field.
   await page.getByLabel("Email address").fill("ana.duarte@example.com");
   await page.getByRole("button", { name: "Send the invitation" }).click();
@@ -230,10 +234,15 @@ test("addresses that are taken are said one by one, with the way to them", async
 
   await page.getByLabel("Email address").fill("ana.duarte@example.com, lena@example.com, nonsense");
   await page.getByRole("button", { name: "Send 3 invitations" }).click();
-  await expect(page.getByRole("heading", { name: "1 of 3 invited" })).toBeVisible();
+  // The button that was pressed is gone, and the focus is on what came of it.
+  await expect(page.getByRole("heading", { name: "1 of 3 invited" })).toBeFocused();
+  await expect(page.getByRole("list", { name: "Not invited" })).toContainText(
+    "nonsense is not an email address",
+  );
   await shown(page, "partly");
   await page.getByRole("button", { name: "Try those again" }).click();
   await expect(page.getByLabel("Email address")).toHaveValue("ana.duarte@example.com\nnonsense");
+  await expect(page.getByLabel("Email address")).toBeFocused();
   await page.getByRole("button", { name: "Send 2 invitations" }).click();
   await page.getByRole("button", { name: "Open their page" }).click();
   await expect(beside(page).getByRole("heading", { level: 1 })).toHaveText("Ana Duarte");
@@ -439,4 +448,104 @@ test("an admin is not offered to end an owner, by the line or by the address", a
   await kim.goto(`${home}/people?open=leaving.${owner?.id}`);
   await expect(beside(kim)).toContainText("Only someone with their role or a higher one");
   await expect(kim.getByRole("button", { name: /^Yes, end/ })).toHaveCount(0);
+});
+
+test("those that are tried again keep their names, groups and role", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(`${home}/people?open=new-person`);
+  await page
+    .getByLabel("Email address")
+    .fill("Lena Ortiz <lena@example.com>\nHolm, Sara <sara@example.com>\nOle Berg\tole@example.com");
+  await page.getByRole("checkbox", { name: "Front desk" }).check();
+  await page.getByText("Advanced").click();
+  await page.getByLabel("Role in Hallkeep").selectOption("helper");
+  // The server is away after the first.
+  let asked = 0;
+  await page.route("**/invitations", async (route) => {
+    if (route.request().method() !== "POST" || ++asked < 2) return route.continue();
+    return route.abort("connectionrefused");
+  });
+  await page.getByRole("button", { name: "Send 3 invitations" }).click();
+  await expect(page.getByRole("heading", { name: "1 of 3 invited" })).toBeVisible();
+  await page.unroute("**/invitations");
+  await page.getByRole("button", { name: "Try those again" }).click();
+  await expect(page.getByRole("checkbox", { name: "Front desk" })).toBeChecked();
+  await page.getByRole("button", { name: "Send 2 invitations" }).click();
+  await expect(page.getByRole("heading", { name: "Both are invited" })).toBeVisible();
+  const { items } = await ask<{
+    items: { address: string; name: string; role: string; groups: { name: string }[] }[];
+  }>(page, hallkeep, "GET", "/invitations?limit=200");
+  const invited = items.map((one) => [one.address, one.name, one.role, one.groups[0]?.name]);
+  expect(invited.toSorted()).toEqual([
+    ["lena@example.com", "Lena Ortiz", "helper", "front-desk"],
+    ["ole@example.com", "Ole Berg", "helper", "front-desk"],
+    ["sara@example.com", "Holm, Sara", "helper", "front-desk"],
+  ]);
+});
+
+test("a long list is sent whole, and what came of it fits on a few screens", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(`${home}/people?open=new-person`);
+  const many = Array.from({ length: 130 }, (_none, at) =>
+    at % 13 === 0 ? `wrong${at}` : `n${at}@example.com`,
+  );
+  await page.getByLabel("Email address").fill(many.join(", "));
+  await page.getByRole("button", { name: "Send 130 invitations" }).click();
+  await expect(page.getByRole("heading", { name: "120 of 130 invited" })).toBeFocused({
+    timeout: 60_000,
+  });
+  await expect(page.getByText("120 letters with links are on their way.")).toBeVisible();
+  await expect(page.getByRole("list", { name: "Not invited" }).getByRole("listitem")).toHaveCount(
+    10,
+  );
+  expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeLessThan(2500);
+  await shown(page, "long-list");
+  await page.getByText("See to whom, or make a link instead").click();
+  await page.getByRole("button", { name: "Link instead for n1@example.com" }).click();
+  await expect(page.locator(".secret-value code")).toContainText("/invitation/");
+});
+
+test("the focus follows what a press brought", async ({ hallkeep, device: _, page }) => {
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(`${home}/people?open=new-person`);
+  await page.getByLabel("Email address").fill("lena@example.com");
+  await page.getByRole("button", { name: "Send the invitation" }).press("Enter");
+  await expect(page.getByRole("heading", { name: "lena@example.com is invited" })).toBeFocused();
+  await page.getByRole("button", { name: "Make a link to hand on instead" }).press("Enter");
+  await expect(page.locator("div[tabindex]").filter({ has: page.locator(".secret") })).toBeFocused();
+  await page.getByRole("button", { name: "I have saved it" }).press("Enter");
+  await expect(page.getByText("You saved the link.")).toBeFocused();
+});
+
+test("every app that they could open is counted, also past one page", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, people, groups } = await northwind(hallkeep, page);
+  const db = hallkeep.database;
+  await db`INSERT INTO apps (id, organization_id, issuer_id, name, title)
+    SELECT gen_random_uuid(), o.id, i.id, 'app-' || n, 'App ' || n
+    FROM organizations o, issuers i, generate_series(1, 230) n`;
+  await db`INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+    SELECT organization_id, id, organization_id FROM apps WHERE name LIKE 'app-%'`;
+  await db`INSERT INTO oidc_connections (organization_id, app_id, client_id, redirect_addresses)
+    SELECT organization_id, id, id::text, ARRAY['https://a.example.com/'] FROM apps
+    WHERE name LIKE 'app-%'`;
+  await db`INSERT INTO access (id, organization_id, app_id, group_id)
+    SELECT gen_random_uuid(), organization_id, id, ${groups.get("everyone") as string}
+    FROM apps WHERE name LIKE 'app-%'`;
+  await page.goto(`${home}/people?open=leaving.${people.get("Ana Duarte")}`);
+  await expect(beside(page)).toContainText("Ends at once: their membership, 233 apps, 2 groups");
+  await page.getByRole("button", { name: "Yes, end Ana Duarte's membership" }).click();
+  await expect(beside(page)).toContainText("233 that they could open.");
 });

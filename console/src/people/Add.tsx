@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Answer } from "../api/client.ts";
 import { useApi, useOrganization } from "../api/organization.ts";
 import { readAgain, useList, useRead } from "../api/read.ts";
 import { thingId } from "../app/areas.ts";
-import { Lines } from "../app/Lines.tsx";
+import { Line, Lines } from "../app/Lines.tsx";
 import { Thing } from "../app/Page.tsx";
 import { useOpen } from "../frame/use-open.ts";
 import { Advanced } from "../kit/Advanced.tsx";
@@ -18,7 +18,7 @@ import { forgetOnce, onceFor } from "../save/kept.ts";
 import { SavingForm } from "../save/SavingForm.tsx";
 import { useAdding } from "../save/use-saving.ts";
 import { words } from "./Add.words.ts";
-import { addressesIn, MOST_AT_ONCE, type Typed } from "./addresses.ts";
+import { addressesIn, asTyped, type Typed } from "./addresses.ts";
 import { Choose } from "./Choose.tsx";
 import "./people.css";
 import { ROLES, type Role } from "./roles.ts";
@@ -27,8 +27,7 @@ import { words as shared } from "./shared.words.ts";
 type Made = Answer<"post", "/invitations">;
 
 /** What came of one address. Without `made` and without `problem` it was not tried. */
-interface Outcome {
-  address: string;
+interface Outcome extends Typed {
   made?: Made | undefined;
   problem?: Problem | undefined;
 }
@@ -41,9 +40,29 @@ type Values = {
   groups: readonly string[];
 };
 
+/** Up to this many letters each have a line and a button of their own. */
+const EACH = 3;
+/** After this many "too many letters" in a row, no more of these go today. */
+const IN_A_ROW = 3;
+
 /** After one of these, the addresses that are left would meet the same. */
 const STOPS =
   /^(unreachable|no_mail_server|too_many_invitations|not_permitted|role_above_own|not_signed_in|sign_in_missing|database_unavailable|database_busy)$/;
+
+/** A wrong address is said as such, and not as a request that cannot be taken. */
+const said = (problem: Problem, address: string): Problem => {
+  const fault = problem.faults?.find((one) => one.field === "address");
+  if (fault?.code !== "value_wrong") return problem;
+  const { reference } = problem;
+  return {
+    code: fault.code,
+    title: words.notAddress(address),
+    detail: "",
+    fix: fault.fix,
+    field: "address",
+    reference,
+  };
+};
 
 /** The API calls the field `address`; the form has one for many. */
 const atAddresses = (problem: Problem): Problem => ({
@@ -79,15 +98,37 @@ const AddForm = ({ address, draft }: { address: string; draft: string }) => {
   const organization = useOrganization();
   const [done, setDone] = useState<Outcome[]>();
   const { close } = useOpen();
+  /** How far a long list is, while it is sent. */
+  const [sending, setSending] = useState<{ done: number; of: number }>();
+  const stopped = useRef(false);
+  /** What was filled in, to stand there again for what did not go through. */
+  const sent = useRef<Values>(undefined);
+  const form = useRef<HTMLDivElement>(null);
+  const returned = useRef(false);
+
+  useEffect(() => {
+    if (done !== undefined || !returned.current) return;
+    returned.current = false;
+    form.current?.querySelector("textarea")?.focus();
+  }, [done]);
+
+  useEffect(() => {
+    if (sending === undefined) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [sending]);
 
   const invite = async (values: Values, typed: Typed[]): Promise<Outcome[]> => {
     const outcomes: Outcome[] = [];
-    let stopped = false;
+    stopped.current = false;
+    let refused = 0;
     for (const one of typed) {
-      if (stopped) {
-        outcomes.push({ address: one.address });
+      if (stopped.current) {
+        outcomes.push(one);
         continue;
       }
+      if (typed.length > 1) setSending({ done: outcomes.length, of: typed.length });
       const name = one.name ?? (typed.length === 1 ? values.name.trim() : "");
       const body = {
         address: one.address,
@@ -102,16 +143,19 @@ const AddForm = ({ address, draft }: { address: string; draft: string }) => {
       try {
         const { value } = await api.post("/invitations", {}, body, { once });
         forgetOnce(organization, what);
-        outcomes.push({ address: one.address, made: value });
+        outcomes.push({ ...one, made: value });
+        refused = 0;
       } catch (thrown) {
         const problem = toProblem(thrown);
         if (/^(made_and_removed|idempotency_key_reused)$/.test(problem.code)) {
           forgetOnce(organization, what);
         }
-        outcomes.push({ address: one.address, problem });
-        stopped = STOPS.test(problem.code);
+        outcomes.push({ ...one, problem: said(problem, one.address) });
+        refused = problem.code === "too_many_letters" ? refused + 1 : 0;
+        if (STOPS.test(problem.code) || refused === IN_A_ROW) stopped.current = true;
       }
     }
+    setSending(undefined);
     return outcomes;
   };
 
@@ -121,9 +165,7 @@ const AddForm = ({ address, draft }: { address: string; draft: string }) => {
     send: async (values) => {
       const typed = addressesIn(values.addresses);
       if (typed.length === 0) throw wrong("address_missing", words.nothingTyped);
-      if (typed.length > MOST_AT_ONCE) {
-        throw wrong("too_many_addresses", words.tooMany(MOST_AT_ONCE), words.tooManyFix);
-      }
+      sent.current = values;
       const outcomes = await invite(values, typed);
       const [first] = outcomes;
       // One address that did not go through is said at its field, with all that was typed.
@@ -158,13 +200,24 @@ const AddForm = ({ address, draft }: { address: string; draft: string }) => {
             outcomes={done}
             change={setDone}
             again={(failed) => {
-              addresses.onChange(failed.join("\n"));
+              const was = sent.current;
+              addresses.onChange(failed.map(asTyped).join("\n"));
+              // With the groups and the role that were chosen for them.
+              if (was !== undefined) {
+                role.onChange(was.role);
+                byHand.onChange(was.byHand);
+                chosen.onChange(was.groups);
+              }
+              returned.current = true;
               setDone(undefined);
             }}
-            more={() => setDone(undefined)}
+            more={() => {
+              returned.current = true;
+              setDone(undefined);
+            }}
           />
         ) : (
-          <>
+          <div ref={form} className="stack">
             {noMail && (
               <div className="stack-tight">
                 <p>{words.noMail}</p>
@@ -179,12 +232,17 @@ const AddForm = ({ address, draft }: { address: string; draft: string }) => {
             <SavingForm
               saving={adding}
               cancel={() => {
+                // While a list is sent, this stops it, and what came of it is shown.
+                if (sending !== undefined) {
+                  stopped.current = true;
+                  return;
+                }
                 adding.undo();
                 close();
               }}
               label={words.form}
               submit={links ? words.make(count) : words.send(count)}
-              busy={words.busy}
+              busy={sending === undefined ? words.busy : words.sending(sending.done, sending.of)}
               labels={{
                 addresses: words.addresses,
                 name: words.name,
@@ -193,6 +251,11 @@ const AddForm = ({ address, draft }: { address: string; draft: string }) => {
                 groups: words.groups,
               }}
             >
+              <p role="status" className="visually-hidden">
+                {sending === undefined
+                  ? ""
+                  : words.sent(sending.done - (sending.done % 10), sending.of)}
+              </p>
               <Field {...addresses} label={words.addresses} help={words.addressesHelp} multiline />
               {groups.load.state === "failed" && <ProblemView problem={groups.load.problem} />}
               {groups.load.state === "ready" && groups.load.value.length > 0 && (
@@ -230,7 +293,7 @@ const AddForm = ({ address, draft }: { address: string; draft: string }) => {
                 )}
               </Advanced>
             </SavingForm>
-          </>
+          </div>
         )
       }
     </Thing>
@@ -246,11 +309,11 @@ const Results = ({
 }: {
   outcomes: Outcome[];
   change: (outcomes: Outcome[]) => void;
-  again: (failed: string[]) => void;
+  again: (failed: Outcome[]) => void;
   more: () => void;
 }) => {
   const api = useApi();
-  const { close } = useOpen();
+  const { show, close } = useOpen();
   const [kept, setKept] = useState<string>();
   const text = words.done;
 
@@ -259,11 +322,28 @@ const Results = ({
   const byLink = made.filter((one) => typeof one.made?.link === "string");
   const shownBefore = made.filter((one) => one.made?.letter == null && one.made?.link == null);
   const failed = outcomes.filter((one) => one.made === undefined);
+  const refused = failed.filter((one) => one.problem !== undefined);
+  const untried = failed.filter((one) => one.problem === undefined);
   const value =
     byLink.length === 1
       ? (byLink[0]?.made?.link ?? "")
       : byLink.map((one) => `${one.address}\n${one.made?.link}`).join("\n\n");
   const unsaved = byLink.length > 0 && kept !== value;
+
+  // The button that was pressed is gone, so the focus goes to what came of it.
+  const heading = useRef<HTMLHeadingElement>(null);
+  const links = useRef<HTMLDivElement>(null);
+  const savedLine = useRef<HTMLParagraphElement>(null);
+  const shown = useRef(value);
+  useEffect(() => heading.current?.focus(), []);
+  useEffect(() => {
+    if (shown.current === value) return;
+    shown.current = value;
+    links.current?.focus();
+  }, [value]);
+  useEffect(() => {
+    if (kept !== undefined) savedLine.current?.focus();
+  }, [kept]);
 
   /** A new link in place of the one there is, to be passed on. */
   const byHandFor = async (one: Outcome) => {
@@ -273,20 +353,41 @@ const Results = ({
     readAgain();
   };
 
+  /** Where to go about an address that is taken. */
+  const toward = (one: Outcome) => {
+    const code = one.problem?.code;
+    if (code !== "already_member" && code !== "already_invited") return undefined;
+    const member = code === "already_member";
+    const label = member ? text.openPerson : text.open;
+    const { address } = one;
+    return {
+      label,
+      said: text.openSaid(label, address),
+      busyLabel: text.looking,
+      action: async () => {
+        const found = member
+          ? (await api.get("/people", {}, { address })).value.items[0]
+          : (await api.get("/invitations", {}, { address, state: "open" })).value.items[0];
+        if (found === undefined) {
+          throw new ProblemError({ code: "not_found", title: text.notFound, detail: "" });
+        }
+        show(thingId(member ? "person" : "invitation", found.id));
+      },
+    };
+  };
+
   return (
     <div className="stack">
-      <div role="status">
-        <h2>
-          {failed.length === 0
-            ? text.all(made.map((one) => one.made?.name ?? one.address))
-            : made.length === 0
-              ? text.none
-              : text.some(made.length, outcomes.length)}
-        </h2>
-      </div>
+      <h2 ref={heading} tabIndex={-1}>
+        {failed.length === 0
+          ? text.all(made.map((one) => one.made?.name ?? one.address))
+          : made.length === 0
+            ? text.none
+            : text.some(made.length, outcomes.length)}
+      </h2>
 
       {byLink.length > 0 && (
-        <div className="stack-tight">
+        <div ref={links} tabIndex={-1} className="stack-tight">
           <p>{text.passOn(byLink.length)}</p>
           {byLink.length === 1 && <p className="soft">{byLink[0]?.address}</p>}
           {unsaved ? (
@@ -296,29 +397,55 @@ const Results = ({
               onKept={() => setKept(value)}
             />
           ) : (
-            <p>{text.saved(byLink.length)}</p>
+            <p ref={savedLine} tabIndex={-1}>
+              {text.saved(byLink.length)}
+            </p>
           )}
         </div>
       )}
 
       {byLetter.length > 0 && (
-        <Lines label={words.form}>
-          {byLetter.map((one) => (
-            <li key={one.address} className="outcome">
-              <p>{text.letter(one.address)}</p>
-              <ActionButton
-                label={text.instead}
-                busyLabel={text.making}
-                action={() => byHandFor(one)}
-              />
-            </li>
-          ))}
-        </Lines>
-      )}
-      {byLetter.length > 0 && (
-        <p className="soft">
-          {text.letterHelp} {text.insteadHelp}
-        </p>
+        <div className="stack-tight">
+          {byLetter.length <= EACH ? (
+            <Lines label={words.form}>
+              {byLetter.map((one) => (
+                <li key={one.address} className="outcome">
+                  <p>{text.letter(one.address)}</p>
+                  <ActionButton
+                    label={text.instead}
+                    busyLabel={text.making}
+                    action={() => byHandFor(one)}
+                  />
+                </li>
+              ))}
+            </Lines>
+          ) : (
+            <>
+              <p>{text.letters(byLetter.length)}</p>
+              <details className="more">
+                <summary>{text.whom}</summary>
+                <Lines label={words.form}>
+                  {byLetter.map((one) => (
+                    <Line
+                      key={one.address}
+                      act={{
+                        label: text.linkInstead,
+                        said: text.linkInsteadSaid(one.address),
+                        busyLabel: text.making,
+                        action: () => byHandFor(one),
+                      }}
+                    >
+                      {one.address}
+                    </Line>
+                  ))}
+                </Lines>
+              </details>
+            </>
+          )}
+          <p className="soft">
+            {text.letterHelp} {text.insteadHelp}
+          </p>
+        </div>
       )}
 
       {shownBefore.map((one) => (
@@ -342,25 +469,30 @@ const Results = ({
           )),
       )}
 
-      {failed.map((one) => (
-        <div key={one.address} className="stack-tight">
-          {one.problem === undefined ? (
-            <p>{text.notTried(one.address)}</p>
-          ) : (
-            <>
-              <p>
-                <b>{one.address}</b>
-              </p>
-              <ProblemView problem={one.problem} />
-              <Toward address={one.address} problem={one.problem} />
-            </>
-          )}
-        </div>
-      ))}
+      {refused.length > 0 && (
+        <Lines label={text.refused}>
+          {refused.map((one) => (
+            <Line key={one.address} act={toward(one)}>
+              <b>{one.address}</b>{" "}
+              <span className="soft">
+                {one.problem?.field === "address" && one.problem.code === "value_wrong"
+                  ? text.isNot
+                  : one.problem?.title}
+              </span>
+            </Line>
+          ))}
+        </Lines>
+      )}
+      {untried.length > 0 && (
+        <details className="more">
+          <summary>{text.notTried(untried.length)}</summary>
+          <p>{untried.map((one) => one.address).join(", ")}</p>
+        </details>
+      )}
 
       <div className="buttons">
         {failed.length > 0 && (
-          <Button tone="main" onClick={() => unlessHeld(() => again(failed.map((f) => f.address)))}>
+          <Button tone="main" onClick={() => unlessHeld(() => again(failed))}>
             {text.again}
           </Button>
         )}
@@ -368,28 +500,5 @@ const Results = ({
         <Button onClick={close}>{text.close}</Button>
       </div>
     </div>
-  );
-};
-
-/** Where to go about an address that is taken. */
-const Toward = ({ address, problem }: { address: string; problem: Problem }) => {
-  const api = useApi();
-  const { show } = useOpen();
-  if (problem.code !== "already_member" && problem.code !== "already_invited") return null;
-  const member = problem.code === "already_member";
-  return (
-    <ActionButton
-      label={member ? words.done.openPerson : words.done.open}
-      busyLabel={words.done.looking}
-      action={async () => {
-        const found = member
-          ? (await api.get("/people", {}, { address })).value.items[0]
-          : (await api.get("/invitations", {}, { address, state: "open" })).value.items[0];
-        if (found === undefined) {
-          throw new ProblemError({ code: "not_found", title: words.done.notFound, detail: "" });
-        }
-        show(thingId(member ? "person" : "invitation", found.id));
-      }}
-    />
   );
 };

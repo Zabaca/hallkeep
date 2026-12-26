@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import type { Answer } from "../api/client.ts";
 import { useApi, useOrganization } from "../api/organization.ts";
 import { type Read, readAgain, useList, useRead } from "../api/read.ts";
@@ -15,6 +16,9 @@ import { words as shared } from "./shared.words.ts";
 import "./people.css";
 
 type Person = Answer<"get", "/people/{person}">;
+
+/** Where reading the apps of one person stops, at the latest. */
+const MOST_APPS = 5_000;
 
 /** What will end, listed before the button. */
 export default function Leaving({ id }: { id: string }) {
@@ -41,6 +45,14 @@ const What = ({ it, read }: { it: Person; read: Read<Person> }) => {
   const keys = useList("/keys", {});
   const invitations = useList("/invitations", {}, { state: "open" });
   const self = organization.caller.id === it.id;
+  // All of them, however many pages that takes: the question says how many, and the report lists
+  // them.
+  const [cut, setCut] = useState(false);
+  const loaded = opens.load.state === "ready" ? opens.load.value.length : 0;
+  useEffect(() => {
+    if (opens.more === undefined || cut || loaded >= MOST_APPS) return;
+    opens.more().catch(() => setCut(true));
+  }, [opens.more, cut, loaded]);
   const voice = self ? words.you : words.them;
 
   if (it.ended_at !== null) {
@@ -74,7 +86,11 @@ const What = ({ it, read }: { it: Person; read: Read<Person> }) => {
     invitations.load.state === "ready"
       ? invitations.load.value.filter((one) => one.made_by.id === it.id).length
       : 0;
-  const reading = [opens.load, keys.load, invitations.load].some((one) => one.state === "loading");
+  const reading =
+    [opens.load, keys.load, invitations.load].some((one) => one.state === "loading") ||
+    (opens.more !== undefined && !cut && loaded < MOST_APPS);
+  // The preview names the configuration files that still name them, once the API has it.
+  const files: string[] = [];
   const text = voice.once;
 
   const count = opens.load.state === "ready" ? apps.length : undefined;
@@ -153,6 +169,7 @@ const What = ({ it, read }: { it: Person; read: Read<Person> }) => {
       <Section title={words.hand.title}>
         <p>{voice.accounts}</p>
         {agents.length > 0 && <p>{words.hand.keys(shared.list(agents))}</p>}
+        {files.length > 0 && <p>{words.hand.files(shared.list(files))}</p>}
       </Section>
       {!reading && (
         <div className="waiting ask">

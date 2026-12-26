@@ -102,6 +102,8 @@ export const words = {
   hand: {
     title: "Left for you",
     keys: (agents: string) => `Making new keys for what runs with those of ${agents}.`,
+    files: (files: string) =>
+      `Taking them out of ${files}: its next plan is refused while it names them.`,
   },
   self: "You lose this console and these apps at once, and only an admin who is still here can invite you back.",
   above: "Only someone with their role or a higher one can end their membership.",

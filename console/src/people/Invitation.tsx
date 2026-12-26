@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Answer } from "../api/client.ts";
 import { useApi, useOrganization } from "../api/organization.ts";
 import { readAgain, useRead } from "../api/read.ts";
@@ -40,6 +40,15 @@ const Inside = ({ it }: { it: Shown }) => {
   const [made, setMade] = useState<Made>();
   const [kept, setKept] = useState(false);
   const mail = useRead("/mail", {});
+  // The button that was pressed is gone, so the focus goes to what came of it.
+  const came = useRef<HTMLParagraphElement>(null);
+  const savedLine = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (made !== undefined) came.current?.focus();
+  }, [made]);
+  useEffect(() => {
+    if (kept) savedLine.current?.focus();
+  }, [kept]);
   const may = organization.may("manage_people") && inReach(organization.role, [it.role]);
   const canSend = mail.load.state === "ready" && mail.load.value.through !== "nothing";
   const open = it.state === "open" || it.state === "suspended";
@@ -59,12 +68,18 @@ const Inside = ({ it }: { it: Shown }) => {
     return (
       <div className="stack">
         {made.link === null ? (
-          <p>{words.sentNow(made.address)}</p>
+          <p ref={came} tabIndex={-1}>
+            {words.sentNow(made.address)}
+          </p>
         ) : (
           <>
-            <p>{words.passOn}</p>
+            <p ref={came} tabIndex={-1}>
+              {words.passOn}
+            </p>
             {kept ? (
-              <p role="status">{words.saved}</p>
+              <p ref={savedLine} tabIndex={-1}>
+                {words.saved}
+              </p>
             ) : (
               <SecretOnce label={words.link} value={made.link} onKept={() => setKept(true)} />
             )}

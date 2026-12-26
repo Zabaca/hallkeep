@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { addressesIn } from "./addresses.ts";
+import { addressesIn, asTyped } from "./addresses.ts";
 
 describe("addresses that are pasted", () => {
   test("one is one", () => {
@@ -22,6 +22,46 @@ describe("addresses that are pasted", () => {
 
   test("one that is there twice counts once", () => {
     expect(addressesIn("Robin@example.com\nrobin@EXAMPLE.com")).toHaveLength(1);
+  });
+
+  test("a surname before a comma needs no quotes, also in a list of them", () => {
+    const all = addressesIn(
+      "Duarte, Ana <ana@example.com>, Weber, Jo <jo@example.com>; sam@example.com, Ito, Sam <ito@example.com>",
+    );
+    expect(all).toEqual([
+      { address: "ana@example.com", name: "Duarte, Ana" },
+      { address: "jo@example.com", name: "Weber, Jo" },
+      { address: "sam@example.com" },
+      { address: "ito@example.com", name: "Ito, Sam" },
+    ]);
+  });
+
+  test("what is parted by a semicolon or has an address of its own is no surname", () => {
+    expect(addressesIn("wrong; Ana <ana@example.com>\nrobin, <jo@example.com>")).toEqual([
+      { address: "wrong" },
+      { address: "ana@example.com", name: "Ana" },
+      { address: "robin" },
+      { address: "jo@example.com" },
+    ]);
+  });
+
+  test("rows of a table bring their names, in one cell or in two", () => {
+    const rows =
+      "Mina Okafor\tmina@example.com\nJonas\tWeber\tjonas@example.com\t\n\tsam@example.com";
+    expect(addressesIn(rows)).toEqual([
+      { address: "mina@example.com", name: "Mina Okafor" },
+      { address: "jonas@example.com", name: "Jonas Weber" },
+      { address: "sam@example.com" },
+    ]);
+  });
+
+  test("two addresses in one row are two", () => {
+    expect(addressesIn("a@example.com\tb@example.com")).toHaveLength(2);
+  });
+
+  test("what was typed can stand in the field again", () => {
+    const typed = addressesIn("Duarte, Ana <ana@example.com>\njo@example.com");
+    expect(addressesIn(typed.map(asTyped).join("\n"))).toEqual(typed);
   });
 
   test("nothing is nothing", () => {
