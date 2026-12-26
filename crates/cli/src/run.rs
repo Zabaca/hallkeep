@@ -323,6 +323,7 @@ fn apps_shown(apps: &Value) -> String {
                 text(app, "/title"),
                 state.to_owned(),
                 grants,
+                sign_ins(app),
                 text(app, "/id"),
             ]
         })
@@ -330,7 +331,21 @@ fn apps_shown(apps: &Value) -> String {
     if rows.is_empty() {
         return "There are no apps yet. Add one with \"hallkeep app add\".".to_owned();
     }
-    table(["NAME", "TITLE", "IS", "ACCESS", "ID"], rows)
+    table(["NAME", "TITLE", "IS", "ACCESS", "SIGNING IN", "ID"], rows)
+}
+
+/// Whether an app gets people in, in a few words. An older server does not say.
+fn sign_ins(app: &Value) -> String {
+    match text(app, "/sign_ins/state").as_str() {
+        "never_tried" => "never tried".to_owned(),
+        "works" => match time(app, "/sign_ins/last_at") {
+            at if at.is_empty() => "works".to_owned(),
+            at => format!("works, last {at}"),
+        },
+        "stopped" => format!("stopped, since {}", time(app, "/sign_ins/stopped_since")),
+        "not_known" => "not known".to_owned(),
+        _ => String::new(),
+    }
 }
 
 fn app_shown(app: &Value) -> String {
@@ -343,12 +358,17 @@ fn app_shown(app: &Value) -> String {
             text
         }
     };
+    let signing_in = match text(app, "/sign_ins/reference") {
+        reference if reference.is_empty() => sign_ins(app),
+        reference => format!("{} (hallkeep explain {reference})", sign_ins(app)),
+    };
     let mut about = vec![
         ("Name", text(app, "/name")),
         ("Id", text(app, "/id")),
         ("Version", text(app, "/version")),
         ("Turned on", yes("/enabled")),
         ("Access given", text(app, "/grants")),
+        ("Signing in", signing_in),
         (
             "After sign-in",
             joined(app, "/oidc/redirect_addresses", "nowhere"),

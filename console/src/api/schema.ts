@@ -1185,9 +1185,13 @@ export interface components {
             notes: components["schemas"]["Note"][];
             settings: components["schemas"]["Settings"];
         };
+        /** @description An app, with how signing in to it goes. */
+        AppListed: components["schemas"]["App"] & {
+            sign_ins: components["schemas"]["AppSignIns"] | null;
+        };
         /** @description Part of a list. */
-        AppList: {
-            items: components["schemas"]["App"][];
+        AppListedList: {
+            items: components["schemas"]["AppListed"][];
             /**
              * @description Send this as `after`, just as it is, to go on. Null when there is nothing after these.
              * @example null
@@ -1307,6 +1311,37 @@ export interface components {
             name?: string;
             title?: string;
         };
+        /** @description Whether an app gets people in, as it is set now. An explanation says the same. */
+        AppSignIns: {
+            /**
+             * Format: date-time
+             * @description When it last got somebody of this organization in. Null in every other state, and for an app that
+             *     works and got only people of other organizations in.
+             * @example 2027-01-10T09:30:00Z
+             */
+            last_at: string | null;
+            /**
+             * @description Of the last that went wrong, for `GET .../explanation?reference=`. Null when nothing did, and when
+             *     the app was sent somebody and never came for them: then ask by the person.
+             * @example null
+             */
+            reference: string | null;
+            state: components["schemas"]["AppSignInsState"];
+            /**
+             * Format: date-time
+             * @description Since when it has stopped, at the latest: more can have gone wrong before than is looked at. Null in
+             *     every other state.
+             * @example null
+             */
+            stopped_since: string | null;
+        };
+        /**
+         * @description `never_tried`: nobody has come to it yet. `works`: it has got somebody in since it was last changed.
+         *     `stopped`: since then it got nobody in, or could do nothing with somebody it was sent. `not_known`:
+         *     nobody signed in since then, or so long ago that it cannot be told.
+         * @enum {string}
+         */
+        AppSignInsState: "never_tried" | "works" | "stopped" | "not_known";
         /**
          * @description An app to add.
          * @example {
@@ -1368,6 +1403,7 @@ export interface components {
              * @example hallkeep.toml
              */
             set_by_file: string | null;
+            sign_ins: components["schemas"]["AppSignIns"] | null;
         };
         /** @description Where each kind of proxy asks, at the address by which it reaches Hallkeep. */
         AsksAt: {
@@ -2185,6 +2221,12 @@ export interface components {
         };
         /** @description An organization, and the caller in it. */
         MyOrganization: {
+            /**
+             * @description Whether the address that the organization shows of the caller is known to be theirs. Only then is
+             *     an app told it, and some apps let nobody in without one. Null for an agent, and when `role` is.
+             * @example null
+             */
+            address_is_verified: boolean | null;
             /**
              * Format: uuid
              * @description The caller's own id here: that of the agent, or of the person's place in the organization.
@@ -3214,6 +3256,7 @@ export interface operations {
                      *       "kind": "agent",
                      *       "organizations": [
                      *         {
+                     *           "address_is_verified": null,
                      *           "caller_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5f",
                      *           "caller_name": "deploy-agent",
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -3611,6 +3654,12 @@ export interface operations {
                      *             ],
                      *             "tell_sign_out_address": null
                      *           },
+                     *           "sign_ins": {
+                     *             "last_at": "2027-01-10T09:30:00Z",
+                     *             "reference": null,
+                     *             "state": "never_tried",
+                     *             "stopped_since": null
+                     *           },
                      *           "title": "Grafana",
                      *           "version": 1
                      *         }
@@ -3618,7 +3667,7 @@ export interface operations {
                      *       "next": null
                      *     }
                      */
-                    "application/json": components["schemas"]["AppList"];
+                    "application/json": components["schemas"]["AppListedList"];
                 };
             };
             default: components["responses"]["Problem"];
@@ -3972,6 +4021,12 @@ export interface operations {
                      *         "token_address": "https://login.example.com/oauth/token",
                      *         "userinfo_address": "https://login.example.com/oauth/userinfo"
                      *       },
+                     *       "sign_ins": {
+                     *         "last_at": "2027-01-10T09:30:00Z",
+                     *         "reference": null,
+                     *         "state": "never_tried",
+                     *         "stopped_since": null
+                     *       },
                      *       "title": "Grafana",
                      *       "version": 1
                      *     }
@@ -4136,6 +4191,12 @@ export interface operations {
                      *         "sign_out_address": "https://login.example.com/oauth/sign-out",
                      *         "token_address": "https://login.example.com/oauth/token",
                      *         "userinfo_address": "https://login.example.com/oauth/userinfo"
+                     *       },
+                     *       "sign_ins": {
+                     *         "last_at": "2027-01-10T09:30:00Z",
+                     *         "reference": null,
+                     *         "state": "never_tried",
+                     *         "stopped_since": null
                      *       },
                      *       "title": "Grafana",
                      *       "version": 1

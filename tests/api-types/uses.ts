@@ -5,7 +5,7 @@ import type { components, operations } from "./made/api";
 type Schemas = components["schemas"];
 
 /** Fields that are always sent are there, null or not. */
-export function goOn(list: Schemas["AppList"]): string | null {
+export function goOn(list: Schemas["AppListedList"]): string | null {
   return list.next;
 }
 

@@ -59,6 +59,10 @@ pub struct Mine {
     /// What the caller is called here.
     #[schema(required = true, example = "deploy-agent")]
     caller_name: Option<String>,
+    /// Whether the address that the organization shows of the caller is known to be theirs. Only then is
+    /// an app told it, and some apps let nobody in without one. Null for an agent, and when `role` is.
+    #[schema(required = true, example = json!(null))]
+    address_is_verified: Option<bool>,
     /// Null when the caller cannot do anything here at the moment. `notes` says why.
     #[schema(required = true)]
     role: Option<RoleShown>,
@@ -108,6 +112,7 @@ pub async fn me<S: Storage>(
                             title: one.title,
                             caller_id: None,
                             caller_name: None,
+                            address_is_verified: None,
                             role: None,
                             permissions: Vec::new(),
                             notes: vec![Note::new(why.code.as_str(), why.detail, why.fix)],
@@ -143,6 +148,7 @@ async fn mine<S: Storage>(storage: &S, by: &Acting) -> Result<Mine, Problem> {
         title: whoami.organization.title,
         caller_id: id,
         caller_name: Some(whoami.name),
+        address_is_verified: whoami.address_is_verified,
         role: Some(by.role().into()),
         permissions: permissions.iter().copied().map(name_of).collect(),
         notes: if permissions.is_empty() {

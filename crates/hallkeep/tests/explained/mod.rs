@@ -1148,6 +1148,103 @@ async fn an_address_that_is_nearly_right_is_put_beside_the_right_one() {
     }
 }
 
+/// What the API and the command say of an app beside it goes along with what became of its sign-ins, and
+/// with what an explanation says.
+#[tokio::test]
+async fn an_app_says_whether_it_gets_people_in() {
+    let mut world = World::new().await;
+    let stands = |world: &World| {
+        let shown = world.helper.good("hallkeep app show wiki --json");
+        let shown: Value = serde_json::from_str(&shown).unwrap();
+        let listed = world.helper.good("hallkeep app list --json");
+        let listed: Value = serde_json::from_str(&listed).unwrap();
+        let mut listed = listed["items"].as_array().unwrap().iter();
+        let listed = listed.find(|app| app["name"] == "wiki").unwrap();
+        assert_eq!(listed["sign_ins"], shown["sign_ins"]);
+        shown["sign_ins"].clone()
+    };
+    let state = |state: &str| json!({ "state": state, "last_at": null, "stopped_since": null, "reference": null });
+    let says = |world: &World, what: &str| {
+        for command in ["hallkeep app show wiki", "hallkeep app list"] {
+            let said = world.helper.good(command);
+            assert!(said.contains(what), "{what}: {said}");
+        }
+    };
+    assert_eq!(stands(&world), state("never_tried"));
+    says(&world, "never tried");
+
+    // An address that is not its own, and the fix.
+    let slash = format!("{}/", world.wiki.redirect);
+    let page = world.asks(&[("redirect_uri", &slash)]).await;
+    let reference = reference_in(&page).unwrap();
+    let stopped = stands(&world);
+    assert_eq!(
+        (&stopped["state"], &stopped["reference"]),
+        (&json!("stopped"), &json!(reference))
+    );
+    assert!(stopped["stopped_since"].is_string());
+    says(&world, "stopped, since ");
+    let said = world.helper.good("hallkeep app show wiki");
+    assert!(said.contains(&format!("hallkeep explain {reference}")));
+    world.helper.mends(&world.helper.explain(&reference));
+    assert_eq!(stands(&world), state("not_known"));
+
+    // Somebody gets in, and what a stranger sends after that stops nothing.
+    world.tokens().await;
+    let works = stands(&world);
+    assert_eq!(works["state"], "works");
+    assert!(works["last_at"].is_string());
+    let wrong = [("redirect_uri", "https://wiki.example.com/mallory")];
+    world.server.browser().get(&world.wiki.asking(&wrong)).await;
+    assert_eq!(stands(&world), works);
+    says(&world, "works, last ");
+
+    // Now the app sends its secret wrongly, after it was given another one.
+    world.helper.good("hallkeep app new-secret wiki");
+    assert_eq!(stands(&world), state("not_known"));
+    let code = world.code().await;
+    let page = world.exchange(&code, &[]).await;
+    let stopped = stands(&world);
+    assert_eq!(stopped["state"], "stopped");
+    assert_eq!(stopped["reference"], page.json()["reference"]);
+
+    // Days later nobody is signed in to it any more, and what a stranger sends is no sign that it broke.
+    let days = "SET session_replication_role = replica; DELETE FROM app_sessions;
+        DELETE FROM audit_log WHERE kind NOT IN ('app_opened', 'app_added');
+        UPDATE audit_log SET at = at - interval '9 days';
+        UPDATE audit_log_about SET at = at - interval '9 days'";
+    world.run(days).await;
+    assert_eq!(stands(&world), state("not_known"));
+    let page = world.server.browser().get(&world.wiki.asking(&wrong)).await;
+    let quiet = stands(&world);
+    assert_eq!(quiet["state"], "not_known");
+    assert_eq!(quiet["reference"], json!(reference_in(&page).unwrap()));
+}
+
+/// It is held against what is registered now, and not against what was when the app asked.
+#[tokio::test]
+async fn an_address_is_held_against_those_that_are_registered_now() {
+    let mut world = World::new().await;
+    let slash = format!("{}/", world.wiki.redirect);
+    let page = world.asks(&[("redirect_uri", &slash)]).await;
+    let early = reference_in(&page).unwrap();
+    let page = world.does(RequestFault::SignOutAddress).await;
+    let out = reference_in(&page).unwrap();
+    world
+        .run(
+            "UPDATE oidc_connections SET logout_addresses = '{}',
+                redirect_addresses = ARRAY['https://wiki.example.com/new']",
+        )
+        .await;
+    let told = world.helper.explain(&early);
+    let registered = &told.json["compared"]["registered"];
+    assert_eq!(registered, "https://wiki.example.com/new");
+    // Where people go after signing in is not where they go after signing out.
+    let told = world.helper.explain(&out);
+    told.has(&["Wiki has no such address here"]);
+    assert!(!told.said.contains("/new"), "{}", told.said);
+}
+
 /// Its address comes and goes with the front check, and is never put in the list.
 #[tokio::test]
 async fn the_address_of_a_front_check_is_one_that_the_app_has() {
