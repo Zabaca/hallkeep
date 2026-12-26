@@ -75,6 +75,12 @@ pub(crate) enum Caller {
         through: Through,
         role: Role,
     },
+    /// Whoever applies a plan that takes something away waits for each who takes one thing away. A plan
+    /// takes many times as long, and could be made for that.
+    Applying {
+        through: Through,
+        role: Role,
+    },
     /// Someone who tries something where they signed in before.
     Person(PersonId),
     /// One of the browsers or apps in which a person is signed in, by its session.
@@ -107,12 +113,26 @@ impl Caller {
         }
     }
 
-    fn rank(self) -> (Option<Role>, bool) {
-        match self {
-            Self::Acting { through, role } => (Some(role), !matches!(through, Through::Key(_))),
+    pub fn of_plan(by: &Acting) -> Self {
+        Self::Applying {
+            through: by.through(),
+            role: by.role(),
+        }
+    }
+
+    fn is_plan(self) -> bool {
+        matches!(self, Self::Applying { .. })
+    }
+
+    fn rank(self) -> (bool, Option<Role>, bool) {
+        let (role, in_person) = match self {
+            Self::Acting { through, role } | Self::Applying { through, role } => {
+                (Some(role), !matches!(through, Through::Key(_)))
+            }
             Self::Person(_) | Self::SignedIn(_) | Self::Unknown => (None, true),
             Self::Network(_) => (None, false),
-        }
+        };
+        (!self.is_plan(), role, in_person)
     }
 }
 
@@ -272,6 +292,14 @@ impl Turns {
         }
     }
 
+    /// How many who apply a plan that takes something away wait in an organization.
+    #[cfg(test)]
+    pub fn plans_waiting(&self, id: Uuid) -> usize {
+        let lines = self.lines();
+        let callers = lines.of.get(&id).into_iter().flat_map(|line| &line.callers);
+        callers.filter(|(caller, _)| caller.is_plan()).count()
+    }
+
     fn lines(&self) -> MutexGuard<'_, Lines> {
         self.lines.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -297,6 +325,13 @@ impl Turn {
         let lines = self.turns.lines();
         let line = lines.of.get(&self.of);
         line.is_some_and(|line| !line.callers.is_empty())
+    }
+
+    /// Whether someone waits for this who takes one thing away.
+    pub fn holds_up_a_single_end(&self) -> bool {
+        let lines = self.turns.lines();
+        let line = lines.of.get(&self.of);
+        line.is_some_and(|line| line.callers.iter().any(|(caller, _)| !caller.is_plan()))
     }
 
     /// The change has ended, well or not, and its connection is free.
@@ -504,8 +539,13 @@ mod tests {
         let first = turns.wait(id, None, far).await.unwrap();
         let order = Arc::new(Mutex::new(Vec::new()));
         let mut all = JoinSet::new();
+        let plan = Caller::Applying {
+            through: Through::Key(KeyId::new()),
+            role: Role::Owner,
+        };
         for (there, (name, end)) in [
             ("change", None),
+            ("plan", Some(plan)),
             ("thief", Some(thief)),
             ("thief", Some(thief)),
             ("thief", Some(thief)),
@@ -543,7 +583,7 @@ mod tests {
                 .iter()
                 .all(|(_, ends)| !ends.is_empty())
         );
-        assert_eq!(turns.lines().of[&id].callers.len(), 4);
+        assert_eq!(turns.lines().of[&id].callers.len(), 5);
         // Nor one who goes away at the moment that their turn comes.
         let (go, _) = oneshot::channel();
         let gone = Waiting { number: 0, go };
@@ -554,7 +594,7 @@ mod tests {
         let order = order.lock().unwrap().join(" ");
         assert_eq!(
             order,
-            "owner person thief admin thief admin thief change change"
+            "owner person thief admin thief admin thief plan change change"
         );
         assert!(turns.lines().of.is_empty());
     }

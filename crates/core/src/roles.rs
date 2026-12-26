@@ -195,6 +195,11 @@ pub struct KeyRow {
     pub makers: Vec<Option<Role>>,
 }
 
+/// The role that counts for whoever has these. Everyone in an organization is at least a member.
+pub fn highest(held: &BTreeSet<Role>) -> Role {
+    held.last().copied().unwrap_or(Role::Member)
+}
+
 /// What a key does now, which is never more than each of its makers may. None when one of them may do
 /// nothing here any more.
 pub fn within_makers(role: Role, makers: &[Option<Role>]) -> Option<Role> {

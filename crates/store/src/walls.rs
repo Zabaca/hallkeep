@@ -55,7 +55,7 @@ passwords         |      | siud | siud |      |
 pending_requests  |      |      |      |      | sign_in sid
 people            |      | siu  | siu  |      | operator su
 person_emails     |      | siud | siud |      | operator su, find_person s
-plans             | siu  |      |      |      |
+plans             | siud |      |      |      |
 recovery_links    |      | su   | su   |      | operator i, find_person s, jobs i
 refresh_tokens    | su   | siu  | su   |      | find_token s, upkeep s
 removed_apps      |      |      |      |      | upkeep sd

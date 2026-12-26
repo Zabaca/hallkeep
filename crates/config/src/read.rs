@@ -1,0 +1,1295 @@
+//! Reads a file, and says everything that is wrong with it at once, each with its line and what to
+//! write in its place.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use hallkeep_core::{
+    AppId, At, Effort, Holder, MembershipId, Method, Role, RulesChange, Spot, Wanted, WantedAccess,
+    WantedApp, WantedAppRole, WantedFrontCheck, WantedGroup, WantedOpenedApp, WantedOrganization,
+    WantedRole, WantedRules, Who, back_address,
+};
+use toml::Spanned;
+use toml::de::{DeTable, DeValue};
+
+use crate::names::nearest;
+use crate::shape::{self, Takes, WAYS};
+use crate::values::{self, FEWER_ADDRESSES, FEWER_NETWORKS, MOST_ADDRESSES, MOST_NETWORKS, twice};
+use crate::{LONGEST, LONGEST_NAME};
+
+/// How many faults are told, with the first in the file before the others. The rest are counted.
+const TOLD: usize = 20;
+/// How many are kept to choose the first from. A file can have a fault for every few letters.
+const KEPT: usize = 1000;
+const LONGEST_ADDRESS: usize = 320;
+/// How many bytes are counted at most to say in which column something is.
+const BLOCK: usize = 256;
+const SPLIT: &str = "Split it into several files: each can set its own part of the organization.";
+
+/// What kind of fault it is. A code never changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Code {
+    TooLong,
+    NotToml,
+    SettingUnknown,
+    SettingMissing,
+    ValueWrong,
+    NamedTwice,
+    /// A secret stands in the file itself.
+    SecretInFile,
+}
+
+impl Code {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::TooLong => "file_too_long",
+            Self::NotToml => "file_not_toml",
+            Self::SettingUnknown => "setting_unknown",
+            Self::SettingMissing => "setting_missing",
+            Self::ValueWrong => "value_wrong",
+            Self::NamedTwice => "named_twice",
+            Self::SecretInFile => "secret_in_file",
+        }
+    }
+}
+
+/// One thing that is wrong with a file. It never repeats a value, which could be a secret in the wrong
+/// place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fault {
+    pub spot: Spot,
+    /// The setting, such as `apps.wiki.access`.
+    pub at: String,
+    pub code: Code,
+    pub detail: String,
+    pub fix: String,
+}
+
+/// What is wrong with a file: the first few, and how many there are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Faults {
+    pub first: Vec<Fault>,
+    pub count: usize,
+}
+
+/// A file without a fault.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct File {
+    /// What it asks for, but for the secrets that it refers to.
+    pub wanted: Wanted,
+    pub secrets: Vec<SecretRef>,
+}
+
+/// Where a secret is kept that a file does not hold.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SecretRef {
+    /// The setting it is for, such as `apps.wiki.secret`.
+    pub at: String,
+    pub spot: Spot,
+    pub from: Kept,
+    pub kind: SecretKind,
+    /// The app, by its short name.
+    pub app: String,
+}
+
+/// On the machine of whoever makes the plan.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Kept {
+    Variable(String),
+    File(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SecretKind {
+    App,
+    ProxyKey,
+}
+
+impl SecretKind {
+    /// What such a secret begins with.
+    pub fn begins(self) -> &'static str {
+        match self {
+            Self::App => "hk_app_",
+            Self::ProxyKey => "hk_proxy_",
+        }
+    }
+}
+
+impl File {
+    /// Puts the hash of a secret where the file refers to it, and of one that nobody knows where a
+    /// secret may be needed and the file has none.
+    pub fn with_hashes(
+        mut self,
+        hash: impl Fn(&SecretRef) -> Option<[u8; 32]>,
+        mut unknown: impl FnMut(SecretKind) -> [u8; 32],
+    ) -> Wanted {
+        let secrets = self.secrets.iter();
+        let secrets: HashMap<_, _> = secrets.map(|one| ((&*one.app, one.kind), one)).collect();
+        let of = |app: &str, kind| {
+            let secret = secrets.get(&(app, kind))?;
+            Some(At {
+                spot: secret.spot,
+                is: hash(secret)?,
+            })
+        };
+        for app in &mut self.wanted.apps {
+            app.secret = of(&app.name, SecretKind::App);
+            app.unknown_secret = unknown(SecretKind::App);
+            if let Some(front_check) = &mut app.front_check {
+                front_check.proxy_key = of(&app.name, SecretKind::ProxyKey);
+                front_check.unknown_key = unknown(SecretKind::ProxyKey);
+            }
+        }
+        self.wanted
+    }
+}
+
+/// Reads the text of a file. `name` is what it is called, and `issuer` where Hallkeep is, when that is
+/// known.
+pub fn read(text: &str, name: &str, issuer: Option<&str>) -> Result<File, Faults> {
+    read_within(text, name, issuer, &mut Effort::unlimited())
+}
+
+/// The same with an end to how much work goes into it, for a file that someone else sent. Each letter is
+/// looked at a few times, however the file is made.
+pub fn read_within(
+    text: &str,
+    name: &str,
+    issuer: Option<&str>,
+    effort: &mut Effort,
+) -> Result<File, Faults> {
+    let mut reader = Reader {
+        text,
+        lines: Vec::new(),
+        letters: Vec::new(),
+        effort,
+        issuer,
+        faults: Vec::new(),
+        count: 0,
+        secrets: Vec::new(),
+    };
+    reader.name(name);
+    if text.len() > LONGEST {
+        reader.fault(
+            Spot { line: 1, column: 1 },
+            "",
+            Code::TooLong,
+            format!("The file is longer than {} MiB.", LONGEST / 1024 / 1024),
+            SPLIT,
+        );
+        return Err(reader.told());
+    }
+    let ends = text.match_indices('\n').map(|(at, _)| at + 1);
+    reader.lines = std::iter::once(0).chain(ends).collect();
+    let mut before = 0;
+    let blocks = text.as_bytes().chunks(BLOCK).map(|block| {
+        let all = before;
+        before += letters(block);
+        all
+    });
+    reader.letters = blocks.collect();
+    // For what is wrong at the very end.
+    reader.letters.push(before);
+    let table = match DeTable::parse(text) {
+        Ok(table) => table,
+        Err(error) => {
+            let at = error.span().map_or(0, |span| span.start);
+            let spot = reader.spot(at);
+            reader.fault(
+                spot,
+                "",
+                Code::NotToml,
+                format!(
+                    "The file stops being TOML here: {}.",
+                    one_line(error.message())
+                ),
+                "Correct it here. Text is in quotes, a table begins with its name in square brackets, such as [apps.wiki], and each setting is a line of its own: title = \"Wiki\".",
+            );
+            return Err(reader.told());
+        }
+    };
+    let wanted = reader.whole(table.get_ref(), name);
+    if reader.effort.is_over() {
+        reader.faults.clear();
+        reader.count = 0;
+        let start = Spot { line: 1, column: 1 };
+        let detail = "It takes too long to read all that is in the file.";
+        reader.fault(start, "", Code::TooLong, detail, SPLIT);
+    }
+    if reader.count > 0 {
+        return Err(reader.told());
+    }
+    Ok(File {
+        wanted,
+        secrets: reader.secrets,
+    })
+}
+
+/// The words of the parser, which can have a line break or a letter of the file in them.
+fn one_line(message: &str) -> String {
+    let seen = |letter: char| !letter.is_control();
+    let line: String = message.lines().collect::<Vec<_>>().join(", ");
+    line.chars()
+        .filter(|letter| seen(*letter))
+        .take(200)
+        .collect()
+}
+
+type Value<'a> = &'a Spanned<DeValue<'a>>;
+
+/// One table of the file.
+struct Part<'a> {
+    /// Where it is, such as `apps.wiki`.
+    at: String,
+    spot: Spot,
+    /// Its section in the shape, such as `apps.*`.
+    section: &'static str,
+    left: BTreeMap<&'a str, (Spot, Value<'a>)>,
+}
+
+struct Reader<'t> {
+    text: &'t str,
+    /// Where each line begins.
+    lines: Vec<usize>,
+    /// How many letters there are before each block of so many bytes. A line can be as long as the file,
+    /// with something to say of each of its letters.
+    letters: Vec<usize>,
+    effort: &'t mut Effort,
+    issuer: Option<&'t str>,
+    faults: Vec<Fault>,
+    count: usize,
+    secrets: Vec<SecretRef>,
+}
+
+/// How many letters begin in some bytes.
+fn letters(bytes: &[u8]) -> usize {
+    let goes_on = |byte: &&u8| **byte & 0b1100_0000 == 0b1000_0000;
+    bytes.len() - bytes.iter().filter(goes_on).count()
+}
+
+/// The place of something in a table. An empty one is the file itself.
+fn within(at: &str, name: &str) -> String {
+    let name = shown(name);
+    if at.is_empty() {
+        name
+    } else {
+        format!("{at}.{name}")
+    }
+}
+
+/// A name as it stands in the file, and not more of it than a name can be.
+fn shown(name: &str) -> String {
+    let plain = |letter: char| letter.is_ascii_alphanumeric() || matches!(letter, '_' | '-');
+    let short: String = name.chars().take(100).collect();
+    if !short.is_empty() && short.chars().all(plain) {
+        return short;
+    }
+    let seen = short.chars().map(|letter| {
+        let hidden = letter != ' ' && (letter.is_control() || values::is_unseen(letter));
+        if hidden { '\u{fffd}' } else { letter }
+    });
+    format!("\"{}\"", seen.collect::<String>())
+}
+
+fn kind_of(value: &DeValue<'_>) -> &'static str {
+    match value {
+        DeValue::String(_) => "text",
+        DeValue::Integer(_) | DeValue::Float(_) => "a number",
+        DeValue::Boolean(_) => "true or false",
+        DeValue::Datetime(_) => "a time",
+        DeValue::Array(_) => "a list",
+        DeValue::Table(_) => "a table",
+    }
+}
+
+/// A secret of Hallkeep's in something that is shown and kept.
+fn has_secret(text: &str) -> bool {
+    ["hk_app_", "hk_proxy_", "hk_key_"]
+        .iter()
+        .any(|begins| text.contains(begins))
+}
+
+impl<'t> Reader<'t> {
+    fn fault(
+        &mut self,
+        spot: Spot,
+        at: &str,
+        code: Code,
+        detail: impl Into<String>,
+        fix: impl Into<String>,
+    ) {
+        self.count += 1;
+        if self.faults.len() < KEPT {
+            self.faults.push(Fault {
+                spot,
+                at: at.to_owned(),
+                code,
+                detail: detail.into(),
+                fix: fix.into(),
+            });
+        }
+    }
+
+    fn wrong<T>(
+        &mut self,
+        spot: Spot,
+        at: &str,
+        detail: impl Into<String>,
+        fix: impl Into<String>,
+    ) -> Option<T> {
+        self.fault(spot, at, Code::ValueWrong, detail, fix);
+        None
+    }
+
+    fn told(mut self) -> Faults {
+        self.faults.sort_by_key(|fault| fault.spot);
+        self.faults.truncate(TOLD);
+        Faults {
+            first: self.faults,
+            count: self.count,
+        }
+    }
+
+    /// The line and the column of a byte.
+    fn spot(&mut self, at: usize) -> Spot {
+        let line = self.lines.partition_point(|begins| *begins <= at).max(1);
+        let begins = self.lines.get(line - 1).copied().unwrap_or(0);
+        let count = |count: usize| u32::try_from(count).unwrap_or(u32::MAX);
+        let column = self.letters_before(at) - self.letters_before(begins) + 1;
+        Spot {
+            line: count(line),
+            column: count(column),
+        }
+    }
+
+    fn letters_before(&mut self, at: usize) -> usize {
+        let block = at / BLOCK;
+        let part = self.text.as_bytes().get(block * BLOCK..at);
+        self.effort.spend(part.map_or(0, <[u8]>::len) / BLOCK);
+        let before = self.letters.get(block).copied().unwrap_or(0);
+        before + part.map_or(0, letters)
+    }
+
+    fn spot_of<T>(&mut self, of: &Spanned<T>) -> Spot {
+        self.spot(of.span().start)
+    }
+
+    fn name(&mut self, name: &str) {
+        let length = name.chars().count();
+        if values::title(name).is_err() || length > LONGEST_NAME || has_secret(name) {
+            self.fault(
+                Spot { line: 1, column: 1 },
+                "",
+                Code::ValueWrong,
+                format!(
+                    "The file's own name has to be one line of 1 to {LONGEST_NAME} characters."
+                ),
+                "Call it something like hallkeep.toml.",
+            );
+        }
+    }
+
+    fn whole(&mut self, table: &DeTable<'_>, name: &str) -> Wanted {
+        let start = Spot { line: 1, column: 1 };
+        let mut file = self.part(table, "", String::new(), start);
+        let organization = self.table(&mut file, "organization", "organization");
+        let organization = organization.map(|part| self.organization(part));
+        let rules = self.table(&mut file, "rules", "rules");
+        let rules = rules.map(|part| self.rules(part));
+        let roles = self.table(&mut file, "roles", "roles");
+        let roles = roles.map(|part| self.roles(part)).unwrap_or_default();
+        let groups = self.named(&mut file, "groups", "groups.*");
+        let groups = groups
+            .into_iter()
+            .filter_map(|(name, part)| self.group(name, part));
+        let mut groups: Vec<_> = groups.collect();
+        let apps = self.named(&mut file, "apps", "apps.*");
+        let apps = apps
+            .into_iter()
+            .filter_map(|(name, part)| self.app(name, part));
+        let mut apps: Vec<_> = apps.collect();
+        self.names_before("groups", &groups, |one| (&one.name, &one.renamed_from));
+        self.names_before("apps", &apps, |one| (&one.name, &one.renamed_from));
+        let opened = self.named(&mut file, "opened_apps", "opened_apps.*");
+        let mut ids = BTreeSet::new();
+        let mut opened_apps = Vec::new();
+        for (name, part) in opened {
+            let (at, spot) = (part.at.clone(), part.spot);
+            let Some(app) = self.opened_app(name, part) else {
+                continue;
+            };
+            // An id is the same in capitals.
+            if !ids.insert(app.app) {
+                let detail = "This app is in the file before.";
+                self.fault(spot, &at, Code::NamedTwice, detail, "Leave it out here.");
+            }
+            opened_apps.push(app);
+        }
+        self.done(file);
+        // The parser has them by name, and whoever reads a plan has the file beside it.
+        groups.sort_by_key(|one| one.spot);
+        apps.sort_by_key(|one| one.spot);
+        Wanted {
+            file: name.to_owned(),
+            allow_remove: false,
+            takes_over: None,
+            let_go: false,
+            organization,
+            rules,
+            roles,
+            groups,
+            apps,
+            opened_apps,
+        }
+    }
+
+    fn part<'a>(
+        &mut self,
+        table: &'a DeTable<'a>,
+        section: &'static str,
+        at: String,
+        spot: Spot,
+    ) -> Part<'a> {
+        let mut left = BTreeMap::new();
+        for (name, value) in table {
+            if !self.effort.spend(1) {
+                break;
+            }
+            left.insert(name.get_ref().as_ref(), (self.spot_of(name), value));
+        }
+        Part {
+            left,
+            at,
+            spot,
+            section,
+        }
+    }
+
+    /// A table in another.
+    fn table<'a>(
+        &mut self,
+        part: &mut Part<'a>,
+        name: &str,
+        section: &'static str,
+    ) -> Option<Part<'a>> {
+        let (spot, value) = part.left.remove(name)?;
+        let at = within(&part.at, name);
+        let Some(table) = value.get_ref().as_table() else {
+            let detail = format!(
+                "This is {}, and it has to be a table.",
+                kind_of(value.get_ref())
+            );
+            let example = shape::settings(section).first().map_or("", |one| one.name);
+            return self.wrong(
+                spot,
+                &at,
+                detail,
+                format!(
+                    "Begin it with a line [{at}], and put its settings below, such as {example}."
+                ),
+            );
+        };
+        Some(self.part(table, section, at, spot))
+    }
+
+    /// Each table under a name of its own, such as those in `apps`.
+    fn named<'a>(
+        &mut self,
+        part: &mut Part<'a>,
+        name: &str,
+        section: &'static str,
+    ) -> Vec<(&'a str, Part<'a>)> {
+        let Some((spot, value)) = part.left.remove(name) else {
+            return Vec::new();
+        };
+        let Some(table) = value.get_ref().as_table() else {
+            let detail = format!(
+                "This is {}, and each of the {name} is a table of its own.",
+                kind_of(value.get_ref())
+            );
+            let fix =
+                format!("Begin each with a line [{name}.NAME], with its short name for NAME.");
+            self.fault(spot, name, Code::ValueWrong, detail, fix);
+            return Vec::new();
+        };
+        let mut all = self.part(table, "", name.to_owned(), spot);
+        let mut parts = Vec::new();
+        for own in table.keys().map(|own| own.get_ref().as_ref()) {
+            if let Some((spot, value)) = all.left.get(own).copied()
+                && !value.get_ref().is_table()
+            {
+                let at = within(name, own);
+                all.left.remove(own);
+                let known: Vec<_> = shape::settings(section)
+                    .iter()
+                    .map(|one| one.name)
+                    .collect();
+                // `[apps]` with the settings of an app right in it.
+                let fix = if known.contains(&own) {
+                    format!(
+                        "Put the short name of the one it is for into the line above: [{name}.NAME]."
+                    )
+                } else {
+                    format!("Begin it with a line [{at}], and put its settings below.")
+                };
+                let detail = format!(
+                    "This is {}, and each of the {name} is a table of its own.",
+                    kind_of(value.get_ref())
+                );
+                self.fault(spot, &at, Code::ValueWrong, detail, fix);
+            } else if let Some(part) = self.table(&mut all, own, section) {
+                parts.push((own, part));
+            }
+        }
+        parts
+    }
+
+    /// What is still here is nothing that a file can say.
+    fn done(&mut self, part: Part<'_>) {
+        let known: Vec<_> = shape::settings(part.section)
+            .iter()
+            .map(|one| one.name)
+            .collect();
+        for (name, (spot, _)) in part.left {
+            if self.faults.len() == KEPT {
+                self.count += 1;
+                continue;
+            }
+            let meant = nearest(name, &known).map(|meant| {
+                let table = shape::settings(part.section)
+                    .iter()
+                    .find(|one| one.name == meant);
+                match table.map(|one| one.takes) {
+                    Some(Takes::Named) => {
+                        format!("You probably meant \"{meant}\", as in [{meant}.NAME]. ")
+                    }
+                    _ => format!("You probably meant \"{meant}\". "),
+                }
+            });
+            let place = if part.at.is_empty() {
+                "At the top of a file there can be".to_owned()
+            } else {
+                format!("In [{}] there can be", part.at)
+            };
+            let fix = format!(
+                "{}{place}: {}.",
+                meant.unwrap_or_default(),
+                known.join(", ")
+            );
+            self.fault(
+                spot,
+                &within(&part.at, name),
+                Code::SettingUnknown,
+                "There is no such setting, so it would do nothing.",
+                fix,
+            );
+        }
+    }
+
+    /// Reads a setting, if it is there.
+    fn may<'a, T>(
+        &mut self,
+        part: &mut Part<'a>,
+        name: &str,
+        read: impl FnOnce(&mut Self, &str, Spot, Value<'a>) -> Option<T>,
+    ) -> Option<T> {
+        let (_, value) = part.left.remove(name)?;
+        let spot = self.spot_of(value);
+        read(self, &within(&part.at, name), spot, value)
+    }
+
+    fn text<'a>(&mut self, at: &str, spot: Spot, value: Value<'a>) -> Option<&'a str> {
+        let Some(text) = value.get_ref().as_str() else {
+            let detail = format!(
+                "This is {}, and it has to be text.",
+                kind_of(value.get_ref())
+            );
+            return self.wrong(spot, at, detail, "Give text, in quotes.");
+        };
+        if has_secret(text) {
+            self.fault(
+                spot,
+                at,
+                Code::SecretInFile,
+                "A secret stands here, and a file is read by others and kept for long.",
+                "Take it out, and keep it in a variable or a file of its own: { variable = \"NAME\" }. If anyone else has seen this file, make a new secret.",
+            );
+            return None;
+        }
+        Some(text)
+    }
+
+    /// Text that a rule is held against.
+    fn held<T>(
+        &mut self,
+        at: &str,
+        spot: Spot,
+        value: Value<'_>,
+        rule: impl FnOnce(&str) -> values::Read<T>,
+    ) -> Option<T> {
+        let text = self.text(at, spot, value)?;
+        match rule(text) {
+            Ok(value) => Some(value),
+            Err(why) => self.wrong(spot, at, why.detail, why.fix),
+        }
+    }
+
+    fn title(&mut self, part: &mut Part<'_>, name: &str) -> Option<String> {
+        self.may(part, name, |reader, at, spot, value| {
+            reader.held(at, spot, value, values::title)
+        })
+    }
+
+    /// Where empty text stands for none.
+    fn or_none(
+        &mut self,
+        part: &mut Part<'_>,
+        name: &str,
+        rule: fn(&str) -> values::Read<String>,
+    ) -> Option<At<String>> {
+        self.may(part, name, |reader, at, spot, value| {
+            let rule = |text: &str| {
+                if text.is_empty() {
+                    Ok(String::new())
+                } else {
+                    rule(text)
+                }
+            };
+            let is = reader.held(at, spot, value, rule)?;
+            Some(At { spot, is })
+        })
+    }
+
+    fn flag(&mut self, part: &mut Part<'_>, name: &str) -> Option<At<bool>> {
+        self.may(part, name, |reader, at, spot, value| {
+            let Some(is) = value.get_ref().as_bool() else {
+                let detail = format!(
+                    "This is {}, and it has to be true or false.",
+                    kind_of(value.get_ref())
+                );
+                return reader.wrong(spot, at, detail, "Give true or false, without quotes.");
+            };
+            Some(At { spot, is })
+        })
+    }
+
+    /// A number within what the shape says of it.
+    fn number(&mut self, part: &mut Part<'_>, name: &str) -> Option<u16> {
+        let setting = shape::settings(part.section)
+            .iter()
+            .find(|setting| setting.name == name)?;
+        let Takes::Number(from, to) = setting.takes else {
+            return None;
+        };
+        self.may(part, name, |reader, at, spot, value| {
+            let number = value.get_ref().as_integer();
+            let number = number.filter(|number| number.radix() == 10);
+            let number = number.and_then(|number| number.as_str().parse().ok());
+            let Some(number) = number.filter(|number| (from..=to).contains(number)) else {
+                return reader.wrong(
+                    spot,
+                    at,
+                    format!("This has to be a whole number from {from} to {to}."),
+                    "Give one of those, without quotes.",
+                );
+            };
+            Some(number)
+        })
+    }
+
+    /// Each of a list, with where it stands.
+    fn each<'a, T>(
+        &mut self,
+        at: &str,
+        spot: Spot,
+        value: Value<'a>,
+        read: impl Fn(&mut Self, &str, Spot, Value<'a>) -> Option<T>,
+    ) -> Option<Vec<At<T>>> {
+        let Some(items) = value.get_ref().as_array() else {
+            let detail = format!(
+                "This is {}, and it has to be a list.",
+                kind_of(value.get_ref())
+            );
+            let fix = "Give a list, in square brackets, also when there is only one.";
+            return self.wrong(spot, at, detail, fix);
+        };
+        let before = self.count;
+        let mut all = Vec::with_capacity(items.len());
+        for (number, item) in items.iter().enumerate() {
+            if !self.effort.spend(1) {
+                return None;
+            }
+            let spot = self.spot_of(item);
+            let is = read(self, &format!("{at}[{number}]"), spot, item);
+            all.extend(is.map(|is| At { spot, is }));
+        }
+        (self.count == before).then_some(all)
+    }
+
+    /// Says where something is in a list for the second time.
+    fn not_twice<T>(&mut self, at: &str, list: &[At<T>], key: impl Fn(&T) -> String) -> Option<()> {
+        let keys: Vec<_> = list.iter().map(|one| key(&one.is)).collect();
+        let mut none = Some(());
+        for number in twice(&keys) {
+            let spot = list.get(number).map_or(Spot::default(), |one| one.spot);
+            self.fault(
+                spot,
+                &format!("{at}[{number}]"),
+                Code::NamedTwice,
+                "This is in the list before.",
+                "Leave it out here.",
+            );
+            none = None;
+        }
+        none
+    }
+
+    /// Up to `most` texts that a rule is held against, none of them twice.
+    fn texts(
+        &mut self,
+        part: &mut Part<'_>,
+        name: &str,
+        (most, fewer): (usize, &str),
+        rule: impl Fn(&str) -> values::Read<String>,
+    ) -> Option<At<Vec<String>>> {
+        self.may(part, name, |reader, at, spot, value| {
+            let list = reader.each(at, spot, value, |reader, at, spot, value| {
+                reader.held(at, spot, value, &rule)
+            })?;
+            if list.len() > most {
+                let detail = format!(
+                    "There are {} of these, and at most {most} are taken.",
+                    list.len()
+                );
+                return reader.wrong(spot, at, detail, fewer);
+            }
+            reader.not_twice(at, &list, String::clone)?;
+            let is = list.into_iter().map(|one| one.is).collect();
+            Some(At { spot, is })
+        })
+    }
+
+    fn who(&mut self, at: &str, spot: Spot, value: Value<'_>) -> Option<Who> {
+        let text = self.text(at, spot, value)?;
+        self.read_who(at, spot, text)
+    }
+
+    /// Someone by their address, or by their id.
+    fn read_who(&mut self, at: &str, spot: Spot, text: &str) -> Option<Who> {
+        if let Some(id) = values::uuid(text) {
+            return Some(Who::Id(MembershipId::from_uuid(id)));
+        }
+        let fits = text.len() <= LONGEST_ADDRESS
+            && text.contains('@')
+            && !text
+                .chars()
+                .any(|letter| letter.is_control() || letter == ' ');
+        if fits {
+            return Some(Who::Address(text.to_owned()));
+        }
+        self.wrong(
+            spot,
+            at,
+            "This is not the email address of a person.",
+            "Give an address, such as \"ada@example.com\". A person can be named by their id as well, from \"hallkeep person list\".",
+        )
+    }
+
+    fn people(&mut self, part: &mut Part<'_>, name: &str) -> Option<Vec<At<Who>>> {
+        self.may(part, name, |reader, at, spot, value| {
+            let list = reader.each(at, spot, value, Self::who)?;
+            reader.not_twice(at, &list, |who| match who {
+                Who::Address(address) => address.to_ascii_lowercase(),
+                Who::Id(id) => id.to_string(),
+            })?;
+            Some(list)
+        })
+    }
+
+    /// The name of a table that is somebody's own, such as `wiki` in `[apps.wiki]`.
+    fn own_name(&mut self, name: &str, part: &Part<'_>) -> bool {
+        if let Err(why) = values::name(name) {
+            self.wrong::<()>(part.spot, &part.at, why.detail, why.fix);
+            return false;
+        }
+        true
+    }
+
+    fn renamed_from(&mut self, part: &mut Part<'_>, name: &str) -> Option<At<String>> {
+        let before = self.may(part, "renamed_from", |reader, at, spot, value| {
+            let is = reader.held(at, spot, value, values::name)?;
+            Some(At { spot, is })
+        })?;
+        if before.is == name {
+            return self.wrong(
+                before.spot,
+                &within(&part.at, "renamed_from"),
+                "This is the name that it has here too.",
+                "Leave this out, or give the name that it had before.",
+            );
+        }
+        Some(before)
+    }
+
+    /// Nothing can become two things, or have the name before of something that is here as well.
+    fn names_before<T>(
+        &mut self,
+        at: &str,
+        all: &[T],
+        names: impl Fn(&T) -> (&String, &Option<At<String>>),
+    ) {
+        let own: BTreeSet<_> = all.iter().map(|one| names(one).0).collect();
+        let mut taken = BTreeSet::new();
+        for one in all {
+            let (name, Some(before)) = names(one) else {
+                continue;
+            };
+            let detail = if own.contains(&before.is) {
+                "This file has something else by this name, so it cannot be the name before as well."
+            } else if !taken.insert(&before.is) {
+                "Something else in this file has the same name before, and one cannot become two."
+            } else {
+                continue;
+            };
+            let at = format!("{}.renamed_from", within(at, name));
+            self.wrong::<()>(
+                before.spot,
+                &at,
+                detail,
+                "Leave it out of one of the two. If both changes are meant, make the first in a plan of its own.",
+            );
+        }
+    }
+
+    fn organization(&mut self, mut part: Part<'_>) -> WantedOrganization {
+        let name = self.may(&mut part, "name", |reader, at, spot, value| {
+            let is = reader.held(at, spot, value, values::name)?;
+            Some(At { spot, is })
+        });
+        let wanted = WantedOrganization {
+            spot: part.spot,
+            name,
+            title: self.title(&mut part, "title"),
+            audit_kept_days: self.number(&mut part, "audit_kept_days"),
+        };
+        self.done(part);
+        wanted
+    }
+
+    fn rules(&mut self, mut part: Part<'_>) -> WantedRules {
+        let methods = self.may(&mut part, "methods", |reader, at, spot, value| {
+            let list = reader.each(at, spot, value, |reader, at, spot, value| {
+                let text = reader.text(at, spot, value)?;
+                way(text).or_else(|| {
+                    let meant = nearest(text, WAYS);
+                    let meant = meant.map(|meant| format!("You probably meant \"{meant}\". "));
+                    let fix = format!(
+                        "{}These are there: {}.",
+                        meant.unwrap_or_default(),
+                        WAYS.join(", ")
+                    );
+                    reader.wrong(spot, at, "There is no such way to sign in.", fix)
+                })
+            })?;
+            reader.not_twice(at, &list, |way| way.as_str().to_owned())?;
+            if list.is_empty() {
+                return reader.wrong(
+                    spot,
+                    at,
+                    "No way to sign in is allowed, so nobody could.",
+                    "Name at least one, such as \"passkey\".",
+                );
+            }
+            Some(list.into_iter().map(|one| one.is).collect::<BTreeSet<_>>())
+        });
+        let change = RulesChange {
+            methods,
+            second_step: self.flag(&mut part, "second_step").map(|flag| flag.is),
+            idle_minutes: self.number(&mut part, "idle_minutes"),
+            longest_hours: self.number(&mut part, "longest_hours"),
+        };
+        let spot = part.spot;
+        self.done(part);
+        WantedRules { spot, change }
+    }
+
+    fn roles(&mut self, mut part: Part<'_>) -> Vec<WantedRole> {
+        let mut roles = Vec::new();
+        // The higher first, as they are in a plan.
+        for role in [Role::Owner, Role::Admin, Role::Helper, Role::Auditor] {
+            let spot = part.left.get(role.as_str()).map(|(spot, _)| *spot);
+            let people = self.people(&mut part, role.as_str());
+            if let Some((spot, people)) = spot.zip(people) {
+                roles.push(WantedRole { spot, role, people });
+            }
+        }
+        self.done(part);
+        roles
+    }
+
+    fn group(&mut self, name: &str, mut part: Part<'_>) -> Option<WantedGroup> {
+        let good = self.own_name(name, &part);
+        let wanted = WantedGroup {
+            spot: part.spot,
+            name: name.to_owned(),
+            renamed_from: self.renamed_from(&mut part, name),
+            title: self.title(&mut part, "title"),
+            external_id: self.or_none(&mut part, "external_id", values::title),
+            members: self.people(&mut part, "members"),
+        };
+        self.done(part);
+        good.then_some(wanted)
+    }
+
+    fn app(&mut self, name: &str, mut part: Part<'_>) -> Option<WantedApp> {
+        let good = self.own_name(name, &part);
+        let front_check = self.table(&mut part, "front_check", "apps.*.front_check");
+        let front_check = front_check.map(|part| self.front_check(name, part));
+        let public = self.flag(&mut part, "public");
+        let is_public = public.as_ref().is_some_and(|public| public.is);
+        let most = (MOST_ADDRESSES, FEWER_ADDRESSES);
+        let rule = |sent: &str| values::address(sent, is_public);
+        let mut redirect_addresses = self.texts(&mut part, "redirect_addresses", most, rule);
+        let logout_addresses = self.texts(&mut part, "logout_addresses", most, rule);
+        let host = front_check.as_ref().and_then(|check| check.host.as_ref());
+        if let Some((list, host)) = redirect_addresses.as_mut().zip(host) {
+            let back = back_address(&host.is);
+            list.is.retain(|one| *one != back);
+        }
+        if let Some(list) = &redirect_addresses
+            && list.is.is_empty()
+            && front_check.is_none()
+        {
+            self.fault(
+                list.spot,
+                &within(&part.at, "redirect_addresses"),
+                Code::ValueWrong,
+                "There is no address, so nobody could be sent back to the app.",
+                "Give at least one. The app's own documentation says which, often under \"redirect URI\" or \"callback URL\".",
+            );
+        }
+        let pkce_required = self.flag(&mut part, "pkce_required");
+        if let Some(pkce) = pkce_required.as_ref().filter(|pkce| is_public && !pkce.is) {
+            self.fault(
+                pkce.spot,
+                &within(&part.at, "pkce_required"),
+                Code::ValueWrong,
+                "An app without a secret has nothing but PKCE to show that it is the one that asked.",
+                "Leave this out, or make it true.",
+            );
+        }
+        self.secret(&mut part, "secret", SecretKind::App, name);
+        let secret = self.secrets.last();
+        if let Some(secret) = secret.filter(|secret| secret.at == within(&part.at, "secret"))
+            && is_public
+        {
+            let (spot, at) = (secret.spot, secret.at.clone());
+            self.fault(
+                spot,
+                &at,
+                Code::ValueWrong,
+                "The app is public, so it has no secret.",
+                "Leave this out. An app that can keep a secret has \"public\" set to false.",
+            );
+        }
+        let wanted = WantedApp {
+            spot: part.spot,
+            name: name.to_owned(),
+            renamed_from: self.renamed_from(&mut part, name),
+            title: self.title(&mut part, "title"),
+            enabled: self.flag(&mut part, "enabled").map(|flag| flag.is),
+            launch_address: self.address(&mut part, "launch_address"),
+            public,
+            redirect_addresses,
+            logout_addresses: logout_addresses.map(|list| list.is),
+            pkce_required,
+            groups_in_id_token: self
+                .flag(&mut part, "groups_in_id_token")
+                .map(|flag| flag.is),
+            offline_access: self.flag(&mut part, "offline_access").map(|flag| flag.is),
+            outlasts_sign_out: self
+                .flag(&mut part, "outlasts_sign_out")
+                .map(|flag| flag.is),
+            tell_sign_out_address: self.address(&mut part, "tell_sign_out_address"),
+            secret: None,
+            unknown_secret: [0; 32],
+            roles: self.app_roles(&mut part),
+            access: self.access(&mut part),
+            front_check,
+        };
+        self.done(part);
+        good.then_some(wanted)
+    }
+
+    fn address(&mut self, part: &mut Part<'_>, name: &str) -> Option<String> {
+        let address = self.or_none(part, name, values::web_address);
+        address.map(|address| address.is)
+    }
+
+    fn opened_app(&mut self, name: &str, mut part: Part<'_>) -> Option<WantedOpenedApp> {
+        let app = values::uuid(name).map(AppId::from_uuid);
+        if app.is_none() {
+            self.fault(
+                part.spot,
+                &part.at,
+                Code::ValueWrong,
+                "An app of another organization is named by its id: two of them can have one short name.",
+                "Give its id, from \"hallkeep app from-others\", as in [opened_apps.0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e].",
+            );
+        }
+        let access = self.access(&mut part);
+        let spot = part.spot;
+        self.done(part);
+        app.map(|app| WantedOpenedApp { spot, app, access })
+    }
+
+    fn front_check(&mut self, app: &str, mut part: Part<'_>) -> WantedFrontCheck {
+        let issuer = self.issuer;
+        let host = self.may(&mut part, "host", |reader, at, spot, value| {
+            let is = reader.held(at, spot, value, |sent| values::host(sent, issuer))?;
+            Some(At { spot, is })
+        });
+        let most = (MOST_NETWORKS, FEWER_NETWORKS);
+        let networks = self.texts(&mut part, "proxy_networks", most, values::network);
+        let refuse = self.flag(&mut part, "refuse_sent_headers");
+        self.secret(&mut part, "proxy_key", SecretKind::ProxyKey, app);
+        let spot = part.spot;
+        self.done(part);
+        WantedFrontCheck {
+            spot,
+            host,
+            proxy_networks: networks.map(|networks| networks.is),
+            refuse_sent_headers: refuse.map(|flag| flag.is),
+            proxy_key: None,
+            unknown_key: [0; 32],
+        }
+    }
+
+    /// Where a secret is kept. Only that is read, here and on the server.
+    fn secret(&mut self, part: &mut Part<'_>, name: &str, kind: SecretKind, app: &str) {
+        const WHERE: &str = "Say where it is kept: { variable = \"NAME\" } for a variable, or { file = \"PATH\" } for a file, of the machine that runs \"hallkeep plan\".";
+        let from = self.may(part, name, |reader, at, spot, value| {
+            let Some(table) = value.get_ref().as_table() else {
+                let secret = value.get_ref().is_str();
+                let code = if secret { Code::SecretInFile } else { Code::ValueWrong };
+                let detail = if secret {
+                    "This is to be where the secret is kept, and never the secret itself."
+                } else {
+                    "This does not say where the secret is kept."
+                };
+                let shared = if secret {
+                    " If this was the secret and anyone else has seen the file, make a new one."
+                } else {
+                    ""
+                };
+                reader.fault(spot, at, code, detail, format!("{WHERE}{shared}"));
+                return None;
+            };
+            let mut part = reader.part(table, "", at.to_owned(), spot);
+            let before = reader.count;
+            let variable = reader.may(&mut part, "variable", |reader, at, spot, value| {
+                let text = reader.text(at, spot, value)?;
+                if is_variable(text) {
+                    return Some(Kept::Variable(text.to_owned()));
+                }
+                reader.wrong(
+                    spot,
+                    at,
+                    "This is not the name of a variable.",
+                    "Give the name alone, such as \"WIKI_SECRET\", without a $.",
+                )
+            });
+            let file = reader.may(&mut part, "file", |reader, at, spot, value| {
+                let text = reader.text(at, spot, value)?;
+                if !text.is_empty() && !text.chars().any(char::is_control) {
+                    return Some(Kept::File(text.to_owned()));
+                }
+                reader.wrong(
+                    spot,
+                    at,
+                    "This is not the path of a file.",
+                    "Give one, such as \"wiki.secret\". It begins at the folder that this file is in.",
+                )
+            });
+            if reader.count > before {
+                return None;
+            }
+            let others = part.left.keys().next().is_some();
+            match (variable, file) {
+                (Some(from), None) | (None, Some(from)) if !others => Some(At { spot, is: from }),
+                _ => reader.wrong(spot, at, "This does not say one place where the secret is kept.", WHERE),
+            }
+        });
+        if let Some(from) = from {
+            self.secrets.push(SecretRef {
+                at: within(&part.at, name),
+                spot: from.spot,
+                from: from.is,
+                kind,
+                app: app.to_owned(),
+            });
+        }
+    }
+
+    /// The app's own roles: a title for each, or a table with more.
+    fn app_roles(&mut self, part: &mut Part<'_>) -> Option<Vec<WantedAppRole>> {
+        self.may(part, "roles", |reader, at, spot, value| {
+            let Some(table) = value.get_ref().as_table() else {
+                let detail = format!("This is {}, and it has to be a table.", kind_of(value.get_ref()));
+                let fix = "Give each role with what people call it: { admin = \"Admin\", editor = \"Editor\" }.";
+                return reader.wrong(spot, at, detail, fix);
+            };
+            let part = reader.part(table, "", at.to_owned(), spot);
+            let mut roles = Vec::new();
+            for (name, (spot, value)) in part.left {
+                let at = within(at, name);
+                if let Err(why) = values::name(name) {
+                    reader.wrong::<()>(spot, &at, why.detail, why.fix);
+                    continue;
+                }
+                roles.extend(reader.app_role(name, &at, spot, value));
+            }
+            reader.names_before(at, &roles, |one| (&one.name, &one.renamed_from));
+            Some(roles)
+        })
+    }
+
+    fn app_role(
+        &mut self,
+        name: &str,
+        at: &str,
+        spot: Spot,
+        value: Value<'_>,
+    ) -> Option<WantedAppRole> {
+        let Some(table) = value.get_ref().as_table() else {
+            let of_title = self.spot_of(value);
+            let title = self.held(at, of_title, value, values::title)?;
+            return Some(WantedAppRole {
+                spot,
+                name: name.to_owned(),
+                renamed_from: None,
+                title,
+            });
+        };
+        let mut part = self.part(table, "", at.to_owned(), spot);
+        let title = self.title(&mut part, "title");
+        let renamed_from = self.renamed_from(&mut part, name);
+        if let Some((other, (spot, _))) = part.left.into_iter().next() {
+            self.fault(
+                spot,
+                &within(at, other),
+                Code::SettingUnknown,
+                "There is no such setting, so it would do nothing.",
+                "A role has a title, and renamed_from.",
+            );
+        }
+        Some(WantedAppRole {
+            spot,
+            name: name.to_owned(),
+            renamed_from,
+            title: title.unwrap_or_else(|| name.to_owned()),
+        })
+    }
+
+    fn access(&mut self, part: &mut Part<'_>) -> Option<Vec<WantedAccess>> {
+        self.may(part, "access", |reader, at, spot, value| {
+            let list = reader.each(at, spot, value, Self::one_access)?;
+            reader.not_twice(at, &list, |access| {
+                let to = match &access.to {
+                    Holder::Person(Who::Address(address)) => address.to_ascii_lowercase(),
+                    Holder::Person(Who::Id(id)) => id.to_string(),
+                    Holder::Group(name) => name.clone(),
+                };
+                format!("{to} {}", access.role.as_deref().unwrap_or_default())
+            })?;
+            Some(list.into_iter().map(|one| one.is).collect())
+        })
+    }
+
+    fn one_access(&mut self, at: &str, spot: Spot, value: Value<'_>) -> Option<WantedAccess> {
+        const SUCH_AS: &str = "Give the short name of a group, the email address of a person, or { to = \"staff\", role = \"admin\" }.";
+        let Some(table) = value.get_ref().as_table() else {
+            if !value.get_ref().is_str() {
+                let detail = format!("This is {}, and says nobody.", kind_of(value.get_ref()));
+                return self.wrong(spot, at, detail, SUCH_AS);
+            }
+            let text = self.text(at, spot, value)?;
+            let to = self.holder(at, spot, text)?;
+            return Some(WantedAccess {
+                spot,
+                to,
+                role: None,
+            });
+        };
+        let mut part = self.part(table, "", at.to_owned(), spot);
+        let has_to = part.left.contains_key("to");
+        let to = self.may(&mut part, "to", |reader, at, spot, value| {
+            let text = reader.text(at, spot, value)?;
+            reader.holder(at, spot, text)
+        });
+        let role = self.may(&mut part, "role", |reader, at, spot, value| {
+            reader.held(at, spot, value, values::name)
+        });
+        if !has_to {
+            self.fault(
+                spot,
+                &within(at, "to"),
+                Code::SettingMissing,
+                "This does not say who has access.",
+                SUCH_AS,
+            );
+        }
+        if let Some((other, (spot, _))) = part.left.into_iter().next() {
+            self.fault(
+                spot,
+                &within(at, other),
+                Code::SettingUnknown,
+                "There is no such setting, so it would do nothing.",
+                "Access has \"to\" and \"role\".",
+            );
+        }
+        Some(WantedAccess {
+            spot,
+            to: to?,
+            role,
+        })
+    }
+
+    /// A person, or else a group.
+    fn holder(&mut self, at: &str, spot: Spot, text: &str) -> Option<Holder<Who, String>> {
+        if text.contains('@') || values::uuid(text).is_some() {
+            return self.read_who(at, spot, text).map(Holder::Person);
+        }
+        if values::is_name(text) {
+            return Some(Holder::Group(text.to_owned()));
+        }
+        let fix = if values::means_everyone(text) {
+            values::NO_EVERYONE
+        } else {
+            "Give one of the two, such as \"staff\" or \"ada@example.com\". A title is not a name."
+        };
+        self.wrong(
+            spot,
+            at,
+            "This is neither the short name of a group nor the email address of a person.",
+            fix,
+        )
+    }
+}
+
+fn way(text: &str) -> Option<Method> {
+    let ways = [
+        Method::Passkey,
+        Method::Password,
+        Method::EmailCode,
+        Method::OutsideLogin,
+    ];
+    ways.into_iter().find(|way| way.as_str() == text)
+}
+
+fn is_variable(text: &str) -> bool {
+    let first = text.chars().next();
+    first.is_some_and(|letter| letter.is_ascii_alphabetic() || letter == '_')
+        && text
+            .chars()
+            .all(|letter| letter.is_ascii_alphanumeric() || letter == '_')
+}
