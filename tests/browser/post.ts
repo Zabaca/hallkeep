@@ -64,25 +64,21 @@ export class Mailbox {
     });
   }
 
-  /** The newest letter to this address, once there are so many. */
-  async letter(to: string, count = 1): Promise<string> {
-    const theirs = () => this.letters.filter((letter) => letter.to === to);
-    await expect.poll(() => theirs().length, { timeout: 15_000 }).toBeGreaterThanOrEqual(count);
-    return theirs()[count - 1]?.text ?? "";
+  /** What is found in the first letter to this address that has it, or in a later one of those. Letters
+   * can overtake each other, so they are not told apart by when they came. */
+  private async found(to: string, what: RegExp, count: number): Promise<string> {
+    const all = () =>
+      this.letters.flatMap((letter) => (letter.to === to && letter.text.match(what)?.[1]) || []);
+    await expect.poll(() => all().length, { timeout: 15_000 }).toBeGreaterThanOrEqual(count);
+    return all()[count - 1] ?? "";
   }
 
-  async digits(to: string, count = 1): Promise<string> {
-    const letter = await this.letter(to, count);
-    const digits = letter.match(/^\s*(\d{6})\s*$/m)?.[1];
-    if (!digits) throw new Error(`no digits in ${letter}`);
-    return digits;
+  digits(to: string, count = 1): Promise<string> {
+    return this.found(to, /^\s*(\d{6})\s*$/m, count);
   }
 
-  async link(to: string, count = 1): Promise<string> {
-    const letter = await this.letter(to, count);
-    const link = letter.match(/https?:\/\/\S+\/recover\/[\w-]+/)?.[0];
-    if (!link) throw new Error(`no link in ${letter}`);
-    return link;
+  link(to: string): Promise<string> {
+    return this.found(to, /(https?:\/\/\S+\/recover\/[\w-]+)/, 1);
   }
 
   close() {
@@ -90,9 +86,11 @@ export class Mailbox {
   }
 }
 
-/** Undoes quoted-printable. */
+/** Undoes what mail does to a letter on its way: a second dot at the start of a line, and
+ * quoted-printable. */
 function plain(letter: string): string {
   const bytes = letter
+    .replaceAll("\r\n..", "\r\n.")
     .replaceAll("=\r\n", "")
     .replace(/=([0-9A-F]{2})/g, (_, hex) => String.fromCharCode(Number.parseInt(hex, 16)));
   return Buffer.from(bytes, "latin1").toString("utf8");

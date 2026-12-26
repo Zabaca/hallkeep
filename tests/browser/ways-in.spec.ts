@@ -159,7 +159,7 @@ test("someone who lost everything gets back in by email and their second step", 
   await page.getByLabel("Your email address").fill(ROBIN);
   await press(page, "Send me a link");
   await expect(page.getByText("The link works once, for an hour.")).toBeVisible();
-  const link = await hallkeep.mailbox.link(ROBIN, 2);
+  const link = await hallkeep.mailbox.link(ROBIN);
   await page.goto(link);
   await expect(heading(page)).toHaveText("One more thing, Robin Vega");
   await page.getByLabel("The six digits, or a recovery code").fill(codes[1] ?? "");
@@ -193,7 +193,7 @@ test("a link alone is not enough where two steps are asked for, and says what is
   await page.goto(`${hallkeep.address}/recover`);
   await page.getByLabel("Your email address").fill(ROBIN);
   await press(page, "Send me a link");
-  await page.goto(await hallkeep.mailbox.link(ROBIN, 2));
+  await page.goto(await hallkeep.mailbox.link(ROBIN));
   await expect(page.getByText("Ask an admin there to start a recovery for you.")).toBeVisible();
   await expect(page.getByRole("button")).toHaveCount(0);
 });

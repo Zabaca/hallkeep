@@ -75,8 +75,7 @@ export async function tour(hallkeep: Hallkeep, page: Page, at: (name: string) =>
   await press("Send me a link");
   await page.getByText("No letter came").click();
   await at("recovery-asked");
-  // The letter after the one with digits and the one that says that there are none.
-  const link = await hallkeep.mailbox.link(ROBIN, 3);
+  const link = await hallkeep.mailbox.link(ROBIN);
   await page.goto(link);
   await at("recover-second-step");
   await code.fill(digitsOf(key, 1));
