@@ -13,6 +13,7 @@ use tokio::runtime::Runtime;
 
 mod config;
 mod connections;
+mod hosts;
 mod jobs;
 mod key_ring;
 mod keys;
@@ -68,6 +69,17 @@ enum Command {
         #[arg(long)]
         address: Option<String>,
     },
+    /// Take the host of an app from the organization whose front check has it, so that the one it
+    /// belongs to can have it. Says whose it is before it does anything.
+    FreeHost {
+        #[command(flatten)]
+        database: DatabaseSetting,
+        /// The host, such as wiki.example.com
+        host: String,
+        /// The short name of the organization that loses it. Nobody can open its app there any more
+        #[arg(long, value_name = "ORGANIZATION")]
+        from: Option<String>,
+    },
     #[command(flatten)]
     Remote(hallkeep_cli::Command<DatabaseSetting>),
 }
@@ -116,6 +128,11 @@ async fn run(command: Command) -> Result<String, (String, Exit)> {
         Command::RecoverOwner { database, address } => {
             links::recover_owner(&database, address.as_deref()).await
         }
+        Command::FreeHost {
+            database,
+            host,
+            from,
+        } => hosts::free(&database, &host, from.as_deref()).await,
         Command::Remote(command) => return remote(&command).await,
     };
     done.map_err(|said| failed(said, false))
@@ -152,6 +169,7 @@ fn failed(said: String, json: bool) -> (String, Exit) {
     let exit = match code {
         "value_wrong" | "organization_unclear" => Exit::Usage,
         "agent_has_another_role" => Exit::Conflict,
+        "front_check_not_found" => Exit::NotFound,
         _ => Exit::Failed,
     };
     if json {

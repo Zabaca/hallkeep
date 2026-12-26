@@ -831,6 +831,11 @@
             },
             "type": "array"
           },
+          "host": {
+            "description": "Where people opened the app until its host was freed for another organization.",
+            "example": "wiki.example.com",
+            "type": "string"
+          },
           "invitation": {
             "description": "The id of the invitation, whom it is for, and what comes with it.",
             "format": "uuid",
@@ -1045,6 +1050,7 @@
               "front_check_changed",
               "proxy_key_made",
               "front_check_ended",
+              "host_freed",
               "plan_applied",
               "approval_asked",
               "approval_answered",
@@ -5498,6 +5504,7 @@
                 "front_check_changed",
                 "proxy_key_made",
                 "front_check_ended",
+                "host_freed",
                 "plan_applied",
                 "approval_asked",
                 "approval_answered",
@@ -5714,6 +5721,7 @@
                 "front_check_changed",
                 "proxy_key_made",
                 "front_check_ended",
+                "host_freed",
                 "plan_applied",
                 "approval_asked",
                 "approval_answered",

@@ -436,7 +436,7 @@ impl From<FrontCheckFailure> for Problem {
             FrontCheckFailure::HostTaken => Self::new(
                 Code::HostTaken,
                 "Another app has a front check at this host, here or in another organization.",
-                "Give another host, or end the other front check first.",
+                "Give another host, or end the other front check first if it is one of yours. If the host is yours and the front check is not, ask whoever runs this Hallkeep: they can free it on its server with \"hallkeep free-host HOST\".",
             ),
         }
     }

@@ -14,7 +14,7 @@ use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Method, Url};
 use serde_json::{Value, json};
-use support::{Browser, ISSUER, Page, SESSION, Server, command};
+use support::{Browser, ISSUER, Page, SESSION, Server, command, run};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::task::JoinSet;
@@ -930,6 +930,92 @@ async fn another_organizations_front_check_opens_nothing_behind_this_proxy() {
     let refused = asked.json(&without).send().await.unwrap();
     assert_eq!(refused.status(), 422);
     assert!(refused.text().await.unwrap().contains("proxy_key"));
+}
+
+/// Refusal R15: whoever was first at a host does not keep the one it belongs to from it. Only at the
+/// machine is it said who has it, and it is taken only from whom was named.
+#[tokio::test]
+async fn whoever_runs_hallkeep_gives_a_host_to_the_organization_it_belongs_to() {
+    let server = Server::start().await;
+    let (mut here, _) = server.set_up().await;
+    let copy = server.copy();
+    let mut sam = another_organization(&server).await;
+    let first = Api::of_organization(&server, "southwind");
+    let taken = first.guard("wiki").await;
+    let cookie = taken.signed_in(&server, &mut sam).await;
+    assert_eq!(taken.status(&server, &cookie).await, 200);
+
+    // It is theirs, and they cannot have it, nor learn who does.
+    let api = Api::of(&server);
+    let app = json!({ "name": "wiki", "oidc": { "public": true } });
+    api.ask(Method::POST, "/apps", app).await;
+    api.let_in("wiki").await;
+    let address = format!(
+        "{}/api/v1/organizations/northwind-dental/apps/wiki/front-check",
+        server.base
+    );
+    let asked = reqwest::Client::new().post(address).bearer_auth(&api.key);
+    let said = asked.json(&json!({ "host": "wiki.example.com" })).send();
+    let said = said.await.unwrap();
+    assert_eq!(said.status(), 409);
+    let said = said.text().await.unwrap();
+    assert!(
+        said.contains("host_taken") && said.contains("hallkeep free-host"),
+        "{said}"
+    );
+    assert!(!said.to_lowercase().contains("southwind"), "{said}");
+
+    let free = |arguments: &[&str]| run(&server.database, &[&["free-host"], arguments].concat());
+    for (arguments, code) in [
+        (&["wiki.example.com"][..], "[organization_unclear]"),
+        (
+            &["wiki.example.com", "--from", "northwind-dental"],
+            "[organization_unclear]",
+        ),
+        (
+            &["docs.example.com", "--from", "southwind"],
+            "[front_check_not_found]",
+        ),
+    ] {
+        let (done, said) = free(arguments);
+        assert!(!done && said.contains(code), "{said}");
+        if code == "[organization_unclear]" {
+            assert!(said.contains("--from southwind"), "{said}");
+        }
+        assert_eq!(taken.status(&server, &cookie).await, 200);
+    }
+    let (done, said) = free(&["https://Wiki.example.com/", "--from", "southwind"]);
+    assert!(done && said.contains("wiki.example.com is free"), "{said}");
+
+    // At the very next request, at every copy.
+    for base in [&server.base, &copy.base] {
+        assert_eq!(taken.status_at(base, &cookie).await, 403);
+    }
+    let path = "/apps/wiki/front-check";
+    let host = json!({ "host": "wiki.example.com" });
+    let made = api.ask(Method::POST, path, host).await;
+    let key = made["proxy_key"].as_str().unwrap().to_owned();
+    let theirs = Guarded {
+        key,
+        name: "wiki".to_owned(),
+        host: taken.host.clone(),
+        client_id: String::new(),
+    };
+    let mine = theirs.signed_in(&server, &mut here).await;
+    theirs.is_opened_only_by(&server, &mine, &taken.key).await;
+    assert_eq!(theirs.status(&server, &cookie).await, 401);
+
+    // The one that had it finds it in its log, and the other nothing of whose it was.
+    let log = first
+        .ask(Method::GET, "/audit-log?kind=host_freed", Value::Null)
+        .await;
+    let sentence = log["items"][0]["sentence"].as_str().unwrap();
+    assert!(
+        sentence.contains("freed the host wiki.example.com for others"),
+        "{sentence}"
+    );
+    let log = api.ask(Method::GET, "/audit-log", Value::Null).await;
+    assert!(!log.to_string().contains("host_freed"));
 }
 
 /// Refusal R16, on the way in: nobody is signed in by a link that someone else made.

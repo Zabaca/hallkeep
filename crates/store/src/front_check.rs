@@ -245,6 +245,38 @@ impl FrontChecks for Store {
 }
 
 impl Store {
+    /// The organization whose app has a front check at this host. Only for whoever is at the machine:
+    /// nobody else is told of another's.
+    pub async fn who_has_host(&self, host: &str) -> Result<Option<OrganizationId>> {
+        let mut found = self.clone().guarded_at(vec![host.to_owned()]).await?;
+        Ok(found.remove(host).map(|guarded| guarded.owner))
+    }
+
+    /// Takes a host from the app of this organization that has it, so that another can have it. Its
+    /// front check ends with that, and the organization finds it in its log. None when no app of
+    /// theirs has it.
+    pub async fn free_host(&self, by: &Acting, host: &str) -> Result<Option<FrontCheck>> {
+        self.take_away(by, Permission::ManageApps, |mut tx, _| async move {
+            let Some(app) = tx.app_at(host).await? else {
+                return Ok((tx, None, Ended::no_access()));
+            };
+            let id = tx.app_to_change(&Ref::Id(app), None).await?.id;
+            // They can have moved it or ended it until the app was held.
+            if tx.app_at(host).await? != Some(id) {
+                return Ok((tx, None, Ended::no_access()));
+            }
+            let was = tx.front_check(id).await?;
+            tx.delete_front_check(id).await?;
+            let event = Event::HostFreed {
+                app: was.app.clone(),
+                host: was.host.clone(),
+            };
+            tx.record(by.actor(), &event).await?;
+            Ok((tx, Some(was), Ended::no_access()))
+        })
+        .await
+    }
+
     async fn guarded_at(self, hosts: Vec<String>) -> Result<HashMap<String, Guarded>> {
         let hosts = &hosts;
         self.system(System::FindApp, |mut tx| async move {
@@ -321,6 +353,17 @@ impl Tx<InOrganization> {
             version: row.try_get("version")?,
             created_at: row.try_get("created_at")?,
         })
+    }
+
+    async fn app_at(&mut self, host: &str) -> Result<Option<AppId>> {
+        let app = sqlx::query_scalar(
+            "SELECT app_id FROM front_checks WHERE organization_id = $1 AND host = $2",
+        )
+        .bind(self.organization())
+        .bind(host)
+        .fetch_optional(self.connection())
+        .await?;
+        Ok(app.map(AppId::from_uuid))
     }
 
     async fn create_front_check(&mut self, app: AppId, new: &NewFrontCheck) -> Result<()> {
@@ -498,6 +541,8 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
     let new = tests::behind("notes.example.com");
     let done = store.add_front_check(by, &app, None, &new, None, now).await;
     walk.did("add_front_check", done).await;
+    let done = store.free_host(by, "notes.example.com").await;
+    walk.did("free_host", done).await;
 }
 
 #[cfg(test)]
@@ -801,6 +846,53 @@ mod tests {
         let count = "SELECT count(*) FROM front_sessions WHERE host = 'wiki.example.com'
             AND expires_at < now() + interval '2 hours'";
         assert_eq!(fixture.database.value(count).await, "0");
+    }
+
+    /// Refusal R15: an organization cannot be kept from its own host by whoever was there first.
+    #[tokio::test]
+    async fn a_host_that_is_freed_is_taken_from_the_one_that_had_it_and_from_nobody_else() {
+        const HOST: &str = "wiki.example.com";
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        put(&fixture, a, HOST).await.unwrap();
+        let notes = put(&fixture, b, "notes.example.com").await.unwrap();
+        assert_eq!(store.who_has_host(HOST).await, Ok(Some(a.organization)));
+        assert_eq!(store.who_has_host("docs.example.com").await, Ok(None));
+
+        // The walls hold for whoever is at the machine too: it is done in the one organization.
+        let [by, other] = [a, b].map(|side| Acting::operator(side.organization));
+        assert_eq!(store.free_host(&other, HOST).await, Ok(None));
+        assert_eq!(store.who_has_host(HOST).await, Ok(Some(a.organization)));
+
+        // They are ending it themselves at the same moment.
+        let app = Ref::Id(a.app);
+        for _ in 0..10 {
+            let (ended, freed) = tokio::join!(
+                store.end_front_check(&by, &app, None),
+                store.free_host(&by, HOST)
+            );
+            let once = u8::from(ended.is_ok()) + u8::from(freed.unwrap().is_some());
+            assert_eq!(once, 1);
+            let (new, now) = (behind(HOST), OffsetDateTime::now_utc());
+            let again = store.add_front_check(&by, &app, None, &new, None, now);
+            again.await.unwrap();
+        }
+        let freed = store.free_host(&by, HOST).await.unwrap().unwrap();
+        assert_eq!((freed.app.id, freed.host.as_str()), (a.app, HOST));
+        assert_eq!(store.free_host(&by, HOST).await, Ok(None));
+        assert_eq!(store.who_has_host(HOST).await, Ok(None));
+        let left = store.front_check(&other, &Ref::Id(b.app)).await;
+        assert_eq!(left, Ok(notes));
+        let log = format!(
+            "SELECT actor || ' ' || (details ->> 'host') || ' ' || (organization_id = '{}')
+            FROM audit_log WHERE kind = 'host_freed' ORDER BY id DESC LIMIT 1",
+            a.organization
+        );
+        assert_eq!(
+            fixture.database.value(log).await,
+            format!("operator {HOST} true")
+        );
+        assert!(put(&fixture, b, HOST).await.is_ok());
     }
 
     #[tokio::test]
