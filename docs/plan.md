@@ -24,7 +24,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 10 | Contract: schema, types, routes, dependencies for stage 2 | 07 | merged |
 | 10b | Limits on tries: nobody is kept out by a stranger | 10 | review |
 | 11 | OIDC complete: refresh, revocation, both logouts | 10 | merged |
-| 12 | Passwords with a second step, emailed codes, recovery | 10b | doing |
+| 12 | Passwords with a second step, emailed codes, recovery | 10b | review |
 | 13 | People, invitations and mail | 10b, 11 | review |
 | 14 | Groups, roles, access and audit log in the API | 10 | merged |
 | 15 | Front check behind nginx, Caddy, Traefik, Envoy | 10 | merged |
