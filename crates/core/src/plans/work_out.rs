@@ -73,7 +73,7 @@ pub fn work_out(
         seen: BTreeMap::new(),
         looked: BTreeSet::new(),
         faults: Misfits::default(),
-        said: 0,
+        room: Room(Some(MOST_SAID)),
         effort,
     };
     if let Some(organization) = &wanted.organization {
@@ -143,9 +143,24 @@ struct Work<'a> {
     /// The groups and the apps that were looked at already.
     looked: BTreeSet<Mark>,
     faults: Misfits,
-    /// How many bytes the plan says so far.
-    said: usize,
+    /// What is left of what the plan can say.
+    room: Room,
     effort: &'a mut Effort,
+}
+
+/// How many bytes a plan can still say, and none once there was too little.
+struct Room(Option<usize>);
+
+impl Room {
+    /// Takes so many, and says whether they were there.
+    fn take(&mut self, bytes: usize) -> bool {
+        self.0 = self.0.and_then(|left| left.checked_sub(bytes));
+        !self.is_over()
+    }
+
+    fn is_over(&self) -> bool {
+        self.0.is_none()
+    }
 }
 
 /// An entry about something with a short name and a title.
@@ -245,8 +260,7 @@ impl Work<'_> {
     /// What there is no room for is left out, and in the end the plan is refused. What is wrong with the
     /// file is found and told all the same.
     fn is_room_for(&mut self, entry: &PlanEntry) -> bool {
-        self.said += size(entry);
-        self.said <= MOST_SAID
+        self.room.take(size(entry))
     }
 
     /// Whether to go on, after so many steps more.
@@ -685,8 +699,10 @@ impl Work<'_> {
                 first: first.map(|one| one.title.clone()).collect(),
             };
             let titles = one.first.iter().map(|title| AROUND + title.len());
-            self.said += one.name.len() + one.title.len() + titles.sum::<usize>();
-            if self.said > MOST_SAID {
+            if !self
+                .room
+                .take(one.name.len() + one.title.len() + titles.sum::<usize>())
+            {
                 return;
             }
             if one.what == There::SignInChanges {
@@ -763,7 +779,7 @@ impl Work<'_> {
                 }
                 _ => continue,
             };
-            self.said += AROUND + name.len() + title.len();
+            self.room.take(AROUND + name.len() + title.len());
             self.tells.outlasting.push(Outlasting {
                 name: name.clone(),
                 title: title.clone(),
@@ -1341,10 +1357,7 @@ impl Work<'_> {
             let own = there.own.as_ref();
             if let Some(front_check) = own.and_then(|own| own.front_check.as_ref()) {
                 let apps = by_host.entry(&front_check.check.host).or_default();
-                // Of any two, one is another than the one that is asked about.
-                if apps.len() < 2 {
-                    apps.push(&there.row.name.name);
-                }
+                apps.push(&there.row.name.name);
             }
         }
         let mut taken = Vec::new();
@@ -1353,6 +1366,7 @@ impl Work<'_> {
             let Some(host) = check.and_then(|check| check.host.as_ref()) else {
                 continue;
             };
+            // Of any two, one is another than this.
             let mut others = by_host.get(&*host.is).into_iter().flatten();
             if let Some(other) = others.find(|name| **name != wanted.name) {
                 taken.push((&wanted.name, host.spot, (*other).to_owned()));
@@ -1697,7 +1711,7 @@ impl Work<'_> {
     /// Who gains and who loses an app, all of it taken together: someone who is taken out of a group
     /// and is in another that has the app loses nothing.
     fn effects(&mut self) {
-        if self.faults.count > 0 || self.said > MOST_SAID || !self.goes_on(0) {
+        if self.faults.count > 0 || self.room.is_over() || !self.goes_on(0) {
             return;
         }
         let rules_open = self.was.rules.fault().is_some() != self.is.rules.fault().is_some();
@@ -1733,7 +1747,7 @@ impl Work<'_> {
             rules_open
                 || was.grants != is.grants
                 || was.row.disabled_at.is_some() != is.row.disabled_at.is_some()
-                || rests_on(was)
+                // Of the same groups as before, since the grants are the same.
                 || rests_on(is)
         };
         apps.retain(touched);
@@ -1792,16 +1806,22 @@ impl Work<'_> {
 
     /// All of them by name when there is room, and otherwise the first few.
     fn some(&self, who: &[MembershipId], room: &mut usize) -> People {
-        let named = |most: usize| {
-            let who = who.iter().take(most);
-            who.map(|id| self.about_person(*id)).collect::<Vec<_>>()
+        let mut left = *room;
+        let mut fits = |about: About| {
+            left = left.checked_sub(size_of(&about))?;
+            Some(about)
         };
-        // More than would fit without their names are not even looked at.
-        let all = who.len() <= *room / AROUND;
-        let all = all.then(|| named(usize::MAX));
-        let fits = |who: &Vec<About>| who.iter().map(size_of).sum::<usize>() <= *room;
-        let named = all.filter(fits).unwrap_or_else(|| named(MOST_NAMED));
-        *room = room.saturating_sub(named.iter().map(size_of).sum());
+        // It ends with the first that there is no room for.
+        let all = who.iter().map(|id| fits(self.about_person(*id))).collect();
+        let named: Vec<_> = if let Some(all) = all {
+            *room = left;
+            all
+        } else {
+            let first = who.iter().take(MOST_NAMED);
+            let first: Vec<_> = first.map(|id| self.about_person(*id)).collect();
+            *room = room.saturating_sub(first.iter().map(size_of).sum());
+            first
+        };
         People {
             count: who.len(),
             who: named,
@@ -1822,7 +1842,7 @@ impl Work<'_> {
         }
         self.elsewhere();
         self.outlasting();
-        if self.effort.is_over() || self.said > MOST_SAID {
+        if self.effort.is_over() || self.room.is_over() {
             return Err(PlanFailure::TooMuch);
         }
         self.steps.sort_by_key(Step::place);

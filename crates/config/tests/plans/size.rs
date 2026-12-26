@@ -316,3 +316,30 @@ fn work_that_is_over_looks_no_further() {
     assert_eq!(done.err(), Some(PlanFailure::TooMuch));
     assert_eq!(effort.kept_once(), 0);
 }
+
+/// A file that is refused in any case is not worked out as to who gains what, which is most of the work.
+#[test]
+fn who_gains_an_app_is_looked_at_only_for_a_plan() {
+    const PEOPLE: usize = 1000;
+    let was = everyone(PEOPLE);
+    let app = |number| {
+        format!(
+            "[apps.a{number}]\naccess = [\"everyone\"]\n[apps.a{number}.front_check]\nhost = \"a{number}.a.example\"\n"
+        )
+    };
+    let few: String = (0..100).map(app).collect();
+    let steps = |text: &str| work(&was, text);
+    let (looked, done) = steps(&few);
+    assert!(done.is_ok() && looked > 100 * PEOPLE, "{looked}");
+    // One thing in it is wrong.
+    let (looked, done) = steps(&format!(
+        "{few}[groups.g]\nmembers = [\"nobody@example.com\"]\n"
+    ));
+    assert_eq!(misfits(done).count, 1);
+    assert!(looked < 20 * 100, "{looked}");
+    // It says too much.
+    let (many, apps) = until_full(String::new(), "", app);
+    let (looked, done) = steps(&many);
+    assert_eq!(done, Err(PlanFailure::TooMuch));
+    assert!(looked < 20 * apps, "{looked}");
+}
