@@ -208,13 +208,9 @@ impl Opened {
 
     /// What was read before goes on until it is too old.
     fn does_not_open(&self, now: OffsetDateTime) {
-        self.keys.send_if_modified(|keys| {
-            let goes_on = keys.as_ref().is_ok_and(|keys| keys.signer.is_fresh(now));
-            if !goes_on {
-                *keys = Err(NoKeys::Closed);
-            }
-            !goes_on
-        });
+        if Keys::now(&self.keys(), now).is_err() {
+            let _ = self.keys.send_replace(Err(NoKeys::Closed));
+        }
     }
 
     /// Looks after the signing keys for as long as the program runs, and at once when setup has made
