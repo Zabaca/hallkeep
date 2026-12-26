@@ -206,7 +206,7 @@ impl IntoResponse for AppProblem {
             Self::TooManyTries(_) => (
                 StatusCode::TOO_MANY_REQUESTS,
                 "temporarily_unavailable",
-                "The secret of the app was wrong too often. Check it, then try again after the time in Retry-After.",
+                "The client_id or the secret of the app is wrong, and too many that were came from the same place. Copy both again from where the app was added. The right ones work at once.",
                 None,
             ),
             Self::NotSetUp => (

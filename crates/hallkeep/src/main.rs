@@ -13,6 +13,7 @@ use hallkeep_keys::{RandomToken, TokenKind};
 use tokio::runtime::Runtime;
 
 mod config;
+mod connections;
 mod jobs;
 mod key_ring;
 mod keys;
@@ -25,6 +26,8 @@ mod proxies;
 mod ready;
 mod serve;
 mod server;
+#[cfg(test)]
+mod strangers;
 
 use config::{AddressSetting, DatabaseSetting, ListenSetting, ServeSettings};
 

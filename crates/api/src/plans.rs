@@ -641,6 +641,16 @@ fn not_planned(error: impl Into<Failure>) -> Problem {
     failed(why)
 }
 
+/// The same for one that was made. There is nothing less to ask for than one plan, so when that takes too
+/// long the database is busy.
+fn no_plan(error: impl Into<Failure>) -> Problem {
+    let why = match error.into() {
+        Failure::TooMuchToRead => Failure::Busy,
+        why => why,
+    };
+    failed(why)
+}
+
 /// The file with the hashes of the secrets that it refers to.
 fn with_secrets(file: File, mut secrets: BTreeMap<String, String>) -> Result<Wanted, Problem> {
     let mut hashes = BTreeMap::new();
@@ -702,7 +712,7 @@ async fn show<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     std::mem::take(&mut call.query).done(Some(()))?;
     let place = call.desks.making.place(&call.by).await?;
     let plan = call.storage.plan(&call.by, id, call.now).await;
-    shown(place, &call, plan.map_err(failed)?).await
+    shown(place, &call, plan.map_err(no_plan)?).await
 }
 
 async fn apply<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
@@ -710,7 +720,7 @@ async fn apply<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     // Before the organization is held for it.
     let place = call.desks.applying.place(&call.by).await?;
     let applied = call.storage.apply_plan(&call.by, id, call.now).await;
-    let plan = applied.map_err(|error| not_applied(failed(error)))?;
+    let plan = applied.map_err(|error| not_applied(no_plan(error)))?;
     shown(place, &call, plan).await
 }
 

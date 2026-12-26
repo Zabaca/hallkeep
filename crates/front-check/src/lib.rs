@@ -235,7 +235,8 @@ impl<S: Storage, P: Pages> App<S, P> {
                 Ok((guarded, session))
             }
             other => {
-                let app = other.map(|(guarded, _)| guarded.app.to_string());
+                let at = other.map(|(guarded, _)| (guarded.owner, guarded.app));
+                let app = at.map(|(_, app)| app.to_string());
                 tracing::info!(
                     code = "proxy_unknown",
                     app,
@@ -250,6 +251,8 @@ impl<S: Storage, P: Pages> App<S, P> {
                         what: Try::ProxyKey,
                         about: Some(key.as_bytes()),
                         from: asks.came_from,
+                        at,
+                        session: None,
                     };
                     let now = OffsetDateTime::now_utc();
                     let may_try = self.storage.may_try(attempt, now).await;

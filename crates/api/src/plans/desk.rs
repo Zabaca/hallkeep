@@ -2,12 +2,15 @@
 //! organization may ask for that with any file. So it is done apart from the threads that answer
 //! requests, a few at a time, and never two for one caller. Nothing else waits here: signing in does not,
 //! and neither does what takes something away.
+//!
+//! Whoever has a place here goes on to wait in the lines of the store, and nobody comes here from one of
+//! those. So the two never wait for each other.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use hallkeep_core::{Acting, Actor};
+use hallkeep_core::{Acting, Through};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;
@@ -109,10 +112,12 @@ impl Desk {
     /// The end of the caller's own line. Refused when too many of theirs are in it already. What they
     /// send can be large, so it is read by those alone who are in the line.
     pub fn line(&self, by: &Acting) -> Result<Sender, Problem> {
-        let caller = match by.actor() {
-            Actor::Person(id) => id.as_uuid(),
-            Actor::Agent(id) => id.as_uuid(),
-            Actor::Operator | Actor::System => by.organization().as_uuid(),
+        // As in the lines of the store, it is the key that counts and not whose it is, so that a stolen one
+        // is not in the way of the same agent's new one.
+        let caller = match by.through() {
+            Through::Key(id) => id.as_uuid(),
+            Through::Session { person, .. } => person.as_uuid(),
+            Through::Machine => by.organization().as_uuid(),
         };
         let line = self.enter(Of::Caller(caller), OF_ONE_CALLER);
         line.map(Sender).ok_or_else(busy)

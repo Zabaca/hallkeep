@@ -459,7 +459,7 @@ async fn nobody_can_tell_whether_something_of_another_organization_exists() {
         .iter()
         .filter(|route| route.needs().is_some())
     {
-        // One caller may not ask for so much at once.
+        // One for each, or it would soon ask for more than a key may.
         let admin_b = api.admin(b).await;
         for organization in ["org-a", "org-b"] {
             let answers = [&theirs, &nowhere].map(|ids| asked(route, ids, organization));
@@ -2065,7 +2065,8 @@ async fn a_caller_who_asks_too_much_is_told_to_wait_and_others_are_not() {
     }
     let answers = running.join_all().await.into_iter().map(Result::unwrap);
     let (good, held): (Vec<_>, Vec<_>) = answers.partition(|one| one.status() == 200);
-    assert!((99..200).contains(&good.len()), "{}", good.len());
+    // 99 are left, and each tenth of a second gives another one.
+    assert!((99..150).contains(&good.len()), "{}", good.len());
     for answer in held {
         assert_eq!(answer.status(), 429);
         assert_eq!(answer.headers()["retry-after"], "1");

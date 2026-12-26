@@ -566,6 +566,19 @@ async fn files_are_taken_from_a_few_at_a_time() {
     let answer = answers.join_next().await.unwrap().unwrap();
     assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
     assert!(answer.contains("plans_busy"), "{answer}");
+
+    // A key that was stolen can do this, and the same agent's new one is not held up by it.
+    let ask = |path: &str, key: &str, body: Value| {
+        let url = format!("{}/api/v1/organizations/{id}/{path}", server.base);
+        let ask = reqwest::Client::new().post(url).bearer_auth(key);
+        ask.json(&body).send()
+    };
+    let new = serde_json::json!({ "agent": "owner" });
+    let new: Value = ask("keys", &key, new).await.unwrap().json().await.unwrap();
+    let new = new["secret"].as_str().unwrap_or_else(|| panic!("{new}"));
+    let file = serde_json::json!({ "file": "a.toml", "text": "" });
+    let made = ask("plans", new, file).await.unwrap();
+    assert_eq!(made.status(), 200, "{}", made.text().await.unwrap());
 }
 
 /// The same for what a plan does, when it is made and when it is applied. One more person in a group

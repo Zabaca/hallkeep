@@ -138,20 +138,17 @@ async fn visits_from_the_console_do_not_pile_up() {
     }
     assert_eq!(server.database.value(waiting.clone()).await, "10");
 
-    // When there are too many of everyone's, nothing more is kept, and signing in works all the same.
+    // When there are too many of everyone's, those of whoever has the most make room.
     let fill = "INSERT INTO pending_requests (id, browser_hash, continue_at, data, expires_at)
         SELECT gen_random_uuid(), sha256(n::text::bytea), '/a', '{}', now() + interval '1 hour'
         FROM generate_series(1, 20000) AS n";
     server.database.run(fill).await;
-    let before = server.database.value(waiting.clone()).await;
     let mut late = server.browser();
-    let page = late.get("/console/_sign-in?to=/console/acme").await;
-    assert_eq!((page.status, page.header("location")), (303, "/sign-in"));
-    assert_eq!(page.header("set-cookie"), "");
-    assert_eq!(server.database.value(waiting).await, before);
-    let done = late.sign_in("/sign-in", &mut passkey).await;
-    assert_eq!(done.onward(), "/");
-    assert_eq!(late.get("/").await.onward(), "/console");
+    let to = leave(&mut late, 1).await;
+    let kept = server.database.value(waiting).await;
+    assert!(kept.parse::<u32>().unwrap() <= 20_000, "{kept}");
+    let done = late.sign_in(&to, &mut passkey).await.onward();
+    assert_eq!(late.get(&done).await.onward(), "/console/acme/1");
     assert_eq!(signed_in.get("/console").await.header("location"), "");
 }
 

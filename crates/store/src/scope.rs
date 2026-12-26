@@ -5,17 +5,18 @@
 //! Both the scope and the role that the walls bind are set for the transaction alone and by the same
 //! message that begins it, so there is no moment without them and nothing to clean up after.
 
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
 use hallkeep_core::{
-    Acting, Actor, Event, NotAllowed, OrganizationId, PersonId, PlanFailure, SessionId, Word,
+    Acting, Actor, AppId, Event, NotAllowed, OrganizationId, PersonId, PlanFailure, SessionId, Word,
 };
 use sqlx::postgres::PgArguments;
 use sqlx::query::QueryScalar;
-use sqlx::{AssertSqlSafe, Executor, PgConnection, Postgres, Transaction};
+use sqlx::{AssertSqlSafe, Executor, PgConnection, Postgres, Row, Transaction};
 use tokio::time::{Instant, sleep, timeout_at};
 use uuid::Uuid;
 
@@ -178,8 +179,13 @@ impl Settings {
     /// hold a quote.
     pub(crate) fn sql(self) -> String {
         let uuid = |id: Option<Uuid>| id.map(|id| id.to_string()).unwrap_or_default();
+        // A count need not wait for the disk. A crash of Postgres forgets those of the last moment.
+        let saved = match self.system {
+            Some(System::Tries) => "; SET LOCAL synchronous_commit = off",
+            _ => "",
+        };
         format!(
-            "SET LOCAL hallkeep.organization = '{}'; SET LOCAL hallkeep.person = '{}'; SET LOCAL hallkeep.system = '{}'",
+            "SET LOCAL hallkeep.organization = '{}'; SET LOCAL hallkeep.person = '{}'; SET LOCAL hallkeep.system = '{}'{saved}",
             uuid(self.organization),
             uuid(self.person),
             self.system.map(System::name).unwrap_or_default(),
@@ -280,6 +286,18 @@ impl<S> Tx<S> {
         self.enter(Joining(organization, person)).await
     }
 
+    /// For work that goes through one scope after another, which can be none.
+    pub(crate) fn anywhere(self) -> Tx<Anywhere> {
+        Tx {
+            inner: self.inner,
+            scope: Anywhere,
+            open: self.open,
+            by: self.by,
+            word: self.word,
+            entries: self.entries,
+        }
+    }
+
     pub(crate) async fn enter<N: Copy + Into<Settings>>(mut self, scope: N) -> Result<Tx<N>> {
         let settings: Settings = scope.into();
         self.inner.execute(AssertSqlSafe(settings.sql())).await?;
@@ -340,6 +358,9 @@ impl AsPerson {
     }
 }
 
+/// Between two scopes. Nothing can be asked here.
+pub(crate) struct Anywhere;
+
 /// A query that answers yes or no.
 pub(crate) type Question<'q> = QueryScalar<'q, Postgres, bool, PgArguments>;
 
@@ -374,6 +395,35 @@ impl Tx<InOrganization> {
         let answer = answer?.unwrap_or(false);
         returned?;
         Ok(answer)
+    }
+}
+
+impl Tx<InOrganization> {
+    /// Which of these people are not disabled, asked in the scope of each and in one trip.
+    pub(crate) async fn enabled(
+        &mut self,
+        people: &BTreeSet<PersonId>,
+    ) -> Result<BTreeSet<PersonId>> {
+        if people.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        let mut asked = String::new();
+        for person in people {
+            let (there, id): (Settings, _) = (AsPerson(*person).into(), person.as_uuid());
+            // A UUID cannot hold a quote.
+            asked += &format!(
+                "{}; SELECT id FROM people WHERE id = '{id}' AND disabled_at IS NULL; ",
+                there.sql()
+            );
+        }
+        let back: Settings = self.scope.into();
+        asked += &back.sql();
+        let found = sqlx::raw_sql(AssertSqlSafe(asked));
+        let found = found.fetch_all(&mut *self.inner).await?;
+        let found = found.iter().map(|row| row.try_get("id"));
+        Ok(found
+            .map(|id| Ok(PersonId::from_uuid(id?)))
+            .collect::<Result<_, sqlx::Error>>()?)
     }
 }
 
@@ -555,6 +605,27 @@ impl Store {
             .await
     }
 
+    /// For what is asked for someone who is signed in, with each page and with each request to an app.
+    /// Whoever never stops asking leaves half of the connections to those who sign in. Their browsers go
+    /// in turn, so that one that was stolen does not keep the person out of the others. They wait as
+    /// long as for a connection, so that nobody is turned away here whom a slow server would let in.
+    ///
+    /// What an app asks with its secret about someone waits in the line of that app, whoever it is about:
+    /// see [`Connections::asked_by`](hallkeep_core::Connections::asked_by). Otherwise one app could keep
+    /// a person out of the apps of others.
+    pub(crate) async fn for_person(
+        &self,
+        person: PersonId,
+        browser: Caller,
+    ) -> Result<(Self, Turn)> {
+        let until = Instant::now() + self.patience;
+        let line = self.asked_by.map_or(person.as_uuid(), AppId::as_uuid);
+        let turn = self.people.wait(line, Some(browser), until);
+        let (mut turn, lane) = (turn.await?, self.own_lane());
+        turn.begin(&lane);
+        Ok((self.over(&lane, self.limits), turn))
+    }
+
     /// For what somebody in an organization reads. The others there who read go in turn, see
     /// [`Caller`], and leave half of the connections to other organizations.
     pub(crate) async fn reader(&self, by: &Acting) -> Result<(Self, Turn)> {
@@ -628,6 +699,8 @@ impl Store {
         mode: Mode,
         scope: S,
     ) -> Result<Tx<S>> {
+        #[cfg(any(test, feature = "testing"))]
+        self.begun.fetch_add(1, Ordering::Relaxed);
         let settings: Settings = scope.into();
         let left = deadline.saturating_duration_since(Instant::now());
         // Nothing would mean no limit.

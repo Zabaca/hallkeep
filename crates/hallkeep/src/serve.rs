@@ -13,18 +13,19 @@ use time::OffsetDateTime;
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::Notify;
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 use tracing_subscriber::EnvFilter;
 use zeroize::Zeroizing;
 
 use crate::config::{LogFormat, ServeConfig, ServeSettings};
+use crate::connections::most_open;
 use crate::jobs;
 use crate::keys::Opened;
 use crate::links::{about_setup_link, new_setup_link};
 use crate::mail::Mailer;
 use crate::outgoing::Outgoing;
 use crate::proxies::Proxies;
-use crate::server::{self, LIMITS};
+use crate::server::{self, LIMITS, Limits};
 
 /// How often the salts are removed whose half minute is over.
 const SALTS_EVERY: Duration = Duration::from_secs(10);
@@ -88,16 +89,27 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
     if let Some(link) = setup_link {
         let _ = writeln!(io::stdout(), "{}", about_setup_link(&link));
     }
+    let limits = Limits {
+        open: most_open(),
+        ..LIMITS
+    };
     let came_from = move |from, request: &_| proxies.came_from(from, request);
     tokio::select! {
-        () = server::run(listener, router, LIMITS, came_from, told) => {}
+        () = server::run(listener, router, limits, came_from, told) => {}
         () = opened.keep_signing_keys(&set_up) => {}
         () = keep_clean(store) => {}
         () = forget_salts(store) => {}
         () = jobs::keep_doing(work) => {}
     }
+    // What was only counted until now would be lost.
+    if !matches!(timeout(LAST_WORDS, store.note_refused()).await, Ok(Ok(()))) {
+        tracing::warn!("how many tries were refused last could not be written to the audit log");
+    }
     Ok(STOPPED.to_owned())
 }
+
+/// How long the end waits for that. Kubernetes stops waiting 5 seconds after the last request may end.
+const LAST_WORDS: Duration = Duration::from_secs(3);
 
 const STOPPED: &str = "Hallkeep has stopped.";
 

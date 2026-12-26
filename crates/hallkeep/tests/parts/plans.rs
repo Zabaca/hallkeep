@@ -482,6 +482,114 @@ async fn files_that_take_long_keep_nobody_from_signing_in() {
     assert!(codes.contains("file_wrong"), "{codes:?}");
 }
 
+/// Whoever has one of the few places for files waits there for the store too, and never the other way
+/// round. So with all places taken by some who get no answer from the database, everything else goes on,
+/// in their own organization too, and they are told in the end.
+#[tokio::test]
+async fn files_that_wait_for_the_database_hold_up_nothing_else() {
+    let api = Api::start().await;
+    let (a, b) = (&api.fixture.a, &api.fixture.b);
+    let (admin, auditor) = (
+        api.admin(a).await,
+        api.key(a.organization, Role::Auditor).await.1,
+    );
+    let title = "[groups.staff]\ntitle = \"New\"";
+    let plan = api.plan("a.toml", title, json!({}), &admin).await.good();
+    let apply = format!("{HERE}/plans/{}/apply", plan["id"].as_str().unwrap());
+    let (stolen, _) = api.key(a.organization, Role::Admin).await;
+    // Only what is about files asks this one.
+    let database = &api.fixture.database;
+    let hold = "DO $$ BEGIN
+            LOCK TABLE plans IN ACCESS EXCLUSIVE MODE;
+            FOR round IN 1..6000 LOOP
+                EXIT WHEN EXISTS (SELECT FROM pg_class WHERE relname = 'let_go');
+                PERFORM pg_sleep(0.01);
+            END LOOP;
+        END $$";
+    let until_wait = async |event: &str, count: &str| {
+        let waiting = format!(
+            "SELECT count(*) FROM pg_stat_activity
+            WHERE datname = current_database() AND '{event}' IN (wait_event, wait_event_type)"
+        );
+        let began = std::time::Instant::now();
+        while database.value(waiting.as_str()).await != count {
+            assert!(began.elapsed().as_secs() < 60, "they never wait");
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    };
+
+    let done = std::cell::Cell::new(false);
+    let file = |place: &str| (Method::POST, format!("/api/v1/organizations/{place}/plans"));
+    let never_stops = async |(method, path): (Method, String), by: As| {
+        until_wait("PgSleep", "1").await;
+        let mut told = BTreeSet::new();
+        while !done.get() {
+            let body = json!({ "file": "a.toml", "text": title });
+            let asked = api.request(&method, &path, &by);
+            let asked = if path.ends_with("/plans") {
+                asked.json(&body)
+            } else {
+                asked
+            };
+            let said = api.send(asked).await;
+            told.insert((
+                said.status,
+                said.json()["code"].as_str().unwrap_or("").to_owned(),
+            ));
+        }
+        told
+    };
+    let others = async {
+        // One file of each organization, and the plan that is applied.
+        until_wait("Lock", "3").await;
+        for round in 0..3 {
+            api.get(&format!("{HERE}/groups"), &admin).await.good();
+            let title = json!({ "title": format!("Round {round}") });
+            api.patch(&format!("{HERE}/groups/staff"), title, &admin)
+                .await
+                .good();
+        }
+        let ended = api.delete(&format!("{HERE}/keys/{stolen}"), &admin).await;
+        assert!(ended.status < 300, "{}", ended.text);
+        let session = api.console(b.member.person).await;
+        assert_eq!(api.get("/api/v1/me", &session).await.status, 200);
+        done.set(true);
+        database.run("CREATE TABLE public.let_go ()").await;
+    };
+    let keys = [
+        api.key(b.organization, Role::Admin).await.1,
+        api.key(b.organization, Role::Auditor).await.1,
+    ];
+    let [one, two] = keys;
+    let (in_a, in_b, more, applied, (), ()) = tokio::join!(
+        never_stops(file("org-a"), auditor),
+        never_stops(file("org-b"), one),
+        never_stops(file("org-b"), two),
+        never_stops((Method::POST, apply), api.admin(a).await),
+        others,
+        database.run(hold)
+    );
+    assert!(
+        applied.contains(&(503, "database_busy".to_owned())),
+        "{applied:?}"
+    );
+    for told in [in_a, in_b, more, applied] {
+        // A question that takes longer than a second counts as one for too much.
+        let known = [
+            "",
+            "plans_busy",
+            "database_busy",
+            "took_too_long",
+            "plan_outdated",
+            "plan_too_large",
+        ];
+        assert!(
+            told.iter().all(|(_, code)| known.contains(&&**code)),
+            "{told:?}"
+        );
+    }
+}
+
 fn codes(plan: &Value) -> Vec<&str> {
     let notes = plan["notes"].as_array().unwrap().iter();
     notes.map(|note| note["code"].as_str().unwrap()).collect()

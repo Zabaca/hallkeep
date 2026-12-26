@@ -37,6 +37,13 @@ Nine login servers published 309 security advisories in three years. The largest
 - **An organization does not see a person's sign-ins to Hallkeep,** only its apps and console being opened. The first would show it when its people are busy elsewhere. An operator can see them.
 - **Whoever acts is looked at again when they change something,** in the transaction of the change: the organization, their membership and role, and that their session or key has not ended and they are not disabled. For a change to who holds which role, other such changes in the organization are held back meanwhile. So two owners cannot remove each other at once. A disabled owner does not count as the one who stays, so an owner who is refused can work out that another is disabled.
 
+## Amended 2026-12-24: what is remembered of limits on tries
+
+"Lockout and access are never cached" holds for access without exception. Of the limits on tries (ticket 10b) each copy of the program remembers one thing, because asking the database about each of a million refusals would be the way to make Hallkeep slow:
+
+- **That something has to wait,** for ten seconds at most. So someone whom another copy has let off meanwhile can be told to wait for up to ten seconds more. That something may be tried is asked of the database each time.
+- **A secret that Hallkeep made is not among it:** a key, the secret of an app, the key of a proxy. Nobody guesses one, so it is looked at first, each time, and only a wrong one is counted (amended 2026-12-25). So a right one is never held back by what others send from the same address.
+
 ## Amended 2026-12-25: an app is told through which organization someone came
 
 - **Every app is told, without asking:** the claim `organization`, with the `id` and the `name` (the short name) of the organization that the access was decided in. An app that is open to several could otherwise show the people of one what is another's, and one that is open to a single one today can be opened to more tomorrow. So it hangs on no scope, and not on `groups`: groups are left out for people of another organization than the app's own, which are the very people an app has to tell apart by this.
