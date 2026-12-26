@@ -8,10 +8,10 @@ use std::collections::BTreeSet;
 use hallkeep_core::{
     Acting, Attempt, CODE_LASTS, Changed, CodeFor, CodeToSend, Event, FIRST_STEP_LASTS, FirstStep,
     FullySignedIn, Has, JobId, KeptPasskey, KeptPassword, KeptTotp, LINK_LASTS, MOST_LINKS,
-    MailedCode, Means, MeansChange, MembershipId, Method, NewJob, NewMeans, NotAllowed,
+    MailedCode, Means, MeansChange, MembershipId, Method, NewJob, NewMeans, NotAllowed, Opens,
     OrganizationId, OwnAddress, OwnKey, OwnMeans, OwnPlace, Permission, PersonId, RecoverWith,
     Recovering, RecoveryRow, RequestId, SecondStep, SessionId, SignedInBy, StartedBy, Thing,
-    ToRecover, TriedCode, recovery_needs,
+    ToRecover, TriedCode, WaysIn, recovery_needs,
 };
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
@@ -311,22 +311,7 @@ impl Means for Store {
     async fn own_means(&self, person: PersonId) -> Result<OwnMeans> {
         self.as_person(person, |mut tx| async move {
             let has = tx.has().await?;
-            let passkeys = sqlx::query(
-                "SELECT id, name::text, created_at, last_used_at FROM passkeys
-                WHERE person_id = $1 AND passkey_domain = (SELECT passkey_domain FROM issuers)
-                ORDER BY created_at, id",
-            )
-            .bind(tx.person())
-            .fetch_all(tx.connection())
-            .await?;
-            let passkey = |row: &PgRow| {
-                Ok(KeptPasskey {
-                    id: row.try_get("id")?,
-                    name: row.try_get("name")?,
-                    created_at: row.try_get("created_at")?,
-                    last_used_at: row.try_get("last_used_at")?,
-                })
-            };
+            let passkeys = tx.own_passkeys().await?;
             let addresses = tx.own_addresses().await?;
             let (name, recovered_at): (String, Option<OffsetDateTime>) =
                 sqlx::query_as("SELECT name::text, recovered_at FROM people WHERE id = $1")
@@ -353,7 +338,7 @@ impl Means for Store {
             let means = OwnMeans {
                 name,
                 has,
-                passkeys: passkeys.iter().map(passkey).collect::<Result<_>>()?,
+                passkeys,
                 addresses,
                 belongs_to,
                 places,
@@ -527,12 +512,7 @@ impl Means for Store {
                     .await?;
             } else if !keeps_old {
                 // They have the app in their hand, and who has the codes is not known.
-                sqlx::query(
-                    "DELETE FROM second_steps WHERE person_id = $1 AND kind = 'recovery_code'",
-                )
-                .bind(tx.person())
-                .execute(tx.connection())
-                .await?;
+                tx.remove_codes().await?;
             }
             match &recovery.means {
                 NewMeans::Passkey(passkey) => {
@@ -860,6 +840,104 @@ impl Tx<AsPerson> {
         Ok(all)
     }
 
+    /// Those that work here.
+    async fn own_passkeys(&mut self) -> Result<Vec<KeptPasskey>> {
+        let passkeys = sqlx::query(
+            "SELECT id, name::text, created_at, last_used_at FROM passkeys
+            WHERE person_id = $1 AND passkey_domain = (SELECT passkey_domain FROM issuers)
+            ORDER BY created_at, id",
+        )
+        .bind(self.person())
+        .fetch_all(self.connection())
+        .await?;
+        let passkey = |row: &PgRow| {
+            Ok(KeptPasskey {
+                id: row.try_get("id")?,
+                name: row.try_get("name")?,
+                created_at: row.try_get("created_at")?,
+                last_used_at: row.try_get("last_used_at")?,
+            })
+        };
+        passkeys.iter().map(passkey).collect()
+    }
+
+    /// All that lets somebody in as them.
+    pub(crate) async fn ways_in(&mut self) -> Result<WaysIn> {
+        let (password_since, step_since, codes_made_at) = sqlx::query_as(
+            "SELECT (SELECT changed_at FROM passwords WHERE person_id = $1),
+                (SELECT max(confirmed_at) FROM second_steps
+                    WHERE person_id = $1 AND kind = 'totp'),
+                (SELECT max(created_at) FROM second_steps
+                    WHERE person_id = $1 AND kind = 'recovery_code' AND used_at IS NULL)",
+        )
+        .bind(self.person())
+        .fetch_one(self.connection())
+        .await?;
+        let addresses = sqlx::query_as(
+            "SELECT id, address::text FROM person_emails
+            WHERE person_id = $1 AND verified_at IS NOT NULL ORDER BY id",
+        )
+        .bind(self.person())
+        .fetch_all(self.connection())
+        .await?;
+        Ok(WaysIn {
+            passkeys: self.own_passkeys().await?,
+            password_since,
+            step_since,
+            codes_made_at,
+            addresses,
+        })
+    }
+
+    /// Takes away what somebody who joins an organization did not say is theirs, behind [`hold`]. Whoever is
+    /// in or halfway in as them is out, but for the session it is done in.
+    pub(crate) async fn lose(
+        mut self,
+        lost: &[&Opens],
+        session: SessionId,
+        now: OffsetDateTime,
+    ) -> Result<Self> {
+        for one in lost {
+            match one {
+                Opens::Passkey(passkey) => self.remove_passkey(passkey.id).await?,
+                Opens::Password { .. } => {
+                    let gone = Event::PasswordRemoved;
+                    self.remove_all("passwords", &gone).await?;
+                }
+                Opens::SecondStep { .. } => {
+                    let gone = Event::SecondStepRemoved;
+                    self.remove_all("second_steps", &gone).await?;
+                }
+                Opens::RecoveryCodes { .. } => self.remove_codes().await?,
+                Opens::Address { address, .. } => {
+                    self = self.take_back(address, Some(session), now).await?;
+                    self.gives_no_more(address).await?;
+                }
+            }
+        }
+        if !lost.is_empty() {
+            self.end_other_sessions(Some(session), now).await?;
+        }
+        Ok(self)
+    }
+
+    async fn remove_passkey(&mut self, id: Uuid) -> Result<()> {
+        sqlx::query("DELETE FROM passkeys WHERE person_id = $1 AND id = $2")
+            .bind(self.person())
+            .bind(id)
+            .execute(self.connection())
+            .await?;
+        self.record(None, None, &Event::PasskeyRemoved).await
+    }
+
+    async fn remove_codes(&mut self) -> Result<()> {
+        sqlx::query("DELETE FROM second_steps WHERE person_id = $1 AND kind = 'recovery_code'")
+            .bind(self.person())
+            .execute(self.connection())
+            .await?;
+        Ok(())
+    }
+
     async fn codes_made_at(&mut self) -> Result<Option<OffsetDateTime>> {
         let made_at = sqlx::query_scalar(
             "SELECT max(created_at) FROM second_steps
@@ -930,12 +1008,7 @@ impl Tx<AsPerson> {
                 if !lets_in(left) {
                     return Ok(Changed::LastWayIn);
                 }
-                sqlx::query("DELETE FROM passkeys WHERE person_id = $1 AND id = $2")
-                    .bind(self.person())
-                    .bind(id)
-                    .execute(self.connection())
-                    .await?;
-                self.record(None, None, &Event::PasskeyRemoved).await?;
+                self.remove_passkey(*id).await?;
                 true
             }
             MeansChange::SetPassword { hash } => {
@@ -1096,10 +1169,7 @@ impl Tx<AsPerson> {
     }
 
     async fn replace_codes(&mut self, codes: &[[u8; 32]], now: OffsetDateTime) -> Result<()> {
-        sqlx::query("DELETE FROM second_steps WHERE person_id = $1 AND kind = 'recovery_code'")
-            .bind(self.person())
-            .execute(self.connection())
-            .await?;
+        self.remove_codes().await?;
         let ids: Vec<_> = codes.iter().map(|_| Uuid::now_v7()).collect();
         let codes: Vec<_> = codes.iter().map(|code| code.to_vec()).collect();
         sqlx::query(

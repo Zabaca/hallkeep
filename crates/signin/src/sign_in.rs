@@ -6,7 +6,8 @@ use axum::http::header::SET_COOKIE;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form};
 use hallkeep_core::{
-    FirstStep, OrganizationId, PendingRequest, PersonId, RequestId, SignInRefusal, SignedInBy, Try,
+    FirstStep, JustShown, OrganizationId, PendingRequest, PersonId, RequestId, SignInRefusal,
+    SignedInBy, Try,
 };
 use hallkeep_keys::{TokenKind, new_reference};
 use serde::Deserialize;
@@ -342,7 +343,7 @@ pub async fn finish<S: Storage>(
 
     app.storage.it_worked(attempt).await;
 
-    let by = SignedInBy::Passkey;
+    let by = JustShown::with(SignedInBy::Passkey, id);
     let session = match here.start_session(&app, person, by, began).await? {
         Ok(session) => session,
         Err(why) => return Err(app.no_session(&here, person, why).await?),

@@ -109,6 +109,9 @@ pub enum Vouched {
     /// Only an organization shows it of these, who belong to others too. Its admins would decide what
     /// counts as theirs there.
     OnlyShown(Vec<Holder>),
+    /// Somebody has shown that it is theirs who belongs to no organization and is disabled. They keep it, as
+    /// they do when somebody new is invited to it.
+    Disabled(Holder),
     /// Somebody else has shown at the same moment that it is theirs.
     Another,
 }
@@ -117,6 +120,7 @@ pub enum Vouched {
 struct Candidate {
     person: PersonId,
     is_verified: bool,
+    is_disabled: bool,
     gave_it: bool,
     places: Vec<HeldPlace>,
 }
@@ -241,6 +245,9 @@ impl Store {
             }
             // If anybody, somebody who belongs nowhere: of the others, whoever has shown it is the one.
             let from = tx.who_has_shown(address).await?;
+            if let Some(from) = from.as_ref().filter(|from| from.is_disabled) {
+                return Ok((tx, Vouched::Disabled(from.shown())));
+            }
             if !is_sure {
                 let from = from.as_ref().map(Candidate::shown);
                 return Ok((tx, Vouched::Would(one.shown(), from)));
@@ -263,6 +270,9 @@ impl Store {
             let is_same = from_now.as_ref().map(|now| now.person) == from.map(|from| from.person);
             if !is_same || from_now.iter().any(Candidate::belongs) {
                 return Ok((tx, Vouched::Another));
+            }
+            if let Some(from) = from_now.as_ref().filter(|from| from.is_disabled) {
+                return Ok((tx, Vouched::Disabled(from.shown())));
             }
             if let Some(from) = &from_now {
                 let own = tx.as_person(from.person).await?;
@@ -369,7 +379,9 @@ impl Tx<System> {
                     AND g.address_key = lower($1 COLLATE \"C\") AND g.given) AS gave_it,
                 EXISTS (SELECT FROM person_emails v WHERE v.person_id = m.person_id
                     AND v.address_key = lower($1 COLLATE \"C\")
-                    AND v.verified_at IS NOT NULL) AS is_verified
+                    AND v.verified_at IS NOT NULL) AS is_verified,
+                EXISTS (SELECT FROM people p WHERE p.id = m.person_id
+                    AND p.disabled_at IS NOT NULL) AS is_disabled
             FROM memberships m JOIN organizations o ON o.id = m.organization_id
             WHERE (m.ended_at IS NULL OR $2) AND m.person_id IN (
                 SELECT person_id FROM person_emails
@@ -399,6 +411,7 @@ impl Tx<System> {
                 None => all.push(Candidate {
                     person,
                     is_verified: row.try_get("is_verified")?,
+                    is_disabled: row.try_get("is_disabled")?,
                     gave_it: row.try_get("gave_it")?,
                     places: vec![place],
                 }),

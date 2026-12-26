@@ -8,8 +8,8 @@ use axum::http::{HeaderValue, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use hallkeep_core::{
-    CameFrom, PersonId, Proven, SecondStep, Session, SessionId, SignInRefusal, SignedInBy, Takes,
-    ToSignOut,
+    CameFrom, JustShown, PersonId, Proven, SecondStep, Session, SessionId, SignInRefusal,
+    SignedInBy, Takes, ToSignOut,
 };
 use hallkeep_keys::{Cookies, RandomToken, TokenKind, sent_by_own_page};
 use serde::de::DeserializeOwned;
@@ -115,7 +115,7 @@ impl Here {
         &self,
         app: &App<S>,
         person: PersonId,
-        by: SignedInBy,
+        by: impl Into<JustShown<SignedInBy>> + Send,
         at: OffsetDateTime,
     ) -> Result<Result<HeaderValue, SignInRefusal>, Problem> {
         let begun = self.begin_session(app, person, by, at).await?;
@@ -126,7 +126,7 @@ impl Here {
         &self,
         app: &App<S>,
         person: PersonId,
-        by: SignedInBy,
+        by: impl Into<JustShown<SignedInBy>> + Send,
         now: OffsetDateTime,
     ) -> Result<Result<(SessionId, HeaderValue), SignInRefusal>, Problem> {
         let token = RandomToken::new(TokenKind::Session).map_err(Problem::failed)?;
@@ -159,7 +159,7 @@ impl Here {
         app: &App<S>,
         person: PersonId,
         session: SessionId,
-        proven: Proven,
+        proven: impl Into<JustShown<Proven>> + Send,
         at: OffsetDateTime,
     ) -> Result<Option<(SessionId, HeaderValue)>, Problem> {
         let token = RandomToken::new(TokenKind::Session).map_err(Problem::failed)?;

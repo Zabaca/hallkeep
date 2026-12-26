@@ -8,6 +8,7 @@ use std::future::Future;
 
 use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
+use uuid::Uuid;
 
 use crate::means::asked_of_own;
 use crate::{Has, Missing, OrganizationId, PersonId, Rules, SessionId, SignInRefusal, Storage};
@@ -48,6 +49,32 @@ pub enum SecondStep {
 pub enum Proven {
     SignIn(SignedInBy),
     SecondStep(SecondStep),
+}
+
+/// What somebody has just shown. A plain way to sign in, or a [`Proven`], is one that names no passkey.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JustShown<T> {
+    pub what: T,
+    /// The id by which their device knows the passkey.
+    pub passkey: Option<Vec<u8>>,
+}
+
+impl<T> From<T> for JustShown<T> {
+    fn from(what: T) -> Self {
+        Self {
+            what,
+            passkey: None,
+        }
+    }
+}
+
+impl<T> JustShown<T> {
+    pub fn with(what: T, passkey: &[u8]) -> Self {
+        Self {
+            what,
+            passkey: Some(passkey.to_vec()),
+        }
+    }
 }
 
 /// A person's open session, found by its cookie. It says who is there. What they may open is for
@@ -108,7 +135,7 @@ pub trait Sessions: Storage {
     fn start_session(
         &self,
         person: PersonId,
-        by: SignedInBy,
+        by: impl Into<JustShown<SignedInBy>> + Send,
         cookie_hash: [u8; 32],
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Result<SessionId, SignInRefusal>, Self::Error>> + Send;
@@ -122,7 +149,7 @@ pub trait Sessions: Storage {
         &self,
         before: [u8; 32],
         person: PersonId,
-        by: SignedInBy,
+        by: impl Into<JustShown<SignedInBy>> + Send,
         cookie_hash: [u8; 32],
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Result<SessionId, SignInRefusal>, Self::Error>> + Send;
@@ -137,7 +164,7 @@ pub trait Sessions: Storage {
         &self,
         person: PersonId,
         session: SessionId,
-        proven: Proven,
+        proven: impl Into<JustShown<Proven>> + Send,
         cookie_hash: [u8; 32],
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Option<SessionId>, Self::Error>> + Send;
@@ -186,6 +213,8 @@ pub struct SessionRow {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProofRow {
     pub proven: Proven,
+    /// Which passkey it was. None for anything else, and where that is not known.
+    pub passkey: Option<Uuid>,
     pub at: OffsetDateTime,
     /// The longest the person was away between the proof and the beginning of this session, which
     /// can have replaced the one it was proven in.
@@ -401,7 +430,7 @@ impl SessionRow {
     /// An outside login of an organization they have left stays behind.
     pub fn stepped_up(
         &self,
-        proven: Proven,
+        new: ProofRow,
         belongs_to: &[RulesRow],
         now: OffsetDateTime,
     ) -> Vec<ProofRow> {
@@ -409,13 +438,13 @@ impl SessionRow {
         let mut proofs: Vec<_> = self
             .proofs
             .iter()
-            .filter(|proof| proof.proven != proven && proof.proven.counts_in(belongs_to))
+            .filter(|proof| proof.proven != new.proven && proof.proven.counts_in(belongs_to))
             .map(|proof| ProofRow {
                 idle: proof.idle.max(idle),
                 ..proof.clone()
             })
             .collect();
-        proofs.push(ProofRow::new(proven, now));
+        proofs.push(new);
         proofs
     }
 }
@@ -496,6 +525,7 @@ impl ProofRow {
     pub fn new(proven: Proven, now: OffsetDateTime) -> Self {
         Self {
             proven,
+            passkey: None,
             at: now,
             idle: Duration::ZERO,
         }
@@ -780,10 +810,15 @@ mod tests {
         let mut old = session(&[PASSKEY, PASSWORD]);
         old.idle = 3 * HOUR;
         old.proofs[1].idle = 5 * HOUR;
-        let proof = |proven, at, idle| ProofRow { proven, at, idle };
+        let proof = |proven, at, idle| ProofRow {
+            proven,
+            passkey: None,
+            at,
+            idle,
+        };
         let before = NOW - HOUR;
         assert_eq!(
-            old.stepped_up(TOTP, &[], NOW),
+            old.stepped_up(ProofRow::new(TOTP, NOW), &[], NOW),
             [
                 proof(PASSKEY, before, 3 * HOUR),
                 proof(PASSWORD, before, 5 * HOUR),
@@ -793,7 +828,7 @@ mod tests {
         // Being away until this moment counts too, and the same proof takes the place of the old.
         old.last_seen_at = NOW - 4 * HOUR;
         assert_eq!(
-            old.stepped_up(PASSWORD, &[], NOW),
+            old.stepped_up(ProofRow::new(PASSWORD, NOW), &[], NOW),
             [
                 proof(PASSKEY, before, 4 * HOUR),
                 proof(PASSWORD, NOW, Duration::ZERO),
@@ -811,9 +846,14 @@ mod tests {
         assert!(session.is_open(&both, NOW));
         assert!(!session.is_open(stayed_only, NOW));
         assert!(!session.is_open(&[], NOW));
-        assert_eq!(session.stepped_up(TOTP, &both, NOW).len(), 2);
         assert_eq!(
-            session.stepped_up(TOTP, stayed_only, NOW),
+            session
+                .stepped_up(ProofRow::new(TOTP, NOW), &both, NOW)
+                .len(),
+            2
+        );
+        assert_eq!(
+            session.stepped_up(ProofRow::new(TOTP, NOW), stayed_only, NOW),
             [ProofRow::new(TOTP, NOW)]
         );
     }

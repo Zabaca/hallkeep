@@ -361,11 +361,17 @@ code {
 .asked {
   margin-top: var(--space-5);
 }
-.choice small {
+.choice small,
+.stops small {
   display: block;
   font-size: var(--text-small);
   font-weight: 450;
   line-height: 1.45;
+}
+
+.stops {
+  display: grid;
+  gap: var(--space-4);
 }
 
 /* A second step, and the codes that take its place */

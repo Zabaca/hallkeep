@@ -134,8 +134,8 @@ pub use roles::{
 };
 pub use rules::{Rules, RulesFault};
 pub use session::{
-    AppSessionRow, Method, ProofRow, Proven, RulesRow, SecondStep, Session, SessionRow, Sessions,
-    SignedInBy, ToSignOut, session_ends_at,
+    AppSessionRow, JustShown, Method, ProofRow, Proven, RulesRow, SecondStep, Session, SessionRow,
+    Sessions, SignedInBy, ToSignOut, session_ends_at,
 };
 pub use signin::{
     Home, HomeApp, HomePlace, Installation, LINK_LASTS, NewInstallation, NewPasskey, SignInRefusal,

@@ -230,6 +230,10 @@ pub async fn vouch(
                 "Only an organization shows this address, of somebody who belongs to others too, so it cannot be vouched for:{list}\nIts admins can change what it shows, and whoever reads the mail that comes there would be able to sign in as that person everywhere. To count, the address has to come from the person. Where Hallkeep sends mail they show it themselves: on the page about how they sign in, at /ways-in, they have a code sent to it. Without mail, an admin ends their membership with \"hallkeep person end\" and invites them again at this address, and they accept that as who they are. Nothing was changed. [address_only_shown]"
             ))
         }
+        Vouched::Disabled(one) => Err(format!(
+            "{address} counts as the address of {}, who belongs to no organization any more and is disabled. Somebody who is disabled keeps their address, so nobody takes it over with an invitation or with your word. If you know that it is somebody else's now, take it back with \"hallkeep vouch {address} --take-back\", and then vouch for it again. Nothing was changed. [address_of_somebody_disabled]",
+            called(&one)
+        )),
         Vouched::Another => Err(format!(
             "Somebody else has shown at this moment that {address} is theirs, so nothing was changed. If you know better, take it back with \"hallkeep vouch {address} --take-back\", and then vouch for it again. [address_taken]"
         )),

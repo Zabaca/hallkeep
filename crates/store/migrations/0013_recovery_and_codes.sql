@@ -41,6 +41,12 @@ CREATE POLICY organization_starts_recovery ON jobs FOR INSERT WITH CHECK (
     organization_id IS NULL AND person_id IS NULL AND kind = 'send_recovery'
     AND data #>> '{started,organization}' = scope_organization()::text);
 
+-- Which passkey was shown in a session. Whoever joins another organization is asked about every other one.
+-- It is not a foreign key: a passkey that was removed says nothing any more, and the proof stays.
+ALTER TABLE session_proofs
+    ADD COLUMN passkey_id uuid,
+    ADD CHECK (passkey_id IS NULL OR method = 'passkey');
+
 -- What an address is found by. Behind the walls Postgres reads an index only for a comparison that it
 -- knows to tell nothing of the rows that are hidden, and `lower` is none of those: whoever looked for an
 -- address read everybody's. So it is in a column of its own, written the way it is compared.

@@ -5,7 +5,7 @@
 //! In between they may have to sign in. The link's hash waits in a pending request then, whose id
 //! stands in the addresses below in the place of the link.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use askama::Template;
 use axum::extract::rejection::{FormRejection, QueryRejection};
@@ -15,8 +15,9 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Form, Router};
 use hallkeep_core::{
-    Accepted, FullySignedIn, Invited, InvitedAs, Keeps, NewMeans, NewPasskey, NewPerson, Opens,
-    PendingRequest, PersonId, RequestId, Session, SignedInBy, Try, Visitor, day_and_time,
+    Accepted, FullySignedIn, Invited, InvitedAs, JustShown, Keeps, NewMeans, NewPasskey, NewPerson,
+    Opens, PendingRequest, PersonId, RequestId, Session, SignedInBy, ToJoin, Try, Visitor,
+    day_and_time,
 };
 use hallkeep_keys::{TokenHash, TokenKind};
 use serde::{Deserialize, Serialize};
@@ -24,7 +25,7 @@ use time::OffsetDateTime;
 use webauthn_rs::prelude::RegisterPublicKeyCredential;
 
 use crate::hashing::Sets;
-use crate::means::{New, NotFresh, code_to_show, fresh_to_change, new_password, who_is_fresh};
+use crate::means::{New, NotFresh, fresh_to_change, new_password, who_is_fresh};
 use crate::pages::{Frame, day, show, show_as};
 use crate::problem::{Problem, Told, WrongField};
 use crate::setup::wrong_title;
@@ -66,11 +67,11 @@ const NO_PASSWORD: Problem = told(&Told {
     detail: "Nothing was done, and the invitation still works. Open its link again and make a passkey: your fingerprint, face or screen lock is then all it takes.",
 });
 
-const UNSAID: Problem = told(&Told {
+const UNSEEN: Problem = told(&Told {
     status: StatusCode::CONFLICT,
-    code: "own_means_unsaid",
-    title: "First look at how you sign in",
-    detail: "You have not joined, because you did not say that you made your passkeys and your password yourself, or a new one was made just now. The invitation still works. Remove what you do not know on the page about how you sign in. Then open the invitation again.",
+    code: "own_means_unseen",
+    title: "Something new gets in as you",
+    detail: "It was made while this page was open. You have not joined, and nothing was changed. The invitation still works: load its page again and look at what is new.",
 });
 
 const SOMEONE_ELSE: Problem = told(&Told {
@@ -97,7 +98,6 @@ pub fn routes<S: Storage>() -> Router<App<S>> {
             "/invitation/{link}/password",
             get(password_page::<S>).post(password::<S>),
         )
-        .route("/invitation/{link}/address", post(show_address::<S>))
         .route("/invitation/{link}/start", post(start::<S>))
         .route("/invitation/{link}/finish", post(finish::<S>))
 }
@@ -146,47 +146,71 @@ struct JoinPage {
     /// They signed in too long ago to join without doing so again.
     signs_in_first: bool,
     makes_passkey: bool,
-    /// Nothing would be left for them to sign in with if they kept none of the other addresses.
-    needs_one: bool,
-    /// They kept none, and make a passkey for that.
-    keeps_none: bool,
-    /// They have shown that the address which was invited is theirs, so the organization's apps see it.
-    is_theirs: bool,
-    /// Somebody else has.
-    is_taken: bool,
-    sends_mail: bool,
-    /// What else lets somebody in as them, for them to say what of it is theirs.
-    opens: Opens,
+    /// What they are asked about.
+    asks: Vec<Row>,
+    /// Something of it is new since they were asked.
+    is_new: bool,
 }
 
-impl JoinPage {
-    fn made_one(&self) -> bool {
-        self.opens.passkeys + usize::from(self.opens.has_password) == 1
-    }
+/// What stops working, before it does.
+#[derive(Template)]
+#[template(path = "join_stops.html")]
+struct StopsPage {
+    frame: Frame,
+    link: String,
+    invited: Invited,
+    session: String,
+    /// What they were asked about and what they ticked, to go back with the button.
+    fields: Vec<String>,
+    stops: Vec<Row>,
+    makes_passkey: bool,
+}
 
-    /// Such as "2 passkeys and a password, the newest from 5 December 2026", when it is asked about, and
-    /// that moment for the box.
-    fn made(&self) -> Option<(String, i128)> {
-        let until = self.opens.made_until?;
-        let passkeys = match self.opens.passkeys {
-            0 => None,
-            1 => Some("A passkey".to_owned()),
-            more => Some(format!("{more} passkeys")),
-        };
-        let password = if passkeys.is_some() {
-            "a password"
-        } else {
-            "A password"
-        };
-        let password = self.opens.has_password.then(|| password.to_owned());
-        let all: Vec<_> = [passkeys, password].into_iter().flatten().collect();
-        let newest = if self.made_one() { "" } else { "the newest " };
-        let said = format!("{}, {newest}from {}", all.join(" and "), day(&until));
-        Some((said, until.unix_timestamp_nanos()))
-    }
+/// One thing that lets somebody in as them.
+struct Row {
+    key: String,
+    what: String,
+    more: String,
+}
 
-    fn until(&self) -> String {
-        day_and_time(self.invited.expires_at)
+impl Row {
+    fn of(one: &Opens) -> Self {
+        let (what, more) = match one {
+            Opens::Passkey(passkey) => {
+                let used = passkey.last_used_at.as_ref().map(day);
+                let used = used.map_or_else(
+                    || "never used".to_owned(),
+                    |day| format!("last used on {day}"),
+                );
+                let made = day(&passkey.created_at);
+                let more = format!("A passkey, made on {made}, {used}");
+                (passkey.name.clone(), more)
+            }
+            Opens::Password { since } => {
+                ("The password".to_owned(), format!("Set on {}", day(since)))
+            }
+            Opens::SecondStep {
+                since,
+                codes_made_at,
+            } => {
+                let codes = codes_made_at.map(|_| ", with its recovery codes");
+                let more = format!("Set up on {}{}", day(since), codes.unwrap_or_default());
+                ("The app that shows digits".to_owned(), more)
+            }
+            Opens::RecoveryCodes { made_at } => {
+                let more = format!("Made on {}", day(made_at));
+                ("The recovery codes".to_owned(), more)
+            }
+            Opens::Address { address, .. } => {
+                let more = "Whoever reads its mail can get in".to_owned();
+                (address.clone(), more)
+            }
+        };
+        Self {
+            key: one.key(),
+            what,
+            more,
+        }
     }
 }
 
@@ -226,10 +250,6 @@ async fn working<S: Storage>(
 struct Who {
     /// Sent by somebody new, in a browser where someone else is signed in.
     new: Option<String>,
-    /// Sent by someone who kept no other address, and needs a passkey then.
-    none: Option<String>,
-    /// They typed the right code, and the address counts as somebody else's.
-    taken: Option<String>,
 }
 
 async fn page<S: Storage>(
@@ -257,18 +277,6 @@ async fn back<S: Storage>(
     shown(&app, &here, request, &who).await
 }
 
-/// Where someone comes back to whose code was right for an address that counts as somebody else's. None when
-/// they were not about to join.
-pub async fn back_from_taken<S: Storage>(
-    app: &App<S>,
-    here: &Here,
-    asked: &Asked,
-) -> Result<Option<String>, Problem> {
-    let request = app.request(here, asked.request.as_deref()).await?;
-    let back = request.filter(|(_, request)| request.continue_at == BACK);
-    Ok(back.map(|(id, _)| here.link(&format!("{}&taken", onward(BACK, id, None)))))
-}
-
 async fn shown<S: Storage>(
     app: &App<S>,
     here: &Here,
@@ -290,55 +298,52 @@ async fn shown<S: Storage>(
             sends_mail: app.sends_mail,
         });
     };
-    let can = can_join(app, &invited, session.person).await?;
-    let needs_one = can.needs_passkey_alone && !can.needs_passkey;
-    let keeps_none = needs_one && who.none.is_some();
-    let signs_in_first = who_is_fresh(app, here).await?.is_err();
-    let home = app.storage.home(&session).await;
-    show(&JoinPage {
-        frame,
+    let fresh = who_is_fresh(app, here).await?.ok().map(|(_, full)| full);
+    let joins = to_join(app, &invited, session.person, fresh.as_ref()).await?;
+    let joins = fresh.map(|_| &joins);
+    show(&join_page(app, here, link, invited, &session, joins).await?)
+}
+
+/// `joins` is None for somebody who has to sign in again first, and is asked then.
+async fn join_page<S: Storage>(
+    app: &App<S>,
+    here: &Here,
+    link: String,
+    invited: Invited,
+    session: &Session,
+    joins: Option<&ToJoin>,
+) -> Result<JoinPage, Problem> {
+    let home = app.storage.home(session).await;
+    let asks: Vec<_> = joins
+        .iter()
+        .flat_map(|joins| &joins.opens)
+        .map(Row::of)
+        .collect();
+    Ok(JoinPage {
+        frame: Frame::of(here),
         link,
         invited,
         name: home.map_err(Problem::stored::<S>)?.name,
         session: session.id.as_uuid().to_string(),
-        signs_in_first,
-        makes_passkey: (can.needs_passkey || keeps_none) && !signs_in_first,
-        needs_one,
-        keeps_none,
-        is_theirs: can.is_theirs,
-        is_taken: who.taken.is_some() && !can.is_theirs,
-        sends_mail: app.sends_mail,
-        opens: can.opens,
+        signs_in_first: joins.is_none(),
+        // Whoever is asked about something is told on the next page, once it is known what is left.
+        makes_passkey: asks.is_empty()
+            && joins.is_some_and(|joins| joins.needs_passkey(&Keeps::default())),
+        asks,
+        is_new: false,
     })
 }
 
-/// What it is for someone who can join. See [`InvitedAs::CanJoin`].
-struct Can {
-    needs_passkey: bool,
-    needs_passkey_alone: bool,
-    is_theirs: bool,
-    opens: Opens,
-}
-
-async fn can_join<S: Storage>(
+async fn to_join<S: Storage>(
     app: &App<S>,
     invited: &Invited,
     person: PersonId,
-) -> Result<Can, Problem> {
-    let invited_as = app.storage.invited_as(invited, person).await;
+    by: Option<&FullySignedIn>,
+) -> Result<ToJoin, Problem> {
+    let invited_as = app.storage.invited_as(invited, person, by).await;
     match invited_as.map_err(Problem::stored::<S>)? {
         InvitedAs::MemberAlready => Err(MEMBER_ALREADY),
-        InvitedAs::CanJoin {
-            needs_passkey,
-            needs_passkey_alone,
-            is_theirs,
-            opens,
-        } => Ok(Can {
-            needs_passkey,
-            needs_passkey_alone,
-            is_theirs,
-            opens,
-        }),
+        InvitedAs::CanJoin(joins) => Ok(joins),
     }
 }
 
@@ -386,25 +391,42 @@ struct Pressed {
     ticked: Ticked,
 }
 
-/// The boxes that they ticked, by name. The script sends no two fields of one name, so each address has a
-/// name of its own.
+/// What they were asked about, and the boxes that they ticked. The script sends no two fields of one name, so
+/// each has a name of its own.
 #[derive(Default, Deserialize)]
 #[serde(transparent)]
 struct Ticked(HashMap<String, String>);
 
+const ASKED: &str = "asked-";
+const MINE: &str = "mine-";
+/// They were told what stops working.
+const SURE: &str = "sure";
+
 impl Ticked {
-    /// The value of the box about their passkeys and their password is when the newest was made. What
-    /// cannot be read is not ticked.
     fn keeps(&self) -> Keeps {
-        let names = self.0.keys();
-        let addresses = names.filter_map(|name| name.strip_prefix("mine-")?.parse().ok());
-        let made = self.0.get("made").and_then(|at| at.parse().ok());
-        let made = made.and_then(|at| OffsetDateTime::from_unix_timestamp_nanos(at).ok());
+        let with = |start: &str| -> BTreeSet<String> {
+            let keys = self.0.keys().filter_map(|name| name.strip_prefix(start));
+            keys.map(str::to_owned).collect()
+        };
         Keeps {
-            addresses: addresses.collect(),
-            made_until: made,
+            shown: with(ASKED),
+            mine: with(MINE),
         }
     }
+
+    fn is_sure(&self) -> bool {
+        self.0.contains_key(SURE)
+    }
+}
+
+/// The names under which a page sends the same again.
+fn fields(joins: &ToJoin, keeps: &Keeps) -> Vec<String> {
+    let keys = joins.opens.iter().map(Opens::key);
+    let names = keys.flat_map(|key| {
+        let mine = keeps.mine.contains(&key).then(|| format!("{MINE}{key}"));
+        [Some(format!("{ASKED}{key}")), mine]
+    });
+    names.flatten().collect()
 }
 
 /// For someone who signs in here already, also when it is as somebody else than who is signed in now.
@@ -441,41 +463,41 @@ async fn join<S: Storage>(
 ) -> Result<Response, Problem> {
     let Form(sent) = sent.map_err(|_| Problem::Unreadable)?;
     let here = here.of_form(&sent.form).ok_or(Problem::PageOver)?;
-    let (link, _) = working(&app, &here, &named).await?;
-    let full = match as_shown(&app, &here, &sent.session).await? {
-        Ok((_, full)) => full,
+    let (link, invited) = working(&app, &here, &named).await?;
+    let (session, full) = match as_shown(&app, &here, &sent.session).await? {
+        Ok(is) => is,
         Err(missing) => return first_shows(&app, &here, missing.page()?, link).await,
     };
-    let to = match accepted(&app, link, &full, &sent.ticked.keeps(), None).await? {
+    let joins = to_join(&app, &invited, full.person(), Some(&full)).await?;
+    let keeps = sent.ticked.keeps();
+    if joins.is_unseen(&keeps) {
+        let page = join_page(&app, &here, named, invited, &session, Some(&joins)).await?;
+        let page = JoinPage {
+            is_new: true,
+            ..page
+        };
+        return show_as(StatusCode::CONFLICT, &page);
+    }
+    let stops: Vec<_> = joins.lost(&keeps).into_iter().map(Row::of).collect();
+    let makes_passkey = joins.needs_passkey(&keeps);
+    if makes_passkey || !(stops.is_empty() || sent.ticked.is_sure()) {
+        return show(&StopsPage {
+            frame: Frame::of(&here),
+            link: named,
+            invited,
+            session: sent.session,
+            fields: fields(&joins, &keeps),
+            stops,
+            makes_passkey,
+        });
+    }
+    let to = match accepted(&app, link, &full, &keeps, None).await? {
         Accepted::SignedOut => return first_shows(&app, &here, SIGN_IN, link).await,
-        // Its page asks for one.
-        Accepted::NeedsPasskey => format!("/invitation/{named}?none"),
+        // Something was taken away at this moment, and the page asks for one.
+        Accepted::NeedsPasskey => format!("/invitation/{named}"),
         _ => "/".to_owned(),
     };
     Ok(Redirect::to(&here.link(&to)).into_response())
-}
-
-/// Sends a code to the address that was invited, by which they show that it is theirs, and has them come
-/// back to join.
-async fn show_address<S: Storage>(
-    State(app): State<App<S>>,
-    Extension(here): Extension<Here>,
-    Part(link): Part<String>,
-    sent: Result<Form<Pressed>, FormRejection>,
-) -> Result<Response, Problem> {
-    let Form(sent) = sent.map_err(|_| Problem::Unreadable)?;
-    let here = here.of_form(&sent.form).ok_or(Problem::PageOver)?;
-    let (link, invited) = working(&app, &here, &link).await?;
-    let full = match as_shown(&app, &here, &sent.session).await? {
-        Ok((_, full)) => full,
-        Err(missing) => return first_shows(&app, &here, missing.page()?, link).await,
-    };
-    can_join(&app, &invited, full.person()).await?;
-    let asked = Asked {
-        request: Some(comes_back(&app, &here, link).await?.to_string()),
-        ..Asked::default()
-    };
-    code_to_show(&app, &here, &full, &invited.address, &asked).await
 }
 
 /// Joins as someone who signs in here already. What is no fault of theirs comes back.
@@ -496,7 +518,7 @@ fn refused(accepted: Accepted) -> Result<Accepted, Problem> {
         Accepted::LinkOver => Err(OVER),
         Accepted::MemberAlready => Err(MEMBER_ALREADY),
         Accepted::IsKnown => Err(IS_KNOWN),
-        Accepted::Unsaid => Err(UNSAID),
+        Accepted::Unseen => Err(UNSEEN),
         Accepted::Joined | Accepted::NeedsPasskey | Accepted::SignedOut => Ok(accepted),
     }
 }
@@ -525,10 +547,10 @@ async fn start<S: Storage>(
             let person = full.person();
             let home = app.storage.home(&session).await;
             let called = home.map_err(Problem::stored::<S>)?.name;
-            let can = can_join(&app, &invited, person).await?;
+            let joins = to_join(&app, &invited, person, Some(&full)).await?;
             // Before their device makes one that would be for nothing.
-            if can.opens.is_unsaid(&keeps) {
-                return Err(UNSAID);
+            if joins.is_unseen(&keeps) {
+                return Err(UNSEEN);
             }
             let have = app.storage.passkey_ids(person, &here.site.domain);
             let have = have.await.map_err(Problem::stored::<S>)?;
@@ -588,6 +610,7 @@ async fn finish<S: Storage>(
             _ => Err(Problem::SignInAgain),
         };
     };
+    let by = JustShown::with(SignedInBy::Passkey, &passkey.credential_id);
     let new = NewPerson {
         id: person,
         name,
@@ -596,7 +619,7 @@ async fn finish<S: Storage>(
     let now = OffsetDateTime::now_utc();
     let joined = app.storage.join_as_new(link, &new, now).await;
     refused(joined.map_err(Problem::stored::<S>)?)?;
-    let session = here.start_session(&app, person, SignedInBy::Passkey, now);
+    let session = here.start_session(&app, person, by, now);
     Ok(go(&here.link("/"), session.await?.ok()))
 }
 

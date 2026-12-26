@@ -669,6 +669,7 @@ mod tests {
         ];
         (proven, 0_i64..1500, 0_i64..200).prop_map(|(proven, age, idle)| ProofRow {
             proven,
+            passkey: None,
             at: NOW - Duration::minutes(age),
             idle: Duration::minutes(idle),
         })

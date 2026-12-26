@@ -6,7 +6,7 @@ use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
-    Decision, Home, Missing, Next, OrganizationId, OwnMeans, PersonId, Proven,
+    Decision, Home, JustShown, Missing, Next, OrganizationId, OwnMeans, PersonId, Proven,
     RECOVERY_IS_SHOWN_FOR, Reason, Refused, Role, Session, SetUp, Show, SignedInBy, Try,
     decide_access, decide_inside,
 };
@@ -292,6 +292,7 @@ pub async fn passkey_finish<S: Storage>(
     }
     // It was used a moment ago, with their finger or PIN, so nobody is asked for it again at once.
     let proven = Proven::SignIn(SignedInBy::Passkey);
+    let proven = JustShown::with(proven, &passkey.credential_id);
     let (person, session) = (full.person(), full.session());
     let whole = here.step_up(&app, person, session, proven, now).await?;
     let asked = Asked {

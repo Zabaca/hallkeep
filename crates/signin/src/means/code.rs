@@ -17,9 +17,8 @@ use serde::Deserialize;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::invitations::back_from_taken;
 use crate::means::own::{Said, change, fresh, fresh_to_change};
-use crate::means::{GONE, NO_MAIL, TAKEN};
+use crate::means::{GONE, NO_MAIL};
 use crate::pages::{AskCodePage, CodePage, Frame, Wrong, show, show_as};
 use crate::problem::Problem;
 use crate::setup::wrong_address;
@@ -260,15 +259,7 @@ pub async fn verified<S: Storage>(
     app.storage.it_worked(attempt).await;
     let address = own.address;
     let shown = MeansChange::VerifyAddress { address };
-    if let Err(problem) = change(&app, &full, &shown).await {
-        let back = match &problem {
-            Problem::Told { told, .. } if told.code == TAKEN.code => {
-                back_from_taken(&app, &here, &asked).await?
-            }
-            _ => None,
-        };
-        return back.map_or(Err(problem), |to| Ok(Redirect::to(&to).into_response()));
-    }
+    change(&app, &full, &shown).await?;
     let to = Said::AddressShown.then_on(&app, &here, &asked).await?;
     Ok(Redirect::to(&to).into_response())
 }

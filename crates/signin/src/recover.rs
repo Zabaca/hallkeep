@@ -11,7 +11,7 @@ use axum::extract::rejection::QueryRejection;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
-    Mail, NewJob, NewMeans, OwnKey, RecoverWith, Recovering, SignedInBy, Try, Whose,
+    JustShown, Mail, NewJob, NewMeans, OwnKey, RecoverWith, Recovering, SignedInBy, Try, Whose,
     could_be_a_link, greeting,
 };
 use hallkeep_keys::{TokenHash, TokenKind, letter, recovery_asked};
@@ -355,9 +355,10 @@ pub async fn finish<S: Storage>(
         .site
         .passkeys
         .read_new(&answer.credential, &state, name)?;
+    let by = JustShown::with(SignedInBy::Passkey, &passkey.credential_id);
     let means = NewMeans::Passkey(passkey);
     let done_at = app.recover(&here, link, &found, means, keeps_old).await?;
-    let session = here.start_session(&app, found.person, SignedInBy::Passkey, done_at);
+    let session = here.start_session(&app, found.person, by, done_at);
     Ok(go(&here.link("/"), session.await?.ok()))
 }
 

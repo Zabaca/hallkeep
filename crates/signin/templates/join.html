@@ -1,34 +1,24 @@
 {% extends "door.html" %}
-{% macro show_address() %}{% if !is_theirs && !is_taken && sends_mail %}<form method="post" action="{{ frame.issuer }}/invitation/{{ link }}/address"><input type="hidden" name="form" value="{{ frame.form }}"><input type="hidden" name="session" value="{{ session }}"><button class="b">First send me a code</button></form>
-<p class="hint">Only for a mailbox of your own: whoever reads the mail that comes there can get in as you from then on. Never tell the digits to anyone.</p>
-{% endif %}{% endmacro %}
-{% macro mine() %}{% if !opens.addresses.is_empty() %}<fieldset class="f choice asked">
-<legend>What else lets somebody in as you</legend>
-<p class="hint">It would open what you have at {{ invited.to }} too. An admin elsewhere can have set it up, so tick only what is really yours.</p>
-{% if !keeps_none %}{% for (id, address) in &opens.addresses %}<label><input type="checkbox" name="mine-{{ id }}" value="yes"><span><b class="address">{{ address }}</b><small>This is mine, and only I read its mail.</small></span></label>
-{% endfor %}{% endif %}{% if let Some((made, at)) = self.made() %}<label><input type="checkbox" name="made" value="{{ at }}" required><span>{{ made }}<small>I made {% if self.made_one() %}it{% else %}all of this{% endif %} myself. If not, first <a href="{{ frame.issuer }}/ways-in">remove what is not yours</a>.</small></span></label>
-{% endif %}</fieldset>
-{% if !keeps_none %}<p class="hint">An address that you do not tick stops counting as yours. No app is told it, and wherever else you are signed in, you are signed out.{% if sends_mail %} A code can show it again at any time.{% endif %}{% if needs_one %} If you tick none, nothing is left for you to sign in with, and you make a passkey first.{% endif %}</p>
-{% endif %}{% endif %}{% endmacro %}
 {% block script %}{% if makes_passkey %}<script src="/assets/{{ frame.assets }}/scripts/passkey.js" defer></script>{% endif %}{% endblock %}
 {% block title %}Join {{ invited.to }}{% endblock %}
 {% block question %}Join {{ invited.to }} as {{ name }}?{% endblock %}
-{% block more %}<p class="lede">This invitation is for <b class="address">{{ invited.address }}</b>. It works until {{ self.until() }}.</p>{% endblock %}
+{% block more %}<p class="lede">This invitation is for <b class="address">{{ invited.address }}</b>.</p>{% endblock %}
 {% block note %}You have not joined yet. Is the invitation not for you? Close this page.{% endblock %}
 {% block answer %}
-{% if is_taken %}<p class="note" role="status"><b>Your code was right, and yet {{ invited.address }} is not yours here</b>Somebody has shown before that it is theirs. Was that you? Then sign in as you did that time: choose "I am not {{ name }}" below. If not, you can still join, and ask whoever invited you to show another address of yours.</p>
-{% endif %}<p class="big">You are signed in as <b>{{ name }}</b>. If you join, {{ invited.to }} decides what opens for you there.</p>
-<p>{% if is_taken %}Its apps will see no address of yours for now.{% else if is_theirs %}Its apps will see your address {{ invited.address }}. Whoever reads the mail that comes there can get in as you.{% else if sends_mail %}Its apps will see no address until you have shown that <b class="address">{{ invited.address }}</b> is yours. A code by email shows it, now or later on the page about how you sign in.{% else %}Its apps will see no address until you have shown that <b class="address">{{ invited.address }}</b> is yours. Whoever runs Hallkeep can say that it is.{% endif %}</p>
-{% if makes_passkey %}<form data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/invitation/{{ link }}" data-form="{{ frame.form }}" novalidate>
+{% if is_new %}<p class="note" role="alert"><b>Something here is new</b>You have not joined yet, and nothing was changed. Look at the list again.</p>
+{% endif %}{% if makes_passkey %}<form data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/invitation/{{ link }}" data-form="{{ frame.form }}" novalidate>
 <input type="hidden" name="session" value="{{ session }}">
-{% call mine() %}{% endcall %}<p>{% if keeps_none %}You ticked no other address, so nothing would be left for you to sign in with. You get in with a passkey from then on. <a href="{{ frame.issuer }}/invitation/{{ link }}">Tick one after all</a>{% else %}{{ invited.to }} lets people in with a passkey only, and you have none yet.{% endif %}</p>
+<p>{{ invited.to }} lets people in with a passkey, and you have none yet.</p>
 {% include "trouble.html" %}
 <button class="b yes key">{% include "key.html" %}<span>Make a passkey and join<small>Your fingerprint, face or screen lock</small></span></button>
 </form>
-<div class="stack">{% call show_address() %}{% endcall %}</div>
-{% else %}<div class="stack">
-<form method="post" action="{{ frame.issuer }}/invitation/{{ link }}/join"><input type="hidden" name="form" value="{{ frame.form }}"><input type="hidden" name="session" value="{{ session }}">{% if !signs_in_first %}{% call mine() %}{% endcall %}{% endif %}<button class="b yes">{% if signs_in_first %}Sign in again to join{% else %}Join as {{ name }}{% endif %}</button></form>
-{% call show_address() %}{% endcall %}</div>
+{% else %}<form method="post" action="{{ frame.issuer }}/invitation/{{ link }}/join"><input type="hidden" name="form" value="{{ frame.form }}"><input type="hidden" name="session" value="{{ session }}">
+{% if !asks.is_empty() %}<fieldset class="f choice asked">
+<legend>What of this is yours?</legend>
+<p class="hint">Each of these gets somebody in as you. What you do not tick stops working.</p>
+{% for row in &asks %}<input type="hidden" name="asked-{{ row.key }}" value="yes"><label><input type="checkbox" name="mine-{{ row.key }}" value="yes"><span><b class="address">{{ row.what }}</b><small>{{ row.more }}</small></span></label>
+{% endfor %}</fieldset>
+{% endif %}<div class="stack"><button class="b yes">{% if signs_in_first %}Sign in again to join{% else %}Join as {{ name }}{% endif %}</button></div></form>
 {% endif %}<details class="other">
 <summary>I am not {{ name }}</summary>
 <div class="stack">
