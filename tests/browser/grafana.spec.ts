@@ -337,7 +337,7 @@ test("Grafana gets the address that its organization shows, once a code has show
   await page.goto(linkIn(hallkeepRun(`person invite ${work} --by-hand`)));
   await page.getByRole("button", { name: "Join as Kim Lund" }).click();
   await page.waitForURL("**/console**");
-  await page.goto("/ways-in");
+  await page.goto(`${hallkeep}/ways-in`);
   const shown = page.getByRole("listitem").filter({ hasText: work });
   await shown.getByRole("button", { name: "Send a code to it" }).click();
   await page.getByLabel("The six digits").fill(await mailbox.digits(work));
