@@ -1352,6 +1352,9 @@ mod tests {
 
     /// Postgres can have counted when there was nothing. Upkeep then reads what is over a few times, and
     /// not once more for each row.
+    ///
+    /// Not so where it knows the values from before and counted no rows after: whether a sign-in still hangs
+    /// on a session is then looked up in a wrong index, once for each. That is over with the next count.
     #[tokio::test]
     async fn upkeep_reads_no_table_again_and_again_whatever_postgres_counted() {
         const MANY: u32 = 1_500;

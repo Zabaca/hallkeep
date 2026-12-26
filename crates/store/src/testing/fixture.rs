@@ -121,22 +121,30 @@ impl Fixture {
         .await;
     }
 
-    /// Puts so many more rows into every table, each like one that is there.
+    /// Postgres counts no table by itself from here on. Where a test takes long, it would do so in the
+    /// middle, and find other ways than the next time.
     #[cfg(test)]
-    pub(crate) async fn fill_all(&self, many: u32) {
-        self.database.run(include_str!("fill.sql")).await;
-        self.database.run(format!("CALL public.fill({many})")).await;
-    }
-
-    /// Makes Postgres believe that it counted so many rows on so many pages, in each table and index. It
-    /// goes by that until it counts again, however many there are, and here it never does.
-    #[cfg(test)]
-    pub(crate) async fn count_as(&self, rows: u32, pages: u32, of_indexes: u32) {
+    async fn stop_counting(&self) {
         let by_itself = "DO $$ DECLARE t text; BEGIN
             FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = 'hallkeep' LOOP
                 EXECUTE format('ALTER TABLE hallkeep.%I SET (autovacuum_enabled = off)', t);
             END LOOP; END $$";
         self.database.run(by_itself).await;
+    }
+
+    /// Puts so many more rows into every table, each like one that is there.
+    #[cfg(test)]
+    pub(crate) async fn fill_all(&self, many: u32) {
+        self.stop_counting().await;
+        self.database.run(include_str!("fill.sql")).await;
+        self.database.run(format!("CALL public.fill({many})")).await;
+    }
+
+    /// Makes Postgres believe that it counted so many rows on so many pages, in each table and index. It
+    /// goes by that until it counts again, however many there are.
+    #[cfg(test)]
+    pub(crate) async fn count_as(&self, rows: u32, pages: u32, of_indexes: u32) {
+        self.stop_counting().await;
         let counted = format!(
             "SELECT pg_restore_relation_stats('schemaname', n.nspname::text, 'relname', c.relname::text,
                 'relpages', CASE c.relkind WHEN 'i' THEN {of_indexes} ELSE {pages} END, 'reltuples', {rows}::real)
