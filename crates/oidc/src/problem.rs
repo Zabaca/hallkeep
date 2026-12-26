@@ -4,12 +4,15 @@
 use axum::Json;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use hallkeep_core::{AppId, CodeOf, ConnectedApp, Event, Mention, Outage, PersonId, RequestFault};
+use hallkeep_core::{
+    AppId, AskedAt, CameAs, CodeOf, Event, Mention, Outage, RequestFault, ToldApp,
+};
+use hallkeep_keys::NoKeys;
 use serde::Serialize;
 use time::Duration;
 use uuid::Uuid;
 
-use crate::parameters::cleaned;
+use crate::parameters::{cleaned, cleaned_address, cleaned_client_id, known_words};
 
 /// What is wrong with what an app sent.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,8 +26,8 @@ pub struct Wrong {
     /// A box, which keeps the whole small enough to be an error.
     sent: Option<Box<str>>,
     allowed: Vec<String>,
-    /// Whom to name in the audit log.
-    pub person: Option<PersonId>,
+    /// Whom to name in the audit log, where they are known.
+    pub person: Option<Box<CameAs>>,
     /// The sign-in that it is about, as the app knows it.
     sign_in: Option<Uuid>,
 }
@@ -46,12 +49,23 @@ impl Wrong {
         Self::new(RequestFault::Unreadable, "invalid_request", detail)
     }
 
-    /// What was wrong, for the audit log only.
+    /// What an app sent, for the audit log only: the words of it that are among these.
+    pub fn sent_words(self, sent: &str, known: &[&str]) -> Self {
+        self.sent(&known_words(sent, known))
+    }
+
+    /// What was wrong, in words of our own, for the audit log only. What an app sent goes through
+    /// [`Self::sent_words`], [`Self::sent_client_id`] or [`Self::instead_of`].
     pub fn sent(self, sent: &str) -> Self {
         Self {
             sent: Some(cleaned(sent).into()),
             ..self
         }
+    }
+
+    /// The client_id that was wrong, for the audit log only.
+    pub fn sent_client_id(self, sent: &str) -> Self {
+        self.sent(&cleaned_client_id(sent))
     }
 
     /// What would have been right, for the audit log only.
@@ -62,31 +76,55 @@ impl Wrong {
         }
     }
 
-    pub fn by(self, person: PersonId) -> Self {
+    /// An address that was not one of these, for the audit log only.
+    pub fn instead_of(self, sent: &str, registered: &[String]) -> Self {
         Self {
-            person: Some(person),
+            sent: Some(cleaned_address(sent, registered).into()),
+            ..self.allowed(registered)
+        }
+    }
+
+    /// Whose request it was, as far as an organization may know.
+    pub fn by(self, person: Option<CameAs>) -> Self {
+        Self {
+            person: person.map(Box::new),
             ..self
         }
     }
 
-    /// The sign-in to `app` that it is about. Who it was is told to the app's owner only when they
-    /// came through that organization.
-    pub fn about(self, of: CodeOf, app: &ConnectedApp) -> Self {
+    /// The sign-in that it is about. Whoever writes it down sees to it that only the organization they
+    /// came through is told who it was.
+    pub fn about(self, of: CodeOf) -> Self {
         Self {
-            person: (of.organization == app.owner).then_some(of.person),
             sign_in: Some(of.sid),
-            ..self
+            ..self.by(Some(CameAs {
+                person: of.person,
+                through: of.organization,
+            }))
         }
     }
 
-    pub fn event(&self, app: Option<Mention<AppId>>) -> Event {
+    /// For the audit log. `is_told` is whether the app hears of it, and not only the person on a page.
+    pub fn event(&self, app: Option<Mention<AppId>>, asked_at: AskedAt, is_told: bool) -> Event {
         Event::AppRequestRefused {
             app,
             why: self.why,
             sign_in: self.sign_in,
             sent: self.sent.as_deref().map(str::to_owned),
             allowed: self.allowed.clone(),
+            asked_at: Some(asked_at),
+            told_app: is_told.then(|| ToldApp {
+                error: self.error.to_owned(),
+                detail: self.detail.clone(),
+            }),
         }
+    }
+}
+
+impl Wrong {
+    /// What was sent, as it may be shown, and what would have been right.
+    pub fn beside(&self) -> (Option<&str>, &[String]) {
+        (self.sent.as_deref(), &self.allowed)
     }
 }
 
@@ -112,6 +150,9 @@ pub enum PageProblem {
     },
     /// The request was answered, is too old, or was begun in another browser.
     RequestOver,
+    /// Someone tries an app that is not theirs to look after, or that does not exist. Which of the two is
+    /// not said.
+    NotToTry,
     /// Too many sign-ins were begun from one place.
     TooManyTries {
         wait: Duration,
@@ -157,6 +198,15 @@ impl Failed {
         Self {
             outage: None,
             reference,
+        }
+    }
+
+    /// Without a reference: nothing is wrong yet, or the log says what is each minute.
+    pub fn without_keys(why: NoKeys) -> Self {
+        tracing::warn!("a sign-in to an app could not go on: {why}");
+        Self {
+            outage: Some(why.outage()),
+            reference: None,
         }
     }
 
@@ -218,7 +268,21 @@ impl IntoResponse for AppProblem {
             Self::Failed(failed) => {
                 let reference = failed.reference.as_deref();
                 match failed.outage {
-                    Some(_) => (unavailable, "temporarily_unavailable", LATER, reference),
+                    Some(Outage::Starting) => (
+                        unavailable,
+                        "temporarily_unavailable",
+                        "Hallkeep is still starting. Try again in a moment.",
+                        reference,
+                    ),
+                    Some(Outage::KeyClosed) => (
+                        unavailable,
+                        "server_error",
+                        "Hallkeep cannot sign anyone in to an app: its signing key does not open. Whoever runs Hallkeep has to look at it, and its log says what to do.",
+                        reference,
+                    ),
+                    Some(Outage::Away | Outage::Busy) => {
+                        (unavailable, "temporarily_unavailable", LATER, reference)
+                    }
                     None => (
                         StatusCode::INTERNAL_SERVER_ERROR,
                         "server_error",
@@ -245,6 +309,11 @@ impl IntoResponse for AppProblem {
             Self::TooManyTries(wait) => {
                 headers.insert(header::RETRY_AFTER, wait.whole_seconds().max(1).into());
             }
+            Self::Failed(failed) => {
+                if let Some(wait) = failed.outage.and_then(Outage::retry_after) {
+                    headers.insert(header::RETRY_AFTER, wait.into());
+                }
+            }
             _ => {}
         }
         response
@@ -267,7 +336,9 @@ mod tests {
     #[test]
     fn what_was_sent_is_cleaned_before_it_is_written_down() {
         let wrong = Wrong::unreadable("a").sent("b\n\u{202e}c").allowed(["d"]);
-        let Event::AppRequestRefused { sent, allowed, .. } = wrong.event(None) else {
+        let Event::AppRequestRefused { sent, allowed, .. } =
+            wrong.event(None, AskedAt::Token, true)
+        else {
             panic!("another event");
         };
         assert_eq!(

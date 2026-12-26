@@ -9,7 +9,7 @@ use futures_util::stream;
 use hallkeep_core::{
     Acting, Actor, AppId, ApprovalId, Change, Entry, EntryFilter, EntryId, Event, GroupId, Holder,
     KeyId, Listed, MembershipId, Mention, Named, NotAllowed, OrganizationId, Page, Permission,
-    PlanId, Proven, RequestFault, SecondStep, SignInRefusal, SignedInBy, Through, decide_inside,
+    PlanId, Proven, RequestFault, SecondStep, SignInRefusal, Through, ToldApp, decide_inside,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -203,7 +203,8 @@ pub struct Details {
     /// What was wrong with what an app sent, or why nobody was signed in.
     #[schema(nullable = false, example = "redirect_address")]
     why: Option<String>,
-    /// The sign-in that a wrong request was about, as the app knows it: `sid` in its tokens.
+    /// The sign-in to the app that it is about, as the app knows it: `sid` in its tokens. Everything that
+    /// is in the log about the same one is found by it, with `about`.
     sign_in: Option<Uuid>,
     /// What the app sent that was wrong. It is cut, and never a secret, a code or a token.
     sent: Option<String>,
@@ -216,6 +217,16 @@ pub struct Details {
     /// What it asked for and was not told: `email`, when the person has shown no address to be theirs.
     #[schema(nullable = false)]
     without: Option<Vec<String>>,
+    /// How the person had signed in, as the app is told: `passkey`, `password`, `email_code`,
+    /// `outside_login`, `totp` or `recovery_code`.
+    #[schema(nullable = false, example = json!(["passkey"]))]
+    with: Option<Vec<String>>,
+    /// Where the app came with a wrong request: `sign_in`, `token`, `refresh`, `revocation`,
+    /// `introspection` or `sign_out`.
+    #[schema(nullable = false, example = "sign_in")]
+    asked_at: Option<String>,
+    #[schema(nullable = false)]
+    told_app: Option<ToldAppShown>,
     // 10b
     /// What was tried too often, and how many of the tries were not looked at.
     #[schema(nullable = false, example = "password")]
@@ -252,6 +263,26 @@ pub struct Details {
     approval: Option<Uuid>,
     #[schema(nullable = false)]
     approved: Option<bool>,
+}
+
+/// What the app was answered.
+#[derive(Serialize, ToSchema)]
+#[schema(as = ToldApp)]
+pub struct ToldAppShown {
+    /// The standard's name for it.
+    #[schema(example = "invalid_request")]
+    error: String,
+    #[schema(example = "This redirect_uri is not one of the app's.")]
+    detail: String,
+}
+
+impl From<ToldApp> for ToldAppShown {
+    fn from(told: ToldApp) -> Self {
+        Self {
+            error: told.error,
+            detail: told.detail,
+        }
+    }
 }
 
 /// With a role it is the person, and with access it is one of the two others.
@@ -316,6 +347,13 @@ impl From<Entry> for EntryShown {
             // It is stored with what was missing, and one word is easier to decide by.
             details.insert("reason".to_owned(), reason.code().into());
         }
+        if let (Some(Event::AppOpened { with, .. }), Some(details)) =
+            (&event, details.as_object_mut())
+            && !with.is_empty()
+        {
+            let with: Vec<_> = with.iter().map(|proven| proven.name()).collect();
+            details.insert("with".to_owned(), with.into());
+        }
         Self {
             sentence: sentence(who, &entry.kind, event.as_ref()),
             id: entry.id.as_uuid(),
@@ -371,15 +409,10 @@ fn with(role: &Option<String>) -> String {
 fn did(event: &Event) -> String {
     let app = |app: &Mention<AppId>| format!("the app {}", app.title);
     match event {
-        Event::SessionStarted { by } => format!("signed in with {}", way(*by)),
-        Event::SessionSteppedUp { with } => format!(
-            "also proved who they are with {}",
-            match with {
-                Proven::SignIn(by) => way(*by),
-                Proven::SecondStep(SecondStep::Totp) => "a code from their phone",
-                Proven::SecondStep(SecondStep::RecoveryCode) => "a recovery code",
-            }
-        ),
+        Event::SessionStarted { by } => format!("signed in with {}", way_in(by.method())),
+        Event::SessionSteppedUp { with } => {
+            format!("also proved who they are with {}", proof(with))
+        }
         Event::SessionEnded => "signed out".to_owned(),
         Event::SignInRefused { why } => format!(
             "was not signed in: {}",
@@ -436,7 +469,9 @@ fn did(event: &Event) -> String {
             }
             said
         }
-        Event::AppRefused { app: one, reason } => format!(
+        Event::AppRefused {
+            app: one, reason, ..
+        } => format!(
             "was not let in to {} ({})",
             app(one),
             reason.code().replace('_', " ")
@@ -515,15 +550,17 @@ fn did(event: &Event) -> String {
             app: one,
         } => {
             let at = one.as_ref().map(|one| format!(" at {}", app(one)));
-            format!(
-                "did not look at {count} tries{} ({})",
-                at.unwrap_or_default(),
-                what.replace('_', " ")
-            )
+            let did = match what.as_str() {
+                // Each of them was looked at, and has no entry of its own.
+                "app_request" | "app_refused" => format!("counted {count} more refusals"),
+                _ => format!("did not look at {count} tries"),
+            };
+            let what = what.replace('_', " ");
+            format!("{did}{} ({what})", at.unwrap_or_default())
         }
         // 11
-        Event::AppSignedOut { app: one } => format!("was signed out of {}", app(one)),
-        Event::RefreshReplayed { app: one } => format!(
+        Event::AppSignedOut { app: one, .. } => format!("was signed out of {}", app(one)),
+        Event::RefreshReplayed { app: one, .. } => format!(
             "was signed out of {}, which sent a refresh token that had been replaced, so it may be stolen",
             app(one)
         ),
@@ -657,12 +694,22 @@ fn did(event: &Event) -> String {
     }
 }
 
-fn way(by: SignedInBy) -> &'static str {
+/// What somebody proved who they are with.
+pub(crate) fn proof(with: &Proven) -> &'static str {
+    match with {
+        Proven::SignIn(by) => way_in(by.method()),
+        Proven::SecondStep(SecondStep::Totp) => "a code from their phone",
+        Proven::SecondStep(SecondStep::RecoveryCode) => "a recovery code",
+    }
+}
+
+pub(crate) fn way_in(by: hallkeep_core::Method) -> &'static str {
+    use hallkeep_core::Method;
     match by {
-        SignedInBy::Passkey => "a passkey",
-        SignedInBy::Password => "a password",
-        SignedInBy::EmailCode => "a code from an email",
-        SignedInBy::OutsideLogin(_) => "an outside login",
+        Method::Passkey => "a passkey",
+        Method::Password => "a password",
+        Method::EmailCode => "a code from an email",
+        Method::OutsideLogin => "an outside login",
     }
 }
 
@@ -680,7 +727,7 @@ fn kind(value: &Value) -> Read<String> {
 
 /// As somebody types it who was told it: in small letters, without the hyphen, or with one of the
 /// letters that a reference never has because they look like a digit.
-fn reference(value: &Value) -> Read<String> {
+pub(crate) fn reference(value: &Value) -> Read<String> {
     let sent = text(value)?.trim().replace('-', "").to_ascii_uppercase();
     let mut sent = sent.replace('O', "0").replace(['I', 'L'], "1");
     if sent.len() == 8 && sent.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
@@ -981,6 +1028,8 @@ mod tests {
             sign_in: None,
             sent: None,
             allowed: Vec::new(),
+            asked_at: None,
+            told_app: None,
         };
         let sent = |allowed: &[&str]| Event::AppRequestRefused {
             app: Some(app.clone()),
@@ -988,11 +1037,15 @@ mod tests {
             sign_in: None,
             sent: Some("https://b.example.com".to_owned()),
             allowed: allowed.iter().map(|one| (*one).to_owned()).collect(),
+            asked_at: None,
+            told_app: None,
         };
         let opened = |without: &[&str]| Event::AppOpened {
             app: app.clone(),
             scopes: vec!["openid".to_owned()],
             without: without.iter().map(|one| (*one).to_owned()).collect(),
+            sign_in: None,
+            with: Vec::new(),
         };
         for (event, said) in [
             (
@@ -1034,6 +1087,8 @@ mod tests {
                     sign_in: None,
                     sent: None,
                     allowed: Vec::new(),
+                    asked_at: None,
+                    told_app: None,
                 },
                 "ops was not signed in to the app Wiki: it asked for someone else.",
             ),
@@ -1044,6 +1099,8 @@ mod tests {
                     sign_in: None,
                     sent: Some("mfa".to_owned()),
                     allowed: vec!["phr".to_owned()],
+                    asked_at: None,
+                    told_app: None,
                 },
                 "ops was not signed in to the app Wiki: it insists on another way of signing in. It sent \"mfa\", and may send \"phr\".",
             ),
@@ -1054,6 +1111,8 @@ mod tests {
                     sign_in: None,
                     sent: None,
                     allowed: Vec::new(),
+                    asked_at: None,
+                    told_app: None,
                 },
                 "ops was not signed out by the app Wiki: what it sent was wrong (sign out hint).",
             ),

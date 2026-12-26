@@ -287,7 +287,12 @@ impl Api {
 
 /// A request to a route that is right in every way, with these ids wherever it names something.
 fn asked(route: &Route<Store>, ids: &BTreeMap<&str, String>, organization: &str) -> Asked {
-    let mut path = route.whole_path().replace("{organization}", organization);
+    let mut path = route.whole_path();
+    let mut queries = PARTS.iter().flat_map(|part| part.queries);
+    if let Some((_, query)) = queries.find(|(id, _)| *id == route.id) {
+        path = format!("{path}?{query}");
+    }
+    path = path.replace("{organization}", organization);
     for (name, id) in ids {
         path = path.replace(&format!("{{{name}}}"), id);
     }
@@ -429,7 +434,13 @@ async fn no_route_reaches_another_organization() {
             .iter()
             .filter(|one| ids_a.contains_key(one.name))
         {
-            let path = format!("{}?{}={}", asked_b.path, one.name, ids_a[one.name]);
+            // This one thing is the other's, and all else is their own.
+            let mut mixed = ids_b.clone();
+            mixed.insert(one.name, ids_a[one.name].clone());
+            let mut path = asked(route, &mixed, &ids_b["organization"]).path;
+            if !path.contains('?') {
+                path = format!("{path}?{}={}", one.name, ids_a[one.name]);
+            }
             let said = api.get(&path, &admin_b).await;
             assert_eq!(said.status, 404, "{path}: {}", said.text);
         }
@@ -1939,6 +1950,7 @@ async fn a_group_has_members_and_a_list_goes_on_where_it_stopped() {
             break;
         };
         after = format!("&after={next}");
+        assert!(all.len() < 100, "the list never ends");
     }
     assert_eq!(all, [chief.clone(), member.clone(), shared]);
     assert_eq!(ids(&format!("{people}?ended=true")).await.len(), 4);
@@ -2122,6 +2134,7 @@ async fn a_caller_who_asks_too_much_is_told_to_wait_and_others_are_not() {
         == Ok(MayTry::Now)
     {
         asked += 1;
+        assert!(asked <= ASKS.at_once, "one key may ask for ever");
     }
     assert_eq!(asked, ASKS.at_once);
     let held = api.get("/api/v1/me", &one).await;
@@ -3072,6 +3085,7 @@ async fn the_log_is_exported_whole_with_an_entry_on_each_line() {
             break;
         };
         after = format!("&after={next}");
+        assert!(listed.len() < 10_000, "the list never ends");
     }
     assert_eq!(&listed, lines);
 

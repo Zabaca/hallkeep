@@ -1391,7 +1391,7 @@ mod tests {
 
     use super::*;
     use crate::manage::tests::{agent, inside};
-    use crate::testing::{Fixture, Member as Person, Side};
+    use crate::testing::{Fixture, Member as Person, Side, within_a_minute};
     use crate::{NewOrganization, Vouched};
 
     const WITH_LOGIN: &str = "UPDATE mail_settings SET login = 'hallkeep', password = 'sealed'";
@@ -1534,7 +1534,7 @@ mod tests {
                     }
                 });
             }
-            let all = all.join_all().await;
+            let all = within_a_minute("50 who join", all.join_all()).await;
             let joined = all.iter().filter(|one| **one == Accepted::Joined).count();
             assert_eq!(joined, 1, "{all:?}");
             let others = [

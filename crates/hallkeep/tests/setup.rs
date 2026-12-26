@@ -25,9 +25,17 @@ async fn an_empty_database_becomes_an_organization_with_its_owner_signed_in() {
     assert!(page.body.contains("This address is permanent."));
     assert!(page.body.contains(ISSUER));
 
+    // The first signing key takes a while, as on a small machine.
+    let slowly = "CREATE FUNCTION slowly() RETURNS trigger LANGUAGE plpgsql AS
+            $$ BEGIN PERFORM pg_sleep(1); RETURN NEW; END $$;
+        CREATE TRIGGER slowly BEFORE INSERT ON signing_keys
+            FOR EACH ROW EXECUTE FUNCTION slowly()";
+    server.database.run(slowly).await;
     let mut passkey = Passkey::new();
     let done = browser.make(&first, owner(), &mut passkey).await;
     assert_eq!(done.onward(), "/");
+    // Setup is not done before it is there, so that the first app can sign someone in.
+    assert_eq!(browser.get("/oauth/keys").await.status, 200);
     let apps = browser.get("/apps").await;
     assert_eq!(apps.status, 200);
     for shown in ["Robin Vega", "owner of Northwind Dental"] {
@@ -38,14 +46,7 @@ async fn an_empty_database_becomes_an_organization_with_its_owner_signed_in() {
         server.database.value(made).await,
         "https://login.example.com login.example.com"
     );
-    // The issuer has keys to sign with at once, and not only after the hourly look.
     let keys = "SELECT count(*) FROM signing_keys WHERE state = 'active'";
-    for _ in 0..100 {
-        if server.database.value(keys).await == "1" {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
     assert_eq!(server.database.value(keys).await, "1");
 
     // Now there is no setup: not with this link, not with the second, and no third is made.

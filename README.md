@@ -28,6 +28,8 @@ docker compose run --rm -T --no-deps --user 65532 --volume hallkeep_key-ring:/ke
 docker compose restart hallkeep
 ```
 
+When there is no copy, [docs/signing-key.md](docs/signing-key.md) says how to go on, and what is lost.
+
 [examples/grafana](examples/grafana/README.md) goes on from here: it adds a real Grafana to this Hallkeep, which people then sign in to with their passkey.
 
 An app that has no sign-in of its own can be closed too: the proxy in front of it asks Hallkeep about each request. [docs/front-check](docs/front-check/README.md) has the configuration for nginx, Caddy, Traefik and Envoy.
