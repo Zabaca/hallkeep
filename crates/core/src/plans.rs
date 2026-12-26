@@ -568,6 +568,15 @@ pub struct AppMade {
     pub client_id: String,
 }
 
+/// An app whose refresh tokens go on working from then on when someone signs out of Hallkeep, or do so no
+/// more. Each sign-in to it keeps what counted when it began.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Outlasting {
+    pub name: String,
+    pub title: String,
+    pub from_now_on: bool,
+}
+
 /// What came of [`work_out`].
 #[derive(Clone, Debug)]
 pub struct Planned {
@@ -607,6 +616,8 @@ pub struct Tells {
     /// id when it is made.
     #[serde(default)]
     pub made: Vec<AppMade>,
+    #[serde(default)]
+    pub outlasting: Vec<Outlasting>,
     /// New apps that nobody can open yet, though they are on.
     #[serde(default)]
     pub without_access: Vec<String>,
@@ -615,7 +626,7 @@ pub struct Tells {
     pub without_proxy_key: Vec<String>,
     /// Whether only an owner can apply it.
     pub needs_owner: bool,
-    /// Whether it takes something away from someone or something.
+    /// Whether it takes something away from someone, or something that an app could do before stops.
     pub takes_away: bool,
 }
 

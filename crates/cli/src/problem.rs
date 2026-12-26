@@ -281,6 +281,8 @@ fn command_for(request: &str) -> Option<String> {
     let (method, path) = request.split_once(' ')?;
     let inside = path.strip_prefix("/api/v1/organizations/")?;
     let (_, path) = inside.split_once('/')?;
+    // Where the server means any of several.
+    let path = path.replace("{app}", "APP");
     let parts: Vec<_> = path.split('/').collect();
     Some(match (method, parts.as_slice()) {
         ("GET", ["people"]) => "hallkeep person list".to_owned(),
@@ -341,6 +343,10 @@ mod tests {
                 "Send \"--idle-minutes\" with a value that can be met.",
             ),
             ("\"GET /api/v1/unheard-of\"", "\"GET /api/v1/unheard-of\""),
+            (
+                "Use \"POST /api/v1/organizations/northwind/apps/{app}/secret\" for each.",
+                "Use \"hallkeep app new-secret APP\" for each.",
+            ),
             ("Leave it out.", "Leave it out."),
             (
                 "A smaller \"limit\", or a later \"from\".",

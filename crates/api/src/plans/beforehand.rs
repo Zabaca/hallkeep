@@ -1,9 +1,9 @@
 //! What a plan warns of: what comes with a change and does not show in it. Each of these is said in the
 //! help of the same change by itself as well, and whoever writes a new one there adds it here.
 
-use hallkeep_core::{Change, Does, Kind, PlanEntry};
+use hallkeep_core::{Change, Does, Kind, Outlasting, PlanEntry};
 
-use super::words::{NAMED, called, listed, quoted};
+use super::words::{NAMED, called, first_of, listed, quoted};
 use crate::shown::Note;
 
 struct Warning {
@@ -17,7 +17,7 @@ struct Warning {
     fix: &'static str,
 }
 
-const WARNINGS: [Warning; 12] = [
+const WARNINGS: [Warning; 11] = [
     Warning {
         code: "log_shortened",
         kind: Kind::Organization,
@@ -110,17 +110,6 @@ const WARNINGS: [Warning; 12] = [
         fix: "People have to sign in there again. If the app needs them, leave offline_access as it is.",
     },
     Warning {
-        code: "sign_out_outlasted",
-        kind: Kind::App,
-        field: "outlasts_sign_out",
-        one: |entry, change| (change.to == "true").then(|| of_app(entry)),
-        detail: [
-            "Whoever signs out of Hallkeep from then on is not signed out of these apps: ",
-            ".",
-        ],
-        fix: "Do this only for an app that works for people while they are away.",
-    },
-    Warning {
         code: "sign_out_not_told",
         kind: Kind::App,
         field: "tell_sign_out_address",
@@ -175,6 +164,30 @@ fn of_app(entry: &PlanEntry) -> String {
 
 fn renamed(_: &PlanEntry, change: &Change) -> Option<String> {
     Some(format!("{} becomes {}", change.from, change.to))
+}
+
+/// What signing out of Hallkeep leaves in these apps, which takes two settings.
+pub fn outlasting(apps: &[Outlasting]) -> Vec<Note> {
+    let named = |from_now_on: bool| {
+        let some = apps.iter().filter(|app| app.from_now_on == from_now_on);
+        let some: Vec<_> = some.map(|app| called(&app.title, &app.name)).collect();
+        (!some.is_empty()).then(|| first_of(&some))
+    };
+    let begins = named(true).map(|apps| {
+        Note::new(
+            "sign_out_outlasted",
+            format!("The refresh tokens of these apps go on working when someone signs out of Hallkeep: {apps}. This counts for those who sign in to the app from then on."),
+            "Do this only for an app that works for people while they are away.",
+        )
+    });
+    let ceases = named(false).map(|apps| {
+        Note::new(
+            "sign_out_outlasted_before",
+            format!("The refresh tokens of these apps stop again when someone signs out of Hallkeep: {apps}. This counts for those who sign in to the app from then on. Whoever signed in before keeps one that goes on working."),
+            "To end those too, turn the app off and on again. That signs everyone out of it.",
+        )
+    });
+    begins.into_iter().chain(ceases).collect()
 }
 
 /// One note for each of these that the changes give reason to.

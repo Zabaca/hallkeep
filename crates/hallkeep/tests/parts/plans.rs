@@ -487,6 +487,12 @@ fn codes(plan: &Value) -> Vec<&str> {
     notes.map(|note| note["code"].as_str().unwrap()).collect()
 }
 
+fn note(plan: &Value, code: &str) -> Option<String> {
+    let mut notes = plan["notes"].as_array().unwrap().iter();
+    let note = notes.find(|note| note["code"] == code)?;
+    Some(format!("{} {}", note["detail"], note["fix"]).replace('\\', ""))
+}
+
 /// What the help of a change warns of, a plan with that change says as well.
 #[tokio::test]
 async fn what_comes_with_a_change_is_said_beforehand() {
@@ -541,7 +547,6 @@ refuse_sent_headers = false
         ),
         ("pkce_not_required", "\"Lamp\" (light)"),
         ("refresh_tokens_stop", "\"Lamp\" (light)"),
-        ("sign_out_outlasted", "\"Lamp\" (light)"),
         ("sign_out_not_told", "\"Lamp\" (light)"),
         ("front_check_host_changed", "\"Lamp\" (light)"),
         ("proxy_networks_changed", "\"10.1.0.0/16\""),
@@ -561,6 +566,8 @@ refuse_sent_headers = false
     let plan = api.plan("a.toml", becomes, more, &owner).await.good();
     assert_eq!(plan["takes_away"], true);
     assert_eq!(plan["needs_role"], "owner");
+    // Without refresh tokens nothing outlasts it.
+    assert!(!codes(&plan).contains(&"sign_out_outlasted"), "{plan}");
     let notes = plan["notes"].as_array().unwrap();
     for (code, part) in warned
         .iter()
@@ -578,6 +585,83 @@ refuse_sent_headers = false
     assert_eq!(applied["changes"], plan["changes"]);
     let days = api.get(HERE, &owner).await.good();
     assert_eq!(days["audit_kept_days"], 90, "{days}");
+}
+
+/// Which sign-ins outlast signing out is said as it is: those from then on, and when that ends, those from
+/// before keep it.
+#[tokio::test]
+async fn what_outlasts_signing_out_is_said_for_whom_it_counts() {
+    let api = Api::start().await;
+    let owner = api.owner().await;
+    let lamp = |outlasts: bool| {
+        format!(
+            "[apps.lamp]\ntitle = \"Lamp\"\nredirect_addresses = [\"https://a.example.com/\"]
+            offline_access = true\noutlasts_sign_out = {outlasts}"
+        )
+    };
+    let first = api.have("a.toml", &lamp(false), json!({}), &owner).await;
+    assert!(
+        !codes(&first)
+            .iter()
+            .any(|code| code.starts_with("sign_out"))
+    );
+    let begins = api.have("a.toml", &lamp(true), json!({}), &owner).await;
+    let said = note(&begins, "sign_out_outlasted").unwrap();
+    assert!(
+        said.contains("\"Lamp\" (lamp). This counts for those who sign in"),
+        "{said}"
+    );
+    let ends = api.have("a.toml", &lamp(false), json!({}), &owner).await;
+    let said = note(&ends, "sign_out_outlasted_before").unwrap();
+    assert!(
+        said.contains("Whoever signed in before keeps one"),
+        "{said}"
+    );
+    assert_eq!(note(&ends, "sign_out_outlasted"), None);
+    assert_eq!(ends["takes_away"], false);
+    // Nobody loses the app by it, but the app its tokens.
+    let none = lamp(false).replace("offline_access = true", "offline_access = false");
+    let none = api.have("a.toml", &none, json!({}), &owner).await;
+    assert_eq!(none["takes_away"], true);
+}
+
+/// However many apps a file sets up, what was forgotten for them is said once.
+#[tokio::test]
+async fn what_is_missing_for_new_apps_is_one_note_for_all() {
+    let api = Api::start().await;
+    let owner = api.owner().await;
+    let apps = |count: usize| -> String {
+        let one = |number| {
+            format!(
+                "[apps.new-{number}]\nredirect_addresses = [\"https://a.example.com/\"]
+                [apps.checked-{number}.front_check]\nhost = \"new-{number}.example.com\"\n"
+            )
+        };
+        (0..count).map(one).collect()
+    };
+    for (count, names, app) in [
+        (1, "new-0", "new-0"),
+        (12, "new-7, new-8, new-9 and 2 more", "{app}"),
+    ] {
+        let plan = api
+            .plan("a.toml", &apps(count), json!({}), &owner)
+            .await
+            .good();
+        for (code, path) in [
+            ("nobody_can_open", String::new()),
+            ("secret_unknown", format!("/apps/{app}/secret\"")),
+            ("proxy_key_unknown", String::new()),
+        ] {
+            let notes = plan["notes"].as_array().unwrap().iter();
+            let notes: Vec<_> = notes.filter(|note| note["code"] == code).collect();
+            assert_eq!(notes.len(), 1, "{code}: {plan}");
+            let text = |field: &str| notes[0][field].as_str().unwrap();
+            assert!(text("fix").contains(&path), "{}", text("fix"));
+            if code == "secret_unknown" {
+                assert!(text("detail").contains(names), "{}", text("detail"));
+            }
+        }
+    }
 }
 
 /// Leaving something out of a file and removing it are two steps, and between them it is not forgotten.
@@ -710,6 +794,8 @@ async fn what_a_plan_means_for_other_organizations_is_noted() {
             .collect();
         let loses = code == "other_organizations_lose" && !said.is_empty();
         assert!(!loses || plan["takes_away"] == true, "{plan}");
+        // What it means for others comes before all that is about the file itself.
+        assert!(said.is_empty() || codes(&plan)[0] == code, "{plan}");
         said
     };
     let lose = "other_organizations_lose";
@@ -758,11 +844,6 @@ async fn a_note_advises_what_helps() {
     let api = Api::start().await;
     let owner = api.owner().await;
     let admin = api.admin(&api.fixture.a).await;
-    let note = |plan: &Value, code: &str| -> Option<String> {
-        let mut notes = plan["notes"].as_array().unwrap().iter();
-        let note = notes.find(|note| note["code"] == code)?;
-        Some(format!("{} {}", note["detail"], note["fix"]).replace('\\', ""))
-    };
     let both = "[groups.day]\n[groups.night]\nmembers = [\"member@example.com\"]\n";
     api.have("a.toml", both, json!({}), &owner).await;
 

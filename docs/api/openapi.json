@@ -2276,6 +2276,7 @@
             "type": "boolean"
           },
           "outlasts_sign_out": {
+            "description": "For those who sign in to the app from then on. Whoever signed in before keeps what counted then.",
             "type": "boolean"
           },
           "pkce_required": {
@@ -2675,7 +2676,7 @@
             "type": "array"
           },
           "takes_away": {
-            "description": "Whether it takes something away from someone, or stops something that works.",
+            "description": "Whether it takes something away from someone, or something that an app could do before stops, such as\nsending people back to an address or refreshing its tokens.",
             "example": false,
             "type": "boolean"
           }

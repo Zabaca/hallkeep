@@ -1215,3 +1215,97 @@ fn a_mark_is_read_as_it_was_stored() {
     assert_eq!(Mark::read("mail", here.as_uuid()), None);
     assert_eq!(Mark::read("role_boss", here.as_uuid()), None);
 }
+
+/// Whether a plan takes something away is also whether an app can go on as before, and not only whether
+/// people can.
+#[test]
+fn what_an_app_can_do_no_more_counts_as_taken_away() {
+    let app = |settings: &str| {
+        format!("[apps.lamp]\nredirect_addresses = [\"https://a.example.com/\"]\n{settings}")
+    };
+    let check = "[apps.lamp.front_check]\nhost = \"lamp.example.com\"\n";
+    for (more, less) in [
+        (
+            "offline_access = true".to_owned(),
+            "offline_access = false".to_owned(),
+        ),
+        (
+            "logout_addresses = [\"https://a.example.com/bye\"]".to_owned(),
+            "logout_addresses = []".to_owned(),
+        ),
+        (
+            "groups_in_id_token = true".to_owned(),
+            "groups_in_id_token = false".to_owned(),
+        ),
+        (
+            "tell_sign_out_address = \"https://a.example.com/out\"".to_owned(),
+            "tell_sign_out_address = \"\"".to_owned(),
+        ),
+        (
+            "pkce_required = false".to_owned(),
+            "pkce_required = true".to_owned(),
+        ),
+        (
+            format!("{check}refuse_sent_headers = false"),
+            format!("{check}refuse_sent_headers = true"),
+        ),
+    ] {
+        let (more, less) = (app(&more), app(&less));
+        for (was, becomes, takes) in [(&more, &less, true), (&less, &more, false)] {
+            let tells = plan(&applied(&nothing(), was), &wanted(becomes)).tells;
+            assert_eq!(tells.changes.len(), 1, "{becomes}");
+            assert_eq!(tells.takes_away, takes, "{becomes}");
+        }
+    }
+    let two = app("").replace("com/\"]", "com/\", \"https://b.example.com/\"]");
+    let other = app("").replace("//a.", "//c.");
+    for (was, becomes, takes) in [
+        (&two, &app(""), true),
+        (&app(""), &two, false),
+        (&two, &other, true),
+    ] {
+        let tells = plan(&applied(&nothing(), was), &wanted(becomes)).tells;
+        assert_eq!(tells.takes_away, takes, "{becomes}");
+    }
+    // Another title takes nothing.
+    let title = plan(
+        &applied(&nothing(), &two),
+        &wanted(&format!("{two}title = \"New\"")),
+    );
+    assert!(!title.tells.takes_away);
+}
+
+/// It takes both settings to outlast signing out, so either can begin it.
+#[test]
+fn an_app_outlasts_signing_out_only_with_refresh_tokens() {
+    let app = |(offline, outlasts): (bool, bool)| {
+        format!(
+            "[apps.lamp]\ntitle = \"Lamp\"\nredirect_addresses = [\"https://a.example.com/\"]
+            offline_access = {offline}\noutlasts_sign_out = {outlasts}"
+        )
+    };
+    let all = [(false, false), (false, true), (true, false), (true, true)];
+    let new = all.map(|is| (None, is));
+    let changed = all
+        .into_iter()
+        .flat_map(|was| all.map(|is| (Some(was), is)));
+    for (was, is) in new.into_iter().chain(changed) {
+        let before = was.map_or(nothing(), |was| applied(&nothing(), &app(was)));
+        let said = plan(&before, &wanted(&app(is))).tells.outlasting;
+        let expected = match (was == Some((true, true)), is) {
+            (false, (true, true)) => Some(true),
+            (true, (true, false)) => Some(false),
+            _ => None,
+        };
+        let from_now_on: Vec<_> = said.iter().map(|one| one.from_now_on).collect();
+        assert_eq!(from_now_on, Vec::from_iter(expected), "{was:?} {is:?}");
+        assert!(
+            said.iter()
+                .all(|one| (&*one.name, &*one.title) == ("lamp", "Lamp"))
+        );
+    }
+    // One that is new and off is told once.
+    let off = format!("{}\nenabled = false", app((true, true)));
+    let said = plan(&nothing(), &wanted(&off)).tells.outlasting;
+    assert_eq!(said.len(), 1);
+}

@@ -143,7 +143,8 @@ pub struct PlanShown {
     /// among what is `left`. There can be more than the file names, which is in `left` too.
     #[schema(example = false)]
     empty: bool,
-    /// Whether it takes something away from someone, or stops something that works.
+    /// Whether it takes something away from someone, or something that an app could do before stops, such as
+    /// sending people back to an address or refreshing its tokens.
     #[schema(example = false)]
     takes_away: bool,
     /// The least role that can apply it: `admin` or `owner`.
@@ -342,7 +343,8 @@ impl PlanShown {
         } else {
             Role::Admin
         };
-        let mut notes = Vec::new();
+        // First what it means for others, who have no plan to read.
+        let mut notes: Vec<_> = tells.elsewhere.iter().map(words::of_elsewhere).collect();
         if tells.takes_up > 0 {
             let things = words::count(tells.takes_up, "thing", "things");
             notes.push(Note::new(
@@ -394,13 +396,13 @@ impl PlanShown {
                 "file_lets_go",
                 format!(
                     "The file set these and does not name them any more: {}. They stay as they are, and no file sets them from then on.",
-                    first_of(&tells.lets_go)
+                    words::first_of(&tells.lets_go)
                 ),
                 "To have the file go on setting them, put them back into it and plan it again.",
             ));
         }
         notes.extend(beforehand::warnings(&tells.changes));
-        notes.extend(tells.elsewhere.iter().map(words::of_elsewhere));
+        notes.extend(beforehand::outlasting(&tells.outlasting));
         let of_rules = |entry: &PlanEntry| entry.kind == hallkeep_core::Kind::SignInRules;
         if tells.changes.iter().any(of_rules) {
             notes.push(Note::new(
@@ -409,31 +411,7 @@ impl PlanShown {
                 "When a way to sign in goes or a second step is asked for, tell people beforehand, so that they add what they need.",
             ));
         }
-        for app in &tells.without_access {
-            notes.push(Note::new(
-                "nobody_can_open",
-                format!("Nobody can open the app {app} yet."),
-                "Say who can in the file, with \"access\" in the app, such as access = [\"staff\"].",
-            ));
-        }
-        for app in &tells.without_secret {
-            notes.push(Note::new(
-                "secret_unknown",
-                format!("The app {app} gets a secret that nobody knows, because the file refers to none."),
-                format!(
-                    "Make one that is shown to you with \"POST /api/v1/organizations/{{organization}}/apps/{app}/secret\" after this was applied, or refer to one in the file."
-                ),
-            ));
-        }
-        for app in &tells.without_proxy_key {
-            notes.push(Note::new(
-                "proxy_key_unknown",
-                format!("The proxy of {app} gets a key that nobody knows, because the file refers to none."),
-                format!(
-                    "Make one that is shown to you with \"POST /api/v1/organizations/{{organization}}/apps/{app}/front-check/proxy-key\" after this was applied, or refer to one in the file."
-                ),
-            ));
-        }
+        notes.extend(words::of_new_apps(&tells));
         if tells.needs_owner && plan.applied_at.is_none() && asked_by != Role::Owner {
             notes.push(Note::new(
                 "owner_needed",
@@ -711,15 +689,6 @@ fn with_secrets(file: File, mut secrets: BTreeMap<String, String>) -> Result<Wan
 }
 
 /// The first of these places in the file, and how many more there are.
-fn first_of(places: &[String]) -> String {
-    let mut first: Vec<_> = places.iter().take(words::NAMED).cloned().collect();
-    let more = places.len().saturating_sub(first.len());
-    if more > 0 {
-        first.push(format!("{more} more"));
-    }
-    words::listed(&first)
-}
-
 /// A plan as it is shown. It can name everyone in the organization, so this too is done apart.
 async fn shown<S>(place: Place, call: &Call<S>, plan: Plan) -> Result<Answer, Problem> {
     let (organization, issuer) = (call.organization().to_owned(), call.issuer.clone());
@@ -914,7 +883,7 @@ impl From<PlanFailure> for Problem {
                 } else {
                     format!(
                         "Since the plan was made, these were changed: {}.",
-                        first_of(&names)
+                        words::first_of(&names)
                     )
                 };
                 Self::new(

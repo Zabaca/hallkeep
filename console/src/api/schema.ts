@@ -1919,6 +1919,7 @@ export interface components {
             /** @description All of them. */
             logout_addresses?: string[];
             offline_access?: boolean;
+            /** @description For those who sign in to the app from then on. Whoever signed in before keeps what counted then. */
             outlasts_sign_out?: boolean;
             pkce_required?: boolean;
             /** @description All of them: those that are left out stop working. */
@@ -2119,7 +2120,8 @@ export interface components {
             /** @description What else there is to know, with what to do about it. */
             notes: components["schemas"]["Note"][];
             /**
-             * @description Whether it takes something away from someone, or stops something that works.
+             * @description Whether it takes something away from someone, or something that an app could do before stops, such as
+             *     sending people back to an address or refreshing its tokens.
              * @example false
              */
             takes_away: boolean;

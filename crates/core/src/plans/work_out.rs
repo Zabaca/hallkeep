@@ -9,10 +9,10 @@ use super::effort::Effort;
 use super::opens::openings;
 use super::{
     About, AppMade, AppThere, At, Does, Effect, Elsewhere, FrontCheckThere, GrantThere, GroupThere,
-    KeyThere, Kind, MOST_NAMED, MOST_WAYS, Mark, Misfit, Misfits, OwnApp, People, PlanEntry,
-    PlanFailure, PlanFault, Planned, Setup, Spot, Step, Tells, There, Wanted, WantedAccess,
-    WantedApp, WantedAppRole, WantedFrontCheck, WantedGroup, WantedOpenedApp, WantedOrganization,
-    WantedRole, WantedRules, Who,
+    KeyThere, Kind, MOST_NAMED, MOST_WAYS, Mark, Misfit, Misfits, Outlasting, OwnApp, People,
+    PlanEntry, PlanFailure, PlanFault, Planned, Setup, Spot, Step, Tells, There, Wanted,
+    WantedAccess, WantedApp, WantedAppRole, WantedFrontCheck, WantedGroup, WantedOpenedApp,
+    WantedOrganization, WantedRole, WantedRules, Who,
 };
 use crate::{
     AccessId, App, AppChange, AppId, AppRole, AppRoleChange, AppRow, Change, FrontCheck,
@@ -701,6 +701,75 @@ impl Work<'_> {
         let mut said: BTreeSet<_> = whole.map(|one| one.name.clone()).collect();
         changes.retain(|one| said.insert(one.name.clone()));
         self.tells.elsewhere.extend(changes);
+    }
+
+    /// Whether an app or its proxy cannot do any more what it could before. A single change that does this
+    /// goes in turn with the others, so [`Step::takes_away`] does not count it.
+    fn stops_something(&self, step: &Step) -> bool {
+        let (Step::ChangeApp(id, _) | Step::ChangeFrontCheck(id, _)) = step else {
+            return false;
+        };
+        let (was, is) = (self.was.apps.get(id), self.is.apps.get(id));
+        let own = (
+            was.and_then(|app| app.own.as_ref()),
+            is.and_then(|app| app.own.as_ref()),
+        );
+        let (Some(was), Some(is)) = own else {
+            return false;
+        };
+        if let Step::ChangeFrontCheck(..) = step {
+            let refuses = |own: &OwnApp| {
+                let check = own.front_check.as_ref();
+                check.is_some_and(|there| there.check.refuse_sent_headers)
+            };
+            return refuses(is) && !refuses(was);
+        }
+        let (was, is) = (&was.app.oidc, &is.app.oidc);
+        let goes = |was: &[String], is: &[String]| {
+            let is: BTreeSet<_> = is.iter().collect();
+            was.iter().any(|address| !is.contains(address))
+        };
+        goes(&was.redirect_addresses, &is.redirect_addresses)
+            || goes(&was.logout_addresses, &is.logout_addresses)
+            || (was.offline_access && !is.offline_access)
+            || (was.groups_in_id_token && !is.groups_in_id_token)
+            || (was.tell_sign_out_address.is_some() && is.tell_sign_out_address.is_none())
+            || (!was.pkce_required && is.pkce_required)
+    }
+
+    /// Which apps begin or cease to outlast signing out. Without refresh tokens there is nothing that
+    /// could, whatever the other setting says.
+    fn outlasting(&mut self) {
+        let both = |app: &App| app.oidc.offline_access && app.oidc.outlasts_sign_out;
+        for step in &self.steps {
+            let (name, title, from_now_on) = match step {
+                Step::AddApp(_, new) if new.offline_access && new.outlasts_sign_out => {
+                    (&new.name, &new.title, true)
+                }
+                Step::ChangeApp(id, _) => {
+                    let (was, is) = (self.was.apps.get(id), self.is.apps.get(id));
+                    let (was, is) = (
+                        was.and_then(|app| app.own.as_ref()),
+                        is.and_then(|app| app.own.as_ref()),
+                    );
+                    let (Some(was), Some(is)) = (was, is) else {
+                        continue;
+                    };
+                    // Without refresh tokens those from before stop too, which is said by itself.
+                    if both(&was.app) == both(&is.app) || !is.app.oidc.offline_access {
+                        continue;
+                    }
+                    (&is.app.name, &is.app.title, both(&is.app))
+                }
+                _ => continue,
+            };
+            self.said += AROUND + name.len() + title.len();
+            self.tells.outlasting.push(Outlasting {
+                name: name.clone(),
+                title: title.clone(),
+                from_now_on,
+            });
+        }
     }
 
     /// Whoever adds a step says here what it gives or takes in the other organizations that have the app.
@@ -1752,11 +1821,13 @@ impl Work<'_> {
             return Err(PlanFailure::TakesTooMuch(ways));
         }
         self.elsewhere();
+        self.outlasting();
         if self.effort.is_over() || self.said > MOST_SAID {
             return Err(PlanFailure::TooMuch);
         }
         self.steps.sort_by_key(Step::place);
-        self.tells.takes_away = self.steps.iter().any(Step::takes_away);
+        let takes_away = |step: &Step| step.takes_away() || self.stops_something(step);
+        self.tells.takes_away = self.steps.iter().any(takes_away);
         Ok(Planned {
             steps: self.steps,
             tells: self.tells,

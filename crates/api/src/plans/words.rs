@@ -4,7 +4,7 @@
 use hallkeep_config::values::{NO_EVERYONE, is_unseen, means_everyone};
 use hallkeep_core::{
     About, Change, Does, Effect, Elsewhere, Kind, MOST_APP_ROLES, Misfit, People, PlanEntry,
-    PlanFault, Spot, There,
+    PlanFault, Spot, Tells, There,
 };
 
 use crate::problem::{Code, Fault};
@@ -70,6 +70,16 @@ pub fn count(count: usize, one: &str, more: &str) -> String {
     } else {
         format!("{count} {more}")
     }
+}
+
+/// The first of them, and how many more there are.
+pub fn first_of(names: &[String]) -> String {
+    let mut first: Vec<_> = names.iter().take(NAMED).cloned().collect();
+    let more = names.len().saturating_sub(first.len());
+    if more > 0 {
+        first.push(format!("{more} more"));
+    }
+    listed(&first)
 }
 
 /// Every setting with what it was and what it becomes, or for something new with what it is.
@@ -235,6 +245,55 @@ pub fn of_elsewhere(one: &Elsewhere) -> Note {
 }
 
 const BEFOREHAND: &str = "How many they are is theirs to know. Tell someone in each beforehand, so that they can say what they need.";
+
+/// What was forgotten for new apps, once for all of them, however many a file sets up.
+pub fn of_new_apps(tells: &Tells) -> Vec<Note> {
+    // With one, the request to send is whole.
+    let app = |names: &[String]| match names {
+        [only] => only.clone(),
+        _ => "{app}".to_owned(),
+    };
+    let (access, secret, key) = (
+        &tells.without_access,
+        &tells.without_secret,
+        &tells.without_proxy_key,
+    );
+    let mut notes = Vec::new();
+    if !access.is_empty() {
+        notes.push(Note::new(
+            "nobody_can_open",
+            format!("Nobody can open these new apps yet: {}.", first_of(access)),
+            "Say who can in the file, with \"access\" in the app, such as access = [\"staff\"].",
+        ));
+    }
+    if !secret.is_empty() {
+        notes.push(Note::new(
+            "secret_unknown",
+            format!(
+                "These apps get a secret that nobody knows, because the file refers to none: {}.",
+                first_of(secret)
+            ),
+            format!(
+                "Make one that is shown to you with \"POST /api/v1/organizations/{{organization}}/apps/{}/secret\" after this was applied, or refer to one in the file.",
+                app(secret)
+            ),
+        ));
+    }
+    if !key.is_empty() {
+        notes.push(Note::new(
+            "proxy_key_unknown",
+            format!(
+                "The proxies before these apps get a key that nobody knows, because the file refers to none: {}.",
+                first_of(key)
+            ),
+            format!(
+                "Make one that is shown to you with \"POST /api/v1/organizations/{{organization}}/apps/{}/front-check/proxy-key\" after this was applied, or refer to one in the file.",
+                app(key)
+            ),
+        ));
+    }
+    notes
+}
 
 fn names(names: &[String]) -> String {
     if names.is_empty() {

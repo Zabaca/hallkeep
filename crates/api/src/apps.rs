@@ -395,6 +395,7 @@ pub struct OidcToChange {
     groups_in_id_token: Option<bool>,
     #[schema(nullable = false)]
     offline_access: Option<bool>,
+    /// For those who sign in to the app from then on. Whoever signed in before keeps what counted then.
     #[schema(nullable = false)]
     outlasts_sign_out: Option<bool>,
     /// With null it is no longer told.

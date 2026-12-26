@@ -323,7 +323,8 @@ proptest! {
             }
             prop_assert!(names.is_empty(), "{names:?} is not told of\n{text}");
             prop_assert_eq!(planned.tells.is_empty(), planned.steps.is_empty());
-            prop_assert_eq!(planned.tells.takes_away, planned.steps.iter().any(hallkeep_core::Step::takes_away));
+            let takes = planned.steps.iter().any(hallkeep_core::Step::takes_away);
+            prop_assert_eq!(planned.tells.takes_away, takes || stops_something(&was, &is), "{}", text);
             if !wanted.allow_remove {
                 let lost = names.values().map(|(_, lose, _)| lose).sum::<usize>();
                 prop_assert_eq!(lost, 0);
@@ -429,4 +430,26 @@ fn most_files_fit() {
         fit += usize::from(try_plan(&was, &removing(&file(&mut Picks(picks[1].iter())))).is_ok());
     }
     assert!(fit > 100, "{fit} of 200");
+}
+
+/// Whether an app that is still there cannot do what it could, by what it is before and after.
+fn stops_something(was: &hallkeep_core::Setup, is: &hallkeep_core::Setup) -> bool {
+    was.apps.iter().any(|(id, was)| {
+        let after = is.apps.get(id).and_then(|there| there.own.as_ref());
+        let (Some(was), Some(is)) = (&was.own, after) else {
+            return false;
+        };
+        let checks = (&was.front_check, &is.front_check);
+        let refuses = matches!(checks, (Some(was), Some(is))
+            if is.check.refuse_sent_headers && !was.check.refuse_sent_headers);
+        let (was, is) = (&was.app.oidc, &is.app.oidc);
+        let kept = |was: &[String], is: &[String]| was.iter().all(|one| is.contains(one));
+        refuses
+            || !kept(&was.redirect_addresses, &is.redirect_addresses)
+            || !kept(&was.logout_addresses, &is.logout_addresses)
+            || (was.offline_access && !is.offline_access)
+            || (was.groups_in_id_token && !is.groups_in_id_token)
+            || (was.tell_sign_out_address.is_some() && is.tell_sign_out_address.is_none())
+            || (!was.pkce_required && is.pkce_required)
+    })
 }
