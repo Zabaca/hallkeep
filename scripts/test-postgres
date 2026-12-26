@@ -53,6 +53,12 @@ FROM pg_database
 WHERE CASE WHEN datname ~ '^hallkeep_test_[0-9a-f]{32}$'
   THEN uuid_extract_timestamp(right(datname, 32)::uuid) < now() - interval '2 hours'
 END \gexec
+-- What tests copy (crates/store/src/testing/ready.rs). Those of other migrations are of no use soon, and
+-- one that still is gets made again.
+SELECT format('DROP DATABASE IF EXISTS %I', datname)
+FROM pg_database
+WHERE datname LIKE 'hallkeep\_ready\_%'
+  AND (pg_stat_file(format('base/%s/PG_VERSION', oid), true)).modification < now() - interval '1 day' \gexec
 -- The logins some tests make. A role that such a login made goes first, so the longer name.
 SELECT format('DROP ROLE IF EXISTS %I', rolname)
 FROM pg_roles

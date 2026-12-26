@@ -22,6 +22,7 @@ use crate::turns::Caller;
 use crate::{Result, Store};
 
 mod fixture;
+mod ready;
 
 pub use fixture::{Fixture, Member, Roles, Side};
 
@@ -86,16 +87,18 @@ impl TestDatabase {
     }
 
     async fn create_with(options: &str) -> Self {
+        let created = Self::try_create(options).await;
+        created.expect("a test database can be created")
+    }
+
+    async fn try_create(options: &str) -> std::result::Result<Self, sqlx::Error> {
         let server = server();
-        // `scripts/test-postgres` reads the age of a database left behind out of this id.
-        let name = format!("hallkeep_test_{}", Uuid::now_v7().simple());
-        execute(&server, format!("CREATE DATABASE {name} {options}"))
-            .await
-            .expect("a test database can be created");
+        let name = new_name();
+        execute(&server, format!("CREATE DATABASE {name} {options}")).await?;
         let pool = PgPool::connect_with(server.clone().database(&name))
             .await
             .expect("the new test database can be reached");
-        Self { server, name, pool }
+        Ok(Self { server, name, pool })
     }
 
     pub fn pool(&self) -> &PgPool {
@@ -233,6 +236,11 @@ impl Drop for TestDatabase {
             );
         }
     }
+}
+
+/// `scripts/test-postgres` reads the age of a database left behind out of the id in it.
+fn new_name() -> String {
+    format!("hallkeep_test_{}", Uuid::now_v7().simple())
 }
 
 fn server() -> PgConnectOptions {
