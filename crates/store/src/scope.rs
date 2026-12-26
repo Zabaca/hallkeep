@@ -533,8 +533,9 @@ impl Store {
 
     /// For what is asked for someone who is signed in, with each page and with each request to an app.
     /// Whoever never stops asking leaves half of the connections to those who sign in. Their browsers go
-    /// in turn, so that one that was stolen does not keep the person out of the others. They wait as
-    /// long as for a connection, so that nobody is turned away here whom a slow server would let in.
+    /// in turn, so that one that was stolen does not keep the person out of the others. They wait twice
+    /// as long as for a connection, since half of them serve this line, so that nobody is turned away
+    /// here whom a slow server would let in.
     ///
     /// What an app asks with its secret about someone waits in the line of that app, whoever it is about:
     /// see [`Connections::asked_by`](hallkeep_core::Connections::asked_by). Otherwise one app could keep
@@ -544,7 +545,7 @@ impl Store {
         person: PersonId,
         browser: Caller,
     ) -> Result<(Self, Turn)> {
-        let until = Instant::now() + self.patience;
+        let until = Instant::now() + self.patience * 2;
         let line = self.asked_by.map_or(person.as_uuid(), AppId::as_uuid);
         let turn = self.people.wait(line, Some(browser), until);
         let (mut turn, lane) = (turn.await?, self.own_lane());
@@ -1259,18 +1260,21 @@ mod tests {
         let fixture = Fixture::create().await;
         let server = fixture.database.url().parse().unwrap();
         let proxy = Proxy::start(&server).await;
-        let store = proxy.store(&fixture, Duration::from_secs(1)).await;
+        let mut store = proxy.store(&fixture, Duration::from_secs(10)).await;
         // As many as there are connections, and over: they do not make it busy.
         for name in ["one", "two"] {
             assert_eq!(create(&store, &fixture, name).await.0, Ok(()));
         }
         proxy.up.store(false, SeqCst);
+        // Only now, since a slow server may take longer than that for what comes before.
+        store.patience = Duration::from_secs(1);
         let started = Instant::now();
         let (result, runs) = create(&store, &fixture, "never").await;
         assert_eq!((result, runs), (Err(Error::Unavailable), 0));
         let waited = started.elapsed();
         assert!(waited >= Duration::from_millis(500), "{waited:?}");
-        assert!(waited < Duration::from_secs(3), "{waited:?}");
+        // The connections themselves would wait for ten.
+        assert!(waited < Duration::from_secs(5), "{waited:?}");
     }
 
     /// Postgres itself ends the connections, as when it is restarted.
