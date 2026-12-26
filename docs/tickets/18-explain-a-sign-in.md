@@ -39,7 +39,7 @@ For each reason in `Reason` and each refusal of the token endpoint a test brings
 - Each of the 9 reasons and the 27 faults is brought about as an app or a person does it, explained by the command, and what that prints is typed into a shell. Then the same sign-in works. What is not done in Hallkeep, the test does at the app or as the person. Three are in no organization's log, so their reference is answered with what else to ask and not with an explanation of their own: `person_disabled`, `another_way_missing` and `app_unknown`. Two reasons are mended in the test with SQL, because Hallkeep has no command for it yet: a person who is disabled, and a membership that ended.
 - For random rows: whoever mends a reason gets further or in, and never back to a step before it. Only someone who may read the owner's log tries an app.
 - What a stranger sends about an app that works, and what was so then and is not now: access taken away, an app turned off or removed, a code that has expired since.
-- By hand, with `--help` alone, six broken set-ups on a real server. What stopped me is changed: the bare command says what it wants, a page that only a person saw no longer says that the app was told, and an address at another place is told with its warning first.
+- By hand, with `--help` alone, six broken set-ups on a real server. Again after 10b was joined, with the app off, a wrong address, no PKCE and no access at once, and a refresh token used twice: every command that was printed did what it says. What stopped me is changed: the bare command says what it wants, a page that only a person saw no longer says that the app was told, and an address at another place is told with its warning first.
 
 **Decided here**
 
@@ -61,8 +61,8 @@ For each reason in `Reason` and each refusal of the token endpoint a test brings
 **Changed outside this ticket's files**
 
 - 10b's: the limit on entries in `store/src/tries.rs`, `strangers.rs` in `store` and `hallkeep` (`/oauth/try`, `/oauth/tried` and the look-up of a code), the words for `tries_refused` in `api/src/log.rs`. The look-up of a code (`codes` in `store/src/oidc.rs`) now says for which app and sign-in it was given.
-- `core`: `session.rs` (`Rules::take`), `access.rs` (`Tells`, `decide_trying`, `Refused::app_owner`), `audit.rs` (a sign-out of an app names its sign-in too), `oidc.rs`, `signin.rs`, one line in `roles.rs`. `store`: `oidc.rs`, `tokens.rs`, `sessions.rs`, `signin.rs`, `organization.rs`, `audit.rs`, `walls.rs`. `api`: `log.rs`, `fields.rs`. `cli`: `run.rs`, `problem.rs`.
-- `signin`: the page of a test sign-in with its template and style. `hallkeep`: `pages.rs`, `tests/oidc.rs`, `tests/ended`, `tests/api.rs`, `tests/parts/mod.rs`. `tests/browser/app.spec.ts`. `CONTEXT.md`: explanation, fault, reference.
+- `core`: `session.rs` (`Rules::take`), `access.rs` (`SignInTells`, `decide_trying`, `Refused::app_owner`), `audit.rs` (a sign-out of an app names its sign-in too), `oidc.rs`, `signin.rs`, one line in `roles.rs`. `store`: `oidc.rs`, `tokens.rs`, `sessions.rs`, `signin.rs`, `organization.rs`, `audit.rs`, `walls.rs`. `api`: `log.rs`, `fields.rs`. `cli`: `run.rs`, `problem.rs`.
+- `signin`: the page of a test sign-in with its template and style. `hallkeep`: `pages.rs`, `tests/oidc.rs`, `tests/ended`, `tests/api.rs`, `tests/parts/mod.rs`, `tests/support/mod.rs` (a connection that is not used is let go of before Hallkeep closes it). `tests/browser/app.spec.ts`, and `console.spec.ts`, where a test ended while the page was still reading. `CONTEXT.md`: explanation, fault, reference.
 
 **Left**
 
