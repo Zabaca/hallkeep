@@ -31,12 +31,12 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 15b | The front check keeps the idle limit; whose host it is | 15, 10b, 14 | merged |
 | 16 | Configuration files: export, plan, apply | 14 | merged |
 | 17 | Agent keys, approval, MCP | 14 | doing |
-| 18 | Sign-in explainer and test sign-in | 11, 14 | review |
+| 18 | Sign-in explainer and test sign-in | 11, 14 | merged |
 | | **3. Console** | | |
 | 20 | Three design directions, one chosen | 00 | merged |
 | 21a | The console's kit: tokens, frame, parts | 20 | merged |
 | 21 | Console ground: generated client, signing in, built into the program | 21a, 05 | merged |
-| 22 | Apps and test sign-in | 21, 18 | todo |
+| 22 | Apps and test sign-in | 21, 18 | doing |
 | 23 | People, groups, offboarding | 21 | todo |
 | 24 | Audit log, settings, agents, approvals | 21, 17 | todo |
 | 25 | Sign-in pages in the chosen look, own page for a person | 20, 12 | todo |

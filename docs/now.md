@@ -2,12 +2,13 @@
 
 Rewritten by the lead at each step. Git wins where they disagree.
 
-**Stage 2, first wave.** Stage 1, the console's ground and stage 2's shared ground are done.
+**Stage 2, the last three pieces (12, 17, 17b), and stage 3 begun.** Stage 1 and the console's ground are done.
 
 | Ticket | Branch | Worktree | Agent | State |
 |---|---|---|---|---|
 | 17 | `17-agents`, PR 36 (draft) at d5878ee, joined with main 67838d9 (13), migration 0015; then `17b-mcp` on it, 0018 | `../hallkeep-wt/17` | approvals, narrower keys, ending an agent; mended in one round for all that hk-r11-1 (held: an agent renames an app and then asks about the harmless name) and hk-r16-1 found, with three decisions of the lead. hk-b17 adds `launch_address` on a new host, then goes on with MCP. At d5878ee hk-r11-1 holds for two: an agent takes an invitation's link itself and becomes the person it then asks a role for; and that an app was ever given is read from a log that is cut. Decided: an agent is handed no link that lets somebody in without a person's yes. hk-r16-1 is still at it. This is the second and last round of mending. The trial with a real agent is run by the lead when MCP stands | review |
-| 18 | `18-explain`, PR 23 (draft); the work is on the local branch `18-ahead` at 2ef6253, which has 13 | `../hallkeep-wt/18` | cleared, 20 survivors dealt with. hk-b18 joins PR 34 and makes one push. Green: merge | next |
+| 18 | merged as ce45e04 | `../hallkeep-wt/18` | hk-b18 judges the mutants of the last new lines here, then the worktree goes | |
+| 22 | `22-console-apps`, from main | `../hallkeep-wt/22` | begun: hk-b22 (Sonnet, high effort), only `console/src/apps` and its browser tests | building |
 | 12 | `12-passwords`, PR 26 (draft) at d9714c2; joined with 13 on the local branch `12-with-13` at 86778c1 | `../hallkeep-wt/12` | cleared by hk-r12-1 and hk-r13-1, the version number for changed ways in included. hk-b12 joins main 67838d9 locally and mends five small points of hk-r12-1 (a code typed as its address goes over; the second look at an address for a password; two tests; notes for 36 and for updates), which the lead reads. Then, when PR 34 and 18 are there: one join, migration 0019, one push, its mutants in CI, merge | after 18 |
 
 **Mutants:** nextest stops at the first failing test, then the tests of documentation for what is left. A share takes 14 to 114 minutes. 16 shares stay, 8 at once (hk-bmut changes `ci.yml` with its next pull request). After `button-without-script` it mends the order of the tests (`mutants-order`), where most of the time goes.
@@ -22,7 +23,7 @@ Rewritten by the lead at each step. Git wins where they disagree.
 
 **Open question:** the browser test `console.spec.ts:74` hung once for 30 s in CI. hk-r10b-2 looked: the program cannot hold a session's row for more than some seconds (limits of 4 s for a lock, 5 s for an idle transaction; cut requests tried), and Postgres's log of that run shows no lock. What hung is not known. hk-bmut has CI keep the page's snapshot and Postgres say who waits, so that the next time tells.
 
-**Next:** 10b, 16, 15b, 13 and PR 34 (e2e5470) are on main. The order from here: 18, PR 39, then 12 (one full turn of mutants in CI). Tell the others each time that main moved; whoever joins second makes `openapi.json` and `schema.ts` again. 22 to 24 build on 21 and on those routes.
+**Next:** 10b, 16, 15b, 13, PR 34 and 18 (ce45e04) are on main. The order from here: PR 39, then 12 (one full turn of mutants in CI), 17 when both reviewers agree. Tell the others each time that main moved; whoever joins second makes `openapi.json` and `schema.ts` again. 23 begins when 12 is on main (it shows recovery and the ways in), 24 after 17.
 
 **To keep in mind:** the claim `organization` costs one warning in the OpenID suite (`oidcc-server`, a claim not asked for), kept on purpose, since many apps read only the ID token. The console's kit is at 143 KB of its 150 (`console/scripts/size.ts`): what one area alone needs is loaded with that area. All specs to the end are written; a spec is brought up to date before its builder starts.
 
