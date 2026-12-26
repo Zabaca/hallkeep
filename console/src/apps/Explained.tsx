@@ -31,14 +31,17 @@ export const stepsOf = (explanation: Explanation, about: About): Step[] => {
   }));
 };
 
+/** Whether what mends it is a button here. */
+export const offers = (of: Explanation): boolean =>
+  !of.mended && of.fix?.yours === true && safeOf(of.fix.requests) !== undefined;
+
 /**
  * Whether all that is wrong is a page of the app's own that Hallkeep did not know: nobody can be
  * expected to know it beforehand, so a new app is asked about it.
  */
 export const asks = (of: Explanation): boolean =>
-  !of.mended &&
-  of.fix?.yours === true &&
-  safeOf(of.fix.requests)?.kind === "address" &&
+  offers(of) &&
+  safeOf(of.fix?.requests ?? [])?.kind === "address" &&
   of.compared?.differences.every((one) => one.what === "path" || one.what === "slash_at_end") ===
     true;
 

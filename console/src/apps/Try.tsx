@@ -9,7 +9,7 @@ import { Loaded } from "../kit/Loaded.tsx";
 import { Name } from "../kit/Name.tsx";
 import { Steps } from "../kit/Steps.tsx";
 import { ready } from "../lib/load.ts";
-import { Explained, type Explanation, stepsOf } from "./Explained.tsx";
+import { Explained, type Explanation, offers, stepsOf } from "./Explained.tsx";
 import { words } from "./Try.words.ts";
 import { isIn, type useWatch } from "./use-watch.ts";
 
@@ -86,25 +86,12 @@ const Watched = ({
   const about = { app: app.title, self: seen?.person?.id === caller.id };
   const works = seen !== undefined && isIn(seen);
   const stopped = seen?.outcome === "stopped";
+  // With a button that mends it there is one thing to press, and it is not this one.
+  const mends = seen !== undefined && stopped && offers(seen);
   return (
     <div className="stack-tight">
-      {app.address !== undefined && !works && (
-        <>
-          {!watching && (
-            <p>{app.client === undefined ? words.howFront(app.title) : words.how(app.title)}</p>
-          )}
-          <div className="buttons">
-            <a
-              className={buttonClass(waits && !watching ? "go" : "main")}
-              href={app.address}
-              target="_blank"
-              rel="noopener"
-              onClick={start}
-            >
-              {watching ? words.again(app.title) : words.open(app.title)}
-            </a>
-          </div>
-        </>
+      {!watching && (
+        <p>{app.client === undefined ? words.howFront(app.title) : words.how(app.title)}</p>
       )}
       <div aria-live="polite" className="stack-tight">
         {watching && seen === undefined && (
@@ -123,6 +110,19 @@ const Watched = ({
         )}
         {seen !== undefined && !works && !stopped && <Steps of={ready(stepsOf(seen, about))} />}
       </div>
+      {app.address !== undefined && !works && !mends && (
+        <div className="buttons">
+          <a
+            className={buttonClass(waits && !watching ? "go" : "main")}
+            href={app.address}
+            target="_blank"
+            rel="noopener"
+            onClick={start}
+          >
+            {watching ? words.again(app.title) : words.open(app.title)}
+          </a>
+        </div>
+      )}
     </div>
   );
 };
