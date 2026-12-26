@@ -9,8 +9,9 @@ use hallkeep_core::{
     GroupChange, GroupId, Has, KeyLowered, Listed, Made, Member, MembershipId, MembershipRow,
     Mention, Method, Named, NewAppRole, OFFERS_TO_ONE, OFFERS_WAITING, Offer, OfferId, Once,
     OpenedApp, Opening, OpeningFilter, OrganizationFailure, OrganizationId, OrganizationRow,
-    Organizations, Page, Permission, PersonId, REFUSED_FOR, Ref, Role, RoleId, Rules, RulesChange,
-    RulesNow, Served, Settings, SettingsChange, Thing, Through, judge_opening, would_let_in,
+    Organizations, Page, Permission, PersonId, Proven, REFUSED_FOR, Ref, Role, RoleId, Rules,
+    RulesChange, RulesNow, Served, Settings, SettingsChange, SignedInBy, Thing, Through,
+    judge_opening, would_let_in,
 };
 use serde_json::Value;
 use sqlx::Row;
@@ -827,7 +828,12 @@ impl Tx<InOrganization> {
             let row = row.ok_or(hallkeep_core::NotAllowed::Permission)?;
             would_let_in(&row, by.organization(), rules, now)
                 .map_err(OrganizationFailure::RulesShutOutMaker)?;
-            if role == Role::Owner {
+            // What they showed of their own may be gone, or be a code by mail where none is sent any more,
+            // so an owner is looked at below like the others. An outside login is not theirs to lose.
+            let outside = Proven::SignIn(SignedInBy::OutsideLogin(by.organization()));
+            let came_from_outside = row.proofs.iter().any(|proof| proof.proven == outside);
+            let takes_outside = rules.methods.contains(&Method::OutsideLogin);
+            if role == Role::Owner && came_from_outside && takes_outside {
                 return Ok(self);
             }
         }
@@ -1484,7 +1490,7 @@ pub(crate) mod tests {
     };
     use time::Duration;
 
-    use sqlx::Executor;
+    use sqlx::{AssertSqlSafe, Executor};
 
     use super::*;
     use crate::changes::Walk;
@@ -2139,6 +2145,48 @@ pub(crate) mod tests {
             );
             assert!(!fixture.database.value(&elsewhere).await.contains("passkey"));
         }
+    }
+
+    /// What is added for an owner goes into the rules as they are at that moment.
+    #[tokio::test]
+    async fn rules_that_change_while_an_owner_gets_back_in_stay() {
+        const LINK: [u8; 32] = [7; 32];
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store.with_mail(false), &fixture.a);
+        set_roles(&fixture, a, &a.member, &[Role::Owner]).await;
+        let codes = r#"{"methods": ["email_code"], "second_step": false, "idle_minutes": 60}"#;
+        break_rules(&fixture, a, codes).await;
+        let made = store.add_recovery_link(None, None, LINK, now()).await;
+        assert!(matches!(made, Ok(crate::Recovery::Made(_))), "{made:?}");
+        let recovery = RecoverWith {
+            link: LINK,
+            browser: [8; 32],
+            person: a.member.person,
+            means: NewMeans::Passkey(NewPasskey {
+                credential_id: vec![1; 16],
+                credential: "{}".to_owned(),
+                name: "Phone".to_owned(),
+            }),
+            keeps_old: true,
+            letter: None,
+        };
+        let mut other = fixture.database.superuser().await;
+        let shorter = format!(
+            "BEGIN; UPDATE organizations SET rules = jsonb_set(rules, '{{idle_minutes}}', '30')
+            WHERE id = '{}'",
+            a.organization
+        );
+        other.execute(AssertSqlSafe(shorter)).await.unwrap();
+        let saved = async {
+            fixture.database.until_one_waits().await;
+            other.execute("COMMIT").await.unwrap();
+        };
+        let (done, _) = tokio::join!(store.recover(&recovery, now()), saved);
+        assert_eq!(done, Ok(true));
+        let operator = Acting::operator(a.organization);
+        let rules = store.sign_in_rules(&operator).await.unwrap().rules;
+        assert_eq!(rules.idle_minutes, 30);
+        assert!(rules.methods.contains(&Method::Passkey));
     }
 
     /// Refusal R21: the role that counts is the one that whoever makes the rules has when they are made.

@@ -1269,7 +1269,7 @@ impl From<OrganizationFailure> for Problem {
             OrganizationFailure::RulesShutOutOwners => Self::new(
                 Code::RulesShutOutOwners,
                 "No owner has set up what these rules want, so none of them could sign in any more. Nothing was changed.",
-                "Have an owner set up a passkey, or a second step beside their password, whichever these rules want. An outside login does not count yet. Then send this again.",
+                "Have an owner set up a passkey, or a second step beside their password, whichever these rules want. A code by mail counts only while Hallkeep has a mail server, and an outside login does not count yet. Then send this again.",
             ),
             OrganizationFailure::LogShortenedByOwner => Self::new(
                 Code::LogShortenedByOwner,

@@ -919,7 +919,7 @@ async fn a_second_step_on_the_page_of_a_link_counts_in_that_browser() {
 async fn what_they_had_goes_when_they_say_so() {
     let password = || NewMeans::Password("new".to_owned());
     let (none, a_password) = (&[][..], &["passwords"][..]);
-    let either = &["passwords", "second_steps"][..];
+    let (a_step, either) = (&["second_steps"][..], &["passwords", "second_steps"][..]);
     for (without, keeps_old, means, passkeys, has_password, has_step, stay_in) in [
         (none, true, a_passkey(1), 2, true, true, true),
         (none, false, a_passkey(1), 1, false, false, false),
@@ -927,6 +927,7 @@ async fn what_they_had_goes_when_they_say_so() {
         // with the password that this one takes the place of, is out.
         (none, true, password(), 1, true, false, false),
         (a_password, true, password(), 1, true, false, false),
+        (a_step, true, password(), 1, true, false, false),
         (either, true, password(), 1, true, false, true),
         (none, false, password(), 0, true, false, false),
     ] {

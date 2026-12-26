@@ -1814,3 +1814,28 @@ async fn an_owner_gets_back_in_where_only_codes_are_taken_and_no_mail_is_sent() 
     let line = place.warned("rules_let_nobody_in").await;
     assert!(line.contains("hallkeep key create --owner"), "{line}");
 }
+
+/// What they showed a moment ago says nothing of what they can show tomorrow.
+#[tokio::test]
+async fn an_owner_with_a_mailed_code_makes_no_rules_that_nobody_meets() {
+    let mut place = Place::with_a_password().await;
+    place.rules(ONE_STEP).await;
+    let mut robin = place.server.browser();
+    let page = asks_for_a_code(&mut robin, ROBIN).await;
+    let digits = digits_in(&place.letter(ROBIN, 0).await);
+    robin.fill_in(&page, &[("code", &digits)]).await.onward();
+    place.all_sent().await;
+    place.server.start_without_mail();
+    robin.base = place.server.base.clone();
+    let only = json!({ "methods": ["email_code"], "second_step": false });
+    let rules = "/api/v1/organizations/northwind-dental/rules";
+    let done = robin.patch(rules, &only).await;
+    assert_eq!(done.status, 409, "{}", done.body);
+    assert_eq!(done.code(), "rules_shut_out_owners");
+
+    // With mail they can meet them again.
+    place.server.start_with_mail_again(place.mail.port);
+    robin.base = place.server.base.clone();
+    let done = robin.patch(rules, &only).await;
+    assert_eq!(done.status, 200, "{}", done.body);
+}

@@ -1165,10 +1165,10 @@ mod tests {
 
         // While there is no connection to be had, they stay counted.
         let mut taken = Vec::new();
-        let hurried = store.with_patience(std::time::Duration::from_millis(50));
-        while let Ok(tx) = hurried.begin(System::Upkeep).await {
-            taken.push(tx);
+        for _ in 0..store.pool.options().get_max_connections() {
+            taken.push(store.begin(System::Upkeep).await.unwrap());
         }
+        let hurried = store.with_patience(std::time::Duration::from_millis(50));
         for _ in 0..3 {
             assert_eq!(hurried.note_refused().await, Err(Error::Busy));
         }
