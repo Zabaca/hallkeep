@@ -27,6 +27,10 @@ POST   /api/v1/organizations/{organization}/people/{person}/recovery      start_
             "recovery_started",
             r#"{ "member": { "id": "{id}", "name": "Robin" } }"#,
         ),
+        (
+            "recovery_stopped",
+            r#"{ "member": { "id": "{id}", "name": "Robin" } }"#,
+        ),
     ],
     ..Part::NONE
 };

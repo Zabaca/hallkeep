@@ -3,9 +3,10 @@
 use std::collections::BTreeSet;
 
 use hallkeep_core::{
-    Acting, Actor, Event, GroupId, Invitation, InvitationId, Listed, Member, MemberChanged,
-    MemberFilter, MembershipId, Mention, Named, NewLink, OrganizationId, Page, PersonId, Role,
-    Thing, Through, Whoami,
+    Acting, Actor, ByName, Event, GroupId, Invitation, InvitationId, LINK_LASTS, Member,
+    MemberChanged, MemberFilter, MemberKnown, MembershipId, Mention, Named, NewLink,
+    OrganizationId, Page, Permission, PersonId, RecoveryUnderWay, Role, Sorted, Thing, Through,
+    Whoami,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -18,17 +19,29 @@ use crate::access::role;
 use crate::error::{Error, Result, Taken};
 use crate::invitations::To;
 use crate::keys::made_by;
-use crate::manage::{listed, mention, missing, rows_of};
+use crate::manage::{mention, missing, rows_of, sorted};
 use crate::oidc::HAS_SHOWN;
 use crate::scope::{AsPerson, InOrganization, System, Tx};
 use crate::sessions::hold;
 use crate::signin::short_name;
 
+/// Whom a filter lets through. $1 is the organization.
+macro_rules! members_like {
+    () => {
+        "($2::text IS NULL OR m.address_key = lower($2 COLLATE \"C\"))
+        AND ($3::uuid IS NULL OR EXISTS (SELECT FROM group_members i
+            WHERE i.organization_id = $1 AND i.group_id = $3 AND i.membership_id = m.id))
+        AND ($4 OR m.ended_at IS NULL)
+        AND NOT EXISTS (SELECT FROM unnest($5::text[]) word
+            WHERE strpos(lower(m.name || ' ' || m.address), lower(word)) = 0)"
+    };
+}
+
 /// $1 is the organization.
 macro_rules! select_members {
-    ($rest:literal) => {
+    ($($rest:expr),*) => {
         concat!(
-            "SELECT m.id, m.name::text, m.address::text, m.external_id, m.version, m.created_at,
+            "SELECT m.id, m.name_key, m.address_key, m.name::text, m.address::text, m.external_id, m.version, m.created_at,
                 m.ended_at, m.changed_at, m.changed_by_membership AS made_by_membership,
                 m.changed_by_agent AS made_by_agent,
                 coalesce(
@@ -48,7 +61,7 @@ macro_rules! select_members {
                     WHERE i.organization_id = m.organization_id AND i.membership_id = m.id
                 ) AS groups
             FROM memberships m WHERE m.organization_id = $1 ",
-            $rest
+            $($rest),*
         )
     };
 }
@@ -460,28 +473,110 @@ impl Tx<InOrganization> {
     pub(crate) async fn people(
         &mut self,
         filter: &MemberFilter,
-        page: Page<MembershipId>,
-    ) -> Result<Listed<Member>> {
-        let rows = sqlx::query(select_members!(
-            "AND ($2::uuid IS NULL OR m.id > $2)
-            AND ($4::text IS NULL OR m.address_key = lower($4 COLLATE \"C\"))
-            AND ($5::uuid IS NULL OR EXISTS (SELECT FROM group_members i
-                WHERE i.organization_id = $1 AND i.group_id = $5 AND i.membership_id = m.id))
-            AND ($6 OR m.ended_at IS NULL)
-            AND NOT EXISTS (SELECT FROM unnest($7::text[]) word
-                WHERE strpos(lower(m.name || ' ' || m.address), lower(word)) = 0)
-            ORDER BY m.id LIMIT $3"
+        page: &Page<ByName>,
+    ) -> Result<Sorted<Member>> {
+        let words = filter.search.as_ref().map(|words| &words.0);
+        let group = filter.group.map(GroupId::as_uuid);
+        let total = sqlx::query_scalar(concat!(
+            "SELECT count(*) FROM memberships m WHERE m.organization_id = $1 AND ",
+            members_like!()
         ))
         .bind(self.organization())
-        .bind(page.after.map(MembershipId::as_uuid))
-        .bind(rows_of(page))
         .bind(&filter.address)
-        .bind(filter.group.map(GroupId::as_uuid))
+        .bind(group)
         .bind(filter.ended)
-        .bind(filter.search.as_ref().map(|words| &words.0))
+        .bind(words)
+        .fetch_one(self.connection())
+        .await?;
+        let after = page.after.as_ref();
+        let rows = sqlx::query(select_members!(
+            "AND ",
+            members_like!(),
+            " AND ($6::text IS NULL OR (m.name_key, m.address_key, m.id) > ($6, $7, $8))
+            ORDER BY m.name_key, m.address_key, m.id LIMIT $9"
+        ))
+        .bind(self.organization())
+        .bind(&filter.address)
+        .bind(group)
+        .bind(filter.ended)
+        .bind(words)
+        .bind(after.map(|after| &after.name))
+        .bind(after.map(|after| &after.address))
+        .bind(after.map(|after| after.id))
+        .bind(rows_of(page))
         .fetch_all(self.connection())
         .await?;
-        listed(rows, page.limit, read)
+        sorted(rows, page.limit, total, read)
+    }
+
+    /// Of somebody who has left there is nothing to do any more.
+    pub(crate) async fn person_known(
+        &mut self,
+        by: &Acting,
+        id: MembershipId,
+        now: OffsetDateTime,
+    ) -> Result<MemberKnown> {
+        let row: Option<(Uuid, String)> = sqlx::query_as(
+            "SELECT person_id, address::text FROM memberships
+            WHERE organization_id = $1 AND id = $2 AND ended_at IS NULL",
+        )
+        .bind(self.organization())
+        .bind(id.as_uuid())
+        .fetch_optional(self.connection())
+        .await?;
+        let Some((person, address)) = row else {
+            return Ok(MemberKnown::default());
+        };
+        let address_is_verified = if by.may(Permission::ManagePeople) {
+            let has_shown = sqlx::query_scalar(HAS_SHOWN).bind(person).bind(address);
+            Some(self.ask_as(PersonId::from_uuid(person), has_shown).await?)
+        } else {
+            None
+        };
+        let recovery = if by.may(Permission::StartRecovery) {
+            self.recovery_under_way(id, now).await?
+        } else {
+            None
+        };
+        Ok(MemberKnown {
+            address_is_verified,
+            recovery,
+        })
+    }
+
+    /// The last that was started here within the time that a link works, unless it was stopped. It is told
+    /// from the log, which says nothing of what came of it.
+    async fn recovery_under_way(
+        &mut self,
+        id: MembershipId,
+        now: OffsetDateTime,
+    ) -> Result<Option<RecoveryUnderWay>> {
+        let row = sqlx::query(
+            "SELECT l.at, l.kind, CASE l.actor WHEN 'person' THEN l.actor_id END AS made_by_membership,
+                CASE l.actor WHEN 'agent' THEN l.actor_id END AS made_by_agent,
+                l.actor_name AS made_by_name
+            FROM audit_log l
+            WHERE l.organization_id = $1 AND l.kind IN ('recovery_started', 'recovery_stopped')
+                AND l.at > $3 AND l.details #>> '{member,id}' = $2::uuid::text
+            ORDER BY l.at DESC, l.id DESC LIMIT 1",
+        )
+        .bind(self.organization())
+        .bind(id.as_uuid())
+        .bind(now - LINK_LASTS)
+        .fetch_optional(self.connection())
+        .await?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        if row.try_get::<&str, _>("kind")? != "recovery_started" {
+            return Ok(None);
+        }
+        let started_at: OffsetDateTime = row.try_get("at")?;
+        Ok(Some(RecoveryUnderWay {
+            started_at,
+            by: made_by(&row)?,
+            until: started_at + LINK_LASTS,
+        }))
     }
 
     /// Also someone whose membership has ended.
@@ -561,5 +656,182 @@ impl Tx<AsPerson> {
         rows.iter()
             .map(|row| mention(row, ORGANIZATION, OrganizationId::from_uuid))
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use hallkeep_core::{InvitationFilter, InvitationKind, Invitations, Management, Words};
+
+    use super::*;
+    use crate::testing::Fixture;
+
+    fn page(after: Option<ByName>, limit: u16) -> Page<ByName> {
+        Page { after, limit }
+    }
+
+    /// In one way on every server, whatever language it was set up in.
+    #[tokio::test]
+    async fn names_are_sorted_without_regard_to_capitals_or_marks() {
+        let fixture = Fixture::create().await;
+        for (name, key) in [
+            ("Robin Vega", "robin vega"),
+            ("ÉVA", "eva"),
+            // Written with the mark beside the letter.
+            ("E\u{301}va", "eva"),
+            ("İnci Işık", "inci isik"),
+            ("Łukasz Ørsted", "lukasz orsted"),
+            ("Ægir Œuvre", "aegir oeuvre"),
+            ("Straße", "strasse"),
+            ("Ｋｉｍ", "kim"),
+            ("ひらがな", "ひらか\u{3099}な"),
+            ("O'Neil", "o'neil"),
+        ] {
+            let sql = format!("SELECT name_key('{}')", name.replace('\'', "''"));
+            assert_eq!(fixture.database.value(sql).await, key, "{name}");
+        }
+    }
+
+    /// Refusal R17: another organization's are neither among them nor in the number.
+    #[tokio::test]
+    async fn people_are_listed_by_name_and_counted_in_all() {
+        let fixture = Fixture::create().await;
+        let (a, b, store) = (&fixture.a, &fixture.b, &fixture.store);
+        let names = [
+            ("zoe", "a@example.com"),
+            ("Éva Lind", "c@example.com"),
+            ("eva lind", "B@example.com"),
+            ("Eva Lind", "d@example.com"),
+            ("Adam", "e@example.com"),
+            ("Ödön", "f@example.com"),
+            ("Otto", "g@example.com"),
+        ];
+        let rows: Vec<_> = names
+            .iter()
+            .map(|(name, address)| format!("(gen_random_uuid(), '{name}', '{address}')"))
+            .collect();
+        for organization in [a.organization, b.organization] {
+            let sql = format!(
+                "SET session_replication_role = replica;
+                DELETE FROM memberships WHERE organization_id = '{organization}';
+                INSERT INTO memberships (id, organization_id, person_id, name, address)
+                SELECT gen_random_uuid(), '{organization}', id, name, address
+                FROM (VALUES {}) AS one (id, name, address)",
+                rows.join(", ")
+            );
+            fixture.database.run(sql).await;
+        }
+        let by = Acting::operator(a.organization);
+        let all = async |filter: &MemberFilter, limit| {
+            let (mut found, mut next) = (Vec::new(), None);
+            for _ in 0..20 {
+                let part = store.people(&by, filter, &page(next, limit)).await.unwrap();
+                assert!(part.items.len() <= limit.into());
+                let shown = part.items.into_iter();
+                found.extend(shown.map(|one| format!("{} {}", one.name, one.address)));
+                next = part.next;
+                if next.is_none() {
+                    return (found, part.total);
+                }
+            }
+            panic!("the list has no end");
+        };
+        let expected = [
+            "Adam e@example.com",
+            "eva lind B@example.com",
+            "Éva Lind c@example.com",
+            "Eva Lind d@example.com",
+            "Ödön f@example.com",
+            "Otto g@example.com",
+            "zoe a@example.com",
+        ];
+        let everybody = MemberFilter::default();
+        for limit in [1, 2, 3, 6, 7, 8] {
+            let (found, total) = all(&everybody, limit).await;
+            assert_eq!(
+                (found.as_slice(), total),
+                (&expected.map(str::to_owned)[..], 7),
+                "{limit}"
+            );
+        }
+        let search = MemberFilter {
+            search: Some(Words(vec!["lind".to_owned()])),
+            ..MemberFilter::default()
+        };
+        assert_eq!(all(&search, 2).await.1, 3);
+        let end = "UPDATE memberships SET ended_at = now() WHERE name = 'Adam'";
+        fixture.database.run(end).await;
+        assert_eq!(all(&everybody, 7).await.1, 6);
+        let ended = MemberFilter {
+            ended: true,
+            ..MemberFilter::default()
+        };
+        assert_eq!(all(&ended, 7).await.1, 7);
+
+        // It goes on in the same place, though the last one is called something else by then.
+        let first = store.people(&by, &ended, &page(None, 2)).await.unwrap();
+        let renamed = "UPDATE memberships SET name = 'Zz' WHERE name = 'eva lind'";
+        fixture.database.run(renamed).await;
+        let second = store
+            .people(&by, &ended, &page(first.next, 2))
+            .await
+            .unwrap();
+        let names: Vec<_> = second.items.iter().map(|one| one.name.as_str()).collect();
+        assert_eq!(names, ["Éva Lind", "Eva Lind"]);
+    }
+
+    /// Somebody without a name stands where their address does.
+    #[tokio::test]
+    async fn invitations_are_listed_by_name_and_counted_in_all() {
+        let fixture = Fixture::create().await;
+        let (a, store) = (&fixture.a, &fixture.store);
+        let invited = format!(
+            "SET session_replication_role = replica; DELETE FROM invitations;
+            INSERT INTO invitations (id, organization_id, name, address, role_id, token_hash,
+                expires_at)
+            SELECT gen_random_uuid(), '{0}', name, address, '{1}', pg_catalog.sha256(address::bytea),
+                now() + days * interval '1 day'
+            FROM (VALUES ('Zoe', 'a@example.com', 1), (NULL, 'Kim@example.com', 1),
+                ('Édith', 'c@example.com', 1), ('Lena', 'd@example.com', -1)) AS one (name, address, days);
+            INSERT INTO invitations (id, organization_id, name, address, role_id, token_hash,
+                expires_at)
+            VALUES (gen_random_uuid(), '{2}', 'Adam', 'e@example.com', '{3}',
+                pg_catalog.sha256('e'::bytea), now() + interval '1 day')",
+            a.organization, a.roles.member, fixture.b.organization, fixture.b.roles.member
+        );
+        fixture.database.run(invited).await;
+        let by = Acting::operator(a.organization);
+        let now = OffsetDateTime::now_utc();
+        let list = async |state, after, limit| {
+            let filter = InvitationFilter {
+                state,
+                address: None,
+            };
+            let found = store
+                .invitations(&by, &filter, &page(after, limit), now)
+                .await;
+            let found = found.unwrap();
+            let shown = found.items.into_iter().map(|one| one.address);
+            (shown.collect::<Vec<_>>(), found.next, found.total)
+        };
+        let (first, next, total) = list(None, None, 2).await;
+        assert_eq!(
+            (first, total),
+            (
+                vec!["c@example.com".to_owned(), "Kim@example.com".to_owned()],
+                4
+            )
+        );
+        let (second, next, total) = list(None, next, 2).await;
+        assert_eq!(
+            (second, total),
+            (
+                vec!["d@example.com".to_owned(), "a@example.com".to_owned()],
+                4
+            )
+        );
+        assert_eq!(next, None);
+        assert_eq!(list(Some(InvitationKind::Open), None, 1).await.2, 3);
+        assert_eq!(list(Some(InvitationKind::Expired), None, 1).await.2, 1);
     }
 }

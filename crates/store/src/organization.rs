@@ -1013,7 +1013,7 @@ impl Tx<InOrganization> {
         .bind(self.organization())
         .bind(app.as_uuid())
         .bind(page.after.map(RoleId::as_uuid))
-        .bind(rows_of(page))
+        .bind(rows_of(&page))
         .fetch_all(self.connection())
         .await?;
         listed(rows, page.limit, read_role)
@@ -1260,7 +1260,7 @@ impl Tx<InOrganization> {
         .bind(self.organization())
         .bind(app.as_uuid())
         .bind(page.after.map(OrganizationId::as_uuid))
-        .bind(rows_of(page))
+        .bind(rows_of(&page))
         .fetch_all(self.connection())
         .await?;
         listed(rows, page.limit, read_served)
@@ -1444,7 +1444,7 @@ impl Tx<InOrganization> {
         ))
         .bind(self.organization())
         .bind(page.after.map(OfferId::as_uuid))
-        .bind(rows_of(page))
+        .bind(rows_of(&page))
         .fetch_all(self.connection())
         .await?;
         listed(rows, page.limit, read_offer)
@@ -1571,7 +1571,7 @@ impl Tx<InOrganization> {
         ))
         .bind(self.organization())
         .bind(page.after.map(AppId::as_uuid))
-        .bind(rows_of(page))
+        .bind(rows_of(&page))
         .fetch_all(self.connection())
         .await?;
         listed(rows, page.limit, read_opened)

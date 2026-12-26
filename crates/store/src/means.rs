@@ -23,6 +23,7 @@ use crate::error::{Error, Result, Taken};
 use crate::manage::missing;
 use crate::scope::{AsPerson, System, Tx};
 use crate::sessions::{hold, not_disabled, still_open};
+use crate::tokens::Ended;
 
 /// Has nobody's id, for work that is done for someone who is not there.
 fn nobody() -> PersonId {
@@ -440,6 +441,52 @@ impl Means for Store {
         .await
     }
 
+    async fn stop_recovery(
+        &self,
+        by: &Acting,
+        member: MembershipId,
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        self.take_away(by, Permission::StartRecovery, |mut tx, own| async move {
+            let found = tx.member(member).await?;
+            let whom = found.ok_or_else(|| missing(Thing::Person))?;
+            // Or a helper could keep an owner out. Whoever it is for may stop what others began.
+            if tx.on_the_word_of() != Some(whom.person) && !own.reaches(highest(&whom.held)) {
+                return Err(NotAllowed::AboveOwnRole.into());
+            }
+            let organization = by.organization();
+            // The letter first. Whoever is sending it holds the job while the link is kept, so either
+            // that link is found below, or none is kept any more.
+            let mut jobs = tx.enter(System::Jobs).await?;
+            sqlx::query(
+                "UPDATE jobs SET done_at = $3 WHERE done_at IS NULL AND kind = 'send_recovery'
+                    AND line >= 'send_recovery ' AND line < 'send_recovery!'
+                    AND data #>> '{started,organization}' = $1::uuid::text
+                    AND data #>> '{started,membership}' = $2::uuid::text",
+            )
+            .bind(organization.as_uuid())
+            .bind(member.as_uuid())
+            .bind(now)
+            .execute(jobs.connection())
+            .await?;
+            let mut own = jobs.as_person(whom.person).await?;
+            sqlx::query(
+                "UPDATE recovery_links SET used_at = $3
+                WHERE person_id = $1 AND started_in = $2 AND used_at IS NULL",
+            )
+            .bind(own.person())
+            .bind(organization.as_uuid())
+            .bind(now)
+            .execute(own.connection())
+            .await?;
+            let mut tx = own.in_organization(organization).await?;
+            let event = Event::RecoveryStopped { member: whom.name };
+            tx.record(by.actor(), &event).await?;
+            Ok((tx, (), Ended::no_access()))
+        })
+        .await
+    }
+
     async fn recovering(
         &self,
         link: [u8; 32],
@@ -701,7 +748,8 @@ impl Store {
 
     /// Keeps the hash of a link that is about to be sent, so that it works when the letter comes. It
     /// counts among those that wait once [`Store::link_was_sent`]: while the mail server is away each try
-    /// makes another, and nobody has those.
+    /// makes another, and nobody has those. False when it is not to be sent, because the recovery was stopped
+    /// meanwhile.
     pub async fn add_link_to_send(
         &self,
         link: [u8; 32],
@@ -709,8 +757,17 @@ impl Store {
         started_in: Option<OrganizationId>,
         job: JobId,
         now: OffsetDateTime,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         self.system(System::Jobs, |mut tx| async move {
+            // Held until the link is kept: see `stop_recovery`.
+            let is_over: Option<bool> =
+                sqlx::query_scalar("SELECT done_at IS NOT NULL FROM jobs WHERE id = $1 FOR SHARE")
+                    .bind(job.as_uuid())
+                    .fetch_optional(tx.connection())
+                    .await?;
+            if is_over == Some(true) {
+                return Ok((tx, false));
+            }
             sqlx::query(
                 "INSERT INTO recovery_links
                     (token_hash, person_id, created_at, expires_at, sent_to, started_in, job_id)
@@ -725,7 +782,7 @@ impl Store {
             .bind(job.as_uuid())
             .execute(tx.connection())
             .await?;
-            Ok((tx, ()))
+            Ok((tx, true))
         })
         .await
     }

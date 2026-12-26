@@ -28,7 +28,34 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             start,
         )
         .more("First make sure that it is really them who asks, such as by calling them: starting it says that you know them, and takes the place of their second step in this organization. The link goes to their own address and is shown to nobody else. It works once, for an hour. Nobody starts one for someone with a role above their own, or for themselves, and a key counts as whoever made it. Five letters go to one person in a day, those of invitations among them. It takes the mail server of whoever runs Hallkeep."),
+        Route::inside(
+            Method::DELETE,
+            "/people/{person}/recovery",
+            "stop_recovery",
+            "Stops what was started so that a person gets back in.",
+            Permission::StartRecovery,
+            Shape::of::<RecoveryStopped>(),
+            stop,
+        )
+        .more("A letter that waits does not go out any more, and no link works that was sent because somebody of this organization started a recovery. Whoever used one before is back in, and this does not undo it. What the person asked for themselves goes on. The answer is the same whether there was anything or not. Nobody stops one of someone with a role above their own, but for their own."),
     ]
+}
+
+/// A recovery that was stopped.
+#[derive(Serialize, ToSchema)]
+pub struct RecoveryStopped {
+    /// Whom it was for.
+    #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
+    person: Uuid,
+}
+
+async fn stop<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let person = call.id("person", MembershipId::from_uuid, Thing::Person)?;
+    let stopped = call.storage.stop_recovery(&call.by, person, call.now).await;
+    stopped.map_err(failed)?;
+    Ok(Answer::of(&RecoveryStopped {
+        person: person.as_uuid(),
+    }))
 }
 
 /// A recovery that was started.
