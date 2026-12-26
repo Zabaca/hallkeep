@@ -19,6 +19,8 @@ import "./Audit.css";
 
 /** How many entries are read at once: quick however long the log is. */
 const PAGE = 50;
+/** How much of a name the title holds; the words under it hold all of it. */
+const IN_TITLE = 40;
 
 const useFilters = () => {
   const search = useSyncExternalStore(subscribeAddress, () => window.location.search);
@@ -106,12 +108,12 @@ const Said = ({
     words.counted(entries.length, more, one, many),
     who !== undefined && (
       <>
-        {words.by} <NameOf chosen={who} />
+        {words.by} <NameOf chosen={who} most={IN_TITLE} />
       </>
     ),
     about !== undefined && (
       <>
-        {words.about} <NameOf chosen={about} />
+        {words.about} <NameOf chosen={about} most={IN_TITLE} />
       </>
     ),
     from !== undefined && words.since(dayOf(from)),

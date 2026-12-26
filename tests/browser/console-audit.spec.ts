@@ -124,6 +124,10 @@ test("text that others wrote leaves every page whole", async ({ hallkeep, device
     await page.setViewportSize({ width, height: 900 });
     await page.goto(`${home}/audit-log?about=group.${group}`);
     await expect(page.locator(".entries")).toContainText("WWWW");
+    // The title holds the beginning of the name, and the words under it all of it.
+    await expect(title(page).first()).toContainText("…");
+    expect((await title(page).first().innerText()).length).toBeLessThan(80);
+    await expect(page.getByRole("list", { name: "Looked for" })).toContainText(title200.slice(-40));
     await held(page, "hostile-log", `${width}`);
     await page.locator(".entry-when").first().click();
     await expect(beside(page).getByRole("heading", { level: 1 })).toHaveText("An app was changed");
