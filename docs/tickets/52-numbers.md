@@ -10,6 +10,7 @@
 - Goal: under 100 MB idle for the program. What stands out is looked into and put right if it is cheap.
 - **One address that floods a path that does not exist** (review of 10b): 1200 connections make a sign-in take up to 3 s on two processors, 3500 up to 7 s, and with 12 processors still 2.7 to 4.6 s, though made-up keys at the same rate cost others 0.5 s at most. So it is not the processor alone, and the cause is not known. Find it, make the way out for such a request as cheap as the others, and say in the guide what a proxy in front should limit.
 - **What a decision costs Postgres** (left by 11): 78 people who sign in and open an app twice, with one processor for Postgres, take 6.2 to 6.5 s, and took 4.8 to 5.1 s before 11 (two runs each); with processors to spare both take 0.24 s. It is what each decision asks of the admission, over some thirty statements, and no single one stands out. Look at whether fewer round trips do the same.
+- **Large organizations and files** (left by 16): with 3000 apps an organization can no longer be exported, and the next plan is told `plan_too_large` with advice that does not help there (2000 worked; the cause is not known). 12 new groups of 4900 people each end in `plan_too_long` after 8 s. The program keeps the memory it once took: 783 MB, 20 s after the last of many large files.
 
 ## Done when
 

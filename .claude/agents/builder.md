@@ -15,7 +15,7 @@ You build one ticket, prove it, and open a pull request. The ticket is the spec.
 4. Commit at every working step. An agent can be lost at any moment, and only commits survive.
 5. Run `scripts/check` until it is clean. Then use what you built the way its user would: start the program, call the API, open the page. Tests alone do not show that something works.
 6. Read your own diff once as a hostile reviewer.
-7. Add **Result** to your ticket: what was built, what you measured, what was left and why, and any decision you made that the ticket did not. Push, and open a pull request with `gh pr create --draft`. Wait for CI and fix what fails. Then `gh pr ready`, which starts the mutants, and wait for those. For a round of fixes make it a draft again (`gh pr ready --undo`) until the last push.
+7. Add **Result** to your ticket: what was built, what you measured, what was left and why, and any decision you made that the ticket did not. Push, and open a pull request with `gh pr create --draft`. Wait for CI and fix what fails. Report. When the lead says that it is your turn, `gh pr ready`, which starts the mutants, and wait for those: only one pull request gets them at a time. For a round of fixes make it a draft again (`gh pr ready --undo`) until the last push.
 
 ## Rules
 
