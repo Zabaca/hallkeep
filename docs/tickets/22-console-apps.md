@@ -73,6 +73,8 @@ The counts of after were taken before the lead's points 8 to 10, which add the a
 
 **Touched outside.** `audit/Reference.tsx`: a button from a number to why it stopped. `log/Sentence.tsx`: "gave yourself access". `save/SavingForm.tsx`: "Cancel" for a new thing. `app/Lines.tsx`: what a screen reader hears for a line's button. `Dockerfile` and `.dockerignore`: the console's build reads `docs/front-check`. `tests/browser`: `app.ts` can be set up from pasted values; `held()` taken out of `pictures()`; `console.spec.ts` opens Advanced, where the fields that it saves now are; `playwright.config.ts` and `scripts/test-containers` run the Grafana test.
 
+**Home, beside something open** (found while 23 was built): what happened was dropped as soon as anything was opened. Wide, it is now the list on the left, as in every other area, and what is opened stays in view while the list is scrolled (`home/Home.tsx`, `Home.css`, `console-home.spec.ts`). On a phone as before.
+
 **Left, and weak**
 
 - Chromium only, and no screen reader was tried.

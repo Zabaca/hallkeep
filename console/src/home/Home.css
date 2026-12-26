@@ -9,3 +9,17 @@
   padding-block: var(--space-1);
   font-weight: 650;
 }
+.home-list {
+  margin-block-start: var(--space-5);
+}
+
+/* Wide, what was chosen from far down the list opens where the reader is. */
+@media (min-width: 53.8125rem) {
+  .leaf-list:has(.home-list) ~ .leaf-thing {
+    position: sticky;
+    top: var(--head);
+    align-self: start;
+    height: calc(100vh - var(--head));
+    overflow-y: auto;
+  }
+}
