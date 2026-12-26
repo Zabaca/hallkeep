@@ -112,13 +112,15 @@ impl Plans for Store {
             let (marks, made) = (planned.marks, planned.made);
             let mut work = Work::new(by, &judged, &was, now);
             let steps = tx.own_role_last(by, planned.steps).await?;
-            let mut holds_ways = false;
-            for run in steps.chunk_by(|one, next| discriminant(one) == discriminant(next)) {
-                if !holds_ways && run.first().is_some_and(takes_ways) {
-                    tx.hold_ways(&steps).await?;
-                    holds_ways = true;
+            let first = steps.iter().position(takes_ways).unwrap_or(steps.len());
+            let (before, after) = steps.split_at(first);
+            for part in [before, after] {
+                if part.first().is_some_and(takes_ways) {
+                    tx.hold_ways(part).await?;
                 }
-                tx = work.run(tx, run).await?;
+                for run in part.chunk_by(|one, next| discriminant(one) == discriminant(next)) {
+                    tx = work.run(tx, run).await?;
+                }
             }
             tx.save_marks(&wanted, &marks).await?;
             let event = Event::PlanApplied {
@@ -429,7 +431,6 @@ impl<'a> Work<'a> {
         let Some(taking) = self.judged.taking() else {
             return Err(PlanFailure::Changed(Vec::new()).into());
         };
-        tx.hold_apps(&each(&apps, |app| app.id)).await?;
         self.ended
             .push(tx.remove_apps(taking, self.by, &apps).await?);
         Ok(true)

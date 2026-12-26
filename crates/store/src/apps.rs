@@ -283,18 +283,6 @@ impl Tx<InOrganization> {
         Ok(())
     }
 
-    /// Has whoever opens one of these, or offers it, wait until this is done.
-    pub(crate) async fn hold_apps(&mut self, ids: &[AppId]) -> Result<()> {
-        let hold = "SELECT FROM apps WHERE organization_id = $1 AND id = ANY ($2)
-            ORDER BY id FOR NO KEY UPDATE";
-        sqlx::query(hold)
-            .bind(self.organization())
-            .bind(each(ids, |id| id.as_uuid()))
-            .execute(self.connection())
-            .await?;
-        Ok(())
-    }
-
     /// Everything that hangs on them goes too, but for the audit log.
     pub(crate) async fn delete_apps(&mut self, ids: &[AppId]) -> Result<Ended> {
         let ended = self.tell_before_removal(ids, None).await?;

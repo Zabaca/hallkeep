@@ -294,7 +294,7 @@ fn what_a_plan_has_looked_at_counts_as_kept() {
     let seen = planned.seen.iter();
     let seen: usize = seen.map(|(at, what)| at.len() + what.len()).sum();
     assert!(planned.seen.len() > GROUPS && seen > GROUPS * 61);
-    let kept = effort.kept_once();
+    let kept = effort.kept();
     assert!(
         (seen..seen + 200 * planned.seen.len()).contains(&kept),
         "{kept} for {seen}"
@@ -342,4 +342,18 @@ fn who_gains_an_app_is_looked_at_only_for_a_plan() {
     let (looked, done) = steps(&many);
     assert_eq!(done, Err(PlanFailure::TooMuch));
     assert!(looked < 20 * apps, "{looked}");
+}
+
+/// The largest file of nothing but groups is one plan. What has more to say has an end, see
+/// `each_app_with_a_host_is_looked_at_a_few_times`.
+#[test]
+fn there_is_room_for_a_large_organization() {
+    let title = "t".repeat(30);
+    let group = |number| format!("[groups.g{number}]\ntitle = \"{title}\"\n");
+    let (text, groups) = until_full(String::new(), "", group);
+    let tells = work(&nothing(), &text).1.unwrap();
+    assert_eq!(tells.changes.len(), groups);
+    let texts = tells.changes.iter();
+    let texts = texts.map(|one| one.at.len() + one.name.len() + one.title.len());
+    assert!(texts.sum::<usize>() + 60 * groups > 3 * LONGEST / 2);
 }

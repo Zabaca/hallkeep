@@ -652,6 +652,9 @@ mod tests {
                 tx.word.plan = Some(plan);
                 tx.word.approval = Some(approval);
                 tx.record(by.actor(), event).await?;
+                for _ in 0..2 {
+                    tx.record(Actor::System, event).await?;
+                }
                 tx.write_entries().await?;
                 Ok((tx, ()))
             }
@@ -663,15 +666,21 @@ mod tests {
         };
         let page = Page {
             after: None,
-            limit: 1,
+            limit: 9,
         };
         let entries = store.entries(&by, &filter, page).await.unwrap().items;
+        // Each by whoever did it, although a plan writes them together.
+        let actors: Vec<_> = entries
+            .iter()
+            .map(|entry| entry.actor.kind.as_str())
+            .collect();
+        assert_eq!(actors, ["system", "system", "agent"]);
         let word = Word {
             key: Some(key),
             plan: Some(plan),
             approval: Some(approval),
         };
-        assert_eq!(entries[0].word, word);
+        assert!(entries.iter().all(|entry| entry.word == word));
     }
 
     #[tokio::test]

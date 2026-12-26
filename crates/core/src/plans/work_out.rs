@@ -178,28 +178,36 @@ fn entry(does: Does, kind: Kind, at: String, name: &str, title: &str) -> PlanEnt
     }
 }
 
-/// What stands around a value when it is kept.
-const AROUND: usize = 40;
+/// What stands around each text when it is kept or said.
+const AROUND: usize = 20;
 
-fn size_of(about: &About) -> usize {
-    AROUND
-        + match about {
-            About::Group { title, name } => title.len() + name.len(),
-            About::Person { name, address } => name.len() + address.len(),
-        }
+/// About how many bytes these take.
+fn bytes<'a>(texts: impl IntoIterator<Item = &'a String>) -> usize {
+    texts.into_iter().map(|text| AROUND + text.len()).sum()
 }
 
-/// About how many bytes an entry takes.
+fn texts_of(about: &About) -> [&String; 2] {
+    match about {
+        About::Group {
+            title: one,
+            name: other,
+        }
+        | About::Person {
+            name: one,
+            address: other,
+        } => [one, other],
+    }
+}
+
 fn size(entry: &PlanEntry) -> usize {
     let changes = entry.changes.iter();
-    let changes = changes.map(|one| AROUND + one.field.len() + one.from.len() + one.to.len());
-    let who = entry.who.iter().map(size_of).sum::<usize>();
-    2 * AROUND
-        + entry.at.len()
-        + entry.name.len()
-        + entry.title.len()
-        + changes.sum::<usize>()
-        + who
+    let changes = changes.flat_map(|one| [&one.field, &one.from, &one.to]);
+    let own = [&entry.at, &entry.name, &entry.title];
+    bytes(
+        own.into_iter()
+            .chain(changes)
+            .chain(entry.who.iter().flat_map(texts_of)),
+    )
 }
 
 /// An address or an outside id as a file has it, where empty text takes it away.
@@ -294,7 +302,7 @@ impl Work<'_> {
     fn looked_at(&mut self, at: String, what: Option<String>, mark: Option<Mark>) {
         let file = mark.and_then(|mark| self.was.marks.get(&mark));
         let what = format!("{what:?} {file:?}");
-        self.effort.keep(AROUND + at.len() + what.len());
+        self.effort.keep(bytes([&at, &what]));
         self.seen.insert(at, what);
     }
 
@@ -698,11 +706,8 @@ impl Work<'_> {
                 count: open_to.len(),
                 first: first.map(|one| one.title.clone()).collect(),
             };
-            let titles = one.first.iter().map(|title| AROUND + title.len());
-            if !self
-                .room
-                .take(one.name.len() + one.title.len() + titles.sum::<usize>())
-            {
+            let says = bytes([&one.name, &one.title].into_iter().chain(&one.first));
+            if !self.room.take(says) {
                 return;
             }
             if one.what == There::SignInChanges {
@@ -734,11 +739,9 @@ impl Work<'_> {
             return false;
         };
         if let Step::ChangeFrontCheck(..) = step {
-            let refuses = |own: &OwnApp| {
-                let check = own.front_check.as_ref();
-                check.is_some_and(|there| there.check.refuse_sent_headers)
-            };
-            return refuses(is) && !refuses(was);
+            // Another host and other networks count by themselves, so this is what has changed.
+            let check = is.front_check.as_ref();
+            return check.is_some_and(|there| there.check.refuse_sent_headers);
         }
         let (was, is) = (&was.app.oidc, &is.app.oidc);
         let goes = |was: &[String], is: &[String]| {
@@ -779,7 +782,7 @@ impl Work<'_> {
                 }
                 _ => continue,
             };
-            self.room.take(AROUND + name.len() + title.len());
+            self.room.take(bytes([name, title]));
             self.tells.outlasting.push(Outlasting {
                 name: name.clone(),
                 title: title.clone(),
@@ -1808,7 +1811,7 @@ impl Work<'_> {
     fn some(&self, who: &[MembershipId], room: &mut usize) -> People {
         let mut left = *room;
         let mut fits = |about: About| {
-            left = left.checked_sub(size_of(&about))?;
+            left = left.checked_sub(bytes(texts_of(&about)))?;
             Some(about)
         };
         // It ends with the first that there is no room for.
@@ -1819,7 +1822,7 @@ impl Work<'_> {
         } else {
             let first = who.iter().take(MOST_NAMED);
             let first: Vec<_> = first.map(|id| self.about_person(*id)).collect();
-            *room = room.saturating_sub(first.iter().map(size_of).sum());
+            *room = room.saturating_sub(bytes(first.iter().flat_map(texts_of)));
             first
         };
         People {
@@ -1945,5 +1948,32 @@ fn added(id: AppId, new: &NewApp, here: OrganizationId, now: OffsetDateTime) -> 
         owner_title: None,
         roles: BTreeMap::new(),
         grants: BTreeMap::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_kept_or_said_is_counted_in_bytes() {
+        let texts = ["", "four", "seven77"].map(str::to_owned);
+        assert_eq!(bytes(&texts), 3 * AROUND + 11);
+        let entry = PlanEntry {
+            who: vec![About::Person {
+                name: "Bo".to_owned(),
+                address: "bo@b.example".to_owned(),
+            }],
+            changes: vec![Change {
+                field: "title".to_owned(),
+                from: "Old".to_owned(),
+                to: "New".to_owned(),
+            }],
+            ..entry(Does::Change, Kind::Group, "groups.a".to_owned(), "a", "New")
+        };
+        assert_eq!(size(&entry), 8 * AROUND + 12 + 11 + 14);
+        let mut room = Room(Some(3));
+        assert!(room.take(2) && room.take(1) && !room.is_over());
+        assert!(!room.take(1) && room.is_over() && !room.take(0));
     }
 }
