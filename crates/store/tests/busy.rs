@@ -31,7 +31,8 @@ use uuid::Uuid;
 
 static ONE_AT_A_TIME: Mutex<()> = Mutex::const_new(());
 
-/// How long someone who signs in may wait more than where nothing else happens.
+/// How long someone who signs in may wait more than where nothing else happens. On a machine where that
+/// takes seconds already, it is a quarter of it: the changes are work for the same machine.
 const MORE: Duration = Duration::from_millis(250);
 const EACH: Duration = Duration::from_millis(25);
 /// How long a page waits for the database.
@@ -236,7 +237,7 @@ async fn compare(
         return false;
     }
     assert_eq!(failed, 0);
-    longest <= usual + MORE
+    longest <= usual + MORE.max(usual / 4)
 }
 
 async fn copies(fixture: &Fixture, count: usize) -> Vec<Store> {

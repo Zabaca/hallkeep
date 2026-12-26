@@ -22,16 +22,16 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 07 | Container image, real Grafana, OpenID suite | 06 | merged |
 | | **2. Company login** | | |
 | 10 | Contract: schema, types, routes, dependencies for stage 2 | 07 | merged |
-| 10b | Limits on tries: nobody is kept out by a stranger | 10 | review |
-| 11 | OIDC complete: refresh, revocation, both logouts | 10 | review |
-| 12 | Passwords with a second step, emailed codes, recovery | 10b | todo |
-| 13 | People, invitations and mail | 10b, 11 | todo |
+| 10b | Limits on tries: nobody is kept out by a stranger | 10 | merged |
+| 11 | OIDC complete: refresh, revocation, both logouts | 10 | merged |
+| 12 | Passwords with a second step, emailed codes, recovery | 10b | review |
+| 13 | People, invitations and mail | 10b, 11 | review |
 | 14 | Groups, roles, access and audit log in the API | 10 | merged |
 | 15 | Front check behind nginx, Caddy, Traefik, Envoy | 10 | merged |
-| 15b | The front check keeps the idle limit; whose host it is | 15, 10b, 14 | todo |
+| 15b | The front check keeps the idle limit; whose host it is | 15, 10b, 14 | doing |
 | 16 | Configuration files: export, plan, apply | 14 | review |
 | 17 | Agent keys, approval, MCP | 14 | todo |
-| 18 | Sign-in explainer and test sign-in | 11, 14 | doing |
+| 18 | Sign-in explainer and test sign-in | 11, 14 | review |
 | | **3. Console** | | |
 | 20 | Three design directions, one chosen | 00 | merged |
 | 21a | The console's kit: tokens, frame, parts | 20 | merged |
