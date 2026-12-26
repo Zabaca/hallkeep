@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use hallkeep_core::{
     AccessRows, AccessStorage, AppId, AppRow, AppSessionId, AppSessionRows, MembershipId,
     MembershipRow, Mention, OrganizationId, OrganizationRow, PersonId, Role, Rules, RulesRow,
-    SessionId,
+    SessionId, SessionRow, ThereRows,
 };
 use serde_json::Value;
 use sqlx::postgres::PgRow;
@@ -59,6 +59,23 @@ impl AccessStorage for Store {
         person: PersonId,
         app_session: AppSessionId,
     ) -> Result<AppSessionRows> {
+        Ok(self.sign_in_rows(person, app_session, false).await?.0)
+    }
+
+    async fn there_rows(&self, person: PersonId, app_session: AppSessionId) -> Result<ThereRows> {
+        let (again, session) = self.sign_in_rows(person, app_session, true).await?;
+        Ok(ThereRows { again, session })
+    }
+}
+
+impl Store {
+    /// A sign-in to an app, and if that is asked for the session at Hallkeep that it goes with now.
+    async fn sign_in_rows(
+        &self,
+        person: PersonId,
+        app_session: AppSessionId,
+        with_session: bool,
+    ) -> Result<(AppSessionRows, Option<SessionRow>)> {
         let app = Caller::SignedIn(app_session.as_uuid());
         let (store, turn) = self.for_person(person, app).await?;
         let found = store.run(
@@ -66,6 +83,11 @@ impl AccessStorage for Store {
             AsPerson::new(person),
             |mut tx| async move {
                 let (app, app_session) = tx.app_session_row(app_session).await?.unzip();
+                let session = app_session.as_ref().and_then(|row| row.session);
+                let session = match session.filter(|_| with_session) {
+                    Some(session) => tx.session_row(session).await?,
+                    None => None,
+                };
                 let memberships = tx.membership_rows(app).await?;
                 let mut tx = tx.enter(System::FindApp).await?;
                 let rows = AppSessionRows {
@@ -73,7 +95,7 @@ impl AccessStorage for Store {
                     app: tx.app_row(app, &memberships).await?,
                     memberships,
                 };
-                Ok((tx, rows))
+                Ok((tx, (rows, session)))
             },
         );
         let found = found.await;
@@ -406,6 +428,24 @@ mod tests {
                 format!("UPDATE apps SET disabled_at = now() WHERE id = '{}'", a.app),
                 format!("UPDATE apps SET disabled_at = NULL WHERE id = '{}'", a.app),
                 (Reason::AppOff, vec![]),
+            ),
+            // What was seen of them in the organization's apps, and then without that.
+            (
+                format!(
+                    "UPDATE session_presence SET last_seen_at = now() - interval '86401 seconds'
+                    WHERE session_id = '{session}'"
+                ),
+                format!(
+                    "UPDATE session_presence SET last_seen_at = now() WHERE session_id = '{session}'"
+                ),
+                (Reason::ProofMissing(Missing::SignIn), at_a.clone()),
+            ),
+            (
+                format!(
+                    "UPDATE session_presence SET idle_seconds = 86400 WHERE session_id = '{session}'"
+                ),
+                format!("DELETE FROM session_presence WHERE session_id = '{session}'"),
+                (Reason::ProofMissing(Missing::SignIn), at_a.clone()),
             ),
             (
                 format!(

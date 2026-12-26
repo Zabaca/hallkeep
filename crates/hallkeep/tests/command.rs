@@ -215,7 +215,10 @@ async fn a_front_check_is_set_up_and_ended_with_the_command() {
     let owner = Someone::with(&server.base, &owner_key(&server));
     owner
         .types("app add wiki --public --redirect https://wiki.example.com/_hallkeep/back")
-        .good();
+        .bad(7, "request_wrong");
+    let said = owner.types("app add wiki --public").good();
+    let next = "hallkeep front-check add wiki --host HOST";
+    assert!(said.contains(next), "{said}");
     let said = owner
         .types("front-check show wiki")
         .bad(5, "front_check_not_found");
@@ -228,6 +231,11 @@ async fn a_front_check_is_set_up_and_ended_with_the_command() {
         .types("front-check add wiki --host wiki.example.com")
         .good();
     assert!(said.contains("hk_proxy_") && said.contains("/front-check/caddy"));
+    let shown = owner.types("app show wiki").good();
+    assert!(
+        shown.contains("https://wiki.example.com/_hallkeep/back"),
+        "{shown}"
+    );
     let shown = owner.types("front-check show wiki").good();
     assert!(!shown.contains("hk_proxy_") && shown.contains("not shown again"));
     owner

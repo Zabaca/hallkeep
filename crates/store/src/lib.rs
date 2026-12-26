@@ -11,6 +11,7 @@ use hallkeep_core::{
     RequestId,
 };
 use sqlx::PgPool;
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 use together::Together;
@@ -95,6 +96,8 @@ pub struct Store {
     counting: Arc<Turns>,
     /// So is what one person asks who is signed in, in however many browsers.
     people: Arc<Turns>,
+    /// For noting that people are there: [`setup`] says how many at once.
+    noting: Arc<Semaphore>,
     /// The app that asks, if it is one that has shown who it is. It has a line of its own among those of
     /// people.
     asked_by: Option<AppId>,
