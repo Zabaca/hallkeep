@@ -610,32 +610,31 @@ mod tests {
         assert!(changed.is_ok());
     }
 
-    /// Half of the connections serve one person, so their line takes twice as long as one for all of
-    /// them. A slow server lets a person in late, and does not turn them away.
+    /// Half of the connections serve one line, so it takes longer than one for all of them, and longest
+    /// where all who use an app wait. A slow server lets them in late, and does not turn them away.
     #[tokio::test]
-    async fn a_person_waits_twice_as_long_for_their_turn_as_for_a_connection() {
+    async fn a_person_waits_longer_for_their_turn_than_for_a_connection_and_an_app_longest() {
         let fixture = Fixture::create().await;
         let store = fixture.store.with_patience(Duration::from_secs(4));
-        let (person, now) = (fixture.a.admin.person, OffsetDateTime::now_utc());
-        let started = store.start_session(person, SignedInBy::Passkey, [1; 32], now);
-        started.await.unwrap().unwrap();
-        let mut others = Vec::new();
-        for _ in 0..store.people.at_once {
-            let other = Caller::SignedIn(Uuid::now_v7());
-            others.push(store.for_person(person, other).await.unwrap());
-        }
         // No connection is asked for from here on, so the time that passes need not be real.
         tokio::time::pause();
-        let one_more = || store.for_person(person, Caller::SignedIn(Uuid::now_v7()));
-        let started = Instant::now();
-        assert_eq!(one_more().await.err(), Some(Error::Busy));
-        assert_eq!(started.elapsed().as_secs(), 8);
-        let release = async {
-            sleep(Duration::from_secs(7)).await;
-            drop(others);
-        };
-        let (turn, ()) = tokio::join!(one_more(), release);
-        assert!(turn.is_ok());
+        let person = fixture.a.admin.person;
+        for (store, seconds) in [(store.asked_by(fixture.a.app), 16), (store, 8)] {
+            let one_more = || store.for_person(person, Caller::SignedIn(Uuid::now_v7()));
+            let mut others = Vec::new();
+            for _ in 0..store.people.at_once {
+                others.push(one_more().await.unwrap());
+            }
+            let started = Instant::now();
+            assert_eq!(one_more().await.err(), Some(Error::Busy));
+            assert_eq!(started.elapsed().as_secs(), seconds);
+            let release = async {
+                sleep(Duration::from_secs(seconds - 1)).await;
+                drop(others);
+            };
+            let (turn, ()) = tokio::join!(one_more(), release);
+            assert!(turn.is_ok());
+        }
     }
 
     /// A change that hangs begins again, as long as nobody waits for it to end something.

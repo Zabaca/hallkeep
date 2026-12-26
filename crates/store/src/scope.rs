@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use hallkeep_core::{Acting, AppId, NotAllowed, OrganizationId, PersonId, SessionId, Word};
+use hallkeep_core::{Acting, NotAllowed, OrganizationId, PersonId, SessionId, Word};
 use sqlx::postgres::PgArguments;
 use sqlx::query::QueryScalar;
 use sqlx::{AssertSqlSafe, Executor, PgConnection, Postgres, Row, Transaction};
@@ -540,14 +540,19 @@ impl Store {
     /// What an app asks with its secret about someone waits in the line of that app, whoever it is about:
     /// see [`Connections::asked_by`](hallkeep_core::Connections::asked_by). Otherwise one app could keep
     /// a person out of the apps of others.
+    ///
+    /// All who use an app wait in that one line, so it is waited in for longer still. Whoever is turned
+    /// away there can lose their sign-in, since the code that the app sent may be used up.
     pub(crate) async fn for_person(
         &self,
         person: PersonId,
         browser: Caller,
     ) -> Result<(Self, Turn)> {
-        let until = Instant::now() + self.patience * 2;
-        let line = self.asked_by.map_or(person.as_uuid(), AppId::as_uuid);
-        let turn = self.people.wait(line, Some(browser), until);
+        let (line, wait) = match self.asked_by {
+            Some(app) => (app.as_uuid(), self.patience * 4),
+            None => (person.as_uuid(), self.patience * 2),
+        };
+        let turn = self.people.wait(line, Some(browser), Instant::now() + wait);
         let (mut turn, lane) = (turn.await?, self.own_lane());
         turn.begin(&lane);
         Ok((self.over(&lane, self.limits), turn))
