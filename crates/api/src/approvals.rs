@@ -30,7 +30,7 @@ use crate::secrets::Secrets;
 use crate::shown::{List, RoleShown, Who};
 use crate::{App, Route, Storage, plans};
 
-mod words;
+pub mod words;
 
 /// What the names in its paths stand for.
 pub const NAMES: &[(&str, &str)] = &[
@@ -448,6 +448,11 @@ pub async fn keep<S: Storage>(
             place(by, agent.as_uuid()),
             json!(["file", file]).to_string(),
         ),
+        // Another plan that does the same for once.
+        (None, Actor::Agent(agent)) if asked.plan.is_some() => {
+            let same = json!(["once", asked.seen]).to_string();
+            (place(by, agent.as_uuid()), same)
+        }
         _ => (place(by, key.as_uuid()), request.same()),
     };
     let request_hash = app.ring.mark(&own, same.as_bytes());

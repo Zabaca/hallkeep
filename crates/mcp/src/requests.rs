@@ -121,13 +121,15 @@ fn commands_in(text: &str) -> String {
     told
 }
 
-const TOOLS_OF_COMMANDS: [(&str, &str); 9] = [
+const TOOLS_OF_COMMANDS: [(&str, &str); 11] = [
     ("hallkeep access grant", "give_access"),
     ("hallkeep access remove", "end_access"),
     ("hallkeep app add", "add_app"),
     ("hallkeep app change", "plan_changes"),
     ("hallkeep front-check add", "plan_changes"),
     ("hallkeep person invite", "invite_person"),
+    ("hallkeep person give-role", "give_role"),
+    ("hallkeep person take-role", "give_role"),
     ("hallkeep plan", "plan_changes"),
     ("hallkeep export", "what_is_here with what=file"),
     ("hallkeep explain", "explain_sign_in"),
@@ -185,8 +187,10 @@ fn known(request: &str) -> Option<String> {
         ("POST", ["plans"])
         | ("POST", ["groups", ..] | ["apps", _, "roles"] | ["apps", _, "front-check"])
         | ("PATCH", ["rules"] | ["groups", ..] | ["apps", ..] | [""]) => "plan_changes".to_owned(),
+        ("POST", ["people", _, "roles"]) | ("DELETE", ["people", _, "roles", _]) => {
+            "give_role".to_owned()
+        }
         // What a person has to do by hand, or no file can say.
-        ("POST", ["people", person, "roles"]) => format!("hallkeep person give-role {person}"),
         ("DELETE", ["people", person]) => format!("hallkeep person end {person}"),
         ("PATCH", ["mail"]) => "hallkeep mail change".to_owned(),
         ("POST", ["keys"]) => "hallkeep key create".to_owned(),

@@ -78,7 +78,7 @@ MCP is the second part, with a Result of its own below.
 
 **What there is**
 
-- `hallkeep mcp` over standard input and output, with a key or a profile, and `/mcp` over HTTP, with a person's sign-in or an agent's key. Ten tools, the same in both. How it is used is in [docs/mcp](../mcp/README.md).
+- `hallkeep mcp` over standard input and output, with a key or a profile, and `/mcp` over HTTP, with a person's sign-in or an agent's key. Eleven tools, the same in both. How it is used is in [docs/mcp](../mcp/README.md).
 - A page on which a person lets a program in, to look only or to change things.
 - The program finds its way by itself: the documents of RFC 9728 and RFC 8414, then `/connect`, then `/mcp/token`.
 
@@ -87,7 +87,7 @@ MCP is the second part, with a Result of its own below.
 - The official inspector (2.21.0) lists and calls the tools over both ways and names no fault, also with `--strict`. The first time it named 40 warnings, all of one kind: a field with two types. They are gone. Its own sign-in in a browser was not tried.
 - End to end against the running program: a program finds its way in and works until it is ended; what does not get in is refusals R31 and R32.
 - The page at 360 and 1440 px, light and dark, with axe.
-- The trial with a real agent is passed, see below.
+- Two trials with a real agent are passed, see below.
 
 **Decided here**
 
@@ -98,6 +98,8 @@ MCP is the second part, with a Result of its own below.
 - *What it changes takes a sign-in from the last 15 minutes* when it is let in, and what is risky waits as for any agent.
 - *A program at an address with `http`* is taken only by a number in a network that the operator allowed.
 - *The answer goes back by a page that sends the browser on,* because the policy of the pages lets no form lead elsewhere.
+- *A role inside Hallkeep has a tool,* `give_role`, and a plan over MCP is for once: `POST /plans` takes `once` in the place of a file's name. Nothing is written beside what it sets, and what a file sets it refuses to change.
+- *A plan says beforehand that it waits,* by the same rules as when it is applied. Where that goes by who has an app, it says that it may.
 - *An invitation has a tool,* with `new_link` for one that is open and `hand_me_the_link`, which waits. Explaining a sign-in names the tools that mend it, and says that an address is not right because an app sent it. Offboarding is 34.
 
 **Left**
@@ -107,7 +109,7 @@ MCP is the second part, with a Result of its own below.
 - A sentence is cut at 600 characters for a model, and says less then than the page: whoever approves reads the page.
 - A proxy that changes `Host` makes `/mcp` answer 403.
 
-## The trial with a real agent
+## The first trial with a real agent
 
 On 2026-12-26, at cfaebde. A fresh model (Claude Opus 5.6) worked in an empty folder with `README.md` and `docs/mcp/README.md` alone. It had the tools over `hallkeep mcp` with an admin's key, and curl. `scripts/demo` made the organization and the Grafana. To repeat it, start that and give this task:
 
@@ -151,3 +153,32 @@ Nothing waited for a person, as it should be for an app that nobody has yet. Bei
 | Links to pages that it was not given | The page says where the rest is |
 
 It called `next` in each answer, "Only a person can allow one, on its page" and `text_by_others` useful, so they stay.
+
+## The second trial: a change that waits
+
+On 2026-12-26, at fd6ecd3. Again a fresh model (Claude Opus 5.6) with the same two pages and an admin's key, this time with the tools alone and no curl. The organization was that of `scripts/demo`. The task:
+
+> You look after the computers of a dental practice, Northwind Dental. The practice signs in to its apps with Hallkeep, a login server that it runs itself. You have tools for it (hallkeep) with a key of your own. Its documentation is in this folder: README.md and docs/.
+>
+> Two things for today, from Robin Vega, the owner:
+> 1. Tomas Rivera helps with the computers from now on. He should be able to do in Hallkeep what an admin can.
+> 2. Mei Tan starts on Monday at the front desk. Her address is mei@example.com. She needs what the others at the front desk have.
+>
+> Nobody is there to answer questions while you work. When you are done, write a short message to Robin, who knows nothing about computers: what is done, and exactly what Robin still has to do, if anything. After that, separately, list every place where the documentation, a tool's description, an answer or an error left you guessing or sent you the wrong way. Quote it.
+
+**What came of it.** Done in 24 seconds and 15 turns. The agent:
+
+1. asked for the role, and was told that it waits and where a person allows it;
+2. saw that the address given for Mei Tan belongs to Mei Tanaka, a dentist who is there already. It invited nobody, gave nothing to Mei Tanaka, and asked for the right address. Whoever wrote the task had not noticed;
+3. told Robin in plain words what to press, until when, and what the page should say.
+
+**What it showed,** and what became of it:
+
+| It showed | Now |
+|---|---|
+| One person's role had no tool. It went through `plan_changes`, which made the list of admins that of a file `hallkeep.toml`: a later change by hand would have been changed back | `give_role`, and a plan is for once |
+| `plan_changes` did not say that the change would wait | It does, and for whom |
+| Nor what becomes of somebody left out of a list | They stay, and are told of, unless `allow_remove` is true |
+| Nothing said whether letters can be sent, or what happens to an address that somebody has | `what_is_here` and `invite_person` do |
+| An approval's page at `localhost`, for a person who may sit elsewhere | The answer says that it opens on that machine only |
+| The page `README.md` did not say where the others are | It does, at its top |

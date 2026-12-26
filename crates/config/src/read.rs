@@ -433,6 +433,7 @@ impl<'t> Reader<'t> {
             allow_remove: false,
             takes_over: None,
             let_go: false,
+            once: false,
             organization,
             rules,
             roles,

@@ -312,6 +312,62 @@ async fn an_agent_connects_an_app_and_is_stopped_at_making_an_admin() {
     assert!(!log.to_string().contains(secret));
 }
 
+/// A role is one change, and a plan says whether it will wait before anybody applies it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_role_is_given_by_itself_and_a_plan_says_that_it_will_wait() {
+    let place = Place::new().await;
+    let mut agent = place.agent(&place.key("ops", Role::Admin).await);
+    let member = place.a.member.membership.to_string();
+    let helper = json!({ "person": member, "role": "helper" });
+    let given = agent.does("give_role", helper);
+    assert_eq!(given["done"], true, "{given}");
+    assert!(given["roles"].to_string().contains("helper"), "{given}");
+    let taken = json!({ "person": member, "role": "helper", "take_away": true });
+    let taken = agent.does("give_role", taken);
+    assert!(!taken["roles"].to_string().contains("helper"), "{taken}");
+    let admin = json!({ "person": member, "role": "admin" });
+    let admin = agent.does("give_role", admin);
+    assert_eq!(
+        (&admin["waits"], &admin["done"]),
+        (&json!(true), &json!(false))
+    );
+    let marks = "SELECT count(*) FROM managed WHERE kind LIKE 'role_%'";
+    let marks_before = place.server.database.value(marks).await;
+
+    let rules = "[rules]\nlongest_hours = 100\n";
+    let new_app =
+        "[apps.lamp]\ntitle = \"Lamp\"\nredirect_addresses = [\"https://lamp.example.com/back\"]\n";
+    let admins = format!(
+        "[roles]\nadmin = [\"{member}\", \"{}\"]\n",
+        place.a.admin.membership
+    );
+    for (text, waits) in [
+        ("[groups.lab]\ntitle = \"Lab\"\n", false),
+        (new_app, false),
+        (rules, true),
+        (&admins, true),
+    ] {
+        let plan = agent.does("plan_changes", json!({ "text": text }));
+        let notes = plan["notes"].to_string();
+        assert_eq!(notes.contains("waits_for_approval"), waits, "{plan}");
+        assert!(!notes.contains("may_wait"), "{plan}");
+        assert!(!notes.contains("file_takes_up"), "{plan}");
+        let apply = json!({ "plan": plan["plan"] });
+        let applied = agent.does("apply_plan", apply);
+        assert_eq!(applied["waits"] == true, waits, "{text} {applied}");
+        // The same once more, in a plan of its own, asks nobody twice.
+        if waits {
+            let plan = agent.does("plan_changes", json!({ "text": text }));
+            let again = agent.does("apply_plan", json!({ "plan": plan["plan"] }));
+            assert_eq!(again["page"], applied["page"]);
+        }
+    }
+    // Two that do not do the same wait beside each other.
+    let waiting = agent.does("what_is_here", json!({ "what": "waiting" }));
+    assert_eq!(waiting["changes"].as_array().unwrap().len(), 3, "{waiting}");
+    assert_eq!(place.server.database.value(marks).await, marks_before);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn it_can_do_what_its_key_can_and_ends_with_it() {
     let place = Place::new().await;
@@ -366,7 +422,7 @@ async fn programs_of_either_age_are_understood_and_the_end_is_quiet() {
             .contains("text_by_others")
     );
     let first = agent.asks("tools/list", json!({}));
-    assert_eq!(first["result"]["tools"].as_array().unwrap().len(), 10);
+    assert_eq!(first["result"]["tools"].as_array().unwrap().len(), 11);
     assert_eq!(
         first["result"]["tools"],
         agent.asks("tools/list", json!({}))["result"]["tools"]

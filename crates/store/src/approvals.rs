@@ -634,7 +634,7 @@ impl Tx<InOrganization> {
         .await?;
         let losers: Vec<Json<Named<MembershipId>>> = row.try_get("losers")?;
         let file = did.events.iter().find_map(|event| match event {
-            Event::PlanApplied { file, .. } => Some(file.clone()),
+            Event::PlanApplied { file, .. } if !file.is_empty() => Some(file.clone()),
             _ => None,
         });
         let mut elsewhere: Vec<Event> = Vec::new();
@@ -646,7 +646,7 @@ impl Tx<InOrganization> {
         Ok(Asked {
             risks,
             plan,
-            all: did.events.len() - usize::from(file.is_some()),
+            all: did.events.len() - usize::from(plan.is_some()),
             file,
             events: shown.into_iter().cloned().collect(),
             elsewhere,
@@ -1177,7 +1177,8 @@ impl Tx<InOrganization> {
             "UPDATE approvals SET outdated_at = now(), request = NULL
             WHERE organization_id = $1 AND answered_at IS NULL AND outdated_at IS NULL
                 AND agent_id = (SELECT actor_id FROM plans WHERE organization_id = $1 AND id = $2)
-                AND change ->> 'file' = (SELECT file FROM plans WHERE organization_id = $1 AND id = $2)",
+                AND change ->> 'file' = (SELECT file FROM plans WHERE organization_id = $1 AND id = $2
+                    AND NOT once)",
         )
         .bind(self.organization())
         .bind(applied.as_uuid())

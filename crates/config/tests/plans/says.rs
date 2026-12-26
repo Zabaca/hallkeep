@@ -787,6 +787,91 @@ fn two_files_cannot_set_one_thing() {
     );
 }
 
+/// Whoever plans as an agent is told beforehand what waits, and for whom.
+#[test]
+fn a_plan_says_whether_an_agent_will_wait() {
+    let was = small();
+    let waits = |text: &str| {
+        let waits = plan(&was, &removing(&format!("{SMALL}{text}")))
+            .tells
+            .waits();
+        waits.map(|waits| (waits.is_sure, waits.needs))
+    };
+    let owner = person_id("bo");
+    let lamp = "[apps.lamp]\nredirect_addresses = [\"https://lamp.example.com/back\"]\n";
+    for (text, told) in [
+        ("[groups.new]\n", None),
+        (lamp, None),
+        (
+            "[apps.lamp]\n[apps.lamp.front_check]\nhost = \"lamp.example.com\"\n",
+            None,
+        ),
+        ("[roles]\nhelper = [\"bo@example.com\"]\n", None),
+        ("[organization]\naudit_kept_days = 400\n", None),
+        (
+            "[organization]\naudit_kept_days = 90\n",
+            Some((true, Role::Owner)),
+        ),
+        ("[rules]\nlongest_hours = 100\n", Some((true, Role::Admin))),
+        (
+            "[roles]\nadmin = [\"bo@example.com\"]\n",
+            Some((true, Role::Admin)),
+        ),
+    ] {
+        assert_eq!(waits(text), told, "{text}");
+    }
+    let makes_owner = format!("[roles]\nowner = [\"{}\", \"{owner}\"]\n", person_id("ada"));
+    assert_eq!(waits(&makes_owner), Some((true, Role::Owner)));
+
+    // Whether these wait goes by who has the app, which only applying it looks at.
+    let was = applied(&small(), &format!("{SMALL}{lamp}"));
+    for more in [
+        "launch_address = \"https://other.example.com/\"\n",
+        "secret = { variable = \"OTHER\" }\n",
+        "[apps.lamp.front_check]\nhost = \"front.example.com\"\n",
+    ] {
+        let text = format!("{SMALL}{lamp}{more}");
+        let waits = plan(&was, &removing(&text)).tells.waits().unwrap();
+        assert_eq!((waits.is_sure, waits.needs), (false, Role::Admin), "{more}");
+    }
+    let elsewhere = format!(
+        "{SMALL}{}",
+        lamp.replace("lamp.example.com", "other.example.com")
+    );
+    let waits = plan(&was, &removing(&elsewhere)).tells.waits().unwrap();
+    assert!(!waits.is_sure);
+}
+
+/// Refusal: a change for once does nothing to what a file sets, and leaves no trace of itself in the
+/// next plan of that file.
+#[test]
+fn a_change_for_once_is_no_files() {
+    let was = small();
+    let once = |text: &str| Wanted {
+        file: "once".into(),
+        once: true,
+        ..removing(text)
+    };
+    let of_file = faults(&was, &once("[apps.docs]\ntitle = \"Other\"\n[groups.new]"));
+    let kept = Misfit::KeptByFile("a.toml".into());
+    assert_eq!(of_file, [(1, "apps.docs".into(), kept)]);
+    // Named as it is, it is in nobody's way.
+    let is = apply(
+        &was,
+        &once("[apps.docs]\n[groups.new]\n[roles]\nadmin = [\"bo@example.com\"]"),
+    );
+    assert!(is.groups.values().any(|one| one.group.name == "new"));
+    assert_eq!(is.marks, was.marks);
+    let next = |setup| plan(setup, &removing(SMALL)).tells;
+    assert_eq!(next(&is), next(&was));
+    // Nor does a file of the same name take it for its own.
+    let named = Wanted {
+        file: "once".into(),
+        ..removing("")
+    };
+    assert!(plan(&is, &named).tells.is_empty());
+}
+
 /// Refusal: nobody would be left who can do everything. It is judged by the end, so an owner can be
 /// named in the place of another.
 #[test]

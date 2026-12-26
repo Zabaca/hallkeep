@@ -674,7 +674,7 @@ fn will(event: &Event) -> String {
             of(app)
         ),
         Event::FrontCheckEnded { app } => format!("End the front check of the app {}.", of(app)),
-        Event::PlanApplied { file, .. } => {
+        Event::PlanApplied { file, .. } if !file.is_empty() => {
             format!("Apply the configuration file {}.", quoted(file))
         }
         // Nobody asks for these, and one that comes later is still told.

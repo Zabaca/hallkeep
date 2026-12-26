@@ -4,6 +4,14 @@ An open source login server for companies and for the apps they build, written i
 
 **Status: not ready to use.** What works so far: you set it up, make a passkey, sign in and sign out. You can invite people, add apps and say who may open them, from the command or with the API, and people sign in to the apps with OpenID Connect. Signing out of Hallkeep also ends the sign-ins to apps that were begun from there, unless an app is set to outlast it, and tells each app that wants to know.
 
+This page is how to begin. The others are in [docs](docs), and all of it is at https://github.com/Zabaca/hallkeep:
+
+- [an app and its sign-in, with Grafana](examples/grafana/README.md), and [apps that have none of their own](docs/front-check/README.md)
+- [the setup of an organization in a file](docs/configuration-files/README.md)
+- [agents, and what waits for a person](docs/approval/README.md), and [Hallkeep for an AI model](docs/mcp/README.md)
+- [what each role may do](docs/roles.md), and [the words used here](CONTEXT.md)
+- [when the key ring is lost](docs/signing-key.md)
+
 ## Try it
 
 With Docker and a browser on the same machine:

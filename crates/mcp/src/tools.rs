@@ -39,6 +39,7 @@ pub enum Job {
     AddApp,
     GiveAccess,
     EndAccess,
+    GiveRole,
     InvitePerson,
     PlanChanges,
     ApplyPlan,
@@ -170,6 +171,20 @@ struct EndAccess {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct GiveRole {
+    /// Who: their email address, their whole name or their id.
+    person: String,
+    /// The role: `auditor` sees everything and changes nothing, `helper` helps people who cannot sign in
+    /// besides, `admin` changes everything but who the owners are, `owner` everything. Whoever has none of
+    /// them is a member, who opens their own apps.
+    role: String,
+    /// True to take the role from them instead.
+    #[serde(default)]
+    take_away: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct InvitePerson {
     /// Their email address.
     address: String,
@@ -194,20 +209,18 @@ struct InvitePerson {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct PlanChanges {
-    /// The configuration file, in TOML. what_is_here with `file` shows one with all that is there now.
-    /// It has to have only what you want to set: whatever it does not name stays as it is.
+    /// What to change, in TOML. what_is_here with what=file shows all that is there now in this form. Write
+    /// only what you want to set: whatever is not named stays as it is. A list that is named, such as the
+    /// members of a group, is the whole list: whoever is left out of it is told of in the answer and stays,
+    /// unless allow_remove is true.
     text: String,
-    /// What the file is called. Use the same name each time.
-    #[serde(default = "usual_file")]
-    file: String,
-    /// True to also remove what this file set before and does not name any more. Without it the answer
-    /// says what that would be.
+    /// True to take out whoever and whatever is left out of a list that is named.
     #[serde(default)]
     allow_remove: bool,
-}
-
-fn usual_file() -> String {
-    "hallkeep.toml".to_owned()
+    /// Leave this out for a change for once, which is the usual. Only when you were asked to keep a
+    /// configuration file: its name, such as `hallkeep.toml`. The file then sets all that it names from now
+    /// on, and its next plan changes back what somebody changed by hand.
+    kept_as: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -218,7 +231,7 @@ struct ApplyPlan {
 }
 
 impl Job {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::WhatIsHere,
         Self::WhoCanUse,
         Self::ExplainSignIn,
@@ -226,6 +239,7 @@ impl Job {
         Self::AddApp,
         Self::GiveAccess,
         Self::EndAccess,
+        Self::GiveRole,
         Self::InvitePerson,
         Self::PlanChanges,
         Self::ApplyPlan,
@@ -244,6 +258,7 @@ impl Job {
             Self::AddApp => "add_app",
             Self::GiveAccess => "give_access",
             Self::EndAccess => "end_access",
+            Self::GiveRole => "give_role",
             Self::InvitePerson => "invite_person",
             Self::PlanChanges => "plan_changes",
             Self::ApplyPlan => "apply_plan",
@@ -259,6 +274,7 @@ impl Job {
             Self::AddApp => "Add an app",
             Self::GiveAccess => "Give access to an app",
             Self::EndAccess => "End access to an app",
+            Self::GiveRole => "Give or take a role in Hallkeep",
             Self::InvitePerson => "Invite a person",
             Self::PlanChanges => "Plan several changes",
             Self::ApplyPlan => "Apply a plan",
@@ -288,11 +304,14 @@ impl Job {
             Self::EndAccess => {
                 "Takes away the access to an app that one group or one person was given, and ends the sign-ins that rest on it."
             }
+            Self::GiveRole => {
+                "Gives one person a role inside Hallkeep itself, such as admin, or takes it from them. It is not a role in an app: that comes with give_access. An owner's or an admin's role waits for a person."
+            }
             Self::InvitePerson => {
-                "Invites one person into the organization by a link that works once and for seven days. They belong to it once they have opened it. As an admin or an owner it waits for a person."
+                "Invites one person into the organization by a link that works once and for seven days. They belong to it once they have opened it. As an admin or an owner it waits for a person. An address that somebody here has already is refused, and nobody is invited."
             }
             Self::PlanChanges => {
-                "Works out what a configuration file would change, and for whom. Changes nothing. For several changes at once, for the sign-in rules, for groups and for who has which role."
+                "Works out what several changes at once would do, and for whom, from a text in the form of a configuration file. Changes nothing. For the sign-in rules, for groups and who is in them, and for much at a time."
             }
             Self::ApplyPlan => {
                 "Does all that a plan of plan_changes says, or nothing. Read the plan first."
@@ -310,6 +329,7 @@ impl Job {
             Self::AddApp
             | Self::GiveAccess
             | Self::EndAccess
+            | Self::GiveRole
             | Self::InvitePerson
             | Self::ApplyPlan => true,
         }
@@ -324,6 +344,7 @@ impl Job {
             Self::AddApp => schema_for!(AddApp),
             Self::GiveAccess => schema_for!(GiveAccess),
             Self::EndAccess => schema_for!(EndAccess),
+            Self::GiveRole => schema_for!(GiveRole),
             Self::InvitePerson => schema_for!(InvitePerson),
             Self::PlanChanges => schema_for!(PlanChanges),
             Self::ApplyPlan => schema_for!(ApplyPlan),
@@ -339,7 +360,7 @@ impl Job {
     }
 
     pub fn tool(self) -> Tool {
-        let takes_away = matches!(self, Self::EndAccess | Self::ApplyPlan);
+        let takes_away = matches!(self, Self::EndAccess | Self::GiveRole | Self::ApplyPlan);
         let hints = ToolAnnotations::with_title(self.title())
             .read_only(!self.changes())
             .destructive(takes_away)
@@ -359,6 +380,7 @@ impl Job {
             Self::AddApp => add_app(asks, read(self, sent)?).await,
             Self::GiveAccess => give_access(asks, read(self, sent)?).await,
             Self::EndAccess => end_access(asks, read(self, sent)?).await,
+            Self::GiveRole => give_role(asks, read(self, sent)?).await,
             Self::InvitePerson => invite_person(asks, read(self, sent)?).await,
             Self::PlanChanges => plan_changes(asks, read(self, sent)?).await,
             Self::ApplyPlan => apply_plan(asks, read(self, sent)?).await,
@@ -544,6 +566,13 @@ pub fn waits(said: &Value) -> Value {
             "The one you act for can allow it too, when their role is high enough.".into(),
         );
     }
+    if own_address(text(approval, "/page")).is_some() {
+        put(
+            &mut answer,
+            "where_the_page_opens",
+            "Only in a browser on the machine that Hallkeep runs on.".into(),
+        );
+    }
     // It works from the moment that a person allows it, and is not shown again.
     if let Some(secret) = said.get("secret").and_then(Value::as_str) {
         put(&mut answer, "secret", secret.into());
@@ -714,12 +743,13 @@ async fn what_is_here<A: Asks>(asks: &A, sent: WhatIsHere) -> Done {
 async fn overview<A: Asks>(asks: &A) -> Done {
     let few = |part: &str| Ask::get([part]).with("limit", Some(FEW));
     let waits = few("approvals").with("waiting", Some("true"));
-    let (me, apps, groups, now, waits) = tokio::try_join!(
+    let (me, apps, groups, now, waits, mail) = tokio::try_join!(
         asks.me(),
         ask(asks, few("apps")),
         ask(asks, few("groups")),
         ask(asks, Ask::get(["rules"])),
         ask(asks, waits),
+        ask(asks, Ask::get(["mail"])),
     )?;
     let role = text(&me, "/role");
     let next = match role {
@@ -734,6 +764,11 @@ async fn overview<A: Asks>(asks: &A) -> Done {
         "apps": shown(&apps, "/items", app),
         "groups": shown(&groups, "/items", short),
         "rules": rules(&now),
+        "letters": if text(&mail, "/through") == "nothing" {
+            "There is no mail server, so nobody gets a letter: a person passes on the link of an invitation."
+        } else {
+            "Invitations go out by letter."
+        },
         "waits_for_a_person": shown(&waits, "/items", waiting),
         "next": next,
     });
@@ -1000,16 +1035,20 @@ fn entry(value: &Value) -> Value {
     shown
 }
 
+/// How an address is asked, and what comes after the host, when that is the name by which a machine calls
+/// itself.
+fn own_address(address: &str) -> Option<(&str, &str)> {
+    let (way, rest) = address.split_once("://")?;
+    let after = ["localhost", "127.0.0.1", "[::1]"]
+        .iter()
+        .find_map(|here| rest.strip_prefix(here))?;
+    (after.is_empty() || after.starts_with([':', '/'])).then_some((way, after))
+}
+
 /// What to enter instead when Hallkeep's address is this machine's own name for itself, which in a
 /// container is the container.
 fn in_a_container(issuer: &str) -> Option<String> {
-    let (way, rest) = issuer.split_once("://")?;
-    let port = ["localhost", "127.0.0.1", "[::1]"]
-        .iter()
-        .find_map(|here| rest.strip_prefix(here))?;
-    if !port.is_empty() && !port.starts_with(':') {
-        return None;
-    }
+    let (way, port) = own_address(issuer)?;
     Some(format!(
         "This Hallkeep is at the address by which a machine calls itself, and in a container that is the container. The app then reaches it at {way}://host.docker.internal{port}, or by the name of its container in the same network. Enter token_address, userinfo_address and keys_address with that, one by one, and leave discovery_address out. issuer and authorization_address stay as they are, because the browser goes there. The three answer by any of these names."
     ))
@@ -1247,17 +1286,45 @@ fn plan(value: &Value) -> Value {
     })
 }
 
+async fn give_role<A: Asks>(asks: &A, sent: GiveRole) -> Done {
+    let whom = one_person(asks, &sent.person).await?;
+    let id = text(&whom, "/id");
+    let request = if sent.take_away {
+        Ask::delete(["people", id, "roles", &sent.role])
+    } else {
+        Ask::post(["people", id, "roles"], json!({ "role": sent.role }))
+    };
+    let Answer { said: now, warning } = change(asks, request).await?;
+    let mut answer = json!({
+        "done": true,
+        "person": person(&now),
+        "roles": shown(&now, "/roles", |role| plain(text(role, ""))),
+        "next": "The highest of their roles counts, from now on.",
+    });
+    let keys = shown(&now, "/keys", |key| theirs(text(key, "/agent/name")));
+    if keys.as_array().is_some_and(|keys| !keys.is_empty()) {
+        put(&mut answer, "agents_that_may_do_less_now", keys);
+    }
+    Ok(warned(answer, warning))
+}
+
 async fn plan_changes<A: Asks>(asks: &A, sent: PlanChanges) -> Done {
-    let body = json!({
-        "file": sent.file,
+    let mut body = json!({
         "text": sent.text,
         "allow_remove": sent.allow_remove,
     });
+    match sent.kept_as {
+        Some(file) => put(&mut body, "file", file.into()),
+        None => put(&mut body, "once", true.into()),
+    }
     let made = ask(asks, Ask::post(["plans"], body)).await?;
     let mut answer = plan(&made);
     let is_empty = made.get("empty") == Some(&Value::Bool(true));
+    let waits = items(&made, "/notes").any(|note| text(note, "/code") == "waits_for_approval");
     let next = if is_empty {
         "All of this is so already. There is nothing to apply."
+    } else if waits {
+        "Nothing was changed yet. Check that this is what was asked for, and nothing beside it. Then give the plan to apply_plan within an hour. It waits for a person then, as the notes say: the answer has the page for them."
     } else {
         "Nothing was changed yet. Check that this is what was asked for, and nothing beside it. Then give the plan to apply_plan within an hour."
     };

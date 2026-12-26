@@ -339,7 +339,7 @@ impl Event {
     }
 
     /// The least role that may make this change, of those that may make any.
-    fn needs(&self) -> Role {
+    pub(crate) fn needs(&self) -> Role {
         let owner = match self {
             Self::RoleGiven { role, .. }
             | Self::RoleTaken { role, .. }

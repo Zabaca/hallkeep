@@ -2889,10 +2889,10 @@ export interface components {
              */
             expires_at: string;
             /**
-             * @description What the file is called.
+             * @description What the file is called. Null for a change for once, which is no file's.
              * @example hallkeep.toml
              */
-            file: string;
+            file: string | null;
             /**
              * Format: uuid
              * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
@@ -2929,10 +2929,10 @@ export interface components {
             allow_remove?: boolean;
             /**
              * @description What the file is called. It is written beside all that the file sets, so give it the same name
-             *     each time.
+             *     each time. Without it, say `once`.
              * @example hallkeep.toml
              */
-            file: string;
+            file?: string;
             /**
              * @description Whether what the file set before and does not name any more stays, and is set by no file from then
              *     on. Without it, false: such a thing stays the file's until it is removed. It does not go together
@@ -2940,6 +2940,12 @@ export interface components {
              * @example false
              */
             let_go?: boolean;
+            /**
+             * @description Whether this is a change for once and no file's. Nothing is written beside what it sets, so a later
+             *     change by hand stays, and it changes nothing that a file sets.
+             * @example false
+             */
+            once?: boolean;
             /**
              * @description The secrets that the file refers to, by the setting that does, such as `apps.wiki.secret`. Only
              *     their hashes are kept.
@@ -9851,6 +9857,7 @@ export interface operations {
                  *       "allow_remove": false,
                  *       "file": "hallkeep.toml",
                  *       "let_go": false,
+                 *       "once": false,
                  *       "secrets": {},
                  *       "takes_over": "before.toml",
                  *       "text": "[groups.staff]\ntitle = \"All staff\"\n"

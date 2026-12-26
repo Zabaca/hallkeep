@@ -708,6 +708,7 @@ pub fn did(event: &Event) -> String {
             )
         }
         // 16
+        Event::PlanApplied { file, .. } if file.is_empty() => "applied a plan".to_owned(),
         Event::PlanApplied { file, .. } => format!("applied a plan from the file {file}"),
         // 17
         Event::ApprovalAsked { what, .. } => {

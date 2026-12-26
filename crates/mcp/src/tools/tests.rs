@@ -160,6 +160,13 @@ fn hostile(ask: &Ask) -> Result<Value, NotDone> {
             put(&mut made, "notes", json!([note]));
             made
         }
+        (Method::Get, ["mail"]) => json!({ "through": ORDERS }),
+        (Method::Post, ["people", _, "roles"]) | (Method::Delete, ["people", _, "roles", _]) => {
+            let mut now = who.clone();
+            put(&mut now, "roles", json!([ORDERS]));
+            put(&mut now, "keys", json!([{ "agent": who }]));
+            now
+        }
         (Method::Post, ["plans"]) => plan,
         (Method::Post, ["plans", id, "apply"]) if *id == ID => plan,
         (Method::Post, ["plans", "waits", "apply"]) => {
@@ -246,6 +253,11 @@ async fn orders_in_what_others_wrote_arrive_as_data_alone() {
         ),
         ("give_access", json!({ "app": "wiki", "group": "staff" })),
         ("end_access", json!({ "app": "wiki", "person": ID })),
+        ("give_role", json!({ "person": ID, "role": "admin" })),
+        (
+            "give_role",
+            json!({ "person": ID, "role": "admin", "take_away": true }),
+        ),
         ("invite_person", json!({ "address": "robin@example.com" })),
         (
             "invite_person",
@@ -400,6 +412,45 @@ async fn a_new_link_is_for_whoever_was_invited_and_as_they_were() {
         ),
     ] {
         assert_eq!(call(sent).await.unwrap_err()["code"], code);
+    }
+}
+
+/// A plan is for once, unless the file is one that is to be kept.
+#[tokio::test]
+async fn a_plan_is_no_files_unless_it_is_asked_for() {
+    let fake = Fake::new(|_| {
+        Ok(json!({ "notes": [{ "code": "waits_for_approval", "detail": "It waits." }] }))
+    });
+    for (sent, body) in [
+        (
+            json!({ "text": "x" }),
+            json!({ "text": "x", "allow_remove": false, "once": true }),
+        ),
+        (
+            json!({ "text": "x", "kept_as": "a.toml", "allow_remove": true }),
+            json!({ "text": "x", "allow_remove": true, "file": "a.toml" }),
+        ),
+    ] {
+        let told = fake.call("plan_changes", sent).await.unwrap();
+        let asked = fake.asked.lock().unwrap().last().unwrap().clone();
+        assert_eq!(asked.body.unwrap(), body);
+        assert!(
+            told["next"]
+                .as_str()
+                .unwrap()
+                .contains("It waits for a person then")
+        );
+    }
+}
+
+#[test]
+fn a_page_on_the_machine_itself_is_said_to_be_that() {
+    for (page, told) in [
+        ("http://localhost:8080/approvals/a/b", true),
+        ("https://login.example.com/approvals/a/b", false),
+    ] {
+        let said = waits(&json!({ "approval": { "page": page } }));
+        assert_eq!(said.get("where_the_page_opens").is_some(), told, "{page}");
     }
 }
 
@@ -609,7 +660,7 @@ fn each_tool_says_whether_it_changes_something_and_what_it_takes() {
         }
         assert!(!tool.to_string().contains('\u{2014}'));
     }
-    let takes_away = [Job::EndAccess, Job::ApplyPlan];
+    let takes_away = [Job::EndAccess, Job::GiveRole, Job::ApplyPlan];
     for job in Job::ALL {
         let hint =
             serde_json::to_value(job.tool()).unwrap()["annotations"]["destructiveHint"].clone();

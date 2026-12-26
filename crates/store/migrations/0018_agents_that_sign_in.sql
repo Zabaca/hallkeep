@@ -45,3 +45,6 @@ CREATE POLICY upkeep_reads ON agent_sign_ins FOR SELECT
 CREATE POLICY upkeep_changes ON agent_sign_ins FOR UPDATE
     USING (scope_purpose() = 'upkeep' AND salt IS NOT NULL)
     WITH CHECK (scope_purpose() = 'upkeep' AND salt IS NULL);
+
+-- A plan for a change for once, which is no file's: `file` says nothing then.
+ALTER TABLE plans ADD COLUMN once boolean NOT NULL DEFAULT false;

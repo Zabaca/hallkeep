@@ -50,7 +50,7 @@ The command ends with exit code 9 and prints a link. Nothing was done yet, and n
 
 **Invitations.** An agent invites people at once, also without a mail server. It is not handed the link then: the answer says that nobody has it yet. A person who is signed in makes a new link and passes it on, or the agent asks for it (`--hand-me-the-link`), which waits. With a mail server the link goes out by itself.
 
-A configuration file waits once. When the agent plans and applies the same file again, the new plan takes the place of the one that waits.
+A configuration file waits once. When the agent plans and applies the same file again, the new plan takes the place of the one that waits. Plans of an AI model are for once and wait beside each other, and the same one again asks nobody twice. A plan says beforehand that it will wait, or that it may.
 
 A new key is printed right away, and works once a person has allowed it.
 

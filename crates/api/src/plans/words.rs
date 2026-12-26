@@ -3,8 +3,8 @@
 
 use hallkeep_config::values::{NO_EVERYONE, is_unseen, means_everyone};
 use hallkeep_core::{
-    About, Change, Does, Effect, Elsewhere, Kind, MOST_APP_ROLES, Misfit, People, PlanEntry,
-    PlanFault, Spot, Tells, There,
+    About, Change, Does, Effect, Elsewhere, Kind, MOST_APP_ROLES, Misfit, NeedsYes, People,
+    PlanEntry, PlanFault, Spot, Tells, There,
 };
 
 use crate::problem::{Code, Fault};
@@ -256,6 +256,29 @@ pub fn of_elsewhere(one: &Elsewhere) -> Note {
 
 const BEFOREHAND: &str = "How many they are is theirs to know. Tell someone in each beforehand, so that they can say what they need.";
 
+/// That whoever applies it will be told to wait.
+pub fn of_waiting(waits: NeedsYes) -> Note {
+    let who = crate::approvals::words::whoever(waits.needs);
+    let fix = "Apply it all the same. If it waits, the answer has the page on which they allow it.";
+    if waits.is_sure {
+        Note::new(
+            "waits_for_approval",
+            format!(
+                "This waits for a person when you apply it: {who} of the organization has to allow it."
+            ),
+            fix,
+        )
+    } else {
+        Note::new(
+            "may_wait_for_approval",
+            format!(
+                "This may wait for a person when you apply it, {who} of the organization. That depends on who has the apps in it, and is known then."
+            ),
+            fix,
+        )
+    }
+}
+
 /// What was forgotten for new apps, once for all of them, however many a file sets up.
 pub fn of_new_apps(tells: &Tells) -> Vec<Note> {
     // With one, the request to send is whole.
@@ -385,6 +408,11 @@ pub fn of_fault(fault: PlanFault) -> Fault {
             Code::SetByAnotherFile,
             format!("The file {} sets this, and only one file can.", quoted(&file)),
             "Take it out of one of the two. If it moves from that file to this one, take it out there, plan that file with \"let_go\" and apply that, and then plan this one. If this file takes the place of that one altogether, say so: \"takes_over\" with that file's name.".to_owned(),
+        ),
+        Misfit::KeptByFile(file) => (
+            Code::SetByAnotherFile,
+            format!("The file {} sets this, so the next plan of that file would change it back.", quoted(&file)),
+            "Change it in that file, and plan that under its own name. Or leave it out of this.".to_owned(),
         ),
         Misfit::NothingToRename => (
             Code::NothingToRename,

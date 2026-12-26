@@ -6,8 +6,8 @@ use std::time::Duration;
 use axum::http::{HeaderValue, Method};
 use hallkeep_config::{Faults, File, Kept, LONGEST, LONGEST_NAME, SecretKind, SecretRef};
 use hallkeep_core::{
-    AccessId, Acting, AppId, Does, Effort, Failure, GroupId, Kind, MOST_WAYS, Permission, Plan,
-    PlanEntry, PlanFailure, PlanId, Pointed, Ref, Role, Thing, Wanted,
+    AccessId, Acting, Actor, AppId, Does, Effort, Failure, GroupId, Kind, MOST_WAYS, Permission,
+    Plan, PlanEntry, PlanFailure, PlanId, Pointed, Ref, Role, Thing, Wanted,
 };
 use hallkeep_keys::{RandomToken, TokenKind};
 use serde::Serialize;
@@ -38,6 +38,8 @@ pub const NAMES: &[(&str, &str)] = &[("plan", "The id of a plan, from the answer
 const LONGEST_BODY: usize = 2 * LONGEST + 1024 * 1024;
 /// As many as a file can refer to.
 const MOST_SECRETS: usize = 10_000;
+/// What stands in the place of a file's name, for a change that is no file's.
+const ONCE: &str = "once";
 /// What to do with a file that is too much at once.
 const PART_FIRST: &str = "Plan and apply a part of the file first, such as its groups and half of its apps, without \"allow_remove\", and then the whole file under the same name.";
 /// How long a file is read. One that is as long as any may be takes a small part of this.
@@ -106,9 +108,13 @@ pub struct Exported {
 #[expect(dead_code, reason = "the description is made of it")]
 pub struct PlanToMake {
     /// What the file is called. It is written beside all that the file sets, so give it the same name
-    /// each time.
-    #[schema(max_length = 200, example = "hallkeep.toml")]
-    file: String,
+    /// each time. Without it, say `once`.
+    #[schema(max_length = 200, nullable = false, example = "hallkeep.toml")]
+    file: Option<String>,
+    /// Whether this is a change for once and no file's. Nothing is written beside what it sets, so a later
+    /// change by hand stays, and it changes nothing that a file sets.
+    #[schema(nullable = false, example = false)]
+    once: Option<bool>,
     /// What is in it. docs/configuration-files has every setting.
     #[schema(example = "[groups.staff]\ntitle = \"All staff\"\n")]
     text: String,
@@ -136,9 +142,9 @@ pub struct PlanToMake {
 pub struct PlanShown {
     #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
     id: Uuid,
-    /// What the file is called.
-    #[schema(example = "hallkeep.toml")]
-    file: String,
+    /// What the file is called. Null for a change for once, which is no file's.
+    #[schema(required = true, example = "hallkeep.toml")]
+    file: Option<String>,
     /// Whether the organization is as the file says already: nothing changes, and no setting of the file is
     /// among what is `left`. There can be more than the file names, which is in `left` too.
     #[schema(example = false)]
@@ -454,7 +460,7 @@ impl PlanShown {
         });
         Self {
             id: plan.id.as_uuid(),
-            file: plan.file,
+            file: (!plan.once).then_some(plan.file),
             empty,
             takes_away: tells.takes_away,
             needs_role: needs.as_str(),
@@ -611,7 +617,20 @@ fn hash_of(one: &SecretRef, sent: Option<String>) -> Result<[u8; 32], Fault> {
 
 async fn make<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let mut body = std::mem::take(&mut call.body);
-    let name = body.need("file", "\"hallkeep.toml\"", file_name);
+    let once = body.may("once", flag).unwrap_or(false);
+    let name = if once {
+        for of_a_file in ["file", "takes_over", "let_go"] {
+            let _: Option<()> = body.may(of_a_file, |_| {
+                wrong(
+                    "A change for once is no file's.",
+                    "Leave this out, or leave out \"once\".",
+                )
+            });
+        }
+        Some(ONCE.to_owned())
+    } else {
+        body.need("file", "\"hallkeep.toml\"", file_name)
+    };
     let sent = body.need(
         "text",
         "\"[groups.staff]\\ntitle = \\\"Staff\\\"\"",
@@ -647,6 +666,7 @@ async fn make<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
             allow_remove,
             takes_over,
             let_go,
+            once,
             ..wanted
         })
     };
@@ -724,10 +744,21 @@ fn with_secrets(file: File, mut secrets: BTreeMap<String, String>) -> Result<Wan
 
 /// The first of these places in the file, and how many more there are.
 /// A plan as it is shown. It can name everyone in the organization, so this too is done apart.
-async fn shown<S>(place: Place, call: &Call<S>, plan: Plan) -> Result<Answer, Problem> {
+async fn shown<S: Storage>(place: Place, call: &Call<S>, plan: Plan) -> Result<Answer, Problem> {
     let (organization, issuer) = (call.organization().to_owned(), call.issuer.clone());
     let asked_by = call.by.role();
-    let show = move || PlanShown::of(plan, &issuer, asked_by).answer(&organization);
+    let waits = match (call.by.actor(), plan.applied_at, plan.tells.waits()) {
+        (Actor::Agent(_), None, Some(waits)) => {
+            let settings = call.storage.settings(&call.by).await.map_err(failed)?;
+            settings.agents_need_approval.then_some(waits)
+        }
+        _ => None,
+    };
+    let show = move || {
+        let mut shown = PlanShown::of(plan, &issuer, asked_by);
+        shown.notes.extend(waits.map(words::of_waiting));
+        shown.answer(&organization)
+    };
     Ok(apart(place, show).await?.1)
 }
 

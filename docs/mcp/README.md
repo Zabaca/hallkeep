@@ -1,6 +1,6 @@
 # Agents that speak MCP
 
-An AI model that speaks the Model Context Protocol (MCP) can run an organization with ten tools. There are two ways in. Neither lets it do more than the key or the person behind it, and what is risky [waits for a person](../approval/README.md) here too.
+An AI model that speaks the Model Context Protocol (MCP) can run an organization with eleven tools. There are two ways in. Neither lets it do more than the key or the person behind it, and what is risky [waits for a person](../approval/README.md) here too.
 
 This page is one of several. The others, and all that the links here lead to, are at https://github.com/Zabaca/hallkeep. [examples/grafana](../../examples/grafana/README.md) there has every setting that an app needs, with Grafana as the app.
 
@@ -56,9 +56,12 @@ The program has to say who it is by a document on its own site (a Client ID Meta
 | `search_log` | finds what happened and who did it | |
 | `add_app` | adds an app and answers with what to enter in its settings | yes |
 | `give_access`, `end_access` | for one group or one person | yes |
+| `give_role` | gives one person a role inside Hallkeep, or takes it. An admin's or an owner's waits for a person | yes |
 | `invite_person` | invites somebody by a letter. To be handed the link waits for a person | yes |
-| `plan_changes` | works out what a [configuration file](../configuration-files/README.md) would change | |
+| `plan_changes` | works out what several changes at once would do, and says whether they will wait. They are written as in a [configuration file](../configuration-files/README.md) | |
 | `apply_plan` | does all of a plan, or nothing | yes |
+
+A plan made here is a change for once: no file sets anything because of it, and what your own configuration file sets is refused with the name of that file. A model that you ask to keep such a file gives its name as `kept_as`.
 
 Names work as well as ids. Each answer says what to do next, and each mistake how to put it right.
 

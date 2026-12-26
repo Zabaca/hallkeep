@@ -41,26 +41,29 @@ impl Plans for Store {
         let now = now.truncate_to_microsecond();
         // Nothing is held while this is worked out, so nobody waits for a plan that is only made.
         let was = self.setup(by).await?;
-        let wanted = wanted.clone();
+        let asked = wanted.clone();
         let (mut effort, _waits) = Effort::within(WORKS_LONGEST);
         let made = apart(move || {
-            let planned = work_out(&was, &wanted, now, &mut effort)?;
+            let planned = work_out(&was, &asked, now, &mut effort)?;
             let plan = Plan {
                 id: PlanId::new(),
-                file: wanted.file.clone(),
+                file: asked.file.clone(),
+                once: asked.once,
                 tells: planned.tells,
                 created_at: now,
                 expires_at: now + PLAN_LASTS,
                 applied_at: None,
             };
-            let (wanted, tells) = (json(&wanted)?, json(&plan.tells)?);
-            Ok((plan, planned.seen, wanted, tells))
+            let (asked, tells) = (json(&asked)?, json(&plan.tells)?);
+            Ok((plan, planned.seen, asked, tells))
         });
-        let (plan, seen, wanted, tells) = &made.await?;
+        let (plan, seen, saved, tells) = &made.await?;
+        let is_a_files = !wanted.once;
         self.read(by, |mut tx| async move {
-            tx.save_plan(by, plan, wanted, tells, seen).await?;
+            tx.save_plan(by, plan, saved, tells, seen).await?;
             // The file says nothing any more that is not so, and neither does what waits of it.
-            if plan.tells.changes.is_empty() && matches!(by.actor(), Actor::Agent(_)) {
+            if is_a_files && plan.tells.changes.is_empty() && matches!(by.actor(), Actor::Agent(_))
+            {
                 tx.drop_older_plans(plan.id).await?;
             }
             Ok((tx, ()))
@@ -126,11 +129,13 @@ impl Plans for Store {
                     tx = work.run(tx, run).await?;
                 }
             }
-            tx.save_marks(&wanted, &marks).await?;
-            let event = Event::PlanApplied {
-                plan: id,
-                file: wanted.file,
+            let file = if wanted.once {
+                String::new()
+            } else {
+                tx.save_marks(&wanted, &marks).await?;
+                wanted.file
             };
+            let event = Event::PlanApplied { plan: id, file };
             tx.record(by.actor(), &event).await?;
             let tells = Tells { made, ..tells };
             tx.plan_applied(id, &tells, now).await?;
@@ -709,8 +714,8 @@ impl Tx<InOrganization> {
         .await?;
         sqlx::query(
             "INSERT INTO plans (organization_id, actor_id, id, file, wanted, seen, changes,
-                created_at, expires_at)
-            VALUES ($1, $2, $3, $4, $5::text::jsonb, $6, $7::text::jsonb, $8, $9)",
+                created_at, expires_at, once)
+            VALUES ($1, $2, $3, $4, $5::text::jsonb, $6, $7::text::jsonb, $8, $9, $10)",
         )
         .bind(self.organization())
         .bind(actor)
@@ -721,6 +726,7 @@ impl Tx<InOrganization> {
         .bind(tells)
         .bind(plan.created_at)
         .bind(plan.expires_at)
+        .bind(plan.once)
         .execute(self.connection())
         .await?;
         Ok(())
@@ -730,7 +736,7 @@ impl Tx<InOrganization> {
     /// when it is another organization's.
     async fn plan(&mut self, id: PlanId, now: OffsetDateTime) -> Result<(Plan, String)> {
         let row = sqlx::query(
-            "SELECT file, changes::text, created_at, used_at,
+            "SELECT file, once, changes::text, created_at, used_at,
                 greatest(expires_at, waits_until) AS expires_at FROM plans
             WHERE organization_id = $1 AND id = $2 AND greatest(expires_at, waits_until) > $3",
         )
@@ -743,6 +749,7 @@ impl Tx<InOrganization> {
         let plan = Plan {
             id,
             file: row.try_get("file")?,
+            once: row.try_get("once")?,
             tells: Tells::default(),
             created_at: row.try_get("created_at")?,
             expires_at: row.try_get("expires_at")?,

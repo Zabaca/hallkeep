@@ -444,6 +444,8 @@ pub enum Event {
     /// Each thing that it changed has an entry of its own.
     PlanApplied {
         plan: PlanId,
+        /// Empty for a change for once, which is no file's.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
         file: String,
     },
 

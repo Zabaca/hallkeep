@@ -11,7 +11,7 @@
 <ul class="says all">
 {% for one in all %}<li>{{ one }}</li>
 {% endfor %}</ul></details>
-{% endfor %}{% if !told.plan.is_empty() %}<details class="other"><summary>All that the file does ({{ told.plan.len() }})</summary>
+{% endfor %}{% if !told.plan.is_empty() %}<details class="other"><summary>All that {% if approval.asked.file.is_some() %}the file{% else %}this{% endif %} does ({{ told.plan.len() }})</summary>
 <ul class="says all">
 {% for one in &told.plan %}<li>{{ one }}</li>
 {% endfor %}</ul>
