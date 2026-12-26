@@ -72,14 +72,14 @@ enum Command {
         #[arg(long)]
         organization: Option<String>,
     },
-    /// Say that an email address is the person's who gave it, because you know it. Apps are told only an
-    /// address that somebody has shown to be theirs, by a letter or by your word. It counts in every
+    /// Say that an email address is the person's who gave it or is shown with it, because you know it. Apps
+    /// are told only an address that is known to be theirs, by a letter or by your word. It counts in every
     /// organization, so only whoever runs Hallkeep can say it. Without --yes it says whose it would be, and
     /// changes nothing.
     Vouch {
         /// The address
         address: String,
-        /// The short name of an organization that they belong to, when several people gave the same
+        /// The short name of an organization that they belong to, when several people have the same
         #[arg(long)]
         organization: Option<String>,
         /// You know that the address belongs to that person
