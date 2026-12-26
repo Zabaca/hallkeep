@@ -99,14 +99,16 @@ The other way round nobody gets in either, because the proxy is refused. But a p
 
 ## When someone else has the host
 
-A host has one front check in the whole installation, and whoever comes first has it. `host_taken` does not say who that is. If the host is yours, ask whoever runs this Hallkeep. On its server they see whose it is, and take it from them:
+A host has one front check in the whole installation, and whoever comes first has it. `host_taken` does not say who that is. If the host is yours, ask whoever runs this Hallkeep. On its server they see whose it is, and take it from them for you:
 
 ```sh
-hallkeep free-host wiki.example.com                     # says who has it, and changes nothing
-hallkeep free-host wiki.example.com --from southwind    # takes it from that organization
+hallkeep free-host wiki.example.com    # says who has it, and changes nothing
+hallkeep free-host wiki.example.com --from southwind --for northwind-dental
 ```
 
-The other app is closed at that moment, and the key of its proxy opens nothing. That organization finds it in its audit log. Until you put your front check there, anyone can take the host, so do it right away.
+The other app is closed at that moment, and the key of its proxy opens nothing. That organization finds it in its audit log, without your name. The host is kept for yours until your front check is there, for seven days at most. Whoever else asks for it is told `host_taken`, as before. When the seven days are over and nobody came, Hallkeep's log says so (`kept_host_unused`), and anyone can take it.
+
+`--for-anyone` in place of `--for` keeps it for nobody. Then the organization that lost it can take it straight back. A host that is kept for the wrong organization is given on in the same way, with that one after `--from`.
 
 ## What it costs
 
@@ -121,9 +123,17 @@ Measured through each proxy with everything on one busy laptop in Docker, 1,000 
 | Traefik | 0.9 ms | 4.6 ms | 6.0 ms | 10.4 ms | 1,482 |
 | Envoy | 0.9 ms | 4.4 ms | 6.8 ms | 9.5 ms | 1,642 |
 
-Times are medians. Since then each request also reads how long the person was away, which makes reading from the database take about an eighth longer.
+Times are medians. COST
 
 A page with 50 pictures asks 51 times. Pictures and styles that are no secret can come from another host that has no front check.
+
+## While Hallkeep is updated
+
+This is for whoever runs Hallkeep with several copies, and only for the update that brings `free-host`. While copies of the version before still run beside new ones:
+
+- **Someone who signs in to an app behind a front check gets 400 at an older copy.** Where people come back to is no longer in the list that those read. Whoever is signed in to the app goes on. So stop the older copies soon, or all of them first, which closes the apps until a new one is there.
+- **An older copy lets people on however long they were away,** and what they do there is not noted. A new one can then ask them to sign in earlier than it had to.
+- **What an older copy writes into an app's list of redirect addresses for a front check is ignored.** Nothing has to be put right afterwards.
 
 ## Good to know
 

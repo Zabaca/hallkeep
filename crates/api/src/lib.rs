@@ -52,6 +52,7 @@ mod rules;
 mod shown;
 
 pub use description::description;
+pub use front_check::host_of;
 pub use problem::{Code, Fault, Problem};
 pub use route::Route;
 

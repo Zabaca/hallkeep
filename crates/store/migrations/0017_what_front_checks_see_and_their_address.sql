@@ -35,3 +35,53 @@ CREATE POLICY person_reads ON session_presence FOR SELECT USING (person_id = sco
 CREATE POLICY person_creates ON session_presence FOR INSERT WITH CHECK (
     person_id = scope_person() AND organization_id IN (SELECT person_organizations()));
 CREATE POLICY person_changes ON session_presence FOR UPDATE USING (person_id = scope_person());
+
+-- A host that was taken from the organization that had it is kept for the one it was taken for, until
+-- that one has its front check there, and for some days at most. Otherwise a script that puts back what
+-- was there would have it again first.
+CREATE TABLE kept_hosts (
+    host text PRIMARY KEY
+        CHECK (length(host) <= 259 AND host ~ '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?$'),
+    -- It is the installation's row and not that organization's, which does not see it.
+    kept_for uuid NOT NULL REFERENCES organizations,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    expires_at timestamptz NOT NULL
+);
+
+ALTER TABLE kept_hosts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE kept_hosts FORCE ROW LEVEL SECURITY;
+CREATE TRIGGER one_way BEFORE UPDATE ON kept_hosts FOR EACH ROW EXECUTE FUNCTION one_way();
+-- `hosts` is no scope that the program opens: the
+-- function below takes it for as long as it runs.
+CREATE POLICY operator_reads ON kept_hosts FOR SELECT USING (scope_purpose() = 'operator');
+CREATE POLICY operator_creates ON kept_hosts FOR INSERT WITH CHECK (scope_purpose() = 'operator');
+CREATE POLICY operator_removes ON kept_hosts FOR DELETE USING (scope_purpose() = 'operator');
+CREATE POLICY upkeep_reads ON kept_hosts FOR SELECT USING (scope_purpose() = 'upkeep');
+CREATE POLICY upkeep_removes ON kept_hosts FOR DELETE USING (scope_purpose() = 'upkeep'
+    AND expires_at < now());
+CREATE POLICY hosts_reads ON kept_hosts FOR SELECT USING (scope_purpose() = 'hosts');
+CREATE POLICY hosts_removes ON kept_hosts FOR DELETE USING (scope_purpose() = 'hosts');
+
+-- It looks after the row is in: whoever takes the host at the moment at which it is freed waits for that
+-- at the index, and only then sees for whom it is kept. They are told the same as when another app has
+-- it, so nobody learns that it is kept.
+CREATE FUNCTION refuse_kept_host() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    purpose text := current_setting('hallkeep.system', true);
+BEGIN
+    PERFORM set_config('hallkeep.system', 'hosts', true);
+    DELETE FROM hallkeep.kept_hosts
+        WHERE host = NEW.host AND kept_for = NEW.organization_id;
+    IF EXISTS (SELECT FROM hallkeep.kept_hosts
+        WHERE host = NEW.host AND expires_at > clock_timestamp())
+    THEN
+        RAISE EXCEPTION 'another app has the host' USING ERRCODE = 'unique_violation',
+            CONSTRAINT = 'front_checks_host_key';
+    END IF;
+    PERFORM set_config('hallkeep.system', coalesce(purpose, ''), true);
+    RETURN NULL;
+END
+$$;
+
+CREATE TRIGGER kept AFTER INSERT OR UPDATE OF host ON front_checks
+    FOR EACH ROW EXECUTE FUNCTION refuse_kept_host();

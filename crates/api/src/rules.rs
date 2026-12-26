@@ -126,7 +126,6 @@ pub fn outside_id(value: &Value) -> Read<String> {
     title(value)
 }
 
-/// Addresses at the app that Hallkeep may send people to. They are kept exactly as they are sent.
 /// Redirect addresses, but for the front check's own, which would be lost here with the next change of
 /// the list, or stay when the front check goes.
 pub fn redirect_addresses(value: &Value, public: bool) -> Read<Vec<String>> {
@@ -154,6 +153,7 @@ pub fn redirect_addresses(value: &Value, public: bool) -> Read<Vec<String>> {
     }
 }
 
+/// Addresses at the app that Hallkeep may send people to. They are kept exactly as they are sent.
 pub fn addresses(value: &Value, public: bool) -> Read<Vec<String>> {
     const FEWER: &str = "Leave out those that are not used. Different installations of an app are best added as apps of their own.";
     let list = each(value, ADDRESSES, FEWER, |value| {

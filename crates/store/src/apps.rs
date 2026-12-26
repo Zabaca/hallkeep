@@ -3,7 +3,7 @@
 
 use hallkeep_core::{
     App, AppId, AppRow, Failure, Listed, NewApp, OidcConnection, OrganizationFailure,
-    OrganizationId, Page, Ref, Thing, Words, back_address,
+    OrganizationId, Page, Ref, Thing, Words, back_address, is_back_address,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -48,7 +48,11 @@ fn read(row: &PgRow) -> Result<App> {
             client_id: row.try_get("client_id")?,
             public: row.try_get("public")?,
             pkce_required: row.try_get("pkce_required")?,
-            redirect_addresses: row.try_get("redirect_addresses")?,
+            redirect_addresses: row
+                .try_get::<Vec<String>, _>("redirect_addresses")?
+                .into_iter()
+                .filter(|address| !is_back_address(address))
+                .collect(),
             front_check_address: row
                 .try_get::<Option<&str>, _>("front_host")?
                 .map(back_address),

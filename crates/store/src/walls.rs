@@ -39,6 +39,7 @@ invitation_groups | siud |      |      |      |
 invitations       | siud |      |      |      | find_invitation s
 issuers           | s    | s    | s    |      | setup si, others s
 jobs              | siud | i    | i    |      | jobs siu
+kept_hosts        |      |      |      |      | operator sid, upkeep s
 key_apps          | siud |      |      |      |
 key_ring_checks   |      |      |      |      | signing siud
 keys              | siud |      |      |      | find_key s

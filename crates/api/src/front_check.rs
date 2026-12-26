@@ -278,6 +278,21 @@ fn host(value: &Value, issuer: &str) -> Read<String> {
     Ok(canonical)
 }
 
+/// The host as front checks have it, from what someone copied out of a browser or wrote by hand. None when
+/// there is none in it.
+pub fn host_of(typed: &str) -> Option<String> {
+    let typed = typed.trim();
+    let rest = typed.split_once("://").map_or(typed, |(_, rest)| rest);
+    let host = rest.split(['/', '?', '#']).next()?.to_lowercase();
+    // `origin_of` looks at the name to know what goes without saying.
+    let url = Url::parse(&origin_of(&host)).ok()?;
+    let mut host = url.host_str()?.trim_end_matches('.').to_owned();
+    if let Some(port) = url.port() {
+        host = format!("{host}:{port}");
+    }
+    (!host.is_empty()).then_some(host)
+}
+
 /// The host with its port, if that is not the usual one.
 fn canonical(url: &Url) -> Option<String> {
     let host = url.host_str()?;
@@ -435,8 +450,8 @@ impl From<FrontCheckFailure> for Problem {
             ),
             FrontCheckFailure::HostTaken => Self::new(
                 Code::HostTaken,
-                "Another app has a front check at this host, here or in another organization.",
-                "Give another host, or end the other front check first if it is one of yours. If the host is yours and the front check is not, ask whoever runs this Hallkeep: they can free it on its server with \"hallkeep free-host HOST\".",
+                "This host belongs to another app, or is kept for one, here or in another organization.",
+                "Give another host, or end the other front check first if it is one of yours. If the host is yours and the front check is not, ask whoever runs this Hallkeep: they can free it for you on its server with \"hallkeep free-host HOST\".",
             ),
         }
     }
@@ -489,6 +504,42 @@ mod tests {
         }
         let local = |sent: &str| host(&json!(sent), "http://localhost:8080").is_ok();
         assert!(local("localhost:3000") && !local("localhost:8080"));
+    }
+
+    /// Whatever the API keeps is found by the same words, and what it would refuse as it is written too.
+    #[test]
+    fn a_host_is_found_however_it_is_typed() {
+        for (typed, kept) in [
+            ("wiki.example.com", "wiki.example.com"),
+            (" Wiki.Example.com ", "wiki.example.com"),
+            ("https://wiki.example.com/", "wiki.example.com"),
+            ("https://wiki.example.com/a/b?c://d", "wiki.example.com"),
+            ("wiki.example.com:443", "wiki.example.com"),
+            ("wiki.example.com:", "wiki.example.com"),
+            ("wiki.example.com.", "wiki.example.com"),
+            ("wiki.example.com.:8443", "wiki.example.com:8443"),
+            ("wiki.example.com:8443", "wiki.example.com:8443"),
+            ("localhost:80", "localhost"),
+            ("localhost:3000", "localhost:3000"),
+            ("b\u{fc}cher.example.com", "xn--bcher-kva.example.com"),
+            ("B\u{dc}CHER.example.com", "xn--bcher-kva.example.com"),
+            ("192.0.2.7", "192.0.2.7"),
+        ] {
+            assert_eq!(host_of(typed).as_deref(), Some(kept), "{typed}");
+            if let Ok(by_the_api) = host(&json!(typed), ISSUER) {
+                assert_eq!(by_the_api, kept);
+            }
+        }
+        for none in [
+            "",
+            ".",
+            ":8443",
+            "https://",
+            "wiki.example.com:99999",
+            "a b",
+        ] {
+            assert_eq!(host_of(none), None, "{none}");
+        }
     }
 
     #[test]

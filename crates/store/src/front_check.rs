@@ -4,8 +4,8 @@ use std::collections::HashMap;
 
 use hallkeep_core::{
     Acting, AppId, AppSessionId, Event, Failure, FrontCheck, FrontCheckChange, FrontCheckFailure,
-    FrontChecks, FrontSession, Granted, Guarded, Made, NewFrontCheck, NewFrontSession, Once,
-    OrganizationId, Permission, PersonId, Ref, SessionId,
+    FrontChecks, FrontSession, Granted, Guarded, HostHolder, Made, NewFrontCheck, NewFrontSession,
+    Once, OrganizationId, Permission, PersonId, Ref,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -16,7 +16,6 @@ use crate::Store;
 use crate::error::{Error, Result};
 use crate::manage::before;
 use crate::scope::{AsPerson, InOrganization, Mode, System, Tx};
-use crate::sessions::open_now;
 use crate::tokens::Ended;
 use crate::turns::Caller;
 
@@ -247,17 +246,68 @@ impl FrontChecks for Store {
 }
 
 impl Store {
-    /// The organization whose app has a front check at this host. Only for whoever is at the machine:
-    /// nobody else is told of another's.
-    pub async fn who_has_host(&self, host: &str) -> Result<Option<OrganizationId>> {
+    /// The organization whose app has a front check at this host, or for which it is kept. Only for
+    /// whoever is at the machine: nobody else is told of another's.
+    pub async fn who_has_host(&self, host: &str) -> Result<Option<HostHolder>> {
         let mut found = self.clone().guarded_at(vec![host.to_owned()]).await?;
-        Ok(found.remove(host).map(|guarded| guarded.owner))
+        if let Some(guarded) = found.remove(host) {
+            return Ok(Some(HostHolder {
+                organization: guarded.owner,
+                kept_until: None,
+            }));
+        }
+        self.system(System::Operator, |mut tx| async move {
+            let kept: Option<(Uuid, OffsetDateTime)> = sqlx::query_as(
+                "SELECT kept_for, expires_at FROM kept_hosts
+                WHERE host = $1 AND expires_at > now()",
+            )
+            .bind(host)
+            .fetch_optional(tx.connection())
+            .await?;
+            let kept = kept.map(|(organization, until)| HostHolder {
+                organization: OrganizationId::from_uuid(organization),
+                kept_until: Some(until),
+            });
+            Ok((tx, kept))
+        })
+        .await
+    }
+
+    /// Keeps a host that is kept for `from` for another organization instead, or for nobody. False when it
+    /// is not kept for them any more.
+    pub async fn keep_host(
+        &self,
+        host: &str,
+        from: OrganizationId,
+        keep: Option<(OrganizationId, OffsetDateTime)>,
+    ) -> Result<bool> {
+        self.system(System::Operator, |mut tx| async move {
+            let gone = sqlx::query("DELETE FROM kept_hosts WHERE host = $1 AND kept_for = $2")
+                .bind(host)
+                .bind(from.as_uuid())
+                .execute(tx.connection())
+                .await?;
+            let was_kept = gone.rows_affected() > 0;
+            if let Some(keep) = keep.filter(|_| was_kept) {
+                tx.keep_host(host, keep).await?;
+            }
+            Ok((tx, was_kept))
+        })
+        .await
     }
 
     /// Takes a host from the app of this organization that has it, so that another can have it. Its
     /// front check ends with that, and the organization finds it in its log. None when no app of
     /// theirs has it.
-    pub async fn free_host(&self, by: &Acting, host: &str) -> Result<Option<FrontCheck>> {
+    ///
+    /// With `keep` nobody but that organization can take it until then, from the same moment on. Without
+    /// it, whoever comes first can, and that can be the one that lost it.
+    pub async fn free_host(
+        &self,
+        by: &Acting,
+        host: &str,
+        keep: Option<(OrganizationId, OffsetDateTime)>,
+    ) -> Result<Option<FrontCheck>> {
         self.take_away(by, Permission::ManageApps, |mut tx, _| async move {
             let Some(app) = tx.app_at(host).await? else {
                 return Ok((tx, None, Ended::no_access()));
@@ -274,6 +324,11 @@ impl Store {
                 host: was.host.clone(),
             };
             tx.record(by.actor(), &event).await?;
+            if let Some(keep) = keep {
+                let mut operator = tx.enter(System::Operator).await?;
+                operator.keep_host(host, keep).await?;
+                tx = operator.in_organization(by.organization()).await?;
+            }
             Ok((tx, Some(was), Ended::no_access()))
         })
         .await
@@ -455,6 +510,25 @@ impl Tx<System> {
         found.collect()
     }
 
+    async fn keep_host(
+        &mut self,
+        host: &str,
+        (organization, until): (OrganizationId, OffsetDateTime),
+    ) -> Result<()> {
+        // One whose time is over and that was not removed yet makes room.
+        sqlx::query("DELETE FROM kept_hosts WHERE host = $1")
+            .bind(host)
+            .execute(self.connection())
+            .await?;
+        sqlx::query("INSERT INTO kept_hosts (host, kept_for, expires_at) VALUES ($1, $2, $3)")
+            .bind(host)
+            .bind(organization.as_uuid())
+            .bind(until)
+            .execute(self.connection())
+            .await?;
+        Ok(())
+    }
+
     async fn front_session(&mut self, hash: &[u8; 32]) -> Result<Option<PgRow>> {
         let row = sqlx::query(
             "SELECT person_id, app_id, app_session_id, host, created_at, expires_at
@@ -490,30 +564,13 @@ impl Tx<AsPerson> {
         person: PersonId,
         owner: OrganizationId,
     ) -> Result<FrontSession> {
-        let app_session = AppSessionId::from_uuid(row.try_get("app_session_id")?);
-        let session: Option<Option<Uuid>> = sqlx::query_scalar(
-            "SELECT session_id FROM app_sessions WHERE person_id = $1 AND id = $2",
-        )
-        .bind(person.as_uuid())
-        .bind(app_session.as_uuid())
-        .fetch_optional(self.connection())
-        .await?;
-        // One that is over is removed after a while.
-        let signed_in = match session.flatten() {
-            Some(session) => {
-                let open = open_now(person, SessionId::from_uuid(session));
-                open.fetch_optional(self.connection()).await? == Some(true)
-            }
-            None => false,
-        };
         Ok(FrontSession {
             person,
             app: AppId::from_uuid(row.try_get("app_id")?),
-            app_session,
+            app_session: AppSessionId::from_uuid(row.try_get("app_session_id")?),
             host: row.try_get("host")?,
             created_at: row.try_get("created_at")?,
             expires_at: row.try_get("expires_at")?,
-            signed_in,
             profile: self.profile(owner).await?,
         })
     }
@@ -543,7 +600,7 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
     let new = tests::behind("notes.example.com");
     let done = store.add_front_check(by, &app, None, &new, None, now).await;
     walk.did("add_front_check", done).await;
-    let done = store.free_host(by, "notes.example.com").await;
+    let done = store.free_host(by, "notes.example.com", None).await;
     walk.did("free_host", done).await;
 }
 
@@ -855,7 +912,15 @@ mod tests {
             ..new
         };
         store.start_front_session(&new).await.unwrap();
-        let signed_in = async || find(HOST, hash).await.unwrap().1.unwrap().signed_in;
+        // The cookie itself does not say it: that is judged with the rest, at each request.
+        let signed_in = async || {
+            let (guarded, session) = find(HOST, hash).await.unwrap();
+            let session = session.unwrap();
+            assert!(session.is_for(&guarded, OffsetDateTime::now_utc()));
+            let now = OffsetDateTime::now_utc();
+            let decided = decide_while_there(store, session.person, session.app_session, now).await;
+            decided.unwrap().is_ok()
+        };
         assert!(signed_in().await);
         // Proving something more puts another session in the place of the one.
         let step = hallkeep_core::Proven::SecondStep(hallkeep_core::SecondStep::Totp);
@@ -908,20 +973,24 @@ mod tests {
         let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
         put(&fixture, a, HOST).await.unwrap();
         let notes = put(&fixture, b, "notes.example.com").await.unwrap();
-        assert_eq!(store.who_has_host(HOST).await, Ok(Some(a.organization)));
+        let has = |side: &Side, kept_until| HostHolder {
+            organization: side.organization,
+            kept_until,
+        };
+        assert_eq!(store.who_has_host(HOST).await, Ok(Some(has(a, None))));
         assert_eq!(store.who_has_host("docs.example.com").await, Ok(None));
 
         // The walls hold for whoever is at the machine too: it is done in the one organization.
         let [by, other] = [a, b].map(|side| Acting::operator(side.organization));
-        assert_eq!(store.free_host(&other, HOST).await, Ok(None));
-        assert_eq!(store.who_has_host(HOST).await, Ok(Some(a.organization)));
+        assert_eq!(store.free_host(&other, HOST, None).await, Ok(None));
+        assert_eq!(store.who_has_host(HOST).await, Ok(Some(has(a, None))));
 
         // They are ending it themselves at the same moment.
         let app = Ref::Id(a.app);
         for _ in 0..10 {
             let (ended, freed) = tokio::join!(
                 store.end_front_check(&by, &app, None),
-                store.free_host(&by, HOST)
+                store.free_host(&by, HOST, None)
             );
             let once = u8::from(ended.is_ok()) + u8::from(freed.unwrap().is_some());
             assert_eq!(once, 1);
@@ -929,9 +998,9 @@ mod tests {
             let again = store.add_front_check(&by, &app, None, &new, None, now);
             again.await.unwrap();
         }
-        let freed = store.free_host(&by, HOST).await.unwrap().unwrap();
+        let freed = store.free_host(&by, HOST, None).await.unwrap().unwrap();
         assert_eq!((freed.app.id, freed.host.as_str()), (a.app, HOST));
-        assert_eq!(store.free_host(&by, HOST).await, Ok(None));
+        assert_eq!(store.free_host(&by, HOST, None).await, Ok(None));
         assert_eq!(store.who_has_host(HOST).await, Ok(None));
         let left = store.front_check(&other, &Ref::Id(b.app)).await;
         assert_eq!(left, Ok(notes));
@@ -945,6 +1014,123 @@ mod tests {
             format!("operator {HOST} true")
         );
         assert!(put(&fixture, b, HOST).await.is_ok());
+    }
+
+    /// The app that had the host is not at it any more by the time it is held, and its front check stays.
+    #[tokio::test]
+    async fn an_app_that_moves_while_its_host_is_freed_keeps_its_front_check() {
+        const HOST: &str = "wiki.example.com";
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        put(&fixture, a, HOST).await.unwrap();
+        let by = Acting::operator(a.organization);
+        // Nobody else sees that it moved until this is saved, and it holds the app.
+        let mut moves = fixture.database.superuser().await;
+        let sql = format!(
+            "BEGIN; UPDATE apps SET version = version + 1 WHERE id = '{0}';
+            UPDATE front_checks SET host = 'docs.example.com' WHERE app_id = '{0}'",
+            a.app
+        );
+        moves.execute(sqlx::AssertSqlSafe(sql)).await.unwrap();
+        let saved = async {
+            fixture.database.until_one_waits().await;
+            moves.execute("COMMIT").await.unwrap();
+        };
+        let (freed, ()) = tokio::join!(store.free_host(&by, HOST, None), saved);
+        assert_eq!(freed, Ok(None));
+        let left = store.front_check(&by, &Ref::Id(a.app)).await.unwrap();
+        assert_eq!(left.host, "docs.example.com");
+        let log = "SELECT count(*) FROM audit_log WHERE kind = 'host_freed'";
+        assert_eq!(fixture.database.value(log).await, "0");
+    }
+
+    /// Refusal R15: whoever loses a host does not take it straight back from the one it was freed for, also
+    /// with a script that never stops trying, and is told nothing.
+    #[tokio::test]
+    async fn a_host_that_is_kept_for_an_organization_is_taken_by_no_other() {
+        const HOST: &str = "wiki.example.com";
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        put(&fixture, a, HOST).await.unwrap();
+        put(&fixture, b, "notes.example.com").await.unwrap();
+        let [ours, theirs] = [a, b].map(|side| Acting::operator(side.organization));
+        let [app_a, app_b] = [a, b].map(|side| Ref::Id(side.app));
+        let taken: Result<FrontCheck> = Err(FrontCheckFailure::HostTaken.into());
+        // Postgres keeps no nanoseconds.
+        let until = OffsetDateTime::now_utc().replace_nanosecond(0).unwrap() + Duration::days(7);
+        let add = async |by: &Acting, app: &Ref<AppId>| {
+            let (new, now) = (behind(HOST), OffsetDateTime::now_utc());
+            let made = store.add_front_check(by, app, None, &new, None, now);
+            made.await.map(Made::into_inner)
+        };
+        let moves = async |by: &Acting, app: &Ref<AppId>| {
+            let change = FrontCheckChange {
+                host: Some(HOST.to_owned()),
+                ..FrontCheckChange::default()
+            };
+            store.change_front_check(by, app, None, &change).await
+        };
+
+        // It is freed and kept in one, whoever tries at that moment.
+        for _ in 0..10 {
+            let done = std::sync::atomic::AtomicBool::new(false);
+            let tries = async {
+                let mut after = 0;
+                while after < 3 {
+                    after += u8::from(done.load(std::sync::atomic::Ordering::Relaxed));
+                    let again = add(&ours, &app_a).await;
+                    let there = Err(FrontCheckFailure::AlreadyThere.into());
+                    assert!([&taken, &there].contains(&&again), "{again:?}");
+                }
+            };
+            let frees = async {
+                let keep = Some((b.organization, until));
+                let freed = store.free_host(&ours, HOST, keep).await;
+                assert!(freed.unwrap().is_some());
+                done.store(true, std::sync::atomic::Ordering::Relaxed);
+            };
+            tokio::join!(tries, frees);
+            let kept = HostHolder {
+                organization: b.organization,
+                kept_until: Some(until),
+            };
+            assert_eq!(store.who_has_host(HOST).await, Ok(Some(kept)));
+            // For nobody, and the one that had it has it again.
+            assert_eq!(store.keep_host(HOST, a.organization, None).await, Ok(false));
+            assert_eq!(store.keep_host(HOST, b.organization, None).await, Ok(true));
+            assert_eq!(store.who_has_host(HOST).await, Ok(None));
+            add(&ours, &app_a).await.unwrap();
+        }
+
+        // Nor by moving an app there.
+        let keep = Some((b.organization, until));
+        store.free_host(&ours, HOST, keep).await.unwrap().unwrap();
+        let new = NewFrontCheck {
+            host: "docs.example.com".to_owned(),
+            ..behind(HOST)
+        };
+        let now = OffsetDateTime::now_utc();
+        let elsewhere = store.add_front_check(&ours, &app_a, None, &new, None, now);
+        elsewhere.await.unwrap();
+        assert_eq!(moves(&ours, &app_a).await, taken);
+        assert_eq!(moves(&theirs, &app_b).await.unwrap().host, HOST);
+        // Once they have had it, it is kept no longer.
+        let kept = "SELECT count(*) FROM kept_hosts WHERE host = 'wiki.example.com'";
+        assert_eq!(fixture.database.value(kept).await, "0");
+        store.end_front_check(&theirs, &app_b, None).await.unwrap();
+        assert_eq!(moves(&ours, &app_a).await.unwrap().host, HOST);
+
+        // Nobody came for it in time.
+        store.free_host(&ours, HOST, keep).await.unwrap().unwrap();
+        assert_eq!(add(&ours, &app_a).await, taken);
+        assert_eq!(store.remove_expired().await, Ok(0));
+        let over = "UPDATE kept_hosts SET expires_at = now() - interval '1 second'
+            WHERE host = 'wiki.example.com'";
+        fixture.database.run(over).await;
+        assert_eq!(store.who_has_host(HOST).await, Ok(None));
+        add(&ours, &app_a).await.unwrap();
+        assert_eq!(store.remove_expired().await, Ok(1));
+        assert_eq!(fixture.database.value(kept).await, "0");
     }
 
     #[tokio::test]

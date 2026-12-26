@@ -972,31 +972,84 @@ async fn whoever_runs_hallkeep_gives_a_host_to_the_organization_it_belongs_to() 
     assert!(!said.to_lowercase().contains("southwind"), "{said}");
 
     let free = |arguments: &[&str]| run(&server.database, &[&["free-host"], arguments].concat());
-    for (arguments, code) in [
-        (&["wiki.example.com"][..], "[organization_unclear]"),
+    let ours = ["--for", "northwind-dental"];
+    let both = "--from southwind --for ORGANIZATION";
+    for (arguments, says) in [
+        (&["wiki.example.com"][..], both),
+        // However it is typed.
+        (&["wiki.example.com:443"], both),
+        (&["https://WIKI.example.com./a"], both),
+        (&["wiki.example.com", "--from", "southwind"], both),
+        (&["wiki.example.com", "--for-anyone"], both),
+        (&["wiki.example.com", ours[0], ours[1]], both),
         (
-            &["wiki.example.com", "--from", "northwind-dental"],
-            "[organization_unclear]",
+            &["wiki.example.com", "--from", ours[1], "--for-anyone"],
+            both,
         ),
         (
-            &["docs.example.com", "--from", "southwind"],
+            &[
+                "wiki.example.com",
+                "--from",
+                "southwind",
+                "--for",
+                "nowhere",
+            ],
+            "[organization_not_found]",
+        ),
+        (
+            &[
+                "wiki.example.com",
+                "--from",
+                "southwind",
+                "--for",
+                "southwind",
+            ],
+            "already. Nothing was changed.",
+        ),
+        (
+            &["docs.example.com", "--from", "southwind", "--for-anyone"],
             "[front_check_not_found]",
         ),
+        (&["wiki/", "--for-anyone", ours[0], ours[1]], "--for-anyone"),
+        (&["a b"], "is no host"),
     ] {
         let (done, said) = free(arguments);
-        assert!(!done && said.contains(code), "{said}");
-        if code == "[organization_unclear]" {
-            assert!(said.contains("--from southwind"), "{said}");
-        }
+        assert!(!done && said.contains(says), "{arguments:?}: {said}");
         assert_eq!(taken.status(&server, &cookie).await, 200);
     }
-    let (done, said) = free(&["https://Wiki.example.com/", "--from", "southwind"]);
+    let (done, said) = free(&["Wiki.example.com:", "--from", "southwind", ours[0], ours[1]]);
     assert!(done && said.contains("wiki.example.com is free"), "{said}");
 
     // At the very next request, at every copy.
     for base in [&server.base, &copy.base] {
         assert_eq!(taken.status_at(base, &cookie).await, 403);
     }
+    // Whoever had it puts it back, and hears what anybody hears about a host that is taken.
+    let again = async |api: &Api<'_>| {
+        let of = api.organization;
+        let address = format!(
+            "{}/api/v1/organizations/{of}/apps/wiki/front-check",
+            copy.base
+        );
+        let asked = reqwest::Client::new().post(address).bearer_auth(&api.key);
+        let asked = asked.json(&json!({ "host": "wiki.example.com" }));
+        let answer = asked.send().await.unwrap();
+        let status = answer.status().as_u16();
+        let said: Value = serde_json::from_str(&answer.text().await.unwrap()).unwrap();
+        (
+            status,
+            said["code"].clone(),
+            said["detail"].clone(),
+            said["fix"].clone(),
+        )
+    };
+    let refused = again(&first).await;
+    assert_eq!((refused.0, &refused.1), (409, &json!("host_taken")));
+    let (_, said) = free(&["wiki.example.com"]);
+    assert!(
+        said.contains("It is kept for") && said.contains("--from northwind-dental --for"),
+        "{said}"
+    );
     let path = "/apps/wiki/front-check";
     let host = json!({ "host": "wiki.example.com" });
     let made = api.ask(Method::POST, path, host).await;
@@ -1011,6 +1064,8 @@ async fn whoever_runs_hallkeep_gives_a_host_to_the_organization_it_belongs_to() 
     theirs.is_opened_only_by(&server, &mine, &taken.key).await;
     assert_eq!(theirs.status(&server, &cookie).await, 401);
 
+    assert_eq!(again(&first).await, refused);
+
     // The one that had it finds it in its log, and the other nothing of whose it was.
     let log = first
         .ask(Method::GET, "/audit-log?kind=host_freed", Value::Null)
@@ -1022,6 +1077,52 @@ async fn whoever_runs_hallkeep_gives_a_host_to_the_organization_it_belongs_to() 
     );
     let log = api.ask(Method::GET, "/audit-log", Value::Null).await;
     assert!(!log.to_string().contains("host_freed"));
+}
+
+/// Whoever runs Hallkeep kept it for somebody, and hears that they never came.
+#[tokio::test]
+async fn a_host_that_was_kept_for_nothing_is_told_to_whoever_runs_hallkeep() {
+    let mut server = Server::start().await;
+    server.set_up().await;
+    another_organization(&server).await;
+    let first = Api::of_organization(&server, "southwind");
+    first.guard("wiki").await;
+    let host = "wiki.example.com";
+    let free = |arguments: &[&str]| {
+        run(
+            &server.database,
+            &[&["free-host", host], arguments].concat(),
+        )
+    };
+    let (done, said) = free(&["--from", "southwind", "--for", "northwind-dental"]);
+    assert!(done, "{said}");
+    // Kept by mistake: it is given on, and the wrong one never heard of it.
+    let (done, said) = free(&["--from", "northwind-dental", "--for", "southwind"]);
+    assert!(done && said.contains("kept for"), "{said}");
+    let (done, said) = free(&["--from", "southwind", "--for", "northwind-dental"]);
+    assert!(done, "{said}");
+
+    let over = "UPDATE kept_hosts SET expires_at = now() - interval '1 second'";
+    server.database.run(over).await;
+    // It looks for what is over as it starts, and every so often.
+    server.stop();
+    server.start_again();
+    let mut said = String::new();
+    for _ in 0..1000 {
+        said += &server.logged().await;
+        if said.contains("kept_host_unused") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let line = said.lines().find(|line| line.contains("kept_host_unused"));
+    let line = line.expect("it is told");
+    assert!(
+        line.contains(host) && line.contains("northwind-dental"),
+        "{line}"
+    );
+    let (done, said) = run(&server.database, &["free-host", host]);
+    assert!(!done && said.contains("[front_check_not_found]"), "{said}");
 }
 
 /// Refusal R16, on the way in: nobody is signed in by a link that someone else made.
@@ -1277,9 +1378,15 @@ async fn whatever_becomes_of_the_list_of_addresses_the_front_check_goes_on() {
     let cookie = docs.signed_in(&server, &mut here).await;
     assert_eq!(docs.status(&server, &cookie).await, 200);
     api.ask(Method::DELETE, path, Value::Null).await;
+    // A copy of an older version that still runs keeps the address in the list, and there it is ignored:
+    // it would send people to a host that the app does not have.
+    let older = format!("UPDATE oidc_connections SET redirect_addresses = '{{{back}}}'");
+    server.database.run(older).await;
     let app = api.ask(Method::GET, "/apps/wiki", Value::Null).await;
+    assert_eq!(app["oidc"]["redirect_addresses"], json!([]));
     assert_eq!(app["oidc"]["front_check_address"], Value::Null);
     assert_eq!(app["notes"][0]["code"], "no_redirect_address");
+    assert_eq!(here.get(&asks).await.status, 400);
 }
 
 /// As if everyone was seen last so much longer ago.

@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use hallkeep_core::{
     AppId, AppSessionId, AppSignIn, ClaimsAsked, CodeIssued, CodeOf, CodeRow, CodeTaken,
     ConnectedApp, Connections, Event, Granted, KnownSignIn, Mention, NewCode, OrganizationId,
-    PersonId, Profile, RequestId, SessionId, back_address,
+    PersonId, Profile, RequestId, SessionId, back_address, is_back_address,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -55,7 +55,8 @@ impl Store {
                 JOIN apps a ON a.organization_id = c.organization_id AND a.id = c.app_id
                 CROSS JOIN unnest(c.redirect_addresses) AS address
                 CROSS JOIN substring(address FROM '^[^:/?]+://[^/?]+') AS origin
-                WHERE a.disabled_at IS NULL AND origin = ANY($1)",
+                WHERE a.disabled_at IS NULL AND origin = ANY($1)
+                    AND address !~ '^https?://[^/]+/_hallkeep/back$'",
             )
             .bind(origins)
             .fetch_all(tx.connection())
@@ -345,6 +346,7 @@ fn connected_app(row: &PgRow) -> Result<ConnectedApp, sqlx::Error> {
     let secret: Option<Vec<u8>> = row.try_get("client_secret_hash")?;
     let secret = secret.map(<[u8; 32]>::try_from).transpose();
     let mut redirect_addresses: Vec<String> = row.try_get("redirect_addresses")?;
+    redirect_addresses.retain(|address| !is_back_address(address));
     let front_host: Option<&str> = row.try_get("front_host")?;
     redirect_addresses.extend(front_host.map(back_address));
     Ok(ConnectedApp {

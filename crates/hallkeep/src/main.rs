@@ -79,6 +79,17 @@ enum Command {
         /// The short name of the organization that loses it. Nobody can open its app there any more
         #[arg(long, value_name = "ORGANIZATION")]
         from: Option<String>,
+        /// The short name of the organization that the host belongs to. Nobody else can take it until its
+        /// front check is there, for seven days at most
+        #[arg(
+            long = "for",
+            value_name = "ORGANIZATION",
+            conflicts_with = "for_anyone"
+        )]
+        keep_for: Option<String>,
+        /// Keep the host for nobody. Whoever comes first has it, also the one that loses it now
+        #[arg(long)]
+        for_anyone: bool,
     },
     #[command(flatten)]
     Remote(hallkeep_cli::Command<DatabaseSetting>),
@@ -132,7 +143,15 @@ async fn run(command: Command) -> Result<String, (String, Exit)> {
             database,
             host,
             from,
-        } => hosts::free(&database, &host, from.as_deref()).await,
+            keep_for,
+            for_anyone,
+        } => {
+            let to = match keep_for.as_deref() {
+                Some(name) => Some(hosts::To::Organization(name)),
+                None => for_anyone.then_some(hosts::To::Anyone),
+            };
+            hosts::free(&database, &host, from.as_deref(), to).await
+        }
         Command::Remote(command) => return remote(&command).await,
     };
     done.map_err(|said| failed(said, false))
