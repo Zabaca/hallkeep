@@ -23,3 +23,44 @@
 ## Done when
 
 Browser tests for each path, at 360 px too. Someone made to leave loses an app that is open in another browser at its next refresh. The owner who is the last one cannot leave, and is told what to do.
+
+## Result
+
+**Built**
+
+- *People:* the invited who have not come stand above, with an open mark; who is here can be searched by name or address, the server paging 50 at a time; who is open beside stays in the list, also after leaving ("Left today").
+- *Adding:* one form for as many addresses as are pasted, with or without names, and groups. Name, role and "I will pass the link on myself" are under Advanced. It ends in "a letter is on its way" with a button for a link instead, or in a link that is shown once. What did not go through is said by address, with the way to whoever has it.
+- *Invited, here and left* are three pages. The invited one: letter or link, until when, a new link, send again, end it. Who is here: what they can open and through what, groups, signing in, a recovery, the log, and at the end, leaving. Advanced has name, address, role and the outside id.
+- *Leaving* (also found by typing "Jonas is leaving"): one line says how much ends, what is left for you, the question. It fits 1440 by 900.
+- *The report:* "Lena Ortiz is out", when and by whom, then one row for each app they signed in to, with what to do and what it notices; the apps they could open and never used are folded into one line; the five minutes are said until they are over; what ended is folded.
+- *Groups:* members with their address, what it opens, who is invited into it, the file that manages it, names and outside id under Advanced. Removing one names who loses what.
+
+**Checked:** `scripts/check` clean on a Mac, and a browser test for each path in `console-people.spec.ts` and `console-groups.spec.ts`, the walk from adding to the report at both widths.
+
+**Measured** in the real program: someone among 5,000 is found 0.3 s after the last key, a pause of 0.2 s included. The kit with React is 142.7 KB of 150, the first load 135 KB of 200. What a wide browser was told at the next refresh after somebody left: 400.
+
+**Left out, because the API does not say it.** The pages have the places for all but the last three.
+
+- How many people there are beyond one page, and the list sorted by name before all of it was read.
+- Whether an address is known to be theirs. Under Advanced it says what follows from it.
+- Whether a recovery is still under way, and a way to stop it. What is told comes from the log: that one was started within the hour.
+- How someone signs in, beyond what the log says of the last app they opened.
+- A list of the sessions of a person.
+- Accounts inside apps, until provisioning (34). The report says that Hallkeep cannot see them.
+
+A changed address sends no letter. The spec said that one does; it is corrected above.
+
+**Decided here**
+
+- The report says "They can no longer sign in to anything at" the organization, and under the list that an app with a password of its own may let them in until their account there is removed. Hallkeep cannot know.
+- What ended (groups, apps, roles) is kept in the tab that ended it, because the API does not say it afterwards. Loaded elsewhere, the report lists what the log shows them signing in to, and says how long the log is kept.
+- An app counts as used when the log has a sign-in of theirs to it. When the log cannot be read, every app stands as used.
+- Full names are used in buttons: a first name is a guess.
+
+**Touched outside this ticket's folders:** `Field` takes `multiline`; a `SecretOnce` keeps line breaks, for several links; `Line` takes `said` and `SavingForm` takes `cancel`, both as 22 wrote them; `tests/browser/console.ts` has 22's `held()`; `tests/browser/app.ts` can ask for a refresh token and use it.
+
+**Weak**
+
+- Chromium only, and no screen reader was tried.
+- The line offers "is leaving" also to whoever may not end a membership. The page then says so.
+- The lists of invitations, keys and apps that the leaving page and the report look through are read up to 200.
