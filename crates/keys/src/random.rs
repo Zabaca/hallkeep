@@ -37,6 +37,8 @@ pub enum TokenKind {
     Front,
     /// What a proxy shows that asks whether to let someone through to an app.
     ProxyKey,
+    /// What a program shows that a person let in as an agent. It is worth nothing at the API.
+    Agent,
 }
 
 impl TokenKind {
@@ -51,7 +53,8 @@ impl TokenKind {
             | Self::AppSecret
             | Self::Browser
             | Self::Front
-            | Self::ProxyKey => false,
+            | Self::ProxyKey
+            | Self::Agent => false,
         }
     }
 
@@ -105,6 +108,7 @@ impl TokenKind {
             Self::Browser => "hk_browser_",
             Self::Front => "hk_front_",
             Self::ProxyKey => "hk_proxy_",
+            Self::Agent => "hk_agent_",
         }
     }
 
@@ -121,6 +125,7 @@ impl TokenKind {
             Self::Browser => "browser",
             Self::Front => "front check",
             Self::ProxyKey => "proxy key",
+            Self::Agent => "agent",
         }
     }
 }
@@ -242,7 +247,7 @@ mod tests {
 
     use super::*;
 
-    const KINDS: [TokenKind; 11] = [
+    const KINDS: [TokenKind; 12] = [
         TokenKind::Key,
         TokenKind::Session,
         TokenKind::Code,
@@ -254,6 +259,7 @@ mod tests {
         TokenKind::Browser,
         TokenKind::Front,
         TokenKind::ProxyKey,
+        TokenKind::Agent,
     ];
 
     #[test]

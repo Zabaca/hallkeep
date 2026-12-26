@@ -13,8 +13,8 @@
 use std::pin::Pin;
 
 use hallkeep_core::{
-    AppId, Connections, FrontChecks, Invitations, KeyStorage, RequestId, Sessions, SignIns, Tokens,
-    Try, Waiting,
+    AgentCode, AgentSignIns, AgentTokenRefused, AgentTokens, AppId, Connections, FrontChecks,
+    Invitations, KeyStorage, RequestId, Sessions, SignIns, Tokens, Try, Waiting,
 };
 use time::OffsetDateTime;
 use tokio::task::JoinSet;
@@ -129,7 +129,40 @@ const FRONT_COOKIE: Ask = |store, known| {
     })
 };
 
+const AGENT_TOKEN: Ask = |store, _| {
+    let now = OffsetDateTime::now_utc();
+    Box::pin(async move { assert_eq!(store.key_of_token(made_up(), now).await, Ok(None)) })
+};
+const AGENT_CODE: Ask = |store, _| {
+    Box::pin(async move {
+        let sent = AgentCode {
+            code: made_up(),
+            client_id: "https://agent.example.com/",
+            redirect_address: "http://127.0.0.1/",
+            code_challenge: "",
+        };
+        let tokens = AgentTokens {
+            access: made_up(),
+            refresh: made_up(),
+        };
+        let given = store.agent_code(sent, tokens, OffsetDateTime::now_utc());
+        assert_eq!(given.await, Ok(Err(AgentTokenRefused::Unknown)));
+    })
+};
+const AGENT_REFRESH: Ask = |store, _| {
+    Box::pin(async move {
+        let (now, next) = (OffsetDateTime::now_utc(), |salt: &[u8; 32]| *salt);
+        let id = "https://agent.example.com/";
+        let given = store.refresh_agent(made_up(), id, made_up(), made_up(), next, now);
+        assert_eq!(given.await, Ok(Err(AgentTokenRefused::Unknown)));
+    })
+};
+
 const HELD: &[(&str, Held)] = &[
+    (
+        "agent_sign_ins::found_by_agents",
+        Together(&[AGENT_TOKEN, AGENT_CODE, AGENT_REFRESH]),
+    ),
     // And one that works no more: the tests of `keys`.
     ("keys::unknown_keys", Together(&[KEY])),
     ("tries::owners", Together(&[SESSION])),

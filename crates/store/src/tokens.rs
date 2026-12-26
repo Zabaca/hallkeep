@@ -126,7 +126,8 @@ impl Tokens for Store {
             .bind(now - SALT_KEPT_FOR)
             .execute(tx.connection())
             .await?;
-            Ok((tx, forgotten.rows_affected()))
+            let of_agents = tx.forget_salts_of_agents(now - SALT_KEPT_FOR).await?;
+            Ok((tx, forgotten.rows_affected() + of_agents))
         })
         .await
     }

@@ -93,6 +93,7 @@
 //! this file is not changed for it.
 
 mod access;
+mod agent_sign_in;
 mod approvals;
 mod audit;
 mod explain;
@@ -149,6 +150,7 @@ pub use signin::{
     SignIns,
 };
 
+pub use agent_sign_in::*;
 pub use approvals::*;
 pub use explain::*;
 pub use front_check::*;

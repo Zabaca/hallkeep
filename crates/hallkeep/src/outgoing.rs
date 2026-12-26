@@ -1,7 +1,8 @@
-//! What Hallkeep asks of apps by itself, without anybody's browser, and which addresses it may ask
-//! at all. The mail servers that organizations name are reached through here too.
+//! What Hallkeep asks of apps by itself, without anybody's browser, and of the program of an agent that
+//! wants to be let in, and which addresses it may ask at all. The mail servers that organizations name
+//! are reached through here too.
 //!
-//! An admin of an organization writes these addresses, and Hallkeep often stands in a network where it
+//! An admin of an organization or such a program writes these addresses, and Hallkeep often stands in a network where it
 //! reaches more than they do. So it asks only public addresses, and others only where the operator
 //! allows it. What counts is the address that is connected to: a name is looked up once, by
 //! [`Resolver`], and what is not allowed is left out before anything is connected. A redirect is
@@ -22,7 +23,10 @@ use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
 use clap::Args;
+use hallkeep_mcp::ReadsAddresses;
+use http_body_util::BodyExt;
 use hyper::client::conn::http1;
+use hyper::http::request::Builder;
 use hyper::{Request, StatusCode, Uri, header};
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::client::legacy::connect::dns::Name;
@@ -361,6 +365,24 @@ impl Outgoing {
 
     /// Sends a form to an app, which has to answer that it took it. What else it answers is not read.
     pub async fn send_form(&self, address: &str, form: String) -> Result<(), NotTaken> {
+        let kind = "application/x-www-form-urlencoded";
+        let request = Request::post("/").header(header::CONTENT_TYPE, kind);
+        let (status, _) = self.ask(address, request, form, 0).await?;
+        match status {
+            StatusCode::OK | StatusCode::NO_CONTENT => Ok(()),
+            status if status.is_redirection() => Err(NotTaken::Redirect(status)),
+            status => Err(NotTaken::Refused(status)),
+        }
+    }
+
+    /// Sends to an address, and reads as much as `reads` of the answer.
+    async fn ask(
+        &self,
+        address: &str,
+        request: Builder,
+        body: String,
+        reads: usize,
+    ) -> Result<(StatusCode, Vec<u8>), NotTaken> {
         let address = Url::parse(address).map_err(|_| NotTaken::Address)?;
         let is_https = match address.scheme() {
             "https" => true,
@@ -374,30 +396,51 @@ impl Outgoing {
             None => to.to_string(),
         };
         let query = address.query().map(|query| format!("?{query}"));
-        let request = Request::post(format!("{}{}", address.path(), query.unwrap_or_default()))
+        let request = request
+            .uri(format!("{}{}", address.path(), query.unwrap_or_default()))
             .header(header::HOST, host)
             .header(header::USER_AGENT, "Hallkeep")
-            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-            .body(form)
+            .body(body)
             .map_err(|_| NotTaken::Address)?;
 
         let asked = async {
             let stream = self.connect(&to, port).await?;
             if !is_https {
-                return ask(stream, request).await;
+                return ask(stream, request, reads).await;
             }
             let name = tls_name(&to).ok_or(NotTaken::Address)?;
             let stream = self.tls.connect(name, stream).await;
-            ask(stream.map_err(|error| why(&error))?, request).await
+            ask(stream.map_err(|error| why(&error))?, request, reads).await
         };
-        match timeout(LASTS, asked)
-            .await
-            .map_err(|_| NotTaken::TooSlow)??
-        {
-            StatusCode::OK | StatusCode::NO_CONTENT => Ok(()),
-            status if status.is_redirection() => Err(NotTaken::Redirect(status)),
-            status => Err(NotTaken::Refused(status)),
+        timeout(LASTS, asked).await.map_err(|_| NotTaken::TooSlow)?
+    }
+}
+
+/// The longest document that a program has about itself. Those there are have less than 2 KiB.
+const LONGEST_DOCUMENT: usize = 32 * 1024;
+
+impl ReadsAddresses for Outgoing {
+    async fn read(&self, address: &str) -> Result<Vec<u8>, String> {
+        let request = Request::get("/").header(header::ACCEPT, "application/json");
+        // One byte more, to see that there is more.
+        let answer = self.ask(address, request, String::new(), LONGEST_DOCUMENT + 1);
+        let (status, document) = answer.await.map_err(|error| {
+            match error {
+                NotTaken::Address => "Its address is none that Hallkeep can use.",
+                NotTaken::NotPublic => "Its address leads into a network that is not public. If the program belongs there, whoever runs Hallkeep can allow that network with HALLKEEP_OUTGOING_NETWORKS.",
+                NotTaken::TooSlow => "It did not answer in time.",
+                NotTaken::TooMuch => "It sent more than Hallkeep reads.",
+                _ => "It could not be reached, or its certificate is none that Hallkeep's machine trusts.",
+            }
+            .to_owned()
+        })?;
+        if status != StatusCode::OK {
+            return Err(format!("It answered with {status}, and not with 200."));
         }
+        if document.len() > LONGEST_DOCUMENT {
+            return Err("It sent more than Hallkeep reads.".to_owned());
+        }
+        Ok(document)
     }
 }
 
@@ -417,24 +460,36 @@ pub fn tls_name(host: &Host) -> Option<ServerName<'static>> {
     }
 }
 
-/// Sends the request, and leaves when the answer has begun.
+/// Sends the request, and leaves when so much of the answer was read.
 async fn ask(
     stream: impl AsyncRead + AsyncWrite + Send + Unpin + 'static,
     request: Request<String>,
-) -> Result<StatusCode, NotTaken> {
+    reads: usize,
+) -> Result<(StatusCode, Vec<u8>), NotTaken> {
+    let (mut sender, connection) = http1::handshake(TokioIo::new(stream))
+        .await
+        .map_err(|error| why(&error))?;
     let asked = async {
-        let (mut sender, connection) = http1::handshake(TokioIo::new(stream)).await?;
-        let mut answer = pin!(sender.send_request(request));
-        tokio::select! {
-            answer = &mut answer => answer,
-            ended = connection => match ended {
-                Ok(()) => answer.await,
-                Err(error) => Err(error),
-            },
+        let mut answer = sender.send_request(request).await?;
+        let mut body = Vec::new();
+        while body.len() < reads
+            && let Some(part) = answer.frame().await
+        {
+            if let Ok(data) = part?.into_data() {
+                body.extend_from_slice(data.get(..reads - body.len()).unwrap_or(&data));
+            }
         }
+        Ok::<_, hyper::Error>((answer.status(), body))
     };
-    let answer = asked.await.map_err(|error| why(&error))?;
-    Ok(answer.status())
+    let mut asked = pin!(asked);
+    let answer = tokio::select! {
+        answer = &mut asked => answer,
+        ended = connection => match ended {
+            Ok(()) => asked.await,
+            Err(error) => Err(error),
+        },
+    };
+    answer.map_err(|error| why(&error))
 }
 
 pub fn why(error: &(dyn Error + 'static)) -> NotTaken {
@@ -457,6 +512,12 @@ pub fn why(error: &(dyn Error + 'static)) -> NotTaken {
     NotTaken::NotReached
 }
 
+/// One that reaches these networks beside all that is public.
+#[cfg(test)]
+pub fn outgoing(allowed: &str) -> Outgoing {
+    Outgoing::new(networks(allowed).unwrap()).unwrap()
+}
+
 #[cfg(test)]
 mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -464,8 +525,16 @@ mod tests {
 
     use super::*;
 
-    fn outgoing(allowed: &str) -> Outgoing {
-        Outgoing::new(networks(allowed).unwrap()).unwrap()
+    /// Refusal R7, for the address by which a program says who it is.
+    #[tokio::test]
+    async fn no_document_is_read_inside_the_network() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        for host in ["127.0.0.1", "localhost", "[::ffff:127.0.0.1]"] {
+            let address = format!("http://{host}:{port}/client.json");
+            let why = outgoing("").read(&address).await.unwrap_err();
+            assert!(why.contains("not public"), "{host}: {why}");
+        }
     }
 
     /// Refusal R7.

@@ -17,6 +17,7 @@ use together::Together;
 use turns::Turns;
 
 mod access;
+mod agent_sign_ins;
 mod approvals;
 mod apps;
 mod audit;
@@ -128,6 +129,10 @@ struct Pages {
     /// Whose they are, and of which sign-in to an app.
     codes: Together<[u8; 32], oidc::FoundCode>,
     refresh_tokens: Together<[u8; 32], RefreshRow>,
+    /// The keys that the tokens of agents stand for.
+    agent_tokens: Together<[u8; 32], ([u8; 32], time::OffsetDateTime)>,
+    /// The organizations of their codes and refresh tokens.
+    agent_codes: Together<[u8; 32], hallkeep_core::OrganizationId>,
     /// By the ids that apps know them by.
     app_sessions: Together<Uuid, oidc::FoundSignIn>,
     requests: Together<(RequestId, [u8; 32]), waiting::Kept>,

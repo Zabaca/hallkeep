@@ -8,6 +8,7 @@ mod commands;
 mod config_files;
 mod explain;
 mod front_check;
+mod mcp;
 mod organization;
 mod people;
 mod place;

@@ -1620,6 +1620,9 @@ impl<'a> Teller<'a> {
         let unknown = (State::Unknown, String::new());
         match step {
             SignInStep::Request if attempt.is_none() => unknown,
+            // What came to another address than that for signing in came from the app or from anybody, and
+            // does not say that a person was ever sent here.
+            SignInStep::Request if !self.has_come(attempt, was_decided) => unknown,
             SignInStep::Request => done(format!("{} sent them to Hallkeep.", self.the_app())),
             SignInStep::SignedIn => match opened.map(|(_, with)| with) {
                 Some(with) if !with.is_empty() => done(format!(
@@ -1671,6 +1674,17 @@ impl<'a> Teller<'a> {
             | SignInStep::Renewed
             | SignInStep::SignedOut => unknown,
         }
+    }
+
+    /// Whether a person is known to have come by the app.
+    fn has_come(&self, attempt: Option<&Attempted>, was_decided: bool) -> bool {
+        let at_sign_in = |one: &Attempted| match &one.event {
+            Event::AppRequestRefused { asked_at, .. } => {
+                matches!(asked_at, None | Some(AskedAt::SignIn))
+            }
+            _ => true,
+        };
+        was_decided || self.found.person.is_some() || attempt.is_some_and(at_sign_in)
     }
 
     /// What a step would tell, for one that was not reached or is not known.
@@ -1815,6 +1829,7 @@ impl<'a> Teller<'a> {
             && let Some(cause) = Cause::of(&one.event, one.fetched)
             && !self.is_mended(&cause, Some(one))
             && self.works_since(Some(one)).is_none()
+            && could_stop_anyone(&cause)
         {
             notes.push(Note::new(
                 "app_turned_away",
@@ -1967,6 +1982,44 @@ fn elsewhere(who: WhoFixes, detail: impl Into<String>) -> Fix {
 }
 
 /// Whether the sign-in that it is about was one to another app, whose code or token this one sent.
+/// Whether it can be what somebody met who was told no and is not known. What was wrong with one code or
+/// one token stops nobody else.
+fn could_stop_anyone(cause: &Cause) -> bool {
+    match cause {
+        Cause::Refused(_) | Cause::Opened | Cause::NotFetched => true,
+        Cause::Replayed => false,
+        Cause::Request(why, _) => match why {
+            RequestFault::AppUnknown
+            | RequestFault::AppNotProven
+            | RequestFault::RedirectAddress
+            | RequestFault::Unreadable
+            | RequestFault::NotSupported
+            | RequestFault::Scope
+            | RequestFault::PkceMissing
+            | RequestFault::PkceMethod
+            | RequestFault::SomeoneElse
+            | RequestFault::WayOfSignIn
+            | RequestFault::CodeRedirectAddress
+            | RequestFault::VerifierWrong
+            | RequestFault::VerifierNotExpected
+            | RequestFault::RefreshNotAllowed => true,
+            RequestFault::CodeUnknown
+            | RequestFault::CodeOfAnotherApp
+            | RequestFault::CodeExpired
+            | RequestFault::CodeUsed
+            | RequestFault::CodeOver
+            | RequestFault::RefreshUnknown
+            | RequestFault::RefreshOfAnotherApp
+            | RequestFault::RefreshExpired
+            | RequestFault::RefreshOver
+            | RequestFault::RefreshScope
+            | RequestFault::TokenOfAnotherApp
+            | RequestFault::SignOutAddress
+            | RequestFault::SignOutHint => false,
+        },
+    }
+}
+
 fn is_of_another_app(attempt: &Attempted) -> bool {
     matches!(
         attempt.event,

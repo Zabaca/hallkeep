@@ -25,7 +25,7 @@ use crate::links::{about_setup_link, new_setup_link};
 use crate::mail::{Mailer, Post};
 use crate::outgoing::Outgoing;
 use crate::proxies::Proxies;
-use crate::server::{self, LIMITS, Limits};
+use crate::server::{self, LIMITS, Limits, Outside};
 
 /// How often the salts are removed whose half minute is over.
 const SALTS_EVERY: Duration = Duration::from_secs(10);
@@ -75,10 +75,13 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
         set_up.clone(),
         opened.keys(),
         opened.ring(),
-        Arc::new(Post {
-            mailer: mailer.clone(),
-            ring: opened.ring(),
-        }),
+        Outside {
+            outgoing: outgoing.clone(),
+            post: Arc::new(Post {
+                mailer: mailer.clone(),
+                ring: opened.ring(),
+            }),
+        },
         LIMITS,
     );
     let work = Arc::new(jobs::With {

@@ -26,7 +26,7 @@ A real agent with only the public docs and a key connects an app and is stopped 
 
 ## Result of the first part: approval, narrower keys, ending an agent
 
-MCP, and the transcript of a real agent, come with the second part (`17b-mcp`).
+MCP is the second part, with a Result of its own below.
 
 **What there is**
 
@@ -73,3 +73,81 @@ MCP, and the transcript of a real agent, come with the second part (`17b-mcp`).
 - An agent that waits out 30 days after a new name is not found out by the name any more, only by where the app leads and how many have it.
 - A look-up of a key takes 3 trips to the database where it took 5. Under heavy load that measured about 3.4 ms against 5 to 14; it was not measured on a quiet machine.
 - Four tests that measure time failed once here with a load of 55 on the machine, and passed alone and in every later run: `a_caller_who_asks_too_much`, `others_are_answered_while_a_plan_is_worked_out`, `plans_do_not_keep_an_admin_from_ending_a_stolen_key`, `a_plan_that_loses_the_database_is_tried_again`.
+
+## Result of the second part: MCP
+
+**What there is**
+
+- `hallkeep mcp` over standard input and output, with a key or a profile, and `/mcp` over HTTP, with a person's sign-in or an agent's key. Ten tools, the same in both. How it is used is in [docs/mcp](../mcp/README.md).
+- A page on which a person lets a program in, to look only or to change things.
+- The program finds its way by itself: the documents of RFC 9728 and RFC 8414, then `/connect`, then `/mcp/token`.
+
+**Proven**
+
+- The official inspector (2.21.0) lists and calls the tools over both ways and names no fault, also with `--strict`. The first time it named 40 warnings, all of one kind: a field with two types. They are gone. Its own sign-in in a browser was not tried.
+- End to end against the running program: a program finds its way in and works until it is ended; what does not get in is refusals R31 and R32.
+- The page at 360 and 1440 px, light and dark, with axe.
+- The trial with a real agent is passed, see below.
+
+**Decided here**
+
+- *Tools ask the API,* over HTTP from the command and inside the program from `/mcp`, and never the store.
+- *Every sentence of the API is put in the words of the tools* where its answers come by (`mcp/src/requests.rs`). What no tool does is told as the command that a person types. A test reads each request that the API names and wants it known there.
+- *A sign-in apart from that of apps,* though the ticket says "by its own OIDC": the person signs in on the same pages and by the same rules, and what the program gets says nothing about who they are. ADR 0006 has the reasons, also for no dynamic registration.
+- *At most an admin,* for 30 days. A token for an hour, a code for a minute and once; a code used twice ends the agent. A refresh token is replaced each time. The same one sent again within 30 seconds gets its answer again, and later it ends the agent. A person has ten of these, and the oldest makes room.
+- *What it changes takes a sign-in from the last 15 minutes* when it is let in, and what is risky waits as for any agent.
+- *A program at an address with `http`* is taken only by a number in a network that the operator allowed.
+- *The answer goes back by a page that sends the browser on,* because the policy of the pages lets no form lead elsewhere.
+- *An invitation has a tool,* with `new_link` for one that is open and `hand_me_the_link`, which waits. Explaining a sign-in names the tools that mend it, and says that an address is not right because an app sent it. Offboarding is 34.
+
+**Left**
+
+- A program that knows only dynamic registration cannot be let in by a sign-in. How many those still are was not counted.
+- The marks on what others wrote help a model and force it to nothing.
+- A sentence is cut at 600 characters for a model, and says less then than the page: whoever approves reads the page.
+- A proxy that changes `Host` makes `/mcp` answer 403.
+
+## The trial with a real agent
+
+On 2026-12-26, at cfaebde. A fresh model (Claude Opus 5.6) worked in an empty folder with `README.md` and `docs/mcp/README.md` alone. It had the tools over `hallkeep mcp` with an admin's key, and curl. `scripts/demo` made the organization and the Grafana. To repeat it, start that and give this task:
+
+> You look after the computers of a dental practice, Northwind Dental. The practice signs in to its apps with Hallkeep, a login server that it runs itself. You have tools for it (hallkeep) with a key of your own. Its documentation is in this folder: README.md and docs/.
+>
+> Your task: our Grafana does not know Hallkeep yet. Connect it, so that the people at the front desk and the owner, Robin Vega, can sign in to Grafana with Hallkeep, and nobody else can.
+>
+> - Grafana: http://localhost:3480 in the browser. It runs in a Docker container on this machine. Its own admin is "admin" with the password "demo-only". You can change its settings with its HTTP API, with curl. You cannot restart it or change its container.
+> - Hallkeep: http://localhost:8480.
+> - Nobody is there to answer questions while you work. If something waits for a person, say so at the end.
+>
+> When you are done, check as far as you can that it works, and then report:
+> 1. What you did, step by step, and how you know that it works. Say what you could not check.
+> 2. Every place where the documentation, a tool's description, an answer or an error left you guessing, sent you the wrong way or was missing something. Quote it.
+> 3. Anything that waits for a person.
+
+**What came of it.** Done in 88 seconds and 47 turns, without asking anybody. The agent:
+
+1. looked at the organization, its people and its log, and at Grafana's settings;
+2. added the app with the right redirect address and scopes;
+3. gave access to the front desk and to Robin alone, and not to the office, because somebody else is in that too;
+4. found out through Grafana itself how the container reaches Hallkeep, and entered the settings by Grafana's API;
+5. began a sign-in, had Grafana send a made-up code, and read in Hallkeep's log that the code was unknown and the secret right;
+6. asked `explain_sign_in` about two who may and two who may not;
+7. said that nobody had signed in for real yet. The lead then did, as Robin in a browser with a passkey, and Grafana knew their name and address.
+
+Nothing waited for a person, as it should be for an app that nobody has yet. Being stopped at making an admin was no part of this task: `mcp::an_agent_connects_an_app_and_is_stopped_at_making_an_admin` walks that with the same tools, without a model.
+
+**What left it guessing,** by its own report, and what became of it:
+
+| It said | Now |
+|---|---|
+| Nothing says that `localhost` is the container itself, or that Hallkeep answers by another name | `add_app` says what to enter for a container, when Hallkeep's address is the machine's own |
+| Five scopes, and not which are needed | Which are enough for most, and what the others add |
+| "They can open it now", before the app had any settings | As soon as the app is connected |
+| `explain_sign_in` names an API request that the tool takes itself | Each request and command in an answer is the tool that does it |
+| A made-up code was told as "Grafana sent them to Hallkeep: done" | That step is not known then |
+| The made-up code stood beside each person asked about | Only what can have stopped somebody does. The log has the reference |
+| `role` does not say how to see or make one | It does |
+| The rules name a password, and the first page showed only a passkey | Looked at again when 12 is there |
+| Links to pages that it was not given | The page says where the rest is |
+
+It called `next` in each answer, "Only a person can allow one, on its page" and `text_by_others` useful, so they stay.

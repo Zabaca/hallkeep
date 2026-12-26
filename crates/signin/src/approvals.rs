@@ -41,8 +41,8 @@ pub fn routes<S: Storage, A: Approves>(approver: A) -> Router<App<S>> {
 const MOST: u16 = 100;
 
 impl<S: Storage> App<S> {
-    /// The person in one of their organizations, when they may see there what waits.
-    async fn inside(
+    /// The person in one of their organizations, when they may read there.
+    pub async fn inside(
         &self,
         session: &Session,
         organization: OrganizationId,
@@ -54,7 +54,7 @@ impl<S: Storage> App<S> {
         Ok(by.filter(|by| by.may(Permission::Read)))
     }
 
-    async fn organizations(
+    pub async fn organizations(
         &self,
         session: &Session,
     ) -> Result<Vec<Mention<OrganizationId>>, Problem> {

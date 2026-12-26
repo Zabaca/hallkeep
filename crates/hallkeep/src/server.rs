@@ -31,6 +31,7 @@ use tokio::time::{sleep, timeout};
 use tower_http::catch_panic::CatchPanicLayer;
 
 use crate::connections::{Answer, Connections, Impatient};
+use crate::outgoing::Outgoing;
 use crate::pages::Drawn;
 
 #[derive(Clone, Copy)]
@@ -67,6 +68,12 @@ const READY_LIMIT: Duration = Duration::from_secs(2);
 /// How long a page waits for a lost database. Someone is looking at it.
 const PAGE_PATIENCE: Duration = Duration::from_secs(3);
 
+/// By what Hallkeep reaches others.
+pub struct Outside {
+    pub outgoing: Outgoing,
+    pub post: Arc<dyn Postbox>,
+}
+
 /// Everything Hallkeep answers.
 pub fn router(
     store: &Store,
@@ -74,7 +81,7 @@ pub fn router(
     set_up: Arc<Notify>,
     keys: KeysNow,
     ring: Arc<KeyRing>,
-    post: Arc<dyn Postbox>,
+    Outside { outgoing, post }: Outside,
     limits: Limits,
 ) -> Router {
     let health = Router::new()
@@ -82,6 +89,7 @@ pub fn router(
         .route("/readyz", get(ready))
         .with_state((store.clone(), keys.clone()));
     let api = hallkeep_api::Api::new(store.clone(), ring.clone(), post.clone());
+    let mcp = hallkeep_mcp::routes(store.clone(), address.as_str(), api.routes());
     let pages = hallkeep_signin::routes(
         store.with_patience(PAGE_PATIENCE),
         address,
@@ -89,12 +97,13 @@ pub fn router(
         keys.clone(),
         ring,
         post.has_server(),
-        api.approver(),
+        hallkeep_signin::ForAgents {
+            approves: api.approver(),
+            lets_in: hallkeep_mcp::letting_in(store.with_patience(PAGE_PATIENCE), outgoing),
+        },
     );
     let apps = hallkeep_oidc::routes(store.with_patience(PAGE_PATIENCE), Drawn, keys.clone());
-    let front_check =
-        hallkeep_front_check::routes(store.with_patience(PAGE_PATIENCE), keys.clone(), Drawn);
-    let mcp = hallkeep_mcp::routes(store.clone(), keys);
+    let front_check = hallkeep_front_check::routes(store.with_patience(PAGE_PATIENCE), keys, Drawn);
     let console = hallkeep_console::routes(store.with_patience(PAGE_PATIENCE));
     let all = health
         .merge(pages)
@@ -351,8 +360,19 @@ mod tests {
     fn without_keys(store: &Store, limits: Limits, why: NoKeys) -> Router {
         let (_, keys) = tokio::sync::watch::channel(Err(why));
         let ring = Arc::new(KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap());
-        let post = crate::mail::no_post(ring.clone());
-        router(store, address(), Arc::default(), keys, ring, post, limits)
+        let outside = Outside {
+            outgoing: crate::outgoing::outgoing(""),
+            post: crate::mail::no_post(ring.clone()),
+        };
+        router(
+            store,
+            address(),
+            Arc::default(),
+            keys,
+            ring,
+            outside,
+            limits,
+        )
     }
 
     /// More requests than there are connections to the database, all of them given up on, and
@@ -481,7 +501,11 @@ mod tests {
         let opened = Opened::open(&fixture.database.url(), ring).await.unwrap();
         let (store, keys, ring) = (opened.store(), opened.keys(), opened.ring());
         let post = crate::mail::no_post(ring.clone());
-        let routes = router(store, address(), Arc::default(), keys, ring, post, SHORT);
+        let outside = Outside {
+            outgoing: crate::outgoing::outgoing(""),
+            post,
+        };
+        let routes = router(store, address(), Arc::default(), keys, ring, outside, SHORT);
         let server = serve(routes).await;
         let now = OffsetDateTime::now_utc();
         for (read, status) in [(now - READ_AGAIN_WITHIN, 503), (now, 200)] {

@@ -1,0 +1,11 @@
+{% extends "door.html" %}
+{% block script %}{% endblock %}
+{% block title %}Choose where the program works{% endblock %}
+{% block question %}Where should the program work for you?{% endblock %}
+{% block note %}You are asked because you look after more than one organization here. Nobody has been let in yet.{% endblock %}
+{% block answer %}
+<p class="big">It sees only the one you choose. Next you read what it is, and say yes or no.</p>
+<div class="stack">
+{% for (title, address) in &choices %}<a class="b" href="{{ address }}">At {{ title }}</a>
+{% endfor %}</div>
+{% endblock %}

@@ -368,6 +368,27 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
         }]),
     ),
     (
+        "signin \"/connect\"",
+        Ok(&[
+            |they| they.opens("/connect"),
+            |they| they.opens(&format!("/connect?{}", they.sent_by_a_program())),
+        ]),
+    ),
+    (
+        "signin PAGE",
+        Ok(&[
+            |they| they.opens(&format!("/connect/ask?request={}", Uuid::now_v7())),
+            |they| {
+                let (request, through) = (Uuid::now_v7(), Uuid::now_v7());
+                let body = format!(
+                    "form={}&request={request}&through={through}&seen=x&answer=look",
+                    they.form
+                );
+                they.sends("/connect/ask", "application/x-www-form-urlencoded", body)
+            },
+        ]),
+    ),
+    (
         "signin \"/assets/{version}/{folder}/{file}\"",
         Ok(&[|they| they.opens("/assets/1/fonts/none.woff2")]),
     ),
@@ -559,6 +580,44 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
         "console \"/console/_back\"",
         Ok(&[|they| they.opens(&format!("/console/_back?request={}", Uuid::now_v7()))]),
     ),
+    // mcp
+    (
+        "mcp \"/.well-known/oauth-protected-resource\"",
+        Ok(&[|they| they.opens("/.well-known/oauth-protected-resource")]),
+    ),
+    (
+        "mcp \"/.well-known/oauth-protected-resource/mcp\"",
+        Ok(&[|they| they.opens("/.well-known/oauth-protected-resource/mcp")]),
+    ),
+    (
+        "mcp \"/.well-known/oauth-authorization-server/mcp\"",
+        Ok(&[|they| they.opens("/.well-known/oauth-authorization-server/mcp")]),
+    ),
+    (
+        "mcp \"/mcp/token\"",
+        Ok(&[
+            |they| {
+                let code = token(TokenKind::Code);
+                let body = format!(
+                    "grant_type=authorization_code&code={code}&redirect_uri=x&code_verifier=x&client_id=x"
+                );
+                they.sends_as_an_app("/mcp/token", body)
+            },
+            |they| {
+                let refresh = token(TokenKind::Refresh);
+                let body = format!("grant_type=refresh_token&refresh_token={refresh}&client_id=x");
+                they.sends_as_an_app("/mcp/token", body)
+            },
+        ]),
+    ),
+    (
+        "mcp \"/mcp\"",
+        Ok(&[
+            |they| they.speaks("made.up.token"),
+            |they| they.speaks(&token(TokenKind::Agent)),
+            |they| they.speaks(&token(TokenKind::Key)),
+        ]),
+    ),
     // api
     (
         "api \"/openapi.json\"",
@@ -587,6 +646,27 @@ impl Stranger {
             "client_id={client_id}&redirect_uri=https%3A%2F%2Fwiki.example.com%2Fcallback&response_type=code&scope=openid&code_challenge={}&code_challenge_method=S256",
             "a".repeat(43)
         )
+    }
+
+    /// What a program sends with somebody, to be let in.
+    fn sent_by_a_program(&self) -> String {
+        let program = "client_id=https%3A%2F%2Fagent.example.com%2Fclient";
+        let asks = self.wants(&self.app);
+        let (_, rest) = asks.split_once('&').unwrap();
+        format!("{program}&{rest}")
+    }
+
+    /// As an agent does, with a token that they made up.
+    fn speaks(&self, token: &str) -> Asked {
+        let shown = format!("Bearer {token}");
+        let headers = [
+            ("host", "login.example.com"),
+            ("authorization", shown.as_str()),
+            ("accept", "application/json, text/event-stream"),
+            ("content-type", "application/json"),
+        ];
+        let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
+        self.asks("POST", "/mcp", &headers, body.to_string())
     }
 }
 
@@ -784,8 +864,11 @@ impl Everything {
         let address = ISSUER.parse().unwrap();
         let (keys, ring) = (opened.keys(), opened.ring());
         let set_up = std::sync::Arc::default();
-        let post = std::sync::Arc::new(Post);
-        let routes = router(opened.store(), address, set_up, keys, ring, post, LIMITS);
+        let outside = crate::server::Outside {
+            outgoing: crate::outgoing::outgoing(""),
+            post: std::sync::Arc::new(Post),
+        };
+        let routes = router(opened.store(), address, set_up, keys, ring, outside, LIMITS);
         // The keys are gone with whoever reads them.
         std::mem::forget(opened);
         let routes = TowerToHyperService::new(routes);

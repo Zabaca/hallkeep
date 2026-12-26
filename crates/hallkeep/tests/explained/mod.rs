@@ -1843,6 +1843,25 @@ async fn what_only_the_app_can_have_sent_is_told_as_its_own() {
     told.has(&["(app_not_proven)", ANYONE]);
 }
 
+/// A code that nobody was given is wrong with one request and with nothing else: it says of no person that
+/// they came, and stands beside nobody who is asked about.
+#[tokio::test]
+async fn a_made_up_code_says_nothing_of_anybody() {
+    let mut world = World::new().await;
+    let made_up = world.does(RequestFault::CodeUnknown).await;
+    let told = world.helper.explain(ROBIN);
+    assert!(!told.said.contains("turned away"), "{}", told.said);
+    let told = world.helper.explain(&reference_in(&made_up).unwrap());
+    let steps = told.json["steps"].as_array().unwrap();
+    assert_eq!(steps[0]["step"], "request");
+    assert_eq!(steps[0]["state"], "unknown", "{}", told.said);
+    assert!(
+        !told.said.contains("sent them to Hallkeep"),
+        "{}",
+        told.said
+    );
+}
+
 /// When neither of the organizations that somebody could come through is the app's own, nobody is told
 /// who it was, and least of all the app's own.
 #[tokio::test]

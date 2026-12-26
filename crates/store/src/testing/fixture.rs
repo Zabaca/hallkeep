@@ -509,6 +509,7 @@ async fn side(
         "INSERT INTO approvals (id, organization_id, agent_id, key_id, kind, change, seen, request, request_hash, expires_at) VALUES (gen_random_uuid(), $1, $3, $4, 'makes_admin', '{\"risks\": [\"makes_admin\"], \"plan\": null, \"events\": [], \"elsewhere\": [], \"lose\": 0, \"losers\": [], \"lately\": 0, \"needs\": \"admin\", \"seen\": \"\"}', '', '', $8, now() + interval '1 day')",
         "INSERT INTO access_lost (organization_id, membership_id, expires_at) VALUES ($1, $7, now() + interval '1 day')",
         "INSERT INTO key_apps (organization_id, key_id, app_id) VALUES ($1, $4, $2)",
+        "INSERT INTO agent_sign_ins (organization_id, key_id, client_id, redirect_address, code_challenge, code, code_ends_at) VALUES ($1, $4, 'https://agent.example.com/', 'http://127.0.0.1/', repeat('c', 43), $8, now() + interval '1 minute')",
         "INSERT INTO not_told (organization_id, app_id, app, job_id, why, since, given_up_at, count) VALUES ($1, gen_random_uuid(), '{\"id\": \"00000000-0000-0000-0000-000000000001\", \"name\": \"gone\", \"title\": \"Gone\"}', gen_random_uuid(), 'It is silent.', now(), 'infinity', 1)",
     ] {
         // Postgres wants to know the type of a parameter that a statement leaves out.

@@ -27,6 +27,12 @@ pub enum Approvals {
         #[command(subcommand)]
         command: AgentCommand,
     },
+    /// Lend this command to an agent that speaks MCP, the Model Context Protocol. The agent starts it, and
+    /// uses it over standard input and output. It can do what the key can, and nothing more.
+    Mcp {
+        #[command(flatten)]
+        place: Place,
+    },
 }
 
 #[derive(Subcommand)]
@@ -62,7 +68,7 @@ pub enum AgentCommand {
 impl Approvals {
     pub(crate) fn place(&self) -> &Place {
         match self {
-            Self::Approval { place, .. } | Self::Agent { place, .. } => place,
+            Self::Approval { place, .. } | Self::Agent { place, .. } | Self::Mcp { place } => place,
         }
     }
 }
@@ -71,6 +77,8 @@ pub async fn run(server: &Server, command: &Approvals) -> Done {
     match command {
         Approvals::Approval { command, .. } => approval(server, command).await,
         Approvals::Agent { command, .. } => agent(server, command).await,
+        // `run` lends it standard output, and so has nothing left to print.
+        Approvals::Mcp { .. } => Ok(Said::new(server.me.clone(), |_| String::new())),
     }
 }
 
