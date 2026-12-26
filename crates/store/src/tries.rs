@@ -1216,17 +1216,18 @@ mod tests {
     #[tokio::test]
     async fn a_full_server_is_not_the_callers_fault() {
         let fixture = Fixture::create().await;
-        let patience = std::time::Duration::from_millis(100);
-        let store = fixture.store.with_patience(patience);
+        let store = &fixture.store;
         let caller = [1; 32];
         let (id, who) = store.known.line_of(&caller);
+        let hurried = store.with_patience(std::time::Duration::from_secs(1));
         let mut turns = Vec::new();
-        while let Ok(turn) = store.judge(id, who).await {
+        while let Ok(turn) = hurried.judge(id, who).await {
             turns.push(turn);
         }
         assert!(!turns.is_empty());
-        assert_eq!(store.may_ask(caller, now()).await, Err(Error::Busy));
+        assert_eq!(hurried.may_ask(caller, now()).await, Err(Error::Busy));
         drop(turns);
+        // On a slow server this takes longer than whoever hurries has.
         assert_eq!(store.may_ask(caller, now()).await, Ok(NOW));
     }
 

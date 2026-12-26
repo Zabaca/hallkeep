@@ -610,9 +610,10 @@ mod tests {
         assert!(changed.is_ok());
     }
 
-    /// A slow server lets a person in late, and does not turn them away.
+    /// Half of the connections serve one person, so their line takes twice as long as one for all of
+    /// them. A slow server lets a person in late, and does not turn them away.
     #[tokio::test]
-    async fn a_person_waits_for_their_turn_all_the_time_they_have() {
+    async fn a_person_waits_twice_as_long_for_their_turn_as_for_a_connection() {
         let fixture = Fixture::create().await;
         let store = fixture.store.with_patience(Duration::from_secs(4));
         let (person, now) = (fixture.a.admin.person, OffsetDateTime::now_utc());
@@ -623,12 +624,18 @@ mod tests {
             let other = Caller::SignedIn(Uuid::now_v7());
             others.push(store.for_person(person, other).await.unwrap());
         }
+        // No connection is asked for from here on, so the time that passes need not be real.
+        tokio::time::pause();
+        let one_more = || store.for_person(person, Caller::SignedIn(Uuid::now_v7()));
+        let started = Instant::now();
+        assert_eq!(one_more().await.err(), Some(Error::Busy));
+        assert_eq!(started.elapsed().as_secs(), 8);
         let release = async {
-            sleep(Duration::from_millis(2500)).await;
+            sleep(Duration::from_secs(7)).await;
             drop(others);
         };
-        let (session, ()) = tokio::join!(store.session([1; 32], now), release);
-        assert!(session.unwrap().is_some());
+        let (turn, ()) = tokio::join!(one_more(), release);
+        assert!(turn.is_ok());
     }
 
     /// A change that hangs begins again, as long as nobody waits for it to end something.
