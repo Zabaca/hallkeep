@@ -1062,7 +1062,9 @@ mod tests {
                 let mut session = rows.session.unwrap();
                 prop_assert!(!is_over(Some(&session)) && session.person_disabled_at.is_none());
                 session.proofs.retain(|proof| {
-                    !matches!(proof.proven, Proven::SignIn(SignedInBy::OutsideLogin(_)))
+                    let is_old = proof.proven == Proven::SignIn(SignedInBy::Password)
+                        && has.password_since.is_some_and(|since| proof.at < since);
+                    !is_old && !matches!(proof.proven, Proven::SignIn(SignedInBy::OutsideLogin(_)))
                 });
                 prop_assert!(session.proofs.iter().any(|proof| proof.at == full.auth_time()));
                 let shown = |proven| session.proofs.iter().any(|proof| proof.proven == proven);

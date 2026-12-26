@@ -76,7 +76,7 @@ pub async fn fresh<S: Storage>(
     let recent = session
         .proofs
         .iter()
-        .filter(|proof| is_fresh(proof.at, now));
+        .filter(|proof| is_fresh(proof.at, now) && means.has.stands(proof));
     let recent: Vec<Proven> = recent.map(|proof| proof.proven).collect();
     match means.has.next_of_own(&means.belongs_to, &recent) {
         Some(show) => show_first(page_for(show)),

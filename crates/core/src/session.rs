@@ -373,7 +373,8 @@ impl SessionRow {
                 unread: false,
                 ..asked
             };
-            let fresh: Vec<_> = self.fresh(&rules, now).into_iter().cloned().collect();
+            let fresh = self.fresh(&rules, now).into_iter();
+            let fresh: Vec<_> = fresh.filter(|proof| has.stands(proof)).cloned().collect();
             let shown = match counted(fresh.clone(), Proven::is_own, &rules) {
                 Ok(counted) => counted.since,
                 Err(missing) if asked.unread || has.can_meet(&rules) => return Err(missing),
@@ -1029,7 +1030,8 @@ mod tests {
                 vec![&one_step, &passkeys],
                 None,
             ),
-            (vec![PASSWORD], just_set, vec![&passkeys], None),
+            // It was another password that they knew.
+            (vec![PASSWORD], just_set, vec![&passkeys], Some(no.clone())),
             // A second step where they have none.
             (vec![PASSWORD], password, vec![&passwords], step.clone()),
             (vec![PASSWORD, EMAIL_CODE], password, vec![&passwords], None),
@@ -1074,6 +1076,14 @@ mod tests {
             let answer = session(&proven).fully_signed_in(&rules, &has, NOW);
             assert_eq!(answer.err(), expected, "{proven:?} {has:?} {rules:?}");
         }
+        let mut known = session(&[PASSWORD]);
+        known.proofs[0].at = NOW - 14 * Duration::MINUTE;
+        let shown = known.fully_signed_in(std::slice::from_ref(&passkeys), &just_set, NOW);
+        assert_eq!(shown, Ok(known.proofs[0].at));
+        // Nor does it do where a password is all that is asked for.
+        let old = session(&[PASSWORD]);
+        let refused = old.fully_signed_in(std::slice::from_ref(&one_step), &just_set, NOW);
+        assert!(refused.is_err());
         // Not with what is too old for that organization.
         let mut old = session(&[PASSWORD, EMAIL_CODE]);
         old.proofs[0].at = NOW - 8 * 24 * HOUR;

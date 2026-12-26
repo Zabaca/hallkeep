@@ -85,6 +85,13 @@ impl Has {
         self.password_since.is_some() && self.address
     }
 
+    /// Whether something they proved still says anything. That they knew a password says nothing once
+    /// it is another one. The store leaves such a proof out too.
+    pub fn stands(&self, proof: &ProofRow) -> bool {
+        let is_password = proof.proven == Proven::SignIn(SignedInBy::Password);
+        !is_password || self.password_since.is_none_or(|since| proof.at >= since)
+    }
+
     /// Whether they can still sign in with this, and do so as each of their organizations wants or then
     /// set up what is missing there. Nothing is removed that would make this false: see
     /// [`MeansChange`].
@@ -113,7 +120,8 @@ impl Has {
         now: OffsetDateTime,
     ) -> Option<OffsetDateTime> {
         let latest = |is: &dyn Fn(Proven) -> bool| {
-            let of_it = proofs.iter().filter(|proof| is(proof.proven));
+            let stand = proofs.iter().filter(|proof| self.stands(proof));
+            let of_it = stand.filter(|proof| is(proof.proven));
             of_it.map(|proof| proof.at).max()
         };
         let signed_in = |by| latest(&move |proven| proven == Proven::SignIn(by));
@@ -958,6 +966,14 @@ mod tests {
             // Nothing but a password, right after it was set.
             (vec![(typed, 3)], set(14), Some(3)),
             (vec![(typed, 3)], set(15), None),
+            // It was proven the moment it was set, or it is not that one.
+            (vec![(typed, 14)], set(14), Some(14)),
+            (vec![(typed, 4)], set(3), None),
+            (vec![(typed, 4), (mailed, 1)], set(3), None),
+            (vec![(typed, 4), (digits, 1)], set(3), None),
+            (vec![(typed, 3), (digits, 1)], set(3), Some(3)),
+            (vec![(mailed, 4), (digits, 5)], set(3), Some(5)),
+            (vec![(passkey, 4)], set(3), Some(4)),
             (vec![(mailed, 3)], set(1), None),
         ] {
             let proofs: Vec<_> = proofs.iter().map(proof).collect();
