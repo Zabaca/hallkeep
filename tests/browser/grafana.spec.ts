@@ -369,7 +369,7 @@ test("Grafana gets the address that its organization shows, once a code has show
   await comes(work, "Lee Park", "");
   hallkeepRun(`access grant --app grafana --person ${work}`);
   await signInToGrafana();
-  await expect(page.getByText("already exists")).toBeVisible();
+  await expect(page.getByText("User sync failed")).toBeVisible();
   const removed = await admin.request.delete(`${grafana}/api/org/users/${user.id}`);
   expect(removed.ok(), await removed.text()).toBe(true);
   await signInToGrafana();

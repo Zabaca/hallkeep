@@ -34,7 +34,7 @@ hallkeep vouch sam@example.com --yes
 
 With a mail server, which the settings of `HALLKEEP_MAIL_HOST` and beside it in `../../compose.yaml` name, the letter shows whose the address is, and nobody has to vouch.
 
-Grafana keeps the people it has seen by their address too. When an address goes over to somebody new, such as reception@example.com, Hallkeep tells Grafana that it is another person, and Grafana refuses them because somebody with that address exists already. Remove the old one in Grafana first, or give them another address there, under Administration, Users.
+Grafana keeps the people it has seen by their address too. When an address goes over to somebody new, such as reception@example.com, Hallkeep tells Grafana that it is another person, and Grafana does not let them in: it has somebody with that address already, and says only "User sync failed". An admin of Grafana removes the old one from its users first.
 
 Vouch only for an address of which you know that it is theirs: it counts in every app. `--take-back` takes your word back.
 
