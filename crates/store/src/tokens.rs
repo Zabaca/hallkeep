@@ -983,7 +983,7 @@ mod tests {
                         letter: None,
                     };
                     let done = store.recover(&recovery, now()).await;
-                    done.map(|done| assert!(done))
+                    done.map(|done| assert!(done.is_some()))
                 }
                 Self::Membership => end_membership(store, &operator, me.membership).await,
                 Self::Access => {

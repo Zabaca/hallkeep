@@ -196,28 +196,27 @@ impl<S: Storage> App<S> {
     }
 
     /// Goes on with someone whose password or code by mail was right. Whoever has a second step is asked
-    /// for it before there is any session, whatever they were on the way to. `at` is from before it was
-    /// looked at.
+    /// for it before there is any session, whatever they were on the way to.
     pub async fn first_shown(
         &self,
         here: &Here,
         person: PersonId,
-        by: SignedInBy,
-        at: OffsetDateTime,
+        by: JustShown<SignedInBy>,
         asked: &Asked,
     ) -> Result<Response, Problem> {
+        let now = OffsetDateTime::now_utc();
         let has = self.storage.has(person).await;
         if !has.map_err(Problem::stored::<S>)?.second_step {
-            return self.all_shown(here, person, by, None, at, asked).await;
+            return self.all_shown(here, person, by, None, now, asked).await;
         }
         let step = FirstStep {
             person,
-            by,
-            proven_at: at,
+            by: by.what,
+            proven_at: now,
+            version: by.version,
             request: asked.request(),
             through: asked.through(),
         };
-        let now = OffsetDateTime::now_utc();
         let kept = self.storage.keep_first_step(here.browser(), &step, now);
         let id = kept.await.map_err(Problem::stored::<S>)?;
         let next = asked.at(&format!("/sign-in/second-step/{id}"));
@@ -229,12 +228,13 @@ impl<S: Storage> App<S> {
         &self,
         here: &Here,
         person: PersonId,
-        by: SignedInBy,
+        by: JustShown<SignedInBy>,
         second: Option<hallkeep_core::SecondStep>,
         at: OffsetDateTime,
         asked: &Asked,
     ) -> Result<Response, Problem> {
-        let cookie = match here.shown(self, person, by, second, at).await? {
+        let shown = here.shown(self, person, by.what, second, by.version, at);
+        let cookie = match shown.await? {
             Ok(cookie) => cookie,
             Err(why) => return Err(self.no_session(here, person, why).await?),
         };
@@ -319,9 +319,9 @@ pub async fn finish<S: Storage>(
     let named = credential.get_user_unique_id();
     let named = named.and_then(|id| Uuid::from_slice(id).ok());
     let person = PersonId::from_uuid(named.unwrap_or_default());
-    let began = OffsetDateTime::now_utc();
     let known = app.storage.passkey(person, &here.site.domain, id);
     let known = known.await.map_err(Problem::stored::<S>)?;
+    let (known, version) = known.unzip();
 
     let checked = here
         .site
@@ -343,8 +343,9 @@ pub async fn finish<S: Storage>(
 
     app.storage.it_worked(attempt).await;
 
-    let by = JustShown::with(SignedInBy::Passkey, id);
-    let session = match here.start_session(&app, person, by, began).await? {
+    let version = version.unwrap_or_default();
+    let by = JustShown::with(SignedInBy::Passkey, version, id);
+    let session = match here.start_session(&app, person, by).await? {
         Ok(session) => session,
         Err(why) => return Err(app.no_session(&here, person, why).await?),
     };

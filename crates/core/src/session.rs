@@ -51,27 +51,54 @@ pub enum Proven {
     SecondStep(SecondStep),
 }
 
-/// What somebody has just shown. A plain way to sign in, or a [`Proven`], is one that names no passkey.
+/// How many times something that a person signs in with was taken away or replaced. It is read in the same
+/// look as whatever they show is held against, and it goes up behind the lock that a session begins behind:
+/// if it has, what they showed may be what is gone. Adding something leaves it as it is.
+///
+/// Zero is for somebody new. Where nobody read it, it turns away everybody who ever lost something.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MeansVersion(i64);
+
+impl MeansVersion {
+    /// As the store has it.
+    pub fn from_i64(version: i64) -> Self {
+        Self(version)
+    }
+
+    pub fn as_i64(self) -> i64 {
+        self.0
+    }
+}
+
+/// What somebody has just shown. A plain way to sign in, or a [`Proven`], is one that names no passkey and
+/// was shown by somebody new.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JustShown<T> {
     pub what: T,
+    pub version: MeansVersion,
     /// The id by which their device knows the passkey.
     pub passkey: Option<Vec<u8>>,
 }
 
 impl<T> From<T> for JustShown<T> {
     fn from(what: T) -> Self {
-        Self {
-            what,
-            passkey: None,
-        }
+        Self::new(what, MeansVersion::default())
     }
 }
 
 impl<T> JustShown<T> {
-    pub fn with(what: T, passkey: &[u8]) -> Self {
+    pub fn new(what: T, version: MeansVersion) -> Self {
         Self {
             what,
+            version,
+            passkey: None,
+        }
+    }
+
+    pub fn with(what: T, version: MeansVersion, passkey: &[u8]) -> Self {
+        Self {
+            what,
+            version,
             passkey: Some(passkey.to_vec()),
         }
     }
@@ -128,8 +155,8 @@ pub trait Sessions: Storage {
     /// Starts a session for someone who has just signed in. Refused when the person is disabled, or
     /// came through the outside login of an organization they do not belong to.
     ///
-    /// `now` is from before what they showed was looked at. It is refused too when something that they
-    /// sign in with was taken away or replaced since: it may be what they showed.
+    /// It is refused too when something that they sign in with was taken away or replaced since what they
+    /// showed was looked at: it may be what they showed. See [`MeansVersion`].
     ///
     /// For a browser that had no session. See [`Sessions::start_session_after`].
     fn start_session(
@@ -158,8 +185,8 @@ pub trait Sessions: Storage {
     /// the old one is over, or was replaced a moment ago, or the proof is the outside login of an
     /// organization they left: then they sign in from the start.
     ///
-    /// `person` is whom the check was about. It is refused when the session is someone else's. `now` is
-    /// as in [`Sessions::start_session`].
+    /// `person` is whom the check was about. It is refused when the session is someone else's, and when
+    /// something was taken away as in [`Sessions::start_session`].
     fn step_up(
         &self,
         person: PersonId,
@@ -402,8 +429,7 @@ impl SessionRow {
                 unread: false,
                 ..asked
             };
-            let fresh = self.fresh(&rules, now).into_iter();
-            let fresh: Vec<_> = fresh.filter(|proof| has.stands(proof)).cloned().collect();
+            let fresh: Vec<_> = self.fresh(&rules, now).into_iter().cloned().collect();
             let shown = match counted(fresh.clone(), Proven::is_own, &rules) {
                 Ok(counted) => counted.since,
                 Err(missing) if asked.unread || has.can_meet(&rules) => return Err(missing),
@@ -1044,7 +1070,7 @@ mod tests {
             ..password
         };
         let ask = |methods: &[Method]| Some(Missing::Method(methods.iter().copied().collect()));
-        let (step, no) = (Some(Missing::SecondStep), Missing::SignIn);
+        let step = Some(Missing::SecondStep);
         for (proven, has, rules, expected) in [
             // A password where a passkey is asked for.
             (
@@ -1071,8 +1097,6 @@ mod tests {
                 vec![&one_step, &passkeys],
                 None,
             ),
-            // It was another password that they knew.
-            (vec![PASSWORD], just_set, vec![&passkeys], Some(no.clone())),
             // A second step where they have none.
             (vec![PASSWORD], password, vec![&passwords], step.clone()),
             (vec![PASSWORD, EMAIL_CODE], password, vec![&passwords], None),
@@ -1121,10 +1145,6 @@ mod tests {
         known.proofs[0].at = NOW - 14 * Duration::MINUTE;
         let shown = known.fully_signed_in(std::slice::from_ref(&passkeys), &just_set, NOW);
         assert_eq!(shown, Ok(known.proofs[0].at));
-        // Nor does it do where a password is all that is asked for.
-        let old = session(&[PASSWORD]);
-        let refused = old.fully_signed_in(std::slice::from_ref(&one_step), &just_set, NOW);
-        assert!(refused.is_err());
         // Not with what is too old for that organization.
         let mut old = session(&[PASSWORD, EMAIL_CODE]);
         old.proofs[0].at = NOW - 8 * 24 * HOUR;

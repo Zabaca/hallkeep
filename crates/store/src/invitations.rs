@@ -1518,9 +1518,9 @@ mod tests {
     use hallkeep_core::Means;
     use hallkeep_core::{
         Changed, Decision, Doing, Job, Jobs, JustShown, LETTERS_IN_A_DAY, Letter, Mailing,
-        Management, MeansChange, Met, NewJob, NewKey, Organizations, Proven, SecondStep, Sessions,
-        SignIns, SignedInBy, Whose, Work, decide_access, decide_fully_signed_in, decide_inside,
-        decide_key,
+        Management, MeansChange, MeansVersion, Met, NewJob, NewKey, Organizations, Proven,
+        SecondStep, Sessions, SignIns, SignedInBy, Whose, Work, decide_access,
+        decide_fully_signed_in, decide_inside, decide_key,
     };
     use sqlx::{AssertSqlSafe, Executor};
     use std::sync::Arc;
@@ -2129,7 +2129,7 @@ mod tests {
             assert_eq!(says(hash(1)).await, (true, false));
             let joined = store.join_as_new(hash(1), &new_one, now()).await;
             assert_eq!(joined, Ok(Accepted::IsKnown));
-            assert_eq!(store.person_at(address).await, Ok(Some(sam)));
+            assert_eq!(fixture.person_at(address).await, Ok(Some(sam)));
         }
         let enable = format!(
             "UPDATE people SET disabled_at = NULL WHERE id = '{id}'; DELETE FROM jobs;
@@ -2167,7 +2167,7 @@ mod tests {
 
         let joined = store.join_as_new(hash(1), &new_one, now()).await;
         assert_eq!(joined, Ok(Accepted::Joined));
-        assert_eq!(store.person_at(address).await, Ok(Some(new_one.id)));
+        assert_eq!(fixture.person_at(address).await, Ok(Some(new_one.id)));
         // What was under way to it as theirs is over, and whoever was in as them is out.
         assert_eq!(store.recovering(hash(9), hash(9), now()).await, Ok(None));
         let open = format!(
@@ -2179,7 +2179,7 @@ mod tests {
         );
         assert_eq!(database.value(open).await, "0");
         // The rest is theirs as before.
-        assert_eq!(store.person_at("home@example.com").await, Ok(Some(sam)));
+        assert_eq!(fixture.person_at("home@example.com").await, Ok(Some(sam)));
         assert_eq!(store.has(sam).await.unwrap().passkeys, 1);
         // No organization is told who they were, nor that somebody else had it.
         let told = "SELECT count(*) FROM audit_log WHERE kind = 'address_taken_back'";
@@ -3122,7 +3122,7 @@ mod tests {
             DELETE FROM person_emails WHERE person_id = $1;
             UPDATE passkeys SET credential_id = 'theirs' WHERE person_id = $1")
         .await;
-        let shown = JustShown::with(SignedInBy::Passkey, b"theirs");
+        let shown = JustShown::with(SignedInBy::Passkey, MeansVersion::default(), b"theirs");
         let session = store.start_session(person, shown, hash(90), now()).await;
         let session = session.unwrap().unwrap();
         let member = decide_fully_signed_in(store, person, session, now()).await;
@@ -3240,10 +3240,11 @@ mod tests {
         ];
         for (number, (what, left)) in (1..).zip(cases) {
             invite(store, &by, &new("work@example.com", hash(number))).await;
-            let password =
-                store.start_session(person, SignedInBy::Password, hash(90 + number), now());
+            let password = fixture.shown(person, SignedInBy::Password).await;
+            let password = store.start_session(person, password, hash(90 + number), now());
             let session = password.await.unwrap().unwrap();
             let digits = Proven::SecondStep(SecondStep::Totp);
+            let digits = fixture.shown(person, digits).await;
             let whole = store.step_up(person, session, digits, hash(100 + number), now());
             let session = whole.await.unwrap().unwrap();
             let member = decide_fully_signed_in(store, person, session, now()).await;
@@ -3291,7 +3292,7 @@ mod tests {
             let started = store.start_session(person, SignedInBy::Passkey, hash(cookie), now());
             started.await.unwrap().unwrap()
         };
-        let shown_before = now();
+        let before = fixture.shown(person, ()).await.version;
         let (here, elsewhere) = (start(90).await, start(91).await);
         let member = async |session| {
             let member = decide_fully_signed_in(store, person, session, now()).await;
@@ -3303,7 +3304,7 @@ mod tests {
         };
         let there = member(elsewhere).await.unwrap();
         let begun = store.change_means(&there, &begin, now()).await;
-        assert_eq!(begun, Ok(Changed::Done));
+        assert!(matches!(begun, Ok(Changed::Done(_))));
         let link = format!(
             "DELETE FROM recovery_links WHERE person_id = '{id}';
             INSERT INTO recovery_links (person_id, token_hash, expires_at)
@@ -3350,10 +3351,12 @@ mod tests {
             SignedInBy::Password,
             SignedInBy::EmailCode,
         ] {
-            let late = store.start_session(person, by, hash(93), shown_before);
+            let late = JustShown::new(by, before);
+            let late = store.start_session(person, late, hash(93), now());
             assert!(late.await.unwrap().is_err(), "{by:?}");
         }
-        let late = store.step_up(person, here, digits, hash(94), shown_before);
+        let late = JustShown::new(digits, before);
+        let late = store.step_up(person, here, late, hash(94), now());
         assert_eq!(late.await, Ok(None));
 
         // Where nobody is signed in elsewhere there is nothing to tell. One that ran out is none.
@@ -3465,7 +3468,7 @@ mod tests {
         };
         let (joined, ()) = tokio::join!(joins, joins_elsewhere);
         assert_eq!(joined, Ok(Accepted::IsKnown));
-        let is = store.person_at("robin@example.com").await;
+        let is = fixture.person_at("robin@example.com").await;
         assert_eq!(is, Ok(Some(robin)));
     }
 
@@ -3506,7 +3509,7 @@ mod tests {
         };
         let (vouched, ()) = tokio::join!(vouches, goes_over);
         assert_eq!(vouched, Ok(Vouched::Another));
-        let is = store.person_at("robin@example.com").await;
+        let is = fixture.person_at("robin@example.com").await;
         assert_eq!(is, Ok(Some(PersonId::from_uuid(second))));
 
         // Told of the second, it is theirs to say. But not while they are disabled, as with an invitation.
@@ -3522,7 +3525,7 @@ mod tests {
                 "{is_sure}"
             );
         }
-        assert_eq!(store.person_at("robin@example.com").await, is);
+        assert_eq!(fixture.person_at("robin@example.com").await, is);
         disabled("NULL").await;
         let vouched = store.vouch("robin@example.com", Some("org-a"), true, now());
         assert!(matches!(vouched.await, Ok(Vouched::Now(_, Some(_)))));

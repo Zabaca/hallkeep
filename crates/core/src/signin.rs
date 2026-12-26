@@ -5,7 +5,7 @@ use std::future::Future;
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
-use crate::{AppId, FullySignedIn, Mention, PersonId, Role, Session, Storage, Takes};
+use crate::{AppId, FullySignedIn, MeansVersion, Mention, PersonId, Role, Session, Storage, Takes};
 
 /// How long a link from the machine itself is good for.
 pub const LINK_LASTS: Duration = Duration::hours(1);
@@ -133,7 +133,7 @@ pub trait SignIns: Storage {
         person: PersonId,
         domain: &str,
         credential_id: &[u8],
-    ) -> impl Future<Output = Result<Option<String>, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<Option<(String, MeansVersion)>, Self::Error>> + Send;
 
     /// The credential ids of all of a person's passkeys.
     fn passkey_ids(
@@ -142,7 +142,7 @@ pub trait SignIns: Storage {
         domain: &str,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, Self::Error>> + Send;
 
-    /// Adds a passkey for someone who has shown all that it takes to be them. False when their session
+    /// Adds a passkey for someone who has shown all that it takes to be them. None when their session
     /// has ended since, or they were disabled.
     fn add_passkey(
         &self,
@@ -150,7 +150,7 @@ pub trait SignIns: Storage {
         domain: &str,
         passkey: &NewPasskey,
         now: OffsetDateTime,
-    ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<Option<MeansVersion>, Self::Error>> + Send;
 
     /// Notes that a passkey was used, and what the library now knows of it. False when that is not
     /// `was` any more: then it was used elsewhere in the same moment, and its counter has moved on.

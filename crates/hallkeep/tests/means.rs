@@ -76,8 +76,12 @@ impl Place {
     }
 
     async fn and_a_password(mut self) -> Self {
-        self.run("UPDATE person_emails SET verified_at = now()")
-            .await;
+        // They have lost something before. So whatever is shown here without the number that was read
+        // with it signs nobody in.
+        self.run(
+            "UPDATE person_emails SET verified_at = now(); UPDATE people SET means_version = 7",
+        )
+        .await;
         let set = [("password", PASSWORD)];
         let done = self.browser.fill_in("/ways-in/password", &set).await;
         assert_eq!(done.onward(), "/ways-in?said=password-set");
@@ -394,6 +398,51 @@ async fn a_changed_password_ends_what_was_begun_with_the_old_one() {
     assert!(page.body.contains("begin again"));
     assert!(!thief.cookies.contains_key(SESSION));
     assert_eq!(place.inside(&mut place.browser.clone()).await, "in");
+}
+
+/// The change waits for another one, and meanwhile somebody types the old password, which is still right.
+#[tokio::test]
+async fn an_old_password_that_is_typed_while_it_is_changed_signs_nobody_in() {
+    let place = Place::with_a_password().await;
+    place.rules(ONE_STEP).await;
+    let locks = "SELECT count(*) FROM pg_locks, people
+        WHERE locktype = 'advisory' AND hashtextextended(people.id::text, 0)
+            = (classid::bigint << 32) | objid::bigint AND granted";
+    let until = async |granted: bool, count: &str| {
+        for _ in 0..1000 {
+            if place.value(&format!("{locks} = {granted}")).await == count {
+                return;
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+        panic!("not {count} with {granted}");
+    };
+    // Keeps the lock on them until two wait for it, who then get it in the order in which they came.
+    let other_change = format!(
+        "DO $$ BEGIN
+            PERFORM pg_advisory_xact_lock(hashtextextended(id::text, 0)) FROM people;
+            WHILE ({locks} = false) < 2 LOOP PERFORM pg_sleep(0.01); END LOOP;
+        END $$"
+    );
+    let (mut owner, mut thief) = (place.browser.clone(), place.server.browser());
+    let changes = async {
+        until(true, "1").await;
+        let set = [("password", "eight red kites here")];
+        owner.fill_in("/ways-in/password", &set).await
+    };
+    let shows_the_old_one = async {
+        until(false, "1").await;
+        password(&mut thief, ROBIN, PASSWORD).await
+    };
+    let ((), changed, refused) = tokio::join!(place.run(&other_change), changes, shows_the_old_one);
+    assert_eq!(changed.onward(), "/ways-in?said=password-set");
+    assert_eq!(refused.status, 409, "{}", refused.body);
+    assert!(refused.body.contains("begin again"));
+    assert!(!thief.cookies.contains_key(SESSION));
+    assert_eq!(place.inside(&mut owner).await, "in");
+    // The new one is right from then on.
+    let signed_in = password(&mut thief, ROBIN, "eight red kites here").await;
+    assert_eq!(signed_in.onward(), "/");
 }
 
 #[tokio::test]

@@ -27,9 +27,17 @@ CREATE INDEX second_steps_session ON second_steps (session_id);
 -- When someone last came back by a recovery, which their own pages say for a while.
 ALTER TABLE people ADD COLUMN recovered_at timestamptz;
 
--- When something that they sign in with was last taken away or replaced. What was shown before that
--- begins no session: it may have been shown with what is gone.
-ALTER TABLE people ADD COLUMN means_taken_at timestamptz;
+-- How many times something that they sign in with was taken away or replaced. What was shown before the
+-- last of them begins no session: it may have been shown with what is gone. It is a number and no time,
+-- because whoever reads a clock can wait after that for whoever is taking something away.
+ALTER TABLE people ADD COLUMN means_version bigint NOT NULL DEFAULT 0;
+-- As it was when the first step was shown.
+ALTER TABLE first_steps ADD COLUMN means_version bigint NOT NULL DEFAULT 0;
+
+-- That they knew a password says nothing any more once it is another one. So whoever sets one takes such
+-- proofs out of their sessions, also of the one that goes on.
+CREATE POLICY person_removes_passwords ON session_proofs FOR DELETE USING (
+    person_id = scope_person() AND method = 'password');
 
 -- Someone who is not signed in asks for a code or a link. It is queued the same whether or not anyone
 -- has the address, and names nobody.

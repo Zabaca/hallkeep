@@ -4,9 +4,9 @@
 use std::collections::HashMap;
 
 use hallkeep_core::{
-    Actor, AppId, Event, FullySignedIn, Home, Installation, IssuerId, LINK_LASTS, MembershipId,
-    Mention, Named, NewInstallation, NewPasskey, OrganizationId, PersonId, Refused, Role, RoleId,
-    Session, SignInRefusal, SignIns, Takes,
+    Actor, AppId, Event, FullySignedIn, Home, Installation, IssuerId, LINK_LASTS, MeansVersion,
+    MembershipId, Mention, Named, NewInstallation, NewPasskey, OrganizationId, PersonId, Refused,
+    Role, RoleId, Session, SignInRefusal, SignIns, Takes,
 };
 use sqlx::Row;
 use time::OffsetDateTime;
@@ -118,18 +118,20 @@ impl SignIns for Store {
         person: PersonId,
         domain: &str,
         credential_id: &[u8],
-    ) -> Result<Option<String>> {
+    ) -> Result<Option<(String, MeansVersion)>> {
         self.as_person(person, |mut tx| async move {
-            let passkey = sqlx::query_scalar(
-                "SELECT credential::text FROM passkeys
-                WHERE person_id = $1 AND passkey_domain = $2 AND credential_id = $3",
+            let passkey: Option<(String, i64)> = sqlx::query_as(
+                "SELECT k.credential::text, p.means_version
+                FROM passkeys k JOIN people p ON p.id = k.person_id
+                WHERE k.person_id = $1 AND k.passkey_domain = $2 AND k.credential_id = $3",
             )
             .bind(tx.person())
             .bind(domain)
             .bind(credential_id)
             .fetch_optional(tx.connection())
             .await?;
-            Ok((tx, passkey))
+            let found = |(passkey, version)| (passkey, MeansVersion::from_i64(version));
+            Ok((tx, passkey.map(found)))
         })
         .await
     }
@@ -155,16 +157,18 @@ impl SignIns for Store {
         domain: &str,
         passkey: &NewPasskey,
         now: OffsetDateTime,
-    ) -> Result<bool> {
+    ) -> Result<Option<MeansVersion>> {
         self.as_person(by.person(), |mut tx| async move {
             // Whoever ends the session or disables the person waits, and those who did are seen here.
             let open = still_open(by.person(), by.session());
             let still = tx.hold_enabled().await?
                 && open.fetch_optional(tx.connection()).await? == Some(true);
-            if still {
-                tx.add_passkey(domain, passkey, now).await?;
+            if !still {
+                return Ok((tx, None));
             }
-            Ok((tx, still))
+            tx.add_passkey(domain, passkey, now).await?;
+            let version = tx.means_version().await?;
+            Ok((tx, Some(version)))
         })
         .await
     }
@@ -741,7 +745,8 @@ mod tests {
             keeps_old: true,
             letter: None,
         };
-        store.recover(&recovery, at).await
+        let done = store.recover(&recovery, at).await;
+        done.map(|done| done.is_some())
     }
 
     fn installation() -> NewInstallation {
@@ -796,7 +801,11 @@ mod tests {
         };
         assert_eq!((home.name, home.places), (new.name, vec![place]));
         let found = store.passkey(new.person, &new.passkey_domain, &[1; 16]);
-        assert_eq!(found.await.unwrap(), Some(new.passkey.credential));
+        let found = found.await.unwrap();
+        assert_eq!(
+            found,
+            Some((new.passkey.credential, MeansVersion::default()))
+        );
 
         let name = "SELECT name FROM organizations";
         assert_eq!(database.value(name).await, "northwind-dental-co");
@@ -1091,7 +1100,7 @@ mod tests {
         let domain = "login.example.com";
         let by = full(store, &fixture.a.member).await;
         let added = store.add_passkey(&by, domain, &passkey(1), now()).await;
-        assert_eq!(added, Ok(true));
+        assert_eq!(added, Ok(Some(MeansVersion::default())));
         let find = async |person, domain, id: u8| {
             let found = store.passkey(person, domain, &[id; 16]).await;
             found.unwrap().is_some()
@@ -1114,7 +1123,7 @@ mod tests {
         let by = full(store, &fixture.a.member).await;
         let domain = "login.example.com";
         let added = store.add_passkey(&by, domain, &passkey(1), now()).await;
-        assert_eq!(added, Ok(true));
+        assert_eq!(added, Ok(Some(MeansVersion::default())));
         let (one, two) = (r#"{"counter": 1}"#, r#"{"counter": 2}"#);
         let used = async |person, was, becomes| {
             let used = store.passkey_used(person, &[1; 16], was, becomes, now());
@@ -1229,7 +1238,7 @@ mod tests {
             fixture.database.run(&change).await;
             let domain = "login.example.com";
             let added = store.add_passkey(&by, domain, &passkey(1), now()).await;
-            assert_eq!(added, Ok(false), "{change}");
+            assert_eq!(added, Ok(None), "{change}");
             let have = store.passkey_ids(me.person, domain).await.unwrap();
             assert!(!have.contains(&passkey(1).credential_id), "{change}");
         }

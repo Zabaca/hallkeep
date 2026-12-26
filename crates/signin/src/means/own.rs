@@ -5,8 +5,8 @@ use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
-    Changed, FullySignedIn, MeansChange, Method, Proven, RECOVERY_IS_SHOWN_FOR, Session, Show,
-    decide_fully_signed_in,
+    Changed, FullySignedIn, MeansChange, MeansVersion, Method, Proven, RECOVERY_IS_SHOWN_FOR,
+    Session, Show, decide_fully_signed_in,
 };
 use serde::Deserialize;
 use time::{Duration, OffsetDateTime};
@@ -87,7 +87,7 @@ pub async fn who_is_fresh<S: Storage>(
     let recent = session
         .proofs
         .iter()
-        .filter(|proof| is_fresh(proof.at, now) && means.has.stands(proof));
+        .filter(|proof| is_fresh(proof.at, now));
     let recent: Vec<Proven> = recent.map(|proof| proof.proven).collect();
     match means.has.next_of_own(&means.belongs_to, &recent) {
         Some(show) => show_first(show),
@@ -120,17 +120,17 @@ pub async fn fresh_to_change<S: Storage>(
     full.ok_or(Problem::SignInAgain)
 }
 
-/// Changes something, or says why it was not. Gives when, for what someone has shown by it: at any later
-/// moment something else can have been taken away.
+/// Changes something, or says why it was not. Gives what it left, for what someone has shown by it: read
+/// any later, something else can have been taken away.
 pub async fn change<S: Storage>(
     app: &App<S>,
     by: &FullySignedIn,
     change: &MeansChange,
-) -> Result<OffsetDateTime, Problem> {
+) -> Result<MeansVersion, Problem> {
     let now = OffsetDateTime::now_utc();
     let changed = app.storage.change_means(by, change, now);
     match changed.await.map_err(Problem::stored::<S>)? {
-        Changed::Done => Ok(now),
+        Changed::Done(version) => Ok(version),
         other => Err(not_changed(other)),
     }
 }
@@ -139,7 +139,7 @@ pub async fn change<S: Storage>(
 pub fn not_changed(changed: Changed) -> Problem {
     match changed {
         Changed::LastWayIn => Problem::from(&LAST_WAY_IN),
-        Changed::Done | Changed::DoneBefore | Changed::Gone => Problem::from(&GONE),
+        Changed::Done(_) | Changed::DoneBefore | Changed::Gone => Problem::from(&GONE),
         Changed::Taken => Problem::from(&TAKEN),
         Changed::SessionOver => Problem::SignInAgain,
     }

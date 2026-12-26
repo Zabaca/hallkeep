@@ -11,8 +11,8 @@ use axum::extract::rejection::QueryRejection;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
-    JustShown, Mail, NewJob, NewMeans, OwnKey, RecoverWith, Recovering, SignedInBy, Try, Whose,
-    could_be_a_link, greeting,
+    JustShown, Mail, MeansVersion, NewJob, NewMeans, OwnKey, RecoverWith, Recovering, SignedInBy,
+    Try, Whose, could_be_a_link, greeting,
 };
 use hallkeep_keys::{TokenHash, TokenKind, letter, recovery_asked};
 use serde::Deserialize;
@@ -200,7 +200,7 @@ pub async fn second_step<S: Storage>(
     };
     let now = OffsetDateTime::now_utc();
     let storage = &app.storage;
-    let shown = storage.shown_in_recovery(hash, here.browser(), person, step, now);
+    let shown = storage.shown_in_recovery(hash, here.browser(), person, step.what, now);
     if !shown.await.map_err(Problem::stored::<S>)? {
         return Err(Problem::from(&OVER));
     }
@@ -303,8 +303,8 @@ impl<S: Storage> App<S> {
         job.map(Some).map_err(Problem::failed)
     }
 
-    /// Gives when it was done, for the session that begins with it: at any later moment what they set up
-    /// here can have been taken away again.
+    /// Gives what it left, for the session that begins with it: read any later, what they set up here can
+    /// have been taken away again.
     async fn recover(
         &self,
         here: &Here,
@@ -312,7 +312,7 @@ impl<S: Storage> App<S> {
         found: &Recovering,
         means: NewMeans,
         keeps_old: bool,
-    ) -> Result<OffsetDateTime, Problem> {
+    ) -> Result<MeansVersion, Problem> {
         let keys = keys_of(self, found).await?;
         let recovery = RecoverWith {
             link,
@@ -324,10 +324,8 @@ impl<S: Storage> App<S> {
         };
         let now = OffsetDateTime::now_utc();
         let done = self.storage.recover(&recovery, now).await;
-        if !done.map_err(Problem::stored::<S>)? {
-            return Err(Problem::from(&OVER));
-        }
-        Ok(now)
+        done.map_err(Problem::stored::<S>)?
+            .ok_or(Problem::from(&OVER))
     }
 }
 
@@ -355,10 +353,11 @@ pub async fn finish<S: Storage>(
         .site
         .passkeys
         .read_new(&answer.credential, &state, name)?;
-    let by = JustShown::with(SignedInBy::Passkey, &passkey.credential_id);
+    let id = passkey.credential_id.clone();
     let means = NewMeans::Passkey(passkey);
-    let done_at = app.recover(&here, link, &found, means, keeps_old).await?;
-    let session = here.start_session(&app, found.person, by, done_at);
+    let version = app.recover(&here, link, &found, means, keeps_old).await?;
+    let by = JustShown::with(SignedInBy::Passkey, version, &id);
+    let session = here.start_session(&app, found.person, by);
     Ok(go(&here.link("/"), session.await?.ok()))
 }
 
@@ -430,10 +429,11 @@ pub async fn password<S: Storage>(
         New::Unfit(message) => return again(Some(message), None),
     };
     let means = NewMeans::Password(new);
-    let done_at = app.recover(&here, hash, &found, means, keeps_old).await?;
+    let version = app.recover(&here, hash, &found, means, keeps_old).await?;
     let (person, by) = (found.person, SignedInBy::Password);
+    let now = OffsetDateTime::now_utc();
     // What they showed on the page of the link was their second step.
-    let shown = here.shown(&app, person, by, found.shown, done_at);
+    let shown = here.shown(&app, person, by, found.shown, version, now);
     let to = here.link("/");
     Ok(match shown.await? {
         Ok(cookie) => with_cookie(&to, cookie),

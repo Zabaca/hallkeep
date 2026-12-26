@@ -2123,7 +2123,10 @@ pub(crate) mod tests {
                 letter: None,
             };
             // They are back in any case.
-            assert_eq!(store.recover(&recovery, now()).await, Ok(true), "{what}");
+            assert!(
+                matches!(store.recover(&recovery, now()).await, Ok(Some(_))),
+                "{what}"
+            );
             let logged = "SELECT string_agg(actor || ' ' || organization_id, ' ') FROM audit_log
                 WHERE kind = 'sign_in_rules_changed'";
             if !opens {
@@ -2183,7 +2186,7 @@ pub(crate) mod tests {
             other.execute("COMMIT").await.unwrap();
         };
         let (done, _) = tokio::join!(store.recover(&recovery, now()), saved);
-        assert_eq!(done, Ok(true));
+        assert!(matches!(done, Ok(Some(_))));
         let operator = Acting::operator(a.organization);
         let rules = store.sign_in_rules(&operator).await.unwrap().rules;
         assert_eq!(rules.idle_minutes, 30);

@@ -9,8 +9,8 @@ use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
-    CodeFor, FullySignedIn, MailedCode, MeansChange, PersonId, SignInRefusal, SignedInBy,
-    TriedCode, Try,
+    CodeFor, FullySignedIn, JustShown, MailedCode, MeansChange, PersonId, SignInRefusal,
+    SignedInBy, TriedCode, Try,
 };
 use hallkeep_keys::{SixDigits, code_asked, open_digits, seal_digits};
 use serde::Deserialize;
@@ -162,7 +162,6 @@ pub async fn typed<S: Storage>(
 ) -> Result<Response, Problem> {
     let attempt = here.attempt(Try::EmailCode, Some(id.as_bytes()));
     app.may_try(attempt).await?;
-    let began = OffsetDateTime::now_utc();
     let tried = app.code_is_right(&here, id, CodeFor::SignIn, &typed.code);
     let (tried, is_right) = tried.await?;
     // Looked up also when it was wrong, for the log, so that both take as long.
@@ -173,14 +172,15 @@ pub async fn typed<S: Storage>(
         }
         None => None,
     };
-    let Some(person) = person.filter(|_| is_right) else {
-        let reference = app.refused(person, SignInRefusal::EmailCodeWrong).await?;
+    let Some((person, version)) = person.filter(|_| is_right) else {
+        let whose = person.map(|(person, _)| person);
+        let reference = app.refused(whose, SignInRefusal::EmailCodeWrong).await?;
         let page = page_of(&here, asked, id, Some(wrong_digits(Some(reference))));
         return show_as(StatusCode::FORBIDDEN, &page);
     };
     app.storage.it_worked(attempt).await;
-    app.first_shown(&here, person, SignedInBy::EmailCode, began, &asked)
-        .await
+    let by = JustShown::new(SignedInBy::EmailCode, version);
+    app.first_shown(&here, person, by, &asked).await
 }
 
 /// Sends a code to an address of theirs that was not shown to be theirs yet.

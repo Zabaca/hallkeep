@@ -15,9 +15,9 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Form, Router};
 use hallkeep_core::{
-    Accepted, FullySignedIn, Invited, InvitedAs, JustShown, Keeps, NewMeans, NewPasskey, NewPerson,
-    Opens, PendingRequest, PersonId, RequestId, Session, SignedInBy, ToJoin, Try, Visitor,
-    day_and_time,
+    Accepted, FullySignedIn, Invited, InvitedAs, JustShown, Keeps, MeansVersion, NewMeans,
+    NewPasskey, NewPerson, Opens, PendingRequest, PersonId, RequestId, Session, SignedInBy, ToJoin,
+    Try, Visitor, day_and_time,
 };
 use hallkeep_keys::{TokenHash, TokenKind};
 use serde::{Deserialize, Serialize};
@@ -657,7 +657,9 @@ async fn finish<S: Storage>(
             _ => Err(Problem::SignInAgain),
         };
     };
-    let by = JustShown::with(SignedInBy::Passkey, &passkey.credential_id);
+    // Nobody new has lost anything.
+    let version = MeansVersion::default();
+    let by = JustShown::with(SignedInBy::Passkey, version, &passkey.credential_id);
     let new = NewPerson {
         id: person,
         name,
@@ -666,7 +668,7 @@ async fn finish<S: Storage>(
     let now = OffsetDateTime::now_utc();
     let joined = app.storage.join_as_new(link, &new, now).await;
     refused(joined.map_err(Problem::stored::<S>)?)?;
-    let session = here.start_session(&app, person, by, now);
+    let session = here.start_session(&app, person, by);
     Ok(go(&here.link("/"), session.await?.ok()))
 }
 
@@ -752,7 +754,7 @@ async fn password<S: Storage>(
     if refused(joined.map_err(Problem::stored::<S>)?)? != Accepted::Joined {
         return Err(NO_PASSWORD);
     }
-    let session = here.start_session(&app, new.id, SignedInBy::Password, now);
+    let session = here.start_session(&app, new.id, SignedInBy::Password.into());
     let to = here.link("/");
     Ok(match session.await? {
         Ok(cookie) => with_cookie(&to, cookie),

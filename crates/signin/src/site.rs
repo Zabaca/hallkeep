@@ -8,8 +8,8 @@ use axum::http::{HeaderValue, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use hallkeep_core::{
-    CameFrom, JustShown, PersonId, Proven, SecondStep, Session, SessionId, SignInRefusal,
-    SignedInBy, Takes, ToSignOut,
+    CameFrom, JustShown, MeansVersion, PersonId, Proven, SecondStep, Session, SessionId,
+    SignInRefusal, SignedInBy, Takes, ToSignOut,
 };
 use hallkeep_keys::{Cookies, RandomToken, TokenKind, sent_by_own_page};
 use serde::de::DeserializeOwned;
@@ -109,16 +109,15 @@ impl Here {
     }
 
     /// Starts a session for someone who has just proven who they are, in the place of the one the
-    /// browser had. `at` is from before that was looked at. Gives the cookie, or why there is no session
-    /// for them.
+    /// browser had. Gives the cookie, or why there is no session for them.
     pub async fn start_session<S: Storage>(
         &self,
         app: &App<S>,
         person: PersonId,
-        by: impl Into<JustShown<SignedInBy>> + Send,
-        at: OffsetDateTime,
+        by: JustShown<SignedInBy>,
     ) -> Result<Result<HeaderValue, SignInRefusal>, Problem> {
-        let begun = self.begin_session(app, person, by, at).await?;
+        let now = OffsetDateTime::now_utc();
+        let begun = self.begin_session(app, person, by, now).await?;
         Ok(begun.map(|(_, cookie)| cookie))
     }
 
@@ -126,7 +125,7 @@ impl Here {
         &self,
         app: &App<S>,
         person: PersonId,
-        by: impl Into<JustShown<SignedInBy>> + Send,
+        by: JustShown<SignedInBy>,
         now: OffsetDateTime,
     ) -> Result<Result<(SessionId, HeaderValue), SignInRefusal>, Problem> {
         let token = RandomToken::new(TokenKind::Session).map_err(Problem::failed)?;
@@ -159,7 +158,7 @@ impl Here {
         app: &App<S>,
         person: PersonId,
         session: SessionId,
-        proven: impl Into<JustShown<Proven>> + Send,
+        proven: JustShown<Proven>,
         at: OffsetDateTime,
     ) -> Result<Option<(SessionId, HeaderValue)>, Problem> {
         let token = RandomToken::new(TokenKind::Session).map_err(Problem::failed)?;
@@ -172,18 +171,22 @@ impl Here {
 
     /// Signs someone in who has shown a password or a code by mail, and whatever second step they have.
     /// In a browser where they are signed in already it is added to what they showed there, since two
-    /// such things can be enough where one is not. Gives the cookie, or why there is none for them.
+    /// such things can be enough where one is not. `version` is as it was when the first was looked at,
+    /// at `at`: whatever was taken away since, both are over. Gives the cookie, or why there is none for
+    /// them.
     pub async fn shown<S: Storage>(
         &self,
         app: &App<S>,
         person: PersonId,
         by: SignedInBy,
         second: Option<SecondStep>,
+        version: MeansVersion,
         at: OffsetDateTime,
     ) -> Result<Result<HeaderValue, SignInRefusal>, Problem> {
         let open = self.session(app).await?;
         let open = open.filter(|session| session.person == person);
-        let first = Proven::SignIn(by);
+        let first = JustShown::new(Proven::SignIn(by), version);
+        let by = JustShown::new(by, version);
         let added = match open {
             Some(open) => self.step_up(app, person, open.id, first, at).await?,
             None => None,
@@ -198,7 +201,8 @@ impl Here {
         let Some(second) = second else {
             return Ok(Ok(cookie));
         };
-        let (second, now) = (Proven::SecondStep(second), OffsetDateTime::now_utc());
+        let second = JustShown::new(Proven::SecondStep(second), version);
+        let now = OffsetDateTime::now_utc();
         let whole = self.step_up(app, person, session, second, now).await?;
         // It was ended in this very moment, and no browser has the cookie of the first half.
         let (_, cookie) = whole.ok_or(Problem::SignInAgain)?;

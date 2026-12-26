@@ -8,10 +8,10 @@ use std::collections::BTreeSet;
 use hallkeep_core::{
     Acting, Attempt, CODE_LASTS, Changed, CodeFor, CodeToSend, CodesGone, Event, FIRST_STEP_LASTS,
     FirstStep, FullySignedIn, Has, JobId, KeptPasskey, KeptPassword, KeptTotp, LINK_LASTS,
-    MOST_LINKS, MailedCode, Means, MeansChange, MembershipId, Method, NewJob, NewMeans, NotAllowed,
-    Opens, OrganizationId, OwnAddress, OwnKey, OwnMeans, OwnPlace, Permission, PersonId,
-    RecoverWith, Recovering, RecoveryRow, RequestId, SecondStep, SessionId, SignedInBy, StartedBy,
-    Thing, ToRecover, TriedCode, WaysIn, recovery_needs,
+    MOST_LINKS, MailedCode, Means, MeansChange, MeansVersion, MembershipId, Method, NewJob,
+    NewMeans, NotAllowed, Opens, OrganizationId, OwnAddress, OwnKey, OwnMeans, OwnPlace,
+    Permission, PersonId, RecoverWith, Recovering, RecoveryRow, RequestId, SecondStep, SessionId,
+    SignedInBy, StartedBy, Thing, ToRecover, TriedCode, WaysIn, recovery_needs,
 };
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
@@ -39,11 +39,20 @@ impl Means for Store {
         self.system(System::FindPerson, |mut tx| async move {
             let person = tx.person_at(address).await?;
             let mut tx = tx.as_person(person.unwrap_or_else(nobody)).await?;
-            let hash = sqlx::query_scalar("SELECT hash FROM passwords WHERE person_id = $1")
-                .bind(tx.person())
-                .fetch_optional(tx.connection())
-                .await?;
-            Ok((tx, KeptPassword { person, hash }))
+            // Both at one moment, and both looked for also when there is nobody.
+            let (hash, version): (Option<String>, Option<i64>) = sqlx::query_as(
+                "SELECT (SELECT hash FROM passwords WHERE person_id = $1),
+                    (SELECT means_version FROM people WHERE id = $1)",
+            )
+            .bind(tx.person())
+            .fetch_one(tx.connection())
+            .await?;
+            let kept = KeptPassword {
+                person,
+                hash,
+                version: MeansVersion::from_i64(version.unwrap_or_default()),
+            };
+            Ok((tx, kept))
         })
         .await
     }
@@ -62,10 +71,21 @@ impl Means for Store {
         .await
     }
 
-    async fn person_at(&self, address: &str) -> Result<Option<PersonId>> {
+    async fn person_at(&self, address: &str) -> Result<Option<(PersonId, MeansVersion)>> {
         self.system(System::FindPerson, |mut tx| async move {
             let person = tx.person_at(address).await?;
-            Ok((tx, person))
+            let mut tx = tx.as_person(person.unwrap_or_else(nobody)).await?;
+            // It can have been taken back since, so it is looked at again together with the number.
+            let version: Option<i64> = sqlx::query_scalar(
+                "SELECT means_version FROM people WHERE id = $1 AND EXISTS (
+                    SELECT FROM person_emails WHERE person_id = $1 AND verified_at IS NOT NULL
+                        AND address_key = lower($2 COLLATE \"C\"))",
+            )
+            .bind(tx.person())
+            .bind(address)
+            .fetch_optional(tx.connection())
+            .await?;
+            Ok((tx, person.zip(version.map(MeansVersion::from_i64))))
         })
         .await
     }
@@ -92,8 +112,8 @@ impl Means for Store {
         self.system(System::SignIn, |mut tx| async move {
             sqlx::query(
                 "INSERT INTO first_steps (id, browser_hash, person_id, method, proven_at,
-                    request_id, through, created_at, expires_at)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                    request_id, through, created_at, expires_at, means_version)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
             )
             .bind(id)
             .bind(browser.as_slice())
@@ -104,6 +124,7 @@ impl Means for Store {
             .bind(step.through.map(OrganizationId::as_uuid))
             .bind(now)
             .bind(now + FIRST_STEP_LASTS)
+            .bind(step.version.as_i64())
             .execute(tx.connection())
             .await?;
             Ok((tx, id))
@@ -119,7 +140,8 @@ impl Means for Store {
     ) -> Result<Option<FirstStep>> {
         self.system(System::SignIn, |mut tx| async move {
             let row = sqlx::query(
-                "SELECT person_id, method, proven_at, request_id, through FROM first_steps
+                "SELECT person_id, method, proven_at, request_id, through, means_version
+                FROM first_steps
                 WHERE id = $1 AND browser_hash = $2 AND expires_at > $3",
             )
             .bind(id)
@@ -141,6 +163,7 @@ impl Means for Store {
                     SignedInBy::EmailCode
                 },
                 proven_at: row.try_get("proven_at")?,
+                version: MeansVersion::from_i64(row.try_get("means_version")?),
                 request: request.map(RequestId::from_uuid),
                 through: through.map(OrganizationId::from_uuid),
             };
@@ -201,19 +224,25 @@ impl Means for Store {
         .await
     }
 
-    async fn use_totp(&self, person: PersonId, id: Uuid, half_minute: i64) -> Result<bool> {
+    async fn use_totp(
+        &self,
+        person: PersonId,
+        id: Uuid,
+        half_minute: i64,
+    ) -> Result<Option<MeansVersion>> {
         self.as_person(person, |mut tx| async move {
-            let used = sqlx::query(
+            let used: Option<i64> = sqlx::query_scalar(
                 "UPDATE second_steps SET last_step = $3
                 WHERE person_id = $1 AND id = $2 AND kind = 'totp' AND confirmed_at IS NOT NULL
-                    AND (last_step IS NULL OR last_step < $3)",
+                    AND (last_step IS NULL OR last_step < $3)
+                RETURNING (SELECT means_version FROM people WHERE id = $1)",
             )
             .bind(tx.person())
             .bind(id)
             .bind(half_minute)
-            .execute(tx.connection())
+            .fetch_optional(tx.connection())
             .await?;
-            Ok((tx, used.rows_affected() == 1))
+            Ok((tx, used.map(MeansVersion::from_i64)))
         })
         .await
     }
@@ -223,19 +252,20 @@ impl Means for Store {
         person: PersonId,
         code: [u8; 32],
         now: OffsetDateTime,
-    ) -> Result<bool> {
+    ) -> Result<Option<MeansVersion>> {
         self.as_person(person, |mut tx| async move {
-            let used = sqlx::query(
+            let used: Option<i64> = sqlx::query_scalar(
                 "UPDATE second_steps SET used_at = $3
                 WHERE person_id = $1 AND kind = 'recovery_code' AND code_hash = $2
-                    AND used_at IS NULL",
+                    AND used_at IS NULL
+                RETURNING (SELECT means_version FROM people WHERE id = $1)",
             )
             .bind(tx.person())
             .bind(code.as_slice())
             .bind(now)
-            .execute(tx.connection())
+            .fetch_optional(tx.connection())
             .await?;
-            Ok((tx, used.rows_affected() == 1))
+            Ok((tx, used.map(MeansVersion::from_i64)))
         })
         .await
     }
@@ -474,7 +504,11 @@ impl Means for Store {
         .await
     }
 
-    async fn recover(&self, recovery: &RecoverWith, now: OffsetDateTime) -> Result<bool> {
+    async fn recover(
+        &self,
+        recovery: &RecoverWith,
+        now: OffsetDateTime,
+    ) -> Result<Option<MeansVersion>> {
         let person = recovery.person;
         self.as_person(person, |mut tx| async move {
             tx = tx.hold_places().await?;
@@ -484,10 +518,10 @@ impl Means for Store {
                 .await?;
             // It is judged again here, whatever the pages did.
             let Some(found) = found.filter(|found| found.needs.is_none()) else {
-                return Ok((tx, false));
+                return Ok((tx, None));
             };
             if !tx.use_recovery_link(&recovery.link, now).await? {
-                return Ok((tx, false));
+                return Ok((tx, None));
             }
             let is_password = recovery.means.is_password();
             let keeps_old = recovery.keeps_old;
@@ -534,7 +568,8 @@ impl Means for Store {
             if let Some(letter) = &recovery.letter {
                 tx.queue(letter).await?;
             }
-            Ok((tx, true))
+            let version = tx.means_version().await?;
+            Ok((tx, Some(version)))
         })
         .await
     }
@@ -965,7 +1000,14 @@ impl Tx<AsPerson> {
 
     /// Sets the person's password, or changes it. The hash is made before, since that takes long. It
     /// opens nothing by itself, and says nothing of who may do it: that is for the caller.
+    ///
+    /// The one before says nothing any more, not even beside something else: whoever knew it can be the
+    /// reason. So it is taken out of what was proven, and none is begun with it later: see [`MeansVersion`].
     pub(crate) async fn set_password(&mut self, hash: &str, now: OffsetDateTime) -> Result<()> {
+        sqlx::query("DELETE FROM session_proofs WHERE person_id = $1 AND method = 'password'")
+            .bind(self.person())
+            .execute(self.connection())
+            .await?;
         sqlx::query(
             "INSERT INTO passwords (person_id, hash, changed_at) VALUES ($1, $2, $3)
             ON CONFLICT (person_id) DO UPDATE SET hash = $2, changed_at = $3",
@@ -998,11 +1040,11 @@ impl Tx<AsPerson> {
                         .execute(self.connection())
                         .await?;
                 let is_there = renamed.rows_affected() == 1;
-                return Ok(if is_there {
-                    Changed::Done
+                return if is_there {
+                    self.done().await
                 } else {
-                    Changed::Gone
-                });
+                    Ok(Changed::Gone)
+                };
             }
             MeansChange::RemovePasskey { id } => {
                 let there: bool = sqlx::query_scalar(
@@ -1046,7 +1088,7 @@ impl Tx<AsPerson> {
             }
             MeansChange::BeginTotp { id, sealed } => {
                 self.begin_totp(*id, sealed, session, now).await?;
-                return Ok(Changed::Done);
+                return self.done().await;
             }
             MeansChange::ConfirmTotp {
                 id,
@@ -1086,7 +1128,8 @@ impl Tx<AsPerson> {
                     return Ok(Changed::DoneBefore);
                 }
                 self.replace_codes(codes, now).await?;
-                return Ok(Changed::Done);
+                self.next_means_version().await?;
+                return self.done().await;
             }
             MeansChange::VerifyAddress { address } => {
                 // Whoever showed it themselves gave it, whoever wrote it down first.
@@ -1100,13 +1143,17 @@ impl Tx<AsPerson> {
                 .bind(now)
                 .execute(self.connection())
                 .await?;
-                return Ok(Changed::Done);
+                return self.done().await;
             }
         };
         if gone {
             self.end_other_sessions(Some(session), now).await?;
         }
-        Ok(Changed::Done)
+        self.done().await
+    }
+
+    async fn done(&mut self) -> Result<Changed> {
+        Ok(Changed::Done(self.means_version().await?))
     }
 
     async fn begin_totp(
@@ -1232,17 +1279,32 @@ impl Tx<AsPerson> {
         Ok(())
     }
 
-    /// Whether something shown at this moment still counts, since nothing was taken away after it. Only
-    /// behind a lock that whoever takes something away waits for, or in a statement after it.
-    pub(crate) async fn still_counts(&mut self, shown_at: OffsetDateTime) -> Result<bool> {
-        let counts: Option<bool> = sqlx::query_scalar(
-            "SELECT means_taken_at IS NULL OR means_taken_at <= $2 FROM people WHERE id = $1",
+    pub(crate) async fn means_version(&mut self) -> Result<MeansVersion> {
+        let version = sqlx::query_scalar("SELECT means_version FROM people WHERE id = $1")
+            .bind(self.person())
+            .fetch_one(self.connection())
+            .await?;
+        Ok(MeansVersion::from_i64(version))
+    }
+
+    /// Whether what was held against this still counts, since nothing was taken away after it. Only behind
+    /// a lock that whoever takes something away waits for, and in a statement after it.
+    pub(crate) async fn still_counts(&mut self, version: MeansVersion) -> Result<bool> {
+        let counts = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM people WHERE id = $1 AND means_version = $2)",
         )
         .bind(self.person())
-        .bind(shown_at)
-        .fetch_optional(self.connection())
-        .await?;
-        Ok(counts == Some(true))
+        .bind(version.as_i64());
+        Ok(counts.fetch_one(self.connection()).await?)
+    }
+
+    /// For whatever takes away or replaces something that they sign in with, behind [`hold`].
+    async fn next_means_version(&mut self) -> Result<()> {
+        sqlx::query("UPDATE people SET means_version = means_version + 1 WHERE id = $1")
+            .bind(self.person())
+            .execute(self.connection())
+            .await?;
+        Ok(())
     }
 
     /// Whoever got in with what was taken away is out, and so is whoever is halfway in, by a link or with
@@ -1253,14 +1315,7 @@ impl Tx<AsPerson> {
         but: Option<SessionId>,
         now: OffsetDateTime,
     ) -> Result<bool> {
-        // One that waited for another change began before it, and does not make up for it.
-        sqlx::query(
-            "UPDATE people SET means_taken_at = greatest(means_taken_at, $2) WHERE id = $1",
-        )
-        .bind(self.person())
-        .bind(now)
-        .execute(self.connection())
-        .await?;
+        self.next_means_version().await?;
         self.end_recovery_links(now).await?;
         self.forget_begun_steps().await?;
         let but = match but {

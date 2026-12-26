@@ -5,7 +5,7 @@ use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
-use hallkeep_core::{MeansChange, OwnMeans, SignInRefusal, SignedInBy, Try};
+use hallkeep_core::{JustShown, MeansChange, OwnMeans, SignInRefusal, SignedInBy, Try};
 use hallkeep_keys::{LONGEST, Password, SHORTEST, Unfit};
 use serde::Deserialize;
 use time::OffsetDateTime;
@@ -65,8 +65,6 @@ pub async fn typed<S: Storage>(
     }
     let attempt = here.attempt(Try::Password, Some(address.as_bytes()));
     app.may_try(attempt).await?;
-    // It may be changed while it is looked at, and then it is the old one that was right.
-    let began = OffsetDateTime::now_utc();
     let kept = app.storage.password_of(&address).await;
     let kept = kept.map_err(Problem::stored::<S>)?;
     let password = Password::typed(typed.password);
@@ -91,8 +89,9 @@ pub async fn typed<S: Storage>(
     };
     app.hashing.was_right(here.from);
     app.storage.it_worked(attempt).await;
-    app.first_shown(&here, person, SignedInBy::Password, began, &asked)
-        .await
+    // It may have been changed while it was looked at, and then it is the old one that was right.
+    let by = JustShown::new(SignedInBy::Password, kept.version);
+    app.first_shown(&here, person, by, &asked).await
 }
 
 /// What came of a password that somebody wants to have.
@@ -201,9 +200,10 @@ pub async fn set<S: Storage>(
             return show_as(StatusCode::UNPROCESSABLE_ENTITY, &page);
         }
     };
-    let set_at = change(&app, &full, &MeansChange::SetPassword { hash }).await?;
+    let version = change(&app, &full, &MeansChange::SetPassword { hash }).await?;
     // Whoever set it knows it.
-    let shown = here.shown(&app, person, SignedInBy::Password, None, set_at);
+    let (by, now) = (SignedInBy::Password, OffsetDateTime::now_utc());
+    let shown = here.shown(&app, person, by, None, version, now);
     let cookie = shown.await?.map_err(|_| Problem::SignInAgain)?;
     let to = Said::PasswordSet.then_on(&app, &here, &asked).await?;
     Ok(with_cookie(&to, cookie))

@@ -6,7 +6,8 @@ use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
-    Changed, FullySignedIn, KeptTotp, MeansChange, PersonId, Proven, SecondStep, SignInRefusal, Try,
+    Changed, FullySignedIn, JustShown, KeptTotp, MeansChange, MeansVersion, PersonId, Proven,
+    SecondStep, SignInRefusal, Try,
 };
 use hallkeep_keys::{Place, Purpose, RecoveryCode, Sealed, Totp};
 use qrcodegen::{QrCode, QrCodeEcc};
@@ -48,15 +49,19 @@ impl<S: Storage> App<S> {
         Totp::kept(secret.expose()).ok_or_else(|| Problem::failed("a second step is no secret"))
     }
 
-    async fn use_digits(&self, person: PersonId, digits: &str) -> Result<bool, Problem> {
+    async fn use_digits(
+        &self,
+        person: PersonId,
+        digits: &str,
+    ) -> Result<Option<MeansVersion>, Problem> {
         let kept = self.storage.totp(person).await;
         let Some(kept) = kept.map_err(Problem::stored::<S>)? else {
-            return Ok(false);
+            return Ok(None);
         };
         let id = kept.id;
         let totp = self.open_totp(person, kept)?;
         let Some(half_minute) = totp.half_minute(digits, OffsetDateTime::now_utc()) else {
-            return Ok(false);
+            return Ok(None);
         };
         let used = self.storage.use_totp(person, id, half_minute).await;
         used.map_err(Problem::stored::<S>)
@@ -73,7 +78,7 @@ pub async fn check<S: Storage>(
     here: &Here,
     person: PersonId,
     typed: &str,
-) -> Result<Result<SecondStep, String>, Problem> {
+) -> Result<Result<JustShown<SecondStep>, String>, Problem> {
     let (id, code) = (person.as_uuid(), RecoveryCode::typed(typed));
     let (what, step) = match code {
         Some(_) => (Try::RecoveryCode, SecondStep::RecoveryCode),
@@ -81,7 +86,7 @@ pub async fn check<S: Storage>(
     };
     let attempt = here.attempt(what, Some(id.as_bytes()));
     app.may_try(attempt).await?;
-    let is_right = match code {
+    let used = match code {
         Some(code) => {
             let now = OffsetDateTime::now_utc();
             let used = app.storage.use_recovery_code(person, code.hash(), now);
@@ -89,12 +94,12 @@ pub async fn check<S: Storage>(
         }
         None => app.use_digits(person, typed).await?,
     };
-    if !is_right {
+    let Some(version) = used else {
         let refused = app.refused(Some(person), SignInRefusal::SecondStepWrong);
         return Ok(Err(refused.await?));
-    }
+    };
     app.storage.it_worked(attempt).await;
-    Ok(Ok(step))
+    Ok(Ok(JustShown::new(step, version)))
 }
 
 pub fn wrong_code(reference: String) -> Wrong {
@@ -162,8 +167,9 @@ pub async fn typed_after<S: Storage>(
         through: step.through.map(|id| id.to_string()),
         ..asked
     };
-    let (person, by, at) = (step.person, step.by, step.proven_at);
-    app.all_shown(&here, person, by, Some(second), at, &asked)
+    // By the number of the first, which is the older one.
+    let (by, at) = (JustShown::new(step.by, step.version), step.proven_at);
+    app.all_shown(&here, step.person, by, Some(second.what), at, &asked)
         .await
 }
 
@@ -190,8 +196,7 @@ pub async fn typed<S: Storage>(
     if !session.has_own_sign_in() {
         return Err(Problem::SignInAgain);
     }
-    // It may be taken away while it is looked at.
-    let (person, began) = (session.person, OffsetDateTime::now_utc());
+    let person = session.person;
     let second = match check(&app, &here, person, &typed.code).await? {
         Ok(second) => second,
         Err(reference) => {
@@ -200,8 +205,9 @@ pub async fn typed<S: Storage>(
             return show_as(StatusCode::FORBIDDEN, &page);
         }
     };
-    let second = Proven::SecondStep(second);
-    let whole = here.step_up(&app, person, session.id, second, began);
+    let second = JustShown::new(Proven::SecondStep(second.what), second.version);
+    let now = OffsetDateTime::now_utc();
+    let whole = here.step_up(&app, person, session.id, second, now);
     let whole = whole.await?;
     let (_, cookie) = whole.ok_or(Problem::SignInAgain)?;
     Ok(with_cookie(&app.goes_to(&here, &asked).await?, cookie))
@@ -326,9 +332,9 @@ pub async fn set<S: Storage>(
         half_minute,
         codes: hashes,
     };
-    let changed_at = change(&app, &full, &confirm).await?;
-    let (session, second) = (full.session(), Proven::SecondStep(SecondStep::Totp));
-    let whole = here.step_up(&app, person, session, second, changed_at);
+    let version = change(&app, &full, &confirm).await?;
+    let second = JustShown::new(Proven::SecondStep(SecondStep::Totp), version);
+    let whole = here.step_up(&app, person, full.session(), second, now);
     let whole = whole.await?;
     let (_, cookie) = whole.ok_or(Problem::SignInAgain)?;
     let page = RecoveryCodesPage {
@@ -392,7 +398,7 @@ pub async fn new_codes<S: Storage>(
         .storage
         .change_means(&full, &anew, OffsetDateTime::now_utc());
     match changed.await.map_err(Problem::stored::<S>)? {
-        Changed::Done => show(&RecoveryCodesPage {
+        Changed::Done(_) => show(&RecoveryCodesPage {
             frame: Frame::of(&here),
             codes: written,
             is_new_step: false,

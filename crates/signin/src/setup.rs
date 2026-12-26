@@ -4,7 +4,7 @@
 use axum::Extension;
 use axum::extract::State;
 use axum::response::Response;
-use hallkeep_core::{JustShown, NewInstallation, PersonId, SignedInBy, Try};
+use hallkeep_core::{JustShown, MeansVersion, NewInstallation, PersonId, SignedInBy, Try};
 use hallkeep_keys::{TokenHash, TokenKind};
 use serde::Deserialize;
 use time::OffsetDateTime;
@@ -117,7 +117,9 @@ pub async fn finish<S: Storage>(
         here.site
             .passkeys
             .read_new(&answer.credential, &state, "First passkey".to_owned())?;
-    let by = JustShown::with(SignedInBy::Passkey, &passkey.credential_id);
+    // Nobody new has lost anything.
+    let version = MeansVersion::default();
+    let by = JustShown::with(SignedInBy::Passkey, version, &passkey.credential_id);
     let new = NewInstallation {
         issuer: here.site.issuer.clone(),
         passkey_domain: here.site.domain.clone(),
@@ -132,8 +134,7 @@ pub async fn finish<S: Storage>(
         return Err(OVER);
     }
     app.set_up.notify_one();
-    let now = OffsetDateTime::now_utc();
-    let session = here.start_session(&app, person, by, now);
+    let session = here.start_session(&app, person, by);
     Ok(go(&here.link("/"), session.await?.ok()))
 }
 

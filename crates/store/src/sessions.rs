@@ -41,12 +41,12 @@ impl Sessions for Store {
         now: OffsetDateTime,
     ) -> Result<Result<SessionId, SignInRefusal>> {
         let shown = by.into();
-        let (by, passkey) = (shown.what, shown.passkey.as_deref());
+        let (by, version, passkey) = (shown.what, shown.version, shown.passkey.as_deref());
         self.as_person(person, |mut tx| async move {
             if !tx.hold_enabled().await? {
                 return Ok((tx, Err(SignInRefusal::PersonDisabled)));
             }
-            if !tx.still_counts(now).await? {
+            if !tx.still_counts(version).await? {
                 return Ok((tx, Err(is_gone(by))));
             }
             let (proven, belongs_to) = (Proven::SignIn(by), tx.belongs_to().await?);
@@ -90,7 +90,7 @@ impl Sessions for Store {
                 return Ok(started);
             }
         };
-        let (by, passkey) = (shown.what, shown.passkey.as_deref());
+        let (by, version, passkey) = (shown.what, shown.version, shown.passkey.as_deref());
         self.as_person(person, |mut tx| async move {
             // As when something more is proven: nobody opens an app with the old session meanwhile.
             hold(person).fetch_optional(tx.connection()).await?;
@@ -98,7 +98,7 @@ impl Sessions for Store {
             if enabled != Some(true) {
                 return Ok((tx, Err(SignInRefusal::PersonDisabled)));
             }
-            if !tx.still_counts(now).await? {
+            if !tx.still_counts(version).await? {
                 return Ok((tx, Err(is_gone(by))));
             }
             let (proven, belongs_to) = (Proven::SignIn(by), tx.belongs_to().await?);
@@ -133,12 +133,12 @@ impl Sessions for Store {
         now: OffsetDateTime,
     ) -> Result<Option<SessionId>> {
         let shown = proven.into();
-        let (proven, passkey) = (shown.what, shown.passkey.as_deref());
+        let (proven, version, passkey) = (shown.what, shown.version, shown.passkey.as_deref());
         self.as_person(person, |mut tx| async move {
             // Nobody who opens an app with the old session is caught halfway: they are done, or they wait
             // for the new one.
             hold(person).fetch_optional(tx.connection()).await?;
-            if !tx.still_counts(now).await? {
+            if !tx.still_counts(version).await? {
                 return Ok((tx, None));
             }
             // Of several at once, the others waited there, and now find it revoked.
@@ -513,13 +513,9 @@ impl Tx<AsPerson> {
         let Some(session) = session else {
             return Ok(None);
         };
-        // A password that was replaced says nothing any more, not even beside something else: whoever
-        // knew the old one can be the reason. It is left out here, so that nobody has to think of it.
         let proofs = sqlx::query(
             "SELECT method, organization_id, passkey_id, proven_at, idle_seconds FROM session_proofs
-            WHERE person_id = $1 AND session_id = $2 AND NOT (method = 'password' AND EXISTS (
-                SELECT FROM passwords WHERE person_id = $1 AND changed_at > proven_at))
-            ORDER BY id",
+            WHERE person_id = $1 AND session_id = $2 ORDER BY id",
         )
         .bind(self.person())
         .bind(id.as_uuid())

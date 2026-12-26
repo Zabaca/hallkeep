@@ -287,12 +287,11 @@ pub async fn passkey_finish<S: Storage>(
     let now = OffsetDateTime::now_utc();
     let domain = &here.site.domain;
     let added = app.storage.add_passkey(&full, domain, &passkey, now);
-    if !added.await.map_err(Problem::stored::<S>)? {
-        return Err(Problem::SignInAgain);
-    }
+    let added = added.await.map_err(Problem::stored::<S>)?;
+    let version = added.ok_or(Problem::SignInAgain)?;
     // It was used a moment ago, with their finger or PIN, so nobody is asked for it again at once.
     let proven = Proven::SignIn(SignedInBy::Passkey);
-    let proven = JustShown::with(proven, &passkey.credential_id);
+    let proven = JustShown::with(proven, version, &passkey.credential_id);
     let (person, session) = (full.person(), full.session());
     let whole = here.step_up(&app, person, session, proven, now).await?;
     let asked = Asked {

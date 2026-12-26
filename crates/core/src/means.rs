@@ -8,9 +8,9 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::{
-    Acting, Attempt, FullySignedIn, MembershipId, Method, Missing, NewJob, NewPasskey,
-    OrganizationId, PersonId, ProofRow, Proven, RequestId, Rules, RulesRow, SecondStep, SignedInBy,
-    Storage,
+    Acting, Attempt, FullySignedIn, MeansVersion, MembershipId, Method, Missing, NewJob,
+    NewPasskey, OrganizationId, PersonId, ProofRow, Proven, RequestId, Rules, RulesRow, SecondStep,
+    SignedInBy, Storage,
 };
 
 /// How long the state between the two steps of a sign-in is good for.
@@ -88,13 +88,6 @@ impl Has {
         self.password_since.is_some() && self.address
     }
 
-    /// Whether something they proved still says anything. That they knew a password says nothing once
-    /// it is another one. The store leaves such a proof out too.
-    pub fn stands(&self, proof: &ProofRow) -> bool {
-        let is_password = proof.proven == Proven::SignIn(SignedInBy::Password);
-        !is_password || self.password_since.is_none_or(|since| proof.at >= since)
-    }
-
     /// Whether they can still sign in with this, and do so as each of their organizations wants or then
     /// set up what is missing there. Nothing is removed that would make this false: see
     /// [`MeansChange`].
@@ -123,8 +116,7 @@ impl Has {
         now: OffsetDateTime,
     ) -> Option<OffsetDateTime> {
         let latest = |is: &dyn Fn(Proven) -> bool| {
-            let stand = proofs.iter().filter(|proof| self.stands(proof));
-            let of_it = stand.filter(|proof| is(proof.proven));
+            let of_it = proofs.iter().filter(|proof| is(proof.proven));
             of_it.map(|proof| proof.at).max()
         };
         let signed_in = |by| latest(&move |proven| proven == Proven::SignIn(by));
@@ -365,6 +357,7 @@ pub struct KeptPassword {
     /// Whose the address is. None when it is nobody's.
     pub person: Option<PersonId>,
     pub hash: Option<String>,
+    pub version: MeansVersion,
 }
 
 /// What someone proved before they are asked for the second step.
@@ -374,6 +367,7 @@ pub struct FirstStep {
     /// A password or a code by mail.
     pub by: SignedInBy,
     pub proven_at: OffsetDateTime,
+    pub version: MeansVersion,
     /// Where they were going, with the organization that they chose to go through.
     pub request: Option<RequestId>,
     pub through: Option<OrganizationId>,
@@ -653,7 +647,8 @@ pub enum MeansChange {
 /// What came of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Changed {
-    Done,
+    /// With what it left, for what they show by it.
+    Done(MeansVersion),
     /// It would have left them no way to sign in, so nothing was done.
     LastWayIn,
     /// There is no such thing of theirs, or not any more.
@@ -694,7 +689,7 @@ pub trait Means: Storage {
     fn person_at(
         &self,
         address: &str,
-    ) -> impl Future<Output = Result<Option<PersonId>, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<Option<(PersonId, MeansVersion)>, Self::Error>> + Send;
 
     fn has(&self, person: PersonId) -> impl Future<Output = Result<Has, Self::Error>> + Send;
 
@@ -734,21 +729,21 @@ pub trait Means: Storage {
         by: &FullySignedIn,
     ) -> impl Future<Output = Result<Option<KeptTotp>, Self::Error>> + Send;
 
-    /// Whether digits of this half minute count. They do once, and none from before do after it.
+    /// Digits of this half minute count once, and none from before do after it. None when they do not.
     fn use_totp(
         &self,
         person: PersonId,
         id: Uuid,
         half_minute: i64,
-    ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<Option<MeansVersion>, Self::Error>> + Send;
 
-    /// Whether this is a recovery code of theirs that was not used yet. Now it was.
+    /// Uses up a recovery code of theirs. None when it is none, or was used before.
     fn use_recovery_code(
         &self,
         person: PersonId,
         code: [u8; 32],
         now: OffsetDateTime,
-    ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<Option<MeansVersion>, Self::Error>> + Send;
 
     /// Keeps a code and queues sending it. The same whether anyone has the address.
     fn keep_code(
@@ -830,13 +825,13 @@ pub trait Means: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
 
-    /// Uses the link up, with every other of the person's, and keeps what they sign in with now. False
-    /// as [`Means::recovering`] is None, or while the link is short of something.
+    /// Uses the link up, with every other of the person's, and keeps what they sign in with now. None as
+    /// [`Means::recovering`] is, or while the link is short of something.
     fn recover(
         &self,
         recovery: &RecoverWith,
         now: OffsetDateTime,
-    ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<Option<MeansVersion>, Self::Error>> + Send;
 }
 
 /// Who started a recovery for someone in an organization, and for whom.
@@ -1197,11 +1192,7 @@ mod tests {
             // Nothing but a password, right after it was set.
             (vec![(typed, 3)], set(14), Some(3)),
             (vec![(typed, 3)], set(15), None),
-            // It was proven the moment it was set, or it is not that one.
             (vec![(typed, 14)], set(14), Some(14)),
-            (vec![(typed, 4)], set(3), None),
-            (vec![(typed, 4), (mailed, 1)], set(3), None),
-            (vec![(typed, 4), (digits, 1)], set(3), None),
             (vec![(typed, 3), (digits, 1)], set(3), Some(3)),
             (vec![(mailed, 4), (digits, 5)], set(3), Some(5)),
             (vec![(passkey, 4)], set(3), Some(4)),
