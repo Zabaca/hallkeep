@@ -52,7 +52,9 @@ A changed address sends no letter. The spec said that one does; it is corrected 
 
 **Decided here**
 
-- The report says "They can no longer sign in to anything at" the organization, and under the list that an app with a password of its own may let them in until their account there is removed. Hallkeep cannot know.
+- The report says "They can no longer sign in with Hallkeep to anything at" the organization. Beside "Remove their account there" it says why: an app with a password of its own may still let them in. Hallkeep cannot know.
+- Whoever leaves themselves is spoken to: "What ends when you leave".
+- Nobody is offered to end a membership that the server would refuse, by the line or by the address of the page.
 - What ended (groups, apps, roles) is kept in the tab that ended it, because the API does not say it afterwards. Loaded elsewhere, the report lists what the log shows them signing in to, and says how long the log is kept.
 - An app counts as used when the log has a sign-in of theirs to it. When the log cannot be read, every app stands as used.
 - Full names are used in buttons: a first name is a guess.
@@ -62,5 +64,5 @@ A changed address sends no letter. The spec said that one does; it is corrected 
 **Weak**
 
 - Chromium only, and no screen reader was tried.
-- The line offers "is leaving" also to whoever may not end a membership. The page then says so.
+- Beside an open thing Home shows its title and jobs and not its list of what happened, which is how ticket 21 built it.
 - The lists of invitations, keys and apps that the leaving page and the report look through are read up to 200.
