@@ -190,7 +190,11 @@ async fn what_an_agent_asks_for_is_shown_in_words_and_made_by_a_persons_yes() {
     assert!(list.body.contains("One thing waits for a yes"));
     assert!(list.body.contains(&path), "{}", list.body);
     let page = admin.get(&path).await;
-    for said in ["ops-admin asks to make", "Yes, make", "No, change nothing"] {
+    for said in [
+        "&#34;ops-admin&#34; asks to make",
+        "Yes, make",
+        "No, change nothing",
+    ] {
         assert!(page.body.contains(said), "{said}: {}", page.body);
     }
     let done = admin.submit(&path, sends(&page, "yes")).await;

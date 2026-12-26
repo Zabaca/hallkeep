@@ -73,6 +73,18 @@ export class Hallkeep {
     return execFileSync(program, command, { env: this.env, encoding: "utf8" });
   }
 
+  /** Runs a command that a person has to allow, and gives the page where they do. */
+  asks(...command: string[]): string {
+    try {
+      this.run(...command);
+    } catch (error) {
+      const { status, stdout } = error as { status: number; stdout: string };
+      if (status === 9) return linkIn(stdout);
+      throw error;
+    }
+    throw new Error(`${command.join(" ")} waited for nobody`);
+  }
+
   /** Makes a key, so that the commands after this one can change what is in the organization. */
   manage() {
     this.env.HALLKEEP_KEY = JSON.parse(this.run("key", "create", "--owner", "--json")).secret;

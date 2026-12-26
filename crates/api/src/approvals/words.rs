@@ -271,9 +271,8 @@ fn will(event: &Event) -> String {
             holder(from)
         ),
         Event::AgentAdded { agent, role } => format!(
-            "Add the agent {}. With the role {} it can {}.",
+            "Add the agent {}. Whatever key it gets later, it can never do more than {}.",
             who(agent),
-            role.as_str(),
             can(*role)
         ),
         Event::KeyMade {

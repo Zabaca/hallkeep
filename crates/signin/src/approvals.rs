@@ -206,8 +206,8 @@ impl ApprovalPage {
         let agent = &self.approval.agent.name;
         let what = lower(&self.told.title);
         match self.approval.state {
-            ApprovalState::Waits => format!("{agent} asks to {what}"),
-            _ => format!("{agent} asked to {what}"),
+            ApprovalState::Waits => format!("The agent \"{agent}\" asks to {what}"),
+            _ => format!("The agent \"{agent}\" asked to {what}"),
         }
     }
 
@@ -252,7 +252,9 @@ fn lower(title: &str) -> String {
 
 /// A time in words. Nobody has to know in which zone the server is.
 fn long(time: Duration) -> String {
-    let (hours, minutes) = (time.whole_hours(), time.whole_minutes());
+    let minutes = time.whole_minutes();
+    // To the nearest one, or a day would be 23 hours as soon as it began.
+    let hours = if minutes < 60 { 0 } else { (minutes + 30) / 60 };
     match (hours, minutes) {
         (_, ..1) => "less than a minute".to_owned(),
         (_, 1) => "1 minute".to_owned(),
@@ -465,7 +467,8 @@ mod tests {
             (60, "1 minute"),
             (3599, "59 minutes"),
             (3600, "1 hour"),
-            (86_399, "23 hours"),
+            (5399, "1 hour"),
+            (86_000, "24 hours"),
             (172_800, "2 days"),
         ] {
             assert_eq!(long(Duration::seconds(seconds)), said);

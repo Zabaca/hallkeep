@@ -16,7 +16,7 @@
 {% else %}{% for one in &told.notes %}<p class="soft">{{ one }}</p>
 {% endfor %}{% endif %}
 {% endblock %}
-{% block note %}{{ approval.agent.name }} is an agent: a program that works at {{ organization }} with a key{% if let Some(word) = &approval.on_word_of %} that goes back to {{ word.name }}{% endif %}. It asked {{ self.asked() }}.{% endblock %}
+{% block note %}An agent is a program. This one works at {{ organization }} with a key{% if let Some(word) = &approval.on_word_of %} that {{ word.name }} answers for{% endif %}, and asked {{ self.asked() }}.{% endblock %}
 {% block answer %}
 {% if let Some((detail, fix)) = trouble %}<div class="trouble" role="alert"><b>{{ detail }}</b>{{ fix }}</div>
 {% endif %}
