@@ -93,7 +93,10 @@ On a Mac that other builds kept busy (load 16 to 21), against the tests' Postgre
 - *Counts do not wait for the disk.* If Postgres itself crashes, those of the last moment are forgotten.
 - *The tests ask for an end in under a second, or as soon as on a quiet server at the same moment.* On CI's machines a sign-in takes 6 s while 78 others do the same, with nobody trying anything.
 - *Whoever tries is told something within 20 seconds.* That is twice as long as a lost database is waited for: once for the round of counting under way, and once for their own. Then the database counts as away.
-- *Whoever waits in a line waits longer than for a connection,* since a line has half of them: 6 s for one person's requests and 12 s for one app's, for each step. With 3 s, as this ticket was first merged, a small server refused people in ordinary use long before the version without the ticket did, because all who use one app wait in the line of that app. A sign-in whose code was turned away there had to begin again. When the database is lost while a line is full, whoever waits in it hears so later than before.
+- *Whoever waits in a line waits longer than for a connection,* since a line has half of them: 6 s for one person's requests to a page, 10 s to the API, which has 15 s for its whole answer, and 12 s for one app's. With 3 s, as this ticket was first merged, a small server refused people in ordinary use long before the version without the ticket did, because all who use one app wait in the line of that app. When the database is lost while a line is full, whoever waits in it hears so later than before.
+- *What an app sends to `/oauth/token` waits in that line once.* The turn in which a refresh token or a code is used up is kept until it is known whether the person may still come in. With a turn for each step, a slow server cut requests in between, and the sign-in was lost though nobody stole anything. It is still two transactions: in one, the decision could rest on what was true before a wait. The turn is given back before waiting in any other line.
+- *The 30 seconds in which an app may ask again begin when the token is used,* after the wait, and not when the request came. The second request counts from when it came, however long it waits. So the salt that the same answer is made with is kept for 20 s longer, the longest that a request may take; before that, upkeep could remove it while an honest app waited, and the sign-in ended.
+- *A code that was turned away before anything was done with it still works,* so the app is told to try again (503), and not to begin again.
 - *A good try is let in without its count.* Whoever was right is let in even if there is no turn to put the count right. They wait for one for half their patience (1.5 s for a page), and then the count goes on behind them, tried again for a minute. A shorter wait was worse on a slow server, which then had their next step to do as well.
 - *The tests that compare times are not among the mutants.* `cargo test` leaves out `tests/busy.rs`, and `scripts/check` runs it alone, after all others. What only it noticed has a test that counts.
 - *Nobody waits to make room.* Whoever finds a row held passes over it, since its holder removes it. Two who took the same rows in another order could wait for each other for ever. For that the sign-in may hold rows of the two tables (migration 0008), and still change none.
@@ -117,8 +120,28 @@ Everybody uses one app with their own passkey, address and session, and does one
 
 With half a processor each, 350 people were refused nothing before 10b, 343 and 137 times as merged, and nothing with the longer waits. About as much is answered in a second in all three. What changed with this ticket is who waits: at 100 people a page takes 0.2 to 0.3 s and not 0.8 to 1.0 s, and a refresh 3.3 to 4.0 s and not 0.8 to 1.1 s.
 
+**Refreshes far past what a server carries**
+
+Everybody only refreshes, at one app that has a secret, without a pause for 90 s. The program (a release build) and Postgres have a quarter of a processor each, or an eighth. Lost means that the sign-in ended with `refresh_replayed` though nobody stole anything. One run each, two where there are two numbers:
+
+| At once | Lost with a turn for each step (a18b69a) | Lost with one turn | Answered with tokens, before and now | Told to try again, before and now | Cut after 20 s, before and now |
+|---|---|---|---|---|---|
+| 400 | 0 | 0 | 3605, 4297 | 0, 0 | 0, 0 |
+| 650 | 0 | 0 | 4150, 4227 | 0, 1169 | 28, 0 |
+| 800 | 20 | 0 and 0 | 3855, 3876 and 4332 | 162, 2747 and 2320 | 358, 0 and 0 |
+| 800, an app that waits 5 s after a 503 | 63 | 0 | 4272, 4406 | 0, 1685 | 65, 0 |
+| 800, an eighth of a processor | 754 | 0 | 442, 2054 | 1530, 4425 | 1044, 0 |
+
+800 codes exchanged at once, each until it is answered: 14 of the sign-ins were lost before and none now, with an eighth of a processor 482 and none. For that the codes were made to last longer than they do.
+
+The version as committed differs from the one in the table in how the wait is counted. It was run at 800 only, with a quarter and an eighth: none lost.
+
 **Left**
 
+- A server that is too slow says so more often than before, since a request that would have been cut after 20 s is now turned away after 12 s. An app that gives up at the first 503 fails sooner.
+- A refresh can still be cut after its token was used, if the database itself takes many seconds for a step. The app then has 30 seconds from there to ask again.
+- `/oauth/userinfo` still waits for each of its two steps. It uses nothing up, so an app can ask again.
+- A request to the API can still take too long, and be told that and not that Hallkeep is busy, when it waits both in its person's line and for the database. That was not measured.
 - A stranger with several networks can use up someone's letters with codes. A browser that knows the person, and a passkey, still work; a new browser waits up to 14 minutes for each letter.
 - Someone in a **new** browser at the attacker's own address, who uses a password, can be held back by failures about them from there, up to 15 minutes at a time. Passkeys and browsers that know the person are not.
 - Behind a proxy that was not named, everyone is one address, and a stranger is in the way of all who are new to their browser. The log says so once.
