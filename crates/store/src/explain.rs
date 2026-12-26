@@ -8,9 +8,9 @@
 use std::collections::BTreeSet;
 
 use hallkeep_core::{
-    Acting, AppFound, AppId, AppState, AskedAt, Attempted, Event, Explains, Failure, Fetched,
-    Member, MembershipId, Mention, Named, Proven, Reason, Ref, RequestFault, SignInFound, Step,
-    Thing,
+    Acting, AppFound, AppId, AppState, AskedAt, Attempted, EndedBy, Event, Explains, Failure,
+    Fetched, Member, MembershipId, Mention, Named, Proven, Reason, Ref, RequestFault, SignInFound,
+    Step, Thing,
 };
 use serde_json::Value;
 use sqlx::Row;
@@ -84,7 +84,7 @@ impl Explains for Store {
             let entry = tx.last_of_person(person.id, app.name.id).await?;
             let of_nobody = match &app.state {
                 AppState::Own(_) => tx.last_of_nobody(app.name.id).await?,
-                AppState::OfAnother | AppState::Removed | AppState::Gone => None,
+                AppState::OfAnother | AppState::Removed(_) | AppState::Gone => None,
             };
             let is_newer = |last: &Read| entry.as_ref().is_none_or(|one| last.at > one.at);
             let of_nobody = of_nobody.filter(is_newer).map(|entry| Attempted {
@@ -93,6 +93,7 @@ impl Explains for Store {
                 event: entry.event,
                 opened: None,
                 fetched: Fetched::NotKnown,
+                ended: None,
             });
             let found = tx.found(entry, Some(app), Some(person), now).await?;
             Ok((tx, SignInFound { of_nobody, ..found }))
@@ -228,7 +229,10 @@ impl Tx<InOrganization> {
                 Err(error) if is_missing(&error) => {
                     // Only the organization that it belonged to has this in its log.
                     let removed = self.last_about(app.id, "l.kind = 'app_removed'").await?;
-                    let state = removed.map_or(AppState::Gone, |_| AppState::Removed);
+                    let state = match removed {
+                        Some(_) => AppState::Removed(self.app_named(&app.name).await?),
+                        None => AppState::Gone,
+                    };
                     (app.clone(), state)
                 }
                 Err(error) => return Err(error),
@@ -236,6 +240,19 @@ impl Tx<InOrganization> {
             Err(error) => return Err(error),
         };
         Ok(AppFound { name, state })
+    }
+
+    /// The organization's own app that has this name now.
+    async fn app_named(&mut self, name: &str) -> Result<Option<Mention<AppId>>> {
+        match self.app(&Ref::Name(name.to_owned())).await {
+            Ok(app) => Ok(Some(Mention {
+                id: app.id,
+                name: app.name,
+                title: app.title,
+            })),
+            Err(Error::Management(Failure::NotFound(Thing::App))) => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 
     async fn found(
@@ -258,6 +275,10 @@ impl Tx<InOrganization> {
             (Some(app), Some(person)) => self.got_in(person.id, app.name.id).await?,
             _ => None,
         };
+        let rules = match &person {
+            Some(_) => Some(self.rules(None).await?.rules),
+            None => None,
+        };
         let attempt = match entry {
             Some(entry) => Some(self.attempted(entry, now).await?),
             None => None,
@@ -273,6 +294,7 @@ impl Tx<InOrganization> {
             of_nobody: None,
             works,
             got_in,
+            rules,
         })
     }
 
@@ -384,13 +406,92 @@ impl Tx<InOrganization> {
             (Some(sign_in), Some((at, _))) => self.fetched(sign_in, *at, now).await?,
             _ => Fetched::NotKnown,
         };
+        let was_over = matches!(
+            entry.event,
+            Event::AppRequestRefused {
+                why: RequestFault::CodeOver | RequestFault::RefreshOver,
+                ..
+            }
+        );
+        let ended = match sign_in.filter(|_| was_over) {
+            Some(sign_in) => {
+                let opened_at = opened.as_ref().map(|(at, _)| *at);
+                self.ended(&entry, sign_in, opened_at).await?
+            }
+            None => None,
+        };
         Ok(Attempted {
             at: entry.at,
             reference: entry.reference,
             event: entry.event,
             opened,
             fetched,
+            ended,
         })
+    }
+
+    /// What had ended a sign-in before the app came with this. What the log has about the sign-in itself
+    /// is sure, and comes first. Otherwise it is looked at what was taken from the person or from the app
+    /// since the sign-in began.
+    async fn ended(
+        &mut self,
+        came: &Read,
+        sign_in: Uuid,
+        opened_at: Option<OffsetDateTime>,
+    ) -> Result<Option<(OffsetDateTime, EndedBy)>> {
+        let faults = RequestFault::ALL.into_iter();
+        let faults = faults.filter(|why| why.ends_the_sign_in());
+        let faults: Vec<_> = faults.map(RequestFault::code).collect();
+        // The oldest first: an app can go on asking for what is over.
+        let row = sqlx::query(
+            "SELECT l.at, l.kind, l.actor_id, l.reference, l.details
+            FROM (SELECT at, entry_id FROM audit_log_about
+                WHERE organization_id = $1 AND about = $2
+                ORDER BY at, entry_id LIMIT $4) o
+            CROSS JOIN LATERAL (SELECT * FROM audit_log WHERE id = o.entry_id OFFSET 0) l
+            WHERE l.organization_id = $1 AND (l.kind IN ('refresh_replayed', 'app_signed_out')
+                OR l.kind = 'app_request_refused' AND l.details ->> 'why' = ANY ($3))
+            ORDER BY o.at, o.entry_id LIMIT 1",
+        )
+        .bind(self.organization())
+        .bind(sign_in)
+        .bind(faults)
+        .bind(i64::from(LOOKED_AT))
+        .fetch_optional(self.connection())
+        .await?;
+        let of_it = row.as_ref().map(Read::of).transpose()?.flatten();
+        let by = |entry: Read| EndedBy::of(&entry.event).map(|by| (entry.at, by));
+        if let Some(ended) = of_it.and_then(by) {
+            return Ok(Some(ended));
+        }
+        let Some(opened_at) = opened_at else {
+            return Ok(None);
+        };
+        let rows = sqlx::query(
+            "SELECT l.at, l.kind, l.actor_id, l.reference, l.details
+            FROM unnest(ARRAY['app_changed', 'membership_ended', 'access_taken']) k (kind)
+            CROSS JOIN LATERAL (
+                SELECT * FROM audit_log
+                WHERE organization_id = $1 AND kind = k.kind AND at > $2 AND at < $3
+                ORDER BY at, id LIMIT $6) l
+            WHERE CASE l.kind
+                WHEN 'app_changed' THEN l.details #>> '{app,id}' = $4
+                WHEN 'membership_ended' THEN l.details #>> '{member,id}' = $5
+                ELSE l.details #>> '{app,id}' = $4 AND l.details #>> '{from,person,id}' = $5
+            END",
+        )
+        .bind(self.organization())
+        .bind(opened_at)
+        .bind(came.at)
+        .bind(app_of(&came.event).map(|app| app.id.to_string()))
+        .bind(came.who.map(|who| who.to_string()))
+        .bind(i64::from(LOOKED_AT))
+        .fetch_all(self.connection())
+        .await?;
+        let read = rows.iter().map(Read::of).collect::<Result<Vec<_>>>()?;
+        let ended = read.into_iter().flatten().filter_map(by);
+        // After one that ends every sign-in there was nothing left to end.
+        Ok(ended.min_by_key(|(at, by)| (*by == EndedBy::AccessTaken, *at)))
     }
 
     /// When a sign-in to an app began, and what the person had proven.
@@ -635,6 +736,108 @@ mod tests {
         assert!(mine.of_nobody.is_some());
     }
 
+    /// Only what is about this sign-in, this person and this app counts, only from the time that it lasted,
+    /// and only from this organization's log.
+    #[tokio::test]
+    async fn what_ended_a_sign_in_is_read_from_the_log() {
+        let fixture = Fixture::create().await;
+        let (a, b, store) = (&fixture.a, &fixture.b, &fixture.store);
+        let (me, other) = (a.member.membership, a.admin.membership);
+        let app = |id: AppId| format!(r#"{{"id": "{id}", "name": "wiki", "title": "Wiki"}}"#);
+        let (wiki, crm) = (app(a.app), app(AppId::new()));
+        let write = async |side: &crate::testing::Side, kind: &str, details: &str, ago: u32| {
+            let sql = format!(
+                "INSERT INTO audit_log (id, organization_id, actor, actor_id, kind, details, at,
+                    reference)
+                VALUES (gen_random_uuid(), '{}', 'person', '{}', '{kind}', '{details}',
+                    now() - interval '{ago} minutes',
+                    CASE WHEN '{kind}' = 'app_request_refused' THEN 'R{ago}' END)",
+                side.organization, side.member.membership,
+            );
+            fixture.database.run(sql).await;
+        };
+        let member = |id: MembershipId| format!(r#"{{"id": "{id}", "name": "Robin"}}"#);
+        let ended = |id| format!(r#"{{"member": {}, "roles": []}}"#, member(id));
+        let taken = |app: &str, from: &str| format!(r#"{{"app": {app}, "from": {from}}}"#);
+        let person = |id| format!(r#"{{"person": {}}}"#, member(id));
+        let set = |field: &str, to: bool| {
+            let change = format!(r#"{{"field": "{field}", "from": "{}", "to": "{to}"}}"#, !to);
+            format!(r#"{{"app": {wiki}, "changes": [{change}]}}"#)
+        };
+        let replayed = |sid: Uuid| format!(r#"{{"app": {wiki}, "sign_in": "{sid}"}}"#);
+        let fault = |sid: Uuid, why: &str| {
+            format!(
+                r#"{{"app": {wiki}, "why": "{why}", "sign_in": "{sid}", "sent": null, "allowed": []}}"#
+            )
+        };
+        let (group, elsewhere) = (format!(r#"{{"group": {crm}}}"#), Uuid::now_v7());
+        // How many minutes ago each was. The sign-in began 50 minutes ago and was over 10 minutes ago.
+        for (entries, expected) in [
+            (vec![], None),
+            (
+                vec![("membership_ended", ended(me), 20)],
+                Some(EndedBy::MembershipEnded),
+            ),
+            (vec![("membership_ended", ended(other), 20)], None),
+            (vec![("membership_ended", ended(me), 60)], None),
+            (vec![("membership_ended", ended(me), 5)], None),
+            (
+                vec![("access_taken", taken(&wiki, &person(me)), 20)],
+                Some(EndedBy::AccessTaken),
+            ),
+            (vec![("access_taken", taken(&crm, &person(me)), 20)], None),
+            (
+                vec![("access_taken", taken(&wiki, &person(other)), 20)],
+                None,
+            ),
+            (vec![("access_taken", taken(&wiki, &group), 20)], None),
+            (
+                vec![("app_changed", set("enabled", false), 20)],
+                Some(EndedBy::AppOff),
+            ),
+            (vec![("app_changed", set("enabled", true), 20)], None),
+            (vec![("app_changed", set("public", false), 20)], None),
+            (vec![("refresh_replayed", replayed(elsewhere), 20)], None),
+            (
+                vec![("app_signed_out", format!(r#"{{"app": {wiki}}}"#), 20)],
+                None,
+            ),
+        ] {
+            let sid = Uuid::now_v7();
+            let opened =
+                format!(r#"{{"app": {wiki}, "scopes": [], "without": [], "sign_in": "{sid}"}}"#);
+            write(a, "app_opened", &opened, 50).await;
+            for (kind, details, ago) in &entries {
+                write(a, kind, details, *ago).await;
+            }
+            // Another organization has all of it in its log.
+            write(b, "refresh_replayed", &replayed(sid), 20).await;
+            write(a, "app_request_refused", &fault(sid, "refresh_over"), 10).await;
+            let by = Acting::operator(a.organization);
+            let found = async || {
+                let found = store.sign_in_by_reference(&by, "R10", now()).await;
+                let ended = found.unwrap().unwrap().attempt.unwrap().ended;
+                ended.map(|(_, by)| by)
+            };
+            assert_eq!(found().await, expected, "{entries:?}");
+            // What names the sign-in is sure, however often the app came since.
+            write(a, "app_request_refused", &fault(sid, "refresh_scope"), 40).await;
+            write(a, "app_request_refused", &fault(sid, "verifier_wrong"), 30).await;
+            let since = format!(
+                "INSERT INTO audit_log (id, organization_id, actor, kind, details, at)
+                SELECT gen_random_uuid(), '{}', 'person', 'app_request_refused', '{}',
+                    now() - interval '9 minutes' FROM generate_series(1, {LOOKED_AT})",
+                a.organization,
+                fault(sid, "refresh_over")
+            );
+            fixture.database.run(since).await;
+            let sure = EndedBy::Code(RequestFault::VerifierWrong);
+            assert_eq!(found().await, Some(sure), "{entries:?}");
+            let clear = "SET session_replication_role = replica; DELETE FROM audit_log";
+            fixture.database.run(clear.to_owned()).await;
+        }
+    }
+
     /// Its own organization knows that it was removed. Another one, to which it was open, knows only that
     /// it is not there any more.
     #[tokio::test]
@@ -657,7 +860,7 @@ mod tests {
         let by = Acting::operator(a.organization);
         let app = Ref::Id(a.app);
         store.remove_app(&by, &app, None).await.unwrap();
-        assert_eq!(state(a.organization).await, AppState::Removed);
+        assert_eq!(state(a.organization).await, AppState::Removed(None));
         assert_eq!(state(b.organization).await, AppState::Gone);
     }
 

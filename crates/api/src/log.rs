@@ -544,7 +544,7 @@ fn did(event: &Event) -> String {
             format!("did not look at {count} tries ({})", what.replace('_', " "))
         }
         // 11
-        Event::AppSignedOut { app: one } => format!("was signed out of {}", app(one)),
+        Event::AppSignedOut { app: one, .. } => format!("was signed out of {}", app(one)),
         Event::RefreshReplayed { app: one, .. } => format!(
             "was signed out of {}, which sent a refresh token that had been replaced, so it may be stolen",
             app(one)

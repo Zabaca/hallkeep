@@ -182,6 +182,17 @@ fn trial(app: &Value, sent: Option<&str>) -> Result<Value, Problem> {
                 "The client_id of {title} is {client_id}, and it sent {its}. Set that in {title}. The link goes on as if it were right."
             ));
         }
+        let is_sent = |one: &str| sent.query_pairs().filter(|(name, _)| name == one).count();
+        if is_sent("client_id") > 1 {
+            notes.push(format!(
+                "{title} sent its client_id twice, and nobody gets in like that. Look in {title} where the second one comes from. The link goes on as if it were there once."
+            ));
+        }
+        if is_sent("id_token_hint") > 0 {
+            notes.push(format!(
+                "{title} sent an id_token_hint, which says for whom it asks. The link does not have it, so whether that is you is not looked at."
+            ));
+        }
         // What is not there was not sent, and is not to be made up.
         link.query_pairs_mut().append_pair("as_sent", "true");
         for (name, value) in sent.query_pairs() {

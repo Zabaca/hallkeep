@@ -267,6 +267,9 @@ pub enum Event {
     /// The sign-in to the app ended, and what the app was given for it.
     AppSignedOut {
         app: Mention<AppId>,
+        /// As in [`Event::AppRequestRefused`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sign_in: Option<Uuid>,
     },
     /// A refresh token was used again after it was replaced, so it may be stolen. The sign-in to
     /// the app ended.
@@ -994,7 +997,10 @@ mod tests {
             ),
             // 11
             (
-                Event::AppSignedOut { app: app.clone() },
+                Event::AppSignedOut {
+                    app: app.clone(),
+                    sign_in: None,
+                },
                 json!({ "kind": "app_signed_out", "app": wiki }),
             ),
             (

@@ -20,9 +20,9 @@ use std::collections::BTreeSet;
 use axum::http::Method;
 use hallkeep_core::{
     Acting, App, AppFound, AppId, AppState, AskedAt, Attempted, Cause, Compared, Difference,
-    Differs, Event, ExplainFailure, Fetched, LEFT_OUT, MembershipId, Missing, Permission, Reason,
-    Ref, RequestFault, Role, Rules, SignInFound, Step, compare, could_be, is_as_sent,
-    may_return_to, to_register,
+    Differs, EndedBy, Event, ExplainFailure, Fetched, LEFT_OUT, MembershipId, Mention,
+    Method as Way, Missing, Permission, Reason, Ref, RequestFault, Role, Rules, SignInFound, Step,
+    compare, could_be, is_as_sent, may_return_to, to_register,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -407,8 +407,8 @@ struct Teller<'a> {
 /// What would stop the person from the entry now, or the one who is asked about.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum InTheWay<'a> {
-    /// The organization removed its app.
-    Removed,
+    /// The organization removed its app. Another one can have its name now.
+    Removed(Option<&'a Mention<AppId>>),
     /// The app is not here any more, and why is not known.
     Gone,
     /// The decision says no.
@@ -418,14 +418,14 @@ enum InTheWay<'a> {
 impl InTheWay<'_> {
     fn code(&self) -> &'static str {
         match self {
-            Self::Removed => "app_removed",
+            Self::Removed(_) => "app_removed",
             Self::Gone => "app_gone",
             Self::Refused(reason) => reason.code(),
         }
     }
 
     fn is_the_app_itself(&self) -> bool {
-        matches!(self, Self::Removed | Self::Gone)
+        matches!(self, Self::Removed(_) | Self::Gone)
     }
 
     /// Whether it is what stopped them then.
@@ -452,7 +452,7 @@ impl<'a> Teller<'a> {
         let now = self.in_the_way();
         let fix = match now {
             // What the app does wrong has to be mended all the same, as long as there is an app.
-            Some(now) if is_the_apps(&cause) && !mended && !now.is_the_app_itself() => {
+            Some(now) if is_the_apps(&cause, attempt) && !mended && !now.is_the_app_itself() => {
                 notes.push(self.also_in_the_way(now, &self.explained_by_person()));
                 self.fix(&cause, attempt)
             }
@@ -539,7 +539,7 @@ impl<'a> Teller<'a> {
     fn in_the_way(&self) -> Option<InTheWay<'a>> {
         let app = self.found.app.as_ref();
         match app.map(|app| &app.state) {
-            Some(AppState::Removed) => Some(InTheWay::Removed),
+            Some(AppState::Removed(now)) => Some(InTheWay::Removed(now.as_ref())),
             Some(AppState::Gone) => Some(InTheWay::Gone),
             Some(AppState::Own(_) | AppState::OfAnother) | None => {
                 let opens = self.found.opens.as_ref()?;
@@ -554,7 +554,7 @@ impl<'a> Teller<'a> {
             "As things are now it would stop at something else.",
         );
         let why = match now {
-            InTheWay::Removed => format!("{the_app} was removed since."),
+            InTheWay::Removed(_) => format!("{the_app} was removed since."),
             InTheWay::Gone => format!("{the_app} is not here any more."),
             InTheWay::Refused(reason) => format!("{why} {}", self.why_refused(reason)),
         };
@@ -578,7 +578,17 @@ impl<'a> Teller<'a> {
     fn fix_now(&self, now: InTheWay<'_>) -> Fix {
         match now {
             InTheWay::Refused(reason) => self.fix_refused(reason),
-            InTheWay::Removed => elsewhere(
+            InTheWay::Removed(Some(now)) => elsewhere(
+                WhoFixes::AppKeeper,
+                format!(
+                    "{} was removed here, and there is another app with the name {} now. If that is the same one, added again, it has a client_id and a secret of its own, which have to be in its settings: \"GET {}/apps/{}\" shows the client_id.",
+                    self.the_app(),
+                    now.name,
+                    self.at(),
+                    now.name
+                ),
+            ),
+            InTheWay::Removed(None) => elsewhere(
                 WhoFixes::Admin,
                 format!(
                     "{} was removed here, and the audit log says by whom. If it is still needed, add it again. It gets a new client_id and a new secret then, which have to go into its settings.",
@@ -595,12 +605,70 @@ impl<'a> Teller<'a> {
         }
     }
 
-    /// Whether nothing but a new sign-in is needed, as far as this can tell.
+    /// Whether nothing but a new sign-in is needed. That is said only when the person may come in and the
+    /// app got its tokens as it is set now: since its secret was made anew it may still have the old one.
     fn nothing_is_wrong(&self) -> &'static str {
-        match self.found.opens {
-            Some(Ok(_)) => " Nothing is set up wrong.",
-            Some(Err(_)) | None => "",
+        match (&self.found.opens, self.found.works) {
+            (Some(Ok(_)), Some(_)) => " Nothing is set up wrong.",
+            _ => "",
         }
+    }
+
+    /// What had ended the sign-in that the app came for.
+    fn what_ended(&self, attempt: Option<&Attempted>) -> String {
+        let (app, the_app, who, them) = (self.app(), self.the_app(), self.who(), self.them());
+        let Some((when, by)) = attempt.and_then(|attempt| attempt.ended) else {
+            return format!(
+                "What ended it is not known: this log does not say. It can be that {them} signed out of Hallkeep, which no organization is told, or that what let them in was taken away."
+            );
+        };
+        let when = at(when);
+        match by {
+            EndedBy::TokenTwice => format!(
+                "Hallkeep ended it at {when}, because {app} used a refresh token a second time, and one that is seen twice may have been stolen."
+            ),
+            EndedBy::Code(RequestFault::CodeUsed) => format!(
+                "Hallkeep ended it at {when}, because {app} came twice with the same code, and one that is seen twice may have been stolen."
+            ),
+            EndedBy::Code(why) => format!(
+                "Hallkeep ended it at {when}, because what {app} sent with its code was wrong ({}).",
+                why.code()
+            ),
+            EndedBy::SignedOut => format!(
+                "{who} was signed out of {app} at {when}: by signing out there, or because {app} gave its token back."
+            ),
+            EndedBy::AppOff => {
+                format!("{the_app} was turned off at {when}, which ends every sign-in to it.")
+            }
+            EndedBy::MembershipEnded => format!(
+                "The membership of {who} ended at {when}, and with it every sign-in through this organization."
+            ),
+            EndedBy::AccessTaken => format!(
+                "Access to {app} was taken from {them} at {when}, which ends a sign-in when nothing else lets them in."
+            ),
+        }
+    }
+
+    /// The app came for a sign-in that was over. What to do is for what ended it.
+    fn fix_over(&self, attempt: Option<&Attempted>) -> Option<Fix> {
+        let app = self.app();
+        let more = match attempt.and_then(|attempt| attempt.ended) {
+            Some((_, EndedBy::TokenTwice)) => return self.fix(&Cause::Replayed, attempt),
+            Some((_, EndedBy::Code(why))) => {
+                return self.fix(&Cause::Request(why, Some(AskedAt::Token)), attempt);
+            }
+            Some((_, EndedBy::SignedOut)) => format!(
+                " If nobody signed out of it, look in the log of {app} at that time why it did."
+            ),
+            Some((_, EndedBy::AppOff | EndedBy::MembershipEnded | EndedBy::AccessTaken)) => {
+                self.nothing_is_wrong().to_owned()
+            }
+            None => format!(
+                " If it goes on and nobody signs out, look in the log of {app} what it did before."
+            ),
+        };
+        let detail = format!("Open {app} again and sign in.{more}");
+        Some(elsewhere(WhoFixes::Person, detail))
     }
 
     /// When the app got somebody in after this, which it could not have with what is wrong here.
@@ -790,7 +858,7 @@ impl<'a> Teller<'a> {
     /// other is not told what the app sent.
     fn is_all_told(&self) -> bool {
         let app = self.found.app.as_ref();
-        app.is_none_or(|app| matches!(app.state, AppState::Own(_) | AppState::Removed))
+        app.is_none_or(|app| matches!(app.state, AppState::Own(_) | AppState::Removed(_)))
     }
 
     fn why(&self, cause: &Cause, attempt: Option<&Attempted>) -> String {
@@ -872,7 +940,8 @@ impl<'a> Teller<'a> {
                     "{the_app} came twice with the same code. A code that is seen twice may have been stolen, so Hallkeep ended the sign-in that came of it."
                 ),
                 RequestFault::CodeOver => format!(
-                    "The sign-in had ended before {app} came for its tokens, as when {them} signs out in between."
+                    "The sign-in had ended before {app} came for its tokens. {}",
+                    self.what_ended(attempt)
                 ),
                 RequestFault::CodeRedirectAddress => format!(
                     "When it came for its tokens, {app} named another address than the one that the code was sent to."
@@ -898,7 +967,8 @@ impl<'a> Teller<'a> {
                     "{who} signed in to {app} longer ago than this organization takes, so {app} gets no new tokens for it."
                 ),
                 RequestFault::RefreshOver => format!(
-                    "The sign-in to {app} has ended, so it gets no new tokens for it. That is so when {them} signs out, or when what let them in is taken away."
+                    "The sign-in to {app} has ended, so it gets no new tokens for it. {}",
+                    self.what_ended(attempt)
                 ),
                 RequestFault::RefreshScope => format!(
                     "{the_app} asked for more with its refresh token than it was given when {them} signed in."
@@ -935,7 +1005,7 @@ impl<'a> Teller<'a> {
         match reason {
             Reason::Disabled => format!("{who} is disabled in this whole Hallkeep."),
             Reason::AppOff => match self.found.app.as_ref().map(|app| &app.state) {
-                Some(AppState::Removed | AppState::Gone) => {
+                Some(AppState::Removed(_) | AppState::Gone) => {
                     format!("{the_app} was turned off or removed, so nobody gets in.")
                 }
                 Some(AppState::OfAnother) => format!(
@@ -965,8 +1035,8 @@ impl<'a> Teller<'a> {
                     "{who} came through the login of an organization, which counts there and nowhere else."
                 ),
                 Missing::Method(ways) => format!(
-                    "This organization asks people to sign in with {}, and {who} signed in another way.",
-                    listed(ways.iter().map(|way| way_in(*way)))
+                    "This organization asked people to sign in with {}, and {who} signed in another way.",
+                    either(ways.iter().map(|way| way_in(*way)))
                 ),
                 Missing::SecondStep => format!(
                     "This organization asks for a second step after the password, and {who} has not done one."
@@ -1039,7 +1109,8 @@ impl<'a> Teller<'a> {
                 RequestFault::CodeUsed => keeper(format!(
                     "Open the app again, from its beginning. That is all when the page was loaded a second time. If it goes on, {app} sends each code twice: look for a request that is tried again, or for two servers that both answer."
                 )),
-                RequestFault::CodeOver | RequestFault::RefreshOver | RequestFault::RefreshExpired => {
+                RequestFault::CodeOver | RequestFault::RefreshOver => self.fix_over(attempt),
+                RequestFault::RefreshExpired => {
                     Some(elsewhere(WhoFixes::Person, format!("Open {app} again and sign in.{}", self.nothing_is_wrong())))
                 }
                 RequestFault::CodeRedirectAddress => keeper(format!(
@@ -1111,7 +1182,7 @@ impl<'a> Teller<'a> {
                     WhoFixes::OtherOrganization,
                     format!("Ask the organization that {app} belongs to to turn it on."),
                 ),
-                Some(AppState::Removed) => self.fix_now(InTheWay::Removed),
+                Some(AppState::Removed(now)) => self.fix_now(InTheWay::Removed(now.as_ref())),
                 Some(AppState::Gone) | None => self.fix_now(InTheWay::Gone),
             },
             Reason::NotAMember => self.fix_closed(),
@@ -1144,7 +1215,7 @@ impl<'a> Teller<'a> {
                 )
             }
             Reason::ProofMissing(missing) => {
-                let detail = match missing {
+                let detail = match &self.missing_now(missing) {
                     Missing::SignIn => {
                         format!("Open {app} again and sign in.{}", self.nothing_is_wrong())
                     }
@@ -1161,6 +1232,22 @@ impl<'a> Teller<'a> {
                 };
                 elsewhere(WhoFixes::Person, detail)
             }
+        }
+    }
+
+    /// The same by the rules that there are now, which can be others than those that it was held against.
+    fn missing_now(&self, then: &Missing) -> Missing {
+        let Some(now) = &self.found.rules else {
+            return then.clone();
+        };
+        match then {
+            Missing::Method(_) => Missing::Method(now.methods.clone()),
+            // Someone who had used a password, which may count no more, or be enough.
+            Missing::SecondStep if !now.methods.contains(&Way::Password) => {
+                Missing::Method(now.methods.clone())
+            }
+            Missing::SecondStep if !now.second_step => Missing::SignIn,
+            Missing::SecondStep | Missing::SignIn | Missing::AnotherWay => then.clone(),
         }
     }
 
@@ -1317,7 +1404,8 @@ impl<'a> Teller<'a> {
             return elsewhere(
                 WhoFixes::AppKeeper,
                 format!(
-                    "There is nothing to change here: {app} has got people in with an address that it has, last at {}. If {app} did send this, set the address there to {}, letter for letter. Only if {app} was moved since, look at the new address twice, because whoever answers there can sign in to {app} as your people. Then {add}",
+                    "{} gets people in with an address that it has here, last at {}, and the one that was sent is not among those. If {app} did send it by mistake, set the address there to {}, letter for letter. Only if {app} is to be reached at the one that was sent as well, look at that twice, because whoever answers there can sign in to {app} as your people. Then {add}",
+                    self.the_app(),
                     at(last),
                     compared.registered
                 ),
@@ -1639,10 +1727,15 @@ impl<'a> Teller<'a> {
             notes.push(Note::new(
                 "app_turned_away",
                 format!(
-                    "{} has also been turned away without it being known who came, at {} ({}). Anyone can send such a request in its name.",
+                    "{} has also been turned away without it being known who came, at {} ({}).{}",
                     self.the_app(),
                     at(one.at),
-                    cause.code()
+                    cause.code(),
+                    if self.could_be_anyones(one) {
+                        " Anyone can send such a request in its name."
+                    } else {
+                        ""
+                    }
                 ),
                 link(one),
             ));
@@ -1704,16 +1797,27 @@ const REDIRECT: &str = "redirect_addresses";
 
 /// Whether it is the app that has to do something else, whoever comes. The rest is between the person and
 /// the organization, and what is to be done about it is what stands in the way now.
-fn is_the_apps(cause: &Cause) -> bool {
+fn is_the_apps(cause: &Cause, attempt: Option<&Attempted>) -> bool {
     match cause {
         Cause::Refused(_) | Cause::Opened => false,
         Cause::Replayed | Cause::NotFetched => true,
         Cause::Request(why, _) => match why {
             RequestFault::SomeoneElse
             | RequestFault::WayOfSignIn
-            | RequestFault::CodeOver
-            | RequestFault::RefreshExpired
-            | RequestFault::RefreshOver => false,
+            | RequestFault::RefreshExpired => false,
+            RequestFault::CodeOver | RequestFault::RefreshOver => {
+                match attempt.and_then(|attempt| attempt.ended) {
+                    Some((_, EndedBy::TokenTwice | EndedBy::Code(_))) => true,
+                    Some((
+                        _,
+                        EndedBy::SignedOut
+                        | EndedBy::AppOff
+                        | EndedBy::MembershipEnded
+                        | EndedBy::AccessTaken,
+                    ))
+                    | None => false,
+                }
+            }
             RequestFault::AppUnknown
             | RequestFault::AppNotProven
             | RequestFault::RedirectAddress

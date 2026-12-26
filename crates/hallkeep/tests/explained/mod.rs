@@ -186,6 +186,12 @@ impl World {
         self.wiki.code(&page)
     }
 
+    /// One of a sign-in that goes on.
+    async fn code_for_tokens(&mut self) -> String {
+        let page = self.asks(&[("scope", OFFLINE)]).await;
+        self.wiki.code(&page)
+    }
+
     async fn exchange(&mut self, code: &str, changes: &[(&str, &str)]) -> Page {
         self.wiki.exchange(&self.server, code, changes).await
     }
@@ -597,6 +603,11 @@ fn reasons() -> [Reason; 9] {
 impl World {
     async fn run(&self, sql: &str) {
         self.server.database.run(sql).await;
+    }
+
+    async fn own_organization_named(&self, name: &str) -> String {
+        let named = format!("SELECT id FROM organizations WHERE name = '{name}'");
+        self.server.database.value(named).await
     }
 
     async fn own_organization(&self) -> String {
@@ -1189,7 +1200,10 @@ async fn nothing_is_to_be_changed_about_an_app_that_works() {
     for (why, shown) in [
         (RequestFault::PkceMissing, "with PKCE, last at"),
         (RequestFault::AppNotProven, "the right secret, last at"),
-        (RequestFault::RedirectAddress, "with an address that it has"),
+        (
+            RequestFault::RedirectAddress,
+            "the one that was sent is not among those",
+        ),
     ] {
         world.is_set_anew();
         let reference = reference_in(&world.does(why).await).unwrap();
@@ -1214,9 +1228,17 @@ async fn nothing_is_to_be_changed_about_an_app_that_works() {
             after.has(&[
                 "Robin Vega got into Wiki, last at",
                 "and not with this request",
-                "There is nothing to change here",
                 shown,
             ]);
+            // Someone whose own address it is can add it, and is told what that lets in.
+            if why == RequestFault::RedirectAddress {
+                after.has(&[
+                    "look at that twice, because whoever answers there can sign in",
+                    "add it to those that the app has",
+                ]);
+            } else {
+                after.has(&["There is nothing to change here"]);
+            }
         }
         let asked = world.helper.explain(ROBIN);
         assert_eq!(asked.code(), why.code());
@@ -1436,6 +1458,17 @@ async fn nobody_is_sent_to_themselves_for_an_app_they_removed() {
     let told = world.helper.explain(&no_access);
     assert_eq!(told.commands(), [""; 0], "{}", told.said);
     told.has(&["Wiki was removed", "add it again"]);
+    // Once that is done it is not said again.
+    world
+        .helper
+        .good("hallkeep app add wiki --title Wiki --redirect https://wiki.example.com/callback");
+    let told = world.helper.explain(&no_access);
+    assert_eq!(told.who_mends(), "app_keeper", "{}", told.said);
+    told.has(&[
+        "another app with the name wiki now",
+        "hallkeep app show wiki",
+    ]);
+    assert!(!told.said.contains("add it again"), "{}", told.said);
 }
 
 #[tokio::test]
@@ -1456,6 +1489,251 @@ async fn what_ended_the_sign_in_is_what_is_mended() {
     // It is what stands in the way now, and once that is done the same person gets in.
     world.helper.mends(&told);
     world.tokens().await;
+}
+
+const NOT_WRONG: &str = "Nothing is set up wrong";
+
+/// What ended the sign-in is looked for in the log, and what there is to do is for that. An app that ends
+/// its own sign-ins would do so again.
+#[tokio::test]
+async fn an_app_that_ends_its_own_sign_ins_is_not_told_that_nothing_is_wrong() {
+    let mut world = World::new().await;
+    let first = world.tokens().await;
+    let second = world.wiki.next(&world.server, &first).await;
+    let third = world.wiki.next(&world.server, &second).await;
+    world.refresh(&first, &[]).await;
+    let page = world.refresh(&third, &[]).await;
+    for asked in [ROBIN, &reference_in(&page).unwrap()] {
+        let told = world.helper.explain(asked);
+        assert_eq!(
+            (told.code(), told.who_mends()),
+            ("refresh_over", "app_keeper")
+        );
+        told.has(&[
+            "Wiki used a refresh token a second time",
+            "never use the old one",
+        ]);
+        assert!(!told.said.contains(NOT_WRONG), "{}", told.said);
+        assert!(!told.said.contains("signed out"), "{}", told.said);
+    }
+    // It is still the app's to mend when something else stands in the way as well.
+    world.run("DELETE FROM access").await;
+    let told = world.helper.explain(&reference_in(&page).unwrap());
+    told.has(&["never use the old one", "it would stop at something else"]);
+    world.run("DELETE FROM admissions").await;
+    world
+        .helper
+        .good("hallkeep access grant --app wiki --person robin@example.com");
+
+    // A code that came twice, and then the token that the first of them gave.
+    let code = world.code_for_tokens().await;
+    let tokens = world.exchange(&code, &[]).await.json();
+    world.exchange(&code, &[]).await;
+    let page = world.refresh(&tokens, &[]).await;
+    let told = world.helper.explain(&reference_in(&page).unwrap());
+    assert_eq!(
+        (told.code(), told.who_mends()),
+        ("refresh_over", "app_keeper")
+    );
+    told.has(&["came twice with the same code", "sends each code twice"]);
+    assert!(!told.said.contains(NOT_WRONG), "{}", told.said);
+}
+
+/// Every fault that ends what came of a code is found again as what ended it, and no other does.
+#[tokio::test]
+async fn a_code_that_was_wrong_is_what_ended_the_sign_in() {
+    let mut world = World::new().await;
+    let slash = format!("{}/", world.wiki.redirect);
+    let other = VERIFIER.to_lowercase();
+    let without = [("code_challenge", ""), ("code_challenge_method", "")];
+    for why in RequestFault::ALL {
+        let wrong: &[(&str, &str)] = match why {
+            RequestFault::CodeRedirectAddress => &[("redirect_uri", &slash)],
+            RequestFault::VerifierWrong => &[("code_verifier", &other)],
+            // The app sends one all the same.
+            RequestFault::VerifierNotExpected => &[],
+            // It ends what came of it as well, and is above.
+            RequestFault::CodeUsed => continue,
+            _ => {
+                assert!(!why.ends_the_sign_in(), "{why:?}");
+                continue;
+            }
+        };
+        assert!(why.ends_the_sign_in(), "{why:?}");
+        let pkce = why != RequestFault::VerifierNotExpected;
+        world
+            .helper
+            .good(&format!("hallkeep app change wiki --pkce {pkce}"));
+        let page = world.asks(if pkce { &[] } else { &without }).await;
+        let code = world.wiki.code(&page);
+        let page = world.exchange(&code, wrong).await;
+        let first = world.helper.explain(&reference_in(&page).unwrap());
+        assert_eq!(first.code(), why.code());
+        let page = world.exchange(&code, &[]).await;
+        let told = world.helper.explain(&reference_in(&page).unwrap());
+        assert_eq!((told.code(), told.who_mends()), ("code_over", "app_keeper"));
+        told.has(&[&format!("was wrong ({})", why.code())]);
+        assert_eq!(told.json["fix"], first.json["fix"], "{}", told.said);
+    }
+}
+
+/// What people and admins do. It is told by what the log has, and where that has nothing it is said that
+/// it is not known: that someone signed out of Hallkeep is theirs alone.
+#[tokio::test]
+async fn what_ended_a_sign_in_is_told_as_far_as_the_log_has_it() {
+    let mut world = World::new().await;
+    let (off, on) = (
+        "hallkeep app change wiki --enabled false",
+        "hallkeep app change wiki --enabled true",
+    );
+    let (take, give) = (
+        "hallkeep access remove --app wiki --person robin@example.com",
+        "hallkeep access grant --app wiki --person robin@example.com",
+    );
+    for (typed, says) in [
+        (vec![off, on], "Wiki was turned off at "),
+        (vec![take, give], "Access to Wiki was taken from Robin Vega"),
+        // The first of them left nothing to end.
+        (vec![off, on, take, give], "Wiki was turned off at "),
+        // It may not have ended this one, and then that the app was turned off did.
+        (vec![take, give, off, on], "Wiki was turned off at "),
+    ] {
+        let tokens = world.tokens().await;
+        for line in &typed {
+            world.helper.good(line);
+        }
+        let page = world.refresh(&tokens, &[]).await;
+        // The app works as it is set now.
+        world.tokens().await;
+        let told = world.helper.explain(&reference_in(&page).unwrap());
+        assert_eq!((told.code(), told.who_mends()), ("refresh_over", "person"));
+        told.has(&[says, "Open Wiki again and sign in", NOT_WRONG]);
+    }
+
+    // Before anybody came for tokens again nothing shows that the app is set right.
+    let tokens = world.tokens().await;
+    world.helper.good(take);
+    world.helper.good(give);
+    let page = world.refresh(&tokens, &[]).await;
+    world.helper.good("hallkeep app new-secret wiki");
+    let told = world.helper.explain(&reference_in(&page).unwrap());
+    assert!(!told.said.contains(NOT_WRONG), "{}", told.said);
+}
+
+#[tokio::test]
+async fn signing_out_is_told_when_it_was_out_of_the_app() {
+    let mut world = World::new().await;
+    // There, or by the app, which can go on with what it gave back.
+    for by_the_app in [false, true] {
+        let mut elsewhere = world.elsewhere().await;
+        let tokens = world.wiki.open(&world.server, &mut elsewhere).await;
+        if by_the_app {
+            let token = tokens["refresh_token"].as_str().unwrap();
+            let page = world.wiki.revoke(&world.server, token).await;
+            assert_eq!(page.status, 200, "{}", page.body);
+        } else {
+            let path = world.wiki.signing_out(&tokens, &[]);
+            assert_eq!(elsewhere.get(&path).await.status, 303);
+        }
+        let page = world.refresh(&tokens, &[]).await;
+        let told = world.helper.explain(&reference_in(&page).unwrap());
+        assert_eq!(told.code(), "refresh_over");
+        told.has(&[
+            "Robin Vega was signed out of Wiki at",
+            "If nobody signed out",
+        ]);
+        assert!(!told.said.contains(NOT_WRONG), "{}", told.said);
+    }
+    for why in [RequestFault::RefreshOver, RequestFault::CodeOver] {
+        let page = world.does(why).await;
+        let told = world.helper.explain(&reference_in(&page).unwrap());
+        assert_eq!(told.code(), why.code());
+        told.has(&["is not known", "which no organization is told"]);
+        assert!(!told.said.contains(NOT_WRONG), "{}", told.said);
+    }
+}
+
+/// The rules can be others by the time somebody asks.
+#[tokio::test]
+async fn how_to_sign_in_is_said_by_the_rules_of_now() {
+    let world = World::new().await;
+    let asked = async |by: SignedInBy| {
+        let mut browser = world.signed_in_by(by).await;
+        reference_in(&world.sees_no(&mut browser).await).unwrap()
+    };
+    let method = asked(SignedInBy::EmailCode).await;
+    let second = asked(SignedInBy::Password).await;
+    let told = world.helper.explain(&method);
+    told.has(&["use a passkey or a password."]);
+    world
+        .helper
+        .explain(&second)
+        .has(&["opens after a second step"]);
+    world.helper.good("hallkeep rules change --method passkey");
+    for reference in [&method, &second] {
+        let told = world.helper.explain(reference);
+        told.has(&["use a passkey."]);
+        let fix = told.json["fix"]["detail"].as_str().unwrap();
+        assert!(!fix.contains("password") && !fix.contains("authenticator"));
+    }
+    let rules = "hallkeep rules change --method passkey --method password --second-step false";
+    world.helper.good(rules);
+    let told = world.helper.explain(&second);
+    told.has(&["Open Wiki again and sign in."]);
+    assert!(!told.said.contains("after a second step"), "{}", told.said);
+}
+
+/// An app that had shown its secret is not said to be anyone.
+#[tokio::test]
+async fn what_only_the_app_can_have_sent_is_told_as_its_own() {
+    let mut world = World::new().await;
+    const ANYONE: &str = "Anyone can send";
+    world.does(RequestFault::RefreshNotAllowed).await;
+    let told = world.helper.explain(ROBIN);
+    told.has(&["also been turned away", "(refresh_not_allowed)."]);
+    assert!(!told.said.contains(ANYONE), "{}", told.said);
+    world.is_set_anew();
+    world.wiki.secret = Some("a wrong one".to_owned());
+    world.does(RequestFault::CodeUnknown).await;
+    let told = world.helper.explain(ROBIN);
+    told.has(&["(app_not_proven)", ANYONE]);
+}
+
+/// When neither of the organizations that somebody could come through is the app's own, nobody is told
+/// who it was, and least of all the app's own.
+#[tokio::test]
+async fn whoever_could_come_through_two_others_is_told_to_nobody() {
+    let mut world = World::new().await;
+    second_organization(&world.server, &world.wiki).await;
+    world
+        .run(
+            "INSERT INTO organizations (id, name, title)
+            VALUES (gen_random_uuid(), 'eastwind', 'Eastwind');
+            INSERT INTO memberships (id, organization_id, person_id, name, address)
+            SELECT gen_random_uuid(), o.id, p.id, p.name, 'robin@example.com'
+            FROM organizations o, people p WHERE o.name = 'eastwind' AND p.name = 'Robin Vega';
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+            SELECT a.organization_id, a.id, o.id FROM apps a, organizations o
+            WHERE a.name = 'wiki' AND o.name = 'eastwind';
+            INSERT INTO access (id, organization_id, app_id, membership_id)
+            SELECT gen_random_uuid(), m.organization_id, a.id, m.id
+            FROM memberships m JOIN organizations o ON o.id = m.organization_id, apps a
+            WHERE o.name = 'eastwind' AND a.name = 'wiki'",
+        )
+        .await;
+    let own = world.own_organization_named("northwind-dental").await;
+    world
+        .helper
+        .good(&format!("hallkeep app close wiki --to {own}"));
+    let page = world.does(RequestFault::RedirectAddress).await;
+    let reference = reference_in(&page).unwrap();
+    let kept = format!(
+        "SELECT string_agg(o.name || ' ' || (l.actor_id IS NOT NULL), ', ')
+        FROM audit_log l JOIN organizations o ON o.id = l.organization_id
+        WHERE l.reference = '{reference}'"
+    );
+    let kept = world.server.database.value(kept).await;
+    assert_eq!(kept, "northwind-dental false");
 }
 
 /// The same for whatever else took it away. The app's own mistake is still told as that.
@@ -1861,6 +2139,17 @@ async fn a_test_sign_in_finds_what_the_app_asks_for_wrongly() {
         .helper
         .good(&format!("hallkeep try wiki --sent '{ISSUER}{sent}'"));
     assert!(said.contains("Wiki sent redirect_url. "), "{said}");
+    // What the link does not have is said beside it.
+    let sent = world.wiki.asking(&[("id_token_hint", "eyJ")]) + "&client_id=other";
+    let said = world
+        .helper
+        .good(&format!("hallkeep try wiki --sent '{ISSUER}{sent}'"));
+    for part in [
+        "sent its client_id twice",
+        "whether that is you is not looked at",
+    ] {
+        assert!(said.contains(part), "{said}");
+    }
     let sent = world.wiki.asking(&[]);
     let link = world.try_link(&format!("--sent '{ISSUER}{sent}'"));
     let page = world.tries(&mut browser, &link).await;

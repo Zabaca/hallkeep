@@ -121,7 +121,7 @@ impl Tokens for Store {
     ) -> Result<bool> {
         self.as_person(person, |mut tx| async move {
             let row = sqlx::query(
-                "SELECT s.organization_id, s.membership_id, a.id, a.name::text, a.title::text
+                "SELECT s.organization_id, s.membership_id, s.sid, a.id, a.name::text, a.title::text
                 FROM app_sessions s LEFT JOIN apps a ON a.id = s.app_id
                 WHERE s.person_id = $1 AND s.id = $2",
             )
@@ -144,7 +144,8 @@ impl Tokens for Store {
                     name: row.try_get("name")?,
                     title: row.try_get("title")?,
                 };
-                let event = Event::AppSignedOut { app };
+                let sign_in = row.try_get("sid")?;
+                let event = Event::AppSignedOut { app, sign_in };
                 tx.record(Some(place), None, &event).await?;
             }
             Ok((tx, true))
@@ -786,13 +787,15 @@ mod tests {
         assert_eq!(end(a.member.person).await, Ok(false));
         assert_eq!(told(&fixture).await, sign_in.of.sid.to_string());
         let log = format!(
-            "SELECT string_agg(concat_ws(' ', actor, details #>> '{{app,title}}'), ', ')
+            "SELECT string_agg(concat_ws(' ', actor, details #>> '{{app,title}}',
+                details ->> 'sign_in'), ', ')
             FROM audit_log WHERE kind = 'app_signed_out' AND organization_id = '{}'
                 AND actor_id = '{}'",
             a.organization,
             a.member.membership.as_uuid()
         );
-        assert_eq!(fixture.database.value(log).await, "person Wiki");
+        let written = format!("person Wiki {}", sign_in.of.sid);
+        assert_eq!(fixture.database.value(log).await, written);
     }
 
     /// What ends a sign-in to an app, whoever does it.

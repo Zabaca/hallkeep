@@ -19,8 +19,8 @@ use time::OffsetDateTime;
 
 use crate::oidc::without_port;
 use crate::{
-    Acting, App, AppId, Event, MembershipId, Mention, Missing, Named, Proven, Reason, Ref,
-    RequestFault, Storage,
+    Acting, App, AppId, Change, Event, Holder, MembershipId, Mention, Missing, Named, Proven,
+    Reason, Ref, RequestFault, Rules, Storage,
 };
 
 /// What `oidc` needs of the database to write it down, and the API to tell it.
@@ -72,6 +72,8 @@ pub struct SignInFound {
     /// When an app last came for the tokens of a sign-in of this person to it and got them, however it
     /// was set then: they were in. None when that was too long ago to be known.
     pub got_in: Option<OffsetDateTime>,
+    /// What the organization asks of people who sign in, now. None without a person.
+    pub rules: Option<Rules>,
 }
 
 /// Something that was tried and is in the log.
@@ -84,6 +86,58 @@ pub struct Attempted {
     /// When the app was given a code for the same sign-in, and what the person had proven.
     pub opened: Option<(OffsetDateTime, Vec<Proven>)>,
     pub fetched: Fetched,
+    /// What had ended the sign-in, and when, for an app that came once it was over. None when the log
+    /// does not say.
+    pub ended: Option<(OffsetDateTime, EndedBy)>,
+}
+
+/// What ended a sign-in to an app, as far as an organization's log has it. That somebody signed out of
+/// Hallkeep is theirs alone and in none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EndedBy {
+    /// The app used a refresh token a second time.
+    TokenTwice,
+    /// The app sent a code in a way that ends what comes of it ([`RequestFault::ends_the_sign_in`]).
+    Code(RequestFault),
+    /// The person signed out in the app, or the app gave up what it had.
+    SignedOut,
+    AppOff,
+    MembershipEnded,
+    /// Access was taken from the person. It is what ended the sign-in unless something else let them in.
+    AccessTaken,
+}
+
+impl EndedBy {
+    /// Whether the log has it because the sign-in ended with it. The others are about the person or the
+    /// app, and name no sign-in.
+    pub fn is_of_the_sign_in(self) -> bool {
+        match self {
+            Self::TokenTwice | Self::Code(_) | Self::SignedOut => true,
+            Self::AppOff | Self::MembershipEnded | Self::AccessTaken => false,
+        }
+    }
+
+    /// None for what ends no sign-in, and for what leaves open whether it ended one of this person's, such
+    /// as the end of a group.
+    pub fn of(event: &Event) -> Option<Self> {
+        match event {
+            Event::RefreshReplayed { .. } => Some(Self::TokenTwice),
+            Event::AppRequestRefused { why, .. } if why.ends_the_sign_in() => {
+                Some(Self::Code(*why))
+            }
+            Event::AppSignedOut { .. } => Some(Self::SignedOut),
+            Event::AppChanged { changes, .. } => {
+                let is_off = |one: &Change| one.field == "enabled" && one.to == "false";
+                changes.iter().any(is_off).then_some(Self::AppOff)
+            }
+            Event::MembershipEnded { .. } => Some(Self::MembershipEnded),
+            Event::AccessTaken {
+                from: Holder::Person(_),
+                ..
+            } => Some(Self::AccessTaken),
+            _ => None,
+        }
+    }
 }
 
 /// Whether an app exchanged its code. It is read from the sign-in that hangs on the code, so nothing
@@ -113,7 +167,8 @@ pub enum AppState {
     /// It belongs to another one and is open to this.
     OfAnother,
     /// It belonged to the organization, which removed it.
-    Removed,
+    /// Another one can have its name by now, which is mostly the same app, added again.
+    Removed(Option<Mention<AppId>>),
     /// It is not here any more. Whether it was removed or is only closed to this organization is not
     /// known.
     Gone,
@@ -314,6 +369,39 @@ impl RequestFault {
             Self::TokenOfAnotherApp => "token_of_another_app",
             Self::SignOutAddress => "sign_out_address",
             Self::SignOutHint => "sign_out_hint",
+        }
+    }
+
+    /// Whether what came of the code is over with it, because somebody else may have the code.
+    pub fn ends_the_sign_in(self) -> bool {
+        match self {
+            Self::CodeUsed
+            | Self::CodeRedirectAddress
+            | Self::VerifierWrong
+            | Self::VerifierNotExpected => true,
+            Self::AppUnknown
+            | Self::AppNotProven
+            | Self::RedirectAddress
+            | Self::Unreadable
+            | Self::NotSupported
+            | Self::Scope
+            | Self::PkceMissing
+            | Self::PkceMethod
+            | Self::SomeoneElse
+            | Self::WayOfSignIn
+            | Self::CodeUnknown
+            | Self::CodeOfAnotherApp
+            | Self::CodeExpired
+            | Self::CodeOver
+            | Self::RefreshNotAllowed
+            | Self::RefreshUnknown
+            | Self::RefreshOfAnotherApp
+            | Self::RefreshExpired
+            | Self::RefreshOver
+            | Self::RefreshScope
+            | Self::TokenOfAnotherApp
+            | Self::SignOutAddress
+            | Self::SignOutHint => false,
         }
     }
 
