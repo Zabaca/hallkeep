@@ -635,7 +635,7 @@ impl Tx<InOrganization> {
     ) -> Result<Listed<Invitation>> {
         let rows = sqlx::query(select_invitations!(
             "AND ($2::uuid IS NULL OR i.id > $2)
-            AND ($4::text IS NULL OR lower(i.address COLLATE \"C\") = lower($4 COLLATE \"C\"))
+            AND ($4::text IS NULL OR i.address_key = lower($4 COLLATE \"C\"))
             AND ($5::text IS NULL OR $5 = CASE
                 WHEN i.used_at IS NOT NULL THEN 'accepted'
                 WHEN i.revoked_at IS NOT NULL THEN 'ended'
@@ -857,7 +857,7 @@ impl Tx<InOrganization> {
     async fn may_be_invited(&mut self, address: &str, now: OffsetDateTime) -> Result<()> {
         let member: Option<Uuid> = sqlx::query_scalar(
             "SELECT id FROM memberships WHERE organization_id = $1 AND ended_at IS NULL
-                AND lower(address COLLATE \"C\") = lower($2 COLLATE \"C\") ORDER BY id LIMIT 1",
+                AND address_key = lower($2 COLLATE \"C\") ORDER BY id LIMIT 1",
         )
         .bind(self.organization())
         .bind(address)
@@ -868,7 +868,7 @@ impl Tx<InOrganization> {
         }
         let open: Option<Uuid> = sqlx::query_scalar(
             "SELECT id FROM invitations WHERE organization_id = $1
-                AND lower(address COLLATE \"C\") = lower($2 COLLATE \"C\")
+                AND address_key = lower($2 COLLATE \"C\")
                 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > $3
             ORDER BY id LIMIT 1",
         )
@@ -889,7 +889,7 @@ impl Tx<InOrganization> {
         let left: Option<(Uuid, String)> = sqlx::query_as(
             "SELECT id, name::text FROM memberships WHERE organization_id = $1
                 AND ended_at IS NOT NULL
-                AND lower(address COLLATE \"C\") = lower($2 COLLATE \"C\")
+                AND address_key = lower($2 COLLATE \"C\")
             ORDER BY ended_at DESC, id LIMIT 1",
         )
         .bind(self.organization())
@@ -968,14 +968,14 @@ impl Tx<InOrganization> {
             FROM (SELECT (i.created_at > $3)::integer + CASE
                     WHEN coalesce(j.done_at, j.next_at) > $3 THEN least(j.unsure, $4)
                     ELSE 0 END AS letters,
-                lower(i.address COLLATE \"C\") = lower($2 COLLATE \"C\") AS is_to_one
+                i.address_key = lower($2 COLLATE \"C\") AS is_to_one
                 FROM invitations i
                 LEFT JOIN jobs j ON j.organization_id = i.organization_id AND j.id = i.letter_id
                 WHERE i.organization_id = $1 AND i.counted AND i.created_at > $5
                 UNION ALL
                 SELECT 1, EXISTS (SELECT FROM memberships m WHERE m.organization_id = $1
                     AND m.id::text = l.details #>> '{member,id}'
-                    AND lower(m.address COLLATE \"C\") = lower($2 COLLATE \"C\"))
+                    AND m.address_key = lower($2 COLLATE \"C\"))
                 FROM audit_log l
                 WHERE l.organization_id = $1 AND l.kind = 'recovery_started' AND l.at > $3) sent",
         )
@@ -1257,7 +1257,7 @@ impl Tx<System> {
     async fn signs_in(&mut self, address: &str) -> Result<bool> {
         let there = sqlx::query_scalar(
             "SELECT EXISTS (SELECT FROM person_emails
-                WHERE lower(address COLLATE \"C\") = lower($1 COLLATE \"C\")
+                WHERE address_key = lower($1 COLLATE \"C\")
                     AND verified_at IS NOT NULL)",
         );
         Ok(there.bind(address).fetch_one(self.connection()).await?)
@@ -1281,7 +1281,7 @@ impl Tx<AsPerson> {
     pub(crate) async fn has_address(&mut self, address: &str, given: bool) -> Result<()> {
         sqlx::query(
             "WITH known AS (UPDATE person_emails SET given = given OR $4 WHERE person_id = $2
-                AND lower(address COLLATE \"C\") = lower($3 COLLATE \"C\") RETURNING id)
+                AND address_key = lower($3 COLLATE \"C\") RETURNING id)
             INSERT INTO person_emails (id, person_id, address, given) SELECT $1, $2, $3, $4
             WHERE NOT EXISTS (SELECT FROM known)",
         )
@@ -1299,7 +1299,7 @@ impl Tx<AsPerson> {
     async fn gives_no_more(&mut self, address: &str) -> Result<()> {
         sqlx::query(
             "UPDATE person_emails SET given = false WHERE person_id = $1
-                AND lower(address COLLATE \"C\") = lower($2 COLLATE \"C\")",
+                AND address_key = lower($2 COLLATE \"C\")",
         )
         .bind(self.person())
         .bind(address)
@@ -1339,7 +1339,7 @@ impl Tx<AsPerson> {
     ) -> Result<Self> {
         sqlx::query(
             "UPDATE person_emails SET verified_at = NULL WHERE person_id = $1
-                AND lower(address COLLATE \"C\") = lower($2 COLLATE \"C\")",
+                AND address_key = lower($2 COLLATE \"C\")",
         )
         .bind(self.person())
         .bind(address)
@@ -1351,7 +1351,7 @@ impl Tx<AsPerson> {
         // Not those by which somebody else shows that it is theirs.
         sqlx::query(
             "UPDATE email_codes SET used_at = $3 WHERE used_at IS NULL
-                AND lower(address COLLATE \"C\") = lower($1 COLLATE \"C\")
+                AND address_key = lower($1 COLLATE \"C\")
                 AND (person_id IS NULL OR person_id = $2)",
         )
         .bind(address)

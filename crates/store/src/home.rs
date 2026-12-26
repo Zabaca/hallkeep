@@ -60,7 +60,7 @@ impl Tx<AsPerson> {
             "SELECT coalesce(e.id, m.id), m.address::text, o.title::text FROM memberships m
             JOIN organizations o ON o.id = m.organization_id
             LEFT JOIN person_emails e ON e.person_id = m.person_id
-                AND lower(e.address COLLATE \"C\") = lower(m.address COLLATE \"C\")
+                AND e.address_key = m.address_key
             WHERE m.person_id = $1 AND m.ended_at IS NULL AND e.verified_at IS NULL
                 AND m.organization_id = ANY($2)
             ORDER BY o.title, m.id",

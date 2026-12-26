@@ -456,7 +456,7 @@ impl Tx<AsPerson> {
                     AS subject,
                 (SELECT e.address::text FROM person_emails e
                     WHERE e.person_id = p.id AND e.verified_at IS NOT NULL
-                        AND lower(e.address COLLATE \"C\") = lower(m.address COLLATE \"C\")
+                        AND e.address_key = m.address_key
                     ORDER BY e.id LIMIT 1) AS address
             FROM people p
             LEFT JOIN memberships m ON m.organization_id = $3 AND m.person_id = p.id

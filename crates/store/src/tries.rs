@@ -414,7 +414,7 @@ impl Store {
             let theirs: bool = sqlx::query_scalar(
                 "SELECT EXISTS (SELECT FROM person_emails WHERE person_id = $1
                     AND verified_at IS NOT NULL
-                    AND lower(address COLLATE \"C\") = lower($2 COLLATE \"C\"))",
+                    AND address_key = lower($2 COLLATE \"C\"))",
             )
             .bind(whose.as_uuid())
             .bind(address)

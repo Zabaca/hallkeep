@@ -252,7 +252,7 @@ impl Store {
             sqlx::query(
                 "UPDATE person_emails SET verified_at = $3 WHERE verified_at IS NULL AND id = (
                     SELECT id FROM person_emails WHERE person_id = $1
-                        AND lower(address COLLATE \"C\") = lower($2 COLLATE \"C\")
+                        AND address_key = lower($2 COLLATE \"C\")
                     ORDER BY id LIMIT 1)",
             )
             .bind(one.person.as_uuid())
@@ -332,19 +332,19 @@ impl Tx<System> {
         let rows = sqlx::query(
             "SELECT m.person_id, m.id AS member_id, m.name::text AS member_name,
                 o.id, o.name::text, o.title::text,
-                lower(m.address COLLATE \"C\") = lower($1 COLLATE \"C\") AS shows_it,
+                m.address_key = lower($1 COLLATE \"C\") AS shows_it,
                 m.ended_at IS NOT NULL AS has_left,
                 EXISTS (SELECT FROM person_emails g WHERE g.person_id = m.person_id
-                    AND lower(g.address COLLATE \"C\") = lower($1 COLLATE \"C\") AND g.given) AS gave_it,
+                    AND g.address_key = lower($1 COLLATE \"C\") AND g.given) AS gave_it,
                 EXISTS (SELECT FROM person_emails v WHERE v.person_id = m.person_id
-                    AND lower(v.address COLLATE \"C\") = lower($1 COLLATE \"C\")
+                    AND v.address_key = lower($1 COLLATE \"C\")
                     AND v.verified_at IS NOT NULL) AS is_verified
             FROM memberships m JOIN organizations o ON o.id = m.organization_id
             WHERE (m.ended_at IS NULL OR $2) AND m.person_id IN (
                 SELECT person_id FROM person_emails
-                WHERE lower(address COLLATE \"C\") = lower($1 COLLATE \"C\")
+                WHERE address_key = lower($1 COLLATE \"C\")
                 UNION SELECT person_id FROM memberships
-                WHERE lower(address COLLATE \"C\") = lower($1 COLLATE \"C\") AND ended_at IS NULL)
+                WHERE address_key = lower($1 COLLATE \"C\") AND ended_at IS NULL)
             ORDER BY m.person_id, o.name",
         )
         .bind(address)
@@ -385,7 +385,7 @@ impl Tx<InOrganization> {
     ) -> Result<Listed<Member>> {
         let rows = sqlx::query(select_members!(
             "AND ($2::uuid IS NULL OR m.id > $2)
-            AND ($4::text IS NULL OR lower(m.address COLLATE \"C\") = lower($4 COLLATE \"C\"))
+            AND ($4::text IS NULL OR m.address_key = lower($4 COLLATE \"C\"))
             AND ($5::uuid IS NULL OR EXISTS (SELECT FROM group_members i
                 WHERE i.organization_id = $1 AND i.group_id = $5 AND i.membership_id = m.id))
             AND ($6 OR m.ended_at IS NULL)

@@ -23,7 +23,9 @@ ALTER TABLE jobs ADD COLUMN unsure integer NOT NULL DEFAULT 0;
 -- For what is asked before one more is made: whether somebody is invited, and how many letters went out.
 DROP INDEX invitations_of_organization;
 CREATE INDEX invitations_of_organization ON invitations (organization_id, id);
-CREATE INDEX invitations_of_address ON invitations (organization_id, lower(address COLLATE "C"));
+ALTER TABLE invitations ADD COLUMN address_key text COLLATE "C" NOT NULL
+    GENERATED ALWAYS AS (lower(address COLLATE "C")) STORED;
+CREATE INDEX invitations_of_address ON invitations (organization_id, address_key);
 CREATE INDEX invitations_made ON invitations (organization_id, created_at);
 
 -- Whether the person gave the address: they typed it, or accepted an invitation to it. One that only an

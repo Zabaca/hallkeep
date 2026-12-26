@@ -4,9 +4,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use hallkeep_core::{
-    Decision, Failure, Invitations, KeyId, Made, Management, NewKey, NewPasskey, Proven,
-    RecoveryNeeds, Role, Sessions, SignInRefusal, SignIns, Whose, Work, decide_access,
-    decide_fully_signed_in, decide_inside, decide_key,
+    Attempt, Decision, Failure, Invitations, KeyId, Made, Management, NewInvitation, NewKey,
+    NewLink, NewPasskey, Proven, RecoveryNeeds, Role, Sessions, SignInRefusal, SignIns, Try, Whose,
+    Work, decide_access, decide_fully_signed_in, decide_inside, decide_key,
 };
 use time::Duration;
 use tokio::task::JoinSet;
@@ -1583,4 +1583,101 @@ async fn no_key_that_is_made_meanwhile_outlasts_a_recovery() {
     // Each of them was in the middle of it.
     assert!(thieves.join_all().await.into_iter().all(|refused| refused));
     assert_eq!(store.own_keys(person, now()).await, Ok(vec![]));
+}
+
+/// Behind the walls Postgres uses an index only for what it knows to tell nothing of the rows that are
+/// hidden, so a look-up that is right can still read everybody's. Then it is slow where many belong, and
+/// whoever comes in a rush is turned away.
+#[tokio::test]
+async fn whoever_is_looked_up_by_an_address_is_found_without_reading_everybody() {
+    let fixture = Fixture::create().await;
+    let a = &fixture.a;
+    let fill = format!(
+        "SET session_replication_role = replica;
+        INSERT INTO people (id, name) SELECT gen_random_uuid(), 'many-' || n
+            FROM generate_series(1, 50000) n;
+        INSERT INTO person_emails (id, person_id, address, verified_at)
+            SELECT gen_random_uuid(), id, name || '@Example.com', now() FROM people
+            WHERE name LIKE 'many-%';
+        INSERT INTO memberships (id, organization_id, person_id, name, address, ended_at)
+            SELECT gen_random_uuid(), '{}', id, name, name || '@Example.com',
+                CASE WHEN name LIKE '%7' THEN now() END FROM people WHERE name LIKE 'many-%';
+        INSERT INTO email_codes (id, browser_hash, address, purpose, sealed, expires_at)
+            SELECT gen_random_uuid(), decode(repeat('00', 32), 'hex'), name || '@Example.com', 'sign_in',
+                '', now() + interval '1 minute' FROM people WHERE name LIKE 'many-%';
+        ANALYZE people, person_emails, memberships, email_codes",
+        a.organization
+    );
+    fixture.database.run(fill).await;
+    let read = async || {
+        let sql = "SELECT sum(coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0))::bigint
+            FROM pg_stat_user_tables
+            WHERE relname IN ('person_emails', 'memberships', 'email_codes')";
+        fixture.database.value(sql).await.parse::<i64>().unwrap()
+    };
+    let by = &acting(&fixture.store, a, &a.admin).await;
+    let (there, left) = ("many-4444@example.com", "many-4447@example.com");
+    let whose = fixture.store.person_at(there).await.unwrap().unwrap();
+    let begin =
+        "INSERT INTO sessions (id, cookie_hash, person_id, created_at, last_seen_at, expires_at)
+        VALUES (gen_random_uuid(), decode(repeat('01', 32), 'hex'), '";
+    let begin = format!(
+        "{begin}{}', now(), now(), now() + interval '1 hour')",
+        whose.as_uuid()
+    );
+    fixture.database.run(begin).await;
+    let invited = NewInvitation {
+        address: left.to_owned(),
+        name: None,
+        role: Role::Member,
+        groups: Vec::new(),
+        link: NewLink {
+            hash: LINK,
+            letter: None,
+        },
+    };
+    for what in [
+        "password",
+        "code",
+        "recovery",
+        "try",
+        "invite",
+        "invited",
+        "take back",
+    ] {
+        // What a connection has read is counted by the time that it is closed.
+        let store = Store::open(&fixture.database.url()).await.unwrap();
+        let before = read().await;
+        match what {
+            "password" => assert!(store.password_of(there).await.unwrap().person == Some(whose)),
+            "code" => assert_eq!(store.person_at(there).await, Ok(Some(whose))),
+            "recovery" => {
+                let to = store.to_recover(Some(there), None, JobId::new(), now());
+                assert!(to.await.unwrap().is_some());
+            }
+            "try" => {
+                let attempt = Attempt {
+                    what: Try::Password,
+                    about: Some(there.as_bytes()),
+                    from: None,
+                    at: None,
+                    session: Some([1; 32]),
+                };
+                assert_eq!(store.known_there(&attempt).await, Ok(Some(whose)));
+            }
+            "invite" => _ = store.invite(by, &invited, None, now()).await.unwrap(),
+            "invited" => assert!(store.invited(LINK, now()).await.unwrap().unwrap().was_here),
+            _ => assert!(
+                store
+                    .take_back_address(there, now())
+                    .await
+                    .unwrap()
+                    .is_some()
+            ),
+        }
+        store.pool.close().await;
+        store.changing.pool.close().await;
+        let read = read().await - before;
+        assert!(read < 100, "{what} reads {read} rows");
+    }
 }

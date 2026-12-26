@@ -40,3 +40,19 @@ CREATE POLICY sign_in_creates ON jobs FOR INSERT WITH CHECK (scope_purpose() = '
 CREATE POLICY organization_starts_recovery ON jobs FOR INSERT WITH CHECK (
     organization_id IS NULL AND person_id IS NULL AND kind = 'send_recovery'
     AND data #>> '{started,organization}' = scope_organization()::text);
+
+-- What an address is found by. Behind the walls Postgres reads an index only for a comparison that it
+-- knows to tell nothing of the rows that are hidden, and `lower` is none of those: whoever looked for an
+-- address read everybody's. So it is in a column of its own, written the way it is compared.
+ALTER TABLE person_emails ADD COLUMN address_key text COLLATE "C" NOT NULL
+    GENERATED ALWAYS AS (lower(address COLLATE "C")) STORED;
+DROP INDEX person_emails_verified_key;
+CREATE UNIQUE INDEX person_emails_verified_key ON person_emails (address_key)
+    WHERE verified_at IS NOT NULL;
+CREATE INDEX person_emails_address ON person_emails (address_key);
+ALTER TABLE memberships ADD COLUMN address_key text COLLATE "C" NOT NULL
+    GENERATED ALWAYS AS (lower(address COLLATE "C")) STORED;
+CREATE INDEX memberships_of_address ON memberships (address_key, organization_id);
+ALTER TABLE email_codes ADD COLUMN address_key text COLLATE "C" NOT NULL
+    GENERATED ALWAYS AS (lower(address COLLATE "C")) STORED;
+CREATE INDEX email_codes_of_address ON email_codes (address_key);

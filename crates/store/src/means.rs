@@ -654,7 +654,7 @@ impl Store {
                         AND l.used_at IS NULL AND l.expires_at > $3 AND l.sent_at IS NOT NULL
                         AND l.started_in IS NOT DISTINCT FROM $5
                         AND l.job_id IS DISTINCT FROM $6) < $4
-                ORDER BY lower(e.address COLLATE \"C\") <> lower($2 COLLATE \"C\"), e.verified_at,
+                ORDER BY e.address_key <> lower($2 COLLATE \"C\"), e.verified_at,
                     e.id LIMIT 1",
             )
             .bind(tx.person())
@@ -757,7 +757,7 @@ impl Tx<System> {
         let person: Option<Uuid> = sqlx::query_scalar(
             "SELECT person_id FROM person_emails
             WHERE verified_at IS NOT NULL
-                AND lower(address COLLATE \"C\") = lower($1 COLLATE \"C\")",
+                AND address_key = lower($1 COLLATE \"C\")",
         )
         .bind(address)
         .fetch_optional(self.connection())
@@ -787,7 +787,7 @@ pub(crate) async fn has(
             EXISTS (SELECT FROM person_emails WHERE person_id = $1 AND verified_at IS NULL)
                 OR EXISTS (SELECT FROM memberships m WHERE m.person_id = $1 AND m.ended_at IS NULL
                     AND NOT EXISTS (SELECT FROM person_emails e WHERE e.person_id = $1
-                        AND lower(e.address COLLATE \"C\") = lower(m.address COLLATE \"C\")))
+                        AND e.address_key = m.address_key))
                 AS not_shown",
     )
     .bind(person.as_uuid())
@@ -1007,7 +1007,7 @@ impl Tx<AsPerson> {
                 self.gives(address).await?;
                 sqlx::query(
                     "UPDATE person_emails SET verified_at = coalesce(verified_at, $3)
-                    WHERE person_id = $1 AND lower(address COLLATE \"C\") = lower($2 COLLATE \"C\")",
+                    WHERE person_id = $1 AND address_key = lower($2 COLLATE \"C\")",
                 )
                 .bind(self.person())
                 .bind(address)
@@ -1296,7 +1296,7 @@ impl Tx<AsPerson> {
                 AND (l.sent_to IS NULL OR EXISTS (
                     SELECT FROM person_emails e WHERE e.person_id = p.id
                         AND e.verified_at IS NOT NULL
-                        AND lower(e.address COLLATE \"C\") = lower(l.sent_to COLLATE \"C\")))",
+                        AND e.address_key = lower(l.sent_to COLLATE \"C\")))",
         )
         .bind(self.person())
         .bind(link.as_slice())
