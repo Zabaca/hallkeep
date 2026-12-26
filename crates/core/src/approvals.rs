@@ -601,9 +601,32 @@ pub struct Asked {
     /// here has such an address.
     #[serde(default)]
     pub alone_at: Vec<String>,
+    /// Whom all of it is about, also what is not among `events`.
+    #[serde(default)]
+    pub about: BTreeSet<MembershipId>,
     /// The hash of all that it does. When it is another one by the time that someone says yes, they
     /// did not see what would happen.
     pub seen: String,
+}
+
+/// The people that a change does something to by name: their place here, a role of theirs, their address or a
+/// recovery, access that they lose or a group that they are taken out of. Whoever loses something with a crowd,
+/// as when an app is turned off, is not named.
+pub fn about(events: &[Event]) -> BTreeSet<MembershipId> {
+    let about = events.iter().filter_map(|event| match event {
+        Event::RoleGiven { to: who, .. }
+        | Event::RoleTaken { from: who, .. }
+        | Event::MembershipEnded { member: who, .. }
+        | Event::MemberChanged { member: who, .. }
+        | Event::RecoveryStarted { member: who }
+        | Event::GroupMemberRemoved { member: who, .. }
+        | Event::AccessTaken {
+            from: Holder::Person(who),
+            ..
+        } => Some(who.id),
+        _ => None,
+    });
+    about.collect()
 }
 
 impl Asked {
@@ -624,6 +647,7 @@ impl Asked {
             unchanged: 0,
             not_known: 0,
             alone_at: Vec::new(),
+            about: BTreeSet::new(),
             seen: String::new(),
             file: None,
             all: 0,
@@ -637,18 +661,10 @@ impl Asked {
         event.risk().filter(has).or(stops.filter(has))
     }
 
-    /// The people that it is about: their place here, a role of theirs, their address or a recovery. None of
+    /// The people that it is about: see [`about`]. None of
     /// them answers it, neither with a yes nor with a no.
     pub fn about(&self) -> BTreeSet<MembershipId> {
-        let about = self.events.iter().filter_map(|event| match event {
-            Event::RoleGiven { to: who, .. }
-            | Event::RoleTaken { from: who, .. }
-            | Event::MembershipEnded { member: who, .. }
-            | Event::MemberChanged { member: who, .. }
-            | Event::RecoveryStarted { member: who } => Some(who.id),
-            _ => None,
-        });
-        about.collect()
+        &self.about | &about(&self.events)
     }
 
     /// Who gets a role by it. Whoever answers has to have read who each of them is.

@@ -74,6 +74,7 @@ fn asked_for(risk: Risk) -> Asked {
         unchanged: 0,
         not_known: 0,
         alone_at: Vec::new(),
+        about: BTreeSet::new(),
         file: None,
         all: 1,
         seen: "seen".to_owned(),
@@ -1093,6 +1094,60 @@ async fn whoever_a_change_is_about_does_not_answer_it() {
     fixture.database.run(alone).await;
     assert_eq!(store.may_allow(&admin, id).await, Ok(()));
     store.refuse(&admin, id, now()).await.unwrap();
+}
+
+/// The same for access and a place in a group that they lose, which wait once agents took something from ten
+/// that day. In a plan that is not among what is shown, and holds all the same. Who loses something with a
+/// crowd may answer, or nobody could where an app is everybody's.
+#[tokio::test]
+async fn whoever_loses_something_by_name_does_not_answer_it() {
+    let fixture = Fixture::create().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    fixture.database.run("TRUNCATE managed").await;
+    let boss = owner(&fixture).await;
+    let kim = a.admin.membership;
+    let admin = inside(store, a, &a.admin).await;
+    let agent = owners_agent(&fixture, "ops", 1).await;
+    let (crowd, members) = a_crowd(&fixture, 10).await;
+    let operator = Acting::operator(a.organization);
+    let crowd = Ref::Id(crowd);
+    store.add_to_group(&operator, &crowd, kim).await.unwrap();
+    fixture
+        .database
+        .run(format!(
+            "DELETE FROM access WHERE membership_id = '{kim}';
+            DELETE FROM group_members WHERE membership_id = '{kim}' AND group_id = '{}'",
+            a.group
+        ))
+        .await;
+    for member in &members {
+        let gone = store.remove_from_group(&agent, &crowd, *member).await;
+        gone.unwrap();
+    }
+    let out = waits(store.remove_from_group(&agent, &crowd, kim).await);
+    let file = hallkeep_core::Wanted {
+        file: "small.toml".to_owned(),
+        allow_remove: true,
+        groups: vec![hallkeep_core::WantedGroup {
+            name: "crowd".to_owned(),
+            members: Some(Vec::new()),
+            ..hallkeep_core::WantedGroup::default()
+        }],
+        ..hallkeep_core::Wanted::default()
+    };
+    let plan = store.make_plan(&agent, &file, now()).await.unwrap();
+    let plan = waits(store.apply_plan(&agent, plan.id, now()).await);
+    assert!(plan.events.is_empty(), "{:?}", plan.events);
+    let app = waits(store.remove_group(&agent, &crowd).await);
+    for (asked, is_about) in [(out, true), (plan, true), (app, false)] {
+        assert_eq!(asked.about().contains(&kim), is_about);
+        let approval = store.ask(&agent, &to_ask(asked), now()).await.unwrap().id;
+        let may = store.may_allow(&admin, approval).await;
+        let about = refused(ApprovalFailure::AboutThemselves);
+        assert_eq!(may, if is_about { Err(about) } else { Ok(()) });
+        assert_eq!(store.may_allow(&boss, approval).await, Ok(()));
+        store.refuse(&boss, approval, now()).await.unwrap();
+    }
 }
 
 /// Refusal R26. Of many who say yes at once, one makes the change, and it is made once.

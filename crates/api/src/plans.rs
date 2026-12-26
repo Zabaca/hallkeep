@@ -582,7 +582,7 @@ fn hash_of(one: &SecretRef, sent: Option<String>) -> Result<[u8; 32], Fault> {
         words::at(Fault::new(&one.at, code, detail, fix), one.spot)
     };
     let from = match &one.from {
-        Kept::Variable(name) => format!("the variable {name}"),
+        Kept::Variable(name) => format!("the variable {}", words::named(name)),
         Kept::File(path) => format!("the file {}", words::quoted(path)),
     };
     let Some(sent) = sent else {

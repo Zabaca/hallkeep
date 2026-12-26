@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use hallkeep_core::by_others;
 use rmcp::model::{JsonObject, Tool, ToolAnnotations};
 use schemars::{JsonSchema, schema_for};
 use serde::Deserialize;
@@ -465,7 +466,12 @@ fn read<T: DeserializeOwned>(job: Job, sent: JsonObject) -> Result<T, NotDone> {
         };
         NotDone::refused(
             "arguments_wrong",
-            format!("{} cannot be called like this: {error}.", job.name()),
+            // It repeats what was sent.
+            format!(
+                "{} cannot be called like this: {}.",
+                job.name(),
+                by_others(&error.to_string())
+            ),
             format!(
                 "It takes {}, and {needs}. Nothing was done.",
                 fields.collect::<Vec<_>>().join(", ")

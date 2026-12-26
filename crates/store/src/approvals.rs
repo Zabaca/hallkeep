@@ -700,6 +700,7 @@ impl Tx<InOrganization> {
             unchanged,
             not_known,
             alone_at,
+            about: hallkeep_core::about(&did.events),
             seen: row.try_get("seen")?,
         })
     }
