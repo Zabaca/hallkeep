@@ -26,11 +26,13 @@ Browser tests go through each path, wrong turns included. A timing test over 200
 **Built**
 
 - *Passwords,* argon2id with the numbers that OWASP names. At least 12 characters, not one of the 72,540 that people choose most, and not little more than their own name, address or place. Hashes of authentik, Django and bcrypt are checked and replaced at the next sign-in.
-- *Hashing has a line of its own,* four at once at most. A browser that knows its person goes first, and the networks of the others take turns, so whoever sends thousands waits behind themselves.
+- *Hashing has a line of its own,* four at once at most, and one at a time for each person, whoever's page it is. A browser that knows its person goes first, and the networks of the others take turns, so whoever sends thousands waits behind themselves. Setting a password is counted as a try is.
+- *Hashes from elsewhere have a second line,* two at once at most, whose work gives way to all other work (on Linux). Every try makes one hash of ours, whoever's address it is.
+- *A wrong password is answered at a moment that is set when it comes in,* by how many came before it from the same network and by nothing that was looked at. One that is right is answered at once.
 - *A second step:* six digits of an app, each good once; ten recovery codes, shown once. Between the two steps there is no session, only a row that belongs to one browser and one person for ten minutes.
 - *Codes by email* to sign in, and to show that an address is somebody's. The address is looked up when the letter is written, after the answer.
 - *Recovery,* always to a verified address of the person's. The link shows one thing. Where an organization asks for two, or the person has a second step, the page asks for that step, or an admin has to have started it. `POST /people/{person}/recovery` starts one: the answer, the log and the database never have the link, and nobody starts one for a role above their own. The person chooses whether what they had goes on working. They are told by mail, and for a week on their own pages.
-- *`/ways-in`,* a person's page about how they sign in. Every change takes a full sign-in from the last 15 minutes. The last way in stays, also when two are removed at once.
+- *`/ways-in`,* a person's page about how they sign in. Where their organizations differ it says who takes what, and what one would ask for once something is removed. Every change takes a full sign-in from the last 15 minutes. The last way in stays, also when two are removed at once.
 - *Where an organization wants more than someone has,* they are led to exactly that, before the app or the console opens.
 - *What was shown before something was taken away begins no session.* The moment is kept on the person (`means_taken_at`), and a session looks at it behind the same lock. The recovery links that wait end with it, and so does any second step that was begun.
 - *A password that was replaced counts for nothing,* alone or beside a second step or a code. The store leaves it out where it reads what was proven in a session, so every question is answered without it.
@@ -39,8 +41,9 @@ Browser tests go through each path, wrong turns included. A timing test over 200
 
 **Measured**
 
-- Known against unknown address, 100 of each, by the order of their times (Mann and Whitney; above 4 the test fails). Two runs: a wrong password 1.31 and 0.08 standard deviations, a code 1.27 and 1.61, a recovery 1.83 and 0.32. In a debug build on a busy Mac. It would see a difference of one millisecond among times that are scattered over two.
-- A wrong password is answered one second after it was looked at, or later.
+- Known against unknown address, 100 of each, by the order of their times (Mann and Whitney; above 4 the test fails). Two runs: a code 1.27 and 1.61 standard deviations, a recovery 1.83 and 0.32. In a debug build on a busy Mac. It would see a difference of one millisecond among times that are scattered over two.
+- A wrong password for nobody's address, a hash of ours, one of authentik and one of bcrypt. On a Mac, alone 1.007 s and ten at once 3.46 s in the middle for all four, at most 0.72 standard deviations apart. On Linux with one processor, 1.004 to 1.006 s and 3.358 to 3.365 s, at most 2.26 apart.
+- Someone else's try beside slow hashes from elsewhere, on that one processor: 0.455 s, and 0.457 s beside none.
 
 **Decided**
 
@@ -57,6 +60,8 @@ Browser tests go through each path, wrong turns included. A timing test over 200
 - *Such a recovery holds the person's organizations before the person,* the order of every change, so no key is made while theirs are ended.
 - *Nobody starts a recovery for themselves* (`own_recovery`), from the console or with a key that goes back to them. The way out is another admin, or `hallkeep recover-owner`.
 - *What someone has to sign in with has one answer* (`Has`), for the last way in, for what they are asked for next, and for whether rules leave an owner who can get in. A code by email is in it only where mail is sent, and a password only with an address that was shown to be theirs.
+- *New recovery codes take the place of those that the form was made for,* and of no others. So a page that is loaded again makes none, and says that they were shown.
+- *Whoever cannot be helped by an admin is told of `hallkeep recover-owner`* in words that hold for everybody. The page of a link does not say whether they are an owner or whether there is another admin.
 - *New recovery codes end the links that wait,* because an old code may have been typed on the page of one. They end no session.
 - *Whoever started a recovery is told the same* whether or not the person has a verified address.
 - *Rules that cannot be read* let nobody change anything by a detour.
@@ -69,9 +74,10 @@ Browser tests go through each path, wrong turns included. A timing test over 200
 - *Adding or changing an address* of one's own is not in this ticket.
 - *Guessing a code by email* is bounded by the letters: five tries each, 40 letters and one more each 14 minutes for a person, over all networks.
 - *A stranger with several networks can use up someone's letters.* That person then waits, or uses a passkey or a password. It is as 10b left it.
-- *A hash from elsewhere that takes longer than a second to check* would show by its time that its person exists. Those that cost more than the limits in `passwords.rs` are not checked at all.
+- *Someone whose hash from elsewhere was not looked at in time* is told once that the password is wrong, though it is right. That happens only while many are trying. Hallkeep goes on looking, so the next try gets in. Hashes that cost more than the limits in `passwords.rs` are not checked at all: those people need a recovery.
+- *Someone whose own hash is still from elsewhere* waits in the second line when their password is right, and could tell by that, once, that others there have such hashes.
 - *The clocks of the copies have to agree* to the second, or a sign-in right after a password was changed is asked for again.
 - *With 13:* its `Postbox` knows whether mail is sent. Whoever joins `main` second has `start_recovery` answer `NoMailServer` when it is not.
 - *An admin's sign-in from hours ago can still change the sign-in rules to one step,* and then no recovery asks for two. Ticket 17 has it.
 - *Taking the mail server away* where the rules take only a code by email locks that organization out. `hallkeep recover-owner` gets an owner back in.
-- *Not measured:* a flood of passwords against a release build, and hashing on a small server.
+- *Not measured:* a flood of passwords against a release build, and memory while hashes from elsewhere are checked too, which take up to 64 MiB each.
