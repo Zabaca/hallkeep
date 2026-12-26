@@ -11,10 +11,13 @@ mod support;
 use std::time::Duration;
 
 use aws_lc_rs::digest::{SHA256, digest};
+use hallkeep_store::testing::until;
 use mail_server::{Answers, HANGS_UP, REFUSED, Security, TestServer, UNKNOWN};
 use reqwest::Url;
 use serde_json::{Value, json};
-use support::{Browser, ISSUER, Page, Passkey, SESSION, Server, altered, link_in, run, text};
+use support::{
+    Browser, ISSUER, Page, Passkey, SCRIPT_LOST, SESSION, Server, altered, link_in, run, text,
+};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use tokio::task::JoinSet;
@@ -332,9 +335,10 @@ async fn whoever_is_signed_out_while_they_join_comes_back_to_the_invitation() {
         let held = "SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database
             WHERE d.datname = current_database() AND l.locktype = 'advisory'
                 AND l.classid = 0 AND l.objid = 11";
-        while server.database.value(held).await == "0" {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        until("the session is being ended", async || {
+            server.database.value(held).await != "0"
+        })
+        .await;
         press_join(&mut sam, &link, &page).await
     };
     let ((), pressed) = tokio::join!(server.database.run(ends), presses);
@@ -1007,6 +1011,79 @@ async fn whoever_has_no_passkey_makes_one_to_join_where_it_takes_one() {
     assert_eq!(count(&server, "passkeys").await, "1");
     let signed_in = server.browser().sign_in("/sign-in", &mut passkey).await;
     assert_eq!(signed_in.onward(), "/");
+}
+
+/// Refusal R30.
+#[tokio::test]
+async fn a_button_that_lost_its_script_gives_the_invitation_back() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    let sam = json!({ "address": SAM, "name": "Sam" });
+    let link = invite(&mut owner, sam).await;
+    let value = |name: &str| format!(" value=\"{name}\" required");
+
+    let mut sams = server.browser();
+    let page = sams.get(&link).await;
+    assert!(page.body.contains(&value("Sam")) && !page.body.contains(SCRIPT_LOST));
+    for typed in ["Sam Ito", ""] {
+        let again = sams.press_without_script(&page, &[("name", typed)]).await;
+        assert_eq!(again.status, 200, "{}", again.body);
+        assert!(again.body.contains(SCRIPT_LOST));
+        assert!(again.body.contains(&value(typed)), "{}", again.body);
+        assert!(!again.body.contains(" open>"), "{}", again.body);
+    }
+    // Somebody new stays that in a browser where someone else is signed in.
+    let page = owner.get(&format!("{link}?new")).await;
+    let again = owner
+        .press_without_script(&page, &[("name", "Sam Ito")])
+        .await;
+    assert!(again.body.contains(&value("Sam Ito")), "{}", again.body);
+    let log = server.logged().await;
+    assert!(!log.contains("Sam") && !log.contains("hk_invite"), "{log}");
+
+    // What the button is in for somebody who comes back is closed at first.
+    let done = sams
+        .make(&link, called("Sam Ito"), &mut Passkey::new())
+        .await;
+    assert_eq!(done.onward(), "/");
+    let place = "SELECT id FROM memberships ORDER BY id DESC LIMIT 1";
+    let place = server.database.value(place).await;
+    let ended = owner.delete(&format!("{HERE}/people/{place}")).await;
+    assert!(ended.status < 300, "{}", ended.body);
+    let link = invite(&mut owner, json!({ "address": SAM })).await;
+    let mut other = server.browser();
+    let page = other.get(&link).await;
+    assert!(page.body.contains("I cannot sign in that way any more"));
+    assert!(!page.body.contains(" open>"));
+    let again = other
+        .press_without_script(&page, &[("name", "Sam Ito")])
+        .await;
+    assert!(again.body.contains(" open>") && again.body.contains(SCRIPT_LOST));
+
+    // Someone who is signed in and makes a passkey to join.
+    let create = ["organization", "create", "Southwind", "--owner", SAM];
+    let link = link_in(&run(&server.database, &create).1).unwrap();
+    server
+        .database
+        .run("DELETE FROM passkeys; UPDATE organizations SET rules = rules || '{\"methods\": [\"passkey\", \"password\"]}' WHERE name <> 'southwind'")
+        .await;
+    let page = owner.get(&link).await;
+    assert!(page.body.contains("you have none yet"), "{}", page.body);
+    let again = owner.press_without_script(&page, &[]).await;
+    assert_eq!(again.status, 200, "{}", again.body);
+    assert!(again.body.contains("you have none yet") && again.body.contains(SCRIPT_LOST));
+    assert_eq!(hidden(&again, "session"), hidden(&page, "session"));
+    // The page named somebody else than who is signed in by now.
+    let other = "00000000-0000-7000-8000-000000000000";
+    let page = Page {
+        body: page.body.replace(&hidden(&page, "session"), other),
+        ..page
+    };
+    let changed = owner.press_without_script(&page, &[]).await;
+    assert_eq!(changed.status, 409);
+    let over = format!("form={}", page.form_token());
+    let over = owner.submit("/invitation/x", over).await;
+    assert_eq!(over.status, 404);
 }
 
 /// Refusal R14, and that the log of the program keeps no link.

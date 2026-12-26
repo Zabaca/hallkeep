@@ -28,6 +28,8 @@ docker compose run --rm -T --no-deps --user 65532 --volume hallkeep_key-ring:/ke
 docker compose restart hallkeep
 ```
 
+When there is no copy, [docs/signing-key.md](docs/signing-key.md) says how to go on, and what is lost.
+
 [examples/grafana](examples/grafana/README.md) goes on from here: it adds a real Grafana to this Hallkeep, which people then sign in to with their passkey.
 
 An app that has no sign-in of its own can be closed too: the proxy in front of it asks Hallkeep about each request. [docs/front-check](docs/front-check/README.md) has the configuration for nginx, Caddy, Traefik and Envoy.
@@ -77,6 +79,8 @@ target/debug/hallkeep audit
 ```
 
 `app add` prints what the app's own settings page asks for. An app that takes the address of its login server and finds the rest itself needs only that, the client id and the secret.
+
+A letter brings Sam the link when Hallkeep has a mail server. Without one, add `--hand-me-the-link`: a key could let itself in with it, so the command prints a page where you say yes first, and the link to pass on.
 
 `read` waits for the key and shows nothing, so that the key is in no history of the shell. `hallkeep profile save` then keeps both for the next time, in a file that only you can read. In the container there is no place for that file: keep the key in your password manager, and begin with the `read` line in each new terminal.
 

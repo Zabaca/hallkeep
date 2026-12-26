@@ -17,7 +17,7 @@ use webauthn_rs::prelude::PublicKeyCredential;
 use crate::pages::{Frame, SignInPage, show};
 use crate::problem::Problem;
 use crate::site::{Here, secret_value};
-use crate::steps::{Answer, Sent, Step, go};
+use crate::steps::{Answer, Lost, Sent, Step, go};
 use crate::{App, Storage};
 
 /// What can be asked of a page in its address. Anything else in it is passed over.
@@ -90,15 +90,30 @@ pub async fn page<S: Storage>(
     Extension(here): Extension<Here>,
     asked: Result<Query<Asked>, QueryRejection>,
 ) -> Result<Response, Problem> {
-    let asked = Asked::of(asked);
-    let request = app.request(&here, asked.request.as_deref()).await?;
+    shown(&app, &here, Frame::of(&here), &Asked::of(asked)).await
+}
+
+pub async fn page_again<S: Storage>(
+    State(app): State<App<S>>,
+    Lost(here, asked): Lost<Asked>,
+) -> Result<Response, Problem> {
+    shown(&app, &here, Frame::without_script(&here), &asked).await
+}
+
+async fn shown<S: Storage>(
+    app: &App<S>,
+    here: &Here,
+    frame: Frame,
+    asked: &Asked,
+) -> Result<Response, Problem> {
+    let request = app.request(here, asked.request.as_deref()).await?;
     // Whoever is on the way to something is asked although they are signed in: it was not enough.
-    if request.is_none() && here.session(&app).await?.is_some() {
+    if request.is_none() && here.session(app).await?.is_some() {
         return Ok(Redirect::to(&here.link("/")).into_response());
     }
     let (id, request) = request.unzip();
     show(&SignInPage {
-        frame: Frame::of(&here),
+        frame,
         app: request.and_then(|request| request.app).map(|app| app.title),
         request: id.map(|id| id.to_string()),
         through: asked.through().map(|id| id.to_string()),

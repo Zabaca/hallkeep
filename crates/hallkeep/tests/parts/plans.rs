@@ -8,6 +8,7 @@ use hallkeep_config::shape::{COVERED, LEFT_OUT};
 use hallkeep_core::{MOST_APP_ROLES, Role, Sessions, SignedInBy};
 use hallkeep_keys::{RandomToken, TokenKind};
 use hallkeep_store::Store;
+use hallkeep_store::testing::until;
 use reqwest::Method;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -407,7 +408,7 @@ async fn whoever_came_back_is_made_no_owner_by_a_file() {
 
     // An owner lets them go, and an admin invites them again, as a member.
     api.delete(&person, &owner).await.good();
-    let invite = json!({ "address": "member@example.com", "send": false });
+    let invite = json!({ "address": "member@example.com", "hand_me_the_link": true });
     let invitations = format!("{HERE}/invitations");
     let invited = api.post(&invitations, invite, &admin).await.good();
     let link = invited["link"].as_str().unwrap().to_owned();
@@ -642,11 +643,10 @@ async fn files_that_wait_for_the_database_hold_up_nothing_else() {
             "SELECT count(*) FROM pg_stat_activity
             WHERE datname = current_database() AND '{event}' IN (wait_event, wait_event_type)"
         );
-        let began = std::time::Instant::now();
-        while database.value(waiting.as_str()).await != count {
-            assert!(began.elapsed().as_secs() < 60, "they never wait");
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
+        until("they wait", async || {
+            database.value(waiting.as_str()).await == count
+        })
+        .await;
     };
 
     let done = std::cell::Cell::new(false);

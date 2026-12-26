@@ -377,6 +377,9 @@ fn command_for(request: &str) -> Option<String> {
     ) {
         return Some(given(request));
     }
+    if matches!(request, "redirect_addresses" | "logout_addresses") {
+        return Some(given(&format!("oidc.{request}")));
+    }
     let (method, path) = request.split_once(' ')?;
     let inside = path.strip_prefix("/api/v1/organizations/")?;
     let (_, path) = inside.split_once('/')?;
@@ -386,6 +389,7 @@ fn command_for(request: &str) -> Option<String> {
     Some(match (method, parts.as_slice()) {
         ("GET", ["people"]) => "hallkeep person list".to_owned(),
         ("GET", ["invitations"]) => "hallkeep invitation list".to_owned(),
+        ("POST", ["invitations"]) => "hallkeep person invite".to_owned(),
         ("GET", ["invitations?state=open"]) => "hallkeep invitation list --state open".to_owned(),
         ("GET", ["invitations", id]) => format!("hallkeep invitation show {id}"),
         ("POST", ["invitations", id, "send-again"]) => {
@@ -396,6 +400,21 @@ fn command_for(request: &str) -> Option<String> {
         ("GET", ["groups"]) => "hallkeep group list".to_owned(),
         ("GET", ["groups", group, "members"]) => format!("hallkeep group show {group}"),
         ("GET", ["apps"]) => "hallkeep app list".to_owned(),
+        ("GET", ["apps", app]) => format!("hallkeep app show {app}"),
+        ("GET", [asked]) if asked.starts_with("explanation?") => {
+            let (_, asked) = asked.split_once('?')?;
+            match asked.split_once('&') {
+                None => format!("hallkeep explain {}", asked.strip_prefix("reference=")?),
+                Some((person, app)) => format!(
+                    "hallkeep explain --person {} --app {}",
+                    person.strip_prefix("person=")?,
+                    app.strip_prefix("app=")?
+                ),
+            }
+        }
+        ("GET", [asked]) if asked.starts_with("audit-log?kind=") => {
+            format!("hallkeep audit --kind {}", asked.split_once('=')?.1)
+        }
         ("GET", ["access"]) => "hallkeep access list".to_owned(),
         ("GET", ["people", person]) => format!("hallkeep person show {person}"),
         ("POST", ["people", person, "roles"]) => format!("hallkeep person give-role {person}"),
@@ -457,6 +476,26 @@ mod tests {
                 "Send \"--idle-minutes\" with a value that can be met.",
             ),
             (
+                "\"GET /api/v1/organizations/northwind/explanation?reference=7F3K-20QX\" explains it.",
+                "\"hallkeep explain 7F3K-20QX\" explains it.",
+            ),
+            (
+                "Send it as \"logout_addresses\" with \"PATCH /api/v1/organizations/northwind/apps/wiki\".",
+                "Send it as \"--logout\" with \"hallkeep app change wiki\".",
+            ),
+            (
+                "\"GET /api/v1/organizations/northwind/audit-log?kind=tries_refused\" shows how often.",
+                "\"hallkeep audit --kind tries_refused\" shows how often.",
+            ),
+            (
+                "Ask: \"GET /api/v1/organizations/northwind/explanation?person=PERSON&app=APP\".",
+                "Ask: \"hallkeep explain --person PERSON --app APP\".",
+            ),
+            (
+                "\"GET /api/v1/organizations/northwind/apps/APP\" shows it.",
+                "\"hallkeep app show APP\" shows it.",
+            ),
+            (
                 "Pass it on with \"send\": false, or send \"login\": null and \"password\".",
                 "Pass it on with \"--by-hand\", or send --login \"\" and \"--password-file\".",
             ),
@@ -467,6 +506,10 @@ mod tests {
             (
                 "Use \"POST /api/v1/organizations/northwind/invitations/0193/send-again\".",
                 "Use \"hallkeep invitation send-again 0193\".",
+            ),
+            (
+                "Invite them with \"POST /api/v1/organizations/northwind/invitations\".",
+                "Invite them with \"hallkeep person invite\".",
             ),
             (
                 "\"GET /api/v1/organizations/northwind/invitations?state=open\" lists them.",

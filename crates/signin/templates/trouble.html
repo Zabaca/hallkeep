@@ -1,2 +1,2 @@
-<div class="trouble" role="alert" tabindex="-1" hidden></div>
+<div class="trouble" role="alert" tabindex="-1"{% if frame.script_lost %} autofocus>A part of this page did not load. Press again. If this stays, try another browser or network.{% else %} hidden>{% endif %}</div>
 <noscript><p class="trouble">Passkeys need JavaScript. Turn it on for this address and load the page again.</p></noscript>

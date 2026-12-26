@@ -118,6 +118,7 @@ pub async fn create_organization(
     let link = NewLink {
         hash: *token.hash().as_bytes(),
         letter: None,
+        handed: false,
     };
     let by = Acting::operator(OrganizationId::new());
     let made = store.create_organization(&by, &wanted, &link, OffsetDateTime::now_utc());

@@ -1,6 +1,6 @@
 # Agents that speak MCP
 
-An AI model that speaks the Model Context Protocol (MCP) can run an organization with nine tools. There are two ways in. Neither lets it do more than the key or the person behind it, and what is risky [waits for a person](../approval/README.md) here too.
+An AI model that speaks the Model Context Protocol (MCP) can run an organization with ten tools. There are two ways in. Neither lets it do more than the key or the person behind it, and what is risky [waits for a person](../approval/README.md) here too.
 
 ## With a key, on your own machine
 
@@ -50,10 +50,11 @@ The program has to say who it is by a document on its own site (a Client ID Meta
 |---|---|---|
 | `what_is_here` | shows apps, groups, people, invitations, keys, rules, what waits, or all of it as a file | |
 | `who_can_use` | says who can open an app and why, or why someone cannot | |
+| `explain_sign_in` | says why somebody did not get into an app, and what mends it | |
 | `search_log` | finds what happened and who did it | |
 | `add_app` | adds an app and answers with what to enter in its settings | yes |
 | `give_access`, `end_access` | for one group or one person | yes |
-| `invite_person` | sends a link, or gives it to pass on | yes |
+| `invite_person` | invites somebody by a letter. To be handed the link waits for a person | yes |
 | `plan_changes` | works out what a [configuration file](../configuration-files/README.md) would change | |
 | `apply_plan` | does all of a plan, or nothing | yes |
 

@@ -7,8 +7,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use hallkeep_core::{
-    AppId, AppSessionId, ConnectedApp, Guarded, Installation, Outage, PersonId, RefreshRow,
-    RequestId, Yes,
+    AppId, ConnectedApp, Guarded, Installation, Outage, PersonId, RefreshRow, RequestId, Yes,
 };
 use sqlx::PgPool;
 use tokio::sync::Semaphore;
@@ -64,7 +63,7 @@ pub use people::{Holder, NewOrganization, Vouched};
 pub use scope::{AsPerson, InOrganization, Joining, System, Tx};
 pub use setup::{FEWEST_CONNECTIONS, SetupError, USUAL_CONNECTIONS, migrate};
 pub use signin::{Owner, Recovery};
-pub use signing::{PastKeyRow, SigningKeyChange, SigningKeyRow};
+pub use signing::{JudgedKeys, PastKeyRow, SigningKeyChange, SigningKeyRow};
 
 /// The database, ready for use. It is cheap to clone, and the clones share their connections.
 ///
@@ -128,7 +127,7 @@ struct Pages {
     /// Those of apps.
     origins: Together<String, ()>,
     /// Whose they are, and of which sign-in to an app.
-    codes: Together<[u8; 32], (PersonId, AppSessionId)>,
+    codes: Together<[u8; 32], oidc::FoundCode>,
     refresh_tokens: Together<[u8; 32], RefreshRow>,
     /// The keys that the tokens of agents stand for.
     agent_tokens: Together<[u8; 32], ([u8; 32], time::OffsetDateTime)>,
@@ -143,8 +142,8 @@ struct Pages {
     invitations: Together<[u8; 32], hallkeep_core::Invited>,
     /// The cookies on the hosts of those apps.
     front_cookies: Together<[u8; 32], PersonId>,
-    /// Whether the database is there.
-    answers: Together<(), ()>,
+    /// Whether setup has been done.
+    is_set_up: Together<(), ()>,
 }
 
 /// Connections for one kind of work.

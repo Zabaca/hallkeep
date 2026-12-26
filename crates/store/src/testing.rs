@@ -46,26 +46,44 @@ pub async fn keys_after_ending(
         .await
 }
 
-/// Takes every turn that there is in the line of a person or an app, until this is dropped.
-pub async fn hold_line(store: &Store, of: Uuid) -> impl Sized + use<> {
+/// Takes one turn after another until there is none left, and gives them all. Where a broken line lets
+/// everyone in, this would go on for ever, and take all the memory there is.
+pub async fn all_turns<T>(one_more: impl AsyncFn() -> Result<T>) -> Vec<T> {
     let mut turns = Vec::new();
-    let caller = Some(Caller::Unknown);
-    while let Ok(turn) = store.people.wait(of, caller, Instant::now()).await {
+    while let Ok(turn) = one_more().await {
         turns.push(turn);
+        assert!(turns.len() < 100, "no line has so many turns");
     }
     assert!(!turns.is_empty(), "somebody else has them");
     turns
 }
 
+/// Looks again and again until it is so, for much longer than anything takes on a slow machine.
+pub async fn until(what: &str, is_so: impl AsyncFn() -> bool) {
+    // Real time, also where a test has stopped the clock.
+    let begun = std::time::Instant::now();
+    while !is_so().await {
+        assert!(begun.elapsed().as_secs() < 60, "never came: {what}");
+        sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// For what goes on until the program ends it.
+pub async fn within_a_minute<T>(what: &str, done: impl Future<Output = T>) -> T {
+    let done = timeout(Duration::from_secs(60), done).await;
+    done.unwrap_or_else(|_| panic!("still goes on: {what}"))
+}
+
+/// Takes every turn that there is in the line of a person or an app, until this is dropped.
+pub async fn hold_line(store: &Store, of: Uuid) -> impl Sized + use<> {
+    let caller = Some(Caller::Unknown);
+    all_turns(async || store.people.wait(of, caller, Instant::now()).await).await
+}
+
 /// Until so many wait for a turn there.
 pub async fn until_waiting(store: &Store, line: Uuid, count: usize) {
-    let there = async {
-        while store.people.waiting(line) < count {
-            sleep(Duration::from_millis(5)).await;
-        }
-    };
-    let there = timeout(Duration::from_secs(60), there).await;
-    there.expect("they wait there within a minute");
+    let there = async || store.people.waiting(line) >= count;
+    until("so many wait in the line", there).await;
 }
 
 /// Waits there behind those who do, and has a turn until this is dropped.
@@ -73,6 +91,16 @@ pub async fn turn_in(store: &Store, line: Uuid) -> impl Sized + use<> {
     let until = Instant::now() + Duration::from_secs(60);
     let turn = store.people.wait(line, Some(Caller::Unknown), until);
     turn.await.expect("there is a turn in a minute")
+}
+
+/// For a test that holds a lock until it has seen who waits. The program gives up a lock after a few
+/// seconds, and on a slow server that is over before the test has looked.
+#[cfg(test)]
+pub(crate) fn patient(store: &Store) -> Store {
+    Store {
+        limits: crate::scope::Limits::PATIENT,
+        ..store.with_patience(Duration::from_secs(60))
+    }
 }
 
 /// Opens the store as whoever runs the program does: when a slow server has not answered in time, once
@@ -173,22 +201,28 @@ impl TestDatabase {
     /// The same for so many statements, or until something else is so.
     #[cfg(test)]
     pub(crate) async fn until_waiting(&self, count: i64, or: impl Fn() -> bool) {
+        self.until_so_many(count, "wait_event_type = 'Lock'", or)
+            .await;
+    }
+
+    #[cfg(test)]
+    async fn until_so_many(&self, count: i64, are: &str, or: impl Fn() -> bool) {
         // One connection for all of it: on a slow machine what waits can be over before the next is open.
         let mut connection = self.superuser().await;
         // Much longer than it takes on such a machine.
         let begun = std::time::Instant::now();
         loop {
-            let waiting: i64 = sqlx::query_scalar(
+            let there: i64 = sqlx::query_scalar(AssertSqlSafe(format!(
                 "SELECT count(*) FROM pg_stat_activity
-                WHERE datname = current_database() AND wait_event_type = 'Lock'",
-            )
+                WHERE datname = current_database() AND {are}"
+            )))
             .fetch_one(&mut connection)
             .await
             .expect("the database says who waits");
-            if waiting >= count || or() {
+            if there >= count || or() {
                 return;
             }
-            assert!(begun.elapsed().as_secs() < 60, "nothing waits for a lock");
+            assert!(begun.elapsed().as_secs() < 60, "never so many: {are}");
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
     }
@@ -196,13 +230,8 @@ impl TestDatabase {
     /// Waits until a statement in this database sleeps, which a test has put into a trigger.
     #[cfg(test)]
     pub(crate) async fn until_one_sleeps(&self) {
-        let sleeping = "SELECT count(*) FROM pg_stat_activity
-            WHERE datname = current_database() AND wait_event = 'PgSleep'";
-        let begun = std::time::Instant::now();
-        while self.value(sleeping).await == "0" {
-            assert!(begun.elapsed().as_secs() < 60, "nothing sleeps");
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
+        self.until_so_many(1, "wait_event = 'PgSleep'", || false)
+            .await;
     }
 
     /// The address of this database, for a program that connects by itself.

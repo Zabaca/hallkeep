@@ -8,11 +8,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use hallkeep_core::{
     APPROVAL_LASTS, Acting, Actor, Agent, AgentId, AppId, Approval, ApprovalFailure,
-    ApprovalFilter, ApprovalId, ApprovalState, Approvals, Asked, Before, Did, Event, Failure,
-    KeyId, KeysOf, Known, KnownKind, Listed, MOST_NAMED, MOST_WAIT, MOST_WAIT_OF_AGENT,
-    MembershipId, NAMES_TOLD, Named, NotAllowed, OrganizationId, Page, Permission, PersonId,
-    PlanId, Reach, Ref, Risk, Role, SessionId, Thing, Through, ToAsk, Yes, judge_key,
-    signed_in_lately,
+    ApprovalFilter, ApprovalId, ApprovalState, Approvals, Asked, Before, Came, Did, Event, Failure,
+    InvitedBy, KeyId, KeysOf, Known, KnownKind, LEADS, Listed, MOST_NAMED, MOST_WAIT,
+    MOST_WAIT_OF_AGENT, MembershipId, NAMES_TOLD, Named, NotAllowed, OrganizationId, Page,
+    Permission, PersonId, PlanId, Reach, Ref, Risk, Role, SessionId, Thing, Through, ToAsk, Yes,
+    judge_key, origins_in, signed_in_lately,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -100,11 +100,36 @@ impl Watched {
 }
 
 /// How many things it is said of what they are, and how many names of each that it had before.
-const MOST_KNOWN: usize = 50;
+const MOST_KNOWN: usize = 200;
 const MOST_NAMES_BEFORE: usize = 3;
 
 /// How many other names of one thing are looked at.
 const MOST_RENAMED: usize = 1000;
+
+/// An app with how many have it, whether others do and somebody ever did, and its three addresses.
+type ReachRow = (Uuid, i64, bool, bool, String, String, String);
+
+type CameRow = (
+    Uuid,
+    Uuid,
+    String,
+    OffsetDateTime,
+    Option<String>,
+    Option<String>,
+    Option<bool>,
+    Vec<String>,
+    Vec<OffsetDateTime>,
+);
+
+/// What there is to say of all that a change names.
+#[derive(Default)]
+struct AllKnown {
+    known: Vec<Known>,
+    /// What was left out and had no other name lately.
+    unchanged: usize,
+    /// What was left out and had.
+    not_known: usize,
+}
 
 type RenamedRow = (
     Uuid,
@@ -153,39 +178,43 @@ fn with_this_change(did: &Did) -> HashMap<Uuid, Vec<Renamed>> {
     renamed
 }
 
-/// Where an app led and which address a person had before this change, which is told by itself.
-fn as_before(did: &Did, kind: KnownKind, id: Uuid, at: &mut BTreeSet<String>) {
+/// Where an app sent people before this change: each setting as it is now, or as the change found it.
+fn hosts_before(did: &Did, app: AppId, now: [(&'static str, String); 3]) -> BTreeSet<String> {
+    let mut before: HashMap<&str, String> = now.into();
     for event in did.events.iter().rev() {
         match event {
-            Event::AppChanged { app, changes } | Event::FrontCheckChanged { app, changes }
-                if kind == KnownKind::App && app.id.as_uuid() == id =>
+            Event::AppChanged { app: of, changes }
+            | Event::FrontCheckChanged { app: of, changes }
+                if of.id == app =>
             {
-                for new in event.new_hosts() {
-                    at.remove(host_of(new));
+                for change in changes {
+                    if let Some(value) = before.get_mut(change.field.as_str()) {
+                        value.clone_from(&change.from);
+                    }
                 }
-                let fields = ["oidc.redirect_addresses", "host"];
-                let changed = changes.iter().filter(|one| fields.contains(&&*one.field));
-                let had = changed.flat_map(|one| one.from.split(' '));
-                let had = had.filter(|address| !address.is_empty());
-                at.extend(had.map(|address| host_of(address).to_owned()));
             }
-            Event::FrontCheckAdded { app, host, .. }
-                if kind == KnownKind::App
-                    && app.id.as_uuid() == id
-                    && !event.new_hosts().is_empty() =>
-            {
-                at.remove(host);
-            }
-            Event::MemberChanged { member, changes }
-                if kind == KnownKind::Person && member.id.as_uuid() == id =>
-            {
-                for one in changes.iter().filter(|one| one.field == "address") {
-                    *at = BTreeSet::from([one.from.clone()]);
-                }
+            Event::FrontCheckAdded { app: of, .. } if of.id == app => {
+                before.insert("host", String::new());
             }
             _ => {}
         }
     }
+    let origins = before.iter().map(|(field, value)| origins_in(field, value));
+    origins.flatten().collect()
+}
+
+/// The address that somebody had before this change, which is told by itself.
+fn address_before(did: &Did, id: Uuid, now: &str) -> String {
+    let mut address = now;
+    for event in did.events.iter().rev() {
+        if let Event::MemberChanged { member, changes } = event
+            && member.id.as_uuid() == id
+        {
+            let changed = changes.iter().find(|one| one.field == "address");
+            address = changed.map_or(address, |one| &one.from);
+        }
+    }
+    address.to_owned()
 }
 
 /// What something had in this field that has `now`: what it had last, and always what it had at first.
@@ -516,7 +545,8 @@ impl Tx<InOrganization> {
         }
         did.lose = lost.iter().map(|lost| lost.who).collect();
         let about = did.events.iter().filter(|event| event.risk().is_some());
-        did.reach = self.reach(&about.filter_map(Event::app).collect()).await?;
+        let about = about.filter_map(Event::app).collect();
+        did.reach = self.reach(&about, &did).await?;
         let risks = did.risks();
         if let Who::Agent { apps, .. } = &who {
             if risks.contains(&Risk::ChangesApproval) {
@@ -572,7 +602,11 @@ impl Tx<InOrganization> {
         let shown = did.events.iter();
         let shown = shown.filter(|event| plan.is_none() || did.risk_of(event).is_some());
         let shown: Vec<&Event> = shown.collect();
-        let (known, not_known) = self.known(&shown, did).await?;
+        let AllKnown {
+            known,
+            unchanged,
+            not_known,
+        } = self.known(&shown, did).await?;
         // Without the times and how many people there are, which are others from one hour to the next.
         let names = known.iter().map(|one| {
             let was = |all: &[Before]| each(all, |before| before.was.clone());
@@ -621,18 +655,19 @@ impl Tx<InOrganization> {
             lately: did.lately,
             needs: did.needs(),
             known,
+            unchanged,
             not_known,
             seen: row.try_get("seen")?,
         })
     }
 
-    /// Who has each of these apps.
-    async fn reach(&mut self, apps: &BTreeSet<AppId>) -> Result<BTreeMap<AppId, Reach>> {
+    /// Who has each of these apps, and where they sent people before this change.
+    async fn reach(&mut self, apps: &BTreeSet<AppId>, did: &Did) -> Result<BTreeMap<AppId, Reach>> {
         if apps.is_empty() {
             return Ok(BTreeMap::new());
         }
         let apps: Vec<Uuid> = apps.iter().map(|app| app.as_uuid()).collect();
-        let rows: Vec<(Uuid, i64, bool, bool)> = sqlx::query_as(
+        let rows: Vec<ReachRow> = sqlx::query_as(
             "SELECT one.app,
                 (SELECT count(*) FROM (
                     SELECT a.membership_id FROM access a
@@ -642,30 +677,36 @@ impl Tx<InOrganization> {
                     WHERE a.organization_id = $1 AND a.app_id = one.app) AS who),
                 EXISTS (SELECT FROM app_organizations o
                     WHERE o.app_id = one.app AND o.served_organization_id <> $1),
-                EXISTS (SELECT FROM access a WHERE a.organization_id = $1 AND a.app_id = one.app)
-                    OR EXISTS (SELECT FROM audit_log l
-                        WHERE l.organization_id = $1 AND l.kind IN ('access_given', 'access_taken')
-                            AND l.details #>> '{app,id}' = one.app::text)
-            FROM unnest($2::uuid[]) AS one (app)",
+                p.given_at IS NOT NULL, coalesce(array_to_string(c.redirect_addresses, ' '), ''),
+                coalesce(p.launch_address, ''), coalesce(f.host, '')
+            FROM unnest($2::uuid[]) AS one (app)
+            JOIN apps p ON p.organization_id = $1 AND p.id = one.app
+            LEFT JOIN oidc_connections c ON c.organization_id = $1 AND c.app_id = one.app
+            LEFT JOIN front_checks f ON f.organization_id = $1 AND f.app_id = one.app",
         )
         .bind(self.organization())
         .bind(apps)
         .fetch_all(self.connection())
         .await?;
-        let reach = rows.into_iter().map(|(app, people, others, was_given)| {
-            let people = usize::try_from(people).unwrap_or(usize::MAX);
-            let reach = Reach {
-                people,
-                others,
-                was_given,
-            };
-            (AppId::from_uuid(app), reach)
-        });
+        let reach = rows.into_iter().map(
+            |(app, people, others, was_given, redirects, launch, host)| {
+                let app = AppId::from_uuid(app);
+                let [first, second, third] = LEADS;
+                let now = [(first, redirects), (second, launch), (third, host)];
+                let reach = Reach {
+                    people: usize::try_from(people).unwrap_or(usize::MAX),
+                    others,
+                    was_given,
+                    hosts: hosts_before(did, app, now),
+                };
+                (app, reach)
+            },
+        );
         Ok(reach.collect())
     }
 
-    /// What stands behind the names in what a change does, and of how many it is not said.
-    async fn known(&mut self, shown: &[&Event], did: &Did) -> Result<(Vec<Known>, usize)> {
+    /// What stands behind the names in what a change does.
+    async fn known(&mut self, shown: &[&Event], did: &Did) -> Result<AllKnown> {
         let made: BTreeSet<Uuid> = did.events.iter().filter_map(Event::made).collect();
         let mut names: Vec<_> = shown.iter().flat_map(|event| event.names()).collect();
         names.retain(|(_, id, _)| !made.contains(id));
@@ -673,22 +714,23 @@ impl Tx<InOrganization> {
         names.dedup_by(|(kind, id, called), (other, of, before)| {
             *kind == *other && *id == *of && (*kind != KnownKind::AppRole || called == before)
         });
-        let cut = names.len().saturating_sub(MOST_KNOWN);
-        names.truncate(MOST_KNOWN);
         if names.is_empty() {
-            return Ok((Vec::new(), 0));
+            return Ok(AllKnown::default());
         }
-        let ids: Vec<Uuid> = names.iter().map(|(_, id, _)| *id).collect();
-        let rows: Vec<(Uuid, String, Vec<String>)> = sqlx::query_as(
-            "SELECT a.id, a.title::text, coalesce(c.redirect_addresses, '{}')
-                || array_remove(ARRAY[f.host::text], NULL)
-            FROM apps a
-            LEFT JOIN oidc_connections c ON c.organization_id = $1 AND c.app_id = a.id
-            LEFT JOIN front_checks f ON f.organization_id = $1 AND f.app_id = a.id
-            WHERE a.organization_id = $1 AND a.id = ANY($2)
-            UNION ALL SELECT id, title::text, '{}' FROM groups
+        let ids: BTreeSet<Uuid> = names.iter().map(|(_, id, _)| *id).collect();
+        let ids: Vec<Uuid> = ids.into_iter().collect();
+        let mut renamed = with_this_change(did);
+        let mut all = AllKnown::default();
+        for (id, more) in self.renamed_lately(&ids).await? {
+            // Nobody gives so many names but to hide one.
+            all.not_known += usize::from(more.len() >= MOST_RENAMED);
+            renamed.entry(id).or_default().extend(more);
+        }
+        let rows: Vec<(Uuid, String, String)> = sqlx::query_as(
+            "SELECT id, title::text, '' FROM apps WHERE organization_id = $1 AND id = ANY($2)
+            UNION ALL SELECT id, title::text, '' FROM groups
             WHERE organization_id = $1 AND id = ANY($2)
-            UNION ALL SELECT id, name::text, ARRAY[address::text] FROM memberships
+            UNION ALL SELECT id, name::text, address::text FROM memberships
             WHERE organization_id = $1 AND id = ANY($2)",
         )
         .bind(self.organization())
@@ -696,81 +738,176 @@ impl Tx<InOrganization> {
         .fetch_all(self.connection())
         .await?;
         let rows = rows.into_iter().map(|(id, name, at)| (id, (name, at)));
-        let now: HashMap<Uuid, (String, Vec<String>)> = rows.collect();
-        let apps = names.iter().filter(|(kind, ..)| *kind == KnownKind::App);
-        let reach = self
-            .reach(&apps.map(|(_, id, _)| AppId::from_uuid(*id)).collect())
-            .await?;
-        let mut renamed = with_this_change(did);
-        let mut not_known = cut;
-        for (id, more) in self.renamed_lately(&ids).await? {
-            // Nobody gives so many names but to hide one.
-            not_known += usize::from(more.len() >= MOST_RENAMED);
-            renamed.entry(id).or_default().extend(more);
-        }
+        let now: HashMap<Uuid, (String, String)> = rows.collect();
         let known = names.into_iter().map(|(kind, id, called)| {
             // What this very change removes is not there, and neither is what belongs to another
             // organization. A role goes by the name that it has in the change.
             let there = now.get(&id).filter(|_| kind != KnownKind::AppRole);
             let name = there.map_or(called, |(name, _)| name).to_owned();
-            let at = there.map(|(_, at)| at.as_slice()).unwrap_or_default();
-            let hosts = |address: &String| match kind {
-                KnownKind::App => host_of(address).to_owned(),
-                _ => address.clone(),
-            };
-            let mut at: BTreeSet<String> = at.iter().map(hosts).collect();
-            as_before(did, kind, id, &mut at);
-            let at: Vec<String> = at.into_iter().collect();
             let renamed = renamed.get(&id).map(Vec::as_slice).unwrap_or_default();
             let field = match kind {
                 KnownKind::App | KnownKind::Group => "title",
                 KnownKind::AppRole | KnownKind::Person => "name",
             };
-            let was_at = match (kind, at.first()) {
-                (KnownKind::Person, Some(address)) => before(kind, renamed, "address", address),
-                _ => Vec::new(),
-            };
+            let address = there.filter(|_| kind == KnownKind::Person);
+            let address = address.map(|(_, now)| address_before(did, id, now));
             Known {
+                id,
                 kind,
                 before: before(kind, renamed, field, &name),
-                was_at,
-                people: match kind {
-                    KnownKind::App => reach.get(&AppId::from_uuid(id)).map(|reach| reach.people),
-                    _ => None,
-                },
+                was_at: address.as_ref().map_or_else(Vec::new, |address| {
+                    before(kind, renamed, "address", address)
+                }),
                 name,
-                at,
+                at: address.into_iter().collect(),
+                people: None,
+                came: None,
             }
         });
-        Ok((known.collect(), not_known))
+        all.known = known.collect();
+        // Whatever had another name comes first, and is the last to be left out.
+        all.known.sort_by_key(|one| !one.is_told());
+        for one in all.known.split_off(all.known.len().min(MOST_KNOWN)) {
+            if one.is_told() {
+                all.not_known += 1;
+            } else {
+                all.unchanged += 1;
+            }
+        }
+        let apps = all.known.iter().filter(|one| one.kind == KnownKind::App);
+        let apps = apps.map(|one| AppId::from_uuid(one.id)).collect();
+        let reach = self.reach(&apps, did).await?;
+        for one in all
+            .known
+            .iter_mut()
+            .filter(|one| one.kind == KnownKind::App)
+        {
+            if let Some(reach) = reach.get(&AppId::from_uuid(one.id)) {
+                one.people = Some(reach.people);
+                let hosts: BTreeSet<_> = reach.hosts.iter().map(|at| host_of(at)).collect();
+                one.at = hosts.into_iter().map(str::to_owned).collect();
+            }
+        }
+        self.how_they_came(&mut all.known).await?;
+        Ok(all)
+    }
+
+    /// Fills in for each person how they came to be here.
+    async fn how_they_came(&mut self, known: &mut [Known]) -> Result<()> {
+        let people = known.iter().filter(|one| one.kind == KnownKind::Person);
+        let people: Vec<Uuid> = people.map(|one| one.id).collect();
+        if people.is_empty() {
+            return Ok(());
+        }
+        let rows: Vec<CameRow> = sqlx::query_as(
+            "WITH joined AS (
+                SELECT DISTINCT ON (l.details #>> '{member,id}') l.details #>> '{member,id}' AS member,
+                    l.details ->> 'invitation' AS invitation, l.at
+                FROM audit_log l
+                WHERE l.organization_id = $1 AND l.kind = 'invitation_accepted'
+                    AND l.details #>> '{member,id}' = ANY($2::uuid[]::text[])
+                ORDER BY l.details #>> '{member,id}', l.at DESC),
+            invited AS (
+                SELECT l.details ->> 'invitation' AS invitation, l.actor, l.actor_name,
+                    coalesce((l.details ->> 'handed')::boolean, false) AS handed
+                FROM audit_log l
+                WHERE l.organization_id = $1 AND l.kind = 'invitation_made'
+                    AND l.details ->> 'invitation' IN (SELECT invitation FROM joined))
+            SELECT m.id, m.person_id, m.address::text,
+                CASE WHEN m.last_ended_at IS NULL THEN m.created_at
+                    ELSE greatest(j.at, m.last_ended_at) END,
+                i.actor, i.actor_name, i.handed,
+                (SELECT coalesce(array_agg(o.name::text ORDER BY o.ended_at DESC, o.id), '{}')
+                    FROM memberships o
+                    WHERE o.organization_id = $1 AND o.id <> m.id
+                        AND o.ended_at > now() - make_interval(secs => $3)
+                        AND (lower(o.address COLLATE \"C\") = lower(m.address COLLATE \"C\")
+                            OR lower(o.name) = lower(m.name))),
+                (SELECT coalesce(array_agg(o.ended_at ORDER BY o.ended_at DESC, o.id), '{}')
+                    FROM memberships o
+                    WHERE o.organization_id = $1 AND o.id <> m.id
+                        AND o.ended_at > now() - make_interval(secs => $3)
+                        AND (lower(o.address COLLATE \"C\") = lower(m.address COLLATE \"C\")
+                            OR lower(o.name) = lower(m.name)))
+            FROM memberships m
+            LEFT JOIN joined j ON j.member = m.id::text
+            LEFT JOIN invited i ON i.invitation = j.invitation
+            WHERE m.organization_id = $1 AND m.id = ANY($2)",
+        )
+        .bind(self.organization())
+        .bind(&people)
+        .bind(NAMES_TOLD.as_seconds_f64())
+        .fetch_all(self.connection())
+        .await?;
+        for (id, person, address, since, actor, by, handed, names, ended) in rows {
+            let shown = self.is_shown(PersonId::from_uuid(person), &address).await?;
+            let left = names.into_iter().zip(ended);
+            let came = Came {
+                since,
+                invited: actor.map(|actor| InvitedBy {
+                    by,
+                    by_agent: actor == "agent",
+                    handed: handed == Some(true),
+                }),
+                shown,
+                like_them: left
+                    .take(MOST_NAMES_BEFORE)
+                    .map(|(was, until)| Before {
+                        was,
+                        until: Some(until),
+                        by: None,
+                        by_agent: false,
+                    })
+                    .collect(),
+            };
+            for one in known.iter_mut().filter(|one| one.id == id) {
+                one.came = Some(came.clone());
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether a person has shown that this address is theirs. That is theirs to say and not an
+    /// organization's, so it is told of one who is a member here and of the address that is known here.
+    async fn is_shown(&mut self, person: PersonId, address: &str) -> Result<bool> {
+        self.visit(person).await?;
+        let shown = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM person_emails WHERE person_id = $1 AND verified_at IS NOT NULL
+                AND lower(address COLLATE \"C\") = lower($2 COLLATE \"C\"))",
+        )
+        .bind(person.as_uuid())
+        .bind(address)
+        .fetch_one(self.connection())
+        .await;
+        let returned = self.come_back().await;
+        // What failed first says why.
+        let shown = shown?;
+        returned?;
+        Ok(shown)
     }
 
     /// The names and addresses that each of these had, the last first. Those of the roles in an app are
     /// with the app.
     async fn renamed_lately(&mut self, ids: &[Uuid]) -> Result<HashMap<Uuid, Vec<Renamed>>> {
+        // By their kinds, of which there are few in a log of what people opened.
         let rows: Vec<RenamedRow> = sqlx::query_as(
-            "SELECT one.id, n.* FROM unnest($2::uuid[]) AS one (id), LATERAL (
-                SELECT l.kind = 'app_role_changed', c ->> 'field', c ->> 'from', c ->> 'to', l.at,
-                    l.actor, l.actor_name
-                FROM audit_log l, jsonb_array_elements(l.details -> 'changes') AS c
+            "SELECT about::uuid, of_role, field, was, becomes, at, actor, actor_name FROM (
+                SELECT about, l.at, l.actor, l.actor_name, l.kind = 'app_role_changed' AS of_role, c ->> 'field' AS field,
+                    c ->> 'from' AS was, c ->> 'to' AS becomes,
+                    row_number() OVER (PARTITION BY about ORDER BY l.at DESC, l.id DESC) AS place
+                FROM audit_log l
+                CROSS JOIN LATERAL (SELECT l.details #>> CASE l.kind WHEN 'group_changed' THEN '{group,id}'
+                    WHEN 'member_changed' THEN '{member,id}' ELSE '{app,id}' END::text[] AS about) AS a
+                CROSS JOIN LATERAL jsonb_array_elements(l.details -> 'changes') AS c
                 WHERE l.organization_id = $1 AND l.at > now() - make_interval(secs => $3)
-                    AND ((l.kind = 'app_changed' AND l.details #>> '{app,id}' = one.id::text
-                            AND c ->> 'field' = 'title')
-                        OR (l.kind = 'app_role_changed' AND l.details #>> '{app,id}' = one.id::text
-                            AND c ->> 'field' = 'name')
-                        OR (l.kind = 'group_changed' AND l.details #>> '{group,id}' = one.id::text
-                            AND c ->> 'field' = 'title')
-                        OR (l.kind = 'member_changed' AND l.details #>> '{member,id}' = one.id::text
-                            AND c ->> 'field' IN ('name', 'address')))
-                ORDER BY l.at DESC, l.id DESC LIMIT $4) AS n",
+                    AND l.kind IN ('app_changed', 'app_role_changed', 'group_changed', 'member_changed')
+                    AND about = ANY($2::uuid[]::text[])
+                    AND c ->> 'field' = ANY(CASE l.kind WHEN 'app_role_changed' THEN '{name}'
+                        WHEN 'member_changed' THEN '{name,address}' ELSE '{title}' END::text[])) AS n
+            WHERE place <= $4 ORDER BY place",
         )
         .bind(self.organization())
-        .bind(
-            ids.iter()
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect::<Vec<_>>(),
-        )
+        .bind(ids)
         .bind(NAMES_TOLD.as_seconds_f64())
         .bind(i64::try_from(MOST_RENAMED).unwrap_or(i64::MAX))
         .fetch_all(self.connection())
@@ -1033,8 +1170,9 @@ impl Tx<InOrganization> {
         self.keep_plan(&new.asked, until).await
     }
 
-    /// Nobody has to answer for a file any more that its agent has applied since without a word.
-    async fn drop_older_plans(&mut self, applied: PlanId) -> Result<()> {
+    /// Nobody has to answer for a file any more that its agent has applied since without a word, or that
+    /// it has planned since and that changes nothing.
+    pub(crate) async fn drop_older_plans(&mut self, applied: PlanId) -> Result<()> {
         sqlx::query(
             "UPDATE approvals SET outdated_at = now(), request = NULL
             WHERE organization_id = $1 AND answered_at IS NULL AND outdated_at IS NULL

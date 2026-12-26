@@ -317,6 +317,7 @@ impl<S: Storage> App<S> {
         let told = told.unwrap_or_else(|not| Told {
             title: "Change something".to_owned(),
             says: vec![not.detail],
+            folds: Vec::new(),
             plan: Vec::new(),
             notes: vec![not.fix],
         });

@@ -7,7 +7,11 @@
 <ul class="says">
 {% for one in &told.says %}<li>{{ one }}</li>
 {% endfor %}</ul>
-{% if !told.plan.is_empty() %}<details class="other"><summary>All that the file does ({{ told.plan.len() }})</summary>
+{% for (title, all) in &told.folds %}<details class="other"><summary>{{ title }}</summary>
+<ul class="says all">
+{% for one in all %}<li>{{ one }}</li>
+{% endfor %}</ul></details>
+{% endfor %}{% if !told.plan.is_empty() %}<details class="other"><summary>All that the file does ({{ told.plan.len() }})</summary>
 <ul class="says all">
 {% for one in &told.plan %}<li>{{ one }}</li>
 {% endfor %}</ul>
@@ -39,14 +43,14 @@
 {% include "approval_no.html" %}
 </div>
 {% when Can::Unreadable %}
-<p class="big">You can only say no to this.</p>
+<p class="big">You can only say no to this. After that, the agent can ask again.</p>
 <div class="stack">
 {% include "approval_no.html" %}
 </div>
 {% when Can::Look %}
 <p class="big">{{ self.whoever() }} has to answer this. You can only read it.</p>
 {% when Can::Nothing %}
-<p class="big">{% match approval.state %}{% when ApprovalState::Approved %}{{ self.answered_by() }} said yes {{ self.answered() }}. It is done.{% when ApprovalState::Refused %}{{ self.answered_by() }} said no {{ self.answered() }}. Nothing was changed.{% when ApprovalState::Expired %}Nobody answered in time. Nothing was changed.{% when ApprovalState::Outdated %}What this was about has changed since. Nothing was done. The agent can ask again.{% when ApprovalState::AgentGone %}The agent or its key has ended since. Nothing was changed.{% when ApprovalState::Waits %}It is being answered. Load this page again.{% endmatch %}</p>
+<p class="big">{% match approval.state %}{% when ApprovalState::Approved %}{{ self.answered_by() }} said yes {{ self.answered() }}. It is done.{% when ApprovalState::Refused %}{{ self.answered_by() }} said no {{ self.answered() }}. Nothing was changed.{% when ApprovalState::Expired %}Nobody answered in time. Nothing was changed.{% when ApprovalState::Outdated %}This can no longer be done as it was asked for. Nothing was done. If it is still wanted, the agent has to ask again.{% when ApprovalState::AgentGone %}The agent or its key has ended since. Nothing was changed.{% when ApprovalState::Waits %}It is being answered. Load this page again.{% endmatch %}</p>
 <div class="stack"><a class="b" href="{{ frame.issuer }}/approvals">See what else waits</a></div>
 {% endmatch %}
 {% if can != Can::Nothing %}<p class="hint">Without an answer nothing happens, and in {{ self.left() }} this is over.</p>{% endif %}

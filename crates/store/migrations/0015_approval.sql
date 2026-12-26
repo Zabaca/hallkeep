@@ -36,6 +36,25 @@ CREATE INDEX audit_log_of_answer ON audit_log (organization_id, approval_id)
 -- set when it is turned on, so that one given in the moment of turning off is over too.
 ALTER TABLE apps ADD COLUMN refresh_since timestamptz;
 
+-- When somebody was given the app for the first time. An app that nobody ever had can be set up without a
+-- person's word, and taking it from everyone and giving it back makes no new app of it.
+ALTER TABLE apps ADD COLUMN given_at timestamptz;
+CREATE FUNCTION note_first_given() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    UPDATE hallkeep.apps a SET given_at = now() FROM given g
+    WHERE a.id = g.app_id AND a.organization_id = g.organization_id AND a.given_at IS NULL;
+    RETURN NULL;
+END
+$$;
+CREATE TRIGGER first_given AFTER INSERT ON access REFERENCING NEW TABLE AS given
+    FOR EACH STATEMENT EXECUTE FUNCTION note_first_given();
+ALTER TABLE access NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE apps NO FORCE ROW LEVEL SECURITY;
+UPDATE apps a SET given_at = now() WHERE EXISTS (
+    SELECT FROM access g WHERE g.app_id = a.id AND g.organization_id = a.organization_id);
+ALTER TABLE apps FORCE ROW LEVEL SECURITY;
+ALTER TABLE access FORCE ROW LEVEL SECURITY;
+
 -- A plan that waits for approval is there for as long as that waits.
 ALTER TABLE plans ADD COLUMN waits_until timestamptz;
 ALTER POLICY upkeep_reads ON plans USING (

@@ -1,11 +1,11 @@
 //! Front checks and the sessions behind them (ticket 15).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 
 use hallkeep_core::{
     Acting, AppId, AppSessionId, Event, Failure, FrontCheck, FrontCheckChange, FrontCheckFailure,
     FrontChecks, FrontSession, Granted, Guarded, HostHolder, Made, Mention, NewFrontCheck,
-    NewFrontSession, NotAllowed, Once, OrganizationId, Permission, PersonId, Ref, origin_of,
+    NewFrontSession, NotAllowed, Once, OrganizationId, Permission, PersonId, Ref,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -240,13 +240,11 @@ impl Tx<InOrganization> {
         by: &Acting,
         new: &[(Mention<AppId>, &NewFrontCheck)],
     ) -> Result<()> {
-        let known = self.known_hosts(new).await?;
         self.create_front_checks(new).await?;
         for (app, new) in new {
             let event = Event::FrontCheckAdded {
                 app: app.clone(),
                 host: new.host.clone(),
-                elsewhere: !known.contains(&app.id.as_uuid()),
             };
             self.record(by.actor(), &event).await?;
         }
@@ -482,26 +480,6 @@ impl Tx<InOrganization> {
             version: row.try_get("version")?,
             created_at: row.try_get("created_at")?,
         })
-    }
-
-    /// The apps of which people are sent to the host of the front check already.
-    async fn known_hosts(
-        &mut self,
-        new: &[(Mention<AppId>, &NewFrontCheck)],
-    ) -> Result<BTreeSet<Uuid>> {
-        let known: Vec<Uuid> = sqlx::query_scalar(
-            "SELECT new.app FROM unnest($2::uuid[], $3::text[]) AS new (app, host)
-            JOIN oidc_connections c ON c.organization_id = $1 AND c.app_id = new.app
-            WHERE EXISTS (SELECT FROM unnest(c.redirect_addresses) AS address
-                WHERE starts_with(address, new.host))",
-        )
-        .bind(self.organization())
-        .bind(each(new, |(app, _)| app.id.as_uuid()))
-        // Up to where the path begins, so that no longer name of a host begins like this one.
-        .bind(each(new, |(_, new)| format!("{}/", origin_of(&new.host))))
-        .fetch_all(self.connection())
-        .await?;
-        Ok(known.into_iter().collect())
     }
 
     async fn app_at(&mut self, host: &str) -> Result<Option<AppId>> {
@@ -741,7 +719,7 @@ mod tests {
 
     use super::*;
     use crate::setup;
-    use crate::testing::{Fixture, Member, Side, end_membership};
+    use crate::testing::{Fixture, Member, Side, all_turns, end_membership};
 
     const COOKIE: [u8; 32] = [7; 32];
 
@@ -943,9 +921,8 @@ mod tests {
         for flooding in [&a.member, &a.admin] {
             let (granted, last_seen) = there(flooding.person, flooding.app_session).await;
             // Their line is full, and none of these ends before the test says so.
-            while let Ok(turn) = hasty.for_person(flooding.person, Caller::Unknown).await {
-                lines.push(turn);
-            }
+            let one_more = async || hasty.for_person(flooding.person, Caller::Unknown).await;
+            lines.push(all_turns(one_more).await);
             let store = store.clone();
             floods.spawn(async move { store.note_there(&granted, last_seen, now).await });
         }

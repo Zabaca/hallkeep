@@ -387,6 +387,8 @@ test.describe("two people change one app", () => {
     await save(page).click();
     expect((await sent).postDataJSON()).toEqual({ oidc: { groups_in_id_token: true } });
     await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+    // It is read once more after that, which is not to be under way when Hallkeep stops.
+    await page.unrouteAll({ behavior: "wait" });
   });
 });
 

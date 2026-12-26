@@ -33,6 +33,7 @@ type Done = Result<Value, NotDone>;
 pub enum Job {
     WhatIsHere,
     WhoCanUse,
+    ExplainSignIn,
     SearchLog,
     AddApp,
     GiveAccess,
@@ -87,6 +88,17 @@ struct WhoCanUse {
     person: Option<String>,
     /// For the rest of a long list: "more" from the answer before.
     after: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ExplainSignIn {
+    /// The reference that the person was shown, such as `7F3K-20QX`. Give this alone, or person and app.
+    reference: Option<String>,
+    /// Who could not get in: their email address, their whole name or their id.
+    person: Option<String>,
+    /// Into which app: its short name or its id.
+    app: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -167,10 +179,10 @@ struct InvitePerson {
     /// What they become inside Hallkeep: `member`, `auditor`, `helper`, `admin` or `owner`. Without it, a
     /// member, who opens apps and changes nothing here.
     role: Option<String>,
-    /// True to get the link in the answer and pass it on yourself. Without it a letter brings it, if there
-    /// is a mail server.
+    /// True to be handed the link and pass it on yourself. A person has to allow that, because whoever has
+    /// it can join. Without it a letter brings the link, if there is a mail server.
     #[serde(default)]
-    link_by_hand: bool,
+    hand_me_the_link: bool,
     /// True when their invitation is still open and they need a new link. The old one stops working, and they are
     /// invited as before, so leave out name, groups and role.
     #[serde(default)]
@@ -204,9 +216,10 @@ struct ApplyPlan {
 }
 
 impl Job {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::WhatIsHere,
         Self::WhoCanUse,
+        Self::ExplainSignIn,
         Self::SearchLog,
         Self::AddApp,
         Self::GiveAccess,
@@ -224,6 +237,7 @@ impl Job {
         match self {
             Self::WhatIsHere => "what_is_here",
             Self::WhoCanUse => "who_can_use",
+            Self::ExplainSignIn => "explain_sign_in",
             Self::SearchLog => "search_log",
             Self::AddApp => "add_app",
             Self::GiveAccess => "give_access",
@@ -238,6 +252,7 @@ impl Job {
         match self {
             Self::WhatIsHere => "What is here",
             Self::WhoCanUse => "Who can use an app",
+            Self::ExplainSignIn => "Explain a sign-in",
             Self::SearchLog => "Search the audit log",
             Self::AddApp => "Add an app",
             Self::GiveAccess => "Give access to an app",
@@ -255,6 +270,9 @@ impl Job {
             }
             Self::WhoCanUse => {
                 "Says who can open an app and through what, or for one person whether they can and why not. Changes nothing."
+            }
+            Self::ExplainSignIn => {
+                "Says why somebody did not get into an app, or what happens if they come now, and what mends it. Changes nothing. For whoever cannot sign in."
             }
             Self::SearchLog => {
                 "Shows what happened and who did it, the newest first: changes, sign-ins, refusals. Changes nothing."
@@ -282,7 +300,11 @@ impl Job {
 
     pub fn changes(self) -> bool {
         match self {
-            Self::WhatIsHere | Self::WhoCanUse | Self::SearchLog | Self::PlanChanges => false,
+            Self::WhatIsHere
+            | Self::WhoCanUse
+            | Self::ExplainSignIn
+            | Self::SearchLog
+            | Self::PlanChanges => false,
             Self::AddApp
             | Self::GiveAccess
             | Self::EndAccess
@@ -295,6 +317,7 @@ impl Job {
         let schema = match self {
             Self::WhatIsHere => schema_for!(WhatIsHere),
             Self::WhoCanUse => schema_for!(WhoCanUse),
+            Self::ExplainSignIn => schema_for!(ExplainSignIn),
             Self::SearchLog => schema_for!(SearchLog),
             Self::AddApp => schema_for!(AddApp),
             Self::GiveAccess => schema_for!(GiveAccess),
@@ -329,6 +352,7 @@ impl Job {
         match self {
             Self::WhatIsHere => what_is_here(asks, read(self, sent)?).await,
             Self::WhoCanUse => who_can_use(asks, read(self, sent)?).await,
+            Self::ExplainSignIn => explain_sign_in(asks, read(self, sent)?).await,
             Self::SearchLog => search_log(asks, read(self, sent)?).await,
             Self::AddApp => add_app(asks, read(self, sent)?).await,
             Self::GiveAccess => give_access(asks, read(self, sent)?).await,
@@ -580,6 +604,7 @@ fn tool_for(method: &str, path: &str) -> &'static str {
         ("GET", ["approvals", ..]) => "what_is_here with what=waiting",
         ("GET", ["export", ..]) => "what_is_here with what=file",
         ("GET", ["audit-log", ..]) => "search_log",
+        ("GET", ["explanation"]) => "explain_sign_in",
         ("GET", _) => "what_is_here",
         ("POST", ["apps"]) => "add_app",
         ("POST", ["access"]) => "give_access",
@@ -862,6 +887,75 @@ async fn who_can_use<A: Asks>(asks: &A, sent: WhoCanUse) -> Done {
     }))
 }
 
+async fn explain_sign_in<A: Asks>(asks: &A, sent: ExplainSignIn) -> Done {
+    let ask_for = Ask::get(["explanation"]);
+    let ask_for = match (sent.reference, sent.person, sent.app) {
+        (Some(reference), None, None) => ask_for.with("reference", Some(reference)),
+        (None, Some(person), Some(app)) => {
+            let person = one_person(asks, &person).await?;
+            ask_for
+                .with("person", Some(text(&person, "/id")))
+                .with("app", Some(app))
+        }
+        _ => {
+            return Err(NotDone::refused(
+                "arguments_wrong",
+                "It is about one sign-in: by its reference, or by who wanted to get into which app.",
+                "Give reference alone, or person and app together.",
+            ));
+        }
+    };
+    let told = ask(asks, ask_for).await?;
+    let mut answer = json!({
+        "what": sentence(text(&told, "/title")),
+        "outcome": plain(text(&told, "/outcome")),
+        "why": sentence(text(&told, "/why")),
+        "steps": shown(&told, "/steps", |step| json!({
+            "state": plain(text(step, "/state")),
+            "says": sentence(text(step, "/detail")),
+        })),
+        "notes": notes(&told),
+    });
+    if !text(&told, "/at").is_empty() {
+        put(&mut answer, "at", plain(text(&told, "/at")));
+    }
+    if told.get("compared").is_some_and(Value::is_object) {
+        let compared = json!({
+            "sent_by_the_app": theirs(text(&told, "/compared/sent")),
+            "registered_here": theirs(text(&told, "/compared/registered")),
+            "differs": shown(&told, "/compared/differences", |one| sentence(text(one, "/detail"))),
+        });
+        put(&mut answer, "addresses", compared);
+    }
+    if let Some(opens) = told
+        .pointer("/now/opens")
+        .filter(|opens| opens.is_boolean())
+    {
+        put(&mut answer, "opens_now", opens.clone());
+    }
+    let next = if told.get("mended") == Some(&Value::Bool(true)) {
+        "What stopped it is mended by now. Have them try again."
+    } else if told.get("fix").is_some_and(Value::is_object) {
+        let fix = json!({
+            "says": sentence(text(&told, "/fix/detail")),
+            "who": plain(text(&told, "/fix/who")),
+            "with": shown(&told, "/fix/requests", |request| {
+                tool_for(text(request, "/method"), text(request, "/path")).into()
+            }),
+        });
+        put(&mut answer, "fix", fix);
+        if told.pointer("/fix/yours") == Some(&Value::Bool(true)) {
+            "Do what the fix says with the tools under with, if it is what your people want. An address that an app sent is not right because it was sent."
+        } else {
+            "Somebody else has to mend this: who says who. Tell them what the fix says."
+        }
+    } else {
+        "There is nothing to mend."
+    };
+    put(&mut answer, "next", next.into());
+    Ok(answer)
+}
+
 /// The id of whatever this names, for the log. It looks at what is most often asked for first.
 async fn id_of<A: Asks>(asks: &A, sent: &str) -> Result<String, NotDone> {
     let sent = sent.trim();
@@ -1092,8 +1186,8 @@ fn invitation(value: &Value) -> Value {
 
 async fn invite_person<A: Asks>(asks: &A, sent: InvitePerson) -> Done {
     let mut body = json!({});
-    if sent.link_by_hand {
-        put(&mut body, "send", false.into());
+    if sent.hand_me_the_link {
+        put(&mut body, "hand_me_the_link", true.into());
     }
     let request = if sent.new_link {
         if sent.name.is_some() || sent.role.is_some() || !sent.groups.is_empty() {
@@ -1138,7 +1232,9 @@ async fn invite_person<A: Asks>(asks: &A, sent: InvitePerson) -> Done {
         "done": true,
         "invited": invitation(&made),
         "notes": notes(&made),
-        "next": if link.is_empty() {
+        "next": if link.is_empty() && text(&made, "/letter/state").is_empty() {
+            "They are invited, and nobody has the link yet. Ask a person who is signed in to make a new one and pass it on. Or send this again with new_link and hand_me_the_link: a person has to allow that first."
+        } else if link.is_empty() {
             "A letter brings them the link. what_is_here with what=invitations shows whether it was sent and whether they came."
         } else {
             "Pass the link on to them and to nobody else: whoever opens it first is the one who is let in. It is shown only now."

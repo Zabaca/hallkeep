@@ -145,6 +145,8 @@ pub struct NewLink {
     pub hash: [u8; 32],
     /// The letter that brings it. Without one it is passed on by hand.
     pub letter: Option<Letter>,
+    /// The agent that invites is handed it. That takes a person's word, or the agent could join itself.
+    pub handed: bool,
 }
 
 /// A letter to queue with an invitation.

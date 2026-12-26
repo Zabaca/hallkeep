@@ -308,7 +308,7 @@ impl From<PlanEntry> for PlannedChange {
             to: change.to,
         };
         Self {
-            says: words::of_entry(&entry),
+            says: words::of_entry(&entry, words::Reader::File),
             does: entry.does,
             kind: entry.kind,
             at: entry.at,
@@ -488,11 +488,16 @@ pub(crate) async fn told<S: Storage>(
     let plan = app.storage.plan(by, id, OffsetDateTime::now_utc()).await;
     let (plan, issuer) = (plan.map_err(no_plan)?, app.issuer().await?);
     let tell = move || {
+        let changes = plan.tells.changes.iter();
+        let changes = changes.map(|entry| words::of_entry(entry, words::Reader::Person));
+        let changes: Vec<_> = changes.collect();
         let plan = PlanShown::of(plan, &issuer, Role::Owner);
-        let changes = plan.changes.into_iter().map(|one| one.says);
         let effects = plan.effects.into_iter().map(|one| one.says);
         let notes = plan.notes.into_iter().map(|one| one.detail);
-        (changes.chain(effects).collect(), notes.collect())
+        (
+            changes.into_iter().chain(effects).collect(),
+            notes.collect(),
+        )
     };
     Ok(apart(place, tell).await?.1)
 }

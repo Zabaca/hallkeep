@@ -20,6 +20,8 @@ pub struct Part {
     pub ids: &'static [(&'static str, &'static str)],
     /// The routes whose example says something the fixture has already: route, field, other text.
     pub instead: &'static [(&'static str, &'static str, &'static str)],
+    /// What a route has to be asked with after the `?`, with names in braces as in a path.
+    pub queries: &'static [(&'static str, &'static str)],
     /// How many of its routes name something by its id, in the address or in the body.
     pub held: usize,
     /// The routes that take a header, with its name.
@@ -38,6 +40,7 @@ impl Part {
         lacks: &[],
         ids: &[],
         instead: &[],
+        queries: &[],
         held: 0,
         headers: &[],
         last: &[],

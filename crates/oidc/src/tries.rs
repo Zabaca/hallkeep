@@ -50,9 +50,11 @@ mod tests {
     #[tokio::test]
     async fn a_try_waits_as_long_as_the_store_says() {
         let app = App {
+            asked_at: hallkeep_core::AskedAt::Token,
+            from: None,
             storage: Full,
             pages: (),
-            keys: tokio::sync::watch::channel(None).1,
+            keys: tokio::sync::watch::channel(Err(hallkeep_keys::NoKeys::NotYet)).1,
             issuer: Arc::default(),
         };
         let attempt = Attempt {

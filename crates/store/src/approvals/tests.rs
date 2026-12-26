@@ -3,9 +3,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use hallkeep_core::{
-    AppChange, At, FrontCheckChange, FrontChecks, GroupChange, GroupId, Holder, Made, Management,
-    Mention, NewApp, NewFrontCheck, NewKey, Organizations, Plans, RulesChange, Sessions,
-    SettingsChange, SignedInBy, Spot, Wanted, WantedApp, WantedGroup, decide_key,
+    AppChange, At, FrontCheckChange, FrontChecks, GroupChange, GroupId, Holder, Invitations, Made,
+    Management, Mention, NewApp, NewFrontCheck, NewInvitation, NewKey, NewLink, Organizations,
+    Plans, RulesChange, Sessions, SettingsChange, SignedInBy, Spot, Wanted, WantedApp, WantedGroup,
+    decide_key,
 };
 use tokio::task::JoinSet;
 use tokio::time::timeout;
@@ -13,7 +14,7 @@ use tokio::time::timeout;
 use super::*;
 use crate::changes::Walk;
 use crate::manage::tests::{agent, inside};
-use crate::testing::{Fixture, end_membership};
+use crate::testing::{Fixture, end_membership, until};
 
 /// This part's share of the changes that [`crate::changes`] makes.
 pub(crate) async fn every_change(walk: &mut Walk<'_>) {
@@ -70,6 +71,7 @@ fn asked_for(risk: Risk) -> Asked {
         lately: 0,
         needs: Role::Admin,
         known: Vec::new(),
+        unchanged: 0,
         not_known: 0,
         file: None,
         all: 1,
@@ -247,6 +249,9 @@ enum Try {
     SendElsewhere,
     MoveFrontCheck,
     AddFrontCheck,
+    LaunchElsewhere,
+    /// The agent asks to be handed the link.
+    InviteByOwnHand,
     TakeAdmin,
     /// Of an app that eleven people have, as are the next.
     NewSecret,
@@ -256,7 +261,7 @@ enum Try {
 }
 
 impl Try {
-    const ALL: [Self; 24] = [
+    const ALL: [Self; 26] = [
         Self::MakeAdmin,
         Self::MakeOwner,
         Self::MakeAdminsKey,
@@ -276,6 +281,8 @@ impl Try {
         Self::SendElsewhere,
         Self::MoveFrontCheck,
         Self::AddFrontCheck,
+        Self::LaunchElsewhere,
+        Self::InviteByOwnHand,
         Self::TakeAdmin,
         Self::NewSecret,
         Self::ReplaceAddresses,
@@ -297,9 +304,11 @@ impl Try {
                 &[Risk::TakesFromMany, Risk::TakesFromOthers]
             }
             Self::Close => &[Risk::TakesFromOthers],
-            Self::SendElsewhere | Self::MoveFrontCheck | Self::AddFrontCheck => {
-                &[Risk::SendsElsewhere]
-            }
+            Self::SendElsewhere
+            | Self::MoveFrontCheck
+            | Self::AddFrontCheck
+            | Self::LaunchElsewhere => &[Risk::SendsElsewhere],
+            Self::InviteByOwnHand => &[Risk::HandsLink],
             Self::TakeAdmin => &[Risk::TakesHighRole],
             Self::NewSecret | Self::ReplaceAddresses | Self::NewProxyKey | Self::EndFrontCheck => {
                 &[Risk::StopsSignIn]
@@ -482,6 +491,28 @@ impl Place {
                 };
                 let added = store.add_front_check(by, &app, None, &new, None, at).await;
                 added.map(drop)
+            }
+            Try::LaunchElsewhere => {
+                let elsewhere = AppChange {
+                    launch_address: Some(Some("https://evil.example.com/".to_owned())),
+                    ..AppChange::default()
+                };
+                let changed = store.change_app(by, &app, None, &elsewhere, at).await;
+                changed.map(drop)
+            }
+            Try::InviteByOwnHand => {
+                let new = NewInvitation {
+                    address: "robin@example.com".to_owned(),
+                    name: None,
+                    role: Role::Member,
+                    groups: Vec::new(),
+                    link: NewLink {
+                        hash: [9; 32],
+                        letter: None,
+                        handed: true,
+                    },
+                };
+                store.invite(by, &new, None, at).await.map(drop)
             }
             Try::TakeAdmin => store
                 .take_role(by, a.admin.membership, Role::Admin)
@@ -1186,6 +1217,9 @@ async fn an_app_is_set_up_alone_until_somebody_has_it() {
     for again in [false, true] {
         if again {
             store.remove_grant(&by, given).await.unwrap();
+            // Nor is it asked of the log, which is not kept for ever.
+            let forgotten = "SET session_replication_role = replica; DELETE FROM audit_log";
+            fixture.database.run(forgotten).await;
         }
         let asked = waits(sends(&["other.example.com", "evil.example.com"]).await);
         assert_eq!(asked.risks, elsewhere, "{again}");
@@ -1195,6 +1229,61 @@ async fn an_app_is_set_up_alone_until_somebody_has_it() {
         assert_eq!(waits(longer).risks, elsewhere);
     }
     guard("other.example.com").await.unwrap();
+}
+
+/// Of the people of another organization it is not known how many they are, so whatever stops them waits,
+/// also when nobody here has the app.
+#[tokio::test]
+async fn an_app_that_others_have_counts_as_one_of_many() {
+    let fixture = Fixture::create().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let (by, _) = agent(store, a, "ops", [1; 32]).await;
+    let app = Ref::Id(a.app);
+    store
+        .new_app_secret(&by, &app, None, [8; 32])
+        .await
+        .unwrap();
+    fixture
+        .open_app(a.app, a.organization, fixture.b.organization)
+        .await;
+    let asked = waits(store.new_app_secret(&by, &app, None, [9; 32]).await);
+    assert_eq!(asked.risks, BTreeSet::from([Risk::StopsSignIn]));
+}
+
+/// What was shown is all that is shown: a name that it had is part of it, though the change is the same.
+/// One that was renamed a thousand times is said to have been.
+#[tokio::test]
+async fn what_a_thing_was_called_is_part_of_what_is_allowed() {
+    let fixture = Fixture::create().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let (by, _) = agent(store, a, "ops", [1; 32]).await;
+    let app = Ref::Id(a.app);
+    let offers = async || {
+        let offer = store.offer_app(&by, &app, fixture.b.organization, None, now());
+        waits(offer.await)
+    };
+    let before = offers().await;
+    for title in ["Payroll", "Wiki"] {
+        let change = AppChange {
+            title: Some(title.to_owned()),
+            ..AppChange::default()
+        };
+        let changed = store.change_app(&by, &app, None, &change, now()).await;
+        changed.unwrap();
+    }
+    let after = offers().await;
+    assert_eq!((&after.events, after.not_known), (&before.events, 0));
+    assert_ne!(after.seen, before.seen);
+    let many = format!(
+        "INSERT INTO audit_log (id, organization_id, at, actor, kind, details)
+        SELECT gen_random_uuid(), '{}', now(), 'system', 'app_changed', jsonb_build_object(
+            'app', jsonb_build_object('id', '{}', 'name', 'wiki', 'title', 'Wiki'), 'changes',
+            jsonb_build_array(jsonb_build_object('field', 'title', 'from', 'x' || n, 'to', 'y')))
+        FROM generate_series(1, {MOST_RENAMED}) AS n",
+        a.organization, a.app
+    );
+    fixture.database.run(many).await;
+    assert_eq!(offers().await.not_known, 1);
 }
 
 /// Whoever has again what was taken from them is not counted any more.
@@ -1306,7 +1395,7 @@ async fn what_nobody_answered_goes_when_its_day_is_over() {
 #[test]
 fn where_something_led_is_told_as_it_was() {
     let id = AppId::new();
-    let app = Mention {
+    let app = |id| Mention {
         id,
         name: "wiki".to_owned(),
         title: "Wiki".to_owned(),
@@ -1316,55 +1405,79 @@ fn where_something_led_is_told_as_it_was() {
         from: from.to_owned(),
         to: to.to_owned(),
     };
-    let was = |kind, id, event, now: &[&str]| {
+    let now = [
+        (
+            "oidc.redirect_addresses",
+            "https://a.example.com/x https://b.example.com/y",
+        ),
+        ("launch_address", "https://c.example.com/"),
+        ("host", "d.example.com"),
+    ];
+    let was = |of: AppId, events: Vec<Event>| {
         let did = Did {
-            events: vec![event],
+            events,
             ..Did::default()
         };
-        let mut at = now.iter().map(|&at| at.to_owned()).collect();
-        as_before(&did, kind, id, &mut at);
-        at.into_iter().collect::<Vec<_>>()
+        let now = now.map(|(field, value)| (field, value.to_owned()));
+        let hosts = hosts_before(&did, of, now).into_iter();
+        let hosts = hosts.map(|host| host.trim_start_matches("https://").to_owned());
+        hosts.collect::<Vec<_>>().join(" ")
     };
-    let addresses = change(
-        "oidc.redirect_addresses",
-        "https://wiki.example.com/back",
-        "https://evil.example.com/back https://wiki.example.com/other",
+    let all = "a.example.com b.example.com c.example.com d.example.com";
+    assert_eq!(was(id, Vec::new()), all);
+    let changed = |id, from: &str, to: &str| Event::AppChanged {
+        app: app(id),
+        changes: vec![change("oidc.redirect_addresses", from, to)],
+    };
+    // Of two changes the first one found it as it was.
+    let twice = vec![
+        changed(
+            id,
+            "https://old.example.com/x",
+            "https://between.example.com/",
+        ),
+        changed(id, "https://between.example.com/", now[0].1),
+    ];
+    assert_eq!(
+        was(id, twice.clone()),
+        "c.example.com d.example.com old.example.com"
     );
-    let changed = Event::AppChanged {
-        app: app.clone(),
-        changes: vec![addresses],
-    };
-    let now = ["evil.example.com", "wiki.example.com"];
-    let of = |event: &Event| was(KnownKind::App, id.as_uuid(), event.clone(), &now);
-    assert_eq!(of(&changed), ["wiki.example.com"]);
-    let host = change("host", "wiki.example.com", "evil.example.com");
+    assert_eq!(was(AppId::new(), twice), all);
     let moved = Event::FrontCheckChanged {
-        app: app.clone(),
-        changes: vec![host],
+        app: app(id),
+        changes: vec![change("host", "e.example.com", "d.example.com")],
     };
-    assert_eq!(of(&moved), ["wiki.example.com"]);
-    let added = |elsewhere| Event::FrontCheckAdded {
-        app: app.clone(),
-        host: "evil.example.com".to_owned(),
-        elsewhere,
+    let before = "a.example.com b.example.com c.example.com e.example.com";
+    assert_eq!(was(id, vec![moved]), before);
+    let added = Event::FrontCheckAdded {
+        app: app(id),
+        host: "d.example.com".to_owned(),
     };
-    assert_eq!(of(&added(true)), ["wiki.example.com"]);
-    assert_eq!(of(&added(false)), now);
-    // Another app is not this one.
-    let other = was(KnownKind::App, Uuid::nil(), changed, &now);
-    assert_eq!(other, now);
+    let before = "a.example.com b.example.com c.example.com";
+    assert_eq!(was(id, vec![added.clone()]), before);
+    assert_eq!(was(AppId::new(), vec![added]), all);
+
     let member = Named {
         id: MembershipId::new(),
         name: "Robin Vega".to_owned(),
     };
     let own = member.id.as_uuid();
-    let address = change("address", "old@example.com", "new@example.com");
     let changed = Event::MemberChanged {
         member,
-        changes: vec![address],
+        changes: vec![change("address", "old@example.com", "new@example.com")],
     };
-    let at = was(KnownKind::Person, own, changed, &["new@example.com"]);
-    assert_eq!(at, ["old@example.com"]);
+    let did = Did {
+        events: vec![changed],
+        ..Did::default()
+    };
+    assert_eq!(
+        address_before(&did, own, "new@example.com"),
+        "old@example.com"
+    );
+    assert_eq!(
+        address_before(&did, Uuid::nil(), "new@example.com"),
+        "new@example.com"
+    );
 }
 
 /// A new name that comes with the change itself is no secret either, whatever gets it.
@@ -1888,13 +2001,14 @@ async fn no_new_key_slips_past_the_end_of_all() {
             panic!("nothing ends this key");
         });
     }
-    while made.load(Ordering::Relaxed) < 10 {
-        assert!(
-            thieves.try_join_next().is_none(),
-            "one gave up before the end"
-        );
-        tokio::task::yield_now().await;
-    }
+    until("they made ten keys", async || {
+        made.load(Ordering::Relaxed) >= 10
+    })
+    .await;
+    assert!(
+        thieves.try_join_next().is_none(),
+        "one gave up before the end"
+    );
     let ended = store.end_keys(&owner, KeysOf::Organization, now).await;
     assert!(ended.unwrap().len() >= 10 + usize::from(THIEVES));
     // None of them stops before they are refused.

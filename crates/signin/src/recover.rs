@@ -6,13 +6,14 @@ use axum::extract::State;
 use axum::response::Response;
 use hallkeep_core::{PersonId, SignedInBy, Try};
 use hallkeep_keys::{TokenHash, TokenKind};
+use serde::de::IgnoredAny;
 use time::OffsetDateTime;
 use webauthn_rs::prelude::RegisterPublicKeyCredential;
 
 use crate::pages::{Frame, RecoverPage, show};
 use crate::problem::Problem;
 use crate::site::{Here, Part};
-use crate::steps::{Answer, Sent, Step, go};
+use crate::steps::{Answer, Lost, Sent, Step, go};
 use crate::{App, Storage};
 
 const OVER: Problem = Problem::LinkOver {
@@ -43,6 +44,19 @@ pub async fn page<S: Storage>(
     let (_, _, name) = working(&app, &here, &link).await?;
     show(&RecoverPage {
         frame: Frame::of(&here),
+        link,
+        name,
+    })
+}
+
+pub async fn page_again<S: Storage>(
+    State(app): State<App<S>>,
+    Part(link): Part<String>,
+    Lost(here, IgnoredAny): Lost<IgnoredAny>,
+) -> Result<Response, Problem> {
+    let (_, _, name) = working(&app, &here, &link).await?;
+    show(&RecoverPage {
+        frame: Frame::without_script(&here),
         link,
         name,
     })

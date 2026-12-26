@@ -41,6 +41,30 @@ pub enum TokenKind {
     Agent,
 }
 
+impl TokenKind {
+    /// Whether it lets whoever has it become somebody, or act as them. An agent is handed none of these
+    /// without a person's word, or it would be a person itself, whom no approval holds.
+    pub const fn lets_somebody_in(self) -> bool {
+        match self {
+            Self::Session | Self::Invitation | Self::Setup | Self::Recovery => true,
+            Self::Key
+            | Self::Code
+            | Self::Refresh
+            | Self::AppSecret
+            | Self::Browser
+            | Self::Front
+            | Self::ProxyKey
+            | Self::Agent => false,
+        }
+    }
+
+    /// Whether one that lets somebody in stands anywhere in this text.
+    pub fn lets_in_with(text: &str) -> bool {
+        let doors = [Self::Session, Self::Invitation, Self::Setup, Self::Recovery];
+        doors.into_iter().any(|kind| text.contains(kind.prefix()))
+    }
+}
+
 /// What a token on a page is made of, so that it is never the same as anything else made of the
 /// same cookie.
 const FORM: &[u8] = b"hallkeep form";

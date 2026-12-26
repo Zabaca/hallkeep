@@ -7,8 +7,8 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::{
-    AgentId, AppId, ApprovalId, EntryId, GroupId, Holder, InvitationId, KeyId, MembershipId,
-    Mention, OrganizationId, PlanId, Proven, Reason, Role, SignInRefusal, SignedInBy,
+    AgentId, AppId, ApprovalId, AskedAt, EntryId, GroupId, Holder, InvitationId, KeyId,
+    MembershipId, Mention, OrganizationId, PlanId, Proven, Reason, Role, SignInRefusal, SignedInBy,
 };
 
 /// Who did something.
@@ -125,10 +125,22 @@ pub enum Event {
         /// The claims among it that there is nothing to tell for: `email`, when the person has
         /// shown no address to be theirs.
         without: Vec<String>,
+        /// As in [`Event::AppRequestRefused`]. What went wrong later is found by it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sign_in: Option<Uuid>,
+        /// What the person had proven, as far as it counts for the organization, which is what the app
+        /// is told of it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        with: Vec<Proven>,
     },
+    /// The decision said no, in the logs of the organizations that it is about. An app that is turned
+    /// off, or closed to whoever came, is its owner's business as well, who is not told who it was.
     AppRefused {
         app: Mention<AppId>,
         reason: Reason,
+        /// As in [`Event::AppRequestRefused`], when the app had been opened before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sign_in: Option<Uuid>,
     },
     /// An app asked for a sign-in, or for what came of one, in a way that is wrong or that cannot be
     /// met. `app` is None when it is not known.
@@ -141,6 +153,11 @@ pub enum Event {
         sent: Option<String>,
         /// What would have been right, when that is a list.
         allowed: Vec<String>,
+        /// None in what was written down before this was.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        asked_at: Option<AskedAt>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        told_app: Option<ToldApp>,
     },
 
     OrganizationMade {
@@ -265,11 +282,17 @@ pub enum Event {
     /// The sign-in to the app ended, and what the app was given for it.
     AppSignedOut {
         app: Mention<AppId>,
+        /// As in [`Event::AppRequestRefused`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sign_in: Option<Uuid>,
     },
     /// A refresh token was used again after it was replaced, so it may be stolen. The sign-in to
     /// the app ended.
     RefreshReplayed {
         app: Mention<AppId>,
+        /// As in [`Event::AppRequestRefused`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sign_in: Option<Uuid>,
     },
     /// The app cannot be told that sign-ins to it have ended.
     SignOutNotTold {
@@ -308,9 +331,12 @@ pub enum Event {
         address: String,
         role: Role,
         groups: Vec<Mention<GroupId>>,
-        /// No letter brings the link: whoever invited has it, to pass it on.
+        /// No letter brings the link. A person who invites has it, to pass it on.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         by_hand: bool,
+        /// The agent that invited was handed the link.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        handed: bool,
     },
     /// Also when it is sent again, because that makes another.
     InvitationEnded {
@@ -393,9 +419,6 @@ pub enum Event {
         /// Empty in an entry from before it was written down.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         host: String,
-        /// People were sent to no address there from the app before.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        elsewhere: bool,
     },
     /// The field `proxy_networks` is where a proxy may ask from. One that is not among them any more
     /// is believed no longer.
@@ -438,6 +461,15 @@ pub enum Event {
     AgentEnded {
         agent: Named<AgentId>,
     },
+}
+
+/// What an app was answered whose request was wrong. Only its own log has it otherwise.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToldApp {
+    /// The standard's name for it.
+    pub error: String,
+    /// A sentence of ours, in which nothing is that the app sent.
+    pub detail: String,
 }
 
 /// What is wrong with what an app sent.
@@ -701,6 +733,7 @@ mod tests {
         let refused = |reason| Event::AppRefused {
             app: app.clone(),
             reason,
+            sign_in: None,
         };
         let outside = SignedInBy::OutsideLogin(OrganizationId::from_uuid(id));
         let totp = Proven::SecondStep(SecondStep::Totp);
@@ -790,9 +823,30 @@ mod tests {
                     app: app.clone(),
                     scopes: vec!["openid".to_owned()],
                     without: vec!["email".to_owned()],
+                    sign_in: None,
+                    with: Vec::new(),
                 },
                 json!({ "kind": "app_opened", "app": wiki, "scopes": ["openid"],
                     "without": ["email"] }),
+            ),
+            (
+                Event::AppOpened {
+                    app: app.clone(),
+                    scopes: Vec::new(),
+                    without: Vec::new(),
+                    sign_in: Some(id),
+                    with: vec![totp],
+                },
+                json!({ "kind": "app_opened", "app": wiki, "scopes": [], "without": [],
+                    "sign_in": id, "with": [{ "second_step": "totp" }] }),
+            ),
+            (
+                Event::AppRefused {
+                    app: app.clone(),
+                    reason: Reason::Ended,
+                    sign_in: Some(id),
+                },
+                json!({ "kind": "app_refused", "app": wiki, "reason": "ended", "sign_in": id }),
             ),
             (
                 refused(Reason::NoAccess),
@@ -809,6 +863,11 @@ mod tests {
                     sign_in: Some(id),
                     sent: Some("https://other.example.com".to_owned()),
                     allowed: vec!["https://wiki.example.com".to_owned()],
+                    asked_at: Some(AskedAt::SignIn),
+                    told_app: Some(ToldApp {
+                        error: "invalid_request".to_owned(),
+                        detail: "Not one.".to_owned(),
+                    }),
                 },
                 json!({
                     "kind": "app_request_refused",
@@ -817,6 +876,8 @@ mod tests {
                     "sign_in": id,
                     "sent": "https://other.example.com",
                     "allowed": ["https://wiki.example.com"],
+                    "asked_at": "sign_in",
+                    "told_app": { "error": "invalid_request", "detail": "Not one." },
                 }),
             ),
             (
@@ -826,6 +887,8 @@ mod tests {
                     sign_in: None,
                     sent: None,
                     allowed: Vec::new(),
+                    asked_at: None,
+                    told_app: None,
                 },
                 json!({
                     "kind": "app_request_refused",
@@ -981,11 +1044,17 @@ mod tests {
             ),
             // 11
             (
-                Event::AppSignedOut { app: app.clone() },
+                Event::AppSignedOut {
+                    app: app.clone(),
+                    sign_in: None,
+                },
                 json!({ "kind": "app_signed_out", "app": wiki }),
             ),
             (
-                Event::RefreshReplayed { app: app.clone() },
+                Event::RefreshReplayed {
+                    app: app.clone(),
+                    sign_in: None,
+                },
                 json!({ "kind": "refresh_replayed", "app": wiki }),
             ),
             (
@@ -1034,9 +1103,10 @@ mod tests {
                     role: Role::Member,
                     groups: vec![group.clone()],
                     by_hand: true,
+                    handed: true,
                 },
                 json!({ "kind": "invitation_made", "invitation": id, "address": "robin@example.com",
-"role": "member", "groups": [staff], "by_hand": true }),
+"role": "member", "groups": [staff], "by_hand": true, "handed": true }),
             ),
             (
                 Event::InvitationEnded {
@@ -1151,10 +1221,9 @@ mod tests {
                 Event::FrontCheckAdded {
                     app: app.clone(),
                     host: "wiki.example.com".to_owned(),
-                    elsewhere: true,
                 },
                 json!({ "kind": "front_check_added", "app": wiki,
-"host": "wiki.example.com", "elsewhere": true }),
+"host": "wiki.example.com" }),
             ),
             (
                 Event::FrontCheckChanged {

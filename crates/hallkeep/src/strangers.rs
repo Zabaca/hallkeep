@@ -115,8 +115,13 @@ impl Stranger {
     /// Presses a button of an invitation that was made up.
     fn presses(&self, button: &str) -> Asked {
         let path = format!("/invitation/{}/{button}", token(TokenKind::Invitation));
-        let body = format!("form={}&session={}", self.form, Uuid::now_v7());
-        self.sends(&path, "application/x-www-form-urlencoded", body)
+        self.presses_plainly(&path, &format!("session={}", Uuid::now_v7()))
+    }
+
+    /// Presses a button that sends a plain form.
+    fn presses_plainly(&self, path: &str, fields: &str) -> Asked {
+        let body = format!("form={}&{fields}", self.form);
+        self.sends(path, "application/x-www-form-urlencoded", body)
     }
 
     /// Answers with a passkey that is none.
@@ -240,6 +245,7 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
         Ok(&[
             |they| they.opens("/sign-in"),
             |they| they.opens(&format!("/sign-in?request={}", Uuid::now_v7())),
+            |they| they.presses_plainly("/sign-in", &format!("request={}", Uuid::now_v7())),
         ]),
     ),
     (
@@ -264,7 +270,10 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
     ),
     (
         "signin \"/passkeys/new\"",
-        Ok(&[|they| they.opens("/passkeys/new")]),
+        Ok(&[
+            |they| they.opens("/passkeys/new"),
+            |they| they.presses_plainly("/passkeys/new", "name=Phone"),
+        ]),
     ),
     (
         "signin \"/passkeys/new/start\"",
@@ -283,6 +292,10 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
         Ok(&[
             |they| they.opens(&format!("/invitation/{}", token(TokenKind::Invitation))),
             |they| they.opens(&format!("/invitation/{}", Uuid::now_v7())),
+            |they| {
+                let path = format!("/invitation/{}", token(TokenKind::Invitation));
+                they.presses_plainly(&path, "name=Robin")
+            },
         ]),
     ),
     (
@@ -312,7 +325,10 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
     ),
     (
         "signin \"/recover/{link}\"",
-        Ok(&[|they| they.opens(&format!("/recover/{}", token(TokenKind::Recovery)))]),
+        Ok(&[
+            |they| they.opens(&format!("/recover/{}", token(TokenKind::Recovery))),
+            |they| they.presses_plainly(&format!("/recover/{}", token(TokenKind::Recovery)), ""),
+        ]),
     ),
     (
         "signin \"/recover/{link}/start\"",
@@ -330,7 +346,12 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
     ),
     (
         "signin \"/setup/{link}\"",
-        Ok(&[|they| they.opens(&format!("/setup/{}", token(TokenKind::Setup)))]),
+        Ok(&[
+            |they| they.opens(&format!("/setup/{}", token(TokenKind::Setup))),
+            |they| {
+                they.presses_plainly(&format!("/setup/{}", token(TokenKind::Setup)), "name=Robin")
+            },
+        ]),
     ),
     (
         "signin \"/setup/{link}/start\"",
@@ -474,6 +495,18 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
     (
         "oidc CONTINUE",
         Ok(&[|they| they.opens(&format!("/oauth/continue?request={}", Uuid::now_v7()))]),
+    ),
+    (
+        "oidc TRY",
+        Ok(&[
+            |they| they.opens(&format!("/oauth/try?client_id={}", they.app)),
+            |they| they.opens(&format!("/oauth/try?{}", they.wants(&they.app))),
+            |they| they.opens(&format!("/oauth/try?client_id={}", Uuid::now_v7())),
+        ]),
+    ),
+    (
+        "oidc TRIED",
+        Ok(&[|they| they.opens(&format!("/oauth/tried?request={}", Uuid::now_v7()))]),
     ),
     // front-check
     (
@@ -859,9 +892,11 @@ impl Everything {
     async fn note_all_there_is_room_for(&self) {
         let store = &self.fixture.store;
         // Of what an app or a stranger sends that cannot be read, so much is written down for each
-        // organization.
+        // network and organization.
         let event = Event::AppRequestRefused {
             app: None,
+            asked_at: None,
+            told_app: None,
             why: RequestFault::Unreadable,
             sign_in: None,
             sent: None,
@@ -870,8 +905,9 @@ impl Everything {
         let (a, b) = (&self.fixture.a, &self.fixture.b);
         for owner in [None, Some(a.organization), Some(b.organization)] {
             for _ in 0..400 {
-                let noted = store.app_request_refused(owner, None, &event, "one").await;
-                noted.unwrap();
+                let from = Some(self.they.from);
+                let noted = store.app_request_refused(owner, None, &event, "one", from);
+                noted.await.unwrap();
             }
         }
     }

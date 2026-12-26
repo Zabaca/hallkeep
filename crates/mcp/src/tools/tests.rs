@@ -147,6 +147,13 @@ fn hostile(ask: &Ask) -> Result<Value, NotDone> {
             made
         }
         (Method::Get, ["invitations"]) => list(invited),
+        (Method::Get, ["explanation"]) => json!({
+            "title": ORDERS, "outcome": ORDERS, "why": ORDERS, "at": ORDERS, "notes": [note],
+            "steps": [{ "state": ORDERS, "detail": ORDERS }], "now": { "opens": false },
+            "compared": { "sent": ORDERS, "registered": ORDERS, "differences": [{ "detail": ORDERS }] },
+            "fix": { "detail": ORDERS, "who": ORDERS, "yours": true,
+                "requests": [{ "method": ORDERS, "path": ORDERS }] },
+        }),
         (Method::Post, ["invitations"]) | (Method::Post, ["invitations", _, "send-again"]) => {
             let mut made = invited;
             put(&mut made, "link", ORDERS.into());
@@ -231,6 +238,7 @@ async fn orders_in_what_others_wrote_arrive_as_data_alone() {
     for (tool, sent) in [
         ("who_can_use", json!({ "app": "wiki" })),
         ("who_can_use", json!({ "app": "wiki", "person": ID })),
+        ("explain_sign_in", json!({ "person": ID, "app": "wiki" })),
         ("search_log", json!({})),
         (
             "add_app",
@@ -368,7 +376,8 @@ async fn a_new_link_is_for_whoever_was_invited_and_as_they_were() {
         body,
         json!({ "address": "robin@example.com", "groups": ["staff"], "role": "admin" })
     );
-    let again = json!({ "address": "robin@example.com", "new_link": true, "link_by_hand": true });
+    let again =
+        json!({ "address": "robin@example.com", "new_link": true, "hand_me_the_link": true });
     call(again).await.unwrap();
     let asked = fake.asked();
     assert_eq!(
@@ -379,7 +388,7 @@ async fn a_new_link_is_for_whoever_was_invited_and_as_they_were() {
         ]
     );
     let body = fake.asked.lock().unwrap()[2].body.clone().unwrap();
-    assert_eq!(body, json!({ "send": false }));
+    assert_eq!(body, json!({ "hand_me_the_link": true }));
     for (sent, code) in [
         (
             json!({ "address": "nobody@example.com", "new_link": true }),
@@ -391,6 +400,42 @@ async fn a_new_link_is_for_whoever_was_invited_and_as_they_were() {
         ),
     ] {
         assert_eq!(call(sent).await.unwrap_err()["code"], code);
+    }
+}
+
+#[tokio::test]
+async fn a_sign_in_is_explained_with_the_tools_that_mend_it() {
+    let fake = Fake::new(|ask| {
+        let by_reference = ask.query.iter().any(|(name, _)| *name == "reference");
+        Ok(json!({
+            "title": "Robin did not get into Wiki.", "outcome": "stopped", "why": "No access.",
+            "steps": [], "notes": [], "mended": by_reference, "now": { "opens": by_reference },
+            "fix": { "detail": "Give them access.", "who": "admin", "yours": true, "requests": [
+                { "method": "POST", "path": "/api/v1/organizations/x/access" }] },
+        }))
+    });
+    let call = async |sent: Value| fake.call("explain_sign_in", sent).await;
+    let told = call(json!({ "person": ID, "app": "wiki" })).await.unwrap();
+    assert_eq!(told["fix"]["with"], json!(["give_access"]));
+    assert_eq!(told["opens_now"], false);
+    assert!(
+        told["next"]
+            .as_str()
+            .unwrap()
+            .starts_with("Do what the fix says")
+    );
+    let told = call(json!({ "reference": "7F3K-20QX" })).await.unwrap();
+    assert!(
+        told["next"].as_str().unwrap().contains("mended by now"),
+        "{told}"
+    );
+    assert!(told.get("fix").is_none(), "{told}");
+    for wrong in [
+        json!({}),
+        json!({ "app": "wiki" }),
+        json!({ "reference": "7F3K-20QX", "app": "wiki" }),
+    ] {
+        assert_eq!(call(wrong).await.unwrap_err()["code"], "arguments_wrong");
     }
 }
 

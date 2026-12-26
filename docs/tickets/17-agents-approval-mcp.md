@@ -37,7 +37,7 @@ MCP is the second part, with a Result of its own below.
 
 **Proven**
 
-- 24 kinds of risky change, a plan with a hundred harmless lines among them: each waits, and a hash over the organization's rows is the same before and after. Refusal R26 in [refusals](../refusals.md) names the tests.
+- 26 kinds of risky change, a plan with a hundred harmless lines among them: each waits, and a hash over the organization's rows is the same before and after. Refusal R26 in [refusals](../refusals.md) names the tests.
 - Ten rounds of ending an agent while a key made two steps further on writes without a pause: nothing is saved after the answer.
 - A plan on one copy of the program gives way to an end on another. Without the new look the same test fails.
 - The page at 360 and 1440 px, light and dark, with axe and the keyboard.
@@ -47,15 +47,18 @@ MCP is the second part, with a Result of its own below.
 
 - *One judge, in the store, after the work and before it is saved* (`Tx::weigh`). It goes by what the change wrote in the log and by who lost a way into an app, not by the route. `Event::risk` names every kind of entry, so a new kind does not build until someone says whether it waits.
 - *Waits beyond the ticket's list:* any key that changes something, accepting an app from another organization, turning an app on again that others have, taking an app or a role in it from other organizations' people, a shorter audit log, mail settings, an invitation as admin or owner, taking the role of an owner or an admin from one person, someone's address and a recovery for them (12 brings the recovery).
-- *An app's addresses:* a redirect address or a front check on a host that the app did not have waits as soon as anybody was given the app. Whether somebody was given it is also asked of the log, or an agent could take the app from its few people, move it and give it back. Another secret, another proxy key, only new addresses on a known host, and the end of a front check wait when more than ten people have the app or another organization does; that is counted per app and not over a day.
+- *An app's addresses:* a redirect address or a front check on a host that the app did not have waits as soon as anybody was given the app. That somebody was given it is kept with the app (`given_at`), or an agent could take the app from its few people, move it and give it back. The address that it opens at from the list of apps (`launch_address`) counts like the others: nobody arrives there signed in, but whoever clicks trusts the page. A host that the app has by another of its settings is none that is new. Another secret, another proxy key, only new addresses on a known host, and the end of a front check wait when more than ten people have the app or another organization does; that is counted per app and not over a day.
 - *Does not wait:* the role helper; a sign-out address, because nobody arrives there with anything that opens the app; a new secret for an app of ten people or fewer, because whoever is handed it can sign nobody in without an address of the app. The answer says that nobody can sign in until the app has it.
-- *What a thing is called* proves nothing (`Event::names`, `Tx::known`, and `is` in the words): the page says where an app led before the change, how many people have it, a person's address, and the names within 30 days with who changed them, always the first of them. A test goes through every kind of log entry that names something. Of more than 50 names, or of one renamed a thousand times, it says that it does not tell all.
-- *A file that is applied again and again* waits once for each agent and file name, and the last plan is the one that waits. One that has become outdated, or was applied without the yes, waits no longer. Any other request asked for again leaves the first as it is.
-- *The words for settings* are in `crates/api/src/settings.rs`, for 24 as well. The sentences of a plan keep the names that the file has, because whoever reads them has the file open.
+- *What a thing is called* proves nothing (`Event::names`, `Tx::known`, and `is` in the words): the page says where an app led before the change, how many people have it, a person's address, and the names within 30 days with who changed them, always the first of them. A test goes through every kind of log entry that names something. What had another name comes first. Of many apps with nothing to tell there is one line, with the list folded. Of more than 200 names, or of one renamed a thousand times, it says that it does not tell all.
+- *Who a person is,* since a name and an address say nothing of whoever came by a link: since when they belong here, who invited them, whether the agent had the link, whether they ever showed that the address is theirs, and who left lately with the same name or address.
+- *An agent is handed no link that lets somebody in* (the lead's decision): it invites at once, and the link stays with nobody until a person makes a new one or allows the agent to have it (`hand_me_the_link`). A person with a key is an agent here too.
+- *A yes to what can no longer be done* says why in words for a person, and ends it. What fails for a moment still waits.
+- *A file that is applied again and again* waits once for each agent and file name, and the last plan is the one that waits. One that has become outdated, was applied without the yes, or changes nothing in its next plan, waits no longer. Any other request asked for again leaves the first as it is.
+- *The words for settings* are in `crates/api/src/settings.rs`, for 24 as well. The sentences of a plan keep the names that the file has for whoever reads the plan, and are in these words on the page of an approval.
 - *The sum of small ones* is counted for all agents of an organization together, over a day. A person is counted alone.
 - *Whoever the key goes back to may say yes,* signed in from the last 15 minutes and as far as their role goes, also with others there (the lead's decision). So a single owner is not stuck, and no agent is let through without a person.
 - *The yes makes the change,* in one transaction. The request is kept sealed and is made again as the agent, judged as it is then. Another result than the one shown is not saved, and is shown.
-- *A new key's secret is given with the answer that it waits,* and does nothing until the yes. So is the link of an invitation that no letter brings, and the page says who is handed it. If it is lost, a person says no and the agent asks again.
+- *A new key's secret is given with the answer that it waits,* and does nothing until the yes. So is the link of an invitation, when the agent asks for it. If it is lost, a person says no and the agent asks again.
 - *No API and no command says yes.* Only the page does. No agent changes `agents_need_approval`, in either direction.
 - *A key for named apps* is judged by what it writes: each entry has to be about one of them. What it reads is not narrowed.
 - *Exports:* all agents of an organization have two places together, of the six there now are.
@@ -66,7 +69,7 @@ MCP is the second part, with a Result of its own below.
 - **For 24:** a page to turn approval off, a list of agents, and who allowed a change in the console's log. Until then it takes the API.
 - **For 12:** a recovery waits by the entry that it writes (`recovery_started`), which only a test of the rule itself has seen so far.
 - An agent that sets up an app gives access last, or the first address and the front check wait too.
-- The address that an app opens at from the list of apps (`launch_address`) does not wait on another host. Nobody arrives there signed in, but whoever clicks trusts the page.
+- **For 23:** a button in the console with which a person makes a new link for somebody who was invited. Until then it takes the API with their session, or the agent asks.
 - An agent that waits out 30 days after a new name is not found out by the name any more, only by where the app leads and how many have it.
 - A look-up of a key takes 3 trips to the database where it took 5. Under heavy load that measured about 3.4 ms against 5 to 14; it was not measured on a quiet machine.
 - Four tests that measure time failed once here with a load of 55 on the machine, and passed alone and in every later run: `a_caller_who_asks_too_much`, `others_are_answered_while_a_plan_is_worked_out`, `plans_do_not_keep_an_admin_from_ending_a_stolen_key`, `a_plan_that_loses_the_database_is_tried_again`.
@@ -75,14 +78,14 @@ MCP is the second part, with a Result of its own below.
 
 **What there is**
 
-- `hallkeep mcp` over standard input and output, with a key or a profile, and `/mcp` over HTTP, with a person's sign-in or an agent's key. Nine tools, the same in both. How it is used is in [docs/mcp](../mcp/README.md).
+- `hallkeep mcp` over standard input and output, with a key or a profile, and `/mcp` over HTTP, with a person's sign-in or an agent's key. Ten tools, the same in both. How it is used is in [docs/mcp](../mcp/README.md).
 - A page on which a person lets a program in, to look only or to change things.
 - The program finds its way by itself: the documents of RFC 9728 and RFC 8414, then `/connect`, then `/mcp/token`.
 
 **Proven**
 
 - The official inspector (2.21.0) lists and calls the tools over both ways and names no fault, also with `--strict`. The first time it named 40 warnings, all of one kind: a field with two types. They are gone. Its own sign-in in a browser was not tried.
-- End to end against the running program: a program finds its way in and works until it is ended; what does not get in is refusals R30 and R31.
+- End to end against the running program: a program finds its way in and works until it is ended; what does not get in is refusals R31 and R32.
 - The page at 360 and 1440 px, light and dark, with axe.
 - Not yet: the trial with a real agent, which the lead runs.
 
@@ -94,7 +97,7 @@ MCP is the second part, with a Result of its own below.
 - *What it changes takes a sign-in from the last 15 minutes* when it is let in, and what is risky waits as for any agent.
 - *A program at an address with `http`* is taken only by a number in a network that the operator allowed.
 - *The answer goes back by a page that sends the browser on,* because the policy of the pages lets no form lead elsewhere.
-- *An invitation has a tool,* with `new_link` for one that is open. Explaining a sign-in comes when 18 is on main, offboarding is 34.
+- *An invitation has a tool,* with `new_link` for one that is open and `hand_me_the_link`, which waits. Explaining a sign-in names the tools that mend it, and says that an address is not right because an app sent it. Offboarding is 34.
 
 **Left**
 
