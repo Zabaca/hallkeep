@@ -225,9 +225,10 @@ pub(crate) async fn membership(server: &Server, command: &Membership) -> Done {
                 return Err(Problem::new(
                     Exit::Usage,
                     "not_sure",
-                    format!("{}\n\nNothing was changed.", departure(&would)),
+                    "Nothing was changed.",
                     "If that is what you want, say so with --yes.",
-                ));
+                )
+                .with_departure(would));
             }
             let ask = Ask::delete(&["people", &id]);
             Ok(Said::new(server.ask(ask).await?, departure))

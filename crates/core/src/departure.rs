@@ -53,8 +53,8 @@ pub struct Left {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppLeft {
     pub app: Mention<AppId>,
-    /// Whether it was open to the organization.
-    pub is_here: bool,
+    /// Whether it was open to the organization. None when that could not be read.
+    pub is_here: Option<bool>,
     pub launch_address: Option<String>,
     /// Nothing when it was taken from them before.
     pub access: Vec<Given>,
@@ -69,6 +69,8 @@ pub struct AppLeft {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SignInsLeft {
+    /// It could not be read in time.
+    Unknown,
     /// There was none.
     None,
     /// There is one, which would end.

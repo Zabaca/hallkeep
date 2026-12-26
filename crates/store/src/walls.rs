@@ -578,7 +578,10 @@ async fn what_happened_stays_so_on_every_table() {
     )
     .await;
     // Nothing in these ever changes.
-    assert_eq!(without, ["audit_log", "audit_log_about", "subjects"]);
+    assert_eq!(
+        without,
+        ["audit_log", "audit_log_about", "departures", "subjects"]
+    );
 }
 
 #[tokio::test]

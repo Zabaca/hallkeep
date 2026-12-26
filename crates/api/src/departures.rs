@@ -108,20 +108,23 @@ pub struct AppLeftShown {
     #[serde(flatten)]
     app: Short,
     /// Whether the app was open to this organization. If not, it is called what it was called when they last
-    /// opened it.
-    is_here: bool,
+    /// opened it. Null when `unread` has `access`.
+    #[schema(required = true, example = true)]
+    is_here: Option<bool>,
     /// Where people start it.
     #[schema(required = true, example = "https://wiki.example.com")]
     launch_address: Option<String>,
-    /// Each access that they had. Empty when it was taken from them before.
+    /// Each access that they had. Empty when it was taken from them before, unless `unread` has `access`.
     access: Vec<AccessThrough>,
-    /// When they last signed in to it from here. Null when the log has no sign-in since `log_since`.
+    /// When they last signed in to it from here. Null when the log has no sign-in since `log_since`,
+    /// or when `unread` has `apps_opened`.
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, required = true, format = DateTime, example = "2027-01-08T09:30:00Z")]
     last_opened_at: Option<OffsetDateTime>,
     sign_ins: SignInsShown,
     /// Whether a proxy asks Hallkeep about each request to the app. Then it turns them away at the next one,
     /// whatever `sign_ins` says.
+    #[schema(example = false)]
     front_check: bool,
     /// What becomes of their account inside the app.
     account: AccountLeft,
@@ -144,6 +147,8 @@ pub struct SignInsShown {
 #[serde(rename_all = "snake_case")]
 #[schema(example = "told")]
 pub enum SignInsState {
+    /// Not read in time: `unread` has `sign_ins`.
+    Unknown,
     /// They were not signed in to it.
     None,
     /// They are signed in to it. Only before they leave.
@@ -161,6 +166,7 @@ pub enum SignInsState {
 impl From<SignInsLeft> for SignInsShown {
     fn from(left: SignInsLeft) -> Self {
         let (state, at, why) = match left {
+            SignInsLeft::Unknown => (SignInsState::Unknown, None, None),
             SignInsLeft::None => (SignInsState::None, None, None),
             SignInsLeft::Open => (SignInsState::Open, None, None),
             SignInsLeft::Ended => (SignInsState::Ended, None, None),

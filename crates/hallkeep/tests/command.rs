@@ -1335,11 +1335,40 @@ async fn somebody_is_invited_and_let_go_with_the_command() {
     owner
         .types("person change samira@example.com")
         .bad(2, "nothing_to_change");
+    for sure in ["", " --yes"] {
+        owner
+            .types(&format!("person end robin@example.com{sure}"))
+            .bad(6, "last_owner");
+    }
     owner
-        .types("person end robin@example.com")
-        .bad(6, "last_owner");
-    let said = owner.types("person end samira@example.com").good();
-    assert!(said.contains("has left the organization"));
+        .types("person departure samira@example.com")
+        .bad(5, "departure_not_found");
+    // First it says what would end, and does nothing.
+    let said = owner
+        .types("person end samira@example.com")
+        .bad(2, "not_sure");
+    assert!(
+        said.contains("This is what ends when Samira (samira@example.com) leaves."),
+        "{said}"
+    );
+    assert!(
+        said.lines()
+            .any(|line| line.contains("Nothing was changed. [not_sure]")),
+        "{said}"
+    );
+    assert!(!said.contains('\u{fffd}'), "{said}");
+    let would = owner
+        .types("person departure samira@example.com --before --json")
+        .json();
+    assert_eq!(would["at"], Value::Null);
+    let said = owner.types("person end samira@example.com --yes").good();
+    assert!(
+        said.contains("Samira (samira@example.com) left the organization at"),
+        "{said}"
+    );
+    assert!(said.contains("They had the groups staff."), "{said}");
+    let again = owner.types("person departure samira@example.com").good();
+    assert_eq!(again, said);
 
     owner.types("person invite kim@example.com").good();
     owner.types("invitation end kim@example.com").good();

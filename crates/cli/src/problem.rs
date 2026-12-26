@@ -4,6 +4,7 @@ use std::fmt;
 
 use serde_json::{Value, json};
 
+use crate::departures::departure;
 use crate::shown::clean;
 
 /// What a program sees of a command that failed. The numbers never change.
@@ -92,6 +93,14 @@ impl Problem {
         problem
     }
 
+    /// With what would end if somebody left, to be read before it is done.
+    pub(crate) fn with_departure(mut self, would: Value) -> Self {
+        if let Some(said) = self.said.as_object_mut() {
+            said.insert("would_end".to_owned(), would);
+        }
+        self
+    }
+
     /// The file that the faults are in, by their lines.
     pub(crate) fn in_file(mut self, file: &str) -> Self {
         if let Some(said) = self.said.as_object_mut() {
@@ -165,6 +174,9 @@ impl fmt::Display for Problem {
         let faults = faults.map(Vec::as_slice).unwrap_or_default();
         let code = clean(&self.code);
         let file = self.text("file");
+        if let Some(would) = self.said.get("would_end") {
+            write!(f, "{}\n\n", departure(would))?;
+        }
         match faults {
             // As compilers say it, so that an editor finds the place.
             [_, ..] if !file.is_empty() => {

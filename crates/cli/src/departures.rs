@@ -16,8 +16,9 @@ pub fn departure(report: &Value) -> String {
     let has_left = !text(report, "/at").is_empty();
     let mut parts = vec![if has_left {
         let by = match (text(report, "/by/kind").as_str(), text(report, "/by/name")) {
-            ("operator", _) => "whoever runs Hallkeep".to_owned(),
-            (kind, name) => format!("the {kind} {name}"),
+            ("operator", _) => "Whoever runs Hallkeep".to_owned(),
+            ("person", name) => name.to_owned(),
+            (kind, name) => format!("The {kind} {name}"),
         };
         format!(
             "{who} ({}) left the organization at {}. {by} ended it, and they open none of its apps any more. To have them back, invite them again.",
@@ -77,8 +78,10 @@ fn apps(report: &Value) -> Option<String> {
             "They could open no app, and the log has no sign-in of theirs since {since}."
         ));
     }
+    let unread = |part: &str| items(report, "/unread").iter().any(|one| one == part);
     let rows = apps.iter().map(|app| {
         let last = match time(app, "/last_opened_at") {
+            _ if unread("apps_opened") => "not read".to_owned(),
             never if never.is_empty() => "not in the log".to_owned(),
             last => last,
         };
@@ -86,7 +89,11 @@ fn apps(report: &Value) -> Option<String> {
             text(app, "/title"),
             text(app, "/name"),
             last,
-            through(app),
+            if unread("access") {
+                "not read".to_owned()
+            } else {
+                through(app)
+            },
             sign_ins(app),
         ]
     });
@@ -121,6 +128,7 @@ fn through(app: &Value) -> String {
 fn sign_ins(app: &Value) -> String {
     let (at, why) = (time(app, "/sign_ins/at"), text(app, "/sign_ins/why"));
     let said = match text(app, "/sign_ins/state").as_str() {
+        "unknown" => "not read".to_owned(),
         "none" => "none".to_owned(),
         "open" => "open".to_owned(),
         "ended" => "ended, app is not told".to_owned(),
@@ -171,4 +179,111 @@ fn keys(report: &Value) -> Option<String> {
             table(["AGENT", "KEY"], rows)
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    /// All that can be in one, as whoever reads it sees it.
+    #[test]
+    fn a_report_says_first_what_somebody_has_to_do() {
+        let app = |name: &str, access: Value, last: Value, state: Value, front: bool| {
+            json!({
+                "name": name.to_lowercase(), "title": name, "is_here": name != "Desk", "access": access,
+                "last_opened_at": last, "sign_ins": state, "front_check": front, "account": "by_hand",
+            })
+        };
+        let state =
+            |state: &str, at: Value, why: Value| json!({ "state": state, "at": at, "why": why });
+        let own = json!([{ "group": null, "role": null }]);
+        let group = json!([{ "group": { "name": "staff" }, "role": "editor" }]);
+        let (last, none) = (json!("2027-01-08T09:30:00Z"), Value::Null);
+        let said = "The app answered with 500.";
+        let mut report = json!({
+            "person": { "id": "an-id", "name": "Ana Duarte", "address": "ana@example.com" },
+            "at": "2027-01-10T14:03:11Z",
+            "by": { "kind": "person", "name": "Robin Vega" },
+            "roles": ["admin"],
+            "groups": [{ "title": "Staff" }, { "title": "Office" }],
+            "apps": [
+                app("Books", own.clone(), last.clone(), state("ended", none.clone(), none.clone()), false),
+                app("Crm", json!([]), last.clone(), state("none", none.clone(), none.clone()), false),
+                app("Desk", json!([]), last.clone(), state("none", none.clone(), none.clone()), false),
+                app("Forum", group.clone(), none.clone(), state("told", json!("2027-01-10T14:03:14Z"), none.clone()), false),
+                app("Mail", group.clone(), last.clone(), state("telling", none.clone(), json!(said)), false),
+                app("Shop", group.clone(), last.clone(), state("telling", none.clone(), none.clone()), false),
+                app("Status", group.clone(), last.clone(), state("ended", none.clone(), none.clone()), true),
+                app("Wiki", json!([own[0], group[0]]), last, state("not_told", json!("2027-01-11T14:03:14Z"), json!(said)), false),
+            ],
+            "tokens_until": "2027-01-10T14:08:11Z",
+            "keys": [{ "id": "a-key", "agent": { "name": "deploy" } }],
+            "invitations": [{ "id": "an-invitation", "address": "sam@example.com" }],
+            "files": ["hallkeep.toml"],
+            "log_since": "2026-01-10T00:00:00Z",
+            "unread": ["keys"],
+            "kept_until": "2028-01-10T14:03:11Z",
+        });
+        let expected = "Ana Duarte (ana@example.com) left the organization at 2027-01-10 14:03 UTC. Robin Vega ended it, and they open none of its apps any more. To have them back, invite them again.
+
+Hallkeep sees no account inside an app. Look in each of these for theirs, and remove it there. The log goes back to 2026-01-10 00:00 UTC.
+
+APP     NAME    LAST SIGNED IN        ACCESS            SIGN-INS
+Books   books   2027-01-08 09:30 UTC  own               ended, app is not told
+Crm     crm     2027-01-08 09:30 UTC  taken before      none
+Desk    desk    2027-01-08 09:30 UTC  app is gone       none
+Forum   forum   not in the log        group staff       ended, app told 2027-01-10 14:03 UTC
+Mail    mail    2027-01-08 09:30 UTC  group staff       ended, app is being told. So far: The app answered with 500.
+Shop    shop    2027-01-08 09:30 UTC  group staff       ended, app is being told
+Status  status  2027-01-08 09:30 UTC  group staff       ended, app is not told; its proxy turns them away
+Wiki    wiki    2027-01-08 09:30 UTC  own, group staff  ended, app NOT told 2027-01-11 14:03 UTC: The app answered with 500.
+
+These configuration files name them, and the next plan of each is refused until they are out of it: hallkeep.toml.
+
+Invitations that they sent do nothing until somebody sends them again, with \"hallkeep invitation send-again\".
+
+TO               ID
+sam@example.com  an-invitation
+
+Keys that they made stop working. Where an agent is still needed, make it a new one with \"hallkeep key create\".
+
+AGENT   KEY
+deploy  a-key
+
+They had the groups Staff, Office.
+
+They had the roles admin.
+
+An app that checks tokens by itself may accept theirs until 2027-01-10 14:08 UTC. This report can be read until 2028-01-10 14:03 UTC, with \"hallkeep person departure an-id\".
+
+This is not complete. These could not be read in time: keys.";
+        assert_eq!(departure(&report), expected);
+
+        report["at"] = Value::Null;
+        report["unread"] = json!([]);
+        report["apps"] = json!([app(
+            "Wiki",
+            own,
+            none.clone(),
+            state("open", none.clone(), none),
+            false
+        )]);
+        let before = departure(&report);
+        report["unread"] = json!(["access", "apps_opened"]);
+        report["apps"][0]["sign_ins"]["state"] = json!("unknown");
+        let little = departure(&report);
+        assert!(
+            little.contains("Wiki  wiki  not read        not read  not read"),
+            "{little}"
+        );
+        assert!(before.starts_with("This is what ends when Ana Duarte (ana@example.com) leaves."));
+        assert!(
+            before.contains("wiki  not in the log  own     open"),
+            "{before}"
+        );
+        assert!(before.contains("They have the roles admin."), "{before}");
+        assert!(!before.contains("not complete") && !before.contains("can be read until"));
+    }
 }

@@ -3372,7 +3372,8 @@ async fn a_person_is_changed_by_their_version_and_taken_out() {
     let old = old.header("if-match", "\"1\"").json(&change);
     assert_eq!(api.send(old).await.problem(), "version_old");
     let left = api.delete(&member, &agent).await.good();
-    assert!(left["ended_at"].is_string() && left["keys"].is_array());
+    assert!(left["at"].is_string() && left["keys"].is_array());
+    assert!(api.get(&member, &agent).await.json()["ended_at"].is_string());
     assert_eq!(
         api.delete(&member, &agent).await.problem(),
         "person_not_found"
@@ -3383,6 +3384,96 @@ async fn a_person_is_changed_by_their_version_and_taken_out() {
     let (_, owner) = api.key(a.organization, Role::Owner).await;
     assert_eq!(api.delete(&admin, &agent).await.problem(), "role_above_own");
     assert_eq!(api.delete(&admin, &owner).await.problem(), "last_owner");
+}
+
+/// Whoever may read the log reads the report. What would end is for those who can end it.
+#[tokio::test]
+async fn somebody_who_leaves_is_reported_on_before_and_after() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let agent = api.admin(a).await;
+    let (_, auditor) = api.key(a.organization, Role::Auditor).await;
+    let (_, nobody) = api.key(a.organization, Role::Member).await;
+    let member = format!("{HERE}/people/{}", a.member.membership);
+    let (after, before) = (
+        format!("{member}/departure"),
+        format!("{member}/departure?before=true"),
+    );
+    for by in [&agent, &auditor] {
+        assert_eq!(api.get(&after, by).await.problem(), "departure_not_found");
+    }
+    assert_eq!(api.get(&before, &auditor).await.problem(), "not_permitted");
+    assert_eq!(api.get(&after, &nobody).await.problem(), "not_permitted");
+    let wrong = api
+        .get(&format!("{member}/departure?before=soon"), &agent)
+        .await;
+    assert_eq!(wrong.problem(), "request_wrong");
+
+    // A file names them, as whoever has the address.
+    let text = "[groups.readers]\nmembers = [\"member@example.com\"]\n";
+    let file = json!({ "file": "readers.toml", "text": text });
+    let plans = format!("{HERE}/plans");
+    let apply = async |file: &Value| {
+        let plan = api.post(&plans, file.clone(), &agent).await.good();
+        let id = plan["id"].as_str().unwrap();
+        api.post(&format!("{plans}/{id}/apply"), json!({}), &agent)
+            .await
+            .good();
+    };
+    apply(&file).await;
+    let would = api.get(&before, &agent).await.good();
+    assert_eq!(
+        (&would["at"], &would["by"], &would["kept_until"]),
+        (&Value::Null, &Value::Null, &Value::Null)
+    );
+    assert_eq!(would["apps"][0]["sign_ins"]["state"], "open");
+    assert_eq!(would["files"], json!(["main", "readers.toml"]));
+    assert_eq!(
+        api.get(&member, &agent).await.good()["ended_at"],
+        Value::Null
+    );
+
+    let left = api.delete(&member, &agent).await.good();
+    assert_eq!(left["by"]["name"], "test-admin");
+    let wiki = &left["apps"][0];
+    assert_eq!(
+        (&wiki["name"], &wiki["is_here"]),
+        (&json!("wiki"), &json!(true))
+    );
+    assert_eq!(
+        (
+            &wiki["access"][0]["group"]["name"],
+            &wiki["access"][0]["role"]
+        ),
+        (&json!("staff"), &json!("editor"))
+    );
+    assert_eq!(
+        (&wiki["sign_ins"]["state"], &wiki["account"]),
+        (&json!("ended"), &json!("by_hand"))
+    );
+    let time = |at: &Value| {
+        OffsetDateTime::parse(
+            at.as_str().unwrap(),
+            &time::format_description::well_known::Rfc3339,
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        time(&left["tokens_until"]) - time(&left["at"]),
+        time::Duration::minutes(5)
+    );
+    assert_eq!(left["unread"], json!([]));
+    assert_eq!(api.get(&after, &auditor).await.good(), left);
+    assert_eq!(api.get(&before, &agent).await.problem(), "person_not_found");
+
+    // The next plan of the file is refused, and once it names them no more the report does not say so.
+    let refused = api.post(&plans, file, &agent).await;
+    assert_eq!(refused.json()["faults"][0]["code"], "person_not_found");
+    apply(&json!({ "file": "readers.toml", "text": "[groups.readers]\nmembers = []\n" })).await;
+    assert_eq!(
+        api.get(&after, &agent).await.good()["files"],
+        json!(["main"])
+    );
 }
 
 /// That can be the installation's own, which nobody is to give a bad name.

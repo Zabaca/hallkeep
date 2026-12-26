@@ -1213,6 +1213,31 @@ mod tests {
         assert_eq!(database.value(kept).await, expected);
     }
 
+    /// Whoever left before this has no report, and the log has what they opened, for whoever leaves now.
+    #[tokio::test]
+    async fn what_the_log_has_of_apps_being_opened_is_known_from_the_start() {
+        let login = TestLogin::create("").await;
+        let database = TestDatabase::create_for(&login).await;
+        let url = database.url_as(&login);
+        migrate_before(22, &url).await;
+        let rows = r#"SET search_path = hallkeep;
+            INSERT INTO people (id, name) VALUES (md5('sam')::uuid, 'Sam');
+            INSERT INTO organizations (id, name, title) VALUES (md5('org')::uuid, 'org', 'Org');
+            INSERT INTO memberships (id, organization_id, person_id, name, address)
+                VALUES (md5('here')::uuid, md5('org')::uuid, md5('sam')::uuid, 'Sam', 'sam@example.com');
+            INSERT INTO audit_log (id, organization_id, at, kind, actor, actor_id, details)
+                SELECT gen_random_uuid(), md5('org')::uuid, now() - make_interval(days => days), 'app_opened', 'person',
+                    md5('here')::uuid, jsonb_build_object('app', jsonb_build_object(
+                        'id', md5(app)::uuid, 'name', app, 'title', app || ' ' || days))
+                FROM (VALUES ('wiki', 9), ('wiki', 2), ('wiki', 5), ('crm', 7)) AS opened (app, days)"#;
+        superuser(&database, rows.to_owned()).await;
+        open(&url).await.unwrap();
+        let known =
+            "SELECT string_agg(title || ' ' || extract(day FROM now() - at), ', ' ORDER BY name)
+            FROM last_opened";
+        assert_eq!(database.value(known).await, "crm 7 7, wiki 2 2");
+    }
+
     /// Someone replaced an app's list of redirect addresses, and what its front check needs was in it.
     #[tokio::test]
     async fn an_app_whose_front_check_lost_its_address_has_it_back() {

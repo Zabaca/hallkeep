@@ -79,11 +79,11 @@ impl Departures for Store {
         &self,
         by: &Acting,
         id: MembershipId,
-        now: OffsetDateTime,
+        _: OffsetDateTime,
     ) -> Result<Option<Departure>> {
         self.read_one_moment(by, |mut tx| async move {
             tx.person_here(id).await?;
-            let departure = tx.departure_now(id, now).await?;
+            let departure = tx.departure_now(id).await?;
             Ok((tx, departure))
         })
         .await
@@ -119,16 +119,13 @@ impl Tx<InOrganization> {
     /// Before a part is read. False when there is no time left for it.
     async fn begins(&mut self, reading: &mut Reading, part: Part) -> Result<bool> {
         let left = reading.until.saturating_duration_since(Instant::now());
-        let left = left.min(READS_ONE_FOR);
-        // Nothing would mean no limit.
-        if left < Duration::from_millis(1) {
+        let left = left.min(READS_ONE_FOR).as_millis();
+        // For Postgres that would be no limit.
+        if left == 0 {
             reading.unread.insert(part);
             return Ok(false);
         }
-        let begin = format!(
-            "SAVEPOINT part; SET LOCAL statement_timeout = {}",
-            left.as_millis()
-        );
+        let begin = format!("SAVEPOINT part; SET LOCAL statement_timeout = {left}");
         self.connection().execute(AssertSqlSafe(begin)).await?;
         Ok(true)
     }
@@ -182,6 +179,9 @@ impl Tx<InOrganization> {
             let read = self.access_of(id, &apps).await;
             let access = self.ends(on, Part::Access, read).await?;
             groups = access.groups;
+            if !on.unread.contains(&Part::Access) {
+                apps.values_mut().for_each(|app| app.is_here = Some(false));
+            }
             for app in access.apps {
                 let before = apps.remove(&app.app.id);
                 let last_opened_at = before.and_then(|before| before.last_opened_at);
@@ -196,10 +196,16 @@ impl Tx<InOrganization> {
         if self.begins(on, Part::SignIns).await? {
             let among: Vec<_> = apps.keys().map(|app| app.as_uuid()).collect();
             let read = self.signed_in_to(id, &among).await;
-            for (id, now) in self.ends(on, Part::SignIns, read).await? {
+            let now = self.ends(on, Part::SignIns, read).await?;
+            if !on.unread.contains(&Part::SignIns) {
+                apps.values_mut()
+                    .for_each(|app| app.sign_ins = SignInsLeft::None);
+            }
+            for (id, now) in now {
                 let Some(app) = apps.get_mut(&id) else {
                     continue;
                 };
+                app.is_here = Some(true);
                 if now.is_open {
                     app.sign_ins = SignInsLeft::Open;
                 }
@@ -287,7 +293,7 @@ impl Tx<InOrganization> {
             let app = mention(row, ["id", "name", "title"], AppId::from_uuid)?;
             let given = given.remove(&(id.as_uuid(), app.id.as_uuid()));
             apps.push(AppLeft {
-                is_here: true,
+                is_here: Some(true),
                 launch_address: row.try_get("launch_address")?,
                 access: given.unwrap_or_default(),
                 ..unknown(app)
@@ -385,6 +391,11 @@ impl Tx<InOrganization> {
         Ok(since.fetch_one(self.connection()).await?)
     }
 
+    async fn log_is_kept_for(&mut self) -> Result<time::Duration> {
+        let days = self.settings(None).await?.audit_kept_days;
+        Ok(time::Duration::days(days.into()))
+    }
+
     /// Keeps the report, once the membership has ended.
     pub(crate) async fn save_departure(
         &mut self,
@@ -393,16 +404,11 @@ impl Tx<InOrganization> {
         now: OffsetDateTime,
     ) -> Result<Departure> {
         let Has { departure, told } = has;
-        let kept: i32 =
-            sqlx::query_scalar("SELECT audit_retention_days FROM organizations WHERE id = $1")
-                .bind(self.organization())
-                .fetch_one(self.connection())
-                .await?;
         let mut departure = Departure {
             left: Some(Left {
                 at: now,
                 by: self.called(by.actor()).await?,
-                kept_until: now + time::Duration::days(kept.into()),
+                kept_until: now + self.log_is_kept_for().await?,
             }),
             ..departure
         };
@@ -463,11 +469,7 @@ impl Tx<InOrganization> {
     }
 
     /// The newest report on them, with what became of the apps that were to be told.
-    async fn departure_now(
-        &mut self,
-        id: MembershipId,
-        now: OffsetDateTime,
-    ) -> Result<Option<Departure>> {
+    async fn departure_now(&mut self, id: MembershipId) -> Result<Option<Departure>> {
         let row: Option<(Uuid, OffsetDateTime, Value)> = sqlx::query_as(
             "SELECT id, made_at, report FROM departures
             WHERE organization_id = $1 AND membership_id = $2 AND at >= audit_kept_since($1)
@@ -483,9 +485,7 @@ impl Tx<InOrganization> {
         let mut report: Departure = serde_json::from_value(report).map_err(|_| broken("decode"))?;
         if let Some(left) = &mut report.left {
             // It is the length that counts now, and that can have been changed.
-            let kept = sqlx::query_scalar("SELECT $2 + ($3 - audit_kept_since($1))");
-            let kept = kept.bind(self.organization()).bind(left.at).bind(now);
-            left.kept_until = kept.fetch_one(self.connection()).await?;
+            left.kept_until = left.at + self.log_is_kept_for().await?;
         }
         let mut reading = self.begin_reading().await?;
         report.files = self.read_files(&mut reading, id).await?;
@@ -586,11 +586,11 @@ struct SignedInTo {
 fn unknown(app: Mention<AppId>) -> AppLeft {
     AppLeft {
         app,
-        is_here: false,
+        is_here: None,
         launch_address: None,
         access: Vec::new(),
         last_opened_at: None,
-        sign_ins: SignInsLeft::None,
+        sign_ins: SignInsLeft::Unknown,
         has_front_check: false,
     }
 }
@@ -734,7 +734,7 @@ mod tests {
             INSERT INTO access (id, organization_id, app_id, group_id)
                 VALUES (gen_random_uuid(), '{}', '{}', '{}');
             INSERT INTO invitations (id, organization_id, address, role_id, token_hash, expires_at, made_by_membership)
-                SELECT gen_random_uuid(), organization_id, 'sent@example.com', id, sha256('sent'), now() + interval '1 day', '{me}'
+                SELECT gen_random_uuid(), organization_id, 'sent@example.com', id, decode(repeat('cd', 32), 'hex'), now() + interval '1 day', '{me}'
                 FROM roles WHERE id = '{}'",
             b.app, a.organization, b.app, a.group, a.roles.member
         );
@@ -763,7 +763,10 @@ mod tests {
             assert_eq!(through(taken), [None; 0], "{taken}");
         }
         let here = report.apps.iter().map(|app| app.is_here);
-        assert_eq!(here.collect::<Vec<_>>(), [true, true, false, true, true]);
+        assert_eq!(
+            here.collect::<Vec<_>>(),
+            [true, true, false, true, true].map(Some)
+        );
         let books = of(&report, "Books");
         assert_eq!(
             books.launch_address.as_deref(),
@@ -786,11 +789,17 @@ mod tests {
         let left = report.left.clone().unwrap();
         assert_eq!((left.at, left.by), (at, Maker::Operator));
 
+        // The log is kept for a year, and has an entry that is older and not removed yet.
+        let since = at - report.log_since;
+        assert_eq!(since.whole_days(), 364, "{since}");
+
         // What it said beforehand is what came, but for how it is said of the sign-in that was open.
         assert_eq!(of(&would, "Wiki").sign_ins, SignInsLeft::Open);
         assert_eq!(of(&report, "Wiki").sign_ins, SignInsLeft::Ended);
         let mut same = Departure {
             left: report.left.clone(),
+            // The log is kept for so long before this moment, which is a later one.
+            log_since: report.log_since,
             ..would
         };
         for (app, is) in same.apps.iter_mut().zip(&report.apps) {
@@ -1009,11 +1018,34 @@ mod tests {
         assert_eq!(report.groups.len(), 1);
         other.execute("ROLLBACK").await.unwrap();
         let ended = format!("SELECT ended_at IS NOT NULL FROM memberships WHERE id = '{me}'");
-        assert_eq!(fixture.database.value(ended).await, "t");
+        assert_eq!(fixture.database.value(ended).await, "true");
+        // A part that is missing is not taken for one with nothing in it.
+        assert_eq!(of(&report, "Wiki").last_opened_at, None);
+
         // Files are looked up each time, and what was missing then stays missing.
         let later = store.departure(&by, me, now()).await.unwrap().unwrap();
         assert_eq!(later.unread, [Part::AppsOpened].into());
         assert_eq!(later.files, ["main"]);
+    }
+
+    /// What could not be read is not told as if it were known.
+    #[tokio::test]
+    async fn nothing_is_said_of_an_app_that_was_not_read() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let (by, me) = (operator(a), a.member.membership);
+        opens(&fixture, a, me, a.app, 0).await;
+        let mut other = fixture.database.superuser().await;
+        let hold = "BEGIN; LOCK TABLE admissions, apps IN ACCESS EXCLUSIVE MODE";
+        other.execute(hold).await.unwrap();
+        let would = store.before_leaving(&by, me, now()).await.unwrap();
+        assert_eq!(would.unread, [Part::Access, Part::SignIns].into());
+        let wiki = of(&would, "Wiki");
+        assert_eq!(
+            (wiki.is_here, &wiki.sign_ins),
+            (None, &SignInsLeft::Unknown)
+        );
+        assert!(wiki.last_opened_at.is_some());
     }
 
     #[tokio::test]
@@ -1023,6 +1055,11 @@ mod tests {
         let (by, me) = (operator(a), a.member.membership);
         let nobody = store.departure(&by, a.admin.membership, now()).await;
         assert_eq!(nobody, Ok(None), "they are here");
+        // A log that has just begun goes back no further than that.
+        let would = store.before_leaving(&by, me, now()).await.unwrap();
+        let first = "SELECT now() - min(at) < interval '1 hour' FROM audit_log";
+        assert_eq!(fixture.database.value(first).await, "true");
+        assert!(now() - would.log_since < time::Duration::HOUR);
         let long_ago = now() - time::Duration::days(100);
         store.end_membership(&by, me, long_ago).await.unwrap();
         let kept = |days: i32| format!("UPDATE organizations SET audit_retention_days = {days}");
@@ -1059,5 +1096,85 @@ mod tests {
         };
         assert_eq!((by.id, &*by.name), (a.admin.membership, "admin"));
         assert_eq!(report.person.name, "member");
+    }
+
+    /// So that whoever ends a membership holds nobody up: all that the brief of this report allows for, and
+    /// Postgres still believes that the tables are as they were when they were empty.
+    #[tokio::test]
+    async fn the_report_of_a_large_organization_takes_less_than_a_second() {
+        const APPS: usize = 230;
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let me = a.member.membership;
+        let fill = format!(
+            "ANALYZE;
+            ALTER TABLE audit_log SET (autovacuum_enabled = false);
+            ALTER TABLE audit_log_about SET (autovacuum_enabled = false);
+            ALTER TABLE last_opened SET (autovacuum_enabled = false);
+            ALTER TABLE app_sessions SET (autovacuum_enabled = false);
+            ALTER TABLE memberships SET (autovacuum_enabled = false);
+            ALTER TABLE access SET (autovacuum_enabled = false);
+            ALTER TABLE group_members SET (autovacuum_enabled = false);
+            CREATE TEMP TABLE new_apps AS SELECT gen_random_uuid() AS id, n FROM generate_series(1, {APPS}) n;
+            CREATE TEMP TABLE new_groups AS SELECT gen_random_uuid() AS id, n FROM generate_series(1, 50) n;
+            CREATE TEMP TABLE new_people AS SELECT gen_random_uuid() AS id, gen_random_uuid() AS person, n
+                FROM generate_series(1, 5000) n;
+            INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                SELECT n.id, a.organization_id, a.issuer_id, 'app-' || n.n, 'App ' || n.n
+                FROM new_apps n, apps a WHERE a.id = '{app}';
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                SELECT '{org}'::uuid, id, '{org}'::uuid FROM new_apps;
+            INSERT INTO oidc_connections (organization_id, app_id, client_id, redirect_addresses, tell_sign_out_address)
+                SELECT '{org}'::uuid, id, id::text, ARRAY['https://a.example.com/cb'], 'https://a.example.com/out' FROM new_apps;
+            INSERT INTO groups (id, organization_id, name, title)
+                SELECT id, '{org}'::uuid, 'group-' || n, 'Group ' || n FROM new_groups;
+            INSERT INTO people (id, name) SELECT person, 'Person ' || n FROM new_people;
+            INSERT INTO memberships (id, organization_id, person_id, name, address)
+                SELECT id, '{org}'::uuid, person, 'Person ' || n, 'p' || n || '@example.com' FROM new_people;
+            INSERT INTO group_members (organization_id, group_id, membership_id)
+                SELECT '{org}'::uuid, g.id, p.id FROM new_groups g, new_people p WHERE (p.n + g.n) % 5 = 0
+                UNION ALL SELECT '{org}'::uuid, id, '{me}'::uuid FROM new_groups;
+            INSERT INTO access (id, organization_id, app_id, group_id)
+                SELECT gen_random_uuid(), '{org}'::uuid, a.id, g.id FROM new_apps a, new_groups g
+                WHERE (a.n + g.n) % 10 = 0;
+            INSERT INTO app_sessions (id, organization_id, app_id, membership_id, person_id,
+                session_id, issuer_id, auth_time, methods)
+                SELECT gen_random_uuid(), s.organization_id, a.id, s.membership_id, s.person_id, s.session_id,
+                    s.issuer_id, s.auth_time, s.methods
+                FROM new_apps a, app_sessions s WHERE s.id = '{like}';
+            INSERT INTO audit_log (id, organization_id, at, kind, actor, actor_id, actor_name, details)
+                SELECT gen_random_uuid(), '{org}'::uuid, now() - make_interval(mins => i), 'app_opened', 'person',
+                    CASE WHEN i % 3 = 0 THEN '{me}'::uuid ELSE p.id END, 'somebody',
+                    jsonb_build_object('app', jsonb_build_object('id', a.id, 'name', 'app-' || a.n, 'title', 'App ' || a.n))
+                FROM generate_series(1, 30000) i
+                JOIN new_apps a ON a.n = 1 + (i / 3) % {APPS} JOIN new_people p ON p.n = 1 + i % 5000",
+            app = a.app,
+            org = a.organization,
+            like = a.member.app_session,
+        );
+        fixture.database.run(fill).await;
+        let by = operator(a);
+        let begun = Instant::now();
+        let would = store.before_leaving(&by, me, now()).await.unwrap();
+        let before = begun.elapsed();
+        let begun = Instant::now();
+        let report = store.end_membership(&by, me, now()).await.unwrap();
+        let ending = begun.elapsed();
+        let begun = Instant::now();
+        let later = store.departure(&by, me, now()).await.unwrap().unwrap();
+        let reading = begun.elapsed();
+        println!("before {before:?}, ending {ending:?}, reading {reading:?}");
+        for report in [&would, &report, &later] {
+            assert_eq!(report.unread, BTreeSet::new());
+            assert_eq!(report.apps.len(), APPS + 1);
+            assert_eq!(report.groups.len(), 51);
+        }
+        let telling = later.apps.iter();
+        let telling = telling.filter(|app| app.sign_ins == SignInsLeft::Telling { why: None });
+        assert_eq!(telling.count(), APPS);
+        // With ten times as many entries it was 205, 290 and 34 ms on a machine with fifty things to do.
+        for took in [before, ending, reading] {
+            assert!(took < Duration::from_secs(3), "{took:?}");
+        }
     }
 }

@@ -27,7 +27,7 @@ CREATE TABLE departure_apps (
     -- When telling it of a sign-in was given up, and why.
     not_told_at timestamptz,
     why text,
-    PRIMARY KEY (departure_id, app_id),
+    PRIMARY KEY (organization_id, departure_id, app_id),
     FOREIGN KEY (organization_id, departure_id) REFERENCES departures (organization_id, id)
         ON DELETE CASCADE
 );
@@ -68,6 +68,9 @@ ALTER TABLE named_in_files FORCE ROW LEVEL SECURITY;
 
 CREATE TRIGGER never_changed BEFORE UPDATE ON departures
     FOR EACH ROW EXECUTE FUNCTION refuse('the report on somebody who left is not changed');
+CREATE TRIGGER one_way BEFORE UPDATE ON departure_apps FOR EACH ROW EXECUTE FUNCTION one_way();
+CREATE TRIGGER one_way BEFORE UPDATE ON last_opened FOR EACH ROW EXECUTE FUNCTION one_way();
+CREATE TRIGGER one_way BEFORE UPDATE ON named_in_files FOR EACH ROW EXECUTE FUNCTION one_way();
 CREATE POLICY organization_reads ON departures FOR SELECT
     USING (organization_id = scope_organization());
 CREATE POLICY organization_creates ON departures FOR INSERT
@@ -86,7 +89,9 @@ CREATE POLICY organization_reads ON last_opened FOR SELECT
     USING (organization_id = scope_organization());
 CREATE POLICY organization_removes ON last_opened FOR DELETE
     USING (organization_id = scope_organization() AND at < audit_kept_since(organization_id));
-CREATE POLICY ending ON last_opened USING (scope_purpose() = 'ending');
+CREATE POLICY ending_reads ON last_opened FOR SELECT USING (scope_purpose() = 'ending');
+CREATE POLICY ending_creates ON last_opened FOR INSERT WITH CHECK (scope_purpose() = 'ending');
+CREATE POLICY ending_changes ON last_opened FOR UPDATE USING (scope_purpose() = 'ending');
 CREATE POLICY organization ON named_in_files USING (organization_id = scope_organization());
 CREATE POLICY ending_reads ON front_checks FOR SELECT USING (scope_purpose() = 'ending');
 
@@ -195,7 +200,8 @@ BEGIN
         not_told_at = CASE WHEN NEW.last_error IS NULL THEN not_told_at
             ELSE greatest(not_told_at, NEW.done_at) END,
         why = coalesce(NEW.last_error, why)
-    WHERE departure_id = NEW.departure_id AND app_id = NEW.app_id;
+    WHERE organization_id = NEW.organization_id AND departure_id = NEW.departure_id
+        AND app_id = NEW.app_id;
     PERFORM set_config('hallkeep.system', coalesce(purpose, ''), true);
     RETURN NULL;
 END
