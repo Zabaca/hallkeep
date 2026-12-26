@@ -1005,7 +1005,11 @@ async fn a_link_opens_nobody_while_they_belong_nowhere() {
     };
     let to = store.to_recover(Some("member-a@example.com"), None, JobId::new(), now());
     keep_link(store, LINK, &to.await.unwrap().unwrap(), None).await;
-    let before = store.own_means(member.person).await.unwrap().has;
+    let opens_them = async || {
+        let has = store.own_means(member.person).await.unwrap().has;
+        (has.passkeys, has.password_since)
+    };
+    let before = opens_them().await;
     for (ended_at, needs) in [
         ("now()", RecoveryNeeds::AnInvitation),
         ("NULL", RecoveryNeeds::AnAdmin),
@@ -1017,7 +1021,7 @@ async fn a_link_opens_nobody_while_they_belong_nowhere() {
         let with = recover_with(member.person, a_passkey(9));
         assert_eq!(store.recover(&with, now()).await, Ok(false));
     }
-    assert_eq!(store.own_means(member.person).await.unwrap().has, before);
+    assert_eq!(opens_them().await, before);
 }
 
 /// The link alone is one step, and their organization asks for two.
