@@ -84,7 +84,7 @@ The other changes, measured in the second round with 10,000 and with 100,000 peo
 
 **An app that 3000 other organizations have,** one person signed in to it in each, measured once: its role removed 0.94 s, the app turned off 0.82 s. Everybody was out when that was answered, and each of the 3000 was then told of once.
 
-**An answer that was lost.** The next refresh token is not drawn at random: it is an HMAC of the last one, with a salt that is stored beside the hash of the last one. When the same token comes again within 30 seconds, and the next one has not been used, the app gets the next one once more. Nothing that could be used is stored for that: the salt is worth nothing without the token, and the token alone nothing without the salt. Later than that, or when the next one was used, it counts as replayed, and the sign-in to the app ends.
+**An answer that was lost.** The next refresh token is not drawn at random: it is an HMAC of the last one, with a salt that is stored beside the hash of the last one. When the same token comes again within 30 seconds of its use, and the next one has not been used, the app gets the next one once more. Nothing that could be used is stored for that: the salt is worth nothing without the token, and the token alone nothing without the salt. Later than that, or when the next one was used, it counts as replayed, and the sign-in to the app ends.
 
 **Decided here**
 
