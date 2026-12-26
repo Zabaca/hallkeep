@@ -125,8 +125,8 @@ struct Pages {
     guarded: Together<String, Guarded>,
     /// The cookies on the hosts of those apps.
     front_cookies: Together<[u8; 32], PersonId>,
-    /// Whether the database is there.
-    answers: Together<(), ()>,
+    /// Whether setup has been done.
+    is_set_up: Together<(), ()>,
 }
 
 /// Connections for one kind of work.

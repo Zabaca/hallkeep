@@ -297,6 +297,14 @@ impl Problem {
                 "Hallkeep is doing as much as it can",
                 "Try again in a moment. Look first whether what you did was done.",
             ),
+            Self::Outage {
+                outage: Outage::Starting,
+                ..
+            } => (
+                "starting",
+                "Hallkeep is still starting",
+                "It takes a few seconds before anyone can sign in to an app. Try again in a moment. If this goes on, tell whoever runs Hallkeep.",
+            ),
             Self::Failed { .. } => (
                 "failed",
                 "Something went wrong here",
@@ -427,6 +435,7 @@ mod tests {
         for (outage, code) in [
             (Outage::Away, "database_unavailable"),
             (Outage::Busy, "database_busy"),
+            (Outage::Starting, "starting"),
         ] {
             let reference = Some("7F3K-20QX".to_owned());
             let problem = Problem::Outage { outage, reference };

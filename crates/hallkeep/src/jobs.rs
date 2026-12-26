@@ -165,7 +165,7 @@ pub async fn keep_doing(with: Arc<With>) {
     }
 }
 
-/// Nothing while this copy has no signing keys, as one that started before setup has none for a minute.
+/// Nothing while this copy has no signing keys, as one that started before setup has none for some seconds.
 /// It could tell no app anything, and would only use up what another copy can do.
 async fn take(with: &With, doing: &Doing) -> Vec<Job> {
     let now = OffsetDateTime::now_utc();

@@ -1218,7 +1218,9 @@ async fn when_something_of_ours_breaks_nobody_is_let_through() {
         .with("x-forwarded-uri", "/");
     asks.base = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, routes).await });
-    assert_eq!(asks.get("/front-check/caddy").await.status, 503);
+    let page = asks.get("/front-check/caddy").await;
+    assert_eq!(page.status, 503);
+    assert!(page.body.contains("still starting"), "{}", page.body);
 }
 
 #[tokio::test]

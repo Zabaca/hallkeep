@@ -439,21 +439,22 @@ impl Store {
         noted.map(|()| removed)
     }
 
-    /// Whether a query comes back.
-    pub async fn answers(&self) -> Result<()> {
+    /// Whether setup has been done. An error is what shows that the database does not answer.
+    pub async fn is_set_up(&self) -> Result<bool> {
         // Anyone can ask, not only what looks after the program.
         let ask = |store: Self, _| async move {
             store
                 .system(System::Setup, |mut tx| async move {
-                    sqlx::query("SELECT FROM issuers")
+                    let issuers = sqlx::query("SELECT FROM issuers")
                         .execute(tx.connection())
                         .await?;
-                    Ok((tx, HashMap::new()))
+                    let is_set_up = issuers.rows_affected() > 0;
+                    Ok((tx, HashMap::from_iter(is_set_up.then_some(((), ())))))
                 })
                 .await
         };
-        let asked = self.together(|store| &store.pages.answers, (), ask);
-        asked.await.map(|_: Option<()>| ())
+        let asked = self.together(|store| &store.pages.is_set_up, (), ask);
+        asked.await.map(|found: Option<()>| found.is_some())
     }
 }
 
@@ -1233,6 +1234,8 @@ mod tests {
             R2 person sign_in_refused passkey_failed f t, \
             R3 person app_refused t t, R4 person app_refused f t"
         );
-        store.answers().await.unwrap();
+        assert_eq!(store.is_set_up().await, Ok(true));
+        fixture.database.run("TRUNCATE issuers CASCADE").await;
+        assert_eq!(store.is_set_up().await, Ok(false));
     }
 }

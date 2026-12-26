@@ -163,11 +163,13 @@ pub trait Storage: Send + Sync {
     fn outage(error: &Self::Error) -> Option<Outage>;
 }
 
-/// Why the database did not do its work this time.
+/// Why Hallkeep could not do its work this time, which passes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outage {
-    /// It cannot be reached, or went away in the middle.
+    /// The database cannot be reached, or went away in the middle.
     Away,
-    /// It has as much to do as it can.
+    /// The database has as much to do as it can.
     Busy,
+    /// There is no signing key yet. It is made as soon as Hallkeep is set up.
+    Starting,
 }

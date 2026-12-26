@@ -108,7 +108,8 @@ const REQUEST: Ask = |store, _| {
 };
 const INSTALLATION: Ask =
     |store, _| Box::pin(async move { assert!(store.installation().await.unwrap().is_some()) });
-const ANSWERS: Ask = |store, _| Box::pin(async move { assert_eq!(store.answers().await, Ok(())) });
+const IS_SET_UP: Ask =
+    |store, _| Box::pin(async move { assert_eq!(store.is_set_up().await, Ok(true)) });
 const HOST: Ask = |store, _| {
     let host = format!("{}.example.com", Uuid::now_v7());
     Box::pin(async move { assert_eq!(store.guarded(&host, Some(made_up())).await, Ok(None)) })
@@ -167,7 +168,7 @@ const HELD: &[(&str, Held)] = &[
         After(&[Try::PasskeyAnswered, Try::Link]),
     ),
     ("signin::installation", Together(&[INSTALLATION])),
-    ("signin::answers", Together(&[ANSWERS])),
+    ("signin::is_set_up", Together(&[IS_SET_UP])),
     ("signin::setup_link_works", After(&[Try::Link])),
     ("signin::set_up", After(&[Try::Link])),
     ("signin::recovering", After(&[Try::Link])),

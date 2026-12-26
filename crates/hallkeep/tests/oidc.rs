@@ -1176,6 +1176,7 @@ async fn a_code_is_not_used_up_where_there_are_no_keys() {
     let sent = app.exchanges(&code, &[]);
     let page = send(&mut without_keys, "/oauth/token", &sent).await;
     assert_eq!(refused(&page), (503, "temporarily_unavailable".to_owned()));
+    assert!(page.body.contains("still starting"), "{}", page.body);
     app.tokens(&server, &code).await;
 }
 

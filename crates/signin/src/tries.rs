@@ -68,6 +68,7 @@ mod tests {
             storage: Full,
             address: Arc::new("https://login.example.com".parse().unwrap()),
             set_up: Arc::default(),
+            keys: tokio::sync::watch::channel(None).1,
             ring: Arc::new(KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap()),
         };
         let attempt = Attempt {

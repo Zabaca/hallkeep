@@ -281,7 +281,8 @@ fn ready(status: Option<&str>) -> Output {
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = server.local_addr().unwrap().port();
     let answering = status.map(|status| {
-        let answer = format!("HTTP/1.1 {status}\r\nconnection: close\r\n\r\n");
+        let (status, body) = status.split_once("\r\n\r\n").unwrap_or((status, ""));
+        let answer = format!("HTTP/1.1 {status}\r\nconnection: close\r\n\r\n{body}");
         std::thread::spawn(move || {
             let (mut asked, _) = server.accept().unwrap();
             let mut first = String::new();
@@ -311,6 +312,10 @@ fn ready_says_whether_the_server_on_this_machine_is() {
     let good = ready(Some("200 OK"));
     assert!(good.status.success(), "{good:?}");
     for (status, code) in [
+        (
+            Some("503 Service Unavailable\r\n\r\nstarting: there is no signing key yet\n"),
+            "[starting]",
+        ),
         (Some("503 Service Unavailable"), "[not_ready]"),
         (Some("404 Not Found"), "[not_ready]"),
         (None, "[not_running]"),

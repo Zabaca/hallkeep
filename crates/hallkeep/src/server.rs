@@ -76,13 +76,14 @@ pub fn router(
     limits: Limits,
 ) -> Router {
     let health = Router::new()
-        .route("/healthz", get(async || health(true)))
+        .route("/healthz", get(async || health(StatusCode::OK, "ok\n")))
         .route("/readyz", get(ready))
-        .with_state(store.clone());
+        .with_state((store.clone(), keys.clone()));
     let pages = hallkeep_signin::routes(
         store.with_patience(PAGE_PATIENCE),
         address,
         set_up,
+        keys.clone(),
         ring.clone(),
     );
     let apps = hallkeep_oidc::routes(store.with_patience(PAGE_PATIENCE), Drawn, keys.clone());
@@ -108,23 +109,21 @@ fn limited(routes: Router, limit: Duration) -> Router {
         .layer(from_fn(note))
 }
 
-fn health(good: bool) -> Response {
-    let (status, said) = if good {
-        (StatusCode::OK, "ok\n")
-    } else {
-        (
-            StatusCode::SERVICE_UNAVAILABLE,
-            "the database does not answer\n",
-        )
-    };
+/// What `/readyz` says while nobody can sign in to an app yet. `hallkeep ready` knows it by this.
+pub const STARTING: &str = "starting: there is no signing key yet\n";
+
+fn health(status: StatusCode, said: &'static str) -> Response {
     (status, [(header::CACHE_CONTROL, "no-store")], said).into_response()
 }
 
-async fn ready(State(store): State<Store>) -> Response {
-    health(matches!(
-        timeout(READY_LIMIT, store.answers()).await,
-        Ok(Ok(()))
-    ))
+/// Before setup there is nothing to sign, and whoever sets it up has to reach it.
+async fn ready(State((store, keys)): State<(Store, KeysNow)>) -> Response {
+    let unavailable = StatusCode::SERVICE_UNAVAILABLE;
+    match timeout(READY_LIMIT, store.is_set_up()).await {
+        Ok(Ok(true)) if keys.borrow().is_none() => health(unavailable, STARTING),
+        Ok(Ok(_)) => health(StatusCode::OK, "ok\n"),
+        _ => health(unavailable, "the database does not answer\n"),
+    }
 }
 
 /// What is dropped here lets go of its connection to the database, whatever state that is in.
@@ -391,7 +390,31 @@ mod tests {
         }
         drop(database);
         assert!(server.get("/healthz").await.starts_with("HTTP/1.1 200"));
-        assert!(server.get("/readyz").await.starts_with("HTTP/1.1 503"));
+        let answer = server.get("/readyz").await;
+        assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
+        assert!(answer.ends_with("the database does not answer\n"));
+    }
+
+    /// Between setup and the first signing key. Nobody is sent to look for a fault.
+    #[tokio::test]
+    async fn without_a_signing_key_hallkeep_says_that_it_is_starting() {
+        let fixture = Fixture::create().await;
+        let server = serve(whole(&fixture.store, SHORT)).await;
+        let page = "/oauth/sign-out?id_token_hint=hint";
+        for (path, says) in [
+            ("/readyz", STARTING),
+            ("/oauth/keys", "Hallkeep is still starting. Try again"),
+            (page, "<h1>Hallkeep is still starting"),
+        ] {
+            let answer = server.get(path).await;
+            assert!(answer.starts_with("HTTP/1.1 503"), "{path}: {answer}");
+            assert!(answer.contains(says), "{path}: {answer}");
+            assert!(!answer.to_lowercase().contains("reference"), "{answer}");
+        }
+        // The program is well, and what needs no key goes on.
+        for path in ["/healthz", "/sign-in"] {
+            assert!(server.get(path).await.starts_with("HTTP/1.1 200"));
+        }
     }
 
     /// Passes on what is said to the database, until it is stopped.

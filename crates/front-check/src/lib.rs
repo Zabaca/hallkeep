@@ -278,19 +278,18 @@ impl<S: Storage, P: Pages> App<S, P> {
 
     /// The keys, when they are fresh enough for what they sign to be checked by the app.
     fn keys(&self) -> Result<Arc<Keys>, Refusal> {
-        let keys = self.keys.borrow().clone();
-        let fresh = keys.filter(|keys| keys.signer.is_fresh(OffsetDateTime::now_utc()));
-        fresh.ok_or_else(|| {
-            let why = "there are no signing keys yet, or they were not read for hours";
-            match Refusal::failed(why) {
-                // It passes: they are looked for again every minute.
-                Refusal::Failed { reference, .. } => Refusal::Failed {
-                    outage: Some(Outage::Away),
-                    reference,
-                },
-                other => other,
-            }
-        })
+        let keys = self.keys.borrow().clone().ok_or_else(Refusal::starting)?;
+        if keys.signer.is_fresh(OffsetDateTime::now_utc()) {
+            return Ok(keys);
+        }
+        match Refusal::failed("the signing keys were not read for hours") {
+            // It passes: they are looked for again every minute.
+            Refusal::Failed { reference, .. } => Err(Refusal::Failed {
+                outage: Some(Outage::Away),
+                reference,
+            }),
+            other => Err(other),
+        }
     }
 }
 

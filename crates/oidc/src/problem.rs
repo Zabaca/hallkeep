@@ -160,6 +160,15 @@ impl Failed {
         }
     }
 
+    /// Without a reference: there is no fault to look for.
+    pub fn starting() -> Self {
+        tracing::warn!("a sign-in to an app has to wait: there is no signing key yet");
+        Self {
+            outage: Some(Outage::Starting),
+            reference: None,
+        }
+    }
+
     pub fn stored<S: hallkeep_core::Storage>(error: S::Error) -> Self {
         Self {
             outage: S::outage(&error),
@@ -218,7 +227,15 @@ impl IntoResponse for AppProblem {
             Self::Failed(failed) => {
                 let reference = failed.reference.as_deref();
                 match failed.outage {
-                    Some(_) => (unavailable, "temporarily_unavailable", LATER, reference),
+                    Some(Outage::Starting) => (
+                        unavailable,
+                        "temporarily_unavailable",
+                        "Hallkeep is still starting. Try again in a moment.",
+                        reference,
+                    ),
+                    Some(Outage::Away | Outage::Busy) => {
+                        (unavailable, "temporarily_unavailable", LATER, reference)
+                    }
                     None => (
                         StatusCode::INTERNAL_SERVER_ERROR,
                         "server_error",

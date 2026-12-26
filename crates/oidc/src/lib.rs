@@ -227,12 +227,14 @@ impl<S: Storage, P: Pages> App<S, P> {
 
     /// The keys, when they are fresh enough for what they sign to be checked by others.
     fn keys(&self, now: OffsetDateTime) -> Result<Arc<Keys>, Failed> {
-        let keys = self.keys.borrow().clone();
-        let fresh = keys.filter(|keys| keys.signer.is_fresh(now));
-        fresh.ok_or_else(|| Failed {
+        let keys = self.keys.borrow().clone().ok_or_else(Failed::starting)?;
+        if keys.signer.is_fresh(now) {
+            return Ok(keys);
+        }
+        Err(Failed {
             // It passes: they are looked for again every minute.
             outage: Some(hallkeep_core::Outage::Away),
-            ..Failed::new("there are no signing keys yet, or they were not read for hours")
+            ..Failed::new("the signing keys were not read for hours")
         })
     }
 

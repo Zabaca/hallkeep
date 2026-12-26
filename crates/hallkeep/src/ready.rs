@@ -5,6 +5,7 @@ use std::net::{SocketAddr, TcpStream};
 use std::time::Duration;
 
 use crate::config::ListenSetting;
+use crate::server::STARTING;
 
 /// Longer than the server itself waits for its database before it says no.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -21,6 +22,8 @@ pub fn ready(listen: &ListenSetting) -> Result<String, String> {
     })?;
     if answer.starts_with(b"HTTP/1.1 200 ") {
         Ok("Hallkeep is ready.".to_owned())
+    } else if answer.ends_with(STARTING.as_bytes()) {
+        Err("Hallkeep is still starting: it makes the key that it signs with, which takes some seconds. If this goes on for a minute, read its log. [starting]".to_owned())
     } else {
         Err(format!(
             "what answers at {address} does not say that it is ready. When that is Hallkeep, its database does not answer: see that Postgres runs, and read Hallkeep's log. [not_ready]"

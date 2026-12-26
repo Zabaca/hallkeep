@@ -54,6 +54,15 @@ impl Refusal {
         }
     }
 
+    /// Without a reference: there is no fault to look for.
+    pub fn starting() -> Self {
+        tracing::warn!("a front check has to wait: there is no signing key yet");
+        Self::Failed {
+            outage: Some(Outage::Starting),
+            reference: None,
+        }
+    }
+
     pub fn stored<S: hallkeep_core::Storage>(error: S::Error) -> Self {
         let outage = S::outage(&error);
         match Self::failed(error) {
@@ -122,7 +131,17 @@ impl Refusal {
                 "Open the link that it printed when it started.",
             ),
             Self::Failed {
-                outage: Some(_), ..
+                outage: Some(Outage::Starting),
+                ..
+            } => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "starting",
+                "Hallkeep is still starting, so nobody is let through yet.",
+                LATER,
+            ),
+            Self::Failed {
+                outage: Some(Outage::Away | Outage::Busy),
+                ..
             } => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 "database_unavailable",
