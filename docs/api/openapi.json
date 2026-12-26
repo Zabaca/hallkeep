@@ -1973,6 +1973,14 @@
             "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
             "type": "string"
           },
+          "front_check_address": {
+            "description": "Where the app's front check takes people back after they signed in, which is allowed beside the\nlist. It comes and goes with the front check, and cannot be changed here.",
+            "example": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "groups_in_id_token": {
             "description": "Whether the ID token names the person's groups and roles too, for an app that reads them only\nthere.",
             "example": false,
@@ -2029,6 +2037,7 @@
           "public",
           "pkce_required",
           "redirect_addresses",
+          "front_check_address",
           "logout_addresses",
           "groups_in_id_token",
           "offline_access",
@@ -2069,7 +2078,7 @@
             "type": "boolean"
           },
           "redirect_addresses": {
-            "description": "Where people may be sent after they signed in, which the app's documentation calls its\nredirect URI or callback URL. Compared exactly. `https`, or `http` on the same machine.",
+            "description": "Where people may be sent after they signed in, which the app's documentation calls its\nredirect URI or callback URL. Compared exactly. `https`, or `http` on the same machine. Leave it\nout for an app that knows nothing of sign-in and gets a front check, which brings its own.",
             "items": {
               "type": "string"
             },
@@ -2083,9 +2092,6 @@
             "type": "string"
           }
         },
-        "required": [
-          "redirect_addresses"
-        ],
         "type": "object"
       },
       "OidcToChange": {
@@ -2112,12 +2118,11 @@
             "type": "boolean"
           },
           "redirect_addresses": {
-            "description": "All of them: those that are left out stop working.",
+            "description": "All of them: those that are left out stop working. That of the app's front check is not among\nthem and stays. Only with a front check can the list be empty.",
             "items": {
               "type": "string"
             },
             "maxItems": 50,
-            "minItems": 1,
             "type": "array"
           },
           "tell_sign_out_address": {
@@ -3289,6 +3294,7 @@
                       "name": "grafana-prod",
                       "oidc": {
                         "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "front_check_address": null,
                         "groups_in_id_token": false,
                         "logout_addresses": [],
                         "offline_access": false,
@@ -3383,6 +3389,7 @@
                   ],
                   "oidc": {
                     "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "front_check_address": null,
                     "groups_in_id_token": false,
                     "logout_addresses": [],
                     "offline_access": false,
@@ -3468,6 +3475,7 @@
                   ],
                   "oidc": {
                     "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "front_check_address": null,
                     "groups_in_id_token": false,
                     "logout_addresses": [],
                     "offline_access": false,
@@ -3697,6 +3705,7 @@
                   "name": "grafana-prod",
                   "oidc": {
                     "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "front_check_address": null,
                     "groups_in_id_token": false,
                     "logout_addresses": [],
                     "offline_access": false,
@@ -3768,6 +3777,7 @@
                   ],
                   "oidc": {
                     "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "front_check_address": null,
                     "groups_in_id_token": false,
                     "logout_addresses": [],
                     "offline_access": false,
@@ -3898,6 +3908,7 @@
                   ],
                   "oidc": {
                     "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "front_check_address": null,
                     "groups_in_id_token": false,
                     "logout_addresses": [],
                     "offline_access": false,
@@ -5339,6 +5350,7 @@
                   ],
                   "oidc": {
                     "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "front_check_address": null,
                     "groups_in_id_token": false,
                     "logout_addresses": [],
                     "offline_access": false,

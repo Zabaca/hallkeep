@@ -138,8 +138,7 @@ impl<'a> Api<'a> {
     }
 
     async fn guard_at(&self, name: &str, host: &str) -> Guarded {
-        let back = format!("https://{host}/_hallkeep/back");
-        let app = json!({ "name": name, "oidc": { "redirect_addresses": [back], "public": true } });
+        let app = json!({ "name": name, "oidc": { "public": true } });
         let app = self.ask(Method::POST, "/apps", app).await;
         self.let_in(name).await;
         let path = format!("/apps/{name}/front-check");
@@ -1152,6 +1151,43 @@ async fn whatever_is_ended_closes_the_app_at_the_next_request() {
         server.database.run(ends).await;
         assert_eq!(wiki.status(&server, &cookie).await, 401, "{ends}");
     }
+}
+
+/// The list is for people to change, and what the front check needs is not in it.
+#[tokio::test]
+async fn whatever_becomes_of_the_list_of_addresses_the_front_check_goes_on() {
+    let server = Server::start().await;
+    let (mut here, _) = server.set_up().await;
+    let api = Api::of(&server);
+    let wiki = api.guard("wiki").await;
+    let back = "https://wiki.example.com/_hallkeep/back";
+    let own = "https://wiki.example.com/callback";
+    for list in [json!([own]), json!([])] {
+        let change = json!({ "oidc": { "redirect_addresses": list } });
+        let app = api.ask(Method::PATCH, "/apps/wiki", change).await;
+        assert_eq!(app["oidc"]["redirect_addresses"], list);
+        assert_eq!(app["oidc"]["front_check_address"], back);
+        assert!(!app["notes"].to_string().contains("no_redirect_address"));
+        let cookie = wiki.signed_in(&server, &mut here).await;
+        assert_eq!(wiki.status(&server, &cookie).await, 200);
+    }
+
+    // It goes with the front check, and to where the app is now.
+    let mut there = wiki.browser(&server);
+    let asked = wiki.asked(&server, Way::Caddy, "/", &[OPENS]).await;
+    let asks = there.get(&wiki.onward(&asked)).await.onward();
+    let path = "/apps/wiki/front-check";
+    let docs = json!({ "host": "docs.example.com" });
+    api.ask(Method::PATCH, path, docs).await;
+    assert_eq!(here.get(&asks).await.status, 400);
+    let host = "docs.example.com".to_owned();
+    let docs = Guarded { host, ..wiki };
+    let cookie = docs.signed_in(&server, &mut here).await;
+    assert_eq!(docs.status(&server, &cookie).await, 200);
+    api.ask(Method::DELETE, path, Value::Null).await;
+    let app = api.ask(Method::GET, "/apps/wiki", Value::Null).await;
+    assert_eq!(app["oidc"]["front_check_address"], Value::Null);
+    assert_eq!(app["notes"][0]["code"], "no_redirect_address");
 }
 
 /// As if everyone was seen last so much longer ago.

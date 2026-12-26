@@ -1684,6 +1684,12 @@ export interface components {
             /** @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e */
             client_id: string;
             /**
+             * @description Where the app's front check takes people back after they signed in, which is allowed beside the
+             *     list. It comes and goes with the front check, and cannot be changed here.
+             * @example null
+             */
+            front_check_address: string | null;
+            /**
              * @description Whether the ID token names the person's groups and roles too, for an app that reads them only
              *     there.
              * @example false
@@ -1749,9 +1755,10 @@ export interface components {
             public?: boolean;
             /**
              * @description Where people may be sent after they signed in, which the app's documentation calls its
-             *     redirect URI or callback URL. Compared exactly. `https`, or `http` on the same machine.
+             *     redirect URI or callback URL. Compared exactly. `https`, or `http` on the same machine. Leave it
+             *     out for an app that knows nothing of sign-in and gets a front check, which brings its own.
              */
-            redirect_addresses: string[];
+            redirect_addresses?: string[];
             /** @description Where it is told that someone signed out, which its documentation calls back-channel logout. */
             tell_sign_out_address?: string;
         };
@@ -1763,7 +1770,10 @@ export interface components {
             offline_access?: boolean;
             outlasts_sign_out?: boolean;
             pkce_required?: boolean;
-            /** @description All of them: those that are left out stop working. */
+            /**
+             * @description All of them: those that are left out stop working. That of the app's front check is not among
+             *     them and stays. Only with a front check can the list be empty.
+             */
             redirect_addresses?: string[];
             /** @description With null it is no longer told. */
             tell_sign_out_address?: string | null;
@@ -2612,6 +2622,7 @@ export interface operations {
                      *           "name": "grafana-prod",
                      *           "oidc": {
                      *             "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "front_check_address": null,
                      *             "groups_in_id_token": false,
                      *             "logout_addresses": [],
                      *             "offline_access": false,
@@ -2702,6 +2713,7 @@ export interface operations {
                      *       ],
                      *       "oidc": {
                      *         "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "front_check_address": null,
                      *         "groups_in_id_token": false,
                      *         "logout_addresses": [],
                      *         "offline_access": false,
@@ -2772,6 +2784,7 @@ export interface operations {
                      *       ],
                      *       "oidc": {
                      *         "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "front_check_address": null,
                      *         "groups_in_id_token": false,
                      *         "logout_addresses": [],
                      *         "offline_access": false,
@@ -2945,6 +2958,7 @@ export interface operations {
                      *       ],
                      *       "oidc": {
                      *         "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "front_check_address": null,
                      *         "groups_in_id_token": false,
                      *         "logout_addresses": [],
                      *         "offline_access": false,
@@ -3026,6 +3040,7 @@ export interface operations {
                      *       "name": "grafana-prod",
                      *       "oidc": {
                      *         "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "front_check_address": null,
                      *         "groups_in_id_token": false,
                      *         "logout_addresses": [],
                      *         "offline_access": false,
@@ -3107,6 +3122,7 @@ export interface operations {
                      *       ],
                      *       "oidc": {
                      *         "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "front_check_address": null,
                      *         "groups_in_id_token": false,
                      *         "logout_addresses": [],
                      *         "offline_access": false,
@@ -4139,6 +4155,7 @@ export interface operations {
                      *       ],
                      *       "oidc": {
                      *         "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "front_check_address": null,
                      *         "groups_in_id_token": false,
                      *         "logout_addresses": [],
                      *         "offline_access": false,

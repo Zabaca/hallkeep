@@ -133,6 +133,10 @@ pub struct Oidc {
     /// Where people may be sent after they signed in. Compared exactly.
     #[schema(example = json!(["https://grafana.example.com/login/generic_oauth"]))]
     redirect_addresses: Vec<String>,
+    /// Where the app's front check takes people back after they signed in, which is allowed beside the
+    /// list. It comes and goes with the front check, and cannot be changed here.
+    #[schema(required = true, example = json!(null))]
+    front_check_address: Option<String>,
     /// Where people may be sent after they signed out.
     #[schema(example = json!([]))]
     logout_addresses: Vec<String>,
@@ -168,6 +172,7 @@ impl From<App> for AppShown {
                 public: oidc.public,
                 pkce_required: oidc.pkce_required,
                 redirect_addresses: oidc.redirect_addresses,
+                front_check_address: oidc.front_check_address,
                 logout_addresses: oidc.logout_addresses,
                 groups_in_id_token: oidc.groups_in_id_token,
                 offline_access: oidc.offline_access,
@@ -234,6 +239,16 @@ impl AppInFull {
                 "Nobody can open this app yet, not even an owner.",
                 format!(
                     "Give a person or a group access: \"POST /api/v1/organizations/{organization}/access\" with {{\"app\": \"{0}\", \"group\": \"...\"}}, or \"hallkeep access grant --app {0} --group ...\".",
+                    app.name
+                ),
+            ));
+        }
+        if app.oidc.redirect_addresses.is_empty() && app.oidc.front_check_address.is_none() {
+            notes.push(Note::new(
+                "no_redirect_address",
+                "Nobody can sign in to this app yet: it has neither a front check nor an address to send people back to.",
+                format!(
+                    "Put a front check before it: \"POST /api/v1/organizations/{organization}/apps/{0}/front-check\", or \"hallkeep front-check add {0} --host ...\". If the app signs people in by itself, give its \"oidc.redirect_addresses\", or \"hallkeep app change {0} --redirect ...\".",
                     app.name
                 ),
             ));
@@ -314,9 +329,10 @@ pub struct AppToAdd {
 #[allow(dead_code, reason = "it describes what `add` reads")]
 pub struct OidcToAdd {
     /// Where people may be sent after they signed in, which the app's documentation calls its
-    /// redirect URI or callback URL. Compared exactly. `https`, or `http` on the same machine.
-    #[schema(min_items = 1, max_items = 50)]
-    redirect_addresses: Vec<String>,
+    /// redirect URI or callback URL. Compared exactly. `https`, or `http` on the same machine. Leave it
+    /// out for an app that knows nothing of sign-in and gets a front check, which brings its own.
+    #[schema(min_items = 1, max_items = 50, nullable = false)]
+    redirect_addresses: Option<Vec<String>>,
     /// Where people may be sent after they signed out.
     #[schema(max_items = 50, nullable = false)]
     logout_addresses: Option<Vec<String>>,
@@ -371,8 +387,9 @@ pub struct AppToChange {
 #[derive(ToSchema)]
 #[allow(dead_code, reason = "it describes what `change` reads")]
 pub struct OidcToChange {
-    /// All of them: those that are left out stop working.
-    #[schema(min_items = 1, max_items = 50, nullable = false)]
+    /// All of them: those that are left out stop working. That of the app's front check is not among
+    /// them and stays. Only with a front check can the list be empty.
+    #[schema(max_items = 50, nullable = false)]
     redirect_addresses: Option<Vec<String>>,
     /// All of them.
     #[schema(max_items = 50, nullable = false)]
@@ -425,11 +442,11 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let title = body.may("title", rules::title);
     let launch_address = body.may("launch_address", rules::web_address);
     let secret = RandomToken::new(TokenKind::AppSecret).map_err(Problem::failed)?;
-    let oidc = body.part("oidc", |oidc| {
+    let such_as = "{\"redirect_addresses\": [\"https://grafana.example.com/login/generic_oauth\"]}";
+    let oidc = body.need_part("oidc", such_as, |oidc| {
         let public = oidc.may("public", flag).unwrap_or(false);
-        let such_as = "[\"https://grafana.example.com/login/generic_oauth\"]";
-        let redirect = oidc.need("redirect_addresses", such_as, |value| {
-            rules::some_addresses(value, public)
+        let redirect = oidc.may("redirect_addresses", |value| {
+            rules::some_redirect_addresses(value, public)
         });
         let logout = oidc.may("logout_addresses", |value| rules::addresses(value, public));
         let pkce_required = oidc.may("pkce_required", flag).unwrap_or(true);
@@ -445,7 +462,7 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
             title: String::new(),
             secret: (!public).then(|| *secret.hash().as_bytes()),
             pkce_required,
-            redirect_addresses: redirect?,
+            redirect_addresses: redirect.unwrap_or_default(),
             logout_addresses: logout.unwrap_or_default(),
             groups_in_id_token,
             launch_address: None,
@@ -478,6 +495,7 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let app = call.storage.app(&call.by, &wanted).await.map_err(failed)?;
     // This never changes, and decides which addresses the app may have.
     let public = app.oidc.public;
+    let has_front_check = app.oidc.front_check_address.is_some();
     let mut body = std::mem::take(&mut call.body);
     let mut change = AppChange {
         name: body.may("name", rules::name),
@@ -488,7 +506,11 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     };
     body.part("oidc", |oidc| {
         change.redirect_addresses = oidc.may("redirect_addresses", |value| {
-            rules::some_addresses(value, public)
+            if has_front_check {
+                rules::redirect_addresses(value, public)
+            } else {
+                rules::some_redirect_addresses(value, public)
+            }
         });
         change.logout_addresses =
             oidc.may("logout_addresses", |value| rules::addresses(value, public));

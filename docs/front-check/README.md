@@ -18,7 +18,7 @@ In all of them the app is `wiki:3000`, people open it at `https://wiki.example.c
 1. Add the app, put the front check before it, and say who may open it:
 
    ```sh
-   hallkeep app add wiki --public --redirect https://wiki.example.com/_hallkeep/back
+   hallkeep app add wiki --public
    hallkeep front-check add wiki --host wiki.example.com    # prints the proxy's key, once
    hallkeep access grant --app wiki --group staff
    ```

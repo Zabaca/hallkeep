@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use hallkeep_core::{
     Acting, AppId, AppSessionId, Event, Failure, FrontCheck, FrontCheckChange, FrontCheckFailure,
     FrontChecks, FrontSession, Granted, Guarded, Made, NewFrontCheck, NewFrontSession, Once,
-    OrganizationId, Permission, PersonId, Ref, SessionId, back_address,
+    OrganizationId, Permission, PersonId, Ref, SessionId,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -54,7 +54,6 @@ impl FrontChecks for Store {
             }
             let id = tx.app_to_change(&Ref::Id(app), version).await?.id;
             tx.create_front_check(id, new).await?;
-            tx.send_back_to(id, None, Some(&new.host)).await?;
             let made = tx.front_check(id).await?;
             let event = Event::FrontCheckAdded {
                 app: made.app.clone(),
@@ -80,10 +79,6 @@ impl FrontChecks for Store {
                 return Ok((tx, was, Ended::no_access()));
             }
             tx.save_front_check(&becomes).await?;
-            if becomes.host != was.host {
-                tx.send_back_to(id, Some(&was.host), Some(&becomes.host))
-                    .await?;
-            }
             let event = Event::FrontCheckChanged {
                 app: was.app,
                 changes,
@@ -136,7 +131,6 @@ impl FrontChecks for Store {
             let id = tx.app_to_change(app, version).await?.id;
             let was = tx.front_check(id).await?;
             tx.delete_front_check(id).await?;
-            tx.send_back_to(id, Some(&was.host), None).await?;
             let event = Event::FrontCheckEnded {
                 app: was.app.clone(),
             };
@@ -395,29 +389,6 @@ impl Tx<InOrganization> {
             .await?;
         Ok(())
     }
-
-    /// Lets people be sent back to one host from signing in, and to the other no longer.
-    async fn send_back_to(
-        &mut self,
-        app: AppId,
-        was: Option<&str>,
-        becomes: Option<&str>,
-    ) -> Result<()> {
-        let [was, becomes] = [was, becomes].map(|host| host.map(back_address));
-        sqlx::query(
-            "UPDATE oidc_connections SET redirect_addresses = CASE WHEN $4::text IS NULL
-                THEN array_remove(redirect_addresses, $3)
-                ELSE array_append(array_remove(array_remove(redirect_addresses, $3), $4), $4) END
-            WHERE organization_id = $1 AND app_id = $2",
-        )
-        .bind(self.organization())
-        .bind(app.as_uuid())
-        .bind(was)
-        .bind(becomes)
-        .execute(self.connection())
-        .await?;
-        Ok(())
-    }
 }
 
 impl Tx<System> {
@@ -533,7 +504,9 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
 mod tests {
     use std::sync::Arc;
 
-    use hallkeep_core::{Reason, Sessions, SignedInBy, There, decide_while_there};
+    use hallkeep_core::{
+        AppChange, Connections, Management, Reason, Sessions, SignedInBy, There, decide_while_there,
+    };
     use sqlx::Executor;
     use time::Duration;
 
@@ -573,12 +546,22 @@ mod tests {
         }
     }
 
-    async fn redirects(fixture: &Fixture, side: &Side) -> String {
-        let sql = format!(
-            "SELECT redirect_addresses FROM oidc_connections WHERE app_id = '{}'",
-            side.app
-        );
-        fixture.database.value(sql).await
+    /// Where people may be sent after signing in: what is in the app's list, what is shown beside it, and
+    /// what counts when someone signs in.
+    async fn redirects(
+        fixture: &Fixture,
+        side: &Side,
+    ) -> (Vec<String>, Option<String>, Vec<String>) {
+        let by = Acting::operator(side.organization);
+        let app = fixture.store.app(&by, &Ref::Id(side.app)).await.unwrap();
+        let connected = fixture.store.connected_app(&app.oidc.client_id).await;
+        let connected = connected.unwrap().unwrap();
+        let oidc = app.oidc;
+        (
+            oidc.redirect_addresses,
+            oidc.front_check_address,
+            connected.redirect_addresses,
+        )
     }
 
     /// Counts what is written to `sessions` from now on, by [`written`].
@@ -827,10 +810,35 @@ mod tests {
         let (by, app) = (Acting::operator(a.organization), Ref::Id(a.app));
         let now = OffsetDateTime::now_utc();
         let failed = |why: FrontCheckFailure| Error::from(why);
-        let made = put(&fixture, a, "wiki.example.com").await.unwrap();
-        let back = "https://wiki.example.com/_hallkeep/back";
-        let first = "https://wiki.example.com/callback";
-        assert_eq!(redirects(&fixture, a).await, format!("{{{first},{back}}}"));
+        put(&fixture, a, "wiki.example.com").await.unwrap();
+        let first = || "https://wiki.example.com/callback".to_owned();
+        let sent_to = async |back: Option<&str>| {
+            let back = back.map(str::to_owned);
+            let all = [first()].into_iter().chain(back.clone()).collect();
+            assert_eq!(redirects(&fixture, a).await, (vec![first()], back, all));
+        };
+        sent_to(Some("https://wiki.example.com/_hallkeep/back")).await;
+        // Another list takes nothing from the front check, not even an empty one.
+        let with = |list| AppChange {
+            redirect_addresses: Some(list),
+            ..AppChange::default()
+        };
+        let empty = store.change_app(&by, &app, None, &with(vec![]), now).await;
+        let made = empty.unwrap();
+        let (list, back, all) = redirects(&fixture, a).await;
+        assert_eq!((list.len(), all), (0, vec![back.unwrap()]));
+        store
+            .change_app(&by, &app, None, &with(vec![first()]), now)
+            .await
+            .unwrap();
+        // Only what is in the list says on which origins the app's own pages ask.
+        for (origin, is) in [
+            ("https://wiki.example.com", true),
+            ("https://notes.example.com", false),
+        ] {
+            put(&fixture, b, "notes.example.com").await.unwrap();
+            assert_eq!(store.is_origin_of_an_app(origin).await, Ok(is));
+        }
 
         let taken = put(&fixture, b, "wiki.example.com").await;
         assert_eq!(taken, Err(failed(FrontCheckFailure::HostTaken)));
@@ -839,25 +847,20 @@ mod tests {
             .add_front_check(&by, &app, None, &new, None, now)
             .await;
         assert_eq!(twice, Err(failed(FrontCheckFailure::AlreadyThere)));
-        let old = store
-            .end_front_check(&by, &app, Some(made.version - 1))
-            .await;
-        let is = Failure::VersionOld(made.version);
+        let old = store.end_front_check(&by, &app, Some(made.version)).await;
+        let is = Failure::VersionOld(made.version + 1);
         assert_eq!(old, Err(Error::Management(is)));
 
         let change = FrontCheckChange {
             host: Some("localhost:3000".to_owned()),
             ..FrontCheckChange::default()
         };
-        let changed = store.change_front_check(&by, &app, Some(made.version), &change);
+        let changed = store.change_front_check(&by, &app, Some(made.version + 1), &change);
         let changed = changed.await.unwrap();
-        assert_eq!(changed.version, made.version + 1);
-        assert_eq!(
-            redirects(&fixture, a).await,
-            format!("{{{first},http://localhost:3000/_hallkeep/back}}")
-        );
+        assert_eq!(changed.version, made.version + 2);
+        sent_to(Some("http://localhost:3000/_hallkeep/back")).await;
         store.end_front_check(&by, &app, None).await.unwrap();
-        assert_eq!(redirects(&fixture, a).await, format!("{{{first}}}"));
+        sent_to(None).await;
         let none = store.front_check(&by, &app).await;
         assert_eq!(none, Err(failed(FrontCheckFailure::NotThere)));
 

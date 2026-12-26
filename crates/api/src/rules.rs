@@ -2,7 +2,7 @@
 
 use std::net::Ipv4Addr;
 
-use hallkeep_core::Ref;
+use hallkeep_core::{OWN_PATH, Ref};
 use serde_json::Value;
 use url::{Host, Url};
 use uuid::Uuid;
@@ -127,6 +127,33 @@ pub fn outside_id(value: &Value) -> Read<String> {
 }
 
 /// Addresses at the app that Hallkeep may send people to. They are kept exactly as they are sent.
+/// Redirect addresses, but for the front check's own, which would be lost here with the next change of
+/// the list, or stay when the front check goes.
+pub fn redirect_addresses(value: &Value, public: bool) -> Read<Vec<String>> {
+    let list = addresses(value, public)?;
+    let own = list.iter().enumerate().filter(|(_, one)| {
+        let url = Url::parse(one).ok();
+        url.is_some_and(|url| {
+            matches!(url.scheme(), "http" | "https") && url.path().starts_with(OWN_PATH)
+        })
+    });
+    let faults: Vec<_> = own
+        .map(|(at, _)| {
+            Fault::new(
+                format!("[{at}]"),
+                Code::ValueWrong,
+                format!("Addresses under {OWN_PATH} belong to an app's front check."),
+                "Leave it out: a front check brings its own address, which is allowed for as long as there is one.",
+            )
+        })
+        .collect();
+    if faults.is_empty() {
+        Ok(list)
+    } else {
+        Err(faults)
+    }
+}
+
 pub fn addresses(value: &Value, public: bool) -> Read<Vec<String>> {
     const FEWER: &str = "Leave out those that are not used. Different installations of an app are best added as apps of their own.";
     let list = each(value, ADDRESSES, FEWER, |value| {
@@ -154,12 +181,12 @@ pub fn addresses(value: &Value, public: bool) -> Read<Vec<String>> {
     }
 }
 
-pub fn some_addresses(value: &Value, public: bool) -> Read<Vec<String>> {
-    let list = addresses(value, public)?;
+pub fn some_redirect_addresses(value: &Value, public: bool) -> Read<Vec<String>> {
+    let list = redirect_addresses(value, public)?;
     if list.is_empty() {
         return wrong(
             "There is no address, so nobody could be sent back to the app.",
-            "Give at least one. The app's own documentation says which, often under \"redirect URI\" or \"callback URL\".",
+            "Give at least one. The app's own documentation says which, often under \"redirect URI\" or \"callback URL\". An app that knows nothing of sign-in needs none once it has a front check.",
         );
     }
     Ok(list)
@@ -390,7 +417,7 @@ mod tests {
 
     #[test]
     fn a_list_of_addresses_has_none_twice_and_not_too_many() {
-        let some = |list: Value| some_addresses(&list, false);
+        let some = |list: Value| some_redirect_addresses(&list, false);
         assert!(some(json!(["https://a.example.com"])).is_ok());
         assert!(some(json!([])).is_err());
         assert!(addresses(&json!([]), false).is_ok());
@@ -401,5 +428,21 @@ mod tests {
             .collect();
         assert!(some(json!(many)).is_err());
         assert!(some(json!(many[..50])).is_ok());
+
+        let own = [
+            "https://a.example.com/_hallkeep/back",
+            "https://a.example.com/x",
+            "http://localhost:3000/_hallkeep/x?y",
+            "https://a.example.com/x/../_hallkeep/back",
+        ];
+        let faults = some(json!(own)).unwrap_err();
+        let at: Vec<_> = faults.iter().map(|fault| fault.field.as_str()).collect();
+        assert_eq!(at, ["[0]", "[2]", "[3]"]);
+        for other in [
+            "https://a.example.com/a/_hallkeep/back",
+            "https://_hallkeep.example.com/",
+        ] {
+            assert!(some(json!([other])).is_ok());
+        }
     }
 }

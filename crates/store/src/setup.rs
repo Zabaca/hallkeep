@@ -689,6 +689,7 @@ fn setup_error(error: sqlx::Error) -> SetupError {
 
 #[cfg(test)]
 mod tests {
+    use hallkeep_core::Connections;
     use std::collections::BTreeSet;
 
     use hallkeep_core::OrganizationId;
@@ -1073,6 +1074,69 @@ mod tests {
         database
             .run("UPDATE organizations SET rules = '{}' WHERE name <> 'd'")
             .await;
+    }
+
+    /// Someone replaced an app's list of redirect addresses, and what its front check needs was in it.
+    #[tokio::test]
+    async fn an_app_whose_front_check_lost_its_address_has_it_back() {
+        let login = TestLogin::create("").await;
+        let database = TestDatabase::create_for(&login).await;
+        let url = database.url_as(&login);
+        migrate_before(17, &url).await;
+        let [organization, issuer] = [(); 2].map(|()| uuid::Uuid::now_v7());
+        let mut rows = format!(
+            "SET search_path = hallkeep;
+            INSERT INTO issuers (id, origin, passkey_domain)
+                VALUES ('{issuer}', 'https://login.example.com', 'login.example.com');
+            INSERT INTO organizations (id, name, title) VALUES ('{organization}', 'org', 'Org');"
+        );
+        let own = "https://a.example.com/callback";
+        for (name, list) in [
+            ("lost", own.to_owned()),
+            (
+                "kept",
+                format!(
+                    "https://kept.example.com/_hallkeep/back,{own},https://b.example.com/_hallkeep/back/2"
+                ),
+            ),
+            (
+                "moved",
+                "https://old.example.com:8443/_hallkeep/back,http://localhost:3000/_hallkeep/back"
+                    .to_owned(),
+            ),
+        ] {
+            let app = uuid::Uuid::now_v7();
+            rows += &format!(
+                "INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                    VALUES ('{app}', '{organization}', '{issuer}', '{name}', '{name}');
+                INSERT INTO oidc_connections (organization_id, app_id, client_id, redirect_addresses)
+                    VALUES ('{organization}', '{app}', '{name}', '{{{list}}}');
+                INSERT INTO front_checks (organization_id, app_id, host, proxy_key_hash)
+                    VALUES ('{organization}', '{app}', '{name}.example.com', pg_catalog.sha256('{name}'::bytea));"
+            );
+        }
+        superuser(&database, rows).await;
+        let store = open(&url).await.unwrap();
+        let allowed = async |name: &str| {
+            let app = store.connected_app(name).await.unwrap().unwrap();
+            app.redirect_addresses.join(" ")
+        };
+        assert_eq!(
+            allowed("lost").await,
+            format!("{own} https://lost.example.com/_hallkeep/back")
+        );
+        assert_eq!(
+            allowed("kept").await,
+            format!(
+                "{own} https://b.example.com/_hallkeep/back/2 https://kept.example.com/_hallkeep/back"
+            )
+        );
+        assert_eq!(
+            allowed("moved").await,
+            "https://moved.example.com/_hallkeep/back"
+        );
+        let forced = "SELECT relforcerowsecurity FROM pg_class WHERE relname = 'oidc_connections'";
+        assert_eq!(database.value(forced).await, "true");
     }
 
     /// Whoever sets up may own the tables without being let past their walls.
