@@ -3,13 +3,14 @@
 
 use std::net::{IpAddr, Ipv4Addr};
 
-use hallkeep_core::origin_of;
+use hallkeep_core::{OWN_PATH, origin_of};
 use ipnet::IpNet;
 use url::{Host, Url};
 use uuid::Uuid;
 
 const NAME_LENGTH: usize = 63;
 const TITLE_LENGTH: usize = 200;
+const MAIL_LENGTH: usize = 254;
 const ADDRESS_LENGTH: usize = 2000;
 const LONGEST_HOST: usize = 259;
 /// A network that is wider than this is nearly everybody.
@@ -154,6 +155,37 @@ pub fn title(sent: &str) -> Read<String> {
     Ok(sent.to_owned())
 }
 
+/// An email address. Whether there is such a mailbox, and whose it is, only a letter can show.
+pub fn mail_address(sent: &str) -> Read<String> {
+    const ONE: &str = "Give one address and nothing else, such as robin@example.com.";
+    let host = |host: &str| match Host::parse(host) {
+        Ok(Host::Domain(_)) => !host.starts_with('.') && !host.ends_with('.'),
+        _ => false,
+    };
+    let is_plain = |letter: char| {
+        letter.is_alphanumeric()
+            || letter.is_ascii_punctuation() && !"\"(),:;<>@[\\]".contains(letter)
+    };
+    let fits = sent.split_once('@').is_some_and(|(name, at)| {
+        (1..=64).contains(&name.len())
+            && name.chars().all(is_plain)
+            && !name.starts_with('.')
+            && !name.ends_with('.')
+            && !name.contains("..")
+            && host(at)
+    });
+    if !fits {
+        return wrong("This is not an email address.", ONE);
+    }
+    if sent.len() > MAIL_LENGTH {
+        return wrong(
+            format!("This is longer than {MAIL_LENGTH} characters."),
+            ONE,
+        );
+    }
+    Ok(sent.to_owned())
+}
+
 /// One address that a browser opens, or that Hallkeep itself asks.
 pub fn web_address(sent: &str) -> Read<String> {
     const SECURE: &str = "Give an address that begins with https://. Only one on the same machine, such as http://localhost:3000, may do without.";
@@ -240,6 +272,22 @@ pub fn address(sent: &str, public: bool) -> Read<String> {
     }
 }
 
+/// One of an app's redirect addresses. The front check's own is none of them: it would be lost with the next
+/// change of the list, or stay when the front check goes.
+pub fn redirect_address(sent: &str, public: bool) -> Read<String> {
+    let sent = address(sent, public)?;
+    let is_own = Url::parse(&sent).is_ok_and(|url| {
+        matches!(url.scheme(), "http" | "https") && url.path().starts_with(OWN_PATH)
+    });
+    if is_own {
+        return wrong(
+            format!("Addresses under {OWN_PATH} belong to an app's front check."),
+            "Leave it out: a front check brings its own address, which is allowed for as long as there is one.",
+        );
+    }
+    Ok(sent)
+}
+
 fn is_this_machine(url: &Url) -> bool {
     match url.host() {
         Some(Host::Domain(domain)) => domain == "localhost",
@@ -300,6 +348,21 @@ pub fn host(sent: &str, issuer: Option<&str>) -> Read<String> {
         );
     }
     Ok(canonical)
+}
+
+/// The host as front checks have it, from what someone copied out of a browser or wrote by hand. None when
+/// there is none in it.
+pub fn host_of(typed: &str) -> Option<String> {
+    let typed = typed.trim();
+    let rest = typed.split_once("://").map_or(typed, |(_, rest)| rest);
+    let host = rest.split(['/', '?', '#']).next()?.to_lowercase();
+    // `origin_of` looks at the name to know what goes without saying.
+    let url = Url::parse(&origin_of(&host)).ok()?;
+    let mut host = url.host_str()?.trim_end_matches('.').to_owned();
+    if let Some(port) = url.port() {
+        host = format!("{host}:{port}");
+    }
+    (!host.is_empty()).then_some(host)
 }
 
 /// The host with its port, if that is not the usual one.
@@ -385,6 +448,40 @@ mod tests {
             assert!(title(seen).is_ok(), "{seen:?}");
         }
         assert!(title(&"ä".repeat(200)).is_ok());
+    }
+
+    #[test]
+    fn a_letter_can_go_to_an_address() {
+        for good in [
+            "robin@example.com",
+            "robin.vega+home@mail.example.com",
+            "o'neil@example.com",
+            "ro_bin@xn--bcher-kva.example",
+            "Robin@Example.com",
+        ] {
+            assert_eq!(mail_address(good), Ok(good.to_owned()));
+        }
+        for bad in [
+            "",
+            "robin",
+            "@example.com",
+            "robin@",
+            "robin@a@b.example",
+            "robin vega@example.com",
+            "Robin <robin@example.com>",
+            "robin@example.com,other@example.com",
+            "robin@example.com\r\nBcc: other@example.com",
+            "robin@example.com\0",
+            ".robin@example.com",
+            "robin..vega@example.com",
+            "robin@127.0.0.1",
+            "robin@[::1]",
+            "robin@example.com.",
+            &format!("{}@example.com", "a".repeat(65)),
+            &format!("robin@{}example.com", "a.".repeat(130)),
+        ] {
+            assert!(mail_address(bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]
@@ -491,6 +588,42 @@ mod tests {
         }
         let local = |sent: &str| host(sent, Some("http://localhost:8080")).is_ok();
         assert!(local("localhost:3000") && !local("localhost:8080"));
+    }
+
+    /// Whatever is kept is found by the same words, and what would be refused as it is written too.
+    #[test]
+    fn a_host_is_found_however_it_is_typed() {
+        for (typed, kept) in [
+            ("wiki.example.com", "wiki.example.com"),
+            (" Wiki.Example.com ", "wiki.example.com"),
+            ("https://wiki.example.com/", "wiki.example.com"),
+            ("https://wiki.example.com/a/b?c://d", "wiki.example.com"),
+            ("wiki.example.com:443", "wiki.example.com"),
+            ("wiki.example.com:", "wiki.example.com"),
+            ("wiki.example.com.", "wiki.example.com"),
+            ("wiki.example.com.:8443", "wiki.example.com:8443"),
+            ("wiki.example.com:8443", "wiki.example.com:8443"),
+            ("localhost:80", "localhost"),
+            ("localhost:3000", "localhost:3000"),
+            ("b\u{fc}cher.example.com", "xn--bcher-kva.example.com"),
+            ("B\u{dc}CHER.example.com", "xn--bcher-kva.example.com"),
+            ("192.0.2.7", "192.0.2.7"),
+        ] {
+            assert_eq!(host_of(typed).as_deref(), Some(kept), "{typed}");
+            if let Ok(as_sent) = host(typed, None) {
+                assert_eq!(as_sent, kept);
+            }
+        }
+        for none in [
+            "",
+            ".",
+            ":8443",
+            "https://",
+            "wiki.example.com:99999",
+            "a b",
+        ] {
+            assert_eq!(host_of(none), None, "{none}");
+        }
     }
 
     #[test]

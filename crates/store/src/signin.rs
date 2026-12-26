@@ -23,6 +23,8 @@ pub struct Owner {
     pub name: String,
     pub address: String,
     pub organization: String,
+    /// The organization's short name.
+    pub organization_name: String,
 }
 
 /// What came of asking for a recovery link.
@@ -91,7 +93,10 @@ impl SignIns for Store {
             tx.record(Actor::Operator, &event).await?;
 
             let mut tx = tx.joining(id, new.person).await?;
-            let membership = tx.join_as_new_person(new, now).await?;
+            // Their address is only what they typed, so it is not verified: a mistake in it would
+            // otherwise let a stranger recover the owner.
+            let membership = tx.join_as_new_person(&new.name, &new.address, None, now);
+            let membership = membership.await?;
 
             let mut tx = tx.as_person(new.person).await?;
             tx.add_passkey(&new.passkey_domain, &new.passkey, now)
@@ -288,7 +293,7 @@ impl SignIns for Store {
 
 /// What goes when its time is over, a thousand at a time where there can be many. What hangs on others
 /// is before them.
-const EXPIRED: [&str; 22] = [
+const EXPIRED: [&str; 24] = [
     "DELETE FROM setup_links WHERE expires_at < now()",
     "DELETE FROM recovery_links WHERE expires_at < now()",
     "DELETE FROM passkey_steps WHERE expires_at < now()",
@@ -299,6 +304,8 @@ const EXPIRED: [&str; 22] = [
     // 12
     "DELETE FROM email_codes WHERE expires_at < now()",
     "DELETE FROM first_steps WHERE expires_at < now()",
+    // 13. Its policy keeps each for a while after its time, for whoever looks what became of it.
+    "DELETE FROM invitations WHERE expires_at < now()",
     // Begun, and never shown to work.
     "DELETE FROM second_steps WHERE kind = 'totp' AND confirmed_at IS NULL
         AND created_at < now() - interval '1 day'",
@@ -307,6 +314,7 @@ const EXPIRED: [&str; 22] = [
     // 16
     "DELETE FROM plans WHERE greatest(expires_at, waits_until) < now()",
     // 17
+    "UPDATE approvals SET request = NULL WHERE expires_at < now() AND request IS NOT NULL",
     "DELETE FROM approvals WHERE expires_at < now() - interval '7 days'",
     "DELETE FROM access_lost WHERE expires_at < now()",
     // 18
@@ -375,13 +383,17 @@ impl Store {
     pub async fn add_recovery_link(
         &self,
         address: Option<&str>,
+        organization: Option<&str>,
         link: [u8; 32],
         now: OffsetDateTime,
     ) -> Result<Recovery> {
         self.system(System::Operator, |mut tx| async move {
             let owners = tx.owners().await?;
+            // Anybody can be shown with any address in an organization of their own.
             let meant = |owner: &&FoundOwner| {
-                address.is_none_or(|address| owner.shown.address.eq_ignore_ascii_case(address))
+                let shown = &owner.shown;
+                address.is_none_or(|address| shown.address.eq_ignore_ascii_case(address))
+                    && organization.is_none_or(|name| shown.organization_name == name)
             };
             let mut found = owners.iter().filter(meant);
             let one = found
@@ -437,7 +449,35 @@ impl Store {
                 }
             }
         }
+        removed += self.remove_kept_hosts().await?;
         noted.map(|()| removed)
+    }
+
+    /// 15b. Whoever runs the installation kept these for somebody, and has to hear that nobody took them.
+    async fn remove_kept_hosts(&self) -> Result<u64> {
+        let unused = self.system(System::Upkeep, |mut tx| async move {
+            let gone: Vec<(String, String)> = sqlx::query_as(
+                "WITH gone AS (
+                    DELETE FROM kept_hosts WHERE expires_at < now() RETURNING host, kept_for)
+                SELECT gone.host, o.name::text FROM gone
+                JOIN organizations o ON o.id = gone.kept_for",
+            )
+            .fetch_all(tx.connection())
+            .await?;
+            Ok((tx, gone))
+        });
+        let unused = unused.await?;
+        let mut count = 0;
+        for (host, organization) in unused {
+            count += 1;
+            tracing::warn!(
+                code = "kept_host_unused",
+                host,
+                organization,
+                "a host was freed and kept for this organization, which put no front check there in time: anyone can take it from now on"
+            );
+        }
+        Ok(count)
     }
 
     /// Whether a query comes back.
@@ -519,7 +559,7 @@ impl Tx<System> {
     async fn owners(&mut self) -> Result<Vec<FoundOwner>> {
         let rows = sqlx::query(
             "SELECT m.person_id, m.organization_id, m.id, m.name::text, m.address::text,
-                o.title::text
+                o.title::text, o.name::text AS organization_name
             FROM memberships m
             JOIN people p ON p.id = m.person_id
             JOIN organizations o ON o.id = m.organization_id
@@ -541,6 +581,7 @@ impl Tx<System> {
                     name: row.try_get("name")?,
                     address: row.try_get("address")?,
                     organization: row.try_get("title")?,
+                    organization_name: row.try_get("organization_name")?,
                 },
             })
         };
@@ -550,7 +591,7 @@ impl Tx<System> {
 
 impl Tx<InOrganization> {
     /// The roles inside Hallkeep, which every organization has. Gives the owner's.
-    async fn create_roles(&mut self) -> Result<RoleId> {
+    pub(crate) async fn create_roles(&mut self) -> Result<RoleId> {
         let owner = RoleId::new();
         for (role, title) in [
             (Role::Owner, "Owner"),
@@ -599,44 +640,38 @@ impl Tx<InOrganization> {
 }
 
 impl Tx<Joining> {
-    /// Makes the person and their membership. Their address is only what they typed, so it is not
-    /// verified: a mistake in it would otherwise let a stranger recover the owner.
-    async fn join_as_new_person(
+    /// Makes the person and their membership. The address is verified only when something that was sent
+    /// to it, and to nobody else, has come back.
+    pub(crate) async fn join_as_new_person(
         &mut self,
-        new: &NewInstallation,
+        name: &str,
+        address: &str,
+        verified_at: Option<OffsetDateTime>,
         now: OffsetDateTime,
     ) -> Result<MembershipId> {
-        let (organization, person) = self.both();
+        let (_, person) = self.both();
         sqlx::query("INSERT INTO people (id, name, created_at) VALUES ($1, $2, $3)")
             .bind(person)
-            .bind(&new.name)
+            .bind(name)
             .bind(now)
             .execute(self.connection())
             .await?;
-        sqlx::query("INSERT INTO person_emails (id, person_id, address) VALUES ($1, $2, $3)")
-            .bind(Uuid::now_v7())
-            .bind(person)
-            .bind(&new.address)
-            .execute(self.connection())
-            .await?;
-        let membership = MembershipId::new();
         sqlx::query(
-            "INSERT INTO memberships (id, organization_id, person_id, name, address)
-            VALUES ($1, $2, $3, $4, $5)",
+            "INSERT INTO person_emails (id, person_id, address, verified_at)
+            VALUES ($1, $2, $3, $4)",
         )
-        .bind(membership.as_uuid())
-        .bind(organization)
+        .bind(Uuid::now_v7())
         .bind(person)
-        .bind(&new.name)
-        .bind(&new.address)
+        .bind(address)
+        .bind(verified_at)
         .execute(self.connection())
         .await?;
-        Ok(membership)
+        self.join_as(name, address).await
     }
 }
 
 impl Tx<AsPerson> {
-    async fn add_passkey(
+    pub(crate) async fn add_passkey(
         &mut self,
         domain: &str,
         passkey: &NewPasskey,
@@ -696,7 +731,7 @@ impl Tx<AsPerson> {
 }
 
 /// The name an organization has in files and commands: what is left of its title.
-fn short_name(title: &str) -> String {
+pub(crate) fn short_name(title: &str) -> String {
     let mut name = String::new();
     for letter in title.to_ascii_lowercase().chars() {
         if letter.is_ascii_alphanumeric() {
@@ -906,17 +941,44 @@ mod tests {
     async fn an_owner_is_recovered_once_and_it_is_written_down() {
         let fixture = Fixture::create().await;
         let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
-        let nobody = store.add_recovery_link(None, LINK, now()).await;
+        let nobody = store.add_recovery_link(None, None, LINK, now()).await;
         assert_eq!(nobody, Ok(Recovery::Which(vec![])));
         own(&fixture, a.organization, a.shared.membership).await;
         own(&fixture, b.organization, b.shared.membership).await;
+        // Someone else is shown with the same address in an organization of theirs.
+        own(&fixture, b.organization, b.member.membership).await;
+        let same = "UPDATE memberships SET address = 'Shared@example.com' WHERE id = ";
+        let same = format!("{same}'{}'", b.member.membership);
+        fixture.database.run(same).await;
+        let address = Some("shared@example.com");
+        let unclear = store.add_recovery_link(address, None, LINK, now()).await;
+        let Ok(Recovery::Which(all)) = unclear else {
+            panic!("{unclear:?}")
+        };
+        let whose = |one: &Owner| (one.name.clone(), one.organization_name.clone());
+        let of = |name: &str, place: &str| (name.to_owned(), place.to_owned());
+        assert_eq!(
+            all.iter().map(whose).collect::<Vec<_>>(),
+            [
+                of("shared", "org-a"),
+                of("member", "org-b"),
+                of("shared", "org-b")
+            ]
+        );
+        let other = store
+            .add_recovery_link(address, Some("org-c"), LINK, now())
+            .await;
+        assert!(matches!(other, Ok(Recovery::Which(_))));
 
         let made = now();
-        let recovery = store.add_recovery_link(None, LINK, made).await;
+        let recovery = store
+            .add_recovery_link(address, Some("org-a"), LINK, made)
+            .await;
         let owner = Owner {
             name: "shared".to_owned(),
             address: "shared@example.com".to_owned(),
             organization: "Organization a".to_owned(),
+            organization_name: "org-a".to_owned(),
         };
         assert_eq!(recovery, Ok(Recovery::Made(owner)));
         // Each organization they own is told, and of nothing but its own.
@@ -969,7 +1031,9 @@ mod tests {
             .map(|at| ("shared@example.com", [at; 32]))
             .chain([("member@example.com", elsewhere)])
         {
-            let made = store.add_recovery_link(Some(address), link, now()).await;
+            let made = store
+                .add_recovery_link(Some(address), None, link, now())
+                .await;
             assert!(matches!(made, Ok(Recovery::Made(_))), "{made:?}");
         }
         // One that does not work ends nothing.
@@ -1007,7 +1071,10 @@ mod tests {
             let fixture = Fixture::create().await;
             let (store, a) = (&fixture.store, &fixture.a);
             own(&fixture, a.organization, own_membership(&fixture)).await;
-            store.add_recovery_link(None, LINK, now()).await.unwrap();
+            store
+                .add_recovery_link(None, None, LINK, now())
+                .await
+                .unwrap();
             assert!(store.recovering(LINK, now()).await.unwrap().is_some());
             let id = own_membership(&fixture).to_string();
             fixture.database.run(change.replace("{}", &id)).await;
@@ -1015,7 +1082,7 @@ mod tests {
             let key = passkey(2);
             let done = store.recover(LINK, a.member.person, &key, now()).await;
             assert_eq!(done, Ok(false), "{change}");
-            let none = store.add_recovery_link(None, [6; 32], now()).await;
+            let none = store.add_recovery_link(None, None, [6; 32], now()).await;
             assert_eq!(none, Ok(Recovery::Which(vec![])), "{change}");
         }
     }
@@ -1027,8 +1094,10 @@ mod tests {
         own(&fixture, a.organization, a.shared.membership).await;
         own(&fixture, a.organization, a.member.membership).await;
         for address in [None, Some("admin@example.com")] {
-            let Recovery::Which(owners) =
-                store.add_recovery_link(address, LINK, now()).await.unwrap()
+            let Recovery::Which(owners) = store
+                .add_recovery_link(address, None, LINK, now())
+                .await
+                .unwrap()
             else {
                 panic!("{address:?} was enough");
             };
@@ -1037,7 +1106,7 @@ mod tests {
         }
         assert_eq!(store.recovering(LINK, now()).await, Ok(None));
         let made = store
-            .add_recovery_link(Some("Member@Example.com"), LINK, now())
+            .add_recovery_link(Some("Member@Example.com"), None, LINK, now())
             .await;
         assert!(matches!(made, Ok(Recovery::Made(owner)) if owner.name == "member"));
         let (person, _) = store.recovering(LINK, now()).await.unwrap().unwrap();

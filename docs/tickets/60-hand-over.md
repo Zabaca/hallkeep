@@ -25,6 +25,7 @@ The lead adds a line here at each decision that changes what people meet. Each c
 | A page that asks by itself keeps its person there, until the longest time | An open tab outlives the idle limit | 15b |
 | The owner of an app opened to another organization sees that it works for them, not when | Less to go by when something fails there | 18 |
 | One network has 500 wrong tries at passwords, then one each 20 seconds | A machine inside an office can keep new browsers there from signing in by password for a while. Passkeys and known browsers go on | 10b |
+| An agent's risky change waits for a person, and the person it works for may say yes, since they could make the change by hand | Nobody needs a second person for it; whoever wants two pairs of eyes does not get them from this | 17 |
 | Without a mail server, somebody who is no owner and lost everything does not come back alone | An admin invites them again | 12 |
 
 ## Done when

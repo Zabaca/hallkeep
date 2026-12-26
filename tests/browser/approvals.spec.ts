@@ -84,6 +84,14 @@ for (const colorScheme of ["light", "dark"] as const) {
       hallkeep.asks("rules", "change", "--idle-minutes", "45", "--second-step", "true");
       await page.goto(`${hallkeep.address}/approvals`);
       await look("approvals");
+      // One that hides behind a name, with all that is said of it then.
+      hallkeep.run("group", "add", "staff");
+      hallkeep.run("access", "grant", "--app", "wiki", "--group", "staff");
+      hallkeep.run("app", "change", "wiki", "--title", "Empty test page");
+      const hidden = ["app", "change", "wiki", "--redirect", "https://elsewhere.example.com/back"];
+      await page.goto(hallkeep.asks(...hidden));
+      await expect(page.getByText('was called "wiki" until')).toBeVisible();
+      await look("approval-hidden");
       await page.goto(link);
       await look("approval");
       await page.getByRole("button", { name: "No, change nothing" }).click();

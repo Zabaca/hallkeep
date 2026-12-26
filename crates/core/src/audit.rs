@@ -308,6 +308,9 @@ pub enum Event {
         address: String,
         role: Role,
         groups: Vec<Mention<GroupId>>,
+        /// No letter brings the link: whoever invited has it, to pass it on.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        by_hand: bool,
     },
     /// Also when it is sent again, because that makes another.
     InvitationEnded {
@@ -327,10 +330,15 @@ pub enum Event {
     AddressVouched {
         member: Named<MembershipId>,
     },
+    /// The address does not count as theirs any more. Whoever runs the machine said so, or Hallkeep did when
+    /// they joined another organization and had never given it.
+    AddressTakenBack {
+        member: Named<MembershipId>,
+    },
     MailSettingsChanged {
         changes: Vec<Change>,
     },
-    /// Its letters go through the installation's own server again, if there is one.
+    /// New letters go through the installation's own server again, if there is one.
     MailSettingsRemoved,
 
     // 14
@@ -369,6 +377,9 @@ pub enum Event {
         app: Mention<AppId>,
         by: Mention<OrganizationId>,
         accepted: bool,
+        /// Whose app it is, in the log of whoever answered.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        belongs_to: Option<Mention<OrganizationId>>,
     },
     /// The app is no longer open to the other organization, or no longer offered.
     AppClosedTo {
@@ -379,6 +390,12 @@ pub enum Event {
     // 15
     FrontCheckAdded {
         app: Mention<AppId>,
+        /// Empty in an entry from before it was written down.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        host: String,
+        /// People were sent to no address there from the app before.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        elsewhere: bool,
     },
     /// The field `proxy_networks` is where a proxy may ask from. One that is not among them any more
     /// is believed no longer.
@@ -392,6 +409,12 @@ pub enum Event {
     },
     FrontCheckEnded {
         app: Mention<AppId>,
+    },
+    /// Whoever runs the installation took the host from the app, so that another organization can have
+    /// it, and the front check ended with that.
+    HostFreed {
+        app: Mention<AppId>,
+        host: String,
     },
 
     // 16
@@ -507,6 +530,7 @@ impl Event {
             | Self::RecoveryCodesMade
             // 13
             | Self::InvitationEnded { .. }
+            | Self::AddressTakenBack { .. }
             | Self::MailSettingsRemoved
             // 14
             | Self::SignInRulesChanged { .. }
@@ -515,6 +539,7 @@ impl Event {
             // 15
             | Self::ProxyKeyMade { .. }
             | Self::FrontCheckEnded { .. }
+            | Self::HostFreed { .. }
             // 17
             | Self::AgentEnded { .. } => true,
             Self::SessionStarted { .. }
@@ -621,6 +646,7 @@ impl Event {
         "invitation_accepted",
         "member_changed",
         "address_vouched",
+        "address_taken_back",
         "mail_settings_changed",
         "mail_settings_removed",
         // 14
@@ -638,6 +664,7 @@ impl Event {
         "front_check_changed",
         "proxy_key_made",
         "front_check_ended",
+        "host_freed",
         // 16
         "plan_applied",
         // 17
@@ -654,7 +681,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::{Missing, SecondStep};
+    use crate::{KnownKind, Missing, SecondStep};
 
     /// These names are in every audit log there is.
     #[test]
@@ -1006,9 +1033,10 @@ mod tests {
                     address: "robin@example.com".to_owned(),
                     role: Role::Member,
                     groups: vec![group.clone()],
+                    by_hand: true,
                 },
                 json!({ "kind": "invitation_made", "invitation": id, "address": "robin@example.com",
-"role": "member", "groups": [staff] }),
+"role": "member", "groups": [staff], "by_hand": true }),
             ),
             (
                 Event::InvitationEnded {
@@ -1038,6 +1066,12 @@ mod tests {
                     member: member.clone(),
                 },
                 json!({ "kind": "address_vouched", "member": robin }),
+            ),
+            (
+                Event::AddressTakenBack {
+                    member: member.clone(),
+                },
+                json!({ "kind": "address_taken_back", "member": robin }),
             ),
             (
                 Event::MailSettingsChanged { changes: changes() },
@@ -1099,9 +1133,10 @@ mod tests {
                     app: app.clone(),
                     by: organization(),
                     accepted: true,
+                    belongs_to: Some(organization()),
                 },
                 json!({ "kind": "app_offer_answered", "app": wiki,
-"by": northwind, "accepted": true }),
+"by": northwind, "accepted": true, "belongs_to": northwind }),
             ),
             (
                 Event::AppClosedTo {
@@ -1113,8 +1148,13 @@ mod tests {
             ),
             // 15
             (
-                Event::FrontCheckAdded { app: app.clone() },
-                json!({ "kind": "front_check_added", "app": wiki }),
+                Event::FrontCheckAdded {
+                    app: app.clone(),
+                    host: "wiki.example.com".to_owned(),
+                    elsewhere: true,
+                },
+                json!({ "kind": "front_check_added", "app": wiki,
+"host": "wiki.example.com", "elsewhere": true }),
             ),
             (
                 Event::FrontCheckChanged {
@@ -1131,6 +1171,13 @@ mod tests {
             (
                 Event::FrontCheckEnded { app: app.clone() },
                 json!({ "kind": "front_check_ended", "app": wiki }),
+            ),
+            (
+                Event::HostFreed {
+                    app: app.clone(),
+                    host: "wiki.example.com".to_owned(),
+                },
+                json!({ "kind": "host_freed", "app": wiki, "host": "wiki.example.com" }),
             ),
             // 16
             (
@@ -1167,7 +1214,46 @@ mod tests {
         ] {
             assert_eq!(serde_json::to_value(&event).unwrap(), stored);
             kinds.push(stored["kind"].as_str().unwrap().to_owned());
-            assert_eq!(serde_json::from_value::<Event>(stored).unwrap(), event);
+            assert_eq!(
+                serde_json::from_value::<Event>(stored.clone()).unwrap(),
+                event
+            );
+            // Nobody asks for one of these: they happen when people sign in.
+            let happens = [
+                "app_opened",
+                "app_refused",
+                "app_request_refused",
+                "tries_refused",
+                "app_signed_out",
+                "refresh_replayed",
+                "sign_out_not_told",
+            ];
+            if stored["kind"]
+                .as_str()
+                .is_some_and(|kind| happens.contains(&kind))
+            {
+                continue;
+            }
+            // An agent can call each of these something else, and ask about it then.
+            let named: BTreeSet<_> = event.names().into_iter().map(|(kind, ..)| kind).collect();
+            let has = |field: &str| !stored[field].is_null();
+            let is_mention = |one: &Value| one["title"].is_string();
+            let holder = [&stored["to"], &stored["from"]];
+            let holds = |kind: &str| holder.iter().any(|one| !one[kind].is_null());
+            let person = |one: &Value| one["name"].is_string() && !is_mention(one);
+            let is_person =
+                has("member") || person(&stored["owner"]) || holder.iter().any(|one| person(one));
+            for (kind, expected) in [
+                (KnownKind::App, has("app") || has("apps")),
+                (KnownKind::AppRole, has("app") && has("role")),
+                (
+                    KnownKind::Group,
+                    has("group") || has("groups") || holds("group"),
+                ),
+                (KnownKind::Person, is_person || holds("person")),
+            ] {
+                assert_eq!(named.contains(&kind), expected, "{kind:?} of {stored}");
+            }
         }
         kinds.dedup();
         assert_eq!(kinds, Event::KINDS);
@@ -1246,6 +1332,10 @@ mod tests {
             ),
             ("proxy_key_made", app.clone()),
             ("front_check_ended", app.clone()),
+            (
+                "host_freed",
+                json!({ "app": mention, "host": "a.example.com" }),
+            ),
             (
                 "approval_answered",
                 json!({ "approval": id, "approved": false }),

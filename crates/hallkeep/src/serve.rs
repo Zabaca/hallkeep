@@ -22,10 +22,10 @@ use crate::connections::most_open;
 use crate::jobs;
 use crate::keys::Opened;
 use crate::links::{about_setup_link, new_setup_link};
-use crate::mail::Mailer;
+use crate::mail::{Mailer, Post};
 use crate::outgoing::Outgoing;
 use crate::proxies::Proxies;
-use crate::server::{self, LIMITS, Limits};
+use crate::server::{self, LIMITS, Limits, Outside};
 
 /// How often the salts are removed whose half minute is over.
 const SALTS_EVERY: Duration = Duration::from_secs(10);
@@ -75,7 +75,13 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
         set_up.clone(),
         opened.keys(),
         opened.ring(),
-        outgoing.clone(),
+        Outside {
+            outgoing: outgoing.clone(),
+            post: Arc::new(Post {
+                mailer: mailer.clone(),
+                ring: opened.ring(),
+            }),
+        },
         LIMITS,
     );
     let work = Arc::new(jobs::With {
@@ -85,6 +91,9 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
         mailer,
         outgoing,
     });
+    if !work.mailer.has_server() {
+        tracing::info!("Hallkeep has no mail server, so links are shown to be passed on.");
+    }
     tracing::info!(%listening, "Hallkeep has started.");
     // Not in the log, which is often kept, and sent elsewhere.
     if let Some(link) = setup_link {
@@ -129,7 +138,9 @@ struct Started {
 async fn start(config: ServeConfig) -> Result<Started, String> {
     let opened = Opened::open(&config.database_url, config.ring).await;
     let opened = opened.map_err(|error| format!("{error} [{}]", error.code()))?;
-    let opened = opened.with_connections(config.connections);
+    let opened = opened
+        .with_connections(config.connections)
+        .with_letters_a_day(config.letters_a_day);
     let store = opened.store();
     same_address(store, &config.address).await?;
     // So that the first who asks finds keys. What goes wrong is tried again, and is said then.

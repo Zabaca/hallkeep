@@ -31,13 +31,22 @@ impl Secrets {
     }
 
     pub fn make(&self, kind: TokenKind) -> Result<Made, Problem> {
+        self.make_within(kind, str::to_owned)
+    }
+
+    /// One that is shown as a part of something, such as a link.
+    pub fn make_within(
+        &self,
+        kind: TokenKind,
+        shown: impl Fn(&str) -> String,
+    ) -> Result<Made, Problem> {
         if let Some(hash) = self.before {
             return Ok(Made { hash, shown: None });
         }
         let token = RandomToken::new(kind).map_err(Problem::failed)?;
         let made = Made {
             hash: *token.hash().as_bytes(),
-            shown: Some(token.expose().to_owned()),
+            shown: Some(shown(token.expose())),
         };
         let mut place = self.made.lock().unwrap_or_else(PoisonError::into_inner);
         *place = Some(made.clone());

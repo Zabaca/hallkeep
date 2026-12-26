@@ -12,13 +12,19 @@ ALTER TABLE approvals
     ADD COLUMN request_hash sha256 NOT NULL,
     -- The hash of what would happen, as `change` tells it.
     ADD COLUMN seen text NOT NULL,
-    ADD CHECK (answered_at IS NULL OR request IS NULL);
+    -- What it was made of is no longer so, or its file was applied since without it. Nobody can answer.
+    ADD COLUMN outdated_at timestamptz,
+    ADD CHECK (num_nonnulls(answered_at, outdated_at) < 2),
+    ADD CHECK (num_nulls(answered_at, outdated_at) = 2 OR request IS NULL);
 CREATE INDEX approvals_waiting ON approvals (organization_id, agent_id) WHERE answered_at IS NULL;
 
 -- What became of one can be read for a week after its day is over, or the agent could not tell a no from
--- nobody's having looked.
+-- nobody's having looked. The request itself goes with the day.
 ALTER POLICY upkeep_reads ON approvals USING (
-    scope_purpose() = 'upkeep' AND expires_at < now() - interval '7 days');
+    scope_purpose() = 'upkeep' AND expires_at < now());
+CREATE POLICY upkeep_empties ON approvals FOR UPDATE
+    USING (scope_purpose() = 'upkeep' AND expires_at < now())
+    WITH CHECK (scope_purpose() = 'upkeep' AND request IS NULL);
 ALTER POLICY upkeep_removes ON approvals USING (
     scope_purpose() = 'upkeep' AND expires_at < now() - interval '7 days');
 
@@ -44,6 +50,10 @@ CREATE TABLE access_lost (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     -- Who lost it. Their membership can be over, and stays.
     membership_id uuid NOT NULL,
+    -- The way into which app, or which role of the organization. Neither when all went with the
+    -- membership. Whoever has it again is not counted.
+    app_id uuid,
+    role text,
     -- The person who took it, with a sign-in from longer ago. None for agents, which count together.
     by_membership uuid,
     expires_at timestamptz NOT NULL,

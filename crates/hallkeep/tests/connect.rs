@@ -570,8 +570,7 @@ async fn what_is_risky_waits_for_a_person_here_too() {
     let page = admin.get(path).await;
     // It is theirs, so they could say yes to it only because there is nobody else.
     assert!(
-        page.body
-            .contains("This agent works for you, and nobody else here can answer"),
+        page.body.contains("This agent works for you"),
         "{}",
         page.body
     );

@@ -12,15 +12,14 @@ use axum::routing::get;
 use axum::{Extension, Form, Router};
 use hallkeep_core::{
     Acting, Approval, ApprovalFailure, ApprovalFilter, ApprovalId, ApprovalState, Approves,
-    Failure, Mention, NotAllowed, NotDone, OrganizationId, Page, PendingRequest, Permission, Role,
-    Session, Told, Try, Visitor, decide_inside,
+    Failure, Mention, NotAllowed, NotDone, OrganizationId, Page, Permission, Role, Session, Told,
+    decide_inside,
 };
 use serde::Deserialize;
 use time::{Duration, OffsetDateTime};
 
 use crate::pages::{Frame, show};
 use crate::problem::Problem;
-use crate::sign_in::onward;
 use crate::site::{Here, Part};
 use crate::{App, Storage};
 
@@ -42,27 +41,6 @@ pub fn routes<S: Storage, A: Approves>(approver: A) -> Router<App<S>> {
 const MOST: u16 = 100;
 
 impl<S: Storage> App<S> {
-    /// Sends someone to sign in, and back to `to` afterwards.
-    pub async fn sign_in_first(&self, here: &Here, to: String) -> Result<Response, Problem> {
-        self.may_try(here.attempt(Try::SignInBegun, None)).await?;
-        let back = PendingRequest {
-            app: None,
-            continue_at: to,
-            data: "{}".to_owned(),
-        };
-        let visitor = Visitor {
-            browser: here.browser(),
-            also: &[],
-            from: here.from,
-            person: here.session(self).await?.map(|session| session.person),
-        };
-        let now = OffsetDateTime::now_utc();
-        let kept = self.storage.keep_request(visitor, &back, now);
-        let id = kept.await.map_err(Problem::stored::<S>)?;
-        let sign_in = here.link(&onward("/sign-in", id, None));
-        Ok(Redirect::to(&sign_in).into_response())
-    }
-
     /// The person in one of their organizations, when they may read there.
     pub async fn inside(
         &self,
@@ -100,7 +78,7 @@ async fn again<S: Storage>(
     Part(names): Part<(String, String)>,
 ) -> Result<Response, Problem> {
     let to = path_of(&names).ok_or(Problem::NotFound)?;
-    app.sign_in_first(&here, to).await
+    app.sign_in_first(&here, &to, "{}".to_owned()).await
 }
 
 /// One that waits, in the list.
@@ -137,7 +115,9 @@ async fn list<S: Storage, A: Approves>(
     Extension(approver): Extension<A>,
 ) -> Result<Response, Problem> {
     let Some(session) = here.session(&app).await? else {
-        return app.sign_in_first(&here, "/approvals".to_owned()).await;
+        return app
+            .sign_in_first(&here, "/approvals", "{}".to_owned())
+            .await;
     };
     let now = OffsetDateTime::now_utc();
     let mut waiting = Vec::new();
@@ -177,8 +157,10 @@ enum Can {
     Answer,
     /// Once they have signed in again.
     SignInAgain,
-    /// The agent works for them, and someone else can.
+    /// The agent works for them, and their role does not reach so far.
     OnlyRefuse,
+    /// It cannot be shown here, so nobody can say yes to it.
+    Unreadable,
     /// Their role does not reach that far.
     Look,
     /// It is over.
@@ -319,9 +301,13 @@ impl<S: Storage> App<S> {
             .is_some_and(|word| seen.by.actor() == hallkeep_core::Actor::Person(word.id));
         let may = self.storage.may_allow(&seen.by, seen.approval).await;
         let can = match may.map_err(Into::into) {
+            Ok(()) | Err(Failure::Approval(ApprovalFailure::SignInAgain))
+                if !approval.asked.is_readable() =>
+            {
+                Can::Unreadable
+            }
             Ok(()) => Can::Answer,
             Err(Failure::Approval(ApprovalFailure::SignInAgain)) => Can::SignInAgain,
-            Err(Failure::Approval(ApprovalFailure::OwnAgent)) => Can::OnlyRefuse,
             Err(Failure::Approval(ApprovalFailure::NoLongerWaits(_))) => Can::Nothing,
             Err(Failure::NotAllowed(_)) if own => Can::OnlyRefuse,
             Err(Failure::NotAllowed(_)) => Can::Look,
@@ -372,7 +358,7 @@ async fn page<S: Storage, A: Approves>(
 ) -> Result<Response, Problem> {
     let Some(seen) = app.seen(&here, &names).await? else {
         let to = path_of(&names).ok_or(Problem::NotFound)?;
-        return app.sign_in_first(&here, to).await;
+        return app.sign_in_first(&here, &to, "{}".to_owned()).await;
     };
     app.show_approval(&here, &approver, seen, None).await
 }

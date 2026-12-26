@@ -435,7 +435,7 @@ impl Organizations for Store {
 
 /// Refuses a change that was made for an earlier version. Nobody else changes anything in the
 /// organization until this one is done.
-fn expected(version: Option<i64>, is: i64) -> Result<()> {
+pub(crate) fn expected(version: Option<i64>, is: i64) -> Result<()> {
     match version {
         Some(version) if version != is => Err(Failure::VersionOld(is).into()),
         _ => Ok(()),
@@ -1472,8 +1472,19 @@ impl Tx<InOrganization> {
         } else {
             known_by_id(organization.id)
         };
-        let event = |app, by| Event::AppOfferAnswered { app, by, accepted };
-        self.record(by.actor(), &event(app, organization)).await?;
+        let event = |app, by, belongs_to| Event::AppOfferAnswered {
+            app,
+            by,
+            accepted,
+            belongs_to,
+        };
+        let owner = Some(Mention {
+            id: offered.owner,
+            name: offered.owner.to_string(),
+            title: offered.offer.owner_title,
+        });
+        self.record(by.actor(), &event(app, organization, owner))
+            .await?;
         if offered.owner == by.organization() {
             return Ok(self);
         }
@@ -1481,7 +1492,7 @@ impl Tx<InOrganization> {
         let mut there = self.in_organization(offered.owner).await?;
         let app = there.own_app(&Ref::Id(offered.app)).await?;
         there
-            .record(Actor::System, &event(app, known_there))
+            .record(Actor::System, &event(app, known_there, None))
             .await?;
         let mut back = there.in_organization(by.organization()).await?;
         back.word = word;
@@ -1907,8 +1918,8 @@ pub(crate) mod tests {
         let missing = Missing::Method(BTreeSet::from([Method::EmailCode]));
         assert_eq!(refused, Err(failure(RulesShutOutMaker(missing))));
         let sql = format!(
-            "UPDATE sessions SET last_seen_at = now() - interval '1 minute', idle_seconds = 1200
-            WHERE id = '{}'",
+            "UPDATE session_presence SET last_seen_at = now() - interval '1 minute',
+                idle_seconds = 1200 WHERE session_id = '{}'",
             a.admin.session.as_uuid()
         );
         fixture.database.run(sql).await;

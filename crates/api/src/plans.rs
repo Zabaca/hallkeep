@@ -54,7 +54,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<Exported>(),
             export,
         )
-        .more("Planned again as it is, the file changes nothing. It has no secret in it: where an app has one, a comment says how to refer to it. People, keys and offers are not in it either."),
+        .more("Planned again as it is, the file changes nothing. It has no secret in it: where an app has one, a comment says how to refer to it. People, invitations, keys, offers and mail settings are not in it either, and it says so."),
         Route::inside(
             Method::POST,
             "/plans",
@@ -911,13 +911,13 @@ impl From<PlanFailure> for Problem {
                     "Something that the plan tells of has another name now, or this is another version of Hallkeep.".to_owned()
                 } else {
                     format!(
-                        "Since the plan was made, these were changed: {}.",
+                        "Somebody changed these since the plan was made: {}.",
                         words::first_of(&names)
                     )
                 };
                 Self::new(
                     Code::PlanOutdated,
-                    format!("{what} Nothing of the plan was done."),
+                    format!("{what} Nothing was done."),
                     "Plan the file again, read what is different now, and apply that plan.",
                 )
             }

@@ -3,9 +3,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use hallkeep_core::{
-    AppChange, At, GroupId, Holder, Made, Management, Mention, NewKey, Organizations, Plans,
-    RulesChange, Sessions, SettingsChange, SignedInBy, Spot, Wanted, WantedApp, WantedGroup,
-    decide_key,
+    AppChange, At, FrontCheckChange, FrontChecks, GroupChange, GroupId, Holder, Made, Management,
+    Mention, NewApp, NewFrontCheck, NewKey, Organizations, Plans, RulesChange, Sessions,
+    SettingsChange, SignedInBy, Spot, Wanted, WantedApp, WantedGroup, decide_key,
 };
 use tokio::task::JoinSet;
 use tokio::time::timeout;
@@ -69,6 +69,10 @@ fn asked_for(risk: Risk) -> Asked {
         losers: Vec::new(),
         lately: 0,
         needs: Role::Admin,
+        known: Vec::new(),
+        not_known: 0,
+        file: None,
+        all: 1,
         seen: "seen".to_owned(),
     }
 }
@@ -239,10 +243,20 @@ enum Try {
     Close,
     RemoveRole,
     PlanTheCrowdAway,
+    /// To a host that the app did not have.
+    SendElsewhere,
+    MoveFrontCheck,
+    AddFrontCheck,
+    TakeAdmin,
+    /// Of an app that eleven people have, as are the next.
+    NewSecret,
+    ReplaceAddresses,
+    NewProxyKey,
+    EndFrontCheck,
 }
 
 impl Try {
-    const ALL: [Self; 16] = [
+    const ALL: [Self; 24] = [
         Self::MakeAdmin,
         Self::MakeOwner,
         Self::MakeAdminsKey,
@@ -259,6 +273,14 @@ impl Try {
         Self::Close,
         Self::RemoveRole,
         Self::PlanTheCrowdAway,
+        Self::SendElsewhere,
+        Self::MoveFrontCheck,
+        Self::AddFrontCheck,
+        Self::TakeAdmin,
+        Self::NewSecret,
+        Self::ReplaceAddresses,
+        Self::NewProxyKey,
+        Self::EndFrontCheck,
     ];
 
     fn risks(self) -> BTreeSet<Risk> {
@@ -275,6 +297,13 @@ impl Try {
                 &[Risk::TakesFromMany, Risk::TakesFromOthers]
             }
             Self::Close => &[Risk::TakesFromOthers],
+            Self::SendElsewhere | Self::MoveFrontCheck | Self::AddFrontCheck => {
+                &[Risk::SendsElsewhere]
+            }
+            Self::TakeAdmin => &[Risk::TakesHighRole],
+            Self::NewSecret | Self::ReplaceAddresses | Self::NewProxyKey | Self::EndFrontCheck => {
+                &[Risk::StopsSignIn]
+            }
         };
         risks.iter().copied().collect()
     }
@@ -318,6 +347,7 @@ impl Place {
         }
         let sql = match what {
             Try::TurnOn => "UPDATE apps SET disabled_at = now()",
+            Try::AddFrontCheck => "TRUNCATE front_checks CASCADE",
             // All of the crowd has it by the role in the app.
             Try::RemoveRole => {
                 "SET session_replication_role = replica; UPDATE access a SET role_id =
@@ -435,6 +465,50 @@ impl Place {
                 .await
                 .map(drop),
             Try::PlanTheCrowdAway => store.apply_plan(by, self.plan, at).await.map(drop),
+            Try::SendElsewhere => {
+                let elsewhere = AppChange {
+                    redirect_addresses: Some(vec!["https://evil.example.com/callback".to_owned()]),
+                    ..AppChange::default()
+                };
+                let changed = store.change_app(by, &app, None, &elsewhere, at).await;
+                changed.map(drop)
+            }
+            Try::AddFrontCheck => {
+                let new = NewFrontCheck {
+                    host: "evil.example.com".to_owned(),
+                    proxy_key: [4; 32],
+                    proxy_networks: Vec::new(),
+                    refuse_sent_headers: true,
+                };
+                let added = store.add_front_check(by, &app, None, &new, None, at).await;
+                added.map(drop)
+            }
+            Try::TakeAdmin => store
+                .take_role(by, a.admin.membership, Role::Admin)
+                .await
+                .map(drop),
+            Try::NewSecret => store
+                .new_app_secret(by, &app, None, [9; 32])
+                .await
+                .map(drop),
+            Try::ReplaceAddresses => {
+                let others = AppChange {
+                    redirect_addresses: Some(vec!["https://wiki.example.com/other".to_owned()]),
+                    ..AppChange::default()
+                };
+                let changed = store.change_app(by, &app, None, &others, at).await;
+                changed.map(drop)
+            }
+            Try::NewProxyKey => store.new_proxy_key(by, &app, None, [9; 32]).await.map(drop),
+            Try::EndFrontCheck => store.end_front_check(by, &app, None).await.map(drop),
+            Try::MoveFrontCheck => {
+                let elsewhere = FrontCheckChange {
+                    host: Some("evil.example.com".to_owned()),
+                    ..FrontCheckChange::default()
+                };
+                let changed = store.change_front_check(by, &app, None, &elsewhere).await;
+                changed.map(drop)
+            }
         }
     }
 }
@@ -448,10 +522,10 @@ async fn each_risky_change_waits_for_a_person() {
     assert_eq!(none, []);
     for [one, two] in pairs {
         let _until_all_are_done = tokio::join!(
-            agent_waits(*one),
-            agent_waits(*two),
-            person_signs_in_again(*one),
-            person_signs_in_again(*two),
+            Box::pin(agent_waits(*one)),
+            Box::pin(agent_waits(*two)),
+            Box::pin(person_signs_in_again(*one)),
+            Box::pin(person_signs_in_again(*two)),
         );
     }
 }
@@ -599,7 +673,10 @@ async fn who_left_or_lost_a_role_counts_and_who_keeps_a_way_in_does_not() {
         a.app
     );
     fixture.database.run(each_has_it).await;
-    fixture.database.run("TRUNCATE managed").await;
+    fixture
+        .database
+        .run("TRUNCATE managed; TRUNCATE front_checks CASCADE")
+        .await;
     let wanted = Wanted {
         file: "main".to_owned(),
         allow_remove: true,
@@ -611,7 +688,10 @@ async fn who_left_or_lost_a_role_counts_and_who_keeps_a_way_in_does_not() {
         apps: vec![WantedApp {
             name: "wiki".to_owned(),
             title: Some("Handbook".to_owned()),
-            redirect_addresses: Some(at(vec!["https://wiki.example.com/back".to_owned()])),
+            redirect_addresses: Some(at(vec![
+                "https://wiki.example.com/callback".to_owned(),
+                "https://wiki.example.com/back".to_owned(),
+            ])),
             ..WantedApp::default()
         }],
         ..Wanted::default()
@@ -696,11 +776,11 @@ async fn no_agent_answers_or_changes_what_waits() {
         .give_role(&agent, a.member.membership, Role::Admin)
         .await;
     assert!(given.is_ok(), "it is turned off: {given:?}");
-    assert_eq!(set(&Acting::operator(a.organization), true).await, Ok(true));
     let taken = store
         .take_role(&agent, a.member.membership, Role::Admin)
         .await;
     assert!(taken.is_ok(), "{taken:?}");
+    assert_eq!(set(&Acting::operator(a.organization), true).await, Ok(true));
     waits(
         store
             .give_role(&agent, a.member.membership, Role::Admin)
@@ -859,10 +939,10 @@ async fn a_yes_is_judged_when_the_change_is_made() {
     assert_eq!(request.map(drop), over(ApprovalState::AgentGone));
 }
 
-/// Refusal R26. Nobody approves what a key of their own asked for while someone else could. Where nobody
-/// else could, it is their word, with a sign-in from now.
+/// Refusal R26. Whoever an agent works for could make the change themselves, so their yes counts, with a
+/// sign-in from now and as far as their role goes.
 #[tokio::test]
-async fn whoever_an_agent_works_for_approves_only_when_nobody_else_could() {
+async fn whoever_an_agent_works_for_answers_as_anyone_with_their_role() {
     let fixture = Fixture::create().await;
     fixture.agents_need_no_approval().await;
     let (store, database, a) = (&fixture.store, &fixture.database, &fixture.a);
@@ -896,28 +976,11 @@ async fn whoever_an_agent_works_for_approves_only_when_nobody_else_could() {
         seen: asked.seen,
     });
     let make = async || yes.give_role(&agent, member, Role::Admin).await.map(drop);
-    let own = Err(refused(ApprovalFailure::OwnAgent));
-
-    let shared = a.shared.membership;
-    for role in [Role::Admin, Role::Owner] {
-        store.give_role(&operator, shared, role).await.unwrap();
-        assert_eq!(make().await, own, "{role:?}");
-    }
-    // Someone who is there and could not say yes is nobody else.
-    let person = fixture.shared.as_uuid();
-    let disabled = |at: &str| {
-        format!(
-            "SET session_replication_role = replica;
-        UPDATE people SET disabled_at = {at} WHERE id = '{person}'"
-        )
-    };
-    database.run(disabled("now()")).await;
     signed_in_before(&fixture, 16).await;
     assert_eq!(make().await, Err(refused(ApprovalFailure::SignInAgain)));
     signed_in_before(&fixture, 1).await;
     assert_eq!(make().await, Ok(()));
     // To take back what one's own agent asked for is always possible.
-    database.run(disabled("NULL")).await;
     let third = key_for("third", Role::Admin, 3);
     let asked = waits(store.add_key(&agent, &third, None, now()).await);
     let approval = store.ask(&agent, &to_ask(asked), now()).await.unwrap().id;
@@ -1030,6 +1093,32 @@ async fn an_agent_that_asks_again_waits_once_and_no_agent_floods_the_page() {
         .ask(&by, &to_ask(asked_for(Risk::MakesAdmin)), now())
         .await
         .unwrap();
+    // One that takes the place of what waits has its id.
+    let known = store.waits_already(&other, first.request_hash, now()).await;
+    assert_eq!(known, Ok(Some(another.id)));
+    let anew = ToAsk {
+        id: another.id,
+        request: b"anew".to_vec(),
+        ..first.clone()
+    };
+    store.ask(&other, &anew, now()).await.unwrap();
+    let request = store.request_that_waits(&person, another.id, now()).await;
+    assert_eq!(request.unwrap().0, b"anew");
+    // What is outdated waits no more, and nobody can answer it.
+    store.outdate(&person, another.id).await.unwrap();
+    let found = store.approval(&person, another.id, now()).await.unwrap();
+    assert_eq!(found.state, ApprovalState::Outdated);
+    let no = store.refuse(&person, another.id, now()).await;
+    let over = ApprovalFailure::NoLongerWaits(ApprovalState::Outdated);
+    assert_eq!(no.map(drop), Err(refused(over)));
+    let known = store.waits_already(&other, first.request_hash, now()).await;
+    assert_eq!(known, Ok(None));
+    assert_eq!(
+        store.ask(&other, &anew, now()).await.map(drop),
+        Err(refused(ApprovalFailure::NoLongerWaits(
+            ApprovalState::Outdated
+        )))
+    );
     // Another organization finds none of them.
     let theirs = inside(store, &fixture.b, &fixture.b.admin).await;
     let found = store.approval(&theirs, approval.id, now()).await;
@@ -1038,13 +1127,433 @@ async fn an_agent_that_asks_again_waits_once_and_no_agent_floods_the_page() {
     assert_eq!(no.map(drop), Err(missing(Thing::Approval)));
 }
 
+/// An agent sets up an app without a word as long as nobody has it. Once somebody did, taking it from them
+/// and giving it back does not make a new app of it, and a front check is no way round either.
+#[tokio::test]
+async fn an_app_is_set_up_alone_until_somebody_has_it() {
+    let fixture = Fixture::create().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let (by, _) = agent(store, a, "ops", [1; 32]).await;
+    let new = NewApp {
+        name: "fresh".to_owned(),
+        title: "Fresh".to_owned(),
+        secret: Some([3; 32]),
+        pkce_required: true,
+        redirect_addresses: vec!["https://fresh.example.com/back".to_owned()],
+        logout_addresses: Vec::new(),
+        groups_in_id_token: false,
+        launch_address: None,
+        offline_access: false,
+        outlasts_sign_out: false,
+        tell_sign_out_address: None,
+    };
+    let app = store.add_app(&by, &new, None, now()).await.unwrap();
+    let app = Ref::Id(app.into_inner().id);
+    let sends = async |hosts: &[&str]| {
+        let addresses = hosts.iter().map(|host| format!("https://{host}/back"));
+        let change = AppChange {
+            redirect_addresses: Some(addresses.collect()),
+            ..AppChange::default()
+        };
+        let changed = store.change_app(&by, &app, None, &change, now()).await;
+        changed.map(drop)
+    };
+    let check = |host: &str| NewFrontCheck {
+        host: host.to_owned(),
+        proxy_key: [4; 32],
+        proxy_networks: Vec::new(),
+        refuse_sent_headers: true,
+    };
+    let guard = async |host: &str| {
+        let new = check(host);
+        let added = store.add_front_check(&by, &app, None, &new, None, now());
+        added.await.map(drop)
+    };
+    sends(&["other.example.com"]).await.unwrap();
+    guard("third.example.com").await.unwrap();
+    store.end_front_check(&by, &app, None).await.unwrap();
+
+    // One person has it. What takes them somewhere else waits, and what only stops them does not.
+    let person = Holder::Person(a.member.membership);
+    let given = store.grant(&by, &app, &person, None, None, now()).await;
+    let given = given.unwrap().into_inner().id;
+    store
+        .new_app_secret(&by, &app, None, [8; 32])
+        .await
+        .unwrap();
+    sends(&["other.example.com"]).await.unwrap();
+    let elsewhere = BTreeSet::from([Risk::SendsElsewhere]);
+    for again in [false, true] {
+        if again {
+            store.remove_grant(&by, given).await.unwrap();
+        }
+        let asked = waits(sends(&["other.example.com", "evil.example.com"]).await);
+        assert_eq!(asked.risks, elsewhere, "{again}");
+        assert_eq!(waits(guard("evil.example.com").await).risks, elsewhere);
+        // A name that only begins like one that it has is another host.
+        let longer = guard("other.example.com.evil.example.com").await;
+        assert_eq!(waits(longer).risks, elsewhere);
+    }
+    guard("other.example.com").await.unwrap();
+}
+
+/// Whoever has again what was taken from them is not counted any more.
+#[tokio::test]
+async fn whoever_has_it_back_does_not_count_for_the_ten() {
+    let fixture = Fixture::create().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let (group, members) = a_crowd(&fixture, 12).await;
+    let group = Ref::Id(group);
+    let (by, _) = agent(store, a, "ops", [1; 32]).await;
+    for member in &members[..10] {
+        store.remove_from_group(&by, &group, *member).await.unwrap();
+    }
+    waits(store.remove_from_group(&by, &group, members[10]).await);
+    store.add_to_group(&by, &group, members[0]).await.unwrap();
+    store
+        .remove_from_group(&by, &group, members[10])
+        .await
+        .unwrap();
+    waits(store.remove_from_group(&by, &group, members[11]).await);
+
+    // A role in the same way.
+    fixture.database.run("DELETE FROM access_lost").await;
+    let member = a.member.membership;
+    let operator = Acting::operator(a.organization);
+    let give = async || {
+        store
+            .give_role(&operator, member, Role::Auditor)
+            .await
+            .unwrap()
+    };
+    give().await;
+    store.take_role(&by, member, Role::Auditor).await.unwrap();
+    let count = "SELECT count(*) FROM access_lost WHERE role = 'auditor'";
+    assert_eq!(fixture.database.value(count).await, "1");
+    for member in &members[1..10] {
+        store.add_to_group(&by, &group, *member).await.unwrap();
+        store.remove_from_group(&by, &group, *member).await.unwrap();
+    }
+    waits(store.remove_from_group(&by, &group, members[11]).await);
+    give().await;
+    store
+        .remove_from_group(&by, &group, members[11])
+        .await
+        .unwrap();
+}
+
+/// However often something gets another name, the one that it had at first is told, and an app's roles are
+/// told apart.
+#[test]
+fn the_first_name_is_always_among_them() {
+    let renamed = |of_role, from: &str, to: &str| Renamed {
+        of_role,
+        field: if of_role { "name" } else { "title" }.to_owned(),
+        to: to.to_owned(),
+        before: Before {
+            was: from.to_owned(),
+            until: None,
+            by: None,
+            by_agent: true,
+        },
+    };
+    // The last one first.
+    let all = [
+        renamed(false, "e", "f"),
+        renamed(true, "readers", "guests"),
+        renamed(false, "d", "e"),
+        renamed(true, "admins", "nobody"),
+        renamed(false, "c", "d"),
+        renamed(true, "everyone", "readers"),
+        renamed(false, "Wiki", "c"),
+    ];
+    let names = |kind, field, now| {
+        let before = before(kind, &all, field, now);
+        each(&before, |one| one.was.clone())
+    };
+    assert_eq!(names(KnownKind::App, "title", "f"), ["e", "d", "Wiki"]);
+    assert_eq!(names(KnownKind::App, "title", "Wiki"), ["e", "d"]);
+    assert_eq!(
+        names(KnownKind::AppRole, "name", "guests"),
+        ["readers", "everyone"]
+    );
+    assert_eq!(names(KnownKind::AppRole, "name", "nobody"), ["admins"]);
+    assert_eq!(names(KnownKind::AppRole, "name", "other"), [""; 0]);
+}
+
+/// A request can hold a secret, so it is gone with its day. That it ran out can be read for a week.
+#[tokio::test]
+async fn what_nobody_answered_goes_when_its_day_is_over() {
+    let fixture = Fixture::create().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let database = &fixture.database;
+    database
+        .run("SET session_replication_role = replica; DELETE FROM approvals")
+        .await;
+    let (by, _) = agent(store, a, "ops", [1; 32]).await;
+    let asked = to_ask(asked_for(Risk::MakesAdmin));
+    store.ask(&by, &asked, now()).await.unwrap();
+    let left = "SELECT count(*) || ' ' || count(request) FROM approvals";
+    for (over, still) in [("-1 hour", "1 1"), ("1 hour", "1 0"), ("8 days", "0 0")] {
+        let sql = format!("UPDATE approvals SET expires_at = now() - interval '{over}'");
+        database.run(sql).await;
+        store.remove_expired().await.unwrap();
+        assert_eq!(database.value(left).await, still, "{over}");
+    }
+}
+
+/// What an app is, is told as it is before the change, or it would lead where the change sends people.
+#[test]
+fn where_something_led_is_told_as_it_was() {
+    let id = AppId::new();
+    let app = Mention {
+        id,
+        name: "wiki".to_owned(),
+        title: "Wiki".to_owned(),
+    };
+    let change = |field: &str, from: &str, to: &str| hallkeep_core::Change {
+        field: field.to_owned(),
+        from: from.to_owned(),
+        to: to.to_owned(),
+    };
+    let was = |kind, id, event, now: &[&str]| {
+        let did = Did {
+            events: vec![event],
+            ..Did::default()
+        };
+        let mut at = now.iter().map(|&at| at.to_owned()).collect();
+        as_before(&did, kind, id, &mut at);
+        at.into_iter().collect::<Vec<_>>()
+    };
+    let addresses = change(
+        "oidc.redirect_addresses",
+        "https://wiki.example.com/back",
+        "https://evil.example.com/back https://wiki.example.com/other",
+    );
+    let changed = Event::AppChanged {
+        app: app.clone(),
+        changes: vec![addresses],
+    };
+    let now = ["evil.example.com", "wiki.example.com"];
+    let of = |event: &Event| was(KnownKind::App, id.as_uuid(), event.clone(), &now);
+    assert_eq!(of(&changed), ["wiki.example.com"]);
+    let host = change("host", "wiki.example.com", "evil.example.com");
+    let moved = Event::FrontCheckChanged {
+        app: app.clone(),
+        changes: vec![host],
+    };
+    assert_eq!(of(&moved), ["wiki.example.com"]);
+    let added = |elsewhere| Event::FrontCheckAdded {
+        app: app.clone(),
+        host: "evil.example.com".to_owned(),
+        elsewhere,
+    };
+    assert_eq!(of(&added(true)), ["wiki.example.com"]);
+    assert_eq!(of(&added(false)), now);
+    // Another app is not this one.
+    let other = was(KnownKind::App, Uuid::nil(), changed, &now);
+    assert_eq!(other, now);
+    let member = Named {
+        id: MembershipId::new(),
+        name: "Robin Vega".to_owned(),
+    };
+    let own = member.id.as_uuid();
+    let address = change("address", "old@example.com", "new@example.com");
+    let changed = Event::MemberChanged {
+        member,
+        changes: vec![address],
+    };
+    let at = was(KnownKind::Person, own, changed, &["new@example.com"]);
+    assert_eq!(at, ["old@example.com"]);
+}
+
+/// A new name that comes with the change itself is no secret either, whatever gets it.
+#[test]
+fn a_name_that_comes_with_the_change_is_told() {
+    let changes = |field: &str| {
+        vec![hallkeep_core::Change {
+            field: field.to_owned(),
+            from: "Payroll".to_owned(),
+            to: "Test".to_owned(),
+        }]
+    };
+    let (app, group) = (AppId::new(), GroupId::new());
+    let member = MembershipId::new();
+    let title = "Test".to_owned();
+    let app_of = |id| Mention {
+        id,
+        name: "it".to_owned(),
+        title: "Test".to_owned(),
+    };
+    let did = Did {
+        events: vec![
+            Event::AppChanged {
+                app: app_of(app),
+                changes: changes("title"),
+            },
+            Event::AppRoleChanged {
+                app: app_of(app),
+                role: title.clone(),
+                changes: changes("name"),
+            },
+            Event::GroupChanged {
+                group: Mention {
+                    id: group,
+                    name: "it".to_owned(),
+                    title: title.clone(),
+                },
+                changes: changes("title"),
+            },
+            Event::MemberChanged {
+                member: Named {
+                    id: member,
+                    name: title,
+                },
+                changes: changes("name"),
+            },
+        ],
+        ..Did::default()
+    };
+    let renamed = with_this_change(&did);
+    for (kind, id, field) in [
+        (KnownKind::App, app.as_uuid(), "title"),
+        (KnownKind::AppRole, app.as_uuid(), "name"),
+        (KnownKind::Group, group.as_uuid(), "title"),
+        (KnownKind::Person, member.as_uuid(), "name"),
+    ] {
+        let [had] = &before(kind, &renamed[&id], field, "Test")[..] else {
+            panic!("{kind:?}")
+        };
+        assert_eq!((had.was.as_str(), had.until), ("Payroll", None));
+    }
+}
+
+/// The guards of an answer, each where nothing else would stop it.
+#[tokio::test]
+async fn an_answer_takes_the_role_and_counts_once() {
+    let fixture = Fixture::create().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let by = owners_agent(&fixture, "ops", 1).await;
+    let mut asked = asked_for(Risk::MakesOwner);
+    asked.needs = Role::Owner;
+    let approval = store.ask(&by, &to_ask(asked), now()).await.unwrap().id;
+    let admin = inside(store, a, &a.admin).await;
+    let may = store.may_allow(&admin, approval).await;
+    assert_eq!(may, Err(Error::NotAllowed(NotAllowed::AboveOwnRole)));
+    let owner = owner(&fixture).await;
+    assert_eq!(store.may_allow(&owner, approval).await, Ok(()));
+    let who = owner.actor();
+    let twice = store.read(&owner, |mut tx| async move {
+        tx.mark_answered(approval, who, false, now()).await?;
+        let again = tx.mark_answered(approval, who, true, now()).await;
+        Ok((tx, again))
+    });
+    let over = ApprovalFailure::NoLongerWaits(ApprovalState::Expired);
+    assert_eq!(twice.await, Ok(Err(refused(over))));
+}
+
+/// Refusal R26. An agent may call things as it likes, so whoever is asked is told what each is by what no
+/// agent changes alone, and what it was called before.
+#[tokio::test]
+async fn a_harmless_name_does_not_hide_what_is_asked_for() {
+    let fixture = Fixture::create().await;
+    let (store, database, a) = (&fixture.store, &fixture.database, &fixture.a);
+    let (by, _) = agent(store, a, "ops", [1; 32]).await;
+    let app = Ref::Id(a.app);
+    let title = database.value(format!("SELECT title FROM apps WHERE id = '{}'", a.app));
+    let title = title.await;
+    let named = |title: &str| AppChange {
+        title: Some(title.to_owned()),
+        ..AppChange::default()
+    };
+    for harmless in ["Between", "Test"] {
+        let change = named(harmless);
+        let changed = store.change_app(&by, &app, None, &change, now()).await;
+        changed.unwrap();
+    }
+    let offers = async || {
+        let offer = store.offer_app(&by, &app, fixture.b.organization, None, now());
+        waits(offer.await)
+    };
+    let asked = offers().await;
+    let [known] = asked.known.as_slice() else {
+        panic!("{asked:?}")
+    };
+    let before: Vec<_> = known.before.iter().map(|one| one.was.as_str()).collect();
+    assert_eq!((known.kind, known.name.as_str()), (KnownKind::App, "Test"));
+    assert_eq!(before, ["Between", &title]);
+    let front = format!("SELECT host FROM front_checks WHERE app_id = '{}'", a.app);
+    let front = database.value(front).await;
+    assert!(known.at.contains(&front), "{known:?}");
+    assert!(known.at.iter().all(|at| !at.contains('/')), "{known:?}");
+    // The same is asked for as long as nothing of it changes, and with another name it is another thing.
+    assert_eq!(offers().await.seen, asked.seen);
+    let change = named(&title);
+    let changed = store.change_app(&by, &app, None, &change, now()).await;
+    changed.unwrap();
+    let again = offers().await;
+    assert_ne!(again.seen, asked.seen);
+    let before: Vec<_> = again.known[0].before.iter().map(|one| &one.was).collect();
+    assert_eq!(before, ["Test", "Between"]);
+
+    // A person by their address, and what is removed by the names that it had.
+    let admin = store.give_role(&by, a.member.membership, Role::Admin).await;
+    let known = waits(admin).known;
+    assert_eq!(known[0].at, ["member@example.com"], "{known:?}");
+    let (crowd, _) = a_crowd(&fixture, 11).await;
+    let group = Ref::Id(crowd);
+    let other = GroupChange {
+        title: Some("Nobody".to_owned()),
+        ..GroupChange::default()
+    };
+    store.change_group(&by, &group, None, &other).await.unwrap();
+    let removed = waits(store.remove_group(&by, &group).await);
+    assert_eq!(removed.known[0].name, "Nobody");
+    assert_eq!(removed.known[0].before[0].was, "Crowd");
+}
+
+/// One that another version wrote does not keep anyone from the others, and no yes is to it as it is.
+#[tokio::test]
+async fn what_cannot_be_read_is_listed_and_is_shown_before_it_is_done() {
+    let fixture = Fixture::create().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let person = owner(&fixture).await;
+    let by = owners_agent(&fixture, "ops", 1).await;
+    let member = a.member.membership;
+    let asked = waits(store.give_role(&by, member, Role::Admin).await);
+    let good = store.ask(&by, &to_ask(asked.clone()), now()).await.unwrap();
+    let bad = store.ask(&by, &to_ask(asked.clone()), now()).await.unwrap();
+    let sql = format!(
+        "UPDATE approvals SET change = jsonb_set(change, '{{risks}}', '[\"of_tomorrow\"]') WHERE id = '{}'",
+        bad.id
+    );
+    fixture.database.run(sql).await;
+    let filter = ApprovalFilter { waiting: true };
+    let all = store.approvals(&person, filter, PAGE, now()).await.unwrap();
+    let find = |id| all.items.iter().find(|one| one.id == id).unwrap();
+    assert_eq!(find(good.id).asked, asked);
+    assert_eq!(find(bad.id).asked, Asked::unreadable());
+    for seen in [String::new(), asked.seen.clone()] {
+        let yes = store.with_yes(Yes {
+            approval: bad.id,
+            by: person.clone(),
+            seen,
+        });
+        let done = yes.give_role(&by, member, Role::Admin).await;
+        let Err(Error::Management(Failure::Approval(ApprovalFailure::Changed(_)))) = done else {
+            panic!("{done:?}")
+        };
+    }
+}
+
 /// A key that is for named apps changes something of these, by a change alone and by a plan, and one that
 /// only reads changes nothing.
 #[tokio::test]
 async fn a_narrower_key_does_no_more_than_it_says() {
     let fixture = Fixture::create().await;
     let (store, a) = (&fixture.store, &fixture.a);
-    fixture.database.run("TRUNCATE managed").await;
+    let no_front = "TRUNCATE managed; TRUNCATE front_checks CASCADE";
+    fixture.database.run(no_front).await;
     let operator = Acting::operator(a.organization);
     let new = |number, read_only, apps| NewKey {
         read_only,
@@ -1357,7 +1866,7 @@ async fn no_new_key_slips_past_the_end_of_all() {
         thieves.spawn(async move {
             let mut with = stolen.hash;
             let mut number = 1;
-            loop {
+            for _ in 0..100_000 {
                 let by = match decide_key(&store, with, now).await {
                     Ok(Ok(by)) => by,
                     Ok(Err(_)) => return,
@@ -1376,6 +1885,7 @@ async fn no_new_key_slips_past_the_end_of_all() {
                 with = new.hash;
                 number += 1;
             }
+            panic!("nothing ends this key");
         });
     }
     while made.load(Ordering::Relaxed) < 10 {

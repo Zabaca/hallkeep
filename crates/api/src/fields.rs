@@ -127,6 +127,11 @@ impl Fields {
         such_as: &str,
         read: impl FnOnce(&Value) -> Read<T>,
     ) -> Option<T> {
+        self.has_to_be_there(name, such_as);
+        self.may(name, read)
+    }
+
+    fn has_to_be_there(&mut self, name: &str, such_as: &str) {
         if !self.left.contains_key(name) {
             let whole = format!("{}{name}", self.at);
             self.faults.push(Fault::new(
@@ -136,7 +141,6 @@ impl Fields {
                 format!("Add \"{whole}\", such as {such_as}."),
             ));
         }
-        self.may(name, read)
     }
 
     /// A field that may be left out.
@@ -204,6 +208,21 @@ impl Fields {
         self.unknown.append(&mut part.unknown);
         self.faults.append(&mut part.faults);
         value
+    }
+
+    pub fn has_faults(&self) -> bool {
+        !self.faults.is_empty()
+    }
+
+    /// The same where it has to be there, though none of its fields has to be.
+    pub fn need_part<T>(
+        &mut self,
+        name: &str,
+        such_as: &str,
+        read: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        self.has_to_be_there(name, such_as);
+        self.part(name, read)
     }
 
     /// Something that is wrong with several fields together.

@@ -22,7 +22,7 @@
 {% endif %}
 {% match can %}
 {% when Can::Answer %}
-<p class="big">{% if own %}This agent works for you, and nobody else here can answer. {% endif %}Say yes only if you know why this is wanted. Once you do, it happens at once.</p>
+<p class="big">{% if own %}This agent works for you. {% endif %}Say yes only if you know why this is wanted. Once you do, it happens at once.</p>
 <div class="stack">
 <form method="post" action="{{ here }}"><input type="hidden" name="form" value="{{ frame.form }}"><input type="hidden" name="seen" value="{{ approval.asked.seen }}"><input type="hidden" name="answer" value="yes"><button class="b yes">{{ self.yes() }}</button></form>
 {% include "approval_no.html" %}
@@ -38,10 +38,15 @@
 <div class="stack">
 {% include "approval_no.html" %}
 </div>
+{% when Can::Unreadable %}
+<p class="big">You can only say no to this.</p>
+<div class="stack">
+{% include "approval_no.html" %}
+</div>
 {% when Can::Look %}
 <p class="big">{{ self.whoever() }} has to answer this. You can only read it.</p>
 {% when Can::Nothing %}
-<p class="big">{% match approval.state %}{% when ApprovalState::Approved %}{{ self.answered_by() }} said yes {{ self.answered() }}. It is done.{% when ApprovalState::Refused %}{{ self.answered_by() }} said no {{ self.answered() }}. Nothing was changed.{% when ApprovalState::Expired %}Nobody answered in time. Nothing was changed.{% when ApprovalState::AgentGone %}The agent or its key has ended since. Nothing was changed.{% when ApprovalState::Waits %}It is being answered. Load this page again.{% endmatch %}</p>
+<p class="big">{% match approval.state %}{% when ApprovalState::Approved %}{{ self.answered_by() }} said yes {{ self.answered() }}. It is done.{% when ApprovalState::Refused %}{{ self.answered_by() }} said no {{ self.answered() }}. Nothing was changed.{% when ApprovalState::Expired %}Nobody answered in time. Nothing was changed.{% when ApprovalState::Outdated %}What this was about has changed since. Nothing was done. The agent can ask again.{% when ApprovalState::AgentGone %}The agent or its key has ended since. Nothing was changed.{% when ApprovalState::Waits %}It is being answered. Load this page again.{% endmatch %}</p>
 <div class="stack"><a class="b" href="{{ frame.issuer }}/approvals">See what else waits</a></div>
 {% endmatch %}
 {% if can != Can::Nothing %}<p class="hint">Without an answer nothing happens, and in {{ self.left() }} this is over.</p>{% endif %}

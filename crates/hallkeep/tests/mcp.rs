@@ -258,6 +258,30 @@ async fn an_agent_connects_an_app_and_is_stopped_at_making_an_admin() {
     assert_eq!(log["entries"][0]["by"]["name"], theirs("ops"));
     assert_eq!(log["entries"][0]["approved_by"], theirs("admin"));
 
+    // Inviting somebody goes at once, and inviting an admin waits, also by a new link.
+    let robin = json!({ "address": "robin@example.com", "groups": [group], "link_by_hand": true });
+    let invited = agent.does("invite_person", robin.clone());
+    assert!(invited["link"].as_str().unwrap().contains("/invitation/"));
+    let twice = agent.fails("invite_person", robin);
+    assert_eq!(twice["code"], "already_invited", "{twice}");
+    let how = twice["fix"].to_string() + &twice["faults"].to_string();
+    assert!(how.contains("invite_person with new_link"), "{twice}");
+    let anew = json!({ "address": "robin@example.com", "new_link": true, "link_by_hand": true });
+    let anew = agent.does("invite_person", anew);
+    assert_ne!(anew["link"], invited["link"]);
+    let all = json!({ "what": "invitations", "search": "robin@example.com" });
+    let all = agent.does("what_is_here", all);
+    let states = |at: usize| all["invitations"][at]["state"].as_str();
+    assert_eq!((states(0), states(1)), (Some("ended"), Some("open")));
+    let boss = json!({ "address": "boss@example.com", "role": "admin", "link_by_hand": true });
+    let boss = agent.does("invite_person", boss);
+    assert_eq!(
+        (&boss["waits"], &boss["done"]),
+        (&json!(true), &json!(false))
+    );
+    let open = "SELECT count(*) FROM invitations WHERE address = 'boss@example.com'";
+    assert_eq!(place.server.database.value(open).await, "0");
+
     let ended = agent.does("end_access", json!({ "app": "notes", "group": group }));
     assert_eq!(ended["ended"]["app"]["name"], "notes");
     let gone = agent.fails("end_access", json!({ "app": "notes", "group": group }));
@@ -321,7 +345,7 @@ async fn programs_of_either_age_are_understood_and_the_end_is_quiet() {
             .contains("text_by_others")
     );
     let first = agent.asks("tools/list", json!({}));
-    assert_eq!(first["result"]["tools"].as_array().unwrap().len(), 8);
+    assert_eq!(first["result"]["tools"].as_array().unwrap().len(), 9);
     assert_eq!(
         first["result"]["tools"],
         agent.asks("tools/list", json!({}))["result"]["tools"]

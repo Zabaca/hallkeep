@@ -119,7 +119,7 @@ fn file(picks: &mut Picks<'_>) -> String {
         }
         app(picks, &mut file, name, &groups, &mut hosts);
     }
-    file
+    owners_by_id(&file)
 }
 
 fn app(
@@ -304,7 +304,7 @@ proptest! {
     #[test]
     fn an_exported_file_makes_the_same_again(files in some_files()) {
         let text = write(&made(&files));
-        prop_assert_eq!(shown(&applied(&nothing(), &text)), text);
+        prop_assert_eq!(shown(&applied(&nothing(), &owners_by_id(&text))), text);
     }
 
     /// Every step of a plan can be done where it comes, all of them make what the file asks for, and

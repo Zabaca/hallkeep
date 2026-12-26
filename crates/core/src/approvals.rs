@@ -3,15 +3,15 @@
 //! What counts as risky is said here and nowhere else, by what a change writes in the audit log. So
 //! it is the same for each way that a change can be asked for, and for each line of a plan.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::{
-    Acting, AgentId, AppId, ApprovalId, Event, Key, KeyId, Listed, Management, MembershipId, Named,
-    OrganizationId, Page, PlanId, Ref, Role, Rules, SessionRow,
+    Acting, AgentId, AppId, ApprovalId, Event, GroupId, Holder, Key, KeyId, Listed, Management,
+    MembershipId, Mention, Named, OrganizationId, Page, PlanId, Ref, Role, Rules, SessionRow,
 };
 
 /// How long a change waits for a person's word.
@@ -35,6 +35,8 @@ pub enum Risk {
     MakesOwner,
     /// Someone becomes an admin.
     MakesAdmin,
+    /// An owner or an admin is one no more. Who can say no to agents is theirs to say.
+    TakesHighRole,
     /// Another agent, or the same one, gets a key that changes what an admin can change.
     MakesKey,
     ChangesSignInRules,
@@ -49,6 +51,14 @@ pub enum Risk {
     TakesFromMany,
     /// People of another organization cannot open an app any more. How many is not known here.
     TakesFromOthers,
+    /// Nobody can sign in to an app that more than [`MOST_LOSE_ACCESS`] people have, until something is
+    /// changed at the app too.
+    StopsSignIn,
+    /// Whoever opens an app is sent, signed in, to a host that it did not have before.
+    SendsElsewhere,
+    /// Another address is shown for someone, or a recovery begins: by the two together somebody else gets
+    /// in as them.
+    ChangesWayIn,
     /// Letters go out by another server, which reads the links in them.
     ChangesMail,
     /// Agents need no approval any more, or need it again. It is never an agent's to change.
@@ -60,6 +70,7 @@ impl Risk {
         match self {
             Self::MakesOwner => "makes_owner",
             Self::MakesAdmin => "makes_admin",
+            Self::TakesHighRole => "takes_high_role",
             Self::MakesKey => "makes_key",
             Self::ChangesSignInRules => "changes_sign_in_rules",
             Self::OpensToOthers => "opens_to_others",
@@ -67,18 +78,24 @@ impl Risk {
             Self::ShortensLog => "shortens_log",
             Self::TakesFromMany => "takes_from_many",
             Self::TakesFromOthers => "takes_from_others",
+            Self::StopsSignIn => "stops_sign_in",
+            Self::SendsElsewhere => "sends_elsewhere",
+            Self::ChangesWayIn => "changes_way_in",
             Self::ChangesMail => "changes_mail",
             Self::ChangesApproval => "changes_approval",
         }
     }
 }
 
+/// Where an app has people sent once they are signed in, with a space between two of them.
+const REDIRECTS: &str = "oidc.redirect_addresses";
+
 /// The setting of an organization that says whether what its agents do waits.
 pub const NEED_APPROVAL: &str = "agents_need_approval";
 
 impl Event {
-    /// Why a change that writes this is risky. How many people lose something with it is counted beside
-    /// this.
+    /// Why a change that writes this can be risky. Whom it is about is judged beside this, in
+    /// [`Did::risk_of`], and so is how many people lose something.
     pub fn risk(&self) -> Option<Risk> {
         let gives = |role: Role| match role {
             Role::Owner => Some(Risk::MakesOwner),
@@ -87,6 +104,11 @@ impl Event {
         };
         match self {
             Self::RoleGiven { role, .. } | Self::InvitationMade { role, .. } => gives(*role),
+            Self::RoleTaken { role, .. } => (*role >= Role::Admin).then_some(Risk::TakesHighRole),
+            Self::MembershipEnded { roles, .. } => {
+                let high = roles.iter().any(|role| *role >= Role::Admin);
+                high.then_some(Risk::TakesHighRole)
+            }
             Self::KeyMade {
                 role, read_only, ..
             } => {
@@ -98,6 +120,23 @@ impl Event {
             Self::AppOffered { .. } => Some(Risk::OpensToOthers),
             Self::AppOfferAnswered { accepted: true, .. } => Some(Risk::TakesInApp),
             Self::MailSettingsChanged { .. } | Self::MailSettingsRemoved => Some(Risk::ChangesMail),
+            Self::AppChanged { .. }
+            | Self::AppSecretMade { .. }
+            | Self::FrontCheckAdded { .. }
+            | Self::FrontCheckChanged { .. }
+            | Self::ProxyKeyMade { .. }
+            | Self::FrontCheckEnded { .. } => {
+                if self.new_hosts().is_empty() {
+                    self.stops_sign_in().then_some(Risk::StopsSignIn)
+                } else {
+                    Some(Risk::SendsElsewhere)
+                }
+            }
+            Self::MemberChanged { changes, .. } => {
+                let address = changes.iter().any(|change| change.field == "address");
+                address.then_some(Risk::ChangesWayIn)
+            }
+            Self::RecoveryStarted { .. } => Some(Risk::ChangesWayIn),
             Self::OrganizationChanged { changes } => {
                 let shorter = |from: &str, to: &str| match (from.parse(), to.parse::<u32>()) {
                     (Ok(from), Ok(to)) => to < from,
@@ -125,16 +164,12 @@ impl Event {
             | Self::AppRequestRefused { .. }
             | Self::OrganizationMade { .. }
             | Self::RecoveryLinkMade { .. }
-            | Self::RoleTaken { .. }
-            | Self::MembershipEnded { .. }
             | Self::GroupAdded { .. }
             | Self::GroupRemoved { .. }
             | Self::GroupMemberAdded { .. }
             | Self::GroupMemberRemoved { .. }
             | Self::AppAdded { .. }
-            | Self::AppChanged { .. }
             | Self::AppRemoved { .. }
-            | Self::AppSecretMade { .. }
             | Self::AccessGiven { .. }
             | Self::AccessTaken { .. }
             | Self::AgentAdded { .. }
@@ -154,26 +189,137 @@ impl Event {
             | Self::SecondStepSet
             | Self::SecondStepRemoved
             | Self::RecoveryCodesMade
-            | Self::RecoveryStarted { .. }
             | Self::Recovered
             | Self::InvitationEnded { .. }
             | Self::InvitationAccepted { .. }
-            | Self::MemberChanged { .. }
+            // Only whoever runs the machine does these two.
+            | Self::AddressTakenBack { .. }
+            | Self::HostFreed { .. }
             | Self::AddressVouched { .. }
             | Self::GroupChanged { .. }
             | Self::AppRoleAdded { .. }
             | Self::AppRoleChanged { .. }
             | Self::AppRoleRemoved { .. }
             | Self::AppClosedTo { .. }
-            | Self::FrontCheckAdded { .. }
-            | Self::FrontCheckChanged { .. }
-            | Self::ProxyKeyMade { .. }
-            | Self::FrontCheckEnded { .. }
             | Self::PlanApplied { .. }
             | Self::ApprovalAsked { .. }
             | Self::ApprovalAnswered { .. }
             | Self::AgentEnded { .. } => None,
         }
+    }
+
+    /// The hosts to which whoever opens an app can be sent, signed in, and that it did not have before
+    /// this. Another port or way of asking counts as another host.
+    pub fn new_hosts(&self) -> BTreeSet<&str> {
+        fn host(address: &str) -> &str {
+            let (way, rest) = address.split_once("://").unwrap_or(("", address));
+            let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+            // What an app on a phone has is no host, and counts as a whole.
+            let length = if way.is_empty() {
+                address.len()
+            } else {
+                way.len() + 3 + host.len()
+            };
+            address.get(..length).unwrap_or(address)
+        }
+        let (field, changes) = match self {
+            Self::FrontCheckAdded {
+                host, elsewhere, ..
+            } => {
+                return elsewhere.then_some(host.as_str()).into_iter().collect();
+            }
+            Self::AppChanged { changes, .. } => (REDIRECTS, changes),
+            Self::FrontCheckChanged { changes, .. } => ("host", changes),
+            _ => return BTreeSet::new(),
+        };
+        let mut new = BTreeSet::new();
+        for change in changes.iter().filter(|change| change.field == field) {
+            let before: BTreeSet<_> = change.from.split(' ').map(host).collect();
+            let now = change.to.split(' ').filter(|address| !address.is_empty());
+            new.extend(now.map(host).filter(|host| !before.contains(host)));
+        }
+        new
+    }
+
+    /// Whether nobody can sign in to the app with this until something is changed at the app too: it has
+    /// another secret or key, or none of the addresses that it had.
+    fn stops_sign_in(&self) -> bool {
+        match self {
+            Self::AppSecretMade { .. }
+            | Self::ProxyKeyMade { .. }
+            | Self::FrontCheckEnded { .. } => true,
+            Self::AppChanged { changes, .. } => changes.iter().any(|change| {
+                let kept = |to| change.from.split(' ').any(|from| from == to);
+                change.field == REDIRECTS
+                    && !change.from.is_empty()
+                    && !change.to.split(' ').any(kept)
+            }),
+            _ => false,
+        }
+    }
+
+    /// Each thing with a name in it that an agent can have changed: of which kind it is, its id, and the
+    /// name. A role in an app has the id of the app.
+    pub fn names(&self) -> Vec<(KnownKind, Uuid, &str)> {
+        type Name<'a> = (KnownKind, Uuid, &'a str);
+        fn person(who: &Named<MembershipId>) -> Name<'_> {
+            (KnownKind::Person, who.id.as_uuid(), &who.name)
+        }
+        fn group(group: &Mention<GroupId>) -> Name<'_> {
+            (KnownKind::Group, group.id.as_uuid(), &group.title)
+        }
+        fn app(app: &Mention<AppId>) -> Name<'_> {
+            (KnownKind::App, app.id.as_uuid(), &app.title)
+        }
+        fn role_of<'a>(app: &Mention<AppId>, role: &'a str) -> Name<'a> {
+            (KnownKind::AppRole, app.id.as_uuid(), role)
+        }
+        let mut names: Vec<Name<'_>> = self.about_app().map(app).into_iter().collect();
+        match self {
+            Self::RoleGiven { to: member, .. }
+            | Self::RoleTaken { from: member, .. }
+            | Self::MembershipEnded { member, .. }
+            | Self::MemberChanged { member, .. }
+            | Self::AddressVouched { member }
+            | Self::AddressTakenBack { member }
+            | Self::InvitationAccepted { member, .. }
+            | Self::RecoveryStarted { member }
+            | Self::RecoveryLinkMade { owner: member } => names.push(person(member)),
+            Self::GroupAdded { group: one }
+            | Self::GroupChanged { group: one, .. }
+            | Self::GroupRemoved { group: one } => names.push(group(one)),
+            Self::GroupMemberAdded { group: one, member }
+            | Self::GroupMemberRemoved { group: one, member } => {
+                names.extend([person(member), group(one)]);
+            }
+            Self::AccessGiven {
+                app, to: who, role, ..
+            }
+            | Self::AccessTaken {
+                app,
+                from: who,
+                role,
+                ..
+            } => {
+                names.push(match who {
+                    Holder::Person(member) => person(member),
+                    Holder::Group(one) => group(one),
+                });
+                names.extend(role.iter().map(|role| role_of(app, role)));
+            }
+            Self::AppRoleAdded { app, role }
+            | Self::AppRoleChanged { app, role, .. }
+            | Self::AppRoleRemoved { app, role } => names.push(role_of(app, role)),
+            Self::InvitationMade { groups, .. } => names.extend(groups.iter().map(group)),
+            Self::KeyMade {
+                apps: Some(apps), ..
+            } => names.extend(apps.iter().map(app)),
+            Self::AppAdded { app: one } | Self::AppOfferAnswered { app: one, .. } => {
+                names.push(app(one));
+            }
+            _ => {}
+        }
+        names
     }
 
     /// The least role that may make this change, of those that may make any.
@@ -193,6 +339,10 @@ impl Event {
 
     /// The app that it is about, for a key that is good for named apps alone.
     pub fn app(&self) -> Option<AppId> {
+        self.about_app().map(|app| app.id)
+    }
+
+    fn about_app(&self) -> Option<&Mention<AppId>> {
         match self {
             Self::AppChanged { app, .. }
             | Self::AppRemoved { app }
@@ -204,10 +354,11 @@ impl Event {
             | Self::AppRoleRemoved { app, .. }
             | Self::AppOffered { app, .. }
             | Self::AppClosedTo { app, .. }
-            | Self::FrontCheckAdded { app }
+            | Self::FrontCheckAdded { app, .. }
             | Self::FrontCheckChanged { app, .. }
             | Self::ProxyKeyMade { app }
-            | Self::FrontCheckEnded { app } => Some(app.id),
+            | Self::HostFreed { app, .. }
+            | Self::FrontCheckEnded { app } => Some(app),
             _ => None,
         }
     }
@@ -233,6 +384,8 @@ impl Event {
             Self::AgentAdded { agent, .. } => Some(agent.id.as_uuid()),
             Self::KeyMade { key, .. } => Some(key.as_uuid()),
             Self::InvitationMade { invitation, .. } => Some(invitation.as_uuid()),
+            // Applying the same file again takes another plan.
+            Self::PlanApplied { plan, .. } => Some(plan.as_uuid()),
             _ => None,
         }
     }
@@ -249,12 +402,48 @@ pub struct Did {
     pub lose: BTreeSet<MembershipId>,
     /// From whom else agents took something within a day, without having asked.
     pub lately: usize,
+    /// Who has the apps that it is about.
+    pub reach: BTreeMap<AppId, Reach>,
+}
+
+/// Who has an app.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Reach {
+    /// How many people of the organization can open it.
+    pub people: usize,
+    /// It is open to another organization too, whose people are not counted here.
+    pub others: bool,
+    /// Somebody was given it once, so that taking it from all and giving it back makes no new app of it.
+    pub was_given: bool,
 }
 
 impl Did {
+    /// Why this part of it is risky, with whom it is about. An app that nobody has yet can be set up
+    /// without a word, and one of which it is not known who has it cannot.
+    pub fn risk_of(&self, event: &Event) -> Option<Risk> {
+        let risk = event.risk()?;
+        let Some(app) = event.app() else {
+            return Some(risk);
+        };
+        let is_new = |event: &Event| matches!(event, Event::AppAdded { app: new } if new.id == app);
+        let reach = self.reach.get(&app);
+        let counts = match risk {
+            Risk::SendsElsewhere | Risk::StopsSignIn if self.events.iter().any(is_new) => false,
+            Risk::SendsElsewhere => {
+                reach.is_none_or(|reach| reach.people > 0 || reach.others || reach.was_given)
+            }
+            Risk::StopsSignIn => {
+                reach.is_none_or(|reach| reach.people > MOST_LOSE_ACCESS || reach.others)
+            }
+            _ => true,
+        };
+        counts.then_some(risk)
+    }
+
     /// Why it is risky. Nothing when it is not.
     pub fn risks(&self) -> BTreeSet<Risk> {
-        let mut risks: BTreeSet<_> = self.events.iter().filter_map(Event::risk).collect();
+        let risks = self.events.iter().filter_map(|event| self.risk_of(event));
+        let mut risks: BTreeSet<_> = risks.collect();
         for (_, _, gain) in &self.elsewhere {
             risks.insert(if *gain {
                 Risk::OpensToOthers
@@ -275,12 +464,61 @@ impl Did {
     }
 }
 
+/// For so long it is told what a thing was called before.
+pub const NAMES_TOLD: Duration = Duration::days(30);
+
+/// What stands behind a name in a change. An agent can call an app or a person something harmless and
+/// ask about them then, so whoever is asked is told what it is by what no agent changes alone, and what
+/// it was called before.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Known {
+    pub kind: KnownKind,
+    pub name: String,
+    /// What it was called within [`NAMES_TOLD`], the last first. What it was called at the beginning is
+    /// always among them, however often it got another name since.
+    pub before: Vec<Before>,
+    /// Of an app the hosts that it sends people to, and of a person their address.
+    pub at: Vec<String>,
+    /// The addresses that a person had, in the same way.
+    pub was_at: Vec<Before>,
+    /// How many people here have an app. It is told, and is no part of what they say yes to.
+    pub people: Option<usize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KnownKind {
+    App,
+    /// In an app.
+    AppRole,
+    Group,
+    Person,
+}
+
+/// A name or an address that something had.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Before {
+    pub was: String,
+    /// None when it has it until this very change.
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub until: Option<OffsetDateTime>,
+    /// Who gave it another one, when they have a name.
+    pub by: Option<String>,
+    pub by_agent: bool,
+}
+
 /// What a change would do, as it is kept for whoever is asked to allow it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Asked {
     pub risks: BTreeSet<Risk>,
     /// The plan that it applies. What that does is told by the plan.
     pub plan: Option<PlanId>,
+    /// The file that the plan was made of.
+    #[serde(default)]
+    pub file: Option<String>,
+    /// How many changes it is in all. Of a plan, only the risky ones are here.
+    #[serde(default)]
+    pub all: usize,
     /// What it does, in the words of the audit log. Of a plan, only what is risky.
     pub events: Vec<Event>,
     /// What it does to the people of other organizations.
@@ -292,9 +530,47 @@ pub struct Asked {
     pub lately: usize,
     /// The least role of whoever may allow it.
     pub needs: Role,
+    /// What stands behind the names in it.
+    #[serde(default)]
+    pub known: Vec<Known>,
+    /// Of how many more names it is not said.
+    #[serde(default)]
+    pub not_known: usize,
     /// The hash of all that it does. When it is another one by the time that someone says yes, they
     /// did not see what would happen.
     pub seen: String,
+}
+
+impl Asked {
+    /// In the place of one that another version of Hallkeep wrote down, and that cannot be read. No yes is
+    /// to this: it has no hash, so whoever says yes is shown first what the change would do now.
+    pub fn unreadable() -> Self {
+        Self {
+            risks: BTreeSet::new(),
+            plan: None,
+            events: Vec::new(),
+            elsewhere: Vec::new(),
+            lose: 0,
+            losers: Vec::new(),
+            lately: 0,
+            // For a no, which is all that there is.
+            needs: Role::Admin,
+            known: Vec::new(),
+            not_known: 0,
+            seen: String::new(),
+            file: None,
+            all: 0,
+        }
+    }
+
+    /// Whether this is one of those that somebody is asked for.
+    pub fn is_risky(&self, event: &Event) -> bool {
+        event.risk().is_some_and(|risk| self.risks.contains(&risk))
+    }
+
+    pub fn is_readable(&self) -> bool {
+        !self.risks.is_empty()
+    }
 }
 
 /// What has become of an approval.
@@ -306,16 +582,19 @@ pub enum ApprovalState {
     Refused,
     /// Nobody said anything in time.
     Expired,
+    /// What it was made of has changed since, so that it can no longer be done as it was asked for.
+    Outdated,
     /// The agent or its key ended, or whoever that goes back to may do nothing here any more.
     AgentGone,
 }
 
 impl ApprovalState {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Waits,
         Self::Approved,
         Self::Refused,
         Self::Expired,
+        Self::Outdated,
         Self::AgentGone,
     ];
 
@@ -325,6 +604,7 @@ impl ApprovalState {
             Self::Approved => "approved",
             Self::Refused => "refused",
             Self::Expired => "expired",
+            Self::Outdated => "outdated",
             Self::AgentGone => "agent_gone",
         }
     }
@@ -422,7 +702,16 @@ pub trait Approvals: Management {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Agent, Self::Error>> + Send;
 
-    /// Keeps a change until a person has answered. The same one that waits already is given back.
+    /// The change that waits already and was asked for with this hash by the same agent.
+    fn waits_already(
+        &self,
+        by: &Acting,
+        request_hash: [u8; 32],
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Option<ApprovalId>, Self::Error>> + Send;
+
+    /// Keeps a change until a person has answered. The same one that waits already is given back, and with
+    /// its own id it is replaced.
     fn ask(
         &self,
         by: &Acting,
@@ -473,6 +762,13 @@ pub trait Approvals: Management {
         by: &Acting,
         id: ApprovalId,
         asked: &Asked,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+
+    /// What it was made of has changed since, so a yes to it does nothing any more.
+    fn outdate(
+        &self,
+        by: &Acting,
+        id: ApprovalId,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
     /// A person says no.
@@ -535,8 +831,6 @@ pub enum ApprovalFailure {
     NoLongerWaits(ApprovalState),
     /// It would do something else by now than what was shown.
     Changed(Box<Asked>),
-    /// The key of the agent goes back to whoever wants to allow it, and someone else could.
-    OwnAgent,
     /// The person signed in too long ago for this.
     SignInAgain,
     /// Whether agents need approval, and what is allowed, is for people.
@@ -593,17 +887,101 @@ mod tests {
             address: "robin@example.com".to_owned(),
             role,
             groups: Vec::new(),
+            by_hand: false,
+        }
+    }
+
+    fn change(field: &str, from: &str, to: &str) -> Change {
+        Change {
+            field: field.to_owned(),
+            from: from.to_owned(),
+            to: to.to_owned(),
         }
     }
 
     fn setting(field: &str, from: &str, to: &str) -> Event {
-        Event::OrganizationChanged {
-            changes: vec![Change {
-                field: field.to_owned(),
-                from: from.to_owned(),
-                to: to.to_owned(),
-            }],
+        let changes = vec![change(field, from, to)];
+        Event::OrganizationChanged { changes }
+    }
+
+    #[test]
+    fn an_app_that_sends_people_to_another_host_is_risky() {
+        let app = at(AppId::new());
+        let redirects = |from: &str, to: &str| Event::AppChanged {
+            app: app.clone(),
+            changes: vec![
+                change("title", "A", "https://title.example.com/"),
+                change("oidc.redirect_addresses", from, to),
+            ],
+        };
+        let wiki = "https://wiki.example.com/callback";
+        for (from, to, new) in [
+            (wiki, "https://wiki.example.com/other?a=b", vec![]),
+            (wiki, "", vec![]),
+            (
+                "https://a.example.com/ https://b.example.com/",
+                "https://b.example.com/c",
+                vec![],
+            ),
+            (
+                wiki,
+                "https://wiki.example.com:444/callback",
+                vec!["https://wiki.example.com:444"],
+            ),
+            (
+                wiki,
+                "http://wiki.example.com/callback",
+                vec!["http://wiki.example.com"],
+            ),
+            (
+                wiki,
+                "https://wiki.example.com.evil.example.com/",
+                vec!["https://wiki.example.com.evil.example.com"],
+            ),
+            (
+                wiki,
+                "https://evil.example.com?https://wiki.example.com/",
+                vec!["https://evil.example.com"],
+            ),
+            (
+                "",
+                "https://a.example.com/ http://127.0.0.1/b",
+                vec!["http://127.0.0.1", "https://a.example.com"],
+            ),
+            (
+                wiki,
+                "com.example.app:/callback",
+                vec!["com.example.app:/callback"],
+            ),
+        ] {
+            let event = redirects(from, to);
+            // Without any address that it had, nobody signs in until the app has the new one.
+            let stops = !from.is_empty();
+            let risk = match (new.is_empty(), stops) {
+                (false, _) => Some(Risk::SendsElsewhere),
+                (true, true) => Some(Risk::StopsSignIn),
+                (true, false) => None,
+            };
+            assert_eq!(event.new_hosts(), new.into_iter().collect(), "{from} {to}");
+            assert_eq!(event.risk(), risk);
         }
+        // One of the addresses that it had is enough to sign in.
+        let (one, both) = (
+            "https://a.example.com/",
+            "https://a.example.com/ https://b.example.com/",
+        );
+        assert_eq!(redirects(both, one).risk(), None);
+        let title = Event::AppChanged {
+            app: app.clone(),
+            changes: vec![change("title", "A", "B")],
+        };
+        assert_eq!(title.risk(), None);
+        let front = |field| Event::FrontCheckChanged {
+            app: app.clone(),
+            changes: vec![change(field, "wiki.example.com", "evil.example.com")],
+        };
+        assert_eq!(front("host").risk(), Some(Risk::SendsElsewhere));
+        assert_eq!(front("proxy_networks").risk(), None);
     }
 
     #[test]
@@ -628,6 +1006,7 @@ mod tests {
             app: app(),
             by: other(),
             accepted,
+            belongs_to: None,
         };
         let offered = Event::AppOffered {
             app: app(),
@@ -639,6 +1018,10 @@ mod tests {
         let mail = Event::MailSettingsChanged {
             changes: Vec::new(),
         };
+        let changed = |changes| Event::MemberChanged {
+            member: member(),
+            changes,
+        };
         let kept = "audit_kept_days";
         let (owner, admin) = (Role::Owner, Role::Admin);
         for (event, risk, needs) in [
@@ -648,10 +1031,24 @@ mod tests {
             (invited(owner), Some(Risk::MakesOwner), owner),
             (invited(admin), Some(Risk::MakesAdmin), admin),
             (invited(Role::Member), None, admin),
-            (taken(owner), None, owner),
-            (taken(admin), None, admin),
-            (left(&[owner]), None, owner),
-            (left(&[admin]), None, admin),
+            (taken(owner), Some(Risk::TakesHighRole), owner),
+            (taken(admin), Some(Risk::TakesHighRole), admin),
+            (taken(Role::Helper), None, admin),
+            (left(&[owner]), Some(Risk::TakesHighRole), owner),
+            (left(&[admin]), Some(Risk::TakesHighRole), admin),
+            (left(&[Role::Auditor]), None, admin),
+            (changed(vec![]), None, admin),
+            (changed(vec![change("name", "a", "b")]), None, admin),
+            (
+                changed(vec![change("name", "a", "b"), change("address", "a", "b")]),
+                Some(Risk::ChangesWayIn),
+                admin,
+            ),
+            (
+                Event::RecoveryStarted { member: member() },
+                Some(Risk::ChangesWayIn),
+                admin,
+            ),
             (agent(owner), None, owner),
             (agent(admin), None, admin),
             (key(None, false), Some(Risk::MakesKey), owner),
@@ -679,6 +1076,51 @@ mod tests {
             ),
         ] {
             assert_eq!((event.risk(), event.needs()), (risk, needs), "{event:?}");
+        }
+    }
+
+    #[test]
+    fn who_has_an_app_decides_what_waits_for_it() {
+        let app = at(AppId::new());
+        let secret = Event::AppSecretMade { app: app.clone() };
+        let guard = Event::FrontCheckAdded {
+            app: app.clone(),
+            host: "evil.example.com".to_owned(),
+            elsewhere: true,
+        };
+        let did = |people, others, was_given| Did {
+            reach: BTreeMap::from([(
+                app.id,
+                Reach {
+                    people,
+                    others,
+                    was_given,
+                },
+            )]),
+            ..Did::default()
+        };
+        let (sends, stops) = (Some(Risk::SendsElsewhere), Some(Risk::StopsSignIn));
+        for (reach, sends, stops) in [
+            (did(0, false, false), None, None),
+            (did(0, false, true), sends, None),
+            (did(1, false, true), sends, None),
+            (did(1, false, false), sends, None),
+            (did(10, false, true), sends, None),
+            (did(11, false, true), sends, stops),
+            (did(0, true, false), sends, stops),
+            // Of whom it is not known who has it.
+            (Did::default(), sends, stops),
+        ] {
+            assert_eq!(reach.risk_of(&guard), sends, "{reach:?}");
+            assert_eq!(reach.risk_of(&secret), stops, "{reach:?}");
+            // One that is made with it is nobody's yet, and another that is made is another.
+            let with = |app: &Mention<AppId>| Did {
+                events: vec![Event::AppAdded { app: app.clone() }, guard.clone()],
+                ..reach.clone()
+            };
+            assert_eq!(with(&app).risks(), BTreeSet::new());
+            let other = with(&at(AppId::new()));
+            assert_eq!(other.risks(), sends.into_iter().collect());
         }
     }
 
@@ -771,9 +1213,13 @@ mod tests {
                 address: "robin@example.com".to_owned(),
                 role: Role::Member,
                 groups: Vec::new(),
+                by_hand: false,
             },
         ];
         assert_eq!(made.map(|event| event.made()), ids.map(Some));
+        let (plan, file) = (PlanId::new(), "main".to_owned());
+        let applied = Event::PlanApplied { plan, file };
+        assert_eq!(applied.made(), Some(plan.as_uuid()));
         assert_eq!(Event::AppRemoved { app }.made(), None);
     }
 
@@ -788,6 +1234,7 @@ mod tests {
                 expires_at: now + Duration::HOUR,
                 last_seen_at: now,
                 idle: Duration::ZERO,
+                seen_in: Vec::new(),
                 proofs: vec![ProofRow::new(passkey, now - ago)],
             };
             signed_in_lately(&session, OrganizationId::new(), &Rules::default(), now)

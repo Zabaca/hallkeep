@@ -37,6 +37,7 @@ pub enum Job {
     AddApp,
     GiveAccess,
     EndAccess,
+    InvitePerson,
     PlanChanges,
     ApplyPlan,
 }
@@ -51,6 +52,8 @@ enum What {
     Apps,
     Groups,
     People,
+    /// Who was invited, whether they came, and whether their letter was sent.
+    Invitations,
     /// Keys of agents, with what each does now.
     Keys,
     /// The sign-in rules.
@@ -67,7 +70,8 @@ struct WhatIsHere {
     /// Which part to show. Without it, the overview.
     #[serde(default)]
     what: What,
-    /// For apps, groups and people: only those with these words in their name or address.
+    /// For apps, groups and people: only those with these words in their name or address. For invitations: only
+    /// the ones to this whole address.
     search: Option<String>,
     /// For the rest of a long list: "more" from the answer before.
     after: Option<String>,
@@ -151,6 +155,29 @@ struct EndAccess {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct InvitePerson {
+    /// Their email address.
+    address: String,
+    /// What to call them until they say it themselves.
+    name: Option<String>,
+    /// The short names of the groups that they come into, which give them their apps.
+    #[serde(default)]
+    groups: Vec<String>,
+    /// What they become inside Hallkeep: `member`, `auditor`, `helper`, `admin` or `owner`. Without it, a
+    /// member, who opens apps and changes nothing here.
+    role: Option<String>,
+    /// True to get the link in the answer and pass it on yourself. Without it a letter brings it, if there
+    /// is a mail server.
+    #[serde(default)]
+    link_by_hand: bool,
+    /// True when their invitation is still open and they need a new link. The old one stops working, and they are
+    /// invited as before, so leave out name, groups and role.
+    #[serde(default)]
+    new_link: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct PlanChanges {
     /// The configuration file, in TOML. what_is_here with `file` shows one with all that is there now.
     /// It has to have only what you want to set: whatever it does not name stays as it is.
@@ -176,13 +203,14 @@ struct ApplyPlan {
 }
 
 impl Job {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::WhatIsHere,
         Self::WhoCanUse,
         Self::SearchLog,
         Self::AddApp,
         Self::GiveAccess,
         Self::EndAccess,
+        Self::InvitePerson,
         Self::PlanChanges,
         Self::ApplyPlan,
     ];
@@ -199,6 +227,7 @@ impl Job {
             Self::AddApp => "add_app",
             Self::GiveAccess => "give_access",
             Self::EndAccess => "end_access",
+            Self::InvitePerson => "invite_person",
             Self::PlanChanges => "plan_changes",
             Self::ApplyPlan => "apply_plan",
         }
@@ -212,6 +241,7 @@ impl Job {
             Self::AddApp => "Add an app",
             Self::GiveAccess => "Give access to an app",
             Self::EndAccess => "End access to an app",
+            Self::InvitePerson => "Invite a person",
             Self::PlanChanges => "Plan several changes",
             Self::ApplyPlan => "Apply a plan",
         }
@@ -237,6 +267,9 @@ impl Job {
             Self::EndAccess => {
                 "Takes away the access to an app that one group or one person was given, and ends the sign-ins that rest on it."
             }
+            Self::InvitePerson => {
+                "Invites one person into the organization by a link that works once and for seven days. They belong to it once they have opened it. As an admin or an owner it waits for a person."
+            }
             Self::PlanChanges => {
                 "Works out what a configuration file would change, and for whom. Changes nothing. For several changes at once, for the sign-in rules, for groups and for who has which role."
             }
@@ -249,7 +282,11 @@ impl Job {
     pub fn changes(self) -> bool {
         match self {
             Self::WhatIsHere | Self::WhoCanUse | Self::SearchLog | Self::PlanChanges => false,
-            Self::AddApp | Self::GiveAccess | Self::EndAccess | Self::ApplyPlan => true,
+            Self::AddApp
+            | Self::GiveAccess
+            | Self::EndAccess
+            | Self::InvitePerson
+            | Self::ApplyPlan => true,
         }
     }
 
@@ -261,6 +298,7 @@ impl Job {
             Self::AddApp => schema_for!(AddApp),
             Self::GiveAccess => schema_for!(GiveAccess),
             Self::EndAccess => schema_for!(EndAccess),
+            Self::InvitePerson => schema_for!(InvitePerson),
             Self::PlanChanges => schema_for!(PlanChanges),
             Self::ApplyPlan => schema_for!(ApplyPlan),
         };
@@ -275,7 +313,7 @@ impl Job {
         let hints = ToolAnnotations::with_title(self.title())
             .read_only(!self.changes())
             .destructive(takes_away)
-            .idempotent(self != Self::AddApp)
+            .idempotent(!matches!(self, Self::AddApp | Self::InvitePerson))
             .open_world(false);
         Tool::new(self.name(), self.description(), Arc::new(self.takes()))
             .with_title(self.title())
@@ -290,6 +328,7 @@ impl Job {
             Self::AddApp => add_app(asks, read(self, sent)?).await,
             Self::GiveAccess => give_access(asks, read(self, sent)?).await,
             Self::EndAccess => end_access(asks, read(self, sent)?).await,
+            Self::InvitePerson => invite_person(asks, read(self, sent)?).await,
             Self::PlanChanges => plan_changes(asks, read(self, sent)?).await,
             Self::ApplyPlan => apply_plan(asks, read(self, sent)?).await,
         }
@@ -437,7 +476,7 @@ pub fn waits(said: &Value) -> Value {
         put(
             &mut answer,
             "who_answers",
-            "The one you act for can allow it only when nobody else can.".into(),
+            "The one you act for can allow it too, when their role is high enough.".into(),
         );
     }
     // It works from the moment that a person allows it, and is not shown again.
@@ -494,6 +533,9 @@ fn tool_for(method: &str, path: &str) -> &'static str {
         ("GET", ["apps", ..]) => "what_is_here with what=apps",
         ("GET", ["groups", ..]) => "what_is_here with what=groups",
         ("GET", ["people", ..]) => "what_is_here with what=people",
+        ("GET", ["invitations", ..]) => "what_is_here with what=invitations",
+        ("POST", ["invitations"]) => "invite_person",
+        ("POST", ["invitations", _, "send-again"]) => "invite_person with new_link",
         ("GET", ["keys" | "agents", ..]) => "what_is_here with what=keys",
         ("GET", ["rules", ..]) => "what_is_here with what=rules",
         ("GET", ["approvals", ..]) => "what_is_here with what=waiting",
@@ -589,6 +631,18 @@ async fn what_is_here<A: Asks>(asks: &A, sent: WhatIsHere) -> Done {
             });
             with_more(&mut answer, &people);
         }
+        What::Invitations => {
+            let list = Ask::get(["invitations"])
+                .with("address", sent.search.clone())
+                .with("after", sent.after.clone())
+                .with("limit", Some(PART));
+            let all = ask(asks, list).await?;
+            answer = json!({
+                "invitations": shown(&all, "/items", invitation),
+                "next": "invite_person invites somebody, or with new_link makes a new link for somebody who was invited.",
+            });
+            with_more(&mut answer, &all);
+        }
         What::Keys => {
             let list = Ask::get(["keys"])
                 .with("after", sent.after.clone())
@@ -615,7 +669,7 @@ async fn what_is_here<A: Asks>(asks: &A, sent: WhatIsHere) -> Done {
             let all = ask(asks, list).await?;
             answer = json!({
                 "changes": shown(&all, "/items", waiting),
-                "next": "Only a person can allow one, on its page. approved: it is done. refused, expired or agent_gone: it is not and will not be. Ask the person before you ask for the same again.",
+                "next": "Only a person can allow one, on its page. approved: it is done. refused, expired, outdated or agent_gone: it is not and will not be. Ask the person before you ask for the same again.",
             });
             with_more(&mut answer, &all);
         }
@@ -974,6 +1028,86 @@ async fn end_access<A: Asks>(asks: &A, sent: EndAccess) -> Done {
         "ended": access(&ended),
         "next": "A person can still have it through a group: who_can_use with person tells.",
     });
+    Ok(warned(answer, warning))
+}
+
+fn invitation(value: &Value) -> Value {
+    let mut shown_as = json!({
+        "address": theirs(text(value, "/address")),
+        "role": plain(text(value, "/role")),
+        "groups": shown(value, "/groups", |group| plain(text(group, "/name"))),
+        "state": plain(text(value, "/state")),
+        "until": plain(text(value, "/expires_at")),
+    });
+    let letter = text(value, "/letter/state");
+    if !letter.is_empty() {
+        put(&mut shown_as, "letter", plain(letter));
+    }
+    for at in ["/why", "/letter/why"] {
+        if !text(value, at).is_empty() {
+            put(&mut shown_as, "why", sentence(text(value, at)));
+        }
+    }
+    shown_as
+}
+
+async fn invite_person<A: Asks>(asks: &A, sent: InvitePerson) -> Done {
+    let mut body = json!({});
+    if sent.link_by_hand {
+        put(&mut body, "send", false.into());
+    }
+    let request = if sent.new_link {
+        if sent.name.is_some() || sent.role.is_some() || !sent.groups.is_empty() {
+            return Err(NotDone::refused(
+                "arguments_wrong",
+                "A new link invites them as before, so it takes no name, groups or role.",
+                "Give address and new_link alone. For other groups use plan_changes once they are here.",
+            ));
+        }
+        let list = Ask::get(["invitations"])
+            .with("address", Some(&sent.address))
+            .with("state", Some("open"))
+            .with("limit", Some("1"));
+        let found = ask(asks, list).await?;
+        let Some(id) = items(&found, "/items").map(|one| text(one, "/id")).next() else {
+            return Err(NotDone::refused(
+                "invitation_not_found",
+                "No invitation to this address is open, so there is none to take the place of.",
+                "Invite them without new_link. what_is_here with what=invitations shows what became of an earlier one.",
+            ));
+        };
+        Ask::post(["invitations", id, "send-again"], body)
+    } else {
+        put(&mut body, "address", sent.address.into());
+        if let Some(name) = sent.name {
+            put(&mut body, "name", name.into());
+        }
+        if let Some(role) = sent.role {
+            put(&mut body, "role", role.into());
+        }
+        if !sent.groups.is_empty() {
+            put(&mut body, "groups", sent.groups.into());
+        }
+        Ask::post(["invitations"], body)
+    };
+    let Answer {
+        said: made,
+        warning,
+    } = change(asks, request).await?;
+    let link = text(&made, "/link");
+    let mut answer = json!({
+        "done": true,
+        "invited": invitation(&made),
+        "notes": notes(&made),
+        "next": if link.is_empty() {
+            "A letter brings them the link. what_is_here with what=invitations shows whether it was sent and whether they came."
+        } else {
+            "Pass the link on to them and to nobody else: whoever opens it first is the one who is let in. It is shown only now."
+        },
+    });
+    if !link.is_empty() {
+        put(&mut answer, "link", address(link));
+    }
     Ok(warned(answer, warning))
 }
 

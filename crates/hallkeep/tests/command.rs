@@ -217,7 +217,10 @@ async fn a_front_check_is_set_up_and_ended_with_the_command() {
     let owner = Someone::with(&server.base, &owner_key(&server).await);
     owner
         .types("app add wiki --public --redirect https://wiki.example.com/_hallkeep/back")
-        .good();
+        .bad(7, "request_wrong");
+    let said = owner.types("app add wiki --public").good();
+    let next = "hallkeep front-check add wiki --host HOST";
+    assert!(said.contains(next), "{said}");
     let said = owner
         .types("front-check show wiki")
         .bad(5, "front_check_not_found");
@@ -230,6 +233,11 @@ async fn a_front_check_is_set_up_and_ended_with_the_command() {
         .types("front-check add wiki --host wiki.example.com")
         .good();
     assert!(said.contains("hk_proxy_") && said.contains("/front-check/caddy"));
+    let shown = owner.types("app show wiki").good();
+    assert!(
+        shown.contains("https://wiki.example.com/_hallkeep/back"),
+        "{shown}"
+    );
     let shown = owner.types("front-check show wiki").good();
     assert!(!shown.contains("hk_proxy_") && shown.contains("not shown again"));
     owner
@@ -516,9 +524,13 @@ async fn others_are_answered_while_a_file_is_read() {
     plans.write_all(head.as_bytes()).await.unwrap();
     plans.write_all(most.as_bytes()).await.unwrap();
     let mut browser = server.browser();
-    // By then it has all but the last of it, and knows who asks.
+    // By then it knows who asks, which it finds out as it does for these.
     for _ in 0..20 {
         assert_eq!(browser.get("/sign-in").await.status, 200);
+    }
+    // And has all but the last of it: between two answers it reads on, and more than this each time.
+    for _ in 0..most.len() / 4096 {
+        assert_eq!(browser.get("/healthz").await.status, 200);
     }
     plans.write_all(last.as_bytes()).await.unwrap();
     let answer = tokio::spawn(async move {
@@ -526,9 +538,10 @@ async fn others_are_answered_while_a_file_is_read() {
         plans.read_to_string(&mut answer).await.unwrap();
         answer
     });
+    // The same thread answers this, and asks nobody else: a slow database would be counted too.
     let mut answered = 0;
     while !answer.is_finished() {
-        assert_eq!(browser.get("/sign-in").await.status, 200);
+        assert_eq!(browser.get("/healthz").await.status, 200);
         answered += 1;
     }
     let answer = answer.await.unwrap();
@@ -1055,6 +1068,19 @@ async fn an_organization_is_looked_after_with_the_command_alone() {
         .types("person give-role robin@example.com auditor")
         .bad(6, "already_has_role");
     good("person take-role robin@example.com auditor");
+    // Not even for one who is an owner already: whom an address names is an admin's to change.
+    for role in ["owner", "Owner"] {
+        let said = owner
+            .types(&format!("person give-role robin@example.com {role}"))
+            .bad(7, "owner_by_address");
+        has(&said, &["hallkeep person show robin@example.com", "the id"]);
+    }
+    let id = owner.types("person show robin@example.com --json").json();
+    let id = id["id"].as_str().unwrap().to_owned();
+    owner
+        .types(&format!("person give-role {id} owner"))
+        .bad(6, "already_has_role");
+    assert!(!good("person show robin@example.com").contains("Last changed"));
     owner
         .types("person take-role robin@example.com owner")
         .bad(6, "last_owner");
@@ -1236,6 +1262,184 @@ async fn a_key_follows_its_maker_and_the_command_says_so() {
     server.database.run(gone).await;
     let refused = nightly.types("group list").bad(3, "key_maker_gone");
     assert!(refused.contains("Someone else"), "{refused}");
+}
+
+/// Someone is brought in, changed and let go with the command alone.
+#[tokio::test]
+async fn somebody_is_invited_and_let_go_with_the_command() {
+    let server = Server::start().await;
+    server.set_up().await;
+    let owner = Someone::with(&server.base, &owner_key(&server).await);
+    owner.types("group add staff").good();
+    let invite = "person invite sam@example.com --group staff --idempotency-key one";
+    let said = owner.types(invite).good();
+    let link = support::link_in(&said).unwrap();
+    assert!(said.contains("is invited as member") && said.contains("never shown again"));
+    let said = owner.types(invite).good();
+    assert!(support::link_in(&said).is_none() && said.contains("hallkeep invitation send-again"));
+    let said = owner
+        .types("person invite sam@example.com")
+        .bad(6, "already_invited");
+    assert!(said.contains("hallkeep invitation send-again"), "{said}");
+    owner
+        .types("person invite robin@example.com")
+        .bad(6, "already_member");
+    let said = owner.types("person invite sam").bad(7, "request_wrong");
+    assert!(said.contains("The address: "), "{said}");
+    owner
+        .types("person invite kim@example.com --group stff")
+        .bad(5, "group_not_found");
+
+    let said = owner
+        .types("invitation send-again SAM@example.com --by-hand")
+        .good();
+    let again = support::link_in(&said).unwrap();
+    assert_ne!(link, again);
+    let list = owner.types("invitation list --state open").good();
+    assert!(list.contains("sam@example.com") && list.contains("by hand"));
+    assert!(!list.contains("hk_invite"));
+    owner
+        .types("invitation list --state gone")
+        .bad(7, "request_wrong");
+    let said = owner.types("invitation show sam@example.com").good();
+    assert!(said.contains("open") && said.contains("staff"), "{said}");
+    owner
+        .types("invitation end kim@example.com")
+        .bad(5, "invitation_not_found");
+
+    let mut passkey = support::Passkey::new();
+    let mut browser = server.browser();
+    let name = serde_json::json!({ "name": "Sam Ito" });
+    let joined = browser.make(&again, name, &mut passkey).await;
+    assert_eq!(joined.onward(), "/");
+    let said = owner
+        .types("invitation end sam@example.com")
+        .bad(6, "invitation_accepted");
+    assert!(said.contains("hallkeep person end"), "{said}");
+    let said = owner
+        .types("person change sam@example.com --name Samira --address samira@example.com")
+        .good();
+    assert!(said.contains("version 2"), "{said}");
+    assert!(said.contains("see no address of them until then"), "{said}");
+    let shown = owner.types("person show samira@example.com").good();
+    let line = shown.lines().find(|line| line.contains("Last changed"));
+    assert!(
+        line.is_some_and(|line| line.contains(", agent ")),
+        "{shown}"
+    );
+    let said = owner
+        .types("person change samira@example.com --address samira")
+        .bad(7, "request_wrong");
+    assert!(said.contains("--address: This is not an email address."));
+    owner
+        .types("person change samira@example.com --name Sam --if-version 1")
+        .bad(6, "version_old");
+    owner
+        .types("person change samira@example.com")
+        .bad(2, "nothing_to_change");
+    owner
+        .types("person end robin@example.com")
+        .bad(6, "last_owner");
+    let said = owner.types("person end samira@example.com").good();
+    assert!(said.contains("has left the organization"));
+
+    owner.types("person invite kim@example.com").good();
+    owner.types("invitation end kim@example.com").good();
+    let log = owner.types("audit").good();
+    assert!(!log.contains("hk_invite"), "{log}");
+    assert!(
+        log.contains("Sam Ito accepted an invitation and joined"),
+        "{log}"
+    );
+    let said = owner.types("person invite samira@example.com").good();
+    assert!(
+        said.contains("Samira belonged here with this address"),
+        "{said}"
+    );
+}
+
+#[tokio::test]
+async fn a_mail_server_is_named_tried_and_removed_with_the_command() {
+    let server = Server::start().await;
+    server.set_up().await;
+    let owner = Someone::with(&server.base, &owner_key(&server).await);
+    let said = owner.types("mail show").good();
+    assert!(said.contains("Hallkeep has no mail server"), "{said}");
+    let test = "mail test robin@example.com";
+    let said = owner.types(test).bad(5, "no_own_mail_server");
+    assert!(said.contains("hallkeep mail change"), "{said}");
+    let said = owner
+        .types("mail change --host smtp.example.com")
+        .bad(7, "request_wrong");
+    assert!(said.contains("--sender"), "{said}");
+    owner.types("mail change").bad(2, "nothing_to_change");
+
+    let secret = "correct-horse-battery";
+    let file = owner.home.path().join("password");
+    std::fs::write(&file, format!("{secret}\n")).unwrap();
+    let file = file.to_str().unwrap();
+    // Nothing listens there.
+    let change = "mail change --host 127.0.0.1 --port 2525 --sender login@example.com";
+    let said = owner
+        .types(&format!("{change} --login hallkeep --password-file {file}"))
+        .good();
+    assert!(said.contains("hallkeep") && !said.contains(secret));
+    owner
+        .types(&format!("{change} --password-file {file}.none"))
+        .bad(2, "file_unreadable");
+    let said = owner
+        .types("mail change --host smtp.example.com")
+        .bad(7, "password_needed_again");
+    assert!(said.contains("--password-file"), "{said}");
+    let said = owner.types("mail change --login=").good();
+    assert!(said.contains("HALLKEEP_MAIL_LETTERS_A_DAY"), "{said}");
+    assert!(
+        owner
+            .types("mail show")
+            .good()
+            .contains("its letters count")
+    );
+    // What does not go is a failure of the command, with what to do.
+    let said = owner.types(test).bad(1, "mail_not_reached");
+    assert!(said.contains("Check its name"), "{said}");
+    let said = owner.types("mail remove").good();
+    assert!(said.contains("Hallkeep has no mail server"), "{said}");
+    let log = owner.types("audit").good();
+    assert!(!log.contains(secret), "{log}");
+}
+
+/// The installation's own mail server is tried at the machine.
+#[tokio::test]
+async fn whoever_is_at_the_machine_tries_its_mail_server() {
+    let database = hallkeep_store::testing::TestDatabase::create().await;
+    let to = ["test-mail", "robin@example.com"];
+    let try_it = |set: &[(&str, &str)]| {
+        let mut command = command(&database, &to);
+        let done = command.envs(set.iter().copied()).output().unwrap();
+        let said = String::from_utf8([done.stdout, done.stderr].concat()).unwrap();
+        (done.status.success(), said)
+    };
+    let (good, said) = try_it(&[]);
+    assert!(!good && said.contains("[mail_not_set_up]"), "{said}");
+    let (good, said) = try_it(&[("HALLKEEP_MAIL_HOST", "smtp.example.com")]);
+    assert!(!good && said.contains("[mail_sender_missing]"), "{said}");
+    let taken = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = taken.local_addr().unwrap().port().to_string();
+    // Nothing listens there any more.
+    drop(taken);
+    let (good, said) = try_it(&[
+        ("HALLKEEP_MAIL_HOST", "127.0.0.1"),
+        ("HALLKEEP_MAIL_PORT", &port),
+        ("HALLKEEP_MAIL_SENDER", "login@example.com"),
+    ]);
+    assert!(!good && said.contains("[mail_not_reached]"), "{said}");
+    let mut asked = command(&database, &["test-mail", "robin@example.com", "--json"]);
+    let done = asked.output().unwrap();
+    let said: serde_json::Value = serde_json::from_slice(&done.stderr).unwrap();
+    assert_eq!(said["code"], "mail_not_set_up");
+    assert_eq!(said["detail"], "Hallkeep has no mail server.");
+    let help = command(&database, &["help", "test-mail"]).output().unwrap();
+    assert!(!String::from_utf8(help.stdout).unwrap().contains('\\'));
 }
 
 /// The whole of ticket 16 with the command alone, from a folder with one file in it.
@@ -1505,7 +1709,7 @@ async fn a_file_waits_as_a_whole_and_the_page_shows_all_of_it() {
     for number in 1..=20 {
         text += &format!("\n[groups.team-{number}]\ntitle = \"Say yes <b>{number}</b>\"\n");
     }
-    std::fs::write(&file, text).unwrap();
+    std::fs::write(&file, &text).unwrap();
     let said = agent.types(&format!("plan {path}")).good();
     let id = said.trim().rsplit(' ').next().unwrap().to_owned();
     let waits = agent.types(&format!("apply {id}"));
@@ -1516,11 +1720,28 @@ async fn a_file_waits_as_a_whole_and_the_page_shows_all_of_it() {
     };
     assert_eq!(groups().await, "0");
     let page = support::link_in(&waits.out).unwrap();
+    // The same file again and again, as a pipeline does it, waits once, and what waits is the last of it.
+    let mut last = String::new();
+    for title in ["Another", "The last"] {
+        text += &format!("\n[groups.late-{}]\ntitle = \"{title}\"\n", title.len());
+        std::fs::write(&file, &text).unwrap();
+        let said = agent.types(&format!("plan {path}")).good();
+        last = said.trim().rsplit(' ').next().unwrap().to_owned();
+        let waits = agent.types(&format!("apply {last}"));
+        assert_eq!(waits.exit, 9, "{}", waits.out);
+        assert_eq!(support::link_in(&waits.out).as_ref(), Some(&page));
+    }
+    let waiting = "SELECT count(*) FROM approvals WHERE answered_at IS NULL";
+    assert_eq!(server.database.value(waiting).await, "1");
+    let kept = "SELECT string_agg(id::text, ' ') FROM plans WHERE waits_until IS NOT NULL";
+    assert_eq!(server.database.value(kept).await, last);
+    let id = last;
     let shown = browser.get(&page).await;
     for part in [
-        "apply a configuration file",
-        "until they sign in again",
-        "All that the file does (21)",
+        "change how everyone signs in, and 22 more things",
+        "Whoever is away for 1 hour signs in again. Before: 1 day.",
+        "It comes from the configuration file &#34;hallkeep.toml&#34;, with 23 changes in all.",
+        "All that the file does (23)",
     ] {
         assert!(shown.body.contains(part), "{part}: {}", shown.body);
     }
@@ -1534,8 +1755,53 @@ async fn a_file_waits_as_a_whole_and_the_page_shows_all_of_it() {
         support::field(&shown.body, "seen")
     );
     assert_eq!(browser.submit(&page, sent).await.status, 303);
-    assert_eq!(groups().await, "20");
+    assert_eq!(groups().await, "22");
     agent.types(&format!("apply {id}")).bad(6, "plan_applied");
     let log = agent.types("audit --kind plan_applied").good();
     assert!(log.contains("Robin Vega allowed it."), "{log}");
+
+    // What somebody else changed meanwhile is told in words for whoever says yes, who made no plan, and
+    // it waits no longer.
+    let first = text.clone();
+    let planned = async |minutes: u8| {
+        let changed = first.replace("idle_minutes = 60", &format!("idle_minutes = {minutes}"));
+        std::fs::write(&file, changed).unwrap();
+        let said = agent.types(&format!("plan {path}")).good();
+        let id = said.trim().rsplit(' ').next().unwrap().to_owned();
+        agent.types(&format!("apply {id}"))
+    };
+    let page = support::link_in(&planned(50).await.out).unwrap();
+    let shown = browser.get(&page).await;
+    let meanwhile = "UPDATE organizations SET version = version + 1,
+        rules = rules || '{\"idle_minutes\": 77}'";
+    server.database.run(meanwhile).await;
+    let sent = |shown: &support::Page| {
+        let seen = support::field(&shown.body, "seen");
+        format!("form={}&seen={seen}&answer=yes", shown.form_token())
+    };
+    let told = browser.submit(&page, sent(&shown)).await;
+    for part in [
+        "Somebody changed these since the plan was made",
+        "Nothing was done.",
+        "The agent can ask again.",
+    ] {
+        assert!(told.body.contains(part), "{part}: {}", told.body);
+    }
+    assert!(!told.body.contains("Plan the file"), "{}", told.body);
+    assert!(!told.body.contains("name=\"answer\""), "{}", told.body);
+    let list = browser.get("/approvals").await;
+    assert!(list.body.contains("Nothing waits for you"), "{}", list.body);
+
+    // Nor does what was asked for wait once the agent has applied the file without it.
+    assert_eq!(planned(50).await.exit, 9);
+    let as_it_is = "UPDATE organizations SET version = version + 1,
+        rules = rules || '{\"idle_minutes\": 60}'";
+    server.database.run(as_it_is).await;
+    text += "\n[groups.harmless]\ntitle = \"Harmless\"\n";
+    std::fs::write(&file, &text).unwrap();
+    let said = agent.types(&format!("plan {path}")).good();
+    let id = said.trim().rsplit(' ').next().unwrap().to_owned();
+    agent.types(&format!("apply {id}")).good();
+    let list = browser.get("/approvals").await;
+    assert!(list.body.contains("Nothing waits for you"), "{}", list.body);
 }

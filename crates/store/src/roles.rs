@@ -260,12 +260,7 @@ impl Tx<InOrganization> {
     /// the sign-in rules ask for. Either is not for the organization to know, so here it shows in
     /// nothing but this. While nobody can meet the rules, no owner stands out by them.
     async fn has_other_owner(&mut self, id: MembershipId) -> Result<bool> {
-        self.has_another(id, Role::Owner).await
-    }
-
-    /// The same for anyone whose role reaches this one.
-    pub(crate) async fn has_another(&mut self, id: MembershipId, least: Role) -> Result<bool> {
-        let owners = self.whose_role_reaches(least, Some(id)).await?;
+        let owners = self.owners(Some(id)).await?;
         let rules = self.rules(None).await?.rules;
         if rules.fault().is_some() {
             return Ok(!owners.is_empty());

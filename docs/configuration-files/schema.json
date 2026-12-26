@@ -373,7 +373,7 @@
           "uniqueItems": true
         },
         "owner": {
-          "description": "They change everything, and only another owner changes them.",
+          "description": "They change everything, and only another owner changes them. Whoever a file makes an owner is named by their id.",
           "items": {
             "maxLength": 320,
             "type": "string"

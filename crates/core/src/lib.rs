@@ -5,12 +5,13 @@
 //!
 //! # Letting someone in
 //!
-//! There are five doors, and each gives back a value that nothing else can make:
+//! There are six doors, and each gives back a value that nothing else can make:
 //!
 //! | Who | Asks | Gets |
 //! |---|---|---|
 //! | a person, to open an app | [`decide_access`] | [`Granted`] |
 //! | what an app was given earlier: a code, a token | [`decide_again`] | [`Granted`] |
+//! | someone each of whose requests is seen, at a front check | [`decide_while_there`] | [`StillThere`], with a [`Granted`] |
 //! | a person, to act in an organization | [`decide_inside`] | [`Acting`] |
 //! | an agent, with its key | [`decide_key`] | [`Acting`] |
 //! | a person, to change how they sign in | [`decide_fully_signed_in`] | [`FullySignedIn`] |
@@ -114,15 +115,16 @@ mod waiting;
 
 pub use access::{
     AccessRows, AccessStorage, AppRow, AppSessionRows, Choice, Decision, FullySignedIn, Granted,
-    MembershipRow, Missing, OrganizationRow, Place, Reason, Refused, decide_access, decide_again,
-    decide_fully_signed_in, decide_inside, judge_opening,
+    MembershipRow, Missing, OrganizationRow, Place, Reason, Refused, StillThere, ThereRows,
+    decide_access, decide_again, decide_fully_signed_in, decide_inside, decide_while_there,
+    judge_opening,
 };
 pub use audit::{Actor, Change, Entry, EntryActor, EntryFilter, Event, Named, RequestFault, Word};
 pub use id::*;
 pub use manage::{
     App, AppChange, Failure, Grant, GrantFilter, Holder, Key, KeyLowered, Listed, MOST_KEYS,
-    MOST_KEYS_OF_AGENT, Made, Maker, Management, Member, MemberFilter, Mention, NewApp, NewKey,
-    ONCE_LASTS, OidcConnection, Once, Page, Ref, Thing, Whoami, Words,
+    MOST_KEYS_OF_AGENT, Made, Maker, Management, Member, MemberChanged, MemberFilter, Mention,
+    NewApp, NewKey, ONCE_LASTS, OidcConnection, Once, Page, Ref, Thing, Whoami, Words,
 };
 pub use oidc::{
     AppSignIn, ClaimsAsked, CodeIssued, CodeOf, CodeRow, CodeTaken, ConnectedApp, Connections,
@@ -135,8 +137,8 @@ pub use roles::{
 };
 pub use rules::{Rules, RulesFault};
 pub use session::{
-    AppSessionRow, Method, ProofRow, Proven, RulesRow, SecondStep, Session, SessionRow, Sessions,
-    SignedInBy, ToSignOut, session_ends_at,
+    AppSessionRow, Method, ProofRow, Proven, RulesRow, SecondStep, SeenRow, Session, SessionRow,
+    Sessions, SignedInBy, ToSignOut, session_ends_at,
 };
 pub use signin::{
     Home, HomeApp, HomePlace, Installation, LINK_LASTS, NewInstallation, NewPasskey, SignInRefusal,

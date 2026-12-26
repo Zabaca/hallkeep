@@ -405,6 +405,9 @@ impl Tx<System> {
 }
 
 #[cfg(test)]
+pub(crate) use tests::every_change;
+
+#[cfg(test)]
 mod tests {
     use hallkeep_core::{KeyStorage, Management, Role, decide_key};
     use time::Duration;
@@ -452,6 +455,16 @@ mod tests {
             FROM keys k JOIN agent_sign_ins s ON s.key_id = k.id AND s.client_id = '{PROGRAM}'"
         );
         fixture.database.value(sql).await
+    }
+
+    /// This part's share of the changes that [`crate::changes`] makes.
+    pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
+        let (store, by) = (walk.store, walk.by);
+        let new = new(Role::Auditor, 1);
+        let done = store
+            .let_agent_in(by, &new, OffsetDateTime::now_utc())
+            .await;
+        walk.did("let_agent_in", done).await;
     }
 
     #[tokio::test]

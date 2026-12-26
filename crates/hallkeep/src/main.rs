@@ -14,6 +14,7 @@ use tokio::runtime::Runtime;
 
 mod config;
 mod connections;
+mod hosts;
 mod jobs;
 mod key_ring;
 mod keys;
@@ -30,6 +31,7 @@ mod server;
 mod strangers;
 
 use config::{AddressSetting, DatabaseSetting, ListenSetting, ServeSettings};
+use mail::MailSettings;
 
 #[cfg(not(panic = "unwind"))]
 compile_error!("one bad request would end the program: build with panic = \"unwind\"");
@@ -48,7 +50,7 @@ enum Command {
     #[command(subcommand)]
     KeyRing(KeyRingCommand),
     /// Start Hallkeep. With an empty database it prints a link to set it up with.
-    Serve(ServeSettings),
+    Serve(Box<ServeSettings>),
     /// Say whether the Hallkeep on this machine is ready to sign people in. For whatever watches over
     /// it where there is nothing else to ask with, as in a container.
     Ready(ListenSetting),
@@ -68,6 +70,67 @@ enum Command {
         /// The owner's email address, when there are several owners.
         #[arg(long)]
         address: Option<String>,
+        /// The short name of the organization, when owners of several have the same address
+        #[arg(long)]
+        organization: Option<String>,
+    },
+    /// Say that an email address is the person's who gave it or is shown with it, because you know it. Apps
+    /// are told only an address that is known to be theirs, by a letter or by your word. It counts in every
+    /// organization, so only whoever runs Hallkeep can say it, and one that only an organization shows
+    /// counts only for somebody who belongs to no other. Without --yes it says whose it would be and where
+    /// the address comes from, and changes nothing.
+    Vouch {
+        /// The address
+        address: String,
+        /// The short name of an organization that they belong to, when several people have the same
+        #[arg(long)]
+        organization: Option<String>,
+        /// You know that the address belongs to that person
+        #[arg(long)]
+        yes: bool,
+        /// Say that it does not count as anybody's any more, whether you vouched for it or a letter showed it
+        #[arg(long, conflicts_with_all = ["yes", "organization"])]
+        take_back: bool,
+        /// Answer in JSON, for programs. An error is JSON too, on standard error
+        #[arg(long)]
+        json: bool,
+        #[command(flatten)]
+        database: DatabaseSetting,
+    },
+    /// Send a letter through the mail server that Hallkeep's settings name, and say what is wrong when it
+    /// does not go. Give it the same settings as "hallkeep serve".
+    TestMail {
+        /// An address whose mail you can read
+        to: String,
+        /// Answer in JSON, for programs. An error is JSON too, on standard error
+        #[arg(long)]
+        json: bool,
+        #[command(flatten)]
+        mail: Box<MailSettings>,
+        #[command(flatten)]
+        address: AddressSetting,
+    },
+    /// Take the host of an app from the organization whose front check has it, so that the one it
+    /// belongs to can have it. Says whose it is before it does anything.
+    FreeHost {
+        #[command(flatten)]
+        database: DatabaseSetting,
+        /// The host, such as wiki.example.com
+        host: String,
+        /// The short name of the organization that loses it. Nobody can open its app there any more
+        #[arg(long, value_name = "ORGANIZATION")]
+        from: Option<String>,
+        /// The short name of the organization that the host belongs to. Nobody else can take it until its
+        /// front check is there, for seven days at most
+        #[arg(
+            long = "for",
+            value_name = "ORGANIZATION",
+            conflicts_with = "for_anyone"
+        )]
+        keep_for: Option<String>,
+        /// Keep the host for nobody. Whoever comes first has it, also the one that loses it now
+        #[arg(long)]
+        for_anyone: bool,
     },
     /// Print a new secret, for an app or for the proxy before one, that a configuration file refers to.
     /// It is nowhere else, and works once the file is applied.
@@ -121,6 +184,10 @@ fn main() -> ExitCode {
 }
 
 async fn run(command: Command) -> Result<String, (String, Exit)> {
+    let json = matches!(
+        &command,
+        Command::Vouch { json: true, .. } | Command::TestMail { json: true, .. }
+    );
     let done = match command {
         Command::KeyRing(KeyRingCommand::New { file, if_missing }) => {
             key_ring::new(&file, if_missing)
@@ -129,13 +196,44 @@ async fn run(command: Command) -> Result<String, (String, Exit)> {
         Command::Ready(listen) => ready::ready(&listen),
         Command::Migrate(database) => migrate(&database).await,
         Command::SetupLink { database, address } => links::setup_link(&database, &address).await,
-        Command::RecoverOwner { database, address } => {
-            links::recover_owner(&database, address.as_deref()).await
+        Command::RecoverOwner {
+            database,
+            address,
+            organization,
+        } => links::recover_owner(&database, address.as_deref(), organization.as_deref()).await,
+        Command::Vouch {
+            address,
+            take_back: true,
+            database,
+            ..
+        } => links::take_back(&database, &address, json).await,
+        Command::Vouch {
+            address,
+            organization,
+            yes,
+            database,
+            ..
+        } => links::vouch(&database, &address, organization.as_deref(), yes, json).await,
+        Command::TestMail {
+            to, mail, address, ..
+        } => mail::test(&mail, &address, &to, json).await,
+        Command::FreeHost {
+            database,
+            host,
+            from,
+            keep_for,
+            for_anyone,
+        } => {
+            let to = match keep_for.as_deref() {
+                Some(name) => Some(hosts::To::Organization(name)),
+                None => for_anyone.then_some(hosts::To::Anyone),
+            };
+            hosts::free(&database, &host, from.as_deref(), to).await
         }
         Command::NewSecret { kind } => new_secret(kind),
         Command::Remote(command) => return remote(&command).await,
     };
-    done.map_err(|said| failed(said, false))
+    done.map_err(|said| failed(said, json))
 }
 
 fn new_secret(kind: SecretKind) -> Result<String, String> {
@@ -166,6 +264,10 @@ async fn remote(
         let made = owner_key::create(new, days, json).await;
         return made.map_err(|said| failed(said, json));
     }
+    if let Some(asked) = command.organization_to_create() {
+        let made = links::create_organization(asked.map_err(told)?, json).await;
+        return made.map_err(|said| failed(said, json));
+    }
     let variable = |name: &str| std::env::var(name).ok();
     let done = hallkeep_cli::run(command, &variable).await;
     done.map_err(told)
@@ -178,13 +280,20 @@ fn failed(said: String, json: bool) -> (String, Exit) {
         .and_then(|said| said.rsplit_once(" ["))
         .unwrap_or((&said, "failed"));
     let exit = match code {
-        "value_wrong" | "organization_unclear" => Exit::Usage,
-        "agent_has_another_role" => Exit::Conflict,
+        "value_wrong" | "organization_unclear" | "address_unclear" | "not_sure" => Exit::Usage,
+        "address_not_found" | "front_check_not_found" => Exit::NotFound,
+        "agent_has_another_role" | "name_taken" | "address_taken" | "address_only_shown" => {
+            Exit::Conflict
+        }
         _ => Exit::Failed,
     };
     if json {
-        // What to do is part of what these say.
-        (Problem::new(exit, code, detail, detail).to_json(), exit)
+        // The first sentence says what is wrong, and the rest what to do.
+        let (detail, fix) = match detail.split_once(". ") {
+            Some((detail, fix)) => (format!("{detail}."), fix),
+            None => (detail.to_owned(), ""),
+        };
+        (Problem::new(exit, code, detail, fix).to_json(), exit)
     } else {
         (format!("hallkeep: {said}"), exit)
     }

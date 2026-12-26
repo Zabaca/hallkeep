@@ -120,6 +120,14 @@ codes! {
 
     // Each ticket of stage 2 adds its own under its number.
     // 13
+    AlreadyMember "already_member" CONFLICT "The address belongs to somebody here",
+    AlreadyInvited "already_invited" CONFLICT "The address is invited already",
+    InvitationAccepted "invitation_accepted" CONFLICT "The invitation was accepted",
+    TooManyInvitations "too_many_invitations" CONFLICT "Too many invitations are open",
+    TooManyLetters "too_many_letters" TOO_MANY_REQUESTS "Too many letters were sent",
+    NoMailServer "no_mail_server" CONFLICT "There is no mail server to send with",
+    NoOwnMailServer "no_own_mail_server" NOT_FOUND "The organization has no mail server of its own",
+    PasswordNeededAgain "password_needed_again" UNPROCESSABLE_ENTITY "The mail server's password is needed again",
 
     // 14
     ExternalIdTaken "external_id_taken" CONFLICT "The outside id is in use",
@@ -158,6 +166,8 @@ codes! {
     SecretNotSent "secret_not_sent" UNPROCESSABLE_ENTITY "A secret that the file refers to was not sent",
     OtherOrganization "other_organization" UNPROCESSABLE_ENTITY "The file is for another organization",
     SeveralPeople "several_people" UNPROCESSABLE_ENTITY "Several people have this address",
+    OwnerByAddress "owner_by_address" UNPROCESSABLE_ENTITY "A new owner has to be named by their id",
+    OwnerCameBack "owner_came_back" UNPROCESSABLE_ENTITY "Whoever came back is made an owner by hand",
     GroupGoes "group_goes" UNPROCESSABLE_ENTITY "The plan removes the group",
     SetByAnotherFile "set_by_another_file" CONFLICT "Another file sets this",
     NothingToRename "nothing_to_rename" UNPROCESSABLE_ENTITY "There is nothing with the name before",
@@ -173,7 +183,6 @@ codes! {
     TooManyWait "too_many_wait" CONFLICT "Too many changes wait for a person",
     NoLongerWaits "no_longer_waits" CONFLICT "It does not wait any more",
     ChangedMeanwhile "changed_meanwhile" CONFLICT "It would do something else by now",
-    OwnAgent "own_agent" FORBIDDEN "Someone else has to allow this",
     SignInAgain "sign_in_again" FORBIDDEN "This takes a sign-in from the last minutes",
     ForPeople "for_people" FORBIDDEN "Only a person can do this",
     OtherApps "other_apps" FORBIDDEN "The key is for other apps",

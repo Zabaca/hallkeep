@@ -14,7 +14,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use hallkeep_core::{CameFrom, ConnectedFrom};
+use hallkeep_core::{CameFrom, ConnectedFrom, Postbox};
 use hallkeep_keys::{KeyRing, KeysNow};
 use hallkeep_signin::{Problem, PublicAddress};
 use hallkeep_store::Store;
@@ -67,6 +67,12 @@ const READY_LIMIT: Duration = Duration::from_secs(2);
 /// How long a page waits for a lost database. Someone is looking at it.
 const PAGE_PATIENCE: Duration = Duration::from_secs(3);
 
+/// By what Hallkeep reaches others.
+pub struct Outside {
+    pub outgoing: Outgoing,
+    pub post: Arc<dyn Postbox>,
+}
+
 /// Everything Hallkeep answers.
 pub fn router(
     store: &Store,
@@ -74,20 +80,21 @@ pub fn router(
     set_up: Arc<Notify>,
     keys: KeysNow,
     ring: Arc<KeyRing>,
-    outgoing: Outgoing,
+    Outside { outgoing, post }: Outside,
     limits: Limits,
 ) -> Router {
     let health = Router::new()
         .route("/healthz", get(async || health(true)))
         .route("/readyz", get(ready))
         .with_state(store.clone());
-    let api = hallkeep_api::Api::new(store.clone(), ring.clone());
+    let api = hallkeep_api::Api::new(store.clone(), ring.clone(), post.clone());
     let mcp = hallkeep_mcp::routes(store.clone(), address.as_str(), api.routes());
     let pages = hallkeep_signin::routes(
         store.with_patience(PAGE_PATIENCE),
         address,
         set_up,
         ring,
+        post.has_server(),
         api.approver(),
         hallkeep_mcp::letting_in(store.with_patience(PAGE_PATIENCE), outgoing),
     );
@@ -336,15 +343,18 @@ mod tests {
     /// Everything, before there are any signing keys.
     fn whole(store: &Store, limits: Limits) -> Router {
         let (_, keys) = tokio::sync::watch::channel(None);
-        let ring = KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap();
-        let outgoing = crate::outgoing::outgoing("");
+        let ring = Arc::new(KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap());
+        let outside = Outside {
+            outgoing: crate::outgoing::outgoing(""),
+            post: crate::mail::no_post(ring.clone()),
+        };
         router(
             store,
             address(),
             Arc::default(),
             keys,
-            ring.into(),
-            outgoing,
+            ring,
+            outside,
             limits,
         )
     }

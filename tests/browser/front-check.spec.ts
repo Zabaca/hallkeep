@@ -131,12 +131,12 @@ test.beforeAll(async ({ browser }) => {
   const made = compose(..."exec -T hallkeep hallkeep key create --owner --json".split(" "));
   key = JSON.parse(made).secret;
   for (const app of ["wiki", "notes"]) {
-    command(`app add ${app} --public --redirect https://${app}.example.com/_hallkeep/back`);
+    command(`app add ${app} --public`);
     command(`access grant --app ${app} --person robin@example.com`);
   }
   const guarded = JSON.parse(command(`front-check add wiki --host ${host} --json`));
   env.HALLKEEP_PROXY_KEY = guarded.proxy_key;
-  sql(`UPDATE people SET name = '${name}'; UPDATE person_emails SET verified_at = now()`);
+  sql(`UPDATE memberships SET name = '${name}'; UPDATE person_emails SET verified_at = now()`);
   compose("--profile", "proxies", "up", "--detach", "--wait", "--quiet-pull");
 });
 

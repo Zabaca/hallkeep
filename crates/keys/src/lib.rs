@@ -12,6 +12,7 @@ use tokio::sync::watch;
 
 mod cookies;
 mod hashes;
+mod letters;
 mod passwords;
 mod random;
 mod ring;
@@ -21,6 +22,7 @@ mod signing_key;
 
 pub use cookies::{Cookies, KeptFor, sent_by_own_page};
 pub use hashes::{code_challenge, text_hash, token_half_hash};
+pub use letters::{letter, mail_password_place, open_letter, own_letter};
 pub use random::{RandomToken, TokenHash, TokenKind, WrongToken, new_reference, new_salt};
 pub use ring::{
     KeyRing, OpenError, Place, Purpose, RingCheck, RingError, RingWarning, Sealed, Secret,

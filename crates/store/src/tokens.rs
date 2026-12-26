@@ -87,7 +87,7 @@ impl Tokens for Store {
                 if tx.hold_app_session(app_session).await? {
                     return Ok((tx, Refreshed::Over(of)));
                 }
-                let profile = tx.profile(owner).await?;
+                let profile = tx.profile(owner, Some(of.organization)).await?;
                 let sign_in = sign_in(&row, of, app_session, profile)?;
                 let refreshed = if tx.use_refresh_token(&hash, &salt, used_at).await? {
                     tx.forget_salt_before(app_session, &hash).await?;
@@ -568,6 +568,10 @@ mod tests {
         let profile = fixture
             .store
             .profile(member.person, member.session, side.organization);
+        let shown = format!(
+            "SELECT name FROM memberships WHERE id = '{}'",
+            member.membership
+        );
         AppSignIn {
             of: CodeOf {
                 person: member.person,
@@ -575,7 +579,10 @@ mod tests {
                 sid: database.value(sid).await.parse().unwrap(),
             },
             app_session: id,
-            profile: profile.await.unwrap(),
+            profile: hallkeep_core::Profile {
+                name: database.value(shown).await,
+                ..profile.await.unwrap()
+            },
             scopes: vec!["openid".to_owned(), "offline_access".to_owned()],
             claims: ClaimsAsked {
                 id_token: vec!["groups".to_owned()],
@@ -1975,6 +1982,7 @@ mod tests {
         );
         for hidden in [
             "people",
+            "session_presence",
             "session_proofs",
             "keys",
             "groups",

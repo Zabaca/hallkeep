@@ -98,6 +98,10 @@ fn hostile(ask: &Ask) -> Result<Value, NotDone> {
         "left": [{ "says": ORDERS }], "notes": [note], "expires_at": "2027-01-10T09:30:00Z",
         "new_apps": [{ "app": ORDERS, "client_id": ORDERS, "issuer": ORDERS }], "empty": false,
     });
+    let invited = json!({
+        "id": ID, "address": ORDERS, "role": ORDERS, "groups": [group], "state": "open", "why": ORDERS,
+        "expires_at": ORDERS, "letter": { "state": ORDERS, "why": ORDERS },
+    });
     let path: Vec<_> = ask.path.iter().map(String::as_str).collect();
     Ok(match (ask.method, path.as_slice()) {
         (Method::Get, ["me"]) => {
@@ -140,6 +144,13 @@ fn hostile(ask: &Ask) -> Result<Value, NotDone> {
                 "settings",
                 json!({ "issuer": ORDERS, "client_id": ORDERS, "scopes": [ORDERS] }),
             );
+            made
+        }
+        (Method::Get, ["invitations"]) => list(invited),
+        (Method::Post, ["invitations"]) | (Method::Post, ["invitations", _, "send-again"]) => {
+            let mut made = invited;
+            put(&mut made, "link", ORDERS.into());
+            put(&mut made, "notes", json!([note]));
             made
         }
         (Method::Post, ["plans"]) => plan,
@@ -200,7 +211,15 @@ async fn orders_in_what_others_wrote_arrive_as_data_alone() {
     fake.warning = Some(ORDERS.to_owned());
     let mut seen = 0;
     for what in [
-        "overview", "apps", "groups", "people", "keys", "rules", "waiting", "file",
+        "overview",
+        "apps",
+        "groups",
+        "people",
+        "invitations",
+        "keys",
+        "rules",
+        "waiting",
+        "file",
     ] {
         let said = fake
             .call("what_is_here", json!({ "what": what }))
@@ -219,6 +238,11 @@ async fn orders_in_what_others_wrote_arrive_as_data_alone() {
         ),
         ("give_access", json!({ "app": "wiki", "group": "staff" })),
         ("end_access", json!({ "app": "wiki", "person": ID })),
+        ("invite_person", json!({ "address": "robin@example.com" })),
+        (
+            "invite_person",
+            json!({ "address": "robin@example.com", "new_link": true }),
+        ),
         ("plan_changes", json!({ "text": "x" })),
         ("apply_plan", json!({ "plan": ID })),
         ("apply_plan", json!({ "plan": "waits" })),
@@ -316,6 +340,58 @@ async fn a_person_is_found_by_address_id_or_whole_name_and_never_guessed() {
         .filter(|ask| ask.starts_with("POST"))
         .count();
     assert_eq!(before, after);
+}
+
+#[tokio::test]
+async fn a_new_link_is_for_whoever_was_invited_and_as_they_were() {
+    let fake = Fake::new(|ask| {
+        let known = ask
+            .query
+            .iter()
+            .any(|(_, value)| value == "robin@example.com");
+        Ok(match ask.method {
+            Method::Get if known => json!({ "items": [{ "id": ID }] }),
+            Method::Get => json!({ "items": [] }),
+            _ => json!({ "link": "https://login.example.com/invitation/hk_invite_x" }),
+        })
+    });
+    let call = async |sent: Value| fake.call("invite_person", sent).await;
+    let made =
+        call(json!({ "address": "robin@example.com", "groups": ["staff"], "role": "admin" }));
+    let made = made.await.unwrap();
+    assert_eq!(
+        made["link"],
+        "https://login.example.com/invitation/hk_invite_x"
+    );
+    let body = fake.asked.lock().unwrap()[0].body.clone().unwrap();
+    assert_eq!(
+        body,
+        json!({ "address": "robin@example.com", "groups": ["staff"], "role": "admin" })
+    );
+    let again = json!({ "address": "robin@example.com", "new_link": true, "link_by_hand": true });
+    call(again).await.unwrap();
+    let asked = fake.asked();
+    assert_eq!(
+        asked[1..],
+        [
+            "GET invitations?address=robin@example.com&state=open".to_owned(),
+            format!("POST invitations/{ID}/send-again"),
+        ]
+    );
+    let body = fake.asked.lock().unwrap()[2].body.clone().unwrap();
+    assert_eq!(body, json!({ "send": false }));
+    for (sent, code) in [
+        (
+            json!({ "address": "nobody@example.com", "new_link": true }),
+            "invitation_not_found",
+        ),
+        (
+            json!({ "address": "robin@example.com", "new_link": true, "role": "admin" }),
+            "arguments_wrong",
+        ),
+    ] {
+        assert_eq!(call(sent).await.unwrap_err()["code"], code);
+    }
 }
 
 #[tokio::test]

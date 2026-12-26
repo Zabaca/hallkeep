@@ -57,6 +57,7 @@ fn everyone(people: usize) -> Setup {
             name: format!("Person {number}"),
             address: format!("p{number}@example.com"),
             roles: BTreeSet::new(),
+            came_back: None,
         };
         is.people.insert(MembershipId::new(), person);
     }

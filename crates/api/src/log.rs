@@ -245,6 +245,21 @@ pub struct Details {
     by: Option<Short>,
     #[schema(nullable = false)]
     accepted: Option<bool>,
+    /// Whose app was offered, in the log of whoever answered.
+    #[schema(nullable = false)]
+    belongs_to: Option<Short>,
+    // 13
+    /// Whether whoever invited got the link to pass it on, because no letter brings it.
+    #[schema(nullable = false)]
+    by_hand: Option<bool>,
+    // 15
+    /// Where a front check was put, or where people opened the app until its host was freed for another
+    /// organization.
+    #[schema(nullable = false, example = "wiki.example.com")]
+    host: Option<String>,
+    /// Whether people were sent to no address on that host before.
+    #[schema(nullable = false)]
+    elsewhere: Option<bool>,
     // 16
     /// The id of the plan, and the name of its file.
     #[schema(nullable = false)]
@@ -572,14 +587,16 @@ pub fn did(event: &Event) -> String {
             format!("invited {address} with the role {}", role.as_str())
         }
         Event::InvitationEnded { address, .. } => format!("ended the invitation of {address}"),
-        Event::InvitationAccepted { member, .. } => {
-            format!("accepted an invitation as {}", member.name)
-        }
+        // Whoever did it is who joined.
+        Event::InvitationAccepted { .. } => "accepted an invitation and joined".to_owned(),
         Event::MemberChanged { member, changes } => {
             format!("changed {} of {}", fields(changes), member.name)
         }
         Event::AddressVouched { member } => {
             format!("vouched for the address of {}", member.name)
+        }
+        Event::AddressTakenBack { member } => {
+            format!("took back that the address is {}'s", member.name)
         }
         Event::MailSettingsChanged { changes } => {
             format!("changed {} of the mail settings", fields(changes))
@@ -617,6 +634,7 @@ pub fn did(event: &Event) -> String {
             app: one,
             by,
             accepted,
+            ..
         } => format!(
             "{} {} for the organization {}",
             if *accepted {
@@ -636,12 +654,16 @@ pub fn did(event: &Event) -> String {
             organization.title
         ),
         // 15
-        Event::FrontCheckAdded { app: one } => format!("put a front check before {}", app(one)),
+        Event::FrontCheckAdded { app: one, .. } => format!("put a front check before {}", app(one)),
         Event::ProxyKeyMade { app: one } => format!(
             "made a new key for the proxy of {}, in place of the one before",
             app(one)
         ),
         Event::FrontCheckEnded { app: one } => format!("ended the front check of {}", app(one)),
+        Event::HostFreed { app: one, host } => format!(
+            "freed the host {host} for others, which ended the front check of {}",
+            app(one)
+        ),
         Event::FrontCheckChanged { app: one, changes } => {
             format!(
                 "changed {} of the front check of {}",

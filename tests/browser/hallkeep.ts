@@ -25,7 +25,8 @@ export class Hallkeep {
     readonly database: postgres.Sql,
   ) {}
 
-  static async start(): Promise<Hallkeep> {
+  /** `more` is settings beside those that it needs. */
+  static async start(more: NodeJS.ProcessEnv = {}): Promise<Hallkeep> {
     // scripts/test-postgres removes a database with such a name when a test left it behind.
     const time = Date.now().toString(16).padStart(12, "0");
     const name = `hallkeep_test_${time}7${randomBytes(10).toString("hex").slice(1)}`;
@@ -44,6 +45,7 @@ export class Hallkeep {
       HALLKEEP_PUBLIC_ADDRESS: address,
       // The program that a test has let in says who it is there.
       HALLKEEP_OUTGOING_NETWORKS: "127.0.0.0/8",
+      ...more,
     };
     const database = postgres(url.href, { max: 1, connection: { search_path: "hallkeep" } });
     const hallkeep = new Hallkeep(env, address, database);
@@ -85,15 +87,20 @@ export class Hallkeep {
       this.run(...command);
     } catch (error) {
       const { status, stdout } = error as { status: number; stdout: string };
-      if (status === 9) return linkIn(stdout);
+      // What the change is about can have an address too.
+      const page = /https?:\/\/\S+\/approvals\/\S+/.exec(stdout)?.[0];
+      if (status === 9 && page !== undefined) return page;
       throw error;
     }
     throw new Error(`${command.join(" ")} waited for nobody`);
   }
 
-  /** Makes a key, so that the commands after this one can change what is in the organization. */
-  manage() {
-    this.env.HALLKEEP_KEY = JSON.parse(this.run("key", "create", "--owner", "--json")).secret;
+  /** Makes a key, so that the commands after this one can change what is in the organization, which
+   * has to be named when there are several. */
+  manage(...organization: string[]) {
+    const which = organization.flatMap((name) => ["--organization", name]);
+    const made = this.run("key", "create", "--owner", "--json", ...which);
+    this.env.HALLKEEP_KEY = JSON.parse(made).secret;
     this.env.HALLKEEP_SERVER = this.address;
   }
 

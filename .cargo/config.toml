@@ -1,0 +1,3 @@
+# A test that never ends takes all of a Mac's memory, and the machine goes down with it.
+[target.'cfg(target_os = "macos")']
+runner = "scripts/guarded"

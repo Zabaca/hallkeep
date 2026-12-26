@@ -45,7 +45,7 @@ macro_rules! select_keys {
     };
 }
 
-fn made_by(row: &PgRow) -> Result<Maker> {
+pub(crate) fn made_by(row: &PgRow) -> Result<Maker> {
     let (person, agent) = (
         row.try_get("made_by_membership")?,
         row.try_get("made_by_agent")?,
