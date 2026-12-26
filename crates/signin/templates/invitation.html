@@ -22,11 +22,11 @@
 {% block answer %}
 {% if invited.is_known %}<p class="big">You sign in here with this address already. Sign in, and then join as who you are.</p>
 {% call sign_in(true) %}{% endcall %}
-{% else if invited.was_here %}<p class="big">Somebody belonged to {{ invited.to }} with this address before. If that was you, sign in as you did then, and your place there begins again.</p>
+{% else if invited.was_here || invited.has_left %}<p class="big">{% if invited.was_here %}Somebody belonged to {{ invited.to }} with this address before. If that was you, sign in as you did then, and your place there begins again.{% else %}Somebody signed in here with this address before. If that was you, sign in as you did then, and join as who you are.{% endif %}</p>
 {% call sign_in(true) %}{% endcall %}
 <details class="other">
-<summary>I cannot sign in that way any more</summary>
-<p>Or it was not you? Join as somebody new here. The apps of {{ invited.to }} do not know you from before.</p>
+<summary>I am new here, or cannot sign in that way any more</summary>
+<p>Then you join as somebody new. No app here knows you from before{% if invited.has_left %}, and whoever had this address cannot get in with it any more{% endif %}.</p>
 {% call begin() %}{% endcall %}
 </details>
 {% else %}{% call begin() %}{% endcall %}

@@ -1,5 +1,6 @@
 {% extends "door.html" %}
 {% macro show_address() %}{% if !is_theirs && !is_taken && sends_mail %}<form method="post" action="{{ frame.issuer }}/invitation/{{ link }}/address"><input type="hidden" name="form" value="{{ frame.form }}"><input type="hidden" name="session" value="{{ session }}"><button class="b">First send me a code</button></form>
+<p class="hint">Only for a mailbox of your own: whoever reads the mail that comes there can get in as you from then on. Never tell the digits to anyone.</p>
 {% endif %}{% endmacro %}
 {% macro mine() %}{% if !opens.addresses.is_empty() %}<fieldset class="f choice asked">
 <legend>What else opens your account</legend>

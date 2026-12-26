@@ -198,6 +198,10 @@ pub struct Invited {
     /// Whether somebody signs in with this address already. It is said only when the link was sent to the
     /// address by the installation, so whoever has it can know. Otherwise it is false.
     pub is_known: bool,
+    /// Whether they are somebody who belongs to no organization any more, which is said in the same way.
+    /// The mailbox can be somebody else's by now. So whoever has the link is asked which of the two they
+    /// are, and a new person takes the address over. `is_known` is false then.
+    pub has_left: bool,
     /// Whether somebody with this address belonged to this organization and has left. It knows that by
     /// itself.
     pub was_here: bool,

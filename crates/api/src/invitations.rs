@@ -491,7 +491,11 @@ fn made(
         Note::new(
             "begins_again",
             format!("{} belonged here with this address and has left. If they sign in as they did then, that place begins again, with nothing but what this invitation gives.", left.name),
-            "Tell them to sign in with the passkey that they had. If they make a new one, your apps take them for somebody new, and whoever runs Hallkeep has to say again whose the address is.",
+            if is_by_hand {
+                "If it is the same person, tell them to sign in as they did then. Otherwise your apps take them for somebody new, and whoever runs Hallkeep has to say again whose the address is."
+            } else {
+                "If it is the same person, tell them to sign in as they did then. Otherwise your apps take them for somebody new."
+            },
         )
     });
     InvitationMade {

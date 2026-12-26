@@ -310,6 +310,8 @@ pub enum RecoveryNeeds {
     SecondStep,
     /// They have no second step, so an admin has to start it.
     AnAdmin,
+    /// Nor do they belong to an organization whose admin could. No link helps: an invitation does.
+    AnInvitation,
 }
 
 /// What a recovery link is short of. None when it is enough.
@@ -319,15 +321,14 @@ pub enum RecoveryNeeds {
 /// knows that it is them. An admin speaks for their own organization and for no other: otherwise the
 /// admin of one could have someone let in to another.
 ///
-/// For whoever belongs nowhere the link is enough. It opens nothing until an admin invites them, who knows
-/// that it is them, and nobody else could help them back to who they were. See [`Recovering::begins_anew`].
+/// For whoever belongs nowhere nobody can stand in. That somebody reads the mail of an address says nothing
+/// of who had it before: an organization gives the mailbox of whoever left to the next one.
 pub fn recovery_needs(
     belongs_to: &[RulesRow],
     has: &Has,
     recovery: &RecoveryRow,
 ) -> Option<RecoveryNeeds> {
-    let opens_nothing = belongs_to.is_empty() && !has.second_step;
-    if recovery.printed || recovery.shown.is_some() || opens_nothing {
+    if recovery.printed || recovery.shown.is_some() {
         return None;
     }
     let own: Vec<_> = belongs_to
@@ -344,6 +345,8 @@ pub fn recovery_needs(
         None
     } else if has.second_step || has.recovery_codes > 0 {
         Some(RecoveryNeeds::SecondStep)
+    } else if belongs_to.is_empty() {
+        Some(RecoveryNeeds::AnInvitation)
     } else {
         Some(RecoveryNeeds::AnAdmin)
     }
@@ -453,10 +456,6 @@ pub struct Recovering {
     pub has: Has,
     pub needs: Option<RecoveryNeeds>,
     pub shown: Option<SecondStep>,
-    /// Whether they belong nowhere and have shown nothing but the link. Then what they had before does not
-    /// go on working, whatever is chosen: whoever reads the mail of an address that they once had would
-    /// otherwise wait beside them, unseen, until an organization takes them in.
-    pub begins_anew: bool,
     /// Whether an organization of theirs takes a password.
     pub takes_password: bool,
     /// The titles of the organizations that take a passkey too once they are back. There they are an
@@ -466,11 +465,6 @@ pub struct Recovering {
 }
 
 impl Recovering {
-    /// Whether what they had goes on working, when they chose this.
-    pub fn keeps(&self, chosen: bool) -> bool {
-        chosen && !self.begins_anew
-    }
-
     /// Whether their second step goes. Whoever comes back with a password would be asked for one that
     /// they have just been unable to show, and their app stays only when they have shown it.
     pub fn loses_step(&self, with_password: bool, keeps_old: bool) -> bool {
@@ -1142,8 +1136,14 @@ mod tests {
                 Some(step),
             ),
             (vec![&outside], nothing, &by(&[&outside]), Some(admin)),
-            // They have left, and what an organization asks for is asked when it takes them back.
-            (vec![], nothing, &alone, None),
+            // Whoever left: their mailbox can be somebody else's now, and no admin speaks for them.
+            (vec![], nothing, &alone, Some(RecoveryNeeds::AnInvitation)),
+            (
+                vec![],
+                nothing,
+                &by(&[&strict]),
+                Some(RecoveryNeeds::AnInvitation),
+            ),
             (vec![], with_step, &alone, Some(step)),
             (vec![&outside], nothing, &alone, Some(admin)),
         ] {

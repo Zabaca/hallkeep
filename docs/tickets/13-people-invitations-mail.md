@@ -67,7 +67,7 @@ Built 2026-12-25. An admin or an agent invites somebody by address, a letter or 
 - An admin can test a guess at an address of somebody: they show it as that person's, and an app of theirs is told it only if it is verified. Each try is in the audit log.
 - Two people of one organization have the same address, and at least one of them belongs nowhere else: `vouch` cannot be told that it is that one, since `--organization` names both. An admin corrects one of the two first.
 - A link to an address that left tells whoever holds it that somebody belonged there.
-- Someone who left, is invited by a letter to an address that they had verified, and lost their passkey cannot make a new one on that page. They recover by mail (12), or whoever runs the machine takes the address back.
+- Someone who left and lost their passkey joins as somebody new, for each app too, and takes their address over (12).
 - Nothing but Hallkeep's own log and the invitation says that a mail server does not confirm letters.
 - What an organization and its people are called stands in letters from the installation's own server. An admin can write something misleading there, within the limits above, but nothing that a mail program makes a link or a number to call of: then the letter says "an organization", or leaves the name of whoever invites out.
 - The test letter tells an admin whether a mail server is not public (`mail_not_public`) or was not reached. So they learn whether a name leads inside, though not where, 20 times an hour.

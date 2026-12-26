@@ -171,16 +171,18 @@ pub async fn vouch(
         .await
         .map_err(|error| format!("{error} [{}]", error.code()))?;
     match vouched {
-        Vouched::Now(one) if json => Ok(as_json(address, &one, true, true)),
+        Vouched::Now(one, _) if json => Ok(as_json(address, &one, true, true)),
         Vouched::Before(one) if json => Ok(as_json(address, &one, true, false)),
-        Vouched::Now(one) => Ok(format!(
-            "{address} counts as the address of {} from now on. Apps are told it at the next sign-in. The audit log says that you vouched for it. To take it back: \"hallkeep vouch {address} --take-back\".",
-            called(&one)
+        Vouched::Now(one, from) => Ok(format!(
+            "{address} counts as the address of {} from now on.{} Apps are told it at the next sign-in. The audit log says that you vouched for it. To take it back: \"hallkeep vouch {address} --take-back\".",
+            called(&one),
+            from.map(|from| format!(" It does not count any more as that of {}, who is signed out.", called(&from))).unwrap_or_default(),
         )),
-        Vouched::Would(one) => Err(format!(
-            "{address} would count as the address of {}, in every organization and for every app that asks. {} Nobody has shown that it is theirs. Whoever reads the mail that comes there will be able to sign in as them. If you know that it is theirs, say so with --yes. Nothing was changed. [not_sure]",
+        Vouched::Would(one, from) => Err(format!(
+            "{address} would count as the address of {}, in every organization and for every app that asks. {} Nobody has shown that it is theirs. Whoever reads the mail that comes there will be able to sign in as them. {}If you know that it is theirs, say so with --yes. Nothing was changed. [not_sure]",
             called(&one),
             source(&one),
+            from.map(|from| format!("It counts now as the address of {}, who belongs to no organization any more, and would stop doing so. ", called(&from))).unwrap_or_default(),
         )),
         Vouched::Before(one) => Ok(format!(
             "{address} counted as the address of {} already. Nothing was changed.",
@@ -220,7 +222,7 @@ pub async fn vouch(
             ))
         }
         Vouched::Another => Err(format!(
-            "This address counts already as that of somebody who belongs to no organization now, so nothing was changed. If you know that it is not theirs any more, or that it is the same person, who came back and made a new passkey, take it back with \"hallkeep vouch {address} --take-back\", and then vouch for it again. [address_taken]"
+            "Somebody else has shown at this moment that {address} is theirs, so nothing was changed. If you know better, take it back with \"hallkeep vouch {address} --take-back\", and then vouch for it again. [address_taken]"
         )),
     }
 }

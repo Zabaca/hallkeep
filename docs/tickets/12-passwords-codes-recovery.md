@@ -107,14 +107,17 @@ Its own commits begin with 80d7af0, the merge of `13-people` at abe4567 into d97
 - *An address that counts as somebody else's* leads back to the invitation after the right code, and the page says what to do.
 - *Names that a mail program could make a link of* stand in no letter, also those of recoveries (`could_be_a_link` and `greeting` in `core`).
 - *A link that may have been sent counts among the five.* When the same asking sends another, the older one ends. What is over is not sent again.
-- *Whoever left and lost their passkey* gets back in by mail, and joins again as who they were.
+- *Whoever belongs to no organization any more* is opened by nothing that is mailed. `/recover` says the same as to everyone, and the letter says that they need an invitation. An invitation to their address asks: sign in as they did, or "I am new here, or cannot sign in that way any more". The second makes a new person, with their own id in every app. A mailed link shows who reads the address now, so it goes over to them in the same change: the one before loses it, is signed out, and what was on its way there ends. Of 50 who take it at once, with two invitations and beside the one before, one does.
+- *`hallkeep vouch`* moves an address in the same way from somebody who belongs nowhere, and says so before `--yes`.
 
 **Decided**
 
 - *The address that was invited is not asked about,* also when it counts as theirs already. The organization that they join chose it, and the page says that whoever reads the mail there can get in as them.
 - *Recoveries do not wait for the 200 letters a day of an organization,* though they count among them: nobody stays out because many were invited.
 - *Someone who owns or helps to run an organization* goes to the console after joining, which says nothing of their address. The page of their apps does.
-- *For someone who belongs nowhere a mailed link is enough,* unless they have a second step. Before, it told them to ask an admin whom they do not have. It opens nothing until an admin invites them. But whoever reads the mail of an address that somebody once had, such as a former employer, could have used it to wait beside them until another organization takes them in. So how they signed in before always stops working then, and the page says so in the place of the choice.
+- *A mailbox changes hands,* such as reception@, and does not say who had it before. So whoever left and has only the mailbox comes back as somebody new, and apps do not know them from before. A link by mail with their second step still opens who they were: the step is theirs and not the mailbox's.
+- *Somebody whom whoever runs Hallkeep disabled* keeps their address, also when they belong nowhere. An invitation to it says that somebody signs in with it.
+- *No organization is told that an address went over.* Its log says that somebody joined. That the one before was signed out is in what the installation keeps of them.
 - *An organization's log says that somebody is kept out* also when a code could show their address, since they may not get what is sent there.
 - *To show an address, the page looks whether it is one that they may show,* and the job that sends the code does not look again.
 

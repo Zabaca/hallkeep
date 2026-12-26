@@ -1,5 +1,7 @@
 //! People as their organization knows them, which is by their memberships, and whoever is asking.
 
+use std::collections::BTreeSet;
+
 use hallkeep_core::{
     Acting, Actor, Event, GroupId, Invitation, InvitationId, Listed, Member, MemberFilter,
     MembershipId, Mention, Named, NewLink, OrganizationId, Page, PersonId, Role, Thing, Through,
@@ -93,10 +95,11 @@ pub struct Holder {
 /// What came of saying that an address is somebody's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Vouched {
-    /// It would be this one's. Nothing was changed, because it was only asked.
-    Would(Holder),
-    /// It counts as theirs from now on.
-    Now(Holder),
+    /// It would be the first one's. Nothing was changed, because it was only asked. The other has shown that
+    /// it is theirs, belongs to no organization now, and would lose it.
+    Would(Holder, Option<Holder>),
+    /// It counts as the first one's from now on, and no longer as the other's.
+    Now(Holder, Option<Holder>),
     /// They have shown it before, or somebody vouched for it.
     Before(Holder),
     /// It was not said of whom, and these have it.
@@ -106,7 +109,7 @@ pub enum Vouched {
     /// Only an organization shows it of these, who belong to others too. Its admins would decide what
     /// counts as theirs there.
     OnlyShown(Vec<Holder>),
-    /// Somebody else has shown that it is theirs, who belongs to no organization now.
+    /// Somebody else has shown at the same moment that it is theirs.
     Another,
 }
 
@@ -142,6 +145,10 @@ impl Candidate {
                 .collect(),
             gave_it: self.gave_it,
         }
+    }
+
+    fn belongs(&self) -> bool {
+        self.places.iter().any(|place| !place.has_left)
     }
 
     /// Whether the operator's word is enough. An address that only an organization shows is what its admins
@@ -232,13 +239,19 @@ impl Store {
             if one.is_verified {
                 return Ok((tx, Vouched::Before(one.shown())));
             }
+            // If anybody, somebody who belongs nowhere: of the others, whoever has shown it is the one.
+            let from = tx.who_has_shown(address).await?;
             if !is_sure {
-                return Ok((tx, Vouched::Would(one.shown())));
+                let from = from.as_ref().map(Candidate::shown);
+                return Ok((tx, Vouched::Would(one.shown(), from)));
             }
             // They may be joining another organization at this moment. Nobody does from here on.
-            let mut own = tx.as_person(one.person).await?;
-            hold(one.person).fetch_optional(own.connection()).await?;
-            let mut tx = own.enter(System::Operator).await?;
+            let both = from.iter().map(|from| from.person).chain([one.person]);
+            for person in both.collect::<BTreeSet<_>>() {
+                let mut own = tx.as_person(person).await?;
+                hold(person).fetch_optional(own.connection()).await?;
+                tx = own.enter(System::Operator).await?;
+            }
             let now_there = tx.places_with(address, false).await?;
             let now_there = now_there.into_iter().find(|now| now.person == one.person);
             let one = match &now_there {
@@ -246,6 +259,18 @@ impl Store {
                 Some(now) => return Ok((tx, Vouched::OnlyShown(vec![now.shown()]))),
                 None => return Ok((tx, Vouched::Nobody)),
             };
+            let from_now = tx.who_has_shown(address).await?;
+            let is_same = from_now.as_ref().map(|now| now.person) == from.map(|from| from.person);
+            if !is_same || from_now.iter().any(Candidate::belongs) {
+                return Ok((tx, Vouched::Another));
+            }
+            if let Some(from) = &from_now {
+                let own = tx.as_person(from.person).await?;
+                let own = own.take_back(address, None, now).await?;
+                tx = own.enter(System::Operator).await?;
+                let event = |member| Event::AddressTakenBack { member };
+                tx = tx.record_of(from, event).await?;
+            }
             let mut own = tx.as_person(one.person).await?;
             own.has_address(address, false).await?;
             let mut tx = own.enter(System::Operator).await?;
@@ -262,7 +287,8 @@ impl Store {
             .await?;
             let event = |member| Event::AddressVouched { member };
             let tx = tx.record_of(one, event).await?;
-            Ok((tx, Vouched::Now(one.shown())))
+            let from = from_now.as_ref().map(Candidate::shown);
+            Ok((tx, Vouched::Now(one.shown(), from)))
         });
         match vouched.await {
             Err(Error::Taken(Taken::Address)) => Ok(Vouched::Another),
@@ -278,8 +304,7 @@ impl Store {
         now: OffsetDateTime,
     ) -> Result<Option<Holder>> {
         self.system(System::Operator, |mut tx| async move {
-            let all = tx.places_with(address, true).await?;
-            let Some(one) = all.iter().find(|one| one.is_verified) else {
+            let Some(one) = tx.who_has_shown(address).await? else {
                 return Ok((tx, None));
             };
             let mut own = tx.as_person(one.person).await?;
@@ -287,7 +312,7 @@ impl Store {
             let own = own.take_back(address, None, now).await?;
             let tx = own.enter(System::Operator).await?;
             let event = |member| Event::AddressTakenBack { member };
-            let tx = tx.record_of(one, event).await?;
+            let tx = tx.record_of(&one, event).await?;
             Ok((tx, Some(one.shown())))
         })
         .await
@@ -303,7 +328,7 @@ impl Tx<System> {
         event: impl Fn(Named<MembershipId>) -> Event,
     ) -> Result<Self> {
         let mut tx = self;
-        let belongs = one.places.iter().any(|place| !place.has_left);
+        let belongs = one.belongs();
         for place in &one.places {
             if belongs && place.has_left {
                 continue;
@@ -325,6 +350,12 @@ impl Tx<System> {
             return Ok(vec![all.swap_remove(at)]);
         }
         Ok(all)
+    }
+
+    /// Whoever has shown that it is theirs, also when they have left.
+    async fn who_has_shown(&mut self, address: &str) -> Result<Option<Candidate>> {
+        let all = self.places_with(address, true).await?;
+        Ok(all.into_iter().find(|one| one.is_verified))
     }
 
     /// The same with every place of theirs, and with those that they have left if that is asked for.

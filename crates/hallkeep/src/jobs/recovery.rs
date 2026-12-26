@@ -22,6 +22,9 @@ pub async fn send(with: &With, job: &Job, started: Option<StartedBy>) -> Result<
     let Some(to) = to.await.map_err(NotDone::silence)? else {
         return Ok(());
     };
+    if to.needs == Some(RecoveryNeeds::AnInvitation) {
+        return Ok(with.mailer.send(&no_link(&to)).await?);
+    }
     let installation = with.store.installation().await;
     let installation = installation
         .map_err(NotDone::silence)?
@@ -46,6 +49,21 @@ pub async fn send(with: &With, job: &Job, started: Option<StartedBy>) -> Result<
     Ok(sent?)
 }
 
+/// To somebody who belongs nowhere. The page said the same as to everyone, so only this letter can say it.
+fn no_link(to: &ToRecover) -> Mail {
+    let hello = greeting(&to.name);
+    Mail {
+        to: to.address.clone(),
+        subject: "You need an invitation".to_owned(),
+        text: format!(
+            "{hello}\n\nSomeone asked to get back in with this address. You belong to no organization here at present, so there is no link in this letter.\n\nAn invitation is the way in. Ask an admin of the organization for one. If you still have the passkey or the password that you signed in with, it goes on working.\n\nIf this was not you, do nothing."
+        ),
+        code: None,
+        link: None,
+        good_until: None,
+    }
+}
+
 fn letter(to: &ToRecover, by_an_admin: bool, link: String, now: OffsetDateTime) -> Mail {
     let asked = if by_an_admin {
         "An admin of your organization has started this for you."
@@ -53,7 +71,7 @@ fn letter(to: &ToRecover, by_an_admin: bool, link: String, now: OffsetDateTime) 
         "Someone asked to get back in with this address."
     };
     let needs = match to.needs {
-        None => "",
+        None | Some(RecoveryNeeds::AnInvitation) => "",
         Some(RecoveryNeeds::SecondStep) => {
             " You will also need the digits of your authenticator app, or one of your recovery codes."
         }
@@ -106,5 +124,17 @@ mod tests {
             assert_eq!(mail.to, "robin@example.com");
             assert_eq!(mail.good_until, Some(now + LINK_LASTS));
         }
+    }
+
+    #[test]
+    fn whoever_belongs_nowhere_is_sent_no_link() {
+        let mail = no_link(&ToRecover {
+            person: PersonId::new(),
+            address: "robin@example.com".to_owned(),
+            name: "Robin".to_owned(),
+            needs: Some(RecoveryNeeds::AnInvitation),
+        });
+        assert!(mail.link.is_none() && !mail.text.contains("://"));
+        assert!(mail.text.contains("An invitation is the way in"));
     }
 }

@@ -157,7 +157,6 @@ fn page_of(
         name: found.name,
         needs: found.needs,
         keys: KeysShown::of(keys),
-        begins_anew: found.begins_anew,
         takes_password: found.takes_password && found.address.is_some(),
         opens: found.opens,
         wrong,
@@ -218,10 +217,8 @@ pub struct Choice {
 const CHOOSE: &str = "Choose one of the two.";
 
 impl Choice {
-    /// Nobody chooses when there is one answer.
-    fn of(&self, found: &Recovering) -> Option<bool> {
+    fn keeps_old(&self) -> Option<bool> {
         match self.old.as_deref() {
-            _ if found.begins_anew => Some(false),
             Some("keep") => Some(true),
             Some("remove") => Some(false),
             _ => None,
@@ -235,7 +232,7 @@ pub async fn start<S: Storage>(
     Sent(here, choice): Sent<Choice>,
 ) -> Result<Response, Problem> {
     let (link, found) = enough(&app, &here, &link).await?;
-    let Some(keeps_old) = choice.of(&found) else {
+    let Some(keeps_old) = choice.keeps_old() else {
         let (name, message) = ("old", CHOOSE);
         return Err(Problem::Fields(vec![WrongField { name, message }]));
     };
@@ -316,7 +313,6 @@ impl<S: Storage> App<S> {
         means: NewMeans,
         keeps_old: bool,
     ) -> Result<OffsetDateTime, Problem> {
-        let keeps_old = found.keeps(keeps_old);
         let keys = keys_of(self, found).await?;
         let recovery = RecoverWith {
             link,
@@ -381,7 +377,6 @@ fn password_page_of(
         loses_step: found.loses_step(true, true),
         had_password: found.replaces_password(true),
         keys: KeysShown::of(keys),
-        begins_anew: found.begins_anew,
         old,
         wrong,
         wrong_old,
@@ -417,7 +412,7 @@ pub async fn password<S: Storage>(
     let Some(address) = found.address.clone() else {
         return Err(Problem::from(&MORE_NEEDED));
     };
-    let old = typed.choice.of(&found);
+    let old = typed.choice.keeps_old();
     let keys = keys_of(&app, &found).await?;
     let again = |wrong, wrong_old| {
         let link = link.clone();
