@@ -18,7 +18,8 @@ use std::time::Duration;
 
 use clap::Args;
 use hallkeep_core::{
-    Mail, MailSecurity, MailServer, OrganizationId, OwnMailServer, Postbox, Undelivered,
+    LETTERS_IN_A_DAY, MOST_LETTERS_IN_A_DAY, Mail, MailSecurity, MailServer, OrganizationId,
+    OwnMailServer, Postbox, Undelivered,
 };
 use hallkeep_keys::KeyRing;
 use lettre::Address;
@@ -28,6 +29,7 @@ use lettre::transport::smtp::client::{AsyncSmtpConnection, AsyncTokioStream, Tls
 use lettre::transport::smtp::commands;
 use lettre::transport::smtp::extension::{ClientId, Extension, MailParameter};
 use lettre::transport::smtp::response::Severity;
+use serde_json::json;
 use time::OffsetDateTime;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::time::timeout;
@@ -46,11 +48,27 @@ pub mod test_server;
 
 pub use letter::is_address;
 
-/// How long sending one letter takes at most. A mail server may keep whoever is new to it waiting for
-/// a while before it says anything.
-pub const LASTS: Duration = Duration::from_secs(45);
-/// The same while someone waits to hear whether it works, which is less than a request may take.
-const LASTS_WHILE_SOMEONE_WAITS: Duration = Duration::from_secs(10);
+/// How long sending one letter takes at most.
+#[derive(Clone, Copy, Debug)]
+pub struct Patience {
+    /// Until the mail server is ready for the letter. It may keep whoever is new to it waiting for a while
+    /// before it says anything.
+    ready: Duration,
+    /// From then on, until it says that it took the letter. Whoever does not wait for that does not know
+    /// whether it did, and some look at a letter for long.
+    taken: Duration,
+}
+
+/// Together less than a job may take.
+pub const PATIENT: Patience = Patience {
+    ready: Duration::from_secs(45),
+    taken: Duration::from_secs(60),
+};
+/// While someone waits to hear whether it works. Together less than a request may take.
+const WHILE_SOMEONE_WAITS: Patience = Patience {
+    ready: Duration::from_secs(9),
+    taken: Duration::from_secs(8),
+};
 /// The letter is sent by then, whatever comes of saying goodbye.
 const GOODBYE: Duration = Duration::from_secs(1);
 
@@ -111,6 +129,13 @@ pub struct MailSettings {
     /// A file with that in it.
     #[arg(long, env = "HALLKEEP_MAIL_SENDER_NAME_FILE", value_name = "FILE")]
     mail_sender_name_file: Option<PathBuf>,
+    /// How many invitations each organization may send through this mail server in a day, from 1 to
+    /// 100000. To one address it is 5, whatever this says. [default: 200]
+    #[arg(long, env = "HALLKEEP_MAIL_LETTERS_A_DAY", value_name = "NUMBER")]
+    mail_letters_a_day: Option<String>,
+    /// A file with that in it.
+    #[arg(long, env = "HALLKEEP_MAIL_LETTERS_A_DAY_FILE", value_name = "FILE")]
+    mail_letters_a_day_file: Option<PathBuf>,
 }
 
 /// A mail server with its password, so it has no `Debug`.
@@ -121,6 +146,31 @@ pub struct Opened {
 }
 
 impl MailSettings {
+    /// None when it is wrong.
+    pub fn letters_a_day(&self, faults: &mut Faults) -> Option<i64> {
+        let setting = Setting {
+            name: "How many invitations an organization may send in a day",
+            variable: "HALLKEEP_MAIL_LETTERS_A_DAY",
+            example: "",
+            given: self.mail_letters_a_day.as_deref(),
+            file: self.mail_letters_a_day_file.as_deref(),
+        };
+        let text = match setting.read() {
+            Ok(Some(text)) => text,
+            Ok(None) => return Some(LETTERS_IN_A_DAY),
+            Err(fault) => {
+                faults.add(fault);
+                return None;
+            }
+        };
+        let letters = text.parse().ok();
+        let letters = letters.filter(|number| (1..=MOST_LETTERS_IN_A_DAY).contains(number));
+        if letters.is_none() {
+            faults.add(format!("HALLKEEP_MAIL_LETTERS_A_DAY cannot be used. Give a number from 1 to {MOST_LETTERS_IN_A_DAY}, or leave it out for {LETTERS_IN_A_DAY}. [mail_letters_a_day_wrong]"));
+        }
+        letters
+    }
+
     /// None when something is wrong, and None in it when there is no mail server.
     pub fn read(&self, faults: &mut Faults) -> Option<Option<Opened>> {
         let mut is_wrong = false;
@@ -255,6 +305,7 @@ pub async fn test(
     settings: &MailSettings,
     address: &AddressSetting,
     to: &str,
+    json: bool,
 ) -> Result<String, String> {
     let mut faults = Faults::default();
     let own = settings.read(&mut faults);
@@ -275,6 +326,7 @@ pub async fn test(
         good_until: None,
     };
     match mailer.send(&mail).await {
+        Ok(()) if json => Ok(format!("{:#}", json!({ "address": mail.to, "sent": true }))),
         Ok(()) => Ok(format!(
             "The mail server took a letter for {}. Look whether it arrives, also where unwanted mail goes.",
             mail.to
@@ -339,6 +391,10 @@ pub enum NotSent {
     #[error("What answered is not a mail server, or one that Hallkeep cannot understand.")]
     NotUnderstood,
     #[error(
+        "The mail server ended the connection before it was given the letter. Look in its own log for why: it may not take mail from this machine, or not in this way on this port."
+    )]
+    HungUp,
+    #[error(
         "The mail server turned Hallkeep away before anything was sent ({0}). It may not take mail from this machine."
     )]
     TurnedAway(u16),
@@ -354,10 +410,19 @@ pub enum NotSent {
         "The mail server does not let Hallkeep send as the address that letters come from ({0}). Use an address that belongs to its login, or give it a login if it has none."
     )]
     Sender(u16),
+    #[error(
+        "The mail server does not pass letters on for Hallkeep ({0}). Give it a login if it has none, or have the mail server take letters for others from this machine."
+    )]
+    Relay(u16),
     #[error("The mail server does not take letters for this recipient ({0}).")]
     Recipient(u16),
     #[error("The mail server did not take the letter ({0}).")]
     Letter(u16),
+    /// It may have gone out, so it is not sent again and again.
+    #[error(
+        "The mail server was given the letter and did not say whether it took it. Look whether it arrived before you send it again, and in the mail server's own log for what went wrong."
+    )]
+    NotConfirmed,
     /// The letter itself is at fault, and no server would take it.
     #[error("The letter is for something that is no address, or that this mail server cannot use.")]
     NoAddress,
@@ -376,12 +441,15 @@ impl NotSent {
             Self::NoTls => "mail_no_tls",
             Self::NoStarttls => "mail_no_starttls",
             Self::NotUnderstood => "mail_not_understood",
+            Self::HungUp => "mail_hung_up",
             Self::TurnedAway(_) => "mail_turned_away",
             Self::NoLogin => "mail_no_login",
             Self::Login(_) => "mail_login_refused",
             Self::Sender(_) => "mail_sender_refused",
+            Self::Relay(_) => "mail_relay_refused",
             Self::Recipient(_) => "mail_recipient_refused",
             Self::Letter(_) => "mail_letter_refused",
+            Self::NotConfirmed => "mail_not_confirmed",
             Self::NoAddress => "mail_no_address",
         }
     }
@@ -450,8 +518,8 @@ impl Postbox for Post {
                     fix: "Give the login and the password again. If that does not help, tell whoever runs Hallkeep.".to_owned(),
                 }
             })?;
-            let within = LASTS_WHILE_SOMEONE_WAITS;
-            Ok(self.mailer.send_through(&opened, mail, within).await?)
+            let patience = WHILE_SOMEONE_WAITS;
+            Ok(self.mailer.send_through(&opened, mail, patience).await?)
         })
     }
 }
@@ -477,7 +545,7 @@ impl Mailer {
     /// Sends a letter through the installation's own mail server.
     pub async fn send(&self, mail: &Mail) -> Result<(), NotSent> {
         let own = self.own.as_ref().ok_or(NotSent::NoServer)?;
-        self.through(&self.anywhere, own, mail, LASTS).await
+        self.through(&self.anywhere, own, mail, PATIENT).await
     }
 
     /// The same through the one that an organization named.
@@ -485,9 +553,9 @@ impl Mailer {
         &self,
         opened: &Opened,
         mail: &Mail,
-        within: Duration,
+        patience: Patience,
     ) -> Result<(), NotSent> {
-        self.through(&self.outgoing, opened, mail, within).await
+        self.through(&self.outgoing, opened, mail, patience).await
     }
 
     async fn through(
@@ -495,7 +563,7 @@ impl Mailer {
         outgoing: &Outgoing,
         opened: &Opened,
         mail: &Mail,
-        within: Duration,
+        patience: Patience,
     ) -> Result<(), NotSent> {
         let is_over = |until| until <= OffsetDateTime::now_utc();
         if mail.good_until.is_some_and(is_over) {
@@ -504,14 +572,19 @@ impl Mailer {
             return Ok(());
         }
         let message = letter::write(&opened.server, mail).ok_or(NotSent::NoAddress)?;
-        let sent = async {
+        let ready = async {
             let mut connection = self.connect(outgoing, opened).await?;
-            let sent = hand_over(&mut connection, &message).await;
-            Ok((connection, sent?))
+            let taken = announce(&mut connection, &message).await;
+            if taken.is_err() {
+                // What it said is known, whatever it still says.
+                let _ = timeout(GOODBYE, connection.abort()).await;
+            }
+            taken.map(|()| connection)
         };
-        let (mut connection, ()) = timeout(within, sent)
-            .await
-            .map_err(|_| NotSent::TooSlow)??;
+        let ready = timeout(patience.ready, ready).await;
+        let mut connection = ready.map_err(|_| NotSent::TooSlow)??;
+        let taken = timeout(patience.taken, hand_over(&mut connection, &message)).await;
+        taken.unwrap_or(Err(NotSent::NotConfirmed))?;
         let _ = timeout(GOODBYE, connection.quit()).await;
         Ok(())
     }
@@ -584,8 +657,8 @@ impl Mailer {
     }
 }
 
-/// Gives a letter to a server that is ready for it.
-async fn hand_over(
+/// Says from whom and for whom a letter is, until the server is ready for it.
+async fn announce(
     connection: &mut AsyncSmtpConnection,
     message: &lettre::Message,
 ) -> Result<(), NotSent> {
@@ -595,23 +668,19 @@ async fn hand_over(
     if !envelope.from().is_none_or(is_ascii) || !envelope.to().iter().all(is_ascii) {
         let info = connection.server_info();
         if !info.supports_feature(Extension::SmtpUtfEight) {
-            connection.abort().await;
             return Err(NotSent::NoAddress);
         }
         parameters.push(MailParameter::SmtpUtfEight);
     }
     let sender = commands::Mail::new(envelope.from().cloned(), parameters);
     let taken = connection.command(sender).await;
-    if let Err(error) = taken {
-        connection.abort().await;
-        return Err(at(&error, NotSent::Sender));
-    }
+    taken.map_err(|error| at(&error, NotSent::Sender))?;
     for to in envelope.to() {
         let taken = connection.command(commands::Rcpt::new(to.clone(), Vec::new()));
-        if let Err(error) = taken.await {
-            connection.abort().await;
-            return Err(at(&error, NotSent::Recipient));
-        }
+        taken.await.map_err(|error| match error.status() {
+            Some(answer) => at_recipient(answer.into(), &words_of(&error)),
+            None => at(&error, NotSent::Recipient),
+        })?;
     }
     // An answer of another kind than the one that belongs here is to something else.
     let ready = connection.command(commands::Data).await;
@@ -619,12 +688,56 @@ async fn hand_over(
     if ready.code().severity != Severity::PositiveIntermediate {
         return Err(NotSent::NotUnderstood);
     }
-    let taken = connection.message(&message.formatted()).await;
-    let taken = taken.map_err(|error| at(&error, NotSent::Letter))?;
-    if taken.code().severity != Severity::PositiveCompletion {
-        return Err(NotSent::NotUnderstood);
-    }
     Ok(())
+}
+
+/// Gives a letter to a server that is ready for it. From the first line on nobody but the server can know
+/// whether it has the letter, so only a clear answer is taken for a yes or a no.
+async fn hand_over(
+    connection: &mut AsyncSmtpConnection,
+    message: &lettre::Message,
+) -> Result<(), NotSent> {
+    let taken = connection.message(&message.formatted()).await;
+    match taken {
+        Ok(answer) if answer.code().severity == Severity::PositiveCompletion => Ok(()),
+        Ok(_) => Err(NotSent::NotConfirmed),
+        Err(error) => Err(error.status().map_or(NotSent::NotConfirmed, |answer| {
+            NotSent::Letter(answer.into())
+        })),
+    }
+}
+
+/// What a server said with the number of its answer.
+fn words_of(error: &SmtpError) -> String {
+    let said = error.source().map(ToString::to_string);
+    said.unwrap_or_default().to_lowercase()
+}
+
+/// Whom a refusal of a recipient is about. Many servers say only here that they do not let Hallkeep send,
+/// or not as this sender, and that is so for every letter. They tell it by a second number (RFC 3463) or in
+/// words, and some by neither: then it is about the recipient.
+fn at_recipient(answer: u16, said: &str) -> NotSent {
+    // An address in it can hold any word.
+    let words: Vec<_> = said
+        .split_whitespace()
+        .filter(|word| !word.contains('@'))
+        .collect();
+    let second = words.first().copied().unwrap_or_default();
+    let words = words.join(" ");
+    let has = |some: &[&str]| some.iter().any(|one| words.contains(one));
+    let is_of = |some: &[&str]| some.iter().any(|one| second.starts_with(one));
+    if has(&["sender address rejected"]) || matches!(second, "5.1.7" | "5.1.8") {
+        NotSent::Sender(answer)
+    } else if has(&["recipient address rejected", "user unknown"]) || is_of(&["5.1.", "5.2."]) {
+        NotSent::Recipient(answer)
+    } else if has(&["relay", "authentication required"])
+        || is_of(&["5.7."])
+        || matches!(answer, 530 | 535 | 554)
+    {
+        NotSent::Relay(answer)
+    } else {
+        NotSent::Recipient(answer)
+    }
 }
 
 /// What went wrong at a step, whose name takes the number that the server answered.
@@ -632,10 +745,17 @@ fn at(error: &SmtpError, step: fn(u16) -> NotSent) -> NotSent {
     if let Some(answer) = error.status() {
         return step(answer.into());
     }
+    if error.is_response() && words_of(error) == "incomplete response" {
+        return NotSent::HungUp;
+    }
     if error.is_response() || error.is_client() {
         return NotSent::NotUnderstood;
     }
-    not_reached(why(error))
+    match not_reached(why(error)) {
+        // It was, since there is a connection.
+        NotSent::NotReached => NotSent::HungUp,
+        other => other,
+    }
 }
 
 fn not_reached(why: NotTaken) -> NotSent {
@@ -733,7 +853,7 @@ mod tests {
     use hallkeep_core::Mail;
     use time::Duration as Span;
 
-    use super::test_server::{Answers, Security, TestServer};
+    use super::test_server::{Answers, HANGS_UP, HANGS_UP_IN_THE_LETTER, Security, TestServer};
     use super::*;
     use crate::outgoing::OutgoingSettings;
 
@@ -873,6 +993,14 @@ mod tests {
             ),
             (
                 Answers {
+                    recipient: "554 5.7.1 <robin@example.com>: Relay access denied",
+                    ..usual()
+                },
+                NotSent::Relay(554),
+                false,
+            ),
+            (
+                Answers {
                     recipient: "450 later",
                     ..usual()
                 },
@@ -951,7 +1079,7 @@ mod tests {
         for host in ["localhost", "127.0.0.1", "[::ffff:127.0.0.1]", "2130706433"] {
             let mut theirs = opened(&server, MailSecurity::None);
             theirs.server.host = host.to_owned();
-            let sent = mailer.send_through(&theirs, &mail(), LASTS).await;
+            let sent = mailer.send_through(&theirs, &mail(), PATIENT).await;
             assert_eq!(sent, Err(NotSent::NotPublic), "{host}");
         }
         assert_eq!(server.connections(), 0);
@@ -993,8 +1121,11 @@ mod tests {
             NotSent::TurnedAway(554),
             NotSent::NoLogin,
             NotSent::Sender(550),
+            NotSent::HungUp,
+            NotSent::Relay(554),
             NotSent::Recipient(550),
             NotSent::Letter(552),
+            NotSent::NotConfirmed,
             NotSent::NoAddress,
         ] {
             let told = told(why);
@@ -1047,8 +1178,11 @@ mod tests {
         let own = opened(&silent, MailSecurity::None);
         let allowed = OutgoingSettings::of("127.0.0.0/8, ::1").read(&mut Faults::default());
         let mailer = Mailer::new(None, &allowed.unwrap(), "login.example.com".to_owned());
-        let within = Duration::from_millis(300);
-        let sent = mailer.send_through(&own, &mail(), within).await;
+        let patience = Patience {
+            ready: Duration::from_millis(300),
+            ..PATIENT
+        };
+        let sent = mailer.send_through(&own, &mail(), patience).await;
         assert_eq!(sent, Err(NotSent::TooSlow));
 
         let line = format!("220-{}\r\n", "a".repeat(70));
@@ -1058,8 +1192,160 @@ mod tests {
         };
         let endless = TestServer::start(Security::None, answers).await;
         let own = opened(&endless, MailSecurity::None);
-        let sent = mailer.send_through(&own, &mail(), LASTS).await;
+        let sent = mailer.send_through(&own, &mail(), PATIENT).await;
         assert_eq!(sent, Err(NotSent::NotUnderstood));
+    }
+
+    /// It may have sent the letter on, so that is neither a no nor a silence.
+    #[tokio::test]
+    async fn a_letter_that_was_given_and_not_confirmed_may_have_gone() {
+        for (letter, takes, given) in [
+            (HANGS_UP, 0, 1),
+            (HANGS_UP_IN_THE_LETTER, 0, 0),
+            ("250 taken", 3000, 1),
+            ("354 go on", 0, 1),
+            ("what", 0, 1),
+        ] {
+            let answers = Answers {
+                letter,
+                takes: Duration::from_millis(takes),
+                ..Answers::default()
+            };
+            let server = TestServer::start(Security::None, answers).await;
+            let own = opened(&server, MailSecurity::None);
+            let patience = Patience {
+                ready: Duration::from_secs(20),
+                taken: Duration::from_millis(500),
+            };
+            let (mailer, mail) = (mailer(None, None), mail());
+            let sent = mailer.through(&mailer.anywhere, &own, &mail, patience);
+            assert_eq!(sent.await, Err(NotSent::NotConfirmed), "{letter} {takes}");
+            assert_eq!(server.given(), given, "{letter} {takes}");
+        }
+        assert!(!NotSent::NotConfirmed.is_refusal());
+    }
+
+    /// What it said counts, also when it says nothing more.
+    #[tokio::test]
+    async fn a_mail_server_that_hangs_up_or_falls_silent_after_a_no_is_understood() {
+        for (answers, expected) in [
+            (
+                Answers {
+                    greeting: HANGS_UP,
+                    ..Answers::default()
+                },
+                NotSent::HungUp,
+            ),
+            (
+                Answers {
+                    sender: HANGS_UP,
+                    ..Answers::default()
+                },
+                NotSent::HungUp,
+            ),
+            (
+                Answers {
+                    data: HANGS_UP,
+                    ..Answers::default()
+                },
+                NotSent::HungUp,
+            ),
+            (
+                Answers {
+                    recipient: "550 no",
+                    bye: "",
+                    ..Answers::default()
+                },
+                NotSent::Recipient(550),
+            ),
+        ] {
+            let server = TestServer::start(Security::None, answers).await;
+            let own = opened(&server, MailSecurity::None);
+            let patience = Patience {
+                ready: Duration::from_secs(10),
+                ..PATIENT
+            };
+            let (mailer, mail) = (mailer(None, None), mail());
+            let sent = mailer.through(&mailer.anywhere, &own, &mail, patience);
+            assert_eq!(sent.await, Err(expected), "{answers:?}");
+        }
+    }
+
+    #[test]
+    fn a_refusal_at_the_recipient_is_about_whom_it_says() {
+        for (answer, said, expected) in [
+            // As Postfix, Exim, Sendmail and Exchange say it.
+            (
+                454,
+                "4.7.1 <robin@example.com>: Relay access denied",
+                NotSent::Relay(454),
+            ),
+            (
+                554,
+                "5.7.1 <robin@example.com>: Relay access denied",
+                NotSent::Relay(554),
+            ),
+            (
+                554,
+                "5.7.1 <host[10.0.0.5]>: Client host rejected: Access denied",
+                NotSent::Relay(554),
+            ),
+            (550, "relay not permitted", NotSent::Relay(550)),
+            (
+                550,
+                "5.7.1 <robin@example.com>... Relaying denied",
+                NotSent::Relay(550),
+            ),
+            (
+                550,
+                "5.7.54 SMTP; Unable to relay recipient in non-accepted domain",
+                NotSent::Relay(550),
+            ),
+            (530, "Authentication required", NotSent::Relay(530)),
+            (554, "no", NotSent::Relay(554)),
+            (
+                553,
+                "5.7.1 <a@example.com>: Sender address rejected: not owned by user",
+                NotSent::Sender(553),
+            ),
+            (
+                550,
+                "5.1.8 <a@example.com>: Sender address rejected: Domain not found",
+                NotSent::Sender(550),
+            ),
+            (550, "5.1.8 bad sender", NotSent::Sender(550)),
+            (
+                550,
+                "5.1.1 <robin@relay.example.com>: Recipient address rejected: User unknown",
+                NotSent::Recipient(550),
+            ),
+            (
+                554,
+                "5.7.1 <robin@example.com>: Recipient address rejected: Access denied",
+                NotSent::Recipient(554),
+            ),
+            (
+                450,
+                "4.2.0 <robin@example.com>: Recipient address rejected: Greylisted",
+                NotSent::Recipient(450),
+            ),
+            (552, "5.2.2 mailbox full", NotSent::Recipient(552)),
+            (
+                550,
+                "<robin@relay.example.com> is not here",
+                NotSent::Recipient(550),
+            ),
+            (550, "", NotSent::Recipient(550)),
+        ] {
+            assert_eq!(
+                at_recipient(answer, &said.to_lowercase()),
+                expected,
+                "{said}"
+            );
+        }
+        for ours in [NotSent::Relay(554), NotSent::Sender(550)] {
+            assert!(!ours.is_refusal(), "{ours}");
+        }
     }
 
     fn settings(given: &[(&str, &str)]) -> MailSettings {
@@ -1082,6 +1368,30 @@ mod tests {
             mail_sender_file: None,
             mail_sender_name: given("sender_name"),
             mail_sender_name_file: None,
+            mail_letters_a_day: given("letters"),
+            mail_letters_a_day_file: None,
+        }
+    }
+
+    #[test]
+    fn whoever_runs_it_says_how_many_letters_an_organization_sends() {
+        for (given, expected) in [
+            (vec![], Some(200)),
+            (vec![("letters", " ")], Some(200)),
+            (vec![("letters", "1")], Some(1)),
+            (vec![("letters", "100000")], Some(100_000)),
+            (vec![("letters", "0")], None),
+            (vec![("letters", "100001")], None),
+            (vec![("letters", "many")], None),
+        ] {
+            let mut faults = Faults::default();
+            let read = settings(&given).letters_a_day(&mut faults);
+            assert_eq!(read, expected, "{given:?}");
+            let said = faults.to_string();
+            assert_eq!(
+                said.contains("[mail_letters_a_day_wrong]"),
+                expected.is_none()
+            );
         }
     }
 

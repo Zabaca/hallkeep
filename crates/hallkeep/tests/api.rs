@@ -3334,7 +3334,7 @@ async fn the_password_of_a_mail_server_is_never_shown_or_sent_elsewhere() {
     let test = format!("{mail}/test");
     let to = |to: &str| json!({ "address": to });
     let none = api.post(&test, to("robin@example.com"), &agent).await;
-    assert_eq!(none.problem(), "mail_settings_not_found");
+    assert_eq!(none.problem(), "no_own_mail_server");
 
     let secret = "correct-horse-battery";
     let new = json!({

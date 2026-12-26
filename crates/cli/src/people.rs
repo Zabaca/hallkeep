@@ -195,7 +195,8 @@ pub(crate) async fn membership(server: &Server, command: &Membership) -> Done {
             let body = some_of(body, "--name")?;
             let id = person_id(server, person).await?;
             let ask = Ask::patch(&["people", &id], body).if_version(version.if_version);
-            Ok(Said::new(server.ask(ask).await?, |person| {
+            let changed = server.ask(ask).await.map_err(Problem::by_flags)?;
+            Ok(Said::new(changed, |person| {
                 let [name, address, version] =
                     ["/name", "/address", "/version"].map(|at| text(person, at));
                 format!("They are {name} with the address {address} now, at version {version}.")
@@ -327,16 +328,16 @@ fn about_invitation(one: &Value) -> String {
     let groups = Some(group_names(one)).filter(|groups| !groups.is_empty());
     let mut about = vec![
         ("State", text(one, "/state")),
+        ("Why", with_commands(&text(one, "/why"))),
         ("Role", text(one, "/role")),
         ("Groups", groups.unwrap_or_else(|| "none".to_owned())),
         ("Letter", letter(one)),
+        ("Why", with_commands(&text(one, "/letter/why"))),
         ("Until", time(one, "/expires_at")),
         ("Id", text(one, "/id")),
     ];
-    let why = text(one, "/letter/why");
-    if !why.is_empty() {
-        about.push(("Why", with_commands(&why)));
-    }
+    // Each stands under what it is about, when there is one.
+    about.retain(|(name, why)| *name != "Why" || !why.is_empty());
     format!("{}\n{}", text(one, "/address"), pairs(&about))
 }
 

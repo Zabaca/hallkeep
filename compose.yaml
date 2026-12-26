@@ -19,6 +19,16 @@ services:
       HALLKEEP_KEY_RING_FILE: /var/lib/hallkeep/key-ring
       # For the command: docker compose exec -e HALLKEEP_KEY hallkeep hallkeep whoami
       HALLKEEP_SERVER: http://localhost:8080
+      # The mail server that invitations go through, from this terminal or from a file called .env beside
+      # this one. Without HALLKEEP_MAIL_HOST there is none, and links are passed on by hand.
+      HALLKEEP_MAIL_HOST: ${HALLKEEP_MAIL_HOST:-}
+      HALLKEEP_MAIL_PORT: ${HALLKEEP_MAIL_PORT:-}
+      HALLKEEP_MAIL_SECURITY: ${HALLKEEP_MAIL_SECURITY:-}
+      HALLKEEP_MAIL_LOGIN: ${HALLKEEP_MAIL_LOGIN:-}
+      HALLKEEP_MAIL_PASSWORD: ${HALLKEEP_MAIL_PASSWORD:-}
+      HALLKEEP_MAIL_SENDER: ${HALLKEEP_MAIL_SENDER:-}
+      HALLKEEP_MAIL_SENDER_NAME: ${HALLKEEP_MAIL_SENDER_NAME:-}
+      HALLKEEP_MAIL_LETTERS_A_DAY: ${HALLKEEP_MAIL_LETTERS_A_DAY:-}
     # Only for this machine. If another program has the port: HALLKEEP_PORT=8090 docker compose up
     ports: ["127.0.0.1:${HALLKEEP_PORT:-8080}:8080"]
     volumes: ["key-ring:/var/lib/hallkeep:ro"]

@@ -3,15 +3,14 @@
 use axum::http::Method;
 use hallkeep_core::{
     GroupId, INVITATION_LASTS, Invitation, InvitationFailure, InvitationFilter, InvitationId,
-    InvitationKind, InvitationState, LETTERS_IN_A_DAY, LETTERS_TO_ONE_IN_A_DAY, Letter, Made, Mail,
-    MailRoute, MemberChange, MembershipId, NewInvitation, NewLink, NotSentWhy, OPEN_INVITATIONS,
-    Permission, Role, Sending, Thing, Through, Whose,
+    InvitationKind, InvitationState, LETTERS_TO_ONE_IN_A_DAY, Letter, Made, Mail, MailRoute,
+    MemberChange, MembershipId, Named, NewInvitation, NewLink, NotSentWhy, OPEN_INVITATIONS,
+    Permission, Role, Sending, Thing, Through, Whose, day_and_time,
 };
 use hallkeep_keys::{RandomToken, TokenKind, letter, own_letter};
 use serde::Serialize;
 use serde_json::Value;
 use time::OffsetDateTime;
-use time::macros::format_description;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -77,7 +76,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<InvitationMade>(),
             invite,
         )
-        .more("The link is sent to the address when there is a mail server, and otherwise it is in this answer, to be passed on. Whoever has it can join with it, so pass it on only to the person it is for. Nobody invites as a role above their own. The link stops working when whoever made it may no longer give what it gives. Whether the address belongs to somebody in another organization is never said.")
+        .more("The link is sent to the address when there is a mail server, and otherwise it is in this answer, to be passed on. Whoever has it can join with it, so pass it on only to the person it is for. Nobody invites as a role above their own. The link stops working when whoever made it may no longer give what it gives. Whether the address belongs to somebody in another organization is never said. An organization can have 500 open invitations. Through the mail server of whoever runs Hallkeep it can send 200 letters in a day, or as many as they set, and 5 of those to one address. Links that are passed on by hand and a mail server of the organization's own have no limit but the first.")
         .takes::<PersonToInvite>()
         .creates(),
         Route::inside(
@@ -142,6 +141,10 @@ pub struct InvitationShown {
     role: RoleShown,
     groups: Vec<Short>,
     state: InvitationStateShown,
+    /// Why its link does not work although nobody ended it, with what to do. Null for all but a suspended
+    /// one.
+    #[schema(required = true, example = json!(null))]
+    why: Option<String>,
     /// When it was accepted or ended. Null for the others.
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, required = true, format = DateTime, example = json!(null))]
@@ -166,8 +169,7 @@ pub struct InvitationShown {
 pub enum InvitationStateShown {
     /// Its link works.
     Open,
-    /// Its link does not work, because whoever invited may not give this any more. Send it again to make
-    /// it yours.
+    /// Its link does not work, because whoever invited may not give this any more.
     Suspended,
     Accepted,
     /// Somebody ended it, or sent it again, which made another.
@@ -274,6 +276,7 @@ impl From<Invitation> for InvitationShown {
             match why {
             NotSentWhy::Said(said) => said,
             NotSentWhy::Installation => "Something is wrong with the mail server of whoever runs Hallkeep. Tell them. Until it works, send the invitation again with \"send\": false, and pass the link on by hand.".to_owned(),
+            NotSentWhy::InstallationUnsure => "The mail server of whoever runs Hallkeep was given this letter and did not say whether it took it, so it may have arrived. Ask the person before you send it again, and tell whoever runs Hallkeep.".to_owned(),
             NotSentWhy::InstallationRefused => "The mail server of whoever runs Hallkeep did not take this letter. Check the address. If it is right, tell them, or send the invitation again with \"send\": false, and pass the link on by hand.".to_owned(),
         }
         };
@@ -283,6 +286,8 @@ impl From<Invitation> for InvitationShown {
             Sending::Sent(at) => (Some(LetterState::Sent), Some(at), None),
             Sending::NotSent { why: said } => (Some(LetterState::NotSent), None, said.map(why)),
         };
+        let suspended = "Whoever invited may not give this any more, so the link does not work. Send the invitation again, which makes it yours, or end it.";
+        let is_suspended = one.state == InvitationState::Suspended;
         let groups = one.groups.into_iter();
         Self {
             id: one.id.as_uuid(),
@@ -293,6 +298,7 @@ impl From<Invitation> for InvitationShown {
                 .map(|group| Short::of(group, GroupId::as_uuid))
                 .collect(),
             state,
+            why: is_suspended.then(|| suspended.to_owned()),
             over_at,
             letter: letter.map(|state| LetterShown {
                 state,
@@ -447,20 +453,23 @@ fn write<S>(
 ) -> Mail {
     // What they are called was chosen by whoever invites, and the letter comes from Hallkeep.
     let title = Some(who.organization.title.as_str()).filter(|title| !could_be_a_link(title));
-    let title = title.unwrap_or("an organization");
     let name = Some(who.name.as_str()).filter(|name| !could_be_a_link(name));
-    let invites = match (call.by.through(), name) {
-        (Through::Session { .. }, Some(name)) => format!("{name} invites you to join {title}."),
+    let invites = match (call.by.through(), name, title) {
+        (Through::Session { .. }, Some(name), title) => {
+            let title = title.unwrap_or("an organization");
+            format!("{name} invites you to join {title}.")
+        }
         // The name of a program says nothing to whoever gets this.
-        _ => format!("You are invited to join {title}."),
+        (_, _, Some(title)) => format!("{title} invites you to join."),
+        _ => "You are invited to join an organization.".to_owned(),
     };
-    let day = format_description!("[day padding:none] [month repr:long] [year] at [hour]:[minute]");
-    let day = until.format(day).unwrap_or_default();
+    let title = title.unwrap_or("an organization");
+    let until_when = day_and_time(until);
     Mail {
         to: to.to_owned(),
         subject: format!("Join {title}"),
         text: format!(
-            "{invites}\n\nThe link below works once, until {day} UTC. Whoever has it can join in your place, so do not pass it on.\n\nIf you do not know what this is about, you need not do anything."
+            "{invites}\n\nThe link below works once, until {until_when}. Whoever has it can join in your place, so do not pass it on.\n\nIf you do not know what this is about, you need not do anything."
         ),
         code: None,
         link: Some((format!("Join {title}"), address)),
@@ -468,7 +477,13 @@ fn write<S>(
     }
 }
 
-fn made(one: Invitation, shown: Option<String>, before: bool) -> InvitationMade {
+/// `left` is whoever belonged here with this address before.
+fn made(
+    one: Invitation,
+    shown: Option<String>,
+    before: bool,
+    left: Option<Named<MembershipId>>,
+) -> InvitationMade {
     let is_by_hand = one.sending == Sending::ByHand;
     let note = match (is_by_hand, before) {
         (true, false) => Note::new(
@@ -487,11 +502,27 @@ fn made(one: Invitation, shown: Option<String>, before: bool) -> InvitationMade 
             "Read the invitation again to see in \"letter\" whether the mail server took it.",
         ),
     };
+    let begins_again = left.map(|left| {
+        Note::new(
+            "begins_again",
+            format!("{} belonged here with this address and has left. If they sign in as they did then, that place begins again, with nothing but what this invitation gives.", left.name),
+            "Tell them to sign in with the passkey that they had. If they make a new one, your apps take them for somebody new, and whoever runs Hallkeep has to say again whose the address is.",
+        )
+    });
     InvitationMade {
         invitation: one.into(),
         link: shown.filter(|_| is_by_hand && !before),
-        notes: vec![note],
+        notes: [note].into_iter().chain(begins_again).collect(),
     }
+}
+
+/// Asked before anything is made, so that a link which was made is always shown.
+async fn who_left<S: Storage>(
+    call: &Call<S>,
+    address: &str,
+) -> Result<Option<Named<MembershipId>>, Problem> {
+    let left = call.storage.who_left(&call.by, address).await;
+    left.map_err(failed)
 }
 
 async fn invite<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
@@ -507,6 +538,7 @@ async fn invite<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     });
     let send = body.may("send", flag);
     let address = body.done(address)?;
+    let left = who_left(&call, &address).await?;
     let link = link(&call, &address, send).await?;
     let new = NewInvitation {
         address,
@@ -520,7 +552,7 @@ async fn invite<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     // Nothing else that this names can be missing.
     let done = done.map_err(|error| failed(error).at("groups"))?;
     let before = matches!(done, Made::Before(_));
-    let shown = made(done.into_inner(), link.shown, before);
+    let shown = made(done.into_inner(), link.shown, before, left);
     Ok(Answer::made(&shown, before))
 }
 
@@ -531,10 +563,11 @@ async fn invite_again<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> 
     body.done(Some(()))?;
     let was = call.storage.invitation(&call.by, id, call.now).await;
     let was = was.map_err(failed)?;
+    let left = who_left(&call, &was.address).await?;
     let link = link(&call, &was.address, send).await?;
     let again = call.storage.invite_again(&call.by, id, &link.new, call.now);
     let again = again.await.map_err(failed)?;
-    Ok(Answer::of(&made(again, link.shown, false)))
+    Ok(Answer::of(&made(again, link.shown, false, left)))
 }
 
 async fn end<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
@@ -595,12 +628,12 @@ impl From<InvitationFailure> for Problem {
                 format!("The organization has {OPEN_INVITATIONS} open invitations, which is the most there can be. Nobody was invited."),
                 "End those that nobody waits for. \"GET /api/v1/organizations/{organization}/invitations?state=open\" lists them.",
             ),
-            InvitationFailure::TooManyLetters => Self {
+            InvitationFailure::TooManyLetters(most) => Self {
                 retry_after: Some(60 * 60),
                 ..Self::new(
                     Code::TooManyLetters,
-                    format!("The organization has had {LETTERS_IN_A_DAY} letters sent within a day through the mail server of whoever runs Hallkeep. Nobody was invited."),
-                    "Go on tomorrow, pass the link on by hand with \"send\": false, or name a mail server of your own, which has no such limit.",
+                    format!("The organization has had {most} letters sent within a day through the mail server of whoever runs Hallkeep. Nobody was invited."),
+                    "Go on tomorrow, pass the link on by hand with \"send\": false, or name a mail server of your own, which has no such limit. Whoever runs Hallkeep can allow more.",
                 )
             },
             InvitationFailure::TooManyLettersToOne => Self {

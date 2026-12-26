@@ -11,7 +11,7 @@ mod support;
 use std::time::Duration;
 
 use aws_lc_rs::digest::{SHA256, digest};
-use mail_server::{Answers, Security, TestServer};
+use mail_server::{Answers, HANGS_UP, Security, TestServer};
 use reqwest::Url;
 use serde_json::{Value, json};
 use support::{Browser, ISSUER, Page, Passkey, SESSION, Server, altered, link_in, run, text};
@@ -290,6 +290,217 @@ async fn an_app_is_told_what_its_organization_shows() {
     server.database.run(shown_now).await;
     let told = app.opened_by(&mut browser).await;
     assert_eq!(shown(&told), (json!("Work Sam"), json!("work@example.com")));
+}
+
+/// Without a mail server: whoever comes back is offered the way that begins their membership again, and
+/// whoever takes the other is not at a dead end.
+#[tokio::test]
+async fn whoever_comes_back_is_asked_to_be_who_they_were() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    let app = App::add(&mut owner).await;
+    let sam = || json!({ "address": SAM, "name": "Sam Ito", "groups": ["staff"], "send": false });
+    let link = invite(&mut owner, sam()).await;
+    let mut sams = server.browser();
+    let mut passkey = Passkey::new();
+    let done = sams.make(&link, called("Sam Ito"), &mut passkey).await;
+    assert_eq!(done.onward(), "/");
+    let vouch = ["vouch", SAM, "--yes", "--json"];
+    let (good, said) = run(&server.database, &vouch);
+    assert!(good, "{said}");
+    let said: Value = serde_json::from_str(&said).unwrap();
+    let person = json!({ "name": "Sam Ito", "organizations": ["northwind-dental"] });
+    let expected = json!({ "address": SAM, "person": person, "counts": true, "changed": true });
+    assert_eq!(said, expected);
+    let first = app.opened_by(&mut sams).await;
+
+    let leaves = async |owner: &mut Browser| {
+        let people = owner.get(&format!("{HERE}/people")).await.json();
+        let people = people["items"].as_array().unwrap().clone();
+        let is_here = |one: &&Value| one["address"] == SAM && one["ended_at"].is_null();
+        let id = people.iter().find(is_here).unwrap()["id"].clone();
+        let id = id.as_str().unwrap();
+        let ended = owner.delete(&format!("{HERE}/people/{id}")).await;
+        assert_eq!(ended.status, 200, "{}", ended.body);
+        let made = owner.post(&format!("{HERE}/invitations"), &sam()).await;
+        assert_eq!(made.status, 201, "{}", made.body);
+        let made = made.json();
+        let notes = made["notes"].as_array().unwrap();
+        let note = notes.iter().find(|note| note["code"] == "begins_again");
+        let note = note.unwrap()["detail"].as_str().unwrap();
+        assert!(note.starts_with("Sam Ito belonged here"), "{note}");
+        let link = made["link"].as_str().unwrap();
+        link.strip_prefix(ISSUER).unwrap().to_owned()
+    };
+    let link = leaves(&mut owner).await;
+    let mut browser = server.browser();
+    let page = browser.get(&link).await;
+    let at = |text: &str| {
+        page.body
+            .find(text)
+            .unwrap_or_else(|| panic!("{}", page.body))
+    };
+    assert!(at("Sign in to join") < at("I cannot sign in that way any more"));
+    assert!(at("I cannot sign in that way any more") < at("Make your passkey"));
+    let sign_in = format!("form={}", page.form_token());
+    let to = browser.submit(&format!("{link}/sign-in"), sign_in).await;
+    let back = browser.sign_in(&to.onward(), &mut passkey).await.onward();
+    let page = browser.get(&back).await;
+    let joined = press_join(&mut browser, &place_of(&page), &page).await;
+    assert_eq!(joined.onward(), "/");
+    let again = app.opened_by(&mut browser).await;
+    assert_eq!(
+        (&again["sub"], &again["email"]),
+        (&first["sub"], &json!(SAM))
+    );
+
+    // The next time their passkey is lost.
+    let link = leaves(&mut owner).await;
+    let mut browser = server.browser();
+    let new = browser
+        .make(&link, called("Sam Ito"), &mut Passkey::new())
+        .await;
+    assert_eq!(new.onward(), "/");
+    assert_eq!(app.opened_by(&mut browser).await.get("email"), None);
+    let (good, said) = run(&server.database, &vouch);
+    let refused: Value = serde_json::from_str(&said).unwrap();
+    assert!(!good && refused["code"] == "address_taken", "{said}");
+    let fix = refused["fix"].as_str().unwrap();
+    assert!(
+        fix.contains("hallkeep vouch sam@example.com --take-back"),
+        "{fix}"
+    );
+    let (good, said) = run(&server.database, &["vouch", SAM, "--take-back", "--json"]);
+    let said: Value = serde_json::from_str(&said).unwrap();
+    assert!(good && said["counts"] == false, "{said}");
+    let (good, said) = run(&server.database, &vouch);
+    assert!(good, "{said}");
+    let told = app.opened_by(&mut browser).await;
+    assert_eq!(told["email"], SAM);
+    assert_ne!(told["sub"], first["sub"]);
+
+    // Of an address that is known elsewhere only, nothing is said.
+    let elsewhere = "kim@example.com";
+    let create = ["organization", "create", "Southwind", "--owner", elsewhere];
+    let link = link_in(&run(&server.database, &create).1).unwrap();
+    let kim = server
+        .browser()
+        .make(&link, called("Kim"), &mut Passkey::new())
+        .await;
+    assert_eq!(kim.onward(), "/");
+    let kim = json!({ "address": elsewhere, "send": false });
+    let made = owner.post(&format!("{HERE}/invitations"), &kim).await;
+    assert!(!made.body.contains("begins_again"), "{}", made.body);
+}
+
+/// Waits until an invitation says this.
+async fn says(owner: &mut Browser, id: &str, what: &str) -> Value {
+    let mut body = String::new();
+    for _ in 0..600 {
+        let one = owner.get(&format!("{HERE}/invitations/{id}")).await;
+        if one.body.contains(what) {
+            return one.json();
+        }
+        body = one.body;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("{body}");
+}
+
+/// The mail server is given each letter, and hangs up before it says that it took it.
+#[tokio::test]
+async fn a_letter_that_may_have_arrived_is_not_sent_every_few_minutes() {
+    let answers = Answers {
+        letter: HANGS_UP,
+        ..Answers::default()
+    };
+    let mail = TestServer::start(Security::None, answers).await;
+    let server = Server::start_with(Some(mail.port)).await;
+    let (mut owner, _) = server.set_up().await;
+    let made = owner
+        .post(&format!("{HERE}/invitations"), &json!({ "address": SAM }))
+        .await;
+    let id = made.json()["id"].as_str().unwrap().to_owned();
+    let one = says(&mut owner, &id, "it may have arrived").await;
+    assert_eq!(one["letter"]["state"], "waiting");
+    let waits =
+        "SELECT (next_at - now()) > interval '110 minutes' FROM jobs WHERE kind = 'send_mail'";
+    assert_eq!(server.database.value(waits).await, "true");
+    // The next one goes out all the same.
+    mail.answer(Answers::default());
+    let kim = json!({ "address": "kim@example.com" });
+    owner.post(&format!("{HERE}/invitations"), &kim).await;
+    link_in_letter(&mail, 1).await;
+    assert_eq!(mail.given(), 2);
+    let due = "UPDATE jobs SET next_at = now() WHERE done_at IS NULL AND kind = 'send_mail'";
+    server.database.run(due).await;
+    let one = says(&mut owner, &id, "\"sent\"").await;
+    assert_eq!(one["letter"]["why"], Value::Null);
+    assert_eq!(mail.given(), 3);
+}
+
+/// Whoever invited lost the right to before the letter went out.
+#[tokio::test]
+async fn a_letter_with_a_link_that_does_not_work_is_not_sent() {
+    let busy = Answers {
+        greeting: "421 later",
+        ..Answers::default()
+    };
+    let mail = TestServer::start(Security::None, busy).await;
+    let server = Server::start_with(Some(mail.port)).await;
+    let (mut owner, _) = server.set_up().await;
+    let key = json!({ "agent": "nightly", "role": "admin", "expires_in_days": 1 });
+    let key = owner.post(&format!("{HERE}/keys"), &key).await;
+    assert_eq!(key.status, 201, "{}", key.body);
+    let key = key.json();
+    let secret = key["secret"].as_str().unwrap();
+    let mut agent = server
+        .browser()
+        .with("authorization", &format!("Bearer {secret}"));
+    let mut ids = Vec::new();
+    for address in [SAM, "kim@example.com"] {
+        let made = agent
+            .post(
+                &format!("{HERE}/invitations"),
+                &json!({ "address": address }),
+            )
+            .await;
+        assert_eq!(made.status, 201, "{}", made.body);
+        ids.push(made.json()["id"].as_str().unwrap().to_owned());
+    }
+    let one = says(
+        &mut owner,
+        &ids[0],
+        "Something is wrong with the mail server",
+    )
+    .await;
+    assert_eq!((&one["state"], &one["why"]), (&json!("open"), &Value::Null));
+    let ended = owner
+        .delete(&format!("{HERE}/keys/{}", key["id"].as_str().unwrap()))
+        .await;
+    assert_eq!(ended.status, 200, "{}", ended.body);
+    mail.answer(Answers::default());
+    let due = "DELETE FROM silent_lines; UPDATE jobs SET next_at = now() WHERE done_at IS NULL";
+    server.database.run(due).await;
+    for id in &ids {
+        let one = says(&mut owner, id, "so the letter with the link was not sent").await;
+        assert_eq!(
+            (&one["state"], &one["letter"]["state"]),
+            (&json!("suspended"), &json!("not_sent"))
+        );
+        let why = one["why"].as_str().unwrap();
+        assert!(why.contains("Send the invitation again"), "{why}");
+    }
+    assert_eq!(mail.given(), 0);
+    let again = format!("{HERE}/invitations/{}/send-again", ids[0]);
+    let again = owner.post(&again, &json!({})).await;
+    assert_eq!(again.status, 200, "{}", again.body);
+    link_in_letter(&mail, 1).await;
+    assert!(
+        mail.letters()[0]
+            .text
+            .contains("Robin Vega invites you to join Northwind Dental.")
+    );
 }
 
 /// What goes through the installation's mail server is counted, whatever an admin does with a server of
@@ -631,8 +842,12 @@ async fn another_organization_is_made_without_a_word_of_whom_hallkeep_knows() {
         let link = link_in(&said).unwrap();
         let page = server.browser().get(&link).await;
         let form = page.form_token();
+        let (_, until) = page.body.split_once("It works until ").unwrap();
+        let (until, _) = until.split_once('.').unwrap();
         let same = |text: &str| {
             let text = text.replace(&link, "LINK").replace(&form, "FORM");
+            // The second is a moment later.
+            let text = text.replace(until, "UNTIL");
             text.replace(owner, "OWNER").replace(&owner[..5], "NAME")
         };
         seen.push((same(&said), same(&page.body)));
@@ -640,6 +855,17 @@ async fn another_organization_is_made_without_a_word_of_whom_hallkeep_knows() {
     assert_eq!(seen[0], seen[1]);
     let (good, said) = create("Southwind", SAM, &["--name", "robin"]);
     assert!(!good && said.contains("[name_taken]"), "{said}");
+    let (_, said) = create("Southwind", SAM, &["--name", "robin", "--json"]);
+    let refused: Value = serde_json::from_str(&said).unwrap();
+    assert_eq!(refused["code"], "name_taken");
+    assert_eq!(
+        refused["detail"],
+        "There is an organization with this short name."
+    );
+    assert_eq!(
+        refused["fix"],
+        "Give another with --name. Nothing was made."
+    );
     let (good, said) = create("Southwind", "sam", &[]);
     assert!(!good && said.contains("[value_wrong]"), "{said}");
     let (good, said) = create("Eastwind", SAM, &["--json"]);

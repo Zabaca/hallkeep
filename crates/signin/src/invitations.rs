@@ -14,7 +14,7 @@ use axum::routing::{get, post};
 use axum::{Extension, Form, Router};
 use hallkeep_core::{
     Accepted, FullySignedIn, Invited, InvitedAs, NewPasskey, NewPerson, PersonId, RequestId,
-    Session, SignedInBy, Try,
+    Session, SignedInBy, Try, day_and_time,
 };
 use hallkeep_keys::{TokenHash, TokenKind};
 use serde::{Deserialize, Serialize};
@@ -88,6 +88,12 @@ struct InvitationPage {
     invited: Invited,
 }
 
+impl InvitationPage {
+    fn until(&self) -> String {
+        day_and_time(self.invited.expires_at)
+    }
+}
+
 /// For someone who is signed in.
 #[derive(Template)]
 #[template(path = "join.html")]
@@ -107,6 +113,10 @@ struct JoinPage {
 }
 
 impl JoinPage {
+    fn until(&self) -> String {
+        day_and_time(self.invited.expires_at)
+    }
+
     fn told_as_invited(&self) -> bool {
         let told = self.told.as_ref();
         told.is_some_and(|told| told.eq_ignore_ascii_case(&self.invited.address))

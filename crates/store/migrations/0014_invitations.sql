@@ -13,6 +13,10 @@ ALTER TABLE invitations
     ADD CHECK (letter_id IS NOT NULL OR NOT by_mail),
     ADD FOREIGN KEY (organization_id, made_with) REFERENCES keys (organization_id, id);
 
+-- How often a letter was handed to a mail server that did not say whether it took it. Each time may have
+-- been a copy of it, so they are counted.
+ALTER TABLE jobs ADD COLUMN unsure integer NOT NULL DEFAULT 0;
+
 -- For what is asked before one more is made: whether somebody is invited, and how many letters went out.
 DROP INDEX invitations_of_organization;
 CREATE INDEX invitations_of_organization ON invitations (organization_id, id);

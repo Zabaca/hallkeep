@@ -113,6 +113,8 @@ pub struct Job {
     pub attempts: u32,
     /// How often its place has answered before that it does not take it.
     pub refusals: u32,
+    /// How often it was handed over before, and nobody said whether it was taken.
+    pub unsure: u32,
     /// When it was queued.
     pub created_at: OffsetDateTime,
     pub line: Line,
@@ -388,6 +390,11 @@ pub const ASKED_AGAIN_AFTER: [Duration; 4] = [
     Duration::hours(18),
 ];
 
+/// When a letter is sent again that a mail server was given and did not say that it took, from one time to
+/// the next. It may have arrived, and what is wrong is often so for each that goes there, so whoever it is
+/// for could get one every few minutes.
+pub const SENT_AGAIN_AFTER: [Duration; 2] = [Duration::hours(2), Duration::hours(6)];
+
 /// How work came to nothing, which says whom that concerns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Met {
@@ -395,7 +402,9 @@ pub enum Met {
     Silence,
     /// The place answered, and does not take this one. That says nothing about any other.
     Refusal,
-    /// There is no such place any more, so this one is over.
+    /// It was handed over, and nobody said whether it was taken. It may be done.
+    Unsure,
+    /// There is no such place any more, or nothing to do there, so this one is over.
     Gone,
 }
 
@@ -422,6 +431,11 @@ impl Job {
             Met::Refusal => {
                 let before = usize::try_from(self.refusals).unwrap_or(usize::MAX);
                 let pause = ASKED_AGAIN_AFTER.get(before).copied();
+                (now + pause.unwrap_or(LONGEST_PAUSE), pause.is_none())
+            }
+            Met::Unsure => {
+                let before = usize::try_from(self.unsure).unwrap_or(usize::MAX);
+                let pause = SENT_AGAIN_AFTER.get(before).copied();
                 (now + pause.unwrap_or(LONGEST_PAUSE), pause.is_none())
             }
             Met::Gone => return None,
@@ -460,7 +474,9 @@ pub trait Jobs: Storage {
     ///
     /// After a silence the whole line waits for a while, so that each job in it does not find out by
     /// itself. What is too old is given up, with all in the line that is as old and was tried. A refusal
-    /// is the job's own, which is tried some more times in a day and then given up; the line goes on.
+    /// is the job's own, which is tried some more times in a day and then given up; the line goes on. So it
+    /// does when nobody said whether a letter was taken: that one is sent twice more at most, and only while
+    /// there is room for a copy among the letters that its organization may send in a day.
     ///
     /// That an app cannot be told that people signed out is in the log of the organization that it
     /// belongs to as soon as it was silent twice. When it is given up, that is counted, see
@@ -812,6 +828,7 @@ mod tests {
             sealed: None,
             attempts: 0,
             refusals: 0,
+            unsure: 0,
             created_at: OffsetDateTime::UNIX_EPOCH,
             line: line("mail", 0, 0),
         }
@@ -852,6 +869,23 @@ mod tests {
             }
         }
         assert_eq!(job.again_at(Met::Silence, before), Some(before));
+    }
+
+    #[test]
+    fn a_letter_that_may_have_arrived_is_sent_twice_more_hours_apart() {
+        let mut job = job(Work::SendMail);
+        // However late, and whatever else went wrong with it.
+        job.refusals = u32::MAX;
+        let late = job.created_at + Duration::days(9);
+        for (unsure, again) in [
+            (0, Some(late + Duration::hours(2))),
+            (1, Some(late + Duration::hours(6))),
+            (2, None),
+            (u32::MAX, None),
+        ] {
+            job.unsure = unsure;
+            assert_eq!(job.again_at(Met::Unsure, late), again, "{unsure}");
+        }
     }
 
     #[test]

@@ -1,24 +1,31 @@
 {% extends "door.html" %}
-{% block script %}{% if !invited.is_known %}<script src="/assets/{{ frame.assets }}/scripts/passkey.js" defer></script>{% endif %}{% endblock %}
-{% block title %}Join {{ invited.to }}{% endblock %}
-{% block question %}Join {{ invited.to }}{% endblock %}
-{% block more %}<p class="lede">This invitation is for <b class="address">{{ invited.address }}</b></p>{% endblock %}
-{% block note %}Is that not your address, or do you not know {{ invited.to }}? Close this page. Nothing has happened yet.{% endblock %}
-{% block answer %}
-{% if invited.is_known %}<p class="big">You sign in here with this address already. Sign in, and then join as who you are.</p>
-<div class="stack">
-<form method="post" action="{{ frame.issuer }}/invitation/{{ link }}/sign-in"><input type="hidden" name="form" value="{{ frame.form }}"><button class="b yes">Sign in to join</button></form>
-</div>
-{% else %}<form data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/invitation/{{ link }}" data-form="{{ frame.form }}" novalidate>
+{% macro sign_in(yes) %}<div class="stack">
+<form method="post" action="{{ frame.issuer }}/invitation/{{ link }}/sign-in"><input type="hidden" name="form" value="{{ frame.form }}"><button class="b{% if yes %} yes{% endif %}">Sign in to join</button></form>
+</div>{% endmacro %}
+{% macro make_passkey() %}<form data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/invitation/{{ link }}" data-form="{{ frame.form }}" novalidate>
 <div class="f"><label for="name">Your name</label><input class="in" id="name" name="name" autocomplete="name"{% if let Some(name) = invited.name %} value="{{ name }}"{% endif %} required></div>
 {% include "trouble.html" %}
 <button class="b yes key">{% include "key.html" %}<span>Make your passkey<small>Then you have joined and are signed in</small></span></button>
-</form>
+</form>{% endmacro %}
+{% block script %}{% if !invited.is_known %}<script src="/assets/{{ frame.assets }}/scripts/passkey.js" defer></script>{% endif %}{% endblock %}
+{% block title %}Join {{ invited.to }}{% endblock %}
+{% block question %}Join {{ invited.to }}{% endblock %}
+{% block more %}<p class="lede">This invitation is for <b class="address">{{ invited.address }}</b>. It works until {{ self.until() }}.</p>{% endblock %}
+{% block note %}Is that not your address, or do you not know {{ invited.to }}? Close this page. Nothing has happened yet.{% endblock %}
+{% block answer %}
+{% if invited.is_known %}<p class="big">You sign in here with this address already. Sign in, and then join as who you are.</p>
+{% call sign_in(true) %}{% endcall %}
+{% else if invited.was_here %}<p class="big">Somebody belonged to {{ invited.to }} with this address before. If that was you, sign in as you did then, and your place there begins again.</p>
+{% call sign_in(true) %}{% endcall %}
+<details class="other">
+<summary>I cannot sign in that way any more</summary>
+<p>Or it was not you? Make a passkey here. You join as somebody new, and the apps of {{ invited.to }} do not know you from before.</p>
+{% call make_passkey() %}{% endcall %}
+</details>
+{% else %}{% call make_passkey() %}{% endcall %}
 <details class="other">
 <summary>I sign in here already</summary>
 <p>Then join as who you are, so that everything opens with one sign-in.</p>
-<div class="stack">
-<form method="post" action="{{ frame.issuer }}/invitation/{{ link }}/sign-in"><input type="hidden" name="form" value="{{ frame.form }}"><button class="b">Sign in to join</button></form>
-</div>
+{% call sign_in(false) %}{% endcall %}
 </details>
 {% endif %}{% endblock %}

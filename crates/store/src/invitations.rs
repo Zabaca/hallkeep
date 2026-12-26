@@ -6,10 +6,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use hallkeep_core::{
     Accepted, Acting, Actor, Event, Failure, FullySignedIn, GroupId, INVITATION_LASTS, Invitation,
     InvitationFailure, InvitationFilter, InvitationId, InvitationState, Invitations, Invited,
-    InvitedAs, JobId, KeyId, KeyLowered, LETTERS_IN_A_DAY, LETTERS_TO_ONE_IN_A_DAY, Listed, Made,
-    MailRoute, Member, MemberChange, MembershipId, Mention, Method, Named, NewInvitation, NewLink,
-    NewPasskey, NewPerson, NotAllowed, NotSentWhy, OPEN_INVITATIONS, Once, OrganizationId, Page,
-    Permission, PersonId, Role, Sending, Thing, Through, may_invite, still_invites, within_makers,
+    InvitedAs, JobId, KeyId, KeyLowered, LETTERS_TO_ONE_IN_A_DAY, Listed, Made, MailRoute, Member,
+    MemberChange, MembershipId, Mention, Method, Named, NewInvitation, NewLink, NewPasskey,
+    NewPerson, NotAllowed, NotSentWhy, OPEN_INVITATIONS, OWN_SERVER_GONE, Once, OrganizationId,
+    Page, Permission, PersonId, Role, SENT_AGAIN_AFTER, Sending, Thing, Through, may_invite,
+    still_invites, within_makers,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -29,6 +30,10 @@ use crate::tokens::Ended;
 
 /// What an invitation that was over before its letter went out has in the place of an error.
 const NOT_NEEDED: &str = "The invitation was over before its letter went out.";
+/// The same for one whose link would not work.
+const MAY_NOT_NOW: &str = "Whoever invited may not give this any more, so the letter with the link was not sent. Send the invitation again, which makes it yours.";
+/// What Hallkeep says of a letter by itself, also of one for the installation's mail server.
+const OWN_WORDS: [&str; 3] = [NOT_NEEDED, MAY_NOT_NOW, OWN_SERVER_GONE];
 
 impl From<InvitationFailure> for Error {
     fn from(failure: InvitationFailure) -> Self {
@@ -64,6 +69,14 @@ impl Invitations for Store {
         .await
     }
 
+    async fn who_left(&self, by: &Acting, address: &str) -> Result<Option<Named<MembershipId>>> {
+        self.read(by, |mut tx| async move {
+            let left = tx.who_left(address).await?;
+            Ok((tx, left))
+        })
+        .await
+    }
+
     async fn invite(
         &self,
         by: &Acting,
@@ -88,7 +101,8 @@ impl Invitations for Store {
                 role: new.role,
                 groups: &groups,
             };
-            tx.make_invitation(id, by, &to, &new.link, now).await?;
+            tx.make_invitation(id, by, &to, &new.link, self.letters_a_day, now)
+                .await?;
             let made = tx.invitation(id, now).await?;
             Ok((tx, Made::Now(made)))
         })
@@ -114,7 +128,8 @@ impl Invitations for Store {
                 groups: &groups,
             };
             let id = InvitationId::new();
-            tx.make_invitation(id, by, &to, link, now).await?;
+            tx.make_invitation(id, by, &to, link, self.letters_a_day, now)
+                .await?;
             let made = tx.invitation(id, now).await?;
             Ok((tx, made, Ended::no_access()))
         })
@@ -217,9 +232,7 @@ impl Invitations for Store {
             Self::find_invitations,
         );
         let found = found.await?;
-        Ok(found
-            .filter(|(_, expires_at)| now < *expires_at)
-            .map(|(invited, _)| invited))
+        Ok(found.filter(|invited| now < invited.expires_at))
     }
 
     async fn invited_as(&self, invited: &Invited, person: PersonId) -> Result<InvitedAs> {
@@ -423,7 +436,7 @@ macro_rules! select_invitations {
                     WHERE n.organization_id = i.organization_id AND n.invitation_id = i.id
                 ) AS groups,
                 j.done_at AS letter_done_at, j.last_error AS letter_error,
-                j.refusals > 0 AS letter_refused
+                j.refusals > 0 AS letter_refused, j.unsure > 0 AS letter_unsure
             FROM invitations i
             JOIN roles r ON r.organization_id = i.organization_id AND r.id = i.role_id
             LEFT JOIN memberships m
@@ -437,20 +450,26 @@ macro_rules! select_invitations {
 }
 
 /// What came of the letter. What the installation's own mail server says is not told, only whether it
-/// refused this letter or something else is wrong.
+/// may have sent this letter, refused it, or something else is wrong.
 fn sending(row: &PgRow) -> Result<Sending> {
     if row.try_get::<Option<Uuid>, _>("letter_id")?.is_none() {
         return Ok(Sending::ByHand);
     }
     let error: Option<String> = row.try_get("letter_error")?;
-    let is_refused = row
-        .try_get::<Option<bool>, _>("letter_refused")?
-        .unwrap_or(false);
+    let was = |column| row.try_get::<Option<bool>, _>(column);
+    let is_refused = was("letter_refused")?.unwrap_or(false);
+    let is_unsure = was("letter_unsure")?.unwrap_or(false);
     let by_mail: bool = row.try_get("by_mail")?;
-    let why = error.map(|error| match (by_mail && error != NOT_NEEDED, is_refused) {
-        (false, _) => NotSentWhy::Said(error),
-        (true, true) => NotSentWhy::InstallationRefused,
-        (true, false) => NotSentWhy::Installation,
+    let why = error.map(|error| {
+        if !by_mail || OWN_WORDS.contains(&&*error) {
+            NotSentWhy::Said(error)
+        } else if is_unsure {
+            NotSentWhy::InstallationUnsure
+        } else if is_refused {
+            NotSentWhy::InstallationRefused
+        } else {
+            NotSentWhy::Installation
+        }
     });
     let done_at: Option<OffsetDateTime> = row.try_get("letter_done_at")?;
     Ok(match (done_at, why) {
@@ -461,11 +480,39 @@ fn sending(row: &PgRow) -> Result<Sending> {
 }
 
 impl Store {
-    /// What the links that work say, and until when they do.
-    async fn find_invitations(
-        self,
-        links: Vec<[u8; 32]>,
-    ) -> Result<HashMap<[u8; 32], (Invited, OffsetDateTime)>> {
+    /// Why the letter of an invitation is not to go out, if it is not: its link would not work. Of a letter
+    /// that is no invitation's nothing is said.
+    pub async fn letter_held_back(
+        &self,
+        organization: OrganizationId,
+        letter: JobId,
+        now: OffsetDateTime,
+    ) -> Result<Option<&'static str>> {
+        self.in_organization(organization, |mut tx| async move {
+            let row = sqlx::query(select_invitations!("AND i.letter_id = $2"))
+                .bind(tx.organization())
+                .bind(letter.as_uuid())
+                .fetch_optional(tx.connection())
+                .await?;
+            let Some(row) = row else {
+                return Ok((tx, None));
+            };
+            let (one, made_by) = (read(&row)?, MadeBy::of(&row)?);
+            let one = tx.judged(one, made_by, &mut BTreeMap::new(), now).await?;
+            let why = match one.state {
+                InvitationState::Open => None,
+                InvitationState::Suspended => Some(MAY_NOT_NOW),
+                InvitationState::Accepted(_)
+                | InvitationState::Ended(_)
+                | InvitationState::Expired => Some(NOT_NEEDED),
+            };
+            Ok((tx, why))
+        })
+        .await
+    }
+
+    /// What the links that work say.
+    async fn find_invitations(self, links: Vec<[u8; 32]>) -> Result<HashMap<[u8; 32], Invited>> {
         let links: &Vec<&[u8]> = &links.iter().map(|link| &link[..]).collect();
         self.system(System::FindInvitation, |mut tx| async move {
             let there: Vec<(Uuid, [u8; 32])> = sqlx::query_as(
@@ -485,6 +532,7 @@ impl Store {
                     continue;
                 };
                 let to = inside.settings(None).await?.organization.title;
+                let was_here = inside.who_left(&used.address).await?.is_some();
                 let mut finding = inside.enter(System::FindPerson).await?;
                 let is_known = used.by_mail && finding.signs_in(&used.address).await?;
                 let invited = Invited {
@@ -493,8 +541,10 @@ impl Store {
                     address: used.address,
                     name: used.name,
                     is_known,
+                    was_here,
+                    expires_at,
                 };
-                found.insert(link, (invited, expires_at));
+                found.insert(link, invited);
                 tx = finding.anywhere();
             }
             Ok((tx, found))
@@ -656,6 +706,7 @@ impl Tx<InOrganization> {
         by: &Acting,
         to: &To<'_>,
         link: &NewLink,
+        letters_a_day: i64,
         now: OffsetDateTime,
     ) -> Result<()> {
         let is_operator = by.through() == Through::Machine;
@@ -665,7 +716,8 @@ impl Tx<InOrganization> {
             .as_ref()
             .is_some_and(|letter| letter.through == MailRoute::Installation);
         if !is_operator {
-            self.within_limits(to.address, by_mail, now).await?;
+            let letters_a_day = by_mail.then_some(letters_a_day);
+            self.within_limits(to.address, letters_a_day, now).await?;
         }
         let (membership, agent) = match by.actor() {
             Actor::Person(id) => (Some(id.as_uuid()), None),
@@ -755,10 +807,30 @@ impl Tx<InOrganization> {
         }
     }
 
+    /// Whoever belonged here with this address last, of those who have left. As with
+    /// [`Self::may_be_invited`], it is what the organization itself wrote down.
+    async fn who_left(&mut self, address: &str) -> Result<Option<Named<MembershipId>>> {
+        let left: Option<(Uuid, String)> = sqlx::query_as(
+            "SELECT id, name::text FROM memberships WHERE organization_id = $1
+                AND ended_at IS NOT NULL
+                AND lower(address COLLATE \"C\") = lower($2 COLLATE \"C\")
+            ORDER BY ended_at DESC, id LIMIT 1",
+        )
+        .bind(self.organization())
+        .bind(address)
+        .fetch_optional(self.connection())
+        .await?;
+        Ok(left.map(|(id, name)| Named {
+            id: MembershipId::from_uuid(id),
+            name,
+        }))
+    }
+
+    /// `letters_a_day` is None for one that brings no letter of the installation's.
     async fn within_limits(
         &mut self,
         address: &str,
-        by_mail: bool,
+        letters_a_day: Option<i64>,
         now: OffsetDateTime,
     ) -> Result<()> {
         let open: i64 = sqlx::query_scalar(
@@ -772,25 +844,78 @@ impl Tx<InOrganization> {
         if open >= OPEN_INVITATIONS {
             return Err(InvitationFailure::TooManyOpen.into());
         }
-        if !by_mail {
+        let Some(letters_a_day) = letters_a_day else {
             return Ok(());
+        };
+        let (all, to_one) = self.letters_sent(address, now).await?;
+        if to_one >= LETTERS_TO_ONE_IN_A_DAY {
+            return Err(InvitationFailure::TooManyLettersToOne.into());
         }
-        let (all, to_one): (i64, i64) = sqlx::query_as(
-            "SELECT count(*), count(*) FILTER (
-                WHERE lower(address COLLATE \"C\") = lower($2 COLLATE \"C\"))
-            FROM invitations WHERE organization_id = $1 AND by_mail AND created_at > $3",
+        if all >= letters_a_day {
+            return Err(InvitationFailure::TooManyLetters(letters_a_day).into());
+        }
+        Ok(())
+    }
+
+    /// How many letters went out within a day through the installation's mail server, or are to, and how many
+    /// of them to this address. A letter counts once more for each time that it was sent, or is to be,
+    /// because the mail server did not say whether it took it. Those count as long as the last of them
+    /// does, so there are never more than this says.
+    async fn letters_sent(&mut self, address: &str, now: OffsetDateTime) -> Result<(i64, i64)> {
+        let most = i32::try_from(SENT_AGAIN_AFTER.len()).unwrap_or(i32::MAX);
+        let sent = sqlx::query_as(
+            "SELECT coalesce(sum(letters), 0)::bigint,
+                coalesce(sum(letters) FILTER (WHERE is_to_one), 0)::bigint
+            FROM (SELECT (i.created_at > $3)::integer + CASE
+                    WHEN coalesce(j.done_at, j.next_at) > $3 THEN least(j.unsure, $4)
+                    ELSE 0 END AS letters,
+                lower(i.address COLLATE \"C\") = lower($2 COLLATE \"C\") AS is_to_one
+                FROM invitations i
+                LEFT JOIN jobs j ON j.organization_id = i.organization_id AND j.id = i.letter_id
+                WHERE i.organization_id = $1 AND i.by_mail AND i.created_at > $5) sent",
         )
         .bind(self.organization())
         .bind(address)
         .bind(now - Duration::DAY)
+        .bind(most)
+        // The last copy of a letter goes out within two days of its invitation.
+        .bind(now - Duration::days(3))
         .fetch_one(self.connection())
         .await?;
-        if to_one >= LETTERS_TO_ONE_IN_A_DAY {
-            return Err(InvitationFailure::TooManyLettersToOne.into());
-        }
-        if all >= LETTERS_IN_A_DAY {
-            return Err(InvitationFailure::TooManyLetters.into());
-        }
+        Ok(sent)
+    }
+
+    /// Whether the letter of an invitation can go out once more, when it may have arrived. Nobody else is
+    /// invited here until this is saved. What is no invitation's, or goes through the organization's own mail
+    /// server, has no such limit.
+    pub(crate) async fn has_room_for_copy(
+        &mut self,
+        letter: JobId,
+        letters_a_day: i64,
+        now: OffsetDateTime,
+    ) -> Result<bool> {
+        self.hold_still().await?;
+        let address: Option<String> = sqlx::query_scalar(
+            "SELECT address::text FROM invitations
+            WHERE organization_id = $1 AND letter_id = $2 AND by_mail",
+        )
+        .bind(self.organization())
+        .bind(letter.as_uuid())
+        .fetch_optional(self.connection())
+        .await?;
+        let Some(address) = address else {
+            return Ok(true);
+        };
+        let (all, to_one) = self.letters_sent(&address, now).await?;
+        Ok(to_one < LETTERS_TO_ONE_IN_A_DAY && all < letters_a_day)
+    }
+
+    /// No other change is made in the organization until this one is saved.
+    async fn hold_still(&mut self) -> Result<()> {
+        sqlx::query("SELECT FROM organizations WHERE id = $1 FOR NO KEY UPDATE")
+            .bind(self.organization())
+            .execute(self.connection())
+            .await?;
         Ok(())
     }
 
@@ -887,10 +1012,7 @@ impl Tx<InOrganization> {
         link: &[u8; 32],
         now: OffsetDateTime,
     ) -> Result<(Self, Option<Used>)> {
-        sqlx::query("SELECT FROM organizations WHERE id = $1 FOR NO KEY UPDATE")
-            .bind(self.organization())
-            .execute(self.connection())
-            .await?;
+        self.hold_still().await?;
         let (tx, found) = self.invited(link).await?;
         let found = found.filter(|(_, expires_at)| now < *expires_at);
         Ok((tx, found.map(|(used, _)| used)))
@@ -1147,8 +1269,9 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
 #[cfg(test)]
 mod tests {
     use hallkeep_core::{
-        Letter, Mailing, Management, NewJob, NewKey, OWN_SERVER_GONE, Organizations, Sessions,
-        SignIns, SignedInBy, Whose, Work, decide_fully_signed_in, decide_inside, decide_key,
+        Doing, Job, Jobs, LETTERS_IN_A_DAY, Letter, Mailing, Management, Met, NewJob, NewKey,
+        Organizations, Sessions, SignIns, SignedInBy, Whose, Work, decide_fully_signed_in,
+        decide_inside, decide_key,
     };
     use sqlx::Executor;
     use std::sync::Arc;
@@ -1943,7 +2066,16 @@ mod tests {
             ..new("one-more@example.com", hash(70))
         };
         let refused = store.invite(&by, &letter, None, now()).await;
-        assert_eq!(refused, Err(InvitationFailure::TooManyLetters.into()));
+        let too_many = InvitationFailure::TooManyLetters(LETTERS_IN_A_DAY);
+        assert_eq!(refused, Err(too_many.into()));
+        // Whoever runs it allows more. Six are there from before.
+        let sent = LETTERS_IN_A_DAY + LETTERS_TO_ONE_IN_A_DAY;
+        let refusing = store.with_letters_a_day(sent);
+        let refused = refusing.invite(&by, &letter, None, now()).await;
+        assert_eq!(refused, Err(InvitationFailure::TooManyLetters(sent).into()));
+        let allowing = store.with_letters_a_day(sent + 1).with_connections(20);
+        let made = invite(&allowing, &by, &letter).await;
+        store.end_invitation(&by, made.id, now()).await.unwrap();
         // By hand, or through a mail server of its own, that is no matter.
         invite(store, &by, &new("one-more@example.com", hash(71))).await;
         fixture
@@ -1998,6 +2130,14 @@ mod tests {
                 },
                 Sending::NotSent { why: Some(said()) },
             ),
+            // It may have gone before it was refused.
+            (
+                "last_error = 'Why.', unsure = 1",
+                Sending::NotSent {
+                    why: Some(NotSentWhy::InstallationUnsure),
+                },
+                Sending::NotSent { why: Some(said()) },
+            ),
             (
                 "last_error = NULL",
                 Sending::Sent(time::macros::datetime!(2027-01-01 0:00 UTC)),
@@ -2034,6 +2174,171 @@ mod tests {
         assert_eq!(sending(ids[3]).await, Sending::Waiting { why: None });
         let hand = invite(store, &by, &tests_hand()).await;
         assert_eq!(hand.sending, Sending::ByHand);
+    }
+
+    /// Every letter that can go out now, each taken by nobody else.
+    async fn letters(store: &Store, at: OffsetDateTime) -> Vec<Job> {
+        let taken = store.take_jobs(&Doing::default(), at).await.unwrap();
+        let letters = taken.into_iter();
+        letters
+            .filter(|job| matches!(job.work, Work::SendMail | Work::SendOwnMail))
+            .collect()
+    }
+
+    /// The mail server is given each letter and never says that it took it.
+    #[tokio::test]
+    async fn a_letter_that_may_have_arrived_goes_out_three_times_and_each_counts() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let by = inside(store, a, &a.admin).await;
+        let start = now() + Duration::seconds(5);
+        let mailed = |address: &str, number: u8, route| NewInvitation {
+            link: by_mail(hash(number), a.organization, route),
+            ..new(address, hash(number))
+        };
+        let first = mailed("robin@example.com", 1, MailRoute::Installation);
+        let first = invite(store, &by, &first).await;
+        let mut at = start;
+        for (hours, sent) in [
+            (0, true),
+            (1, false),
+            (1, true),
+            (5, false),
+            (1, true),
+            (99, false),
+        ] {
+            at += Duration::hours(hours);
+            let jobs = letters(store, at).await;
+            assert_eq!(jobs.len(), usize::from(sent), "{hours} {}", at - start);
+            for job in &jobs {
+                store
+                    .job_failed(job, Met::Unsure, "Why.", at)
+                    .await
+                    .unwrap();
+            }
+        }
+        let is = store.invitation(&by, first.id, now()).await.unwrap();
+        let why = Some(NotSentWhy::InstallationUnsure);
+        assert_eq!(is.sending, Sending::NotSent { why });
+        // Nor does anything else wait because of it.
+        let silent = "SELECT count(*) FROM silent_lines WHERE line LIKE 'send_mail%'";
+        assert_eq!(fixture.database.value(silent).await, "0");
+
+        // Three were sent, and there is room for two.
+        let mut last = first.id;
+        for number in 2..=4 {
+            let link = by_mail(hash(number), a.organization, MailRoute::Installation);
+            let sent = store.invite_again(&by, last, &link, now()).await;
+            if number == 4 {
+                let too_many = InvitationFailure::TooManyLettersToOne;
+                assert_eq!(sent, Err(too_many.into()));
+            } else {
+                last = sent.unwrap().id;
+            }
+        }
+        // So none of them is sent another time.
+        let waiting = letters(store, start).await;
+        assert_eq!(waiting.len(), 1);
+        for job in waiting {
+            let failed = store.job_failed(&job, Met::Unsure, "Why.", start).await;
+            assert_eq!(failed.unwrap().unwrap().again_at, None);
+        }
+
+        // Of an organization's own mail server only the number of times is limited.
+        for number in 10..16 {
+            let address = format!("own-{number}@example.com");
+            invite(
+                store,
+                &by,
+                &mailed(&address, number, MailRoute::Organization),
+            )
+            .await;
+        }
+        let none = store.with_letters_a_day(0);
+        let waiting = letters(&none, start).await;
+        assert!(!waiting.is_empty());
+        for job in waiting {
+            let failed = none.job_failed(&job, Met::Unsure, "Why.", start).await;
+            assert!(failed.unwrap().unwrap().again_at.is_some());
+        }
+        // And of the day's letters of the installation's, also when they are to others.
+        let other = mailed("kim@example.com", 20, MailRoute::Installation);
+        invite(store, &by, &other).await;
+        let full = store.with_letters_a_day(6);
+        let waiting = letters(&full, start).await;
+        let job = waiting.into_iter().find(|job| job.work == Work::SendMail);
+        let job = job.unwrap();
+        let failed = full.job_failed(&job, Met::Unsure, "Why.", start).await;
+        assert_eq!(failed.unwrap().unwrap().again_at, None);
+    }
+
+    #[tokio::test]
+    async fn a_letter_whose_link_does_not_work_is_held_back() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let by = inside(store, a, &a.admin).await;
+        let new = NewInvitation {
+            link: by_mail(hash(1), a.organization, MailRoute::Installation),
+            ..new("robin@example.com", hash(1))
+        };
+        let letter = new.link.letter.as_ref().unwrap().job.id;
+        invite(store, &by, &new).await;
+        let held = async |at| {
+            let held = store.letter_held_back(a.organization, letter, at).await;
+            held.unwrap()
+        };
+        assert_eq!(held(now()).await, None);
+        assert_eq!(held(now() + INVITATION_LASTS).await, Some(NOT_NEEDED));
+        let other = store.letter_held_back(a.organization, JobId::new(), now());
+        assert_eq!(other.await, Ok(None));
+        // Whoever invited may not any more, and later they may again.
+        let role = |sql: &str| {
+            format!(
+                "{sql} WHERE membership_id = '{}'",
+                a.admin.membership.as_uuid()
+            )
+        };
+        let was = "CREATE TABLE public.was AS SELECT * FROM membership_roles";
+        fixture.database.run(role(was)).await;
+        fixture
+            .database
+            .run(role("DELETE FROM membership_roles"))
+            .await;
+        assert_eq!(held(now()).await, Some(MAY_NOT_NOW));
+        let again = "INSERT INTO membership_roles SELECT * FROM public.was; DROP TABLE public.was";
+        fixture.database.run(again).await;
+        assert_eq!(held(now()).await, None);
+    }
+
+    /// An organization knows whom it had, and is told nothing of anybody else.
+    #[tokio::test]
+    async fn an_address_that_left_is_known_and_one_from_elsewhere_is_not() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let by = inside(store, a, &a.admin).await;
+        let left = async |address: &str| {
+            let left = store.who_left(&by, address).await.unwrap();
+            left.map(|left| left.id)
+        };
+        assert_eq!(left("member@example.com").await, None, "still here");
+        let ended = store.end_membership(&by, a.member.membership, now()).await;
+        ended.unwrap();
+        assert_eq!(left("MEMBER@example.com").await, Some(a.member.membership));
+        for (number, address, was_here) in [
+            (1, "member@example.com", true),
+            // Somebody of the other organization, who signs in with it, and nobody.
+            (2, "admin-b@example.com", false),
+            (3, "nobody@example.com", false),
+        ] {
+            invite(store, &by, &new(address, hash(number))).await;
+            let says = store.invited(hash(number), now()).await.unwrap().unwrap();
+            assert_eq!(
+                (says.was_here, says.is_known),
+                (was_here, false),
+                "{address}"
+            );
+            assert_eq!(left(address).await.is_some(), was_here, "{address}");
+        }
     }
 
     fn tests_new(number: u8) -> NewInvitation {

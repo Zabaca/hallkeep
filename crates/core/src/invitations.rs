@@ -7,8 +7,8 @@ use time::{Duration, OffsetDateTime};
 use crate::manage::Setter;
 use crate::{
     Acting, Change, FullySignedIn, GroupId, InvitationId, KeyLowered, Listed, Made, Maker, Member,
-    MembershipId, Mention, NewJob, NewPasskey, NotAllowed, Once, OrganizationId, Page, Permission,
-    PersonId, Ref, Role, Storage,
+    MembershipId, Mention, Named, NewJob, NewPasskey, NotAllowed, Once, OrganizationId, Page,
+    Permission, PersonId, Ref, Role, Storage,
 };
 
 /// How long the link of an invitation is good for.
@@ -18,8 +18,12 @@ pub const INVITATION_LASTS: Duration = Duration::days(7);
 pub const OPEN_INVITATIONS: i64 = 500;
 
 /// How many letters one organization sends in a day through the mail server of whoever runs the
-/// installation. Everybody's codes go through that one, so nobody is to give it a bad name.
+/// installation, unless they say otherwise. Everybody's codes go through that one, so nobody is to give it a
+/// bad name.
 pub const LETTERS_IN_A_DAY: i64 = 200;
+
+/// The most that whoever runs the installation can make of that.
+pub const MOST_LETTERS_IN_A_DAY: i64 = 100_000;
 
 /// The same to one address, which may belong to somebody who wants nothing of it.
 pub const LETTERS_TO_ONE_IN_A_DAY: i64 = 5;
@@ -87,6 +91,8 @@ pub enum NotSentWhy {
     Installation,
     /// The installation's mail server did not take this letter. What it answered is not told either.
     InstallationRefused,
+    /// It was given this letter, and did not say whether it took it.
+    InstallationUnsure,
 }
 
 /// Which invitations to list. What is None leaves nothing out.
@@ -187,6 +193,10 @@ pub struct Invited {
     /// Whether somebody signs in with this address already. It is said only when the link was sent to the
     /// address by the installation, so whoever has it can know. Otherwise it is false.
     pub is_known: bool,
+    /// Whether somebody with this address belonged to this organization and has left. It knows that by
+    /// itself.
+    pub was_here: bool,
+    pub expires_at: OffsetDateTime,
 }
 
 /// What it is for someone who is signed in.
@@ -262,6 +272,14 @@ pub trait Invitations: Storage {
         id: InvitationId,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Invitation, Self::Error>> + Send;
+
+    /// Who belonged to the organization with this address, and has left. Their place begins again when they
+    /// accept an invitation as who they were. It says nothing of whom Hallkeep knows from elsewhere.
+    fn who_left(
+        &self,
+        by: &Acting,
+        address: &str,
+    ) -> impl Future<Output = Result<Option<Named<MembershipId>>, Self::Error>> + Send;
 
     /// Says nothing of whether the address belongs to someone outside the organization, in no way.
     fn invite(
@@ -350,8 +368,8 @@ pub enum InvitationFailure {
     AcceptedAlready,
     /// The organization has [`OPEN_INVITATIONS`].
     TooManyOpen,
-    /// It has sent [`LETTERS_IN_A_DAY`].
-    TooManyLetters,
+    /// It has sent as many as it may in a day, which is this many.
+    TooManyLetters(i64),
     /// It has sent [`LETTERS_TO_ONE_IN_A_DAY`] to this address.
     TooManyLettersToOne,
 }

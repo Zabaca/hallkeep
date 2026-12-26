@@ -454,7 +454,7 @@ impl From<MailFailure> for Problem {
             )
             .into(),
             MailFailure::NoSettings => Self::new(
-                Code::MailSettingsNotFound,
+                Code::NoOwnMailServer,
                 "The organization has no mail server of its own.",
                 "Name one with \"PATCH /api/v1/organizations/{organization}/mail\". \"GET /api/v1/organizations/{organization}/mail\" says how invitations are sent now.",
             ),

@@ -11,7 +11,6 @@ use hallkeep_core::{
     RequestId,
 };
 use sqlx::PgPool;
-use time::OffsetDateTime;
 use uuid::Uuid;
 
 use together::Together;
@@ -102,6 +101,8 @@ pub struct Store {
     asked_by: Option<AppId>,
     memory: Arc<tries::Memory>,
     pages: Arc<Pages>,
+    /// How many letters each organization may send in a day through the installation's mail server.
+    letters_a_day: i64,
     /// How many transactions were begun.
     #[cfg(any(test, feature = "testing"))]
     begun: Arc<AtomicU32>,
@@ -125,8 +126,8 @@ struct Pages {
     requests: Together<(RequestId, [u8; 32]), waiting::Kept>,
     /// Apps behind a front check, by their hosts.
     guarded: Together<String, Guarded>,
-    /// By their links, each with when it ends.
-    invitations: Together<[u8; 32], (hallkeep_core::Invited, OffsetDateTime)>,
+    /// By their links.
+    invitations: Together<[u8; 32], hallkeep_core::Invited>,
     /// The cookies on the hosts of those apps.
     front_cookies: Together<[u8; 32], PersonId>,
     /// Whether the database is there.
@@ -167,6 +168,14 @@ impl Store {
     pub fn with_patience(&self, patience: Duration) -> Self {
         Self {
             patience,
+            ..self.clone()
+        }
+    }
+
+    /// The same, with as many letters a day for each organization as whoever runs it says.
+    pub fn with_letters_a_day(&self, letters_a_day: i64) -> Self {
+        Self {
+            letters_a_day,
             ..self.clone()
         }
     }

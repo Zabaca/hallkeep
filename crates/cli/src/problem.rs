@@ -46,6 +46,8 @@ pub struct Problem {
     code: String,
     /// The problem as the server sent it, or as one of ours in the same form.
     said: Value,
+    /// Whether a name and an address were given by flags, and not by themselves.
+    by_flags: bool,
 }
 
 impl Problem {
@@ -54,6 +56,23 @@ impl Problem {
             exit,
             code: code.to_owned(),
             said: json!({ "code": code, "detail": detail.into(), "fix": fix.into() }),
+            by_flags: false,
+        }
+    }
+
+    /// Of a command that takes a name and an address as `--name` and `--address`.
+    pub(crate) fn by_flags(self) -> Self {
+        Self {
+            by_flags: true,
+            ..self
+        }
+    }
+
+    /// How a field of the API was given to the command.
+    fn place(&self, field: &str) -> String {
+        match field {
+            "name" | "address" if self.by_flags => format!("--{field}"),
+            other => given(other),
         }
     }
 
@@ -78,7 +97,12 @@ impl Problem {
             (_, 429 | 503) => Exit::Later,
             _ => Exit::Failed,
         };
-        Some(Self { exit, code, said })
+        Some(Self {
+            exit,
+            code,
+            said,
+            by_flags: false,
+        })
     }
 
     pub fn code(&self) -> &str {
@@ -112,14 +136,14 @@ impl fmt::Display for Problem {
                 self.text("fix")
             )?,
             [only] => {
-                let place = given(&text(only, "field"));
+                let place = self.place(&text(only, "field"));
                 let (detail, fix) = (text(only, "detail"), fix_of(only));
                 write!(f, "{place}: {detail} [{code}]\n  {fix}")?;
             }
             several => {
                 write!(f, "{} [{code}]", self.text("detail"))?;
                 for one in several {
-                    let place = given(&text(one, "field"));
+                    let place = self.place(&text(one, "field"));
                     let (detail, fix) = (text(one, "detail"), fix_of(one));
                     write!(f, "\n  {place}: {detail} {fix}")?;
                 }

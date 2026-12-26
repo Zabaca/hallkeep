@@ -199,6 +199,16 @@ impl Jobs for Store {
     ) -> Result<Option<NotDoneYet>> {
         self.system(System::Jobs, |mut tx| async move {
             let mut again_at = job.again_at(met, now);
+            if let (Met::Unsure, Some(_), Whose::Organization(id)) = (met, again_at, job.whose) {
+                let mut there = tx.in_organization(id).await?;
+                if !there
+                    .has_room_for_copy(job.id, self.letters_a_day, now)
+                    .await?
+                {
+                    again_at = None;
+                }
+                tx = there.enter(System::Jobs).await?;
+            }
             let not_done = tx.not_done(job.id, attempts(job), Some(met), why, again_at, now);
             let Some(refused_at) = not_done.await? else {
                 return Ok((tx, None));
@@ -220,7 +230,7 @@ impl Jobs for Store {
                     tx.note_answer(&job.line).await?;
                     (refused_at.unwrap_or(now), None)
                 }
-                Met::Gone => {
+                Met::Unsure | Met::Gone => {
                     tx.note_answer(&job.line).await?;
                     (now, None)
                 }
@@ -381,7 +391,7 @@ impl Tx<System> {
                         FOR NO KEY UPDATE SKIP LOCKED) one
                     LIMIT own.places) due))
             RETURNING id, organization_id, person_id, kind, app_id, data, sealed, attempts,
-                refusals, created_at, line",
+                refusals, unsure, created_at, line",
         )
         .bind(now)
         .bind(names)
@@ -407,7 +417,7 @@ impl Tx<System> {
             "UPDATE jobs SET next_at = coalesce($3, next_at), last_error = $4,
                 done_at = CASE WHEN $3 IS NULL THEN $5 END,
                 refused_at = CASE WHEN $6 THEN coalesce(refused_at, $5) ELSE refused_at END,
-                refusals = refusals + $6::integer
+                refusals = refusals + $6::integer, unsure = unsure + $7::integer
             WHERE id = $1 AND attempts = $2 AND done_at IS NULL
             RETURNING refused_at",
         )
@@ -417,6 +427,7 @@ impl Tx<System> {
         .bind(why)
         .bind(now)
         .bind(met == Some(Met::Refusal))
+        .bind(met == Some(Met::Unsure))
         .fetch_optional(self.connection())
         .await?;
         Ok(refused_at)
@@ -629,6 +640,7 @@ fn job(row: &PgRow, id: JobId, work: Work, line: Line) -> Result<Job, sqlx::Erro
         sealed: row.try_get("sealed")?,
         attempts: attempts.unsigned_abs(),
         refusals: row.try_get::<i32, _>("refusals")?.unsigned_abs(),
+        unsure: row.try_get::<i32, _>("unsure")?.unsigned_abs(),
         created_at: row.try_get("created_at")?,
         line,
     })

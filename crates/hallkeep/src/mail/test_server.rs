@@ -3,6 +3,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use rcgen::{CertifiedKey, generate_simple_self_signed};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
@@ -20,6 +21,13 @@ pub enum Security {
     None,
 }
 
+/// In the place of an answer: it ends the connection.
+#[allow(dead_code, reason = "each program that takes this in uses some of it")]
+pub const HANGS_UP: &str = "(hangs up)";
+/// In the place of the answer to a letter: it ends the connection after the first line of it.
+#[allow(dead_code, reason = "each program that takes this in uses some of it")]
+pub const HANGS_UP_IN_THE_LETTER: &str = "(hangs up in the letter)";
+
 /// What it answers at each step.
 #[derive(Clone, Copy, Debug)]
 pub struct Answers {
@@ -30,6 +38,10 @@ pub struct Answers {
     pub recipient: &'static str,
     pub data: &'static str,
     pub letter: &'static str,
+    /// How long it looks at a letter before it answers.
+    pub takes: Duration,
+    /// Nothing is said when it is empty.
+    pub bye: &'static str,
 }
 
 impl Default for Answers {
@@ -41,6 +53,8 @@ impl Default for Answers {
             recipient: "250 ok",
             data: "354 go on",
             letter: "250 taken",
+            takes: Duration::ZERO,
+            bye: "221 bye",
         }
     }
 }
@@ -60,6 +74,7 @@ pub struct Letter {
 #[derive(Default)]
 struct Seen {
     letters: Mutex<Vec<Letter>>,
+    given: AtomicUsize,
     connections: AtomicUsize,
     logins: AtomicUsize,
 }
@@ -134,6 +149,11 @@ impl TestServer {
 
     pub fn letters(&self) -> Vec<Letter> {
         self.seen.letters.lock().unwrap().clone()
+    }
+
+    /// How many whole letters it was given, whatever it said to them.
+    pub fn given(&self) -> usize {
+        self.seen.given.load(Ordering::SeqCst)
     }
 
     pub fn connections(&self) -> usize {
@@ -220,16 +240,23 @@ impl Talk {
                 "DATA" => {
                     say(&mut stream, self.answers.data).await?;
                     if self.answers.data.starts_with('3') {
+                        if self.answers.letter == HANGS_UP_IN_THE_LETTER {
+                            stream.read_line(&mut String::new()).await.ok()?;
+                            return None;
+                        }
                         let text = read_letter(&mut stream).await?;
+                        self.seen.given.fetch_add(1, Ordering::SeqCst);
                         if self.answers.letter.starts_with('2') {
                             self.keep(&text);
                         }
+                        tokio::time::sleep(self.answers.takes).await;
                         say(&mut stream, self.answers.letter).await?;
                     }
                     continue;
                 }
+                "QUIT" if self.answers.bye.is_empty() => continue,
                 "QUIT" => {
-                    say(&mut stream, "221 bye").await?;
+                    say(&mut stream, self.answers.bye).await?;
                     return None;
                 }
                 _ => "500 what",
@@ -254,6 +281,9 @@ async fn say<S: AsyncRead + AsyncWrite + Unpin>(
     stream: &mut BufReader<S>,
     what: &str,
 ) -> Option<()> {
+    if what == HANGS_UP {
+        return None;
+    }
     let line = format!("{what}\r\n");
     stream.write_all(line.as_bytes()).await.ok()?;
     stream.flush().await.ok()

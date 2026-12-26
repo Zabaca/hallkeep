@@ -88,14 +88,20 @@ enum Command {
         /// Say that it does not count as anybody's any more, whether you vouched for it or a letter showed it
         #[arg(long, conflicts_with_all = ["yes", "organization"])]
         take_back: bool,
+        /// Answer in JSON, for programs. An error is JSON too, on standard error
+        #[arg(long)]
+        json: bool,
         #[command(flatten)]
         database: DatabaseSetting,
     },
     /// Send a letter through the mail server that Hallkeep's settings name, and say what is wrong when it
-    /// does not go. Give it the same settings as \"hallkeep serve\".
+    /// does not go. Give it the same settings as "hallkeep serve".
     TestMail {
         /// An address whose mail you can read
         to: String,
+        /// Answer in JSON, for programs. An error is JSON too, on standard error
+        #[arg(long)]
+        json: bool,
         #[command(flatten)]
         mail: Box<MailSettings>,
         #[command(flatten)]
@@ -138,6 +144,10 @@ fn main() -> ExitCode {
 }
 
 async fn run(command: Command) -> Result<String, (String, Exit)> {
+    let json = matches!(
+        &command,
+        Command::Vouch { json: true, .. } | Command::TestMail { json: true, .. }
+    );
     let done = match command {
         Command::KeyRing(KeyRingCommand::New { file, if_missing }) => {
             key_ring::new(&file, if_missing)
@@ -156,18 +166,20 @@ async fn run(command: Command) -> Result<String, (String, Exit)> {
             take_back: true,
             database,
             ..
-        } => links::take_back(&database, &address).await,
+        } => links::take_back(&database, &address, json).await,
         Command::Vouch {
             address,
             organization,
             yes,
             database,
             ..
-        } => links::vouch(&database, &address, organization.as_deref(), yes).await,
-        Command::TestMail { to, mail, address } => mail::test(&mail, &address, &to).await,
+        } => links::vouch(&database, &address, organization.as_deref(), yes, json).await,
+        Command::TestMail {
+            to, mail, address, ..
+        } => mail::test(&mail, &address, &to, json).await,
         Command::Remote(command) => return remote(&command).await,
     };
-    done.map_err(|said| failed(said, false))
+    done.map_err(|said| failed(said, json))
 }
 
 async fn remote(
@@ -209,8 +221,12 @@ fn failed(said: String, json: bool) -> (String, Exit) {
         _ => Exit::Failed,
     };
     if json {
-        // What to do is part of what these say.
-        (Problem::new(exit, code, detail, detail).to_json(), exit)
+        // The first sentence says what is wrong, and the rest what to do.
+        let (detail, fix) = match detail.split_once(". ") {
+            Some((detail, fix)) => (format!("{detail}."), fix),
+            None => (detail.to_owned(), ""),
+        };
+        (Problem::new(exit, code, detail, fix).to_json(), exit)
     } else {
         (format!("hallkeep: {said}"), exit)
     }

@@ -536,7 +536,7 @@ export interface paths {
         put?: never;
         /**
          * Invites somebody into the organization by a link, which works once and for seven days.
-         * @description The link is sent to the address when there is a mail server, and otherwise it is in this answer, to be passed on. Whoever has it can join with it, so pass it on only to the person it is for. Nobody invites as a role above their own. The link stops working when whoever made it may no longer give what it gives. Whether the address belongs to somebody in another organization is never said. Needs the permission `manage_people`.
+         * @description The link is sent to the address when there is a mail server, and otherwise it is in this answer, to be passed on. Whoever has it can join with it, so pass it on only to the person it is for. Nobody invites as a role above their own. The link stops working when whoever made it may no longer give what it gives. Whether the address belongs to somebody in another organization is never said. An organization can have 500 open invitations. Through the mail server of whoever runs Hallkeep it can send 200 letters in a day, or as many as they set, and 5 of those to one address. Links that are passed on by hand and a mail server of the organization's own have no limit but the first. Needs the permission `manage_people`.
          */
         post: operations["invite"];
         delete?: never;
@@ -1422,7 +1422,7 @@ export interface components {
          * @description Every code there is. A code never changes, so programs decide by it and not by the words.
          * @enum {string}
          */
-        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "key_maker_gone" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "already_member" | "already_invited" | "invitation_accepted" | "too_many_invitations" | "too_many_letters" | "no_mail_server" | "mail_settings_not_found" | "password_needed_again" | "external_id_taken" | "already_has_role" | "role_not_held" | "too_many_exports" | "log_shortened_by_owner" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "opening_not_found" | "several_apps" | "front_check_not_found" | "front_check_exists" | "host_taken";
+        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "key_maker_gone" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "already_member" | "already_invited" | "invitation_accepted" | "too_many_invitations" | "too_many_letters" | "no_mail_server" | "no_own_mail_server" | "password_needed_again" | "external_id_taken" | "already_has_role" | "role_not_held" | "too_many_exports" | "log_shortened_by_owner" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "opening_not_found" | "several_apps" | "front_check_not_found" | "front_check_exists" | "host_taken";
         /** @description One thing that is wrong with what was sent. */
         Fault: {
             code: components["schemas"]["Code"];
@@ -1634,6 +1634,12 @@ export interface components {
             /** @description What they become inside Hallkeep. */
             role: components["schemas"]["Role"];
             state: components["schemas"]["InvitationState"];
+            /**
+             * @description Why its link does not work although nobody ended it, with what to do. Null for all but a suspended
+             *     one.
+             * @example null
+             */
+            why: string | null;
         };
         /** @description Part of a list. */
         InvitationList: {
@@ -2509,7 +2515,7 @@ export interface components {
          *     | `too_many_invitations` | 409 | Too many invitations are open |
          *     | `too_many_letters` | 429 | Too many letters were sent |
          *     | `no_mail_server` | 409 | There is no mail server to send with |
-         *     | `mail_settings_not_found` | 404 | The organization has no mail server of its own |
+         *     | `no_own_mail_server` | 404 | The organization has no mail server of its own |
          *     | `password_needed_again` | 422 | The mail server's password is needed again |
          *     | `external_id_taken` | 409 | The outside id is in use |
          *     | `already_has_role` | 409 | The person has the role already |
@@ -5231,7 +5237,8 @@ export interface operations {
                      *           "name": "Robin Vega",
                      *           "over_at": null,
                      *           "role": "admin",
-                     *           "state": "open"
+                     *           "state": "open",
+                     *           "why": null
                      *         }
                      *       ],
                      *       "next": null
@@ -5319,7 +5326,8 @@ export interface operations {
                      *       ],
                      *       "over_at": null,
                      *       "role": "admin",
-                     *       "state": "open"
+                     *       "state": "open",
+                     *       "why": null
                      *     }
                      */
                     "application/json": components["schemas"]["InvitationMade"];
@@ -5365,7 +5373,8 @@ export interface operations {
                      *       ],
                      *       "over_at": null,
                      *       "role": "admin",
-                     *       "state": "open"
+                     *       "state": "open",
+                     *       "why": null
                      *     }
                      */
                     "application/json": components["schemas"]["InvitationMade"];
@@ -5420,7 +5429,8 @@ export interface operations {
                      *       "name": "Robin Vega",
                      *       "over_at": null,
                      *       "role": "admin",
-                     *       "state": "open"
+                     *       "state": "open",
+                     *       "why": null
                      *     }
                      */
                     "application/json": components["schemas"]["Invitation"];
@@ -5475,7 +5485,8 @@ export interface operations {
                      *       "name": "Robin Vega",
                      *       "over_at": null,
                      *       "role": "admin",
-                     *       "state": "open"
+                     *       "state": "open",
+                     *       "why": null
                      *     }
                      */
                     "application/json": components["schemas"]["Invitation"];
@@ -5543,7 +5554,8 @@ export interface operations {
                      *       ],
                      *       "over_at": null,
                      *       "role": "admin",
-                     *       "state": "open"
+                     *       "state": "open",
+                     *       "why": null
                      *     }
                      */
                     "application/json": components["schemas"]["InvitationMade"];

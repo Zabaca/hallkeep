@@ -5,7 +5,8 @@ use std::future::Future;
 use std::pin::Pin;
 
 use serde::{Deserialize, Serialize};
-use time::OffsetDateTime;
+use time::macros::format_description;
+use time::{OffsetDateTime, UtcOffset};
 
 use crate::manage::Setter;
 use crate::{Acting, Change, OrganizationId, Storage};
@@ -32,6 +33,15 @@ impl fmt::Debug for Mail {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Mail")
     }
+}
+
+/// Until when something works, as people read it: "17 January 2027 at 09:30 UTC".
+pub fn day_and_time(at: OffsetDateTime) -> String {
+    let form =
+        format_description!("[day padding:none] [month repr:long] [year] at [hour]:[minute] UTC");
+    at.to_offset(UtcOffset::UTC)
+        .format(form)
+        .unwrap_or_default()
 }
 
 /// How what is said to a mail server is kept from others on the way.
@@ -295,6 +305,12 @@ mod tests {
             good_until: None,
         };
         assert_eq!(format!("{mail:?}"), "Mail");
+    }
+
+    #[test]
+    fn people_read_until_when_something_works() {
+        let at = time::macros::datetime!(2027-01-07 01:30 +02:00);
+        assert_eq!(day_and_time(at), "6 January 2027 at 23:30 UTC");
     }
 
     fn server() -> MailServer {

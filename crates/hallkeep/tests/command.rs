@@ -1052,6 +1052,10 @@ async fn somebody_is_invited_and_let_go_with_the_command() {
         .types("person change sam@example.com --name Samira --address samira@example.com")
         .good();
     assert!(said.contains("version 2"), "{said}");
+    let said = owner
+        .types("person change samira@example.com --address samira")
+        .bad(7, "request_wrong");
+    assert!(said.contains("--address: This is not an email address."));
     owner
         .types("person change samira@example.com --name Sam --if-version 1")
         .bad(6, "version_old");
@@ -1068,6 +1072,15 @@ async fn somebody_is_invited_and_let_go_with_the_command() {
     owner.types("invitation end kim@example.com").good();
     let log = owner.types("audit").good();
     assert!(!log.contains("hk_invite"), "{log}");
+    assert!(
+        log.contains("Sam Ito accepted an invitation and joined"),
+        "{log}"
+    );
+    let said = owner.types("person invite samira@example.com").good();
+    assert!(
+        said.contains("Samira belonged here with this address"),
+        "{said}"
+    );
 }
 
 #[tokio::test]
@@ -1078,7 +1091,7 @@ async fn a_mail_server_is_named_tried_and_removed_with_the_command() {
     let said = owner.types("mail show").good();
     assert!(said.contains("Hallkeep has no mail server"), "{said}");
     let test = "mail test robin@example.com";
-    let said = owner.types(test).bad(5, "mail_settings_not_found");
+    let said = owner.types(test).bad(5, "no_own_mail_server");
     assert!(said.contains("hallkeep mail change"), "{said}");
     let said = owner
         .types("mail change --host smtp.example.com")
@@ -1137,4 +1150,11 @@ async fn whoever_is_at_the_machine_tries_its_mail_server() {
         ("HALLKEEP_MAIL_SENDER", "login@example.com"),
     ]);
     assert!(!good && said.contains("[mail_not_reached]"), "{said}");
+    let mut asked = command(&database, &["test-mail", "robin@example.com", "--json"]);
+    let done = asked.output().unwrap();
+    let said: serde_json::Value = serde_json::from_slice(&done.stderr).unwrap();
+    assert_eq!(said["code"], "mail_not_set_up");
+    assert_eq!(said["detail"], "Hallkeep has no mail server.");
+    let help = command(&database, &["help", "test-mail"]).output().unwrap();
+    assert!(!String::from_utf8(help.stdout).unwrap().contains('\\'));
 }

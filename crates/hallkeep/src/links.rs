@@ -161,6 +161,7 @@ pub async fn vouch(
     address: &str,
     organization: Option<&str>,
     is_sure: bool,
+    json: bool,
 ) -> Result<String, String> {
     let url = database.alone().map_err(|faults| faults.to_string())?;
     let store = open(&url).await?;
@@ -170,6 +171,8 @@ pub async fn vouch(
         .await
         .map_err(|error| format!("{error} [{}]", error.code()))?;
     match vouched {
+        Vouched::Now(one) if json => Ok(as_json(address, &one, true, true)),
+        Vouched::Before(one) if json => Ok(as_json(address, &one, true, false)),
         Vouched::Now(one) => Ok(format!(
             "{address} counts as the address of {} from now on. Apps are told it at the next sign-in. The audit log says that you vouched for it. To take it back: \"hallkeep vouch {address} --take-back\".",
             called(&one)
@@ -183,7 +186,10 @@ pub async fn vouch(
             called(&one)
         )),
         Vouched::Which(all) => {
-            let list: String = all.iter().map(|one| format!("\n  {}", called(one))).collect();
+            let list: String = all
+                .iter()
+                .map(|one| format!("\n  {}", called(one)))
+                .collect();
             Err(format!(
                 "Several people gave this address as theirs:{list}\nIt can be only one's. Say whose it is with --organization and the short name of an organization that only they belong to. Nothing was changed. [address_unclear]"
             ))
@@ -197,12 +203,29 @@ pub async fn vouch(
                 "{there} gave this address as theirs. It is the one that they were invited with, or typed when they set Hallkeep up. Nothing was changed. [address_not_found]"
             ))
         }
-        Vouched::Another => Err("Somebody who belongs to no organization now has shown that this address is theirs, so it is not given to another. Nothing was changed. [address_taken]".to_owned()),
+        Vouched::Another => Err(format!(
+            "This address counts already as that of somebody who belongs to no organization now, so nothing was changed. If you know that it is not theirs any more, or that it is the same person, who came back and made a new passkey, take it back with \"hallkeep vouch {address} --take-back\", and then vouch for it again. [address_taken]"
+        )),
     }
 }
 
+/// For programs: whose address it is, or was, whether it counts as theirs now, and whether that is new.
+fn as_json(address: &str, one: &Holder, counts: bool, changed: bool) -> String {
+    let said = json!({
+        "address": address,
+        "person": { "name": one.name, "organizations": one.organizations },
+        "counts": counts,
+        "changed": changed,
+    });
+    format!("{said:#}")
+}
+
 /// Takes back that an address counts as somebody's.
-pub async fn take_back(database: &DatabaseSetting, address: &str) -> Result<String, String> {
+pub async fn take_back(
+    database: &DatabaseSetting,
+    address: &str,
+    json: bool,
+) -> Result<String, String> {
     let url = database.alone().map_err(|faults| faults.to_string())?;
     let store = open(&url).await?;
     let address = address.trim();
@@ -211,6 +234,9 @@ pub async fn take_back(database: &DatabaseSetting, address: &str) -> Result<Stri
     taken.map_or_else(
         || Err(format!("{address} counts as nobody's address. Nothing was changed. [address_not_found]")),
         |one| {
+            if json {
+                return Ok(as_json(address, &one, false, true));
+            }
             Ok(format!(
                 "{address} does not count as the address of {} any more. Apps are not told it from now on, but they keep what they wrote down before. The audit log says that you took it back.",
                 called(&one)

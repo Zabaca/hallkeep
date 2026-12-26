@@ -36,11 +36,16 @@ Built 2026-12-25. An admin or an agent invites somebody by address, a letter or 
 | Another organization's app while 20 organizations have silent or slow apps | told at once. Before, up to 20 s |
 | The same with 200 | at most 6 s the first time and none after that, on the test's clock. Before, up to 133 s |
 | A mail server's name that leads to a public address and to one inside by turns, 500 connections, with a DNS server made for it | asked for once for each connection. 250 went to the public one, 250 were refused, and none came to the one inside. A name that has both at once only ever led to the public one |
+| A mail server that hangs up after each letter, or in the middle of it | one copy, and the next two hours later. Before, 4 copies in 5 minutes |
+| One that says yes after 50 s, with the program | one copy, which counts as sent. Before, 4 in 7 minutes |
 | A role taken from the inviter while their invitation is accepted, each of the two first | whichever holds the organization first counts. An invitation that comes second gives nothing |
 
 **Decided here**
 
-- *What an invitation gives is judged when it is accepted.* It gives no more than whoever made it may give at that moment. If they lost the role, left, or came back after leaving, the link is over. One that an agent made is `suspended` when the agent's key was ended or replaced, and sending it again cures that. A key that ran out by itself still counts.
+- *What an invitation gives is judged when it is accepted.* It gives no more than whoever made it may give at that moment. If they lost the role, left, or came back after leaving, the link is over. One that an agent made is `suspended` when the agent's key was ended or replaced, and sending it again cures that. A key that ran out by itself still counts. The invitation says why it is suspended and what to do, and a letter that waits is not sent with a link that does nothing.
+- *Whoever comes back is asked to be who they were.* When somebody left the organization with the address that is invited, `person invite` says so (`begins_again`), and the page offers signing in first and a new passkey second. The organization knows that from its own list, and nothing is said of an address that is known elsewhere. Whoever takes the second way is a new person. If the first one still has the address, `vouch` says `address_taken` and how to take it back.
+- *A letter that may have arrived* is neither sent nor refused (`Met::Unsure`). From the first line of it on, only a clear answer of the mail server is a yes or a no. Hallkeep waits a minute for it, sends the letter twice more at most, two and six hours later, and counts each time in the limits. Without room for another copy there is none. The invitation says to ask the person first.
+- *A refusal at the recipient* is taken as about us when the mail server says that it does not relay, or does not take our sender, by its second number (5.7.x, 5.1.7, 5.1.8), by 530, 535 or 554, or in words. Then all letters wait, as they do when it is silent.
 - *Nobody joins by opening a link.* Someone who is signed in is shown who would join, and the button is good for that session alone. It takes a sign-in from the last 15 minutes.
 - *A verified address* comes from a letter of the installation's own mail server, to somebody new, or from `hallkeep vouch` (ADR 0002). An organization's own mail server verifies nothing, because its admins may read what goes through it. Someone who is here already gets no address verified by joining. The owner made at setup uses `vouch`, or a code by mail (12).
 - *An app is told what the organization shows* through which the person came: the name, and the address once it is verified for that person. Until then it is told their oldest verified one, or none, and the page to join says which before they press the button.
@@ -49,7 +54,7 @@ Built 2026-12-25. An admin or an agent invites somebody by address, a letter or 
 - *A letter for an organization's own mail server goes no other way.* When that server is removed, what still waits for it is over, and the invitation says to send it again. Sent again it goes through the installation's, is counted there, and verifies an address as such a letter does. What the installation's server answered is not told to an admin, only that it did not take the letter.
 - *`vouch` says whose address it is,* and does it with `--yes`: an admin can invite any address and accept that themselves. `--take-back` undoes it, also for an address that a letter verified.
 - *`recover-owner` takes `--organization`* beside `--address`, because an organization can show any address of its people, also that of another's owner.
-- *Limits:* for each organization 200 letters a day, 5 a day to one address, and 20 test letters an hour. The last is counted by each copy of the program for itself.
+- *Limits:* for each organization 500 open invitations, 200 letters a day (`HALLKEEP_MAIL_LETTERS_A_DAY` makes it more or less), 5 a day to one address, and 20 test letters an hour. The last is counted by each copy of the program for itself.
 - *Slow apps* have places of their own. A job that takes longer than a second gives its place to another and goes on among the slow ones, and all that goes to apps of that organization counts as slow for an hour. So there are 64 places for whoever is quick and 128 for whoever is not (`share_out` in `core`). Each copy of the program finds out for itself who is slow, and one that starts anew knows of nobody.
 - An invitation is removed three weeks after its time. The audit log keeps who invited whom.
 
@@ -57,6 +62,9 @@ Built 2026-12-25. An admin or an agent invites somebody by address, a letter or 
 
 - **Somebody new can join only by making a passkey,** also where the organization takes passwords, because passwords are 12's and are not in this branch. Where an organization takes no passkeys, they join and then lack a way in that counts there. 12 has the check and the storing of a password ready for this page (`means::new_password`, `set_password`). Whichever of the two is merged second joins them.
 
+- A mail server that refuses one address with 5.7.x or 554 is taken to refuse all. Until something gets there, others wait: seconds at first, and up to a minute for a letter that was never tried. An admin could cause that by inviting such an address.
+- Someone who left, is invited by a letter to an address that they had verified, and lost their passkey cannot make a new one on that page. They recover by mail (12), or whoever runs the machine takes the address back.
+- Nothing but Hallkeep's own log and the invitation says that a mail server does not confirm letters.
 - What an organization and its people are called stands in letters from the installation's own server. An admin can write something misleading there, within the limits above, but nothing that a mail program makes a link or a number to call of: then the letter says "an organization", or leaves the name of whoever invites out.
 - The test letter tells an admin whether a mail server is not public (`mail_not_public`) or was not reached. So they learn whether a name leads inside, though not where, 20 times an hour.
 - `vouch` knows only addresses that somebody gave as theirs. One that an organization only shows of someone who was here before is verified by a code to it (12).

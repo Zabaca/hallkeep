@@ -31,7 +31,7 @@ mod sign_out;
 /// How soon work begins that is queued while there is nothing else to do.
 const LOOKS_EVERY: Duration = Duration::from_secs(1);
 /// Less than the two minutes for which a job is this copy's.
-const LONGEST: Duration = Duration::from_secs(60);
+const LONGEST: Duration = Duration::from_secs(110);
 /// How often it is seen whether something that was counted is to be written down.
 const NOTES_EVERY: Duration = Duration::from_secs(10);
 /// For how long what goes wrong at one place is counted into one line of the log.
@@ -61,7 +61,15 @@ impl NotDone {
         }
     }
 
-    /// It can never be done, because where it was to go is there no more.
+    /// It was handed over, and nobody said whether it was taken.
+    pub fn unsure(why: impl Display) -> Self {
+        Self {
+            met: Met::Unsure,
+            why: why.to_string(),
+        }
+    }
+
+    /// It is over: where it was to go is there no more, or nobody needs it.
     pub fn gone(why: impl Display) -> Self {
         Self {
             met: Met::Gone,
@@ -70,11 +78,14 @@ impl NotDone {
     }
 }
 
-/// A letter that its own server refuses is the letter's fault. Anything else is about all that go there.
+/// A letter that its own server refuses is the letter's fault, and one that it did not say it took may have
+/// gone. Anything else is about all that go there.
 impl From<NotSent> for NotDone {
     fn from(why: NotSent) -> Self {
         if why.is_refusal() {
             Self::refusal(why)
+        } else if why == NotSent::NotConfirmed {
+            Self::unsure(why)
         } else {
             Self::silence(why)
         }
@@ -227,7 +238,7 @@ async fn do_one(with: &With, job: &Job) -> Result<(), NotDone> {
             (Work::SendOwnMail, _) => Err(NotDone::silence("It does not say whose letter it is.")),
         }
     };
-    let late = |_| NotDone::silence("It took longer than a minute.");
+    let late = |_| NotDone::silence("It took nearly two minutes, and was stopped.");
     timeout(LONGEST, done).await.map_err(late)?
 }
 
@@ -306,6 +317,7 @@ mod tests {
             sealed: None,
             attempts: 1,
             refusals: 0,
+            unsure: 0,
             created_at: OffsetDateTime::UNIX_EPOCH,
             line: Line {
                 name: place.to_owned(),

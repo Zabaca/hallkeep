@@ -186,12 +186,11 @@ impl Store {
         let others = (all / 5).max(2);
         let signing_in = all.saturating_sub(judging + 2 * others).max(1);
         let options = PgConnectOptions::clone(&self.pool.connect_options());
-        Self::over_new(
-            options,
-            self.role,
-            self.patience,
-            [signing_in, judging, others],
-        )
+        let own = [signing_in, judging, others];
+        Self {
+            letters_a_day: self.letters_a_day,
+            ..Self::over_new(options, self.role, self.patience, own)
+        }
     }
 
     /// `connections` are those for signing in. There are half as many of each other kind.
@@ -247,6 +246,7 @@ impl Store {
             asked_by: None,
             memory: Arc::default(),
             pages: Arc::default(),
+            letters_a_day: hallkeep_core::LETTERS_IN_A_DAY,
             #[cfg(any(test, feature = "testing"))]
             begun: Arc::default(),
         }

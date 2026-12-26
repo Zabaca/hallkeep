@@ -138,6 +138,23 @@ for (const colorScheme of ["light", "dark"] as const) {
       await fits(other, "for somebody new");
       await other.goto(`${hallkeep.address}/invitation/none`);
       await fits(other, "over");
+
+      // For somebody who was there before.
+      hallkeep.manage();
+      const invite = () => linkIn(hallkeep.run("person", "invite", "sam@example.com", "--by-hand"));
+      const sams = await somebody(browser);
+      await sams.goto(invite());
+      await sams.getByLabel("Your name").fill("Sam Ito");
+      await sams.getByRole("button", { name: "Make your passkey" }).click();
+      await expect(sams).toHaveURL(`${hallkeep.address}/apps`);
+      hallkeep.run("person", "end", "sam@example.com");
+      await other.goto(invite());
+      await expect(other.getByRole("button", { name: "Sign in to join" })).toBeVisible();
+      await expect(other.getByLabel("Your name")).toBeHidden();
+      await fits(other, "for somebody who comes back");
+      await other.getByText("I cannot sign in that way any more").click();
+      await expect(other.getByLabel("Your name")).toBeVisible();
+      await fits(other, "for somebody who comes back without their passkey");
     });
   }
 }
