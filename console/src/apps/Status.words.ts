@@ -20,6 +20,8 @@ export const words = {
   why: "Why, and how to mend it",
   off: (app: string) => `${app} is turned off. Nobody can sign in to it.`,
   turnOn: (app: string) => `Turn ${app} on`,
+  nowhere: (app: string) =>
+    `Nobody can sign in to ${app}: it has no front check and no address to come back to. Add one under Advanced.`,
   turning: "Turning on…",
   today: (at: string) => `today at ${at}`,
   on: (day: string, at: string) => `on ${day} at ${at}`,

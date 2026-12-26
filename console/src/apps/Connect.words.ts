@@ -1,7 +1,8 @@
 export const words = {
   title: (app: string) => `What ${app} asks for`,
   step: (n: number, app: string) => `${n}. Paste these into ${app}`,
-  where: (app: string) => `${app} has a page for single sign-on in its settings. These go there.`,
+  where: (app: string) =>
+    `They go on the single sign-on page in the settings of ${app}. Save there.`,
   client: "Client ID",
   secret: "Client secret",
   secretLabel: "client secret",

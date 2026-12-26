@@ -100,7 +100,6 @@ const Watched = ({ app, waits }: { app: Tried; waits: boolean }) => {
         {works && (
           <div className="stack-tight">
             <p className="works">{words.works}</p>
-            <p>{words.worked(app.title)}</p>
             <Steps of={ready(stepsOf(seen, about))} />
           </div>
         )}

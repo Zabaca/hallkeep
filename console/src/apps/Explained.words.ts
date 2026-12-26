@@ -37,7 +37,7 @@ export const words = {
       signed_out: () => "Signing out did not finish",
     } satisfies Record<Step, (a: About) => string>,
   },
-  howFar: "How far it got",
+  mended: (app: string) => `This is mended now. Open ${app} again.`,
   sent: (app: string) => `${app} asked for`,
   may: "It may use",
   mend: "How to mend it",

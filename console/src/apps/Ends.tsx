@@ -4,6 +4,7 @@ import { type Read, readAgain, useInLists } from "../api/read.ts";
 import { useOpen } from "../frame/use-open.ts";
 import { Confirm } from "../kit/Confirm.tsx";
 import { words } from "./App.words.ts";
+import { heldTo } from "./held-to.ts";
 
 type AppInFull = Answer<"get", "/apps/{app}">;
 
@@ -34,13 +35,18 @@ export const Ends = ({
           yes={{
             label: words.off.yes(title),
             busyLabel: words.off.busy,
-            action: async () => {
-              const { version } = read;
-              const params = { app: app.id };
-              const made = await api.patch("/apps/{app}", params, { enabled: false }, { version });
-              read.put(made);
-              readAgain();
-            },
+            action: () =>
+              heldTo(read, async (version) => {
+                const params = { app: app.id };
+                const made = await api.patch(
+                  "/apps/{app}",
+                  params,
+                  { enabled: false },
+                  { version },
+                );
+                read.put(made);
+                readAgain();
+              }),
           }}
           no={words.off.no(title)}
         />
@@ -52,12 +58,13 @@ export const Ends = ({
         yes={{
           label: words.remove.yes(title),
           busyLabel: words.remove.busy,
-          action: async () => {
-            await api.remove("/apps/{app}", { app: app.id }, { version: read.version });
-            inLists("/apps", (all) => all.filter((one) => one.id !== app.id));
-            close();
-            readAgain();
-          },
+          action: () =>
+            heldTo(read, async (version) => {
+              await api.remove("/apps/{app}", { app: app.id }, { version });
+              inLists("/apps", (all) => all.filter((one) => one.id !== app.id));
+              close();
+              readAgain();
+            }),
         }}
         no={words.remove.no(title)}
       />

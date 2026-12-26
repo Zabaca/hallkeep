@@ -8,6 +8,7 @@ import { SecretOnce } from "../kit/SecretOnce.tsx";
 import { Values } from "../kit/Values.tsx";
 import { ready } from "../lib/load.ts";
 import { words } from "./Connect.words.ts";
+import { heldTo } from "./held-to.ts";
 import { forget, keep, kept } from "./made.ts";
 
 type AppInFull = Answer<"get", "/apps/{app}">;
@@ -67,7 +68,7 @@ export const Connect = ({
           ])}
         />
       </details>
-      {organization.may("manage_apps") && !app.oidc.public && (
+      {organization.may("manage_apps") && !app.oidc.public && secret === undefined && (
         <div>
           <Confirm
             trigger={words.lost}
@@ -83,16 +84,15 @@ export const Connect = ({
             yes={{
               label: words.confirm.yes,
               busyLabel: words.confirm.busy,
-              action: async () => {
-                const { version } = read;
-                const made = await api.post("/apps/{app}/secret", { app: app.id }, undefined, {
-                  version,
-                });
-                const value = made.value.settings.client_secret;
-                keep(app.id, "secret", value);
-                setSecret(value ?? undefined);
-                readAgain();
-              },
+              action: () =>
+                heldTo(read, async (version) => {
+                  const path = "/apps/{app}/secret";
+                  const made = await api.post(path, { app: app.id }, undefined, { version });
+                  const value = made.value.settings.client_secret;
+                  keep(app.id, "secret", value);
+                  setSecret(value ?? undefined);
+                  readAgain();
+                }),
             }}
             no={words.confirm.no}
           />

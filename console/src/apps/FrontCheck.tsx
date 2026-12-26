@@ -11,6 +11,7 @@ import { Values } from "../kit/Values.tsx";
 import { ready } from "../lib/load.ts";
 import { Choice } from "./Choice.tsx";
 import { words } from "./FrontCheck.words.ts";
+import { heldTo } from "./held-to.ts";
 import { forget, keep, kept } from "./made.ts";
 import { forHost, type ProxyKind, proxies } from "./proxies.ts";
 
@@ -105,7 +106,7 @@ const Setup = ({ read, check, title }: { read: Read<Check>; check: Check; title:
         .map((note) => (
           <p key={note.code}>{note.detail}</p>
         ))}
-      {organization.may("manage_apps") && (
+      {organization.may("manage_apps") && key === undefined && (
         <div>
           <Confirm
             trigger={words.newKey}
@@ -115,14 +116,14 @@ const Setup = ({ read, check, title }: { read: Read<Check>; check: Check; title:
             yes={{
               label: words.confirm.yes,
               busyLabel: words.confirm.busy,
-              action: async () => {
-                const { version } = read;
-                const path = "/apps/{app}/front-check/proxy-key";
-                const made = await api.post(path, { app }, undefined, { version });
-                keep(app, "key", made.value.proxy_key);
-                setKey(made.value.proxy_key ?? undefined);
-                readAgain();
-              },
+              action: () =>
+                heldTo(read, async (version) => {
+                  const path = "/apps/{app}/front-check/proxy-key";
+                  const made = await api.post(path, { app }, undefined, { version });
+                  keep(app, "key", made.value.proxy_key);
+                  setKey(made.value.proxy_key ?? undefined);
+                  readAgain();
+                }),
             }}
             no={words.confirm.no}
           />

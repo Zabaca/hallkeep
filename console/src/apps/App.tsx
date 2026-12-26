@@ -89,11 +89,17 @@ interface Parts {
 
 const Logged = (parts: Parts) => {
   const log = useList("/audit-log", {}, { about: parts.app.id }, 50);
-  return (
-    <Loaded of={log.load} what={words.lately}>
-      {(entries) => <All {...parts} standing={standingOf(entries)} />}
-    </Loaded>
-  );
+  const { load } = log;
+  // Waited for, since it decides how the page stands. When it does not come, the rest still does,
+  // and "What happened lately" says what is wrong.
+  if (load.state === "loading") {
+    return (
+      <Loaded of={load} what={words.lately}>
+        {() => null}
+      </Loaded>
+    );
+  }
+  return <All {...parts} standing={load.state === "ready" ? standingOf(load.value) : undefined} />;
 };
 
 const All = ({ read, app, front, standing }: Parts & { standing: Standing | undefined }) => {
@@ -155,7 +161,7 @@ const All = ({ read, app, front, standing }: Parts & { standing: Standing | unde
   return (
     <>
       {app.set_by_file !== null && <p>{words.file(app.set_by_file)}</p>}
-      <Status read={read} app={app} standing={standing} added={isNew} />
+      <Status read={read} app={app} standing={standing} added={added} isNew={isNew} />
       {shown.map((part) => parts[part])}
       {organization.may("read_audit_log") && (
         <Section title={words.lately}>

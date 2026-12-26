@@ -11,6 +11,9 @@ import { forPeople, type Safe, safeOf } from "./explaining.ts";
 
 export type Explanation = components["schemas"]["Explanation"];
 
+/** Notes about what a program can ask next. */
+const LEFT_UNSAID = ["last_sign_in", "not_seen_from_here", "app_turned_away"];
+
 /** The steps that say something to a person. The others only when it stopped there. */
 const TOLD = ["request", "signed_in", "access", "answered", "fetched"];
 
@@ -44,7 +47,7 @@ export const Explained = ({
   const app = of.app?.title ?? "";
   const self = of.person?.id === caller.id;
   const { compared, fix } = of;
-  const safe = fix?.yours === true && !of.mended ? safeOf(fix.requests) : undefined;
+  const safe = fix?.yours === true ? safeOf(fix.requests) : undefined;
   return (
     <div className="stack-tight">
       <p className="explained-title">{of.title}</p>
@@ -55,7 +58,9 @@ export const Explained = ({
           allowed={{ label: words.may, address: compared.registered }}
         />
       )}
-      {fix !== null && safe !== undefined && of.app !== null ? (
+      {of.mended ? (
+        <p className="works">{words.mended(app)}</p>
+      ) : fix !== null && safe !== undefined && of.app !== null ? (
         <Fix safe={safe} app={of.app} person={of.person} self={self} onMended={onMended} />
       ) : (
         fix !== null && (
@@ -64,8 +69,9 @@ export const Explained = ({
       )}
       <Steps of={ready(stepsOf(of, { app, self }))} />
       {of.notes
-        // What can be done about them is said for programs.
-        .filter((note) => note.code !== "last_sign_in" && note.code !== "not_seen_from_here")
+        .filter((note) => !LEFT_UNSAID.includes(note.code))
+        // Of their own try, whoever reads it knows who sent it.
+        .filter((note) => !(self && note.code === "sender_not_known"))
         .map((note) => (
           <p key={note.code} className="soft small">
             {forPeople(note.detail)}

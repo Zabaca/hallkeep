@@ -16,6 +16,8 @@ import { Choice } from "./Choice.tsx";
 import { keep } from "./made.ts";
 import "./apps.css";
 
+const OFFERED = 6;
+
 const missing = (field: string, title: string) =>
   new ProblemError({ code: "value_missing", title, detail: "", field });
 
@@ -88,7 +90,9 @@ export default function AddApp() {
   const name = adding.field("name");
   const isPublic = adding.field("public");
   const front = sso.value === "no";
-  const offered = groups.load.state === "ready" ? groups.load.value : [];
+  const all = groups.load.state === "ready" ? groups.load.value : [];
+  // Not every group of a large organization: the rest are let in on the app's page.
+  const offered = all.filter((group, at) => at < OFFERED || who.value.includes(group.id));
   const unusual = [name.value !== "", isPublic.value].filter(Boolean).length;
 
   return (

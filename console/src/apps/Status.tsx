@@ -6,6 +6,7 @@ import { ActionButton, Button } from "../kit/Button.tsx";
 import { Icon } from "../kit/Icon.tsx";
 import { Loaded } from "../kit/Loaded.tsx";
 import { Explained } from "./Explained.tsx";
+import { heldTo } from "./held-to.ts";
 import { words } from "./Status.words.ts";
 import type { Standing } from "./standing.ts";
 import { isIn } from "./use-watch.ts";
@@ -26,6 +27,7 @@ export const Status = ({
   app,
   standing,
   added,
+  isNew,
 }: {
   read: Read<AppInFull>;
   app: AppInFull;
@@ -33,6 +35,8 @@ export const Status = ({
   standing: Standing | undefined;
   /** Whether it was added here just now. */
   added: boolean;
+  /** Whether the page leads through setting it up. */
+  isNew: boolean;
 }) => {
   const api = useApi();
   const organization = useOrganization();
@@ -45,25 +49,33 @@ export const Status = ({
             tone="main"
             label={words.turnOn(app.title)}
             busyLabel={words.turning}
-            action={async () => {
-              const { version } = read;
-              const params = { app: app.id };
-              const made = await api.patch("/apps/{app}", params, { enabled: true }, { version });
-              read.put(made);
-              readAgain();
-            }}
+            action={() =>
+              heldTo(read, async (version) => {
+                const params = { app: app.id };
+                const made = await api.patch("/apps/{app}", params, { enabled: true }, { version });
+                read.put(made);
+                readAgain();
+              })
+            }
           />
         )}
       </div>
     );
   }
+  if (app.notes.some((note) => note.code === "no_redirect_address")) {
+    return <Says mark="bad">{words.nowhere(app.title)}</Says>;
+  }
   if (standing === undefined) return null;
+  // On a new app what went wrong is said where it is tried, and once.
+  if (isNew && standing.state !== "opened") {
+    return <Says>{added ? words.added(app.title) : words.untried(app.title)}</Says>;
+  }
   if (standing.state === "untried") {
     const { changed, openedBefore } = standing;
     if (openedBefore && changed !== undefined) {
       return <Says>{words.changed(app.title, inASentence(changed))}</Says>;
     }
-    return <Says>{added ? words.added(app.title) : words.untried(app.title)}</Says>;
+    return <Says>{words.untried(app.title)}</Says>;
   }
   if (standing.state === "opened") return <Opened app={app} at={standing.at} by={standing.by} />;
   const when = inASentence(standing.since);

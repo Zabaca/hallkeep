@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
+import type { Answer } from "../api/client.ts";
 import { useApi, useOrganization } from "../api/organization.ts";
-import { readAgain, useInLists, useList, useRead } from "../api/read.ts";
+import { type ReadList, readAgain, useInLists, useList, useRead } from "../api/read.ts";
 import { Line, Lines } from "../app/Lines.tsx";
 import { Handle, Section } from "../app/Page.tsx";
 import { Field } from "../kit/Form.tsx";
@@ -93,6 +94,10 @@ export const Who = ({
             )}
           </Loaded>
           <More of={access} />
+          {/* Who a group stands for, and through what each of them has it. */}
+          {access.load.state === "ready" && access.load.value.some((one) => one.group !== null) && (
+            <Everyone of={opens} />
+          )}
         </>
       )}
       {may && access.load.state === "ready" && (
@@ -104,6 +109,32 @@ export const Who = ({
         />
       )}
     </Section>
+  );
+};
+
+type Opening = Answer<"get", "/apps/{app}/people">["items"][number];
+type Opens = ReadList<Opening>;
+
+/** Everyone who would get in now, as the decision says it, each with why. */
+const Everyone = ({ of }: { of: Opens }) => {
+  if (of.load.state !== "ready" || of.load.value.length === 0) return null;
+  const how = (access: Opening["access"]) => {
+    const groups = access.flatMap((one) => (one.group === null ? [] : [one.group.title]));
+    return groups.length === 0 ? words.directly : words.through(groups.join(words.and));
+  };
+  return (
+    <details className="quiet-details">
+      <summary>{words.all(of.load.value.length, of.more !== undefined)}</summary>
+      <Lines label={words.everyone}>
+        {byName(of.load.value, (one) => one.person.name).map((one) => (
+          <Line key={one.person.id}>
+            <Handle kind="person" id={one.person.id} name={one.person.name} />{" "}
+            <span className="soft">{how(one.access)}</span>
+          </Line>
+        ))}
+      </Lines>
+      <More of={of} />
+    </details>
   );
 };
 
