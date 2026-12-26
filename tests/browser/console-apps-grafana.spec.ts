@@ -3,7 +3,7 @@
 // runs it, on a copy of compose.yaml and examples/grafana.
 
 import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { expect, type Page, test } from "@playwright/test";
 import { Device, linkIn, setUpAt } from "./device.ts";
 
@@ -34,9 +34,13 @@ async function signInFrom(page: Page): Promise<Page> {
   return tab;
 }
 
+// The other tests of this run start from nothing, and on the same ports.
 test.afterAll(({ browserName: _ }, info) => {
-  if (info.errors.length === 0) return;
-  console.log(composeThere("logs", "--tail", "100", "hallkeep", "grafana"));
+  if (info.errors.length > 0) {
+    console.log(composeThere("logs", "--tail", "100", "hallkeep", "grafana"));
+  }
+  composeThere("--profile", "grafana", "down", "--volumes");
+  rmSync(`${example}/.env.grafana`, { force: true });
 });
 
 test("Grafana is added in the console, tried, and opened", async ({ browser }) => {
