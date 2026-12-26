@@ -145,6 +145,9 @@ pub(crate) fn notes(answer: &Value) -> String {
             "secret_not_shown" if answer.get("oidc").is_some() => format!(
                 "If it is lost, make another with \"hallkeep app new-secret {name}\". The one before then stops working."
             ),
+            "no_redirect_address" => format!(
+                "Put a front check before it with \"hallkeep front-check add {name} --host HOST\". If the app signs people in by itself, give where it takes them back with \"hallkeep app change {name} --redirect ADDRESS\"."
+            ),
             "app_is_off" => {
                 format!("Turn it on again with \"hallkeep app change {name} --enabled true\".")
             }
@@ -182,7 +185,6 @@ async fn app(server: &Server, command: &AppCommand) -> Done {
             let mut body = json!({
                 "name": name,
                 "oidc": {
-                    "redirect_addresses": redirects,
                     "logout_addresses": logouts,
                     "public": public,
                     "pkce_required": !no_pkce,
@@ -200,6 +202,10 @@ async fn app(server: &Server, command: &AppCommand) -> Done {
                 if let (Some(given), Some(place)) = (given, place) {
                     place.insert(name.to_owned(), json!(given));
                 }
+            }
+            let oidc = body.pointer_mut("/oidc").and_then(Value::as_object_mut);
+            if let Some(oidc) = oidc.filter(|_| !redirects.is_empty()) {
+                oidc.insert("redirect_addresses".to_owned(), json!(redirects));
             }
             let ask = Ask::post(&["apps"], body).once(once.idempotency_key.as_deref());
             let app = server.ask(ask).await?;
@@ -346,6 +352,12 @@ fn app_shown(app: &Value) -> String {
         (
             "After sign-in",
             joined(app, "/oidc/redirect_addresses", "nowhere"),
+        ),
+        (
+            "At its front check",
+            Some(text(app, "/oidc/front_check_address"))
+                .filter(|address| !address.is_empty())
+                .unwrap_or_else(|| "it has none".to_owned()),
         ),
         (
             "After sign-out",

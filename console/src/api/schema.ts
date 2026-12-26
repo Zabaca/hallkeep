@@ -1361,6 +1361,11 @@ export interface components {
             group?: components["schemas"]["Short"];
             groups?: components["schemas"]["Short"][];
             /**
+             * @description Where people opened the app until its host was freed for another organization.
+             * @example wiki.example.com
+             */
+            host?: string;
+            /**
              * Format: uuid
              * @description The id of the invitation, whom it is for, and what comes with it.
              */
@@ -1470,7 +1475,7 @@ export interface components {
              * @example app_added
              * @enum {string}
              */
-            kind: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_started" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended";
+            kind: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_started" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended";
             /**
              * Format: uuid
              * @description The plan that this was a part of.
@@ -2163,6 +2168,12 @@ export interface components {
             /** @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e */
             client_id: string;
             /**
+             * @description Where the app's front check takes people back after they signed in, which is allowed beside the
+             *     list. It comes and goes with the front check, and cannot be changed here.
+             * @example null
+             */
+            front_check_address: string | null;
+            /**
              * @description Whether the ID token names the person's groups and roles too, for an app that reads them only
              *     there.
              * @example false
@@ -2228,9 +2239,10 @@ export interface components {
             public?: boolean;
             /**
              * @description Where people may be sent after they signed in, which the app's documentation calls its
-             *     redirect URI or callback URL. Compared exactly. `https`, or `http` on the same machine.
+             *     redirect URI or callback URL. Compared exactly. `https`, or `http` on the same machine. Leave it
+             *     out for an app that knows nothing of sign-in and gets a front check, which brings its own.
              */
-            redirect_addresses: string[];
+            redirect_addresses?: string[];
             /** @description Where it is told that someone signed out, which its documentation calls back-channel logout. */
             tell_sign_out_address?: string;
         };
@@ -2243,7 +2255,10 @@ export interface components {
             /** @description For those who sign in to the app from then on. Whoever signed in before keeps what counted then. */
             outlasts_sign_out?: boolean;
             pkce_required?: boolean;
-            /** @description All of them: those that are left out stop working. */
+            /**
+             * @description All of them: those that are left out stop working. That of the app's front check is not among
+             *     them and stays. Only with a front check can the list be empty.
+             */
             redirect_addresses?: string[];
             /** @description With null it is no longer told. */
             tell_sign_out_address?: string | null;
@@ -2662,7 +2677,11 @@ export interface components {
          *     }
          */
         RulesToChange: {
-            /** Format: int32 */
+            /**
+             * Format: int32
+             * @description A page behind a front check that asks by itself in an open tab counts as a sign of its person, so
+             *     only `longest_hours` ends such a session.
+             */
             idle_minutes?: number;
             /** Format: int32 */
             longest_hours?: number;
@@ -2754,7 +2773,10 @@ export interface components {
         SignInRules: {
             /**
              * Format: int32
-             * @description After how many minutes without a sign of them they have to sign in again.
+             * @description After how many minutes without a sign of them they have to sign in again, or up to a minute
+             *     sooner. Each request to an app behind a front check that they open through this organization is a
+             *     sign of them, and what they do in another organization's apps is none. A page that asks by itself
+             *     in an open tab counts too, so only `longest_hours` ends such a session.
              * @example 1440
              */
             idle_minutes: number;
@@ -3373,6 +3395,7 @@ export interface operations {
                      *           "name": "grafana-prod",
                      *           "oidc": {
                      *             "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "front_check_address": null,
                      *             "groups_in_id_token": false,
                      *             "logout_addresses": [],
                      *             "offline_access": false,
@@ -3463,6 +3486,7 @@ export interface operations {
                      *       ],
                      *       "oidc": {
                      *         "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "front_check_address": null,
                      *         "groups_in_id_token": false,
                      *         "logout_addresses": [],
                      *         "offline_access": false,
@@ -3533,6 +3557,7 @@ export interface operations {
                      *       ],
                      *       "oidc": {
                      *         "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "front_check_address": null,
                      *         "groups_in_id_token": false,
                      *         "logout_addresses": [],
                      *         "offline_access": false,
@@ -3706,6 +3731,7 @@ export interface operations {
                      *       ],
                      *       "oidc": {
                      *         "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "front_check_address": null,
                      *         "groups_in_id_token": false,
                      *         "logout_addresses": [],
                      *         "offline_access": false,
@@ -3788,6 +3814,7 @@ export interface operations {
                      *       "name": "grafana-prod",
                      *       "oidc": {
                      *         "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "front_check_address": null,
                      *         "groups_in_id_token": false,
                      *         "logout_addresses": [],
                      *         "offline_access": false,
@@ -3869,6 +3896,7 @@ export interface operations {
                      *       ],
                      *       "oidc": {
                      *         "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "front_check_address": null,
                      *         "groups_in_id_token": false,
                      *         "logout_addresses": [],
                      *         "offline_access": false,
@@ -4902,6 +4930,7 @@ export interface operations {
                      *       ],
                      *       "oidc": {
                      *         "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "front_check_address": null,
                      *         "groups_in_id_token": false,
                      *         "logout_addresses": [],
                      *         "offline_access": false,
@@ -4954,7 +4983,7 @@ export interface operations {
                  * @description Only this kind of entry.
                  * @example access_given
                  */
-                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_started" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended";
+                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_started" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended";
                 /**
                  * @description Only what this person or agent did. Their id.
                  * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
@@ -5048,7 +5077,7 @@ export interface operations {
                  * @description Only this kind of entry.
                  * @example access_given
                  */
-                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_started" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended";
+                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_started" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended";
                 /**
                  * @description Only what this person or agent did. Their id.
                  * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e

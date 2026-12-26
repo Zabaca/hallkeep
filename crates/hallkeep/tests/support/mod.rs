@@ -71,12 +71,21 @@ pub struct Server {
 }
 
 /// Another copy of the program over the same database, which stops when this is dropped.
-pub struct Copy(Child);
+pub struct Copy {
+    process: Child,
+    pub base: String,
+}
+
+/// Where the program listens that said this as it started.
+fn base_in(said: &str) -> String {
+    let (_, port) = said.rsplit_once("listening=127.0.0.1:").unwrap();
+    format!("http://127.0.0.1:{}", port.trim())
+}
 
 impl Drop for Copy {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _ = self.process.kill();
+        let _ = self.process.wait();
     }
 }
 
@@ -141,10 +150,13 @@ impl Server {
         command.stdout(Stdio::null()).stderr(Stdio::piped());
         let mut process = command.spawn().unwrap();
         let mut log = BufReader::new(process.stderr.take().unwrap()).lines();
-        let started = |line: String| line.contains("Hallkeep has started.");
-        assert!(log.any(|line| started(line.unwrap())));
+        let mut lines = log.by_ref().map(Result::unwrap);
+        let started = lines.find(|line| line.contains("Hallkeep has started."));
         std::thread::spawn(move || log.map_while(Result::ok).for_each(drop));
-        Copy(process)
+        Copy {
+            process,
+            base: base_in(&started.unwrap()),
+        }
     }
 
     /// As whoever runs it does: when the database has not answered in time, once more.
@@ -184,8 +196,7 @@ impl Server {
                 kept.lock().unwrap().push_str(&format!("{line}\n"));
             }
         });
-        let (_, port) = said.rsplit_once("listening=127.0.0.1:").unwrap();
-        self.base = format!("http://127.0.0.1:{}", port.trim());
+        self.base = base_in(&said);
         said
     }
 

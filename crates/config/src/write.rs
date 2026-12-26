@@ -3,9 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
-use hallkeep_core::{
-    AppThere, GrantThere, GroupId, Holder, MembershipId, Role, Setup, back_address,
-};
+use hallkeep_core::{AppThere, GrantThere, GroupId, Holder, MembershipId, Role, Setup};
 
 use crate::values;
 
@@ -223,10 +221,7 @@ impl Writer<'_> {
             line(file, "launch_address", or_none(&app.launch_address));
             line(file, "public", oidc.public);
             let check = own.front_check.as_ref().map(|there| &there.check);
-            let back = check.map(|check| back_address(&check.host));
-            let mut addresses = oidc.redirect_addresses.clone();
-            addresses.retain(|address| Some(address) != back.as_ref());
-            line(file, "redirect_addresses", texts(&addresses));
+            line(file, "redirect_addresses", texts(&oidc.redirect_addresses));
             line(file, "logout_addresses", texts(&oidc.logout_addresses));
             line(file, "pkce_required", oidc.pkce_required);
             line(file, "groups_in_id_token", oidc.groups_in_id_token);

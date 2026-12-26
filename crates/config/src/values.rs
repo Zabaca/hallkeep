@@ -3,7 +3,7 @@
 
 use std::net::{IpAddr, Ipv4Addr};
 
-use hallkeep_core::origin_of;
+use hallkeep_core::{OWN_PATH, origin_of};
 use ipnet::IpNet;
 use url::{Host, Url};
 use uuid::Uuid;
@@ -272,6 +272,22 @@ pub fn address(sent: &str, public: bool) -> Read<String> {
     }
 }
 
+/// One of an app's redirect addresses. The front check's own is none of them: it would be lost with the next
+/// change of the list, or stay when the front check goes.
+pub fn redirect_address(sent: &str, public: bool) -> Read<String> {
+    let sent = address(sent, public)?;
+    let is_own = Url::parse(&sent).is_ok_and(|url| {
+        matches!(url.scheme(), "http" | "https") && url.path().starts_with(OWN_PATH)
+    });
+    if is_own {
+        return wrong(
+            format!("Addresses under {OWN_PATH} belong to an app's front check."),
+            "Leave it out: a front check brings its own address, which is allowed for as long as there is one.",
+        );
+    }
+    Ok(sent)
+}
+
 fn is_this_machine(url: &Url) -> bool {
     match url.host() {
         Some(Host::Domain(domain)) => domain == "localhost",
@@ -332,6 +348,21 @@ pub fn host(sent: &str, issuer: Option<&str>) -> Read<String> {
         );
     }
     Ok(canonical)
+}
+
+/// The host as front checks have it, from what someone copied out of a browser or wrote by hand. None when
+/// there is none in it.
+pub fn host_of(typed: &str) -> Option<String> {
+    let typed = typed.trim();
+    let rest = typed.split_once("://").map_or(typed, |(_, rest)| rest);
+    let host = rest.split(['/', '?', '#']).next()?.to_lowercase();
+    // `origin_of` looks at the name to know what goes without saying.
+    let url = Url::parse(&origin_of(&host)).ok()?;
+    let mut host = url.host_str()?.trim_end_matches('.').to_owned();
+    if let Some(port) = url.port() {
+        host = format!("{host}:{port}");
+    }
+    (!host.is_empty()).then_some(host)
 }
 
 /// The host with its port, if that is not the usual one.
@@ -557,6 +588,42 @@ mod tests {
         }
         let local = |sent: &str| host(sent, Some("http://localhost:8080")).is_ok();
         assert!(local("localhost:3000") && !local("localhost:8080"));
+    }
+
+    /// Whatever is kept is found by the same words, and what would be refused as it is written too.
+    #[test]
+    fn a_host_is_found_however_it_is_typed() {
+        for (typed, kept) in [
+            ("wiki.example.com", "wiki.example.com"),
+            (" Wiki.Example.com ", "wiki.example.com"),
+            ("https://wiki.example.com/", "wiki.example.com"),
+            ("https://wiki.example.com/a/b?c://d", "wiki.example.com"),
+            ("wiki.example.com:443", "wiki.example.com"),
+            ("wiki.example.com:", "wiki.example.com"),
+            ("wiki.example.com.", "wiki.example.com"),
+            ("wiki.example.com.:8443", "wiki.example.com:8443"),
+            ("wiki.example.com:8443", "wiki.example.com:8443"),
+            ("localhost:80", "localhost"),
+            ("localhost:3000", "localhost:3000"),
+            ("b\u{fc}cher.example.com", "xn--bcher-kva.example.com"),
+            ("B\u{dc}CHER.example.com", "xn--bcher-kva.example.com"),
+            ("192.0.2.7", "192.0.2.7"),
+        ] {
+            assert_eq!(host_of(typed).as_deref(), Some(kept), "{typed}");
+            if let Ok(as_sent) = host(typed, None) {
+                assert_eq!(as_sent, kept);
+            }
+        }
+        for none in [
+            "",
+            ".",
+            ":8443",
+            "https://",
+            "wiki.example.com:99999",
+            "a b",
+        ] {
+            assert_eq!(host_of(none), None, "{none}");
+        }
     }
 
     #[test]

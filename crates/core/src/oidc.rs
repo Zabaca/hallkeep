@@ -62,6 +62,7 @@ pub struct ConnectedApp {
     /// The hash of its secret. None for an app that cannot keep one.
     pub secret: Option<[u8; 32]>,
     pub pkce_required: bool,
+    /// Those of its list, and its front check's.
     pub redirect_addresses: Vec<String>,
     /// Where someone may be sent back to who signed out by way of the app.
     pub logout_addresses: Vec<String>,

@@ -1929,6 +1929,7 @@ mod tests {
         );
         for hidden in [
             "people",
+            "session_presence",
             "session_proofs",
             "keys",
             "groups",

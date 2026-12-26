@@ -121,6 +121,9 @@ pub struct OidcConnection {
     pub public: bool,
     pub pkce_required: bool,
     pub redirect_addresses: Vec<String>,
+    /// Where the app's front check takes people back, which is allowed beside the list for as long as
+    /// there is one. Nobody sets it by itself.
+    pub front_check_address: Option<String>,
     pub logout_addresses: Vec<String>,
     pub groups_in_id_token: bool,
     /// Whether it gets a refresh token when it asks for one.
@@ -660,6 +663,7 @@ mod tests {
                 public: false,
                 pkce_required: true,
                 redirect_addresses: vec!["https://a.example.com".to_owned()],
+                front_check_address: None,
                 logout_addresses: vec![],
                 groups_in_id_token: false,
                 offline_access: false,

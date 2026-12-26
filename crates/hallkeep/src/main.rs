@@ -14,6 +14,7 @@ use tokio::runtime::Runtime;
 
 mod config;
 mod connections;
+mod hosts;
 mod jobs;
 mod key_ring;
 mod keys;
@@ -109,6 +110,28 @@ enum Command {
         #[command(flatten)]
         address: AddressSetting,
     },
+    /// Take the host of an app from the organization whose front check has it, so that the one it
+    /// belongs to can have it. Says whose it is before it does anything.
+    FreeHost {
+        #[command(flatten)]
+        database: DatabaseSetting,
+        /// The host, such as wiki.example.com
+        host: String,
+        /// The short name of the organization that loses it. Nobody can open its app there any more
+        #[arg(long, value_name = "ORGANIZATION")]
+        from: Option<String>,
+        /// The short name of the organization that the host belongs to. Nobody else can take it until its
+        /// front check is there, for seven days at most
+        #[arg(
+            long = "for",
+            value_name = "ORGANIZATION",
+            conflicts_with = "for_anyone"
+        )]
+        keep_for: Option<String>,
+        /// Keep the host for nobody. Whoever comes first has it, also the one that loses it now
+        #[arg(long)]
+        for_anyone: bool,
+    },
     /// Print a new secret, for an app or for the proxy before one, that a configuration file refers to.
     /// It is nowhere else, and works once the file is applied.
     NewSecret {
@@ -194,6 +217,19 @@ async fn run(command: Command) -> Result<String, (String, Exit)> {
         Command::TestMail {
             to, mail, address, ..
         } => mail::test(&mail, &address, &to, json).await,
+        Command::FreeHost {
+            database,
+            host,
+            from,
+            keep_for,
+            for_anyone,
+        } => {
+            let to = match keep_for.as_deref() {
+                Some(name) => Some(hosts::To::Organization(name)),
+                None => for_anyone.then_some(hosts::To::Anyone),
+            };
+            hosts::free(&database, &host, from.as_deref(), to).await
+        }
         Command::NewSecret { kind } => new_secret(kind),
         Command::Remote(command) => return remote(&command).await,
     };
@@ -243,7 +279,7 @@ fn failed(said: String, json: bool) -> (String, Exit) {
         .unwrap_or((&said, "failed"));
     let exit = match code {
         "value_wrong" | "organization_unclear" | "address_unclear" | "not_sure" => Exit::Usage,
-        "address_not_found" => Exit::NotFound,
+        "address_not_found" | "front_check_not_found" => Exit::NotFound,
         "agent_has_another_role" | "name_taken" | "address_taken" | "address_only_shown" => {
             Exit::Conflict
         }

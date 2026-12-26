@@ -712,6 +712,7 @@ mod tests {
             expires_at: now + Duration::DAY,
             last_seen_at: now,
             idle: Duration::minutes(20),
+            seen_in: Vec::new(),
             proofs: vec![ProofRow::new(
                 Proven::SignIn(SignedInBy::Passkey),
                 now - Duration::hours(3),

@@ -76,6 +76,7 @@ const KNOWN = [
   ...["client_id", "public", "pkce_required", "redirect_addresses", "logout_addresses"].map(
     (name) => `oidc.${name}`,
   ),
+  "oidc.front_check_address",
   ...["groups_in_id_token", "offline_access", "outlasts_sign_out", "tell_sign_out_address"].map(
     (name) => `oidc.${name}`,
   ),
