@@ -5,6 +5,7 @@ use axum::http::Method;
 use hallkeep_core::{MembershipId, Permission, StartedBy, Thing};
 use hallkeep_keys::recovery_started;
 use serde::Serialize;
+use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -26,7 +27,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<RecoveryStarted>(),
             start,
         )
-        .more("First make sure that it is really them who asks, such as by calling them: starting it says that you know them, and takes the place of their second step in this organization. The link goes to their own address and is shown to nobody else. It works once, for an hour. Nobody starts one for someone with a role above their own, or for themselves, and a key counts as whoever made it. It takes the mail server of whoever runs Hallkeep."),
+        .more("First make sure that it is really them who asks, such as by calling them: starting it says that you know them, and takes the place of their second step in this organization. The link goes to their own address and is shown to nobody else. It works once, for an hour. Nobody starts one for someone with a role above their own, or for themselves, and a key counts as whoever made it. Five letters go to one person in a day, those of invitations among them. It takes the mail server of whoever runs Hallkeep."),
     ]
 }
 
@@ -53,7 +54,11 @@ async fn start<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
         organization: call.by.organization(),
         membership: person,
     });
-    let started = call.storage.start_recovery(&call.by, person, &job).await;
+    let now = OffsetDateTime::now_utc();
+    let started = call
+        .storage
+        .start_recovery(&call.by, person, &job, now)
+        .await;
     started.map_err(failed)?;
     // Whether they have shown that an address is theirs is for them to know: they can have done so in
     // another organization.

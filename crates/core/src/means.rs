@@ -800,12 +800,13 @@ pub trait Means: Storage {
 
     /// Starts a recovery for a member: `job` finds an address of their own and sends the link there. The
     /// answer does not say whether they have one. It says that someone else knows them, so it is refused
-    /// to themselves and to a key that they made.
+    /// to themselves and to a key that they made. There are as many a day as there are letters to one address.
     fn start_recovery(
         &self,
         by: &Acting,
         member: MembershipId,
         job: &NewJob,
+        now: OffsetDateTime,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
     /// Whom a recovery link is for. None when it does not work any more: it was used, its time is over,

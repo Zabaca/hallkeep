@@ -935,10 +935,33 @@ impl Tx<InOrganization> {
         Ok(())
     }
 
+    /// Whether one more recovery can be started for somebody who belongs here. How many letters went out
+    /// in all is no matter: nobody waits to get back in because many were invited.
+    pub(crate) async fn has_room_for_recovery(
+        &mut self,
+        member: MembershipId,
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        self.hold_still().await?;
+        let address: String = sqlx::query_scalar(
+            "SELECT address::text FROM memberships WHERE organization_id = $1 AND id = $2",
+        )
+        .bind(self.organization())
+        .bind(member.as_uuid())
+        .fetch_one(self.connection())
+        .await?;
+        let (_, to_one) = self.letters_sent(&address, now).await?;
+        if to_one >= LETTERS_TO_ONE_IN_A_DAY {
+            return Err(Failure::TooManyRecoveries.into());
+        }
+        Ok(())
+    }
+
     /// How many letters that are counted went out within a day, or are to, and how many of them to this
     /// address. A letter counts once more for each time that it was sent, or is to be,
     /// because the mail server did not say whether it took it. Those count as long as the last of them
-    /// does, so there are never more than this says.
+    /// does, so there are never more than this says. A recovery that an admin started counts as one to the
+    /// address that is shown of the person. It is looked up in the audit log, which is kept for longer.
     async fn letters_sent(&mut self, address: &str, now: OffsetDateTime) -> Result<(i64, i64)> {
         let most = i32::try_from(SENT_AGAIN_AFTER.len()).unwrap_or(i32::MAX);
         let sent = sqlx::query_as(
@@ -950,7 +973,13 @@ impl Tx<InOrganization> {
                 lower(i.address COLLATE \"C\") = lower($2 COLLATE \"C\") AS is_to_one
                 FROM invitations i
                 LEFT JOIN jobs j ON j.organization_id = i.organization_id AND j.id = i.letter_id
-                WHERE i.organization_id = $1 AND i.counted AND i.created_at > $5) sent",
+                WHERE i.organization_id = $1 AND i.counted AND i.created_at > $5
+                UNION ALL
+                SELECT 1, EXISTS (SELECT FROM memberships m WHERE m.organization_id = $1
+                    AND m.id::text = l.details #>> '{member,id}'
+                    AND lower(m.address COLLATE \"C\") = lower($2 COLLATE \"C\"))
+                FROM audit_log l
+                WHERE l.organization_id = $1 AND l.kind = 'recovery_started' AND l.at > $3) sent",
         )
         .bind(self.organization())
         .bind(address)

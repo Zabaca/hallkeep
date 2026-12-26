@@ -399,7 +399,13 @@ impl Means for Store {
         .await
     }
 
-    async fn start_recovery(&self, by: &Acting, member: MembershipId, job: &NewJob) -> Result<()> {
+    async fn start_recovery(
+        &self,
+        by: &Acting,
+        member: MembershipId,
+        job: &NewJob,
+        now: OffsetDateTime,
+    ) -> Result<()> {
         self.change(by, Permission::StartRecovery, |mut tx, judged| async move {
             let found = tx.member(member).await?;
             let whom = found.ok_or_else(|| missing(Thing::Person))?;
@@ -411,6 +417,8 @@ impl Means for Store {
             if !judged.reaches(highest(&whom.held)) {
                 return Err(NotAllowed::AboveOwnRole.into());
             }
+            // By the address that the organization shows. Where the letter goes is not for it to know.
+            tx.has_room_for_recovery(member, now).await?;
             tx.queue(job).await?;
             let event = Event::RecoveryStarted { member: whom.name };
             tx.record(by.actor(), &event).await?;

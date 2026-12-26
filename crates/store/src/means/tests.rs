@@ -4,9 +4,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use hallkeep_core::{
-    Decision, Invitations, KeyId, Made, Management, NewKey, NewPasskey, Proven, RecoveryNeeds,
-    Role, Sessions, SignInRefusal, SignIns, Whose, Work, decide_access, decide_fully_signed_in,
-    decide_inside, decide_key,
+    Decision, Failure, Invitations, KeyId, Made, Management, NewKey, NewPasskey, Proven,
+    RecoveryNeeds, Role, Sessions, SignInRefusal, SignIns, Whose, Work, decide_access,
+    decide_fully_signed_in, decide_inside, decide_key,
 };
 use time::Duration;
 use tokio::task::JoinSet;
@@ -98,8 +98,9 @@ pub(crate) async fn every_change(walk: &mut Walk<'_>) {
         started: Some(started(walk.side, walk.side.member.membership)),
     };
     let member = walk.side.member.membership;
-    let done = walk.store.start_recovery(walk.by, member, &job(work)).await;
-    walk.did("start_recovery", done).await;
+    let job = job(work);
+    let done = walk.store.start_recovery(walk.by, member, &job, now());
+    walk.did("start_recovery", done.await).await;
 }
 
 fn code(purpose: CodeFor, person: Option<PersonId>) -> MailedCode {
@@ -1288,7 +1289,7 @@ async fn an_admin_starts_a_recovery_and_only_for_their_own() {
         let job = job(Work::SendRecovery {
             started: Some(started),
         });
-        store.start_recovery(&by, member, &job).await
+        store.start_recovery(&by, member, &job, now()).await
     };
     fixture.database.run(own("helper")).await;
     assert_eq!(start(a.member.membership).await, Ok(()));
@@ -1319,6 +1320,65 @@ async fn an_admin_starts_a_recovery_and_only_for_their_own() {
     let log = "SELECT count(*) || ' ' || min(details -> 'member' ->> 'name') FROM audit_log
         WHERE kind = 'recovery_started'";
     assert_eq!(fixture.database.value(log).await, "1 member");
+}
+
+/// An admin who starts one after another fills somebody's mailbox, and so the operator's mail server gets a
+/// bad name. They are as many as the letters of invitations, and count with those.
+#[tokio::test]
+async fn no_more_recoveries_are_started_in_a_day_than_there_are_letters_to_one() {
+    let fixture = Fixture::create().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let by = Arc::new(acting(store, a, &a.admin).await);
+    let start = async |member: MembershipId| {
+        let started = started(a, member);
+        let job = job(Work::SendRecovery {
+            started: Some(started),
+        });
+        store.start_recovery(&by, member, &job, now()).await
+    };
+    // The letter that invited them, through the installation's mail server.
+    let invited = format!(
+        "INSERT INTO invitations (id, organization_id, address, role_id, token_hash, expires_at, counted)
+        SELECT uuidv7(), '{0}', 'MEMBER@example.com', '{1}', pg_catalog.sha256('x'::bytea),
+            now() + interval '1 day', true",
+        a.organization, a.roles.member
+    );
+    fixture.database.run(invited).await;
+    let started_now = won(12, |_| {
+        let (store, by) = (store.clone(), by.clone());
+        let member = a.member.membership;
+        let started = started(a, member);
+        async move {
+            let job = job(Work::SendRecovery {
+                started: Some(started),
+            });
+            match store.start_recovery(&by, member, &job, now()).await {
+                Ok(()) => Ok(true),
+                Err(error) => {
+                    assert_eq!(error, Failure::TooManyRecoveries.into());
+                    Ok(false)
+                }
+            }
+        }
+    });
+    assert_eq!(started_now.await, 4);
+    let queued = "SELECT count(*) FROM jobs WHERE kind = 'send_recovery'";
+    assert_eq!(fixture.database.value(queued).await, "4");
+    // Whoever the organization calls something else meanwhile is still the same person.
+    let renamed = format!(
+        "UPDATE memberships SET address = 'other@example.com' WHERE id = '{}'",
+        a.member.membership
+    );
+    fixture.database.run(renamed).await;
+    assert_eq!(start(a.member.membership).await, Ok(()));
+    let refused = Err(Failure::TooManyRecoveries.into());
+    assert_eq!(start(a.member.membership).await, refused);
+    // Nobody else waits for that.
+    assert_eq!(start(a.shared.membership).await, Ok(()));
+    let a_day = "SET session_replication_role = replica;
+        UPDATE audit_log SET at = at - interval '1 day'";
+    fixture.database.run(a_day).await;
+    assert_eq!(start(a.member.membership).await, Ok(()));
 }
 
 /// Nobody is let in with one step where two are asked for, whatever they set up on the way.

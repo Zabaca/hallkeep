@@ -820,7 +820,7 @@ export interface paths {
         put?: never;
         /**
          * Sends a person who cannot sign in a link to get back in.
-         * @description First make sure that it is really them who asks, such as by calling them: starting it says that you know them, and takes the place of their second step in this organization. The link goes to their own address and is shown to nobody else. It works once, for an hour. Nobody starts one for someone with a role above their own, or for themselves, and a key counts as whoever made it. It takes the mail server of whoever runs Hallkeep. Needs the permission `start_recovery`.
+         * @description First make sure that it is really them who asks, such as by calling them: starting it says that you know them, and takes the place of their second step in this organization. The link goes to their own address and is shown to nobody else. It works once, for an hour. Nobody starts one for someone with a role above their own, or for themselves, and a key counts as whoever made it. Five letters go to one person in a day, those of invitations among them. It takes the mail server of whoever runs Hallkeep. Needs the permission `start_recovery`.
          */
         post: operations["start_recovery"];
         delete?: never;
