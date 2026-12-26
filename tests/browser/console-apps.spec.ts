@@ -1003,12 +1003,14 @@ test("the 40th app opens where the reader is, and is read to its end beside a li
   await row.scrollIntoViewIfNeeded();
   const down = () => page.evaluate(() => window.scrollY);
   const was = await down();
+  // Within a pixel, which a part of a pixel is rounded to.
+  const still = async () => expect(Math.abs((await down()) - was)).toBeLessThanOrEqual(2);
   expect(was).toBeGreaterThan(500);
   await row.click();
   const opened = beside(page).getByRole("heading", { level: 1 });
   await expect(opened).toHaveText("Practice 40");
   await expect(opened).toBeInViewport();
-  expect(await down()).toBe(was);
+  await still();
 
   // Longer than the screen: its own end is reached, and the list has not moved.
   await page.locator("details.advanced > summary").click();
@@ -1022,7 +1024,7 @@ test("the 40th app opens where the reader is, and is read to its end beside a li
   await page.mouse.wheel(0, 2000);
   await expect(row).toBeInViewport();
   if (process.env.SHOTS !== undefined) await page.screenshot({ path: "shots/console-long-1440-light.png" });
-  expect(await down()).toBe(was);
+  await still();
 
   // The next one is read from its top.
   await list.getByRole("button", { name: "App Practice 39" }).click();
