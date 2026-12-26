@@ -20,7 +20,7 @@ mod own;
 mod password;
 mod second_step;
 
-pub use own::{Said, fresh, fresh_to_change, page_for};
+pub use own::{NotFresh, Said, fresh, fresh_to_change, page_for, who_is_fresh};
 pub use password::{New, new_password};
 pub use second_step::{check, in_form, wrong_code};
 

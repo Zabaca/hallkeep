@@ -61,6 +61,7 @@ async function whoGrafanaSees() {
   const inside = (url: URL) => url.origin === grafana && !url.pathname.startsWith("/login");
   await expect(page).toHaveURL(inside);
   const user = await (await page.request.get(`${grafana}/api/user`)).json();
+  expect(user.email).toBe("robin@example.com");
   const [{ role }] = await (await page.request.get(`${grafana}/api/user/orgs`)).json();
   return { name: user.name, by: user.authLabels, role };
 }
@@ -140,6 +141,10 @@ test("Grafana signs in who Hallkeep lets in, as what Hallkeep says they are", as
   await expect(page).toHaveURL(new RegExp(`^${hallkeep}/no-access\\?request=`));
   await expect(page.getByText("Robin Vega").first()).toBeVisible();
   expect((await page.request.get(`${grafana}/api/user`)).status()).toBe(401);
+
+  // Grafana has the address that ./add-grafana vouched for.
+  const vouched = JSON.parse(hallkeepRun("audit --kind address_vouched --json"));
+  expect(vouched.items).toHaveLength(1);
 
   const log = JSON.parse(hallkeepRun("audit --json"));
   const kinds = log.items.map((entry: { kind: string }) => entry.kind);
@@ -257,7 +262,7 @@ test("Grafana asks again, and ends its session with someone's membership", async
   expect(await whoGrafanaSees()).toMatchObject({ role: "Admin" });
 
   await timePasses();
-  // Nothing in the command or the API ends a membership yet (ticket 13).
+  // Robin is the last owner, whose membership nobody can end in any other way.
   inHallkeep("UPDATE hallkeep.memberships SET ended_at = now()");
   expect(await user()).toBe(401);
 });

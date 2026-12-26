@@ -4,7 +4,7 @@
 use axum::http::Method;
 use hallkeep_core::{
     AUDIT_KEPT_DAYS, AccessId, AgentId, AppId, AppRole, AppRoleChange, GroupId, KeyLowered, Made,
-    MembershipId, Method as Way, Missing, NewAppRole, OFFERS_TO_ONE, OFFERS_WAITING, Offer,
+    Member, MembershipId, Method as Way, Missing, NewAppRole, OFFERS_TO_ONE, OFFERS_WAITING, Offer,
     OfferId, OpenedApp, Opening, OpeningFilter, OrganizationFailure, OrganizationId, Page,
     Permission, Reason, Ref, Role, RoleId, RulesChange, RulesFault, RulesNow, Served, Settings,
     SettingsChange, Thing,
@@ -569,6 +569,15 @@ pub struct PersonLowered {
     keys: Vec<KeyLessShown>,
 }
 
+impl PersonLowered {
+    pub fn of(person: Member, keys: Vec<KeyLowered>) -> Self {
+        Self {
+            person: person.into(),
+            keys: keys.into_iter().map(KeyLessShown::from).collect(),
+        }
+    }
+}
+
 /// A key that does less than it did.
 #[derive(Serialize, ToSchema)]
 #[schema(as = KeyLowered)]
@@ -963,10 +972,7 @@ async fn take_role<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     };
     let taken = call.storage.take_role(&call.by, person, role).await;
     let (person, keys) = taken.map_err(failed)?;
-    Ok(Answer::of(&PersonLowered {
-        person: person.into(),
-        keys: keys.into_iter().map(KeyLessShown::from).collect(),
-    }))
+    Ok(Answer::of(&PersonLowered::of(person, keys)))
 }
 
 async fn app_roles<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {

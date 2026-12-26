@@ -14,7 +14,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use hallkeep_core::{CameFrom, ConnectedFrom};
+use hallkeep_core::{CameFrom, ConnectedFrom, Postbox};
 use hallkeep_keys::{KeyRing, KeysNow};
 use hallkeep_signin::{Problem, PublicAddress};
 use hallkeep_store::Store;
@@ -73,10 +73,10 @@ pub fn router(
     set_up: Arc<Notify>,
     keys: KeysNow,
     ring: Arc<KeyRing>,
-    sends_mail: bool,
+    post: Arc<dyn Postbox>,
     limits: Limits,
 ) -> Router {
-    let store = &store.with_mail(sends_mail);
+    let store = &store.with_mail(post.has_server());
     let health = Router::new()
         .route("/healthz", get(async || health(true)))
         .route("/readyz", get(ready))
@@ -86,14 +86,14 @@ pub fn router(
         address,
         set_up,
         ring.clone(),
-        sends_mail,
+        post.has_server(),
     );
     let apps = hallkeep_oidc::routes(store.with_patience(PAGE_PATIENCE), Drawn, keys.clone());
     let front_check =
         hallkeep_front_check::routes(store.with_patience(PAGE_PATIENCE), keys.clone(), Drawn);
     let mcp = hallkeep_mcp::routes(store.clone(), keys);
     let console = hallkeep_console::routes(store.with_patience(PAGE_PATIENCE));
-    let api = hallkeep_api::routes(store.clone(), ring);
+    let api = hallkeep_api::routes(store.clone(), ring, post);
     let all = health
         .merge(pages)
         .merge(apps)
@@ -329,16 +329,9 @@ mod tests {
     /// Everything, before there are any signing keys.
     fn whole(store: &Store, limits: Limits) -> Router {
         let (_, keys) = tokio::sync::watch::channel(None);
-        let ring = KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap();
-        router(
-            store,
-            address(),
-            Arc::default(),
-            keys,
-            ring.into(),
-            false,
-            limits,
-        )
+        let ring = Arc::new(KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap());
+        let post = crate::mail::no_post(ring.clone());
+        router(store, address(), Arc::default(), keys, ring, post, limits)
     }
 
     /// More requests than there are connections to the database, all of them given up on, and

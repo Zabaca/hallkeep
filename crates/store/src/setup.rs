@@ -189,6 +189,7 @@ impl Store {
         let connections = [signing_in, judging, others];
         Self {
             sends_mail: self.sends_mail,
+            letters_a_day: self.letters_a_day,
             ..Self::over_new(options, self.role, self.patience, connections)
         }
     }
@@ -247,6 +248,7 @@ impl Store {
             sends_mail: false,
             memory: Arc::default(),
             pages: Arc::default(),
+            letters_a_day: hallkeep_core::LETTERS_IN_A_DAY,
             #[cfg(any(test, feature = "testing"))]
             begun: Arc::default(),
         }

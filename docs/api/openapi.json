@@ -27,7 +27,7 @@
             }
           }
         },
-        "description": "Something was not done.\n\n| code | status | |\n|---|---|---|\n| `not_signed_in` | 401 | Nobody is signed in |\n| `key_malformed` | 401 | That is not a whole key |\n| `key_unknown` | 401 | There is no such key |\n| `key_ended` | 401 | The key was ended |\n| `key_expired` | 401 | The key has expired |\n| `key_maker_gone` | 401 | Whoever made the key may do nothing here any more |\n| `sign_in_missing` | 401 | The session is over |\n| `sign_in_method_missing` | 403 | The organization asks for another way to sign in |\n| `second_step_missing` | 403 | The organization asks for a second step |\n| `person_disabled` | 403 | This person's sign-in is turned off |\n| `request_from_elsewhere` | 403 | This did not come from Hallkeep's own page |\n| `not_permitted` | 403 | The caller's role does not allow this |\n| `role_above_own` | 403 | This is about a role above the caller's |\n| `last_owner` | 409 | An organization always has an owner |\n| `own_recovery` | 403 | Nobody starts their own recovery |\n| `too_many_requests` | 429 | Too many requests |\n| `route_not_found` | 404 | The API has no such address |\n| `method_not_allowed` | 405 | This address does not take that method |\n| `organization_not_found` | 404 | There is no such organization here |\n| `person_not_found` | 404 | There is no such person here |\n| `group_not_found` | 404 | There is no such group here |\n| `app_not_found` | 404 | There is no such app here |\n| `access_not_found` | 404 | There is no such access here |\n| `key_not_found` | 404 | There is no such key here |\n| `invitation_not_found` | 404 | There is no such invitation here |\n| `role_not_found` | 404 | The app has no such role |\n| `offer_not_found` | 404 | There is no such offer here |\n| `plan_not_found` | 404 | There is no such plan here |\n| `agent_not_found` | 404 | There is no such agent here |\n| `approval_not_found` | 404 | There is no such approval here |\n| `sign_in_not_found` | 404 | There is no such sign-in here |\n| `content_type_wrong` | 415 | The body has to be JSON |\n| `body_too_long` | 413 | The body is too long |\n| `body_unreadable` | 400 | The body is not JSON |\n| `request_wrong` | 422 | The request cannot be taken as it is |\n| `field_unknown` | 422 | There is no such field |\n| `field_missing` | 422 | A field is missing |\n| `field_twice` | 422 | A field was sent twice |\n| `value_wrong` | 422 | A value cannot be taken |\n| `header_not_taken` | 422 | The header means nothing here |\n| `too_much_to_read` | 422 | This would take too long to find |\n| `name_taken` | 409 | The name is in use |\n| `already_in_group` | 409 | The person is in the group already |\n| `not_in_group` | 404 | The person is not in the group |\n| `already_has_access` | 409 | The access was given before |\n| `app_is_public` | 409 | The app has no secret |\n| `agent_needs_role` | 422 | A new agent needs a role |\n| `agent_has_another_role` | 409 | The agent has another role |\n| `outlives_own_key` | 403 | The key would outlive the caller's own |\n| `too_many_keys` | 409 | There are too many keys that work |\n| `version_old` | 412 | It was changed since you read it |\n| `removed_meanwhile` | 409 | Something this names was removed a moment ago |\n| `idempotency_key_reused` | 409 | The Idempotency-Key was used for something else |\n| `made_and_removed` | 409 | This was done before, and what it made was removed since |\n| `not_set_up` | 503 | Hallkeep is not set up yet |\n| `took_too_long` | 503 | Hallkeep could not answer in time |\n| `database_unavailable` | 503 | The database cannot be reached |\n| `database_busy` | 503 | Hallkeep is doing as much as it can |\n| `database_interrupted` | 503 | The database went away in the middle |\n| `failed` | 500 | Something went wrong in Hallkeep |\n| `external_id_taken` | 409 | The outside id is in use |\n| `already_has_role` | 409 | The person has the role already |\n| `role_not_held` | 404 | The person does not have the role |\n| `too_many_exports` | 429 | Too many exports of the audit log at once |\n| `log_shortened_by_owner` | 403 | Only an owner shortens the audit log |\n| `rules_nobody_meets` | 422 | Nobody could sign in by these rules |\n| `rules_unreadable` | 409 | The stored rules cannot be read |\n| `rules_shut_out_maker` | 409 | These rules would shut out whoever makes them |\n| `rules_shut_out_owners` | 409 | These rules would shut out every owner |\n| `rules_first` | 409 | The sign-in rules have to be mended first |\n| `nobody_to_offer` | 422 | There is no organization with this id |\n| `already_offered` | 409 | The app was offered before |\n| `offer_refused_lately` | 409 | The organization refused an offer a short while ago |\n| `too_many_offers` | 409 | Too many offers wait for an answer |\n| `already_open` | 409 | The app is open to the organization already |\n| `not_open_here` | 409 | The app is closed to its own organization |\n| `opening_not_found` | 404 | The app is not open to that organization |\n| `several_apps` | 409 | Several apps have this short name |\n| `front_check_not_found` | 404 | The app has no front check |\n| `front_check_exists` | 409 | The app has a front check |\n| `host_taken` | 409 | The host is in use |",
+        "description": "Something was not done.\n\n| code | status | |\n|---|---|---|\n| `not_signed_in` | 401 | Nobody is signed in |\n| `key_malformed` | 401 | That is not a whole key |\n| `key_unknown` | 401 | There is no such key |\n| `key_ended` | 401 | The key was ended |\n| `key_expired` | 401 | The key has expired |\n| `key_maker_gone` | 401 | Whoever made the key may do nothing here any more |\n| `sign_in_missing` | 401 | The session is over |\n| `sign_in_method_missing` | 403 | The organization asks for another way to sign in |\n| `second_step_missing` | 403 | The organization asks for a second step |\n| `person_disabled` | 403 | This person's sign-in is turned off |\n| `request_from_elsewhere` | 403 | This did not come from Hallkeep's own page |\n| `not_permitted` | 403 | The caller's role does not allow this |\n| `role_above_own` | 403 | This is about a role above the caller's |\n| `last_owner` | 409 | An organization always has an owner |\n| `own_recovery` | 403 | Nobody starts their own recovery |\n| `too_many_requests` | 429 | Too many requests |\n| `route_not_found` | 404 | The API has no such address |\n| `method_not_allowed` | 405 | This address does not take that method |\n| `organization_not_found` | 404 | There is no such organization here |\n| `person_not_found` | 404 | There is no such person here |\n| `group_not_found` | 404 | There is no such group here |\n| `app_not_found` | 404 | There is no such app here |\n| `access_not_found` | 404 | There is no such access here |\n| `key_not_found` | 404 | There is no such key here |\n| `invitation_not_found` | 404 | There is no such invitation here |\n| `role_not_found` | 404 | The app has no such role |\n| `offer_not_found` | 404 | There is no such offer here |\n| `plan_not_found` | 404 | There is no such plan here |\n| `agent_not_found` | 404 | There is no such agent here |\n| `approval_not_found` | 404 | There is no such approval here |\n| `sign_in_not_found` | 404 | There is no such sign-in here |\n| `content_type_wrong` | 415 | The body has to be JSON |\n| `body_too_long` | 413 | The body is too long |\n| `body_unreadable` | 400 | The body is not JSON |\n| `request_wrong` | 422 | The request cannot be taken as it is |\n| `field_unknown` | 422 | There is no such field |\n| `field_missing` | 422 | A field is missing |\n| `field_twice` | 422 | A field was sent twice |\n| `value_wrong` | 422 | A value cannot be taken |\n| `header_not_taken` | 422 | The header means nothing here |\n| `too_much_to_read` | 422 | This would take too long to find |\n| `name_taken` | 409 | The name is in use |\n| `already_in_group` | 409 | The person is in the group already |\n| `not_in_group` | 404 | The person is not in the group |\n| `already_has_access` | 409 | The access was given before |\n| `app_is_public` | 409 | The app has no secret |\n| `agent_needs_role` | 422 | A new agent needs a role |\n| `agent_has_another_role` | 409 | The agent has another role |\n| `outlives_own_key` | 403 | The key would outlive the caller's own |\n| `too_many_keys` | 409 | There are too many keys that work |\n| `version_old` | 412 | It was changed since you read it |\n| `removed_meanwhile` | 409 | Something this names was removed a moment ago |\n| `idempotency_key_reused` | 409 | The Idempotency-Key was used for something else |\n| `made_and_removed` | 409 | This was done before, and what it made was removed since |\n| `not_set_up` | 503 | Hallkeep is not set up yet |\n| `took_too_long` | 503 | Hallkeep could not answer in time |\n| `database_unavailable` | 503 | The database cannot be reached |\n| `database_busy` | 503 | Hallkeep is doing as much as it can |\n| `database_interrupted` | 503 | The database went away in the middle |\n| `failed` | 500 | Something went wrong in Hallkeep |\n| `already_member` | 409 | The address belongs to somebody here |\n| `already_invited` | 409 | The address is invited already |\n| `invitation_accepted` | 409 | The invitation was accepted |\n| `too_many_invitations` | 409 | Too many invitations are open |\n| `too_many_letters` | 429 | Too many letters were sent |\n| `no_mail_server` | 409 | There is no mail server to send with |\n| `no_own_mail_server` | 404 | The organization has no mail server of its own |\n| `password_needed_again` | 422 | The mail server's password is needed again |\n| `external_id_taken` | 409 | The outside id is in use |\n| `already_has_role` | 409 | The person has the role already |\n| `role_not_held` | 404 | The person does not have the role |\n| `too_many_exports` | 429 | Too many exports of the audit log at once |\n| `log_shortened_by_owner` | 403 | Only an owner shortens the audit log |\n| `rules_nobody_meets` | 422 | Nobody could sign in by these rules |\n| `rules_unreadable` | 409 | The stored rules cannot be read |\n| `rules_shut_out_maker` | 409 | These rules would shut out whoever makes them |\n| `rules_shut_out_owners` | 409 | These rules would shut out every owner |\n| `rules_first` | 409 | The sign-in rules have to be mended first |\n| `nobody_to_offer` | 422 | There is no organization with this id |\n| `already_offered` | 409 | The app was offered before |\n| `offer_refused_lately` | 409 | The organization refused an offer a short while ago |\n| `too_many_offers` | 409 | Too many offers wait for an answer |\n| `already_open` | 409 | The app is open to the organization already |\n| `not_open_here` | 409 | The app is closed to its own organization |\n| `opening_not_found` | 404 | The app is not open to that organization |\n| `several_apps` | 409 | Several apps have this short name |\n| `front_check_not_found` | 404 | The app has no front check |\n| `front_check_exists` | 409 | The app has a front check |\n| `host_taken` | 409 | The host is in use |",
         "headers": {
           "Retry-After": {
             "description": "After how many seconds to try again, where waiting helps.",
@@ -1030,6 +1030,7 @@
               "invitation_accepted",
               "member_changed",
               "address_vouched",
+              "address_taken_back",
               "mail_settings_changed",
               "mail_settings_removed",
               "organization_changed",
@@ -1207,6 +1208,14 @@
           "database_busy",
           "database_interrupted",
           "failed",
+          "already_member",
+          "already_invited",
+          "invitation_accepted",
+          "too_many_invitations",
+          "too_many_letters",
+          "no_mail_server",
+          "no_own_mail_server",
+          "password_needed_again",
           "external_id_taken",
           "already_has_role",
           "role_not_held",
@@ -1549,6 +1558,164 @@
           }
         ]
       },
+      "Invitation": {
+        "description": "An invitation, without its link.",
+        "properties": {
+          "address": {
+            "example": "robin@example.com",
+            "type": "string"
+          },
+          "created_at": {
+            "example": "2027-01-10T09:30:00Z",
+            "format": "date-time",
+            "type": "string"
+          },
+          "expires_at": {
+            "example": "2027-01-17T09:30:00Z",
+            "format": "date-time",
+            "type": "string"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/Short"
+            },
+            "type": "array"
+          },
+          "id": {
+            "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+            "format": "uuid",
+            "type": "string"
+          },
+          "letter": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Letter",
+                "description": "What came of the letter with the link. Null when there is none, and the link was passed on by\nhand."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "made_by": {
+            "$ref": "#/components/schemas/Actor",
+            "description": "Who invited, as they are called now."
+          },
+          "name": {
+            "description": "What to call them until they say it themselves.",
+            "example": "Robin Vega",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "over_at": {
+            "description": "When it was accepted or ended. Null for the others.",
+            "example": null,
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role",
+            "description": "What they become inside Hallkeep."
+          },
+          "state": {
+            "$ref": "#/components/schemas/InvitationState"
+          },
+          "why": {
+            "description": "Why its link does not work although nobody ended it, with what to do. Null for all but a suspended\none.",
+            "example": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "address",
+          "name",
+          "role",
+          "groups",
+          "state",
+          "why",
+          "over_at",
+          "letter",
+          "made_by",
+          "created_at",
+          "expires_at"
+        ],
+        "type": "object"
+      },
+      "InvitationList": {
+        "description": "Part of a list.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Invitation"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Send this as `after`, just as it is, to go on. Null when there is nothing after these.",
+            "example": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next"
+        ],
+        "type": "object"
+      },
+      "InvitationMade": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Invitation"
+          },
+          {
+            "properties": {
+              "link": {
+                "description": "The link to pass on. Only in the answer that made it, and only when no letter brings it.",
+                "example": "https://login.example.com/invitation/hk_invite_...",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "notes": {
+                "items": {
+                  "$ref": "#/components/schemas/Note"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "link",
+              "notes"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "An invitation that was just made."
+      },
+      "InvitationState": {
+        "enum": [
+          "open",
+          "suspended",
+          "accepted",
+          "ended",
+          "expired"
+        ],
+        "example": "open",
+        "type": "string"
+      },
       "Key": {
         "description": "A key, without the secret itself.",
         "properties": {
@@ -1734,6 +1901,253 @@
         },
         "required": [
           "agent"
+        ],
+        "type": "object"
+      },
+      "Letter": {
+        "description": "A letter on its way.",
+        "properties": {
+          "sent_at": {
+            "description": "When the mail server took it. That it did does not say that it arrived.",
+            "example": "2027-01-10T09:30:02Z",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/LetterState"
+          },
+          "why": {
+            "description": "What went wrong the last time, with what to do about it. Null when nothing did.",
+            "example": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "state",
+          "sent_at",
+          "why"
+        ],
+        "type": "object"
+      },
+      "LetterState": {
+        "enum": [
+          "waiting",
+          "sent",
+          "not_sent"
+        ],
+        "example": "sent",
+        "type": "string"
+      },
+      "LinkToMake": {
+        "description": "How the new link gets to them.",
+        "example": {},
+        "properties": {
+          "send": {
+            "description": "Whether to send the link. With false it is in the answer, to be passed on by hand. Without this\nit is sent when there is a mail server.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "MailSecurity": {
+        "description": "How what is sent is kept from others on the way.",
+        "enum": [
+          "tls",
+          "starttls",
+          "none"
+        ],
+        "example": "tls",
+        "type": "string"
+      },
+      "MailServer": {
+        "description": "A mail server, without its password.",
+        "properties": {
+          "host": {
+            "example": "smtp.example.com",
+            "type": "string"
+          },
+          "login": {
+            "description": "What the mail server knows Hallkeep by. Null when it asks for no login. With one there is a\npassword too.",
+            "example": "hallkeep",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "port": {
+            "example": 465,
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "security": {
+            "$ref": "#/components/schemas/MailSecurity"
+          },
+          "sender": {
+            "description": "The address that letters come from.",
+            "example": "login@example.com",
+            "type": "string"
+          },
+          "sender_name": {
+            "description": "The name that they come from. Empty when there is none.",
+            "example": "Northwind Dental",
+            "type": "string"
+          }
+        },
+        "required": [
+          "host",
+          "port",
+          "security",
+          "login",
+          "sender",
+          "sender_name"
+        ],
+        "type": "object"
+      },
+      "MailSettings": {
+        "description": "How invitations are sent.",
+        "properties": {
+          "notes": {
+            "description": "What else to know. Often there is nothing.",
+            "items": {
+              "$ref": "#/components/schemas/Note"
+            },
+            "type": "array"
+          },
+          "server": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MailServer",
+                "description": "The organization's own mail server. Null when it has none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "through": {
+            "$ref": "#/components/schemas/MailThrough"
+          },
+          "version": {
+            "description": "Goes up with each change, and is 0 when there is no server of its own. Send it as `If-Match` with\na change that rests on what you read.",
+            "example": 1,
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "through",
+          "server",
+          "version",
+          "notes"
+        ],
+        "type": "object"
+      },
+      "MailTested": {
+        "description": "What came of it.",
+        "properties": {
+          "reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Note",
+                "description": "Why not. Null when it was sent."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sent": {
+            "description": "Whether the mail server took the letter. It can still end where unwanted mail goes.",
+            "example": true,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "sent",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "MailThrough": {
+        "enum": [
+          "own",
+          "installation",
+          "nothing"
+        ],
+        "example": "own",
+        "type": "string"
+      },
+      "MailToChange": {
+        "description": "What to change of the mail server.",
+        "example": {
+          "host": "smtp.example.com",
+          "login": "hallkeep",
+          "password": "...",
+          "sender": "login@example.com",
+          "sender_name": "Northwind Dental"
+        },
+        "properties": {
+          "host": {
+            "description": "Its name, without a port.",
+            "maxLength": 253,
+            "type": "string"
+          },
+          "login": {
+            "description": "Null takes the login and the password away.",
+            "maxLength": 320,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "password": {
+            "description": "It is kept sealed, and never shown again. A login that is new needs one.",
+            "maxLength": 500,
+            "type": "string"
+          },
+          "port": {
+            "description": "25, 465, 587 or 2525. Without it, the usual one for `security` when the settings are new.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "security": {
+            "$ref": "#/components/schemas/MailSecurity",
+            "description": "Without it, `tls` when the settings are new."
+          },
+          "sender": {
+            "description": "The mail server has to let its login send as this address.",
+            "maxLength": 254,
+            "type": "string"
+          },
+          "sender_name": {
+            "maxLength": 200,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "MailToTest": {
+        "description": "Where to send a letter to see whether it works.",
+        "example": {
+          "address": "robin@example.com"
+        },
+        "properties": {
+          "address": {
+            "description": "An address whose mail you can read, so that you see whether it arrives.",
+            "maxLength": 254,
+            "type": "string"
+          }
+        },
+        "required": [
+          "address"
         ],
         "type": "object"
       },
@@ -2301,6 +2715,12 @@
               "$ref": "#/components/schemas/Role"
             },
             "type": "array"
+          },
+          "version": {
+            "description": "Goes up with each change of the name or the address. Send it as `If-Match` with a change that\nrests on what you read.",
+            "example": 1,
+            "format": "int64",
+            "type": "integer"
           }
         },
         "required": [
@@ -2308,12 +2728,36 @@
           "name",
           "address",
           "external_id",
+          "version",
           "roles",
           "groups",
           "joined_at",
           "ended_at"
         ],
         "type": "object"
+      },
+      "PersonChanged": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Person"
+          },
+          {
+            "properties": {
+              "notes": {
+                "description": "What else to know. Often there is nothing.",
+                "items": {
+                  "$ref": "#/components/schemas/Note"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "notes"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "A person as the organization shows them now."
       },
       "PersonList": {
         "description": "Part of a list.",
@@ -2402,6 +2846,66 @@
         "required": [
           "items",
           "next"
+        ],
+        "type": "object"
+      },
+      "PersonToChange": {
+        "description": "What to change of a person.",
+        "example": {
+          "name": "Robin Vega"
+        },
+        "properties": {
+          "address": {
+            "description": "Apps are told it once the person has shown that it is theirs. Until then they are told the first\naddress that the person has shown, or none.",
+            "maxLength": 254,
+            "type": "string"
+          },
+          "name": {
+            "description": "It is what apps are told when somebody comes to them through this organization.",
+            "maxLength": 200,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "PersonToInvite": {
+        "description": "Whom to invite.",
+        "example": {
+          "address": "robin@example.com",
+          "groups": [
+            "staff"
+          ],
+          "name": "Robin Vega"
+        },
+        "properties": {
+          "address": {
+            "maxLength": 254,
+            "type": "string"
+          },
+          "groups": {
+            "description": "The ids or short names of the groups that they come into, which give them access to apps.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "name": {
+            "description": "What to call them until they say it themselves.",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role",
+            "description": "What they become inside Hallkeep. Without this, a member: they open apps and change nothing here."
+          },
+          "send": {
+            "description": "Whether to send the link. With false it is in the answer, to be passed on by hand. Without this\nit is sent when there is a mail server.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "address"
         ],
         "type": "object"
       },
@@ -5492,6 +5996,7 @@
                 "invitation_accepted",
                 "member_changed",
                 "address_vouched",
+                "address_taken_back",
                 "mail_settings_changed",
                 "mail_settings_removed",
                 "organization_changed",
@@ -5708,6 +6213,7 @@
                 "invitation_accepted",
                 "member_changed",
                 "address_vouched",
+                "address_taken_back",
                 "mail_settings_changed",
                 "mail_settings_removed",
                 "organization_changed",
@@ -6276,7 +6782,8 @@
                       "name": "Robin Vega",
                       "roles": [
                         "admin"
-                      ]
+                      ],
+                      "version": 1
                     }
                   ],
                   "next": null
@@ -6351,7 +6858,8 @@
                   "name": "Robin Vega",
                   "roles": [
                     "admin"
-                  ]
+                  ],
+                  "version": 1
                 },
                 "schema": {
                   "$ref": "#/components/schemas/Person"
@@ -6421,7 +6929,8 @@
                   "name": "Robin Vega",
                   "roles": [
                     "admin"
-                  ]
+                  ],
+                  "version": 1
                 },
                 "schema": {
                   "$ref": "#/components/schemas/Person"
@@ -6436,6 +6945,505 @@
           }
         },
         "summary": "Takes a person out of a group, which takes the access they had through it."
+      }
+    },
+    "/api/v1/organizations/{organization}/invitations": {
+      "get": {
+        "description": "One that was accepted, ended or has expired stays in the list for three weeks after its last day. Needs the permission `read`.",
+        "operationId": "list_invitations",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only those in this state. With open you also get the suspended ones.",
+            "example": "open",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "enum": [
+                "open",
+                "accepted",
+                "ended",
+                "expired"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only those to this email address, in capitals or not.",
+            "example": "robin@example.com",
+            "in": "query",
+            "name": "address",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many to give, from 1 to 200. Without it, 50.",
+            "example": 50,
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Where to go on: `next` of the answer before, just as it is. Without it, the list begins at its beginning.",
+            "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "items": [
+                    {
+                      "address": "robin@example.com",
+                      "created_at": "2027-01-10T09:30:00Z",
+                      "expires_at": "2027-01-17T09:30:00Z",
+                      "groups": [
+                        {
+                          "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                          "name": "staff",
+                          "title": "Staff"
+                        }
+                      ],
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "letter": {
+                        "sent_at": "2027-01-10T09:30:02Z",
+                        "state": "sent",
+                        "why": null
+                      },
+                      "made_by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "kind": "agent",
+                        "name": "deploy-agent"
+                      },
+                      "name": "Robin Vega",
+                      "over_at": null,
+                      "role": "admin",
+                      "state": "open",
+                      "why": null
+                    }
+                  ],
+                  "next": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/InvitationList"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Lists the invitations, with what became of each and of its letter."
+      },
+      "post": {
+        "description": "The link is sent to the address when there is a mail server, and otherwise it is in this answer, to be passed on. Whoever has it can join with it, so pass it on only to the person it is for. Nobody invites as a role above their own. The link stops working when whoever made it may no longer give what it gives. Whether the address belongs to somebody in another organization is never said. An organization can have 500 open invitations. It can send 200 letters in a day, or as many as whoever runs Hallkeep sets, and 5 of those to one address. Links that are passed on by hand, and letters through a mail server of the organization's own that it has a login for, have no limit but the first. Needs the permission `manage_people`.",
+        "operationId": "invite",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Up to 200 letters, digits or signs, new for each new thing. Sending the same request again with the same key within a day creates nothing more, and answers with what was created, the header `Idempotent-Replay: true`, and no secret.",
+            "example": "6f1c1f9e-2f0b-4a53-9a52-0a4c8f3b7a11",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "address": "robin@example.com",
+                "groups": [
+                  "staff"
+                ],
+                "name": "Robin Vega"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/PersonToInvite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "address": "robin@example.com",
+                  "created_at": "2027-01-10T09:30:00Z",
+                  "expires_at": "2027-01-17T09:30:00Z",
+                  "groups": [
+                    {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "staff",
+                      "title": "Staff"
+                    }
+                  ],
+                  "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "letter": {
+                    "sent_at": "2027-01-10T09:30:02Z",
+                    "state": "sent",
+                    "why": null
+                  },
+                  "link": "https://login.example.com/invitation/hk_invite_...",
+                  "made_by": {
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "kind": "agent",
+                    "name": "deploy-agent"
+                  },
+                  "name": "Robin Vega",
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
+                  "over_at": null,
+                  "role": "admin",
+                  "state": "open",
+                  "why": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/InvitationMade"
+                }
+              }
+            },
+            "description": "The same request created it before. Nothing was done this time.",
+            "headers": {
+              "Idempotent-Replay": {
+                "description": "Says that this was done before.",
+                "example": "true",
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "true"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "address": "robin@example.com",
+                  "created_at": "2027-01-10T09:30:00Z",
+                  "expires_at": "2027-01-17T09:30:00Z",
+                  "groups": [
+                    {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "staff",
+                      "title": "Staff"
+                    }
+                  ],
+                  "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "letter": {
+                    "sent_at": "2027-01-10T09:30:02Z",
+                    "state": "sent",
+                    "why": null
+                  },
+                  "link": "https://login.example.com/invitation/hk_invite_...",
+                  "made_by": {
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "kind": "agent",
+                    "name": "deploy-agent"
+                  },
+                  "name": "Robin Vega",
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
+                  "over_at": null,
+                  "role": "admin",
+                  "state": "open",
+                  "why": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/InvitationMade"
+                }
+              }
+            },
+            "description": "It was created.",
+            "headers": {}
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Invites somebody into the organization by a link, which works once and for seven days."
+      }
+    },
+    "/api/v1/organizations/{organization}/invitations/{invitation}": {
+      "delete": {
+        "description": "One that has ended or expired before stays as it was. Needs the permission `manage_people`.",
+        "operationId": "end_invitation",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The invitation's id, from the list of invitations. It is not the link.",
+            "in": "path",
+            "name": "invitation",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "address": "robin@example.com",
+                  "created_at": "2027-01-10T09:30:00Z",
+                  "expires_at": "2027-01-17T09:30:00Z",
+                  "groups": [
+                    {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "staff",
+                      "title": "Staff"
+                    }
+                  ],
+                  "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "letter": {
+                    "sent_at": "2027-01-10T09:30:02Z",
+                    "state": "sent",
+                    "why": null
+                  },
+                  "made_by": {
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "kind": "agent",
+                    "name": "deploy-agent"
+                  },
+                  "name": "Robin Vega",
+                  "over_at": null,
+                  "role": "admin",
+                  "state": "open",
+                  "why": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Invitation"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Ends an invitation, so that its link stops working."
+      },
+      "get": {
+        "description": "Needs the permission `read`.",
+        "operationId": "get_invitation",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The invitation's id, from the list of invitations. It is not the link.",
+            "in": "path",
+            "name": "invitation",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "address": "robin@example.com",
+                  "created_at": "2027-01-10T09:30:00Z",
+                  "expires_at": "2027-01-17T09:30:00Z",
+                  "groups": [
+                    {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "staff",
+                      "title": "Staff"
+                    }
+                  ],
+                  "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "letter": {
+                    "sent_at": "2027-01-10T09:30:02Z",
+                    "state": "sent",
+                    "why": null
+                  },
+                  "made_by": {
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "kind": "agent",
+                    "name": "deploy-agent"
+                  },
+                  "name": "Robin Vega",
+                  "over_at": null,
+                  "role": "admin",
+                  "state": "open",
+                  "why": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Invitation"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Shows one invitation, with what became of it and of its letter."
+      }
+    },
+    "/api/v1/organizations/{organization}/invitations/{invitation}/send-again": {
+      "post": {
+        "description": "The link from before no longer works. The new one is from whoever sends this. Use it also when a link was lost: none can be shown again. Needs the permission `manage_people`.",
+        "operationId": "invite_again",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The invitation's id, from the list of invitations. It is not the link.",
+            "in": "path",
+            "name": "invitation",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {},
+              "schema": {
+                "$ref": "#/components/schemas/LinkToMake"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "address": "robin@example.com",
+                  "created_at": "2027-01-10T09:30:00Z",
+                  "expires_at": "2027-01-17T09:30:00Z",
+                  "groups": [
+                    {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "staff",
+                      "title": "Staff"
+                    }
+                  ],
+                  "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "letter": {
+                    "sent_at": "2027-01-10T09:30:02Z",
+                    "state": "sent",
+                    "why": null
+                  },
+                  "link": "https://login.example.com/invitation/hk_invite_...",
+                  "made_by": {
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "kind": "agent",
+                    "name": "deploy-agent"
+                  },
+                  "name": "Robin Vega",
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
+                  "over_at": null,
+                  "role": "admin",
+                  "state": "open",
+                  "why": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/InvitationMade"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Ends an invitation and makes another like it, with a new link and seven more days."
       }
     },
     "/api/v1/organizations/{organization}/keys": {
@@ -6708,6 +7716,280 @@
           }
         },
         "summary": "Ends a key, which stops working at once and stays in the list."
+      }
+    },
+    "/api/v1/organizations/{organization}/mail": {
+      "delete": {
+        "description": "Letters that still wait for it are not sent any more, and their invitations say so: send those again. The answer is how invitations are sent from now on. Needs the permission `change_organization`.",
+        "operationId": "remove_mail",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "example": "\"3\"",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
+                  "server": {
+                    "host": "smtp.example.com",
+                    "login": "hallkeep",
+                    "port": 465,
+                    "security": "tls",
+                    "sender": "login@example.com",
+                    "sender_name": "Northwind Dental"
+                  },
+                  "through": "own",
+                  "version": 1
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/MailSettings"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {
+              "ETag": {
+                "description": "The `version` in the answer, in quotes, for `If-Match`.",
+                "example": "\"3\"",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Removes the organization's own mail server, with its password."
+      },
+      "get": {
+        "description": "The password is never shown. Needs the permission `read`.",
+        "operationId": "get_mail",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
+                  "server": {
+                    "host": "smtp.example.com",
+                    "login": "hallkeep",
+                    "port": 465,
+                    "security": "tls",
+                    "sender": "login@example.com",
+                    "sender_name": "Northwind Dental"
+                  },
+                  "through": "own",
+                  "version": 1
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/MailSettings"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {
+              "ETag": {
+                "description": "The `version` in the answer, in quotes, for `If-Match`.",
+                "example": "\"3\"",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Shows how the organization's invitations are sent."
+      },
+      "patch": {
+        "description": "New settings need `host` and `sender`. With another host, port or security, the password has to be given again. A mail server in a network that is not public is reached only when whoever runs Hallkeep allows that network. Codes and recovery never go this way, and a link that does is no proof of whose the address is. Without a login, its letters count like those through the mail server of whoever runs Hallkeep: 200 in a day, or as many as they set with HALLKEEP_MAIL_LETTERS_A_DAY, and 5 of those to one address. With a login of the organization's own there is no such limit. Try it afterwards with `POST .../mail/test`. Needs the permission `change_organization`.",
+        "operationId": "change_mail",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "example": "\"3\"",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "host": "smtp.example.com",
+                "login": "hallkeep",
+                "password": "...",
+                "sender": "login@example.com",
+                "sender_name": "Northwind Dental"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/MailToChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
+                  "server": {
+                    "host": "smtp.example.com",
+                    "login": "hallkeep",
+                    "port": 465,
+                    "security": "tls",
+                    "sender": "login@example.com",
+                    "sender_name": "Northwind Dental"
+                  },
+                  "through": "own",
+                  "version": 1
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/MailSettings"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {
+              "ETag": {
+                "description": "The `version` in the answer, in quotes, for `If-Match`.",
+                "example": "\"3\"",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Names a mail server of the organization's own, or changes what is sent of it."
+      }
+    },
+    "/api/v1/organizations/{organization}/mail/test": {
+      "post": {
+        "description": "When it is not sent, the answer is still 200, with `sent` false and the reason. Needs the permission `change_organization`.",
+        "operationId": "test_mail",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "address": "robin@example.com"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/MailToTest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "reason": {
+                    "code": "nobody_has_access",
+                    "detail": "Nobody can open this app yet.",
+                    "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                  },
+                  "sent": true
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/MailTested"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Sends a letter through the organization's own mail server now, and says what came of it."
       }
     },
     "/api/v1/organizations/{organization}/offers": {
@@ -6984,7 +8266,8 @@
                       "name": "Robin Vega",
                       "roles": [
                         "admin"
-                      ]
+                      ],
+                      "version": 1
                     }
                   ],
                   "next": null
@@ -7005,6 +8288,76 @@
       }
     },
     "/api/v1/organizations/{organization}/people/{person}": {
+      "delete": {
+        "description": "They are signed out of its apps, lose their roles, groups and access, and the keys that they made stop working. The answer lists those keys. The last owner cannot leave. To have them back, invite them again: they begin with nothing but what that invitation gives. Needs the permission `manage_people`.",
+        "operationId": "end_membership",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person's id, from the list of people.",
+            "in": "path",
+            "name": "person",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "address": "robin@example.com",
+                  "ended_at": null,
+                  "external_id": "e-1042",
+                  "groups": [
+                    {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "staff",
+                      "title": "Staff"
+                    }
+                  ],
+                  "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "joined_at": "2027-01-10T09:30:00Z",
+                  "keys": [
+                    {
+                      "agent": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "role": "admin"
+                    }
+                  ],
+                  "name": "Robin Vega",
+                  "roles": [
+                    "admin"
+                  ],
+                  "version": 1
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/PersonLowered"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Ends a person's place in the organization."
+      },
       "get": {
         "description": "Needs the permission `read`.",
         "operationId": "get_person",
@@ -7048,7 +8401,8 @@
                   "name": "Robin Vega",
                   "roles": [
                     "admin"
-                  ]
+                  ],
+                  "version": 1
                 },
                 "schema": {
                   "$ref": "#/components/schemas/Person"
@@ -7056,13 +8410,121 @@
               }
             },
             "description": "It went well.",
-            "headers": {}
+            "headers": {
+              "ETag": {
+                "description": "The `version` in the answer, in quotes, for `If-Match`.",
+                "example": "\"3\"",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Problem"
           }
         },
         "summary": "Shows one person, also after they have left."
+      },
+      "patch": {
+        "description": "The address is what this organization wrote down. They do not sign in by it, and it proves nothing about whose it is: apps are told of it only once the person has shown that it is theirs, and until then of none. Another organization that has the same person keeps its own. Needs the permission `manage_people`.",
+        "operationId": "change_person",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person's id, from the list of people.",
+            "in": "path",
+            "name": "person",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
+            "example": "\"3\"",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "name": "Robin Vega"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/PersonToChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "address": "robin@example.com",
+                  "ended_at": null,
+                  "external_id": "e-1042",
+                  "groups": [
+                    {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "staff",
+                      "title": "Staff"
+                    }
+                  ],
+                  "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "joined_at": "2027-01-10T09:30:00Z",
+                  "name": "Robin Vega",
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
+                  "roles": [
+                    "admin"
+                  ],
+                  "version": 1
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/PersonChanged"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {
+              "ETag": {
+                "description": "The `version` in the answer, in quotes, for `If-Match`.",
+                "example": "\"3\"",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Changes what the organization calls a person, and leaves the rest as it is."
       }
     },
     "/api/v1/organizations/{organization}/people/{person}/apps": {
@@ -7290,7 +8752,8 @@
                   "name": "Robin Vega",
                   "roles": [
                     "admin"
-                  ]
+                  ],
+                  "version": 1
                 },
                 "schema": {
                   "$ref": "#/components/schemas/Person"
@@ -7370,7 +8833,8 @@
                   "name": "Robin Vega",
                   "roles": [
                     "admin"
-                  ]
+                  ],
+                  "version": 1
                 },
                 "schema": {
                   "$ref": "#/components/schemas/PersonLowered"

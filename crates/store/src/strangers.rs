@@ -13,7 +13,8 @@
 use std::pin::Pin;
 
 use hallkeep_core::{
-    AppId, Connections, FrontChecks, KeyStorage, RequestId, Sessions, SignIns, Tokens, Try, Waiting,
+    AppId, Connections, FrontChecks, Invitations, KeyStorage, RequestId, Sessions, SignIns, Tokens,
+    Try, Waiting,
 };
 use time::OffsetDateTime;
 use tokio::task::JoinSet;
@@ -106,6 +107,10 @@ const REQUEST: Ask = |store, _| {
         assert_eq!(found, Ok(None));
     })
 };
+const INVITATION: Ask = |store, _| {
+    let now = OffsetDateTime::now_utc();
+    Box::pin(async move { assert_eq!(store.invited(made_up(), now).await, Ok(None)) })
+};
 const INSTALLATION: Ask =
     |store, _| Box::pin(async move { assert!(store.installation().await.unwrap().is_some()) });
 const ANSWERS: Ask = |store, _| Box::pin(async move { assert_eq!(store.answers().await, Ok(())) });
@@ -159,6 +164,13 @@ const HELD: &[(&str, Held)] = &[
     ("front_check::guarded_at", Together(&[HOST])),
     ("front_check::front_cookies", Together(&[FRONT_COOKIE])),
     ("front_check::guarded", Together(&[HOST, FRONT_COOKIE])),
+    ("invitations::find_invitations", Together(&[INVITATION])),
+    ("invitations::join_as_new", After(&[Try::Link])),
+    ("mail::mail_server_of", Not("the program itself")),
+    ("people::create_organization", Not("the machine itself")),
+    ("people::vouch", Not("the machine itself")),
+    ("people::record_of", Not("the machine itself")),
+    ("people::take_back_address", Not("the machine itself")),
     ("waiting::requests", Together(&[REQUEST])),
     ("waiting::keep_request", After(&[Try::SignInBegun])),
     ("waiting::keep_step", After(&[Try::PasskeyAsked, Try::Link])),

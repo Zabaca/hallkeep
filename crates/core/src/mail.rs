@@ -1,11 +1,15 @@
 //! Letters, and how they are sent (ticket 13).
 
 use std::fmt;
+use std::future::Future;
+use std::pin::Pin;
 
 use serde::{Deserialize, Serialize};
-use time::OffsetDateTime;
+use time::macros::format_description;
+use time::{OffsetDateTime, UtcOffset};
 
-use crate::Storage;
+use crate::manage::Setter;
+use crate::{Acting, Change, OrganizationId, Storage};
 
 /// A letter. Every part of it is private: who it is for, and the link or the code in it. So it
 /// waits sealed with the key ring, and shows itself in no log.
@@ -29,6 +33,15 @@ impl fmt::Debug for Mail {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Mail")
     }
+}
+
+/// Until when something works, as people read it: "17 January 2027 at 09:30 UTC".
+pub fn day_and_time(at: OffsetDateTime) -> String {
+    let form =
+        format_description!("[day padding:none] [month repr:long] [year] at [hour]:[minute] UTC");
+    at.to_offset(UtcOffset::UTC)
+        .format(form)
+        .unwrap_or_default()
 }
 
 /// How what is said to a mail server is kept from others on the way.
@@ -68,6 +81,10 @@ impl MailSecurity {
     }
 }
 
+/// Where mail is taken. An organization's mail server is reached on no other port, so that nobody uses
+/// it to talk to something else.
+pub const MAIL_PORTS: [u16; 4] = [25, 465, 587, 2525];
+
 /// A mail server, and as whom Hallkeep sends through it. Its password is not among this, so that
 /// nothing which shows this can show that.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,12 +99,200 @@ pub struct MailServer {
     pub sender_name: String,
 }
 
+/// The password for a mail server, sealed with the key ring.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SealedPassword(pub Vec<u8>);
+
+impl fmt::Debug for SealedPassword {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SealedPassword")
+    }
+}
+
+/// An organization's own mail server, which its invitations go through.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MailSettings {
+    pub server: MailServer,
+    /// Counts the changes.
+    pub version: i64,
+    pub created_at: OffsetDateTime,
+}
+
+/// What to change of it. What is None stays as it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MailChange {
+    pub host: Option<String>,
+    pub port: Option<u16>,
+    pub security: Option<MailSecurity>,
+    /// The login with its password. `Some(None)` takes both away.
+    pub login: Option<Option<(String, SealedPassword)>>,
+    pub sender: Option<String>,
+    pub sender_name: Option<String>,
+}
+
+impl MailChange {
+    /// The server as it becomes, and each setting that differs from what it `was`. The password goes with
+    /// the server that it was given for: with another host or port, or with less to keep it from
+    /// others on the way, it has to be given again. Otherwise whoever may change this could have it sent
+    /// to a server of theirs.
+    pub fn apply(
+        &self,
+        was: Option<&MailServer>,
+    ) -> Result<(MailServer, Vec<Change>), MailFailure> {
+        let security = self
+            .security
+            .or(was.map(|was| was.security))
+            .unwrap_or(MailSecurity::Tls);
+        let missing = |what| MailFailure::Missing(what);
+        // For new settings, all that is given is a change from nothing.
+        let mut becomes = was.cloned().unwrap_or(MailServer {
+            host: String::new(),
+            port: 0,
+            security,
+            login: None,
+            sender: String::new(),
+            sender_name: String::new(),
+        });
+        let mut changes = Vec::new();
+        let mut set = Setter(&mut changes);
+        set.text("host", &mut becomes.host, &self.host);
+        let port = self.port.or(was.is_none().then(|| security.usual_port()));
+        set.number("port", &mut becomes.port, port);
+        set.text("sender", &mut becomes.sender, &self.sender);
+        set.text("sender_name", &mut becomes.sender_name, &self.sender_name);
+        let login = self.login.as_ref();
+        let login = login.map(|login| login.as_ref().map(|(login, _)| login.clone()));
+        set.maybe("login", &mut becomes.login, &login);
+        if was.is_none_or(|was| was.security != security) {
+            changes.push(Change {
+                field: "security".to_owned(),
+                from: was.map_or("", |was| was.security.as_str()).to_owned(),
+                to: security.as_str().to_owned(),
+            });
+        }
+        becomes.security = security;
+        if becomes.host.is_empty() {
+            return Err(missing("host"));
+        }
+        if becomes.sender.is_empty() {
+            return Err(missing("sender"));
+        }
+        if !MAIL_PORTS.contains(&becomes.port) {
+            return Err(MailFailure::Port);
+        }
+        let is_elsewhere = was.is_some_and(|was| {
+            was.host != becomes.host || was.port != becomes.port || was.security != security
+        });
+        if becomes.login.is_some() && is_elsewhere && self.login.is_none() {
+            return Err(MailFailure::PasswordAgain);
+        }
+        if becomes.login.is_some() && security == MailSecurity::None {
+            return Err(MailFailure::PasswordOpen);
+        }
+        if let Some(Some(_)) = self.login {
+            // What it is does not go into a log, only that it was given.
+            changes.push(Change {
+                field: "password".to_owned(),
+                from: String::new(),
+                to: "given".to_owned(),
+            });
+        }
+        Ok((becomes, changes))
+    }
+}
+
+/// What is said of a letter that waited for an organization's own mail server when that was removed. It
+/// goes no other way: the installation's server has limits that it was not held against, and is taken
+/// for proof of whose an address is.
+pub const OWN_SERVER_GONE: &str = "The organization's own mail server was removed before this letter went out. Send the invitation again.";
+
+/// What is said of a letter that waited for an organization's own mail server when the login for that was
+/// taken out. It was not counted, and whatever goes without a login is.
+pub const OWN_LOGIN_GONE: &str = "The login for the organization's own mail server was taken out before this letter went out, and letters without one are counted. Send the invitation again.";
+
 /// How an organization sends its mail, as the store keeps it.
-pub trait Mailing: Storage {}
+pub trait Mailing: Storage {
+    /// None when it has no mail server of its own.
+    fn mail_settings(
+        &self,
+        by: &Acting,
+    ) -> impl Future<Output = Result<Option<MailSettings>, Self::Error>> + Send;
+
+    /// Changes the settings, or makes them. `version` is the one that the change was made for: without
+    /// it, any will do.
+    fn change_mail_settings(
+        &self,
+        by: &Acting,
+        version: Option<i64>,
+        change: &MailChange,
+    ) -> impl Future<Output = Result<MailSettings, Self::Error>> + Send;
+
+    /// Removes them, so that new letters go through the installation's server again, if there is one.
+    /// Those that wait are not sent any more ([`OWN_SERVER_GONE`]). Gives the settings as they were.
+    fn remove_mail_settings(
+        &self,
+        by: &Acting,
+        version: Option<i64>,
+    ) -> impl Future<Output = Result<MailSettings, Self::Error>> + Send;
+
+    /// The server with its password, for someone who may change it and wants to see whether it works.
+    fn mail_server_to_test(
+        &self,
+        by: &Acting,
+    ) -> impl Future<Output = Result<OwnMailServer, Self::Error>> + Send;
+
+    /// The server that letters of this organization go through at this moment, for whatever sends them.
+    fn mail_server_of(
+        &self,
+        organization: OrganizationId,
+    ) -> impl Future<Output = Result<Option<OwnMailServer>, Self::Error>> + Send;
+}
+
+/// An organization's mail server with what it takes to sign in to it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnMailServer {
+    pub server: MailServer,
+    pub password: Option<SealedPassword>,
+}
+
+/// What sends letters, for whoever waits to hear what comes of one.
+pub trait Postbox: Send + Sync {
+    /// Whether the installation has a mail server of its own.
+    fn has_server(&self) -> bool;
+
+    /// Sends a letter now through the server that an organization named.
+    fn send_through<'a>(
+        &'a self,
+        organization: OrganizationId,
+        server: OwnMailServer,
+        mail: &'a Mail,
+    ) -> Pin<Box<dyn Future<Output = std::result::Result<(), Undelivered>> + Send + 'a>>;
+}
+
+/// Why a letter was not sent. It holds no secret.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Undelivered {
+    /// It never changes, so programs can decide by it.
+    pub code: &'static str,
+    pub detail: String,
+    /// What to do about it.
+    pub fix: String,
+}
 
 /// Why a change to it was not made. Its words for the API are in `api`'s module of the same name.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum MailFailure {}
+pub enum MailFailure {
+    /// New settings need this field.
+    Missing(&'static str),
+    /// It is none of [`MAIL_PORTS`].
+    Port,
+    /// The password was given for another server, or for a safer way there.
+    PasswordAgain,
+    /// Nothing would keep the password from others on the way.
+    PasswordOpen,
+    /// The organization has no mail server of its own.
+    NoSettings,
+}
 
 #[cfg(test)]
 mod tests {
@@ -104,6 +309,120 @@ mod tests {
             good_until: None,
         };
         assert_eq!(format!("{mail:?}"), "Mail");
+    }
+
+    #[test]
+    fn people_read_until_when_something_works() {
+        let at = time::macros::datetime!(2027-01-07 01:30 +02:00);
+        assert_eq!(day_and_time(at), "6 January 2027 at 23:30 UTC");
+    }
+
+    fn server() -> MailServer {
+        MailServer {
+            host: "mail.example.com".to_owned(),
+            port: 587,
+            security: MailSecurity::Starttls,
+            login: Some("hallkeep".to_owned()),
+            sender: "login@example.com".to_owned(),
+            sender_name: "Northwind Dental".to_owned(),
+        }
+    }
+
+    fn said(changes: &[Change]) -> Vec<String> {
+        changes
+            .iter()
+            .map(|change| format!("{}: {} -> {}", change.field, change.from, change.to))
+            .collect()
+    }
+
+    #[test]
+    fn a_password_goes_to_no_server_but_the_one_it_was_given_for() {
+        let was = server();
+        let nothing = MailChange::default();
+        for change in [
+            MailChange {
+                host: Some("evil.example.com".to_owned()),
+                ..nothing.clone()
+            },
+            MailChange {
+                port: Some(2525),
+                ..nothing.clone()
+            },
+            MailChange {
+                security: Some(MailSecurity::None),
+                ..nothing.clone()
+            },
+        ] {
+            let refused = change.apply(Some(&was));
+            assert_eq!(refused, Err(MailFailure::PasswordAgain));
+            let given = Some(("hallkeep".to_owned(), SealedPassword(vec![1])));
+            let open = MailChange {
+                login: Some(given.clone()),
+                security: Some(MailSecurity::None),
+                ..change.clone()
+            };
+            assert_eq!(open.apply(Some(&was)), Err(MailFailure::PasswordOpen));
+            let is_open = change.security == Some(MailSecurity::None);
+            for login in [None, given.filter(|_| !is_open)] {
+                let again = MailChange {
+                    login: Some(login.clone()),
+                    ..change.clone()
+                };
+                let (becomes, changes) = again.apply(Some(&was)).unwrap();
+                assert_eq!(becomes.login, login.map(|(login, _)| login));
+                assert!(!format!("{changes:?} {again:?}").contains("[1]"));
+            }
+        }
+        let sender = MailChange {
+            sender: Some("other@example.com".to_owned()),
+            host: Some(was.host.clone()),
+            ..nothing.clone()
+        };
+        let (becomes, changes) = sender.apply(Some(&was)).unwrap();
+        assert_eq!(becomes.login, was.login);
+        assert_eq!(
+            said(&changes),
+            ["sender: login@example.com -> other@example.com"]
+        );
+        assert_eq!(nothing.apply(Some(&was)), Ok((was, vec![])));
+    }
+
+    #[test]
+    fn new_settings_need_a_server_and_a_sender_and_use_tls() {
+        let mut change = MailChange::default();
+        assert_eq!(change.apply(None), Err(MailFailure::Missing("host")));
+        change.host = Some("mail.example.com".to_owned());
+        assert_eq!(change.apply(None), Err(MailFailure::Missing("sender")));
+        change.sender = Some("login@example.com".to_owned());
+        let (made, changes) = change.apply(None).unwrap();
+        assert_eq!((made.port, made.security), (465, MailSecurity::Tls));
+        assert_eq!(
+            said(&changes),
+            [
+                "host:  -> mail.example.com",
+                "port: 0 -> 465",
+                "sender:  -> login@example.com",
+                "security:  -> tls",
+            ]
+        );
+        change.security = Some(MailSecurity::Starttls);
+        assert_eq!(change.apply(None).unwrap().0.port, 587);
+        change.port = Some(2525);
+        let same = MailChange {
+            login: Some(Some(("hallkeep".to_owned(), SealedPassword(vec![1])))),
+            ..change
+        };
+        let (made, changes) = same.apply(None).unwrap();
+        assert_eq!(made.port, 2525);
+        assert_eq!(changes.last().unwrap().field, "password");
+        // Nothing else that listens somewhere is talked to.
+        for port in [0, 22, 80, 5432, 6379] {
+            let other = MailChange {
+                port: Some(port),
+                ..same.clone()
+            };
+            assert_eq!(other.apply(None), Err(MailFailure::Port), "{port}");
+        }
     }
 
     /// One that waits while Hallkeep is replaced by a newer one.

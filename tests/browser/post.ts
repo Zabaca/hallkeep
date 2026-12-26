@@ -81,6 +81,10 @@ export class Mailbox {
     return this.found(to, /(https?:\/\/\S+\/recover\/[\w-]+)/, 1);
   }
 
+  invitation(to: string): Promise<string> {
+    return this.found(to, /(https?:\/\/\S+\/invitation\/[\w-]+)/, 1);
+  }
+
   close() {
     this.server.close();
   }

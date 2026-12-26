@@ -30,13 +30,14 @@ const PORTION: i32 = 500;
 const COUNTED_FOR: Duration = Duration::hours(1);
 
 /// The names of [`Work`]. What a later version queued is left to it.
-const KINDS: [&str; 6] = [
+const KINDS: [&str; 7] = [
     "tell_signed_out",
     "end_sign_ins_to_app",
     "end_sign_ins_of_session",
     "send_recovery",
     "send_code",
     "send_mail",
+    "send_own_mail",
 ];
 
 impl<S> Tx<S> {
@@ -139,7 +140,7 @@ impl Jobs for Store {
     async fn take_jobs(&self, doing: &Doing, now: OffsetDateTime) -> Result<Vec<Job>> {
         self.system(System::Jobs, |mut tx| async move {
             let waiting = tx.waiting_lines(now).await?;
-            let mut lines = share_out(&waiting, doing);
+            let mut lines = share_out(&waiting, doing, now);
             // A last try is no turn of its line's: it says nothing of how long the pause is to be.
             let last_try = waiting.iter().filter(|one| one.is_last_try);
             let last_try: BTreeSet<_> = last_try.map(|one| one.line.name.as_str()).collect();
@@ -199,6 +200,16 @@ impl Jobs for Store {
     ) -> Result<Option<NotDoneYet>> {
         self.system(System::Jobs, |mut tx| async move {
             let mut again_at = job.again_at(met, now);
+            if let (Met::Unsure, Some(_), Whose::Organization(id)) = (met, again_at, job.whose) {
+                let mut there = tx.in_organization(id).await?;
+                if !there
+                    .has_room_for_copy(job.id, self.letters_a_day, now)
+                    .await?
+                {
+                    again_at = None;
+                }
+                tx = there.enter(System::Jobs).await?;
+            }
             let not_done = tx.not_done(job.id, attempts(job), Some(met), why, again_at, now);
             let Some(refused_at) = not_done.await? else {
                 return Ok((tx, None));
@@ -216,9 +227,13 @@ impl Jobs for Store {
                     }
                     (silence.since, silence.failures)
                 }
-                Met::Refusal => {
+                Met::Refusal | Met::Doubt | Met::Never => {
                     tx.note_answer(&job.line).await?;
                     (refused_at.unwrap_or(now), None)
+                }
+                Met::Unsure | Met::Gone => {
+                    tx.note_answer(&job.line).await?;
+                    (now, None)
                 }
             };
             if let Work::TellSignedOut(end) = &job.work {
@@ -377,7 +392,7 @@ impl Tx<System> {
                         FOR NO KEY UPDATE SKIP LOCKED) one
                     LIMIT own.places) due))
             RETURNING id, organization_id, person_id, kind, app_id, data, sealed, attempts,
-                refusals, created_at, line",
+                refusals, unsure, created_at, line",
         )
         .bind(now)
         .bind(names)
@@ -402,8 +417,8 @@ impl Tx<System> {
         let refused_at = sqlx::query_scalar(
             "UPDATE jobs SET next_at = coalesce($3, next_at), last_error = $4,
                 done_at = CASE WHEN $3 IS NULL THEN $5 END,
-                refused_at = CASE WHEN $6 THEN coalesce(refused_at, $5) ELSE refused_at END,
-                refusals = refusals + $6::integer
+                refused_at = CASE WHEN $6 OR $8 THEN coalesce(refused_at, $5) ELSE refused_at END,
+                refusals = refusals + $6::integer, unsure = unsure + $7::integer
             WHERE id = $1 AND attempts = $2 AND done_at IS NULL
             RETURNING refused_at",
         )
@@ -412,7 +427,9 @@ impl Tx<System> {
         .bind(again_at)
         .bind(why)
         .bind(now)
-        .bind(met == Some(Met::Refusal))
+        .bind(matches!(met, Some(Met::Refusal | Met::Never)))
+        .bind(met == Some(Met::Unsure))
+        .bind(met == Some(Met::Doubt))
         .fetch_optional(self.connection())
         .await?;
         Ok(refused_at)
@@ -625,6 +642,7 @@ fn job(row: &PgRow, id: JobId, work: Work, line: Line) -> Result<Job, sqlx::Erro
         sealed: row.try_get("sealed")?,
         attempts: attempts.unsigned_abs(),
         refusals: row.try_get::<i32, _>("refusals")?.unsigned_abs(),
+        unsure: row.try_get::<i32, _>("unsure")?.unsigned_abs(),
         created_at: row.try_get("created_at")?,
         line,
     })
@@ -652,7 +670,7 @@ mod tests {
     fn doing(jobs: &[Job]) -> Doing {
         let mut doing = nothing();
         for job in jobs {
-            doing.begins(&job.line);
+            doing.begins(&job.line, now());
         }
         doing
     }
@@ -1127,6 +1145,63 @@ mod tests {
         assert_eq!(fixture.database.value(waits).await, "0");
     }
 
+    /// Also one that was tried before, when nobody was there for a while.
+    #[tokio::test]
+    async fn a_letter_waits_behind_none_that_the_mail_server_refuses() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let letter = async |key: &str| {
+            let job = new(a.organization, None, key, Work::SendMail);
+            queue(&fixture, a.organization, &job).await.unwrap();
+            job.id
+        };
+        for number in 0..40 {
+            letter(&format!("refused {number}")).await;
+        }
+        let good = letter("good").await;
+        let start = now();
+        for job in store.take_jobs(&nothing(), start).await.unwrap() {
+            let failed = store.job_failed(&job, Met::Silence, "Nobody.", start);
+            failed.await.unwrap();
+        }
+        // As if all had met that.
+        let tried = "UPDATE jobs SET attempts = 1 WHERE kind = 'send_mail'";
+        fixture.database.run(tried).await;
+        let mut at = start + pause_after(1);
+        let mut refused = 0;
+        'all: loop {
+            assert!(refused <= 40, "it waited for others to be asked again");
+            for job in store.take_jobs(&nothing(), at).await.unwrap() {
+                at += Duration::milliseconds(100);
+                if job.id == good {
+                    store.job_done(&job, at).await.unwrap();
+                    break 'all;
+                }
+                refused += 1;
+                let failed = store.job_failed(&job, Met::Doubt, "554", at).await;
+                let failed = failed.unwrap().unwrap();
+                assert!(is_at(failed.again_at.unwrap(), at + pause_after(2)));
+                assert!(is_at(failed.since, at));
+            }
+        }
+        assert!(at < start + Duration::seconds(20), "{}", at - start);
+    }
+
+    #[tokio::test]
+    async fn what_a_place_will_never_take_is_over_at_once_and_counts_as_refused() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let job = new(a.organization, None, "nobody", Work::SendMail);
+        queue(&fixture, a.organization, &job).await.unwrap();
+        for job in store.take_jobs(&nothing(), now()).await.unwrap() {
+            let failed = store.job_failed(&job, Met::Never, "550", now()).await;
+            assert_eq!(failed.unwrap().unwrap().again_at, None);
+        }
+        let over = "SELECT concat_ws(' ', done_at IS NOT NULL, refusals) FROM jobs
+            WHERE kind = 'send_mail' AND key = 'nobody'";
+        assert_eq!(fixture.database.value(over).await, "t 1");
+    }
+
     /// Nobody waits for the pause that the last address earned, and nothing goes there any more.
     #[tokio::test]
     async fn an_address_that_is_put_right_is_told_at_once_of_all_that_waited() {
@@ -1400,13 +1475,16 @@ mod tests {
         assert_eq!(count("attempts = 0").await, 0);
     }
 
-    /// Twenty organizations, each with twenty apps that never answer, or with one that takes nearly all
-    /// the time it has. In between somebody signs out of an app that is well.
+    /// Many organizations, each with apps that never answer, or with one that takes nearly all the time it
+    /// has. In between somebody signs out of an app that is well.
     #[tokio::test]
     async fn silent_and_slow_apps_of_many_organizations_hold_up_no_other() {
-        for (apps, answers_after, is_silent) in [
-            (20, Duration::seconds(10), true),
-            (1, Duration::milliseconds(9500), false),
+        let (silent, slow) = (Duration::seconds(10), Duration::milliseconds(9500));
+        for (others, apps, answers_after, is_silent, most) in [
+            (20, 20, silent, true, 2),
+            (20, 1, slow, false, 2),
+            (200, 4, silent, true, 10),
+            (200, 1, slow, false, 10),
         ] {
             let fixture = Fixture::create().await;
             let (store, a) = (&fixture.store, &fixture.a);
@@ -1416,7 +1494,7 @@ mod tests {
                 SELECT gen_random_uuid(), '{}', 'tell_signed_out', md5(owner || ' ' || app)::uuid,
                     ('{data}'::jsonb - 'kind') || jsonb_build_object('owner', md5(owner::text)::uuid),
                     concat_ws(' ', owner, app, number)
-                FROM generate_series(1, 20) owner, generate_series(1, {apps}) app,
+                FROM generate_series(1, {others}) owner, generate_series(1, {apps}) app,
                     generate_series(1, 40 / {apps} + 5) number",
                 a.organization
             );
@@ -1434,7 +1512,7 @@ mod tests {
                         under_way.push((until, job));
                         continue;
                     }
-                    doing.ends(&job.line);
+                    doing.ends(&job.line, until - answers_after, at);
                     if is_silent {
                         let silent = store.job_failed(&job, Met::Silence, "It is silent.", at);
                         silent.await.unwrap();
@@ -1446,15 +1524,16 @@ mod tests {
                     if job.id == good {
                         break 'time;
                     }
-                    doing.begins(&job.line);
+                    doing.begins(&job.line, at);
                     under_way.push((at + answers_after, job));
                 }
                 waited += Duration::SECOND;
                 assert!(waited < Duration::minutes(5), "silent: {is_silent}");
             }
+            println!("{others} organizations with {apps} apps, silent {is_silent}: {waited}");
             assert!(
-                waited <= Duration::seconds(20),
-                "{waited}, silent: {is_silent}"
+                waited <= Duration::seconds(most),
+                "{others} with {apps}: {waited}, silent: {is_silent}"
             );
         }
     }
@@ -1514,6 +1593,7 @@ mod tests {
             Work::SendRecovery { started: None },
             Work::SendCode { code: Uuid::nil() },
             Work::SendMail,
+            Work::SendOwnMail,
         ] {
             // So that a new one is added here as well.
             match work {
@@ -1522,7 +1602,8 @@ mod tests {
                 | Work::EndSignInsOfSession { .. }
                 | Work::SendRecovery { .. }
                 | Work::SendCode { .. }
-                | Work::SendMail => {}
+                | Work::SendMail
+                | Work::SendOwnMail => {}
             }
             let stored = serde_json::to_value(&work).unwrap();
             assert!(KINDS.contains(&stored["kind"].as_str().unwrap()));

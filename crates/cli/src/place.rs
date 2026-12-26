@@ -44,6 +44,19 @@ pub struct Found {
 }
 
 impl Place {
+    /// The flag that names a server, if one does. What is done at the machine itself has no use for it.
+    pub fn elsewhere(&self) -> Option<&'static str> {
+        let given = [
+            ("--server", self.server.is_some()),
+            ("--key", self.key.is_some()),
+            ("--profile", self.profile.is_some()),
+        ];
+        given
+            .iter()
+            .find(|(_, given)| *given)
+            .map(|(flag, _)| *flag)
+    }
+
     /// What the flags say comes first, then the variables, then what is saved.
     pub fn find(
         &self,

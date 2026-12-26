@@ -51,8 +51,8 @@ const READS: usize = 256 * 1024;
 #[derive(Args)]
 pub struct OutgoingSettings {
     /// The networks that are not public in which Hallkeep may reach apps, to tell them that someone
-    /// signed out, such as 10.20.0.0/16, with commas between them. Without it, it reaches only
-    /// public addresses.
+    /// signed out, and mail servers that organizations name, such as 10.20.0.0/16, with commas
+    /// between them. Without it, it reaches only public addresses.
     #[arg(long, env = "HALLKEEP_OUTGOING_NETWORKS", value_name = "NETWORKS")]
     outgoing_networks: Option<String>,
     /// A file with that in it.
@@ -61,7 +61,6 @@ pub struct OutgoingSettings {
 }
 
 impl OutgoingSettings {
-    #[cfg(test)]
     pub fn of(networks: &str) -> Self {
         Self {
             outgoing_networks: Some(networks.to_owned()),

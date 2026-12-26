@@ -101,6 +101,7 @@ pub struct ServeConfig {
     pub listen: SocketAddr,
     pub proxies: Proxies,
     pub mailer: Mailer,
+    pub letters_a_day: i64,
     pub outgoing: Outgoing,
 }
 
@@ -222,7 +223,7 @@ impl DatabaseSetting {
 }
 
 impl AddressSetting {
-    fn read(&self, faults: &mut Faults) -> Option<PublicAddress> {
+    pub fn read(&self, faults: &mut Faults) -> Option<PublicAddress> {
         let text = faults.needed(&Setting {
             name: "The public address",
             variable: "HALLKEEP_PUBLIC_ADDRESS",
@@ -259,6 +260,7 @@ impl ServeSettings {
         let listen = self.listen.read(&mut faults);
         let proxies = self.proxies.read(&mut faults);
         let mail = self.mail.read(&mut faults);
+        let letters_a_day = self.mail.letters_a_day(&mut faults);
         let outgoing = self.outgoing.read(&mut faults);
         if let (
             Some(database_url),
@@ -268,6 +270,7 @@ impl ServeSettings {
             Some(listen),
             Some(proxies),
             Some(mail),
+            Some(letters_a_day),
             Some(outgoing),
         ) = (
             database_url,
@@ -277,6 +280,7 @@ impl ServeSettings {
             listen,
             proxies,
             mail,
+            letters_a_day,
             outgoing,
         ) {
             let name = address.domain().to_owned();
@@ -290,6 +294,7 @@ impl ServeSettings {
                 listen,
                 proxies,
                 mailer,
+                letters_a_day,
                 outgoing,
             })
         } else {

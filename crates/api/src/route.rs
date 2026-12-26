@@ -15,7 +15,7 @@ use axum::extract::{Path, Request};
 use axum::http::request::Parts;
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use hallkeep_core::{Acting, Once, Page, Permission, Ref, Thing, Words};
+use hallkeep_core::{Acting, Once, Page, Permission, Postbox, Ref, Thing, Words};
 use hallkeep_keys::KeyRing;
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -29,6 +29,7 @@ use crate::caller::{self, Caller};
 use crate::description::Shape;
 use crate::fields::{Fields, Read, shortened, unknown_field, wrong};
 use crate::log::Exports;
+use crate::mail::Tests;
 use crate::problem::{Code, Fault, MOST_FAULTS, Problem};
 use crate::{App, Storage, approvals, json, me, plans, rules};
 
@@ -289,6 +290,8 @@ impl<S: Storage> Route<S> {
         let call = Call {
             storage: app.storage.clone(),
             ring: app.ring.clone(),
+            post: app.post.clone(),
+            tests: app.tests.clone(),
             by,
             exports: app.exports.clone(),
             issuer,
@@ -491,8 +494,9 @@ async fn read_body(parts: &Parts, body: Body) -> Result<Map<String, Value>, Prob
 pub struct Call<S> {
     pub storage: S,
     /// For what is kept sealed, such as the password of a mail server.
-    #[allow(dead_code, reason = "ticket 13 seals with it")]
     pub ring: Arc<KeyRing>,
+    pub post: Arc<dyn Postbox>,
+    pub tests: Arc<Tests>,
     pub by: Acting,
     pub exports: Arc<Exports>,
     pub issuer: Arc<str>,

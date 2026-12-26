@@ -1,0 +1,27 @@
+{% extends "door.html" %}
+{% block script %}{% if makes_passkey %}<script src="/assets/{{ frame.assets }}/scripts/passkey.js" defer></script>{% endif %}{% endblock %}
+{% block title %}Join {{ invited.to }}{% endblock %}
+{% block question %}Join {{ invited.to }} as {{ name }}?{% endblock %}
+{% block more %}<p class="lede">This invitation is for <b class="address">{{ invited.address }}</b>. It works until {{ self.until() }}.</p>{% endblock %}
+{% block note %}You have not joined yet. Is the invitation not for you? Close this page.{% endblock %}
+{% block answer %}
+<p class="big">You are signed in as <b>{{ name }}</b>. If you join, {{ invited.to }} decides what opens for you there.</p>
+<p>{% if is_theirs %}Its apps will see your address {{ invited.address }}.{% else %}Its apps will see no address until you have shown that <b class="address">{{ invited.address }}</b> is yours. Whoever runs Hallkeep can say that it is.{% endif %}</p>
+{% for address in loses %}<p><b class="address">{{ address }}</b> will not count as your address any more. An organization said that it is yours, and you never gave it yourself.</p>
+{% endfor %}{% if makes_passkey %}<form data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/invitation/{{ link }}" data-form="{{ frame.form }}" novalidate>
+<input type="hidden" name="session" value="{{ session }}">
+<p>{{ invited.to }} lets people in with a passkey only, and you have none yet.</p>
+{% include "trouble.html" %}
+<button class="b yes key">{% include "key.html" %}<span>Make a passkey and join<small>Your fingerprint, face or screen lock</small></span></button>
+</form>
+{% else %}<div class="stack">
+<form method="post" action="{{ frame.issuer }}/invitation/{{ link }}/join"><input type="hidden" name="form" value="{{ frame.form }}"><input type="hidden" name="session" value="{{ session }}"><button class="b yes">{% if signs_in_first %}Sign in again to join{% else %}Join as {{ name }}{% endif %}</button></form>
+</div>
+{% endif %}<details class="other">
+<summary>I am not {{ name }}</summary>
+<div class="stack">
+<form method="post" action="{{ frame.issuer }}/invitation/{{ link }}/sign-in"><input type="hidden" name="form" value="{{ frame.form }}"><button class="b">Sign in as someone else</button></form>
+</div>
+{% if !invited.is_known %}<p><a href="{{ frame.issuer }}/invitation/{{ link }}?new">I have never signed in here</a></p>{% endif %}
+</details>
+{% endblock %}

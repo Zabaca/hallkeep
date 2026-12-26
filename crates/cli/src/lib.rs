@@ -18,5 +18,6 @@ mod server;
 mod shown;
 
 pub use commands::{Command, KeyToCreate};
+pub use organization::OrganizationToCreate;
 pub use problem::{EXIT_CODES, Exit, Problem};
 pub use run::run;

@@ -19,7 +19,24 @@ async fn no_page_is_framed_kept_or_sent_on() {
     let mut seen = vec![browser.get("/").await, browser.get(&setup).await];
     let (mut browser, mut passkey) = server.set_up().await;
     let recover = link_in(&run(&server.database, &["recover-owner"]).1).unwrap();
-    for path in ["/", "/apps", "/passkeys/new", &recover, "/none", "/apps/"] {
+    let create = [
+        "organization",
+        "create",
+        "Southwind",
+        "--owner",
+        "sam@example.com",
+    ];
+    let invited = link_in(&run(&server.database, &create).1).unwrap();
+    seen.push(server.browser().get(&invited).await);
+    for path in [
+        "/",
+        "/apps",
+        "/passkeys/new",
+        &recover,
+        &invited,
+        "/none",
+        "/apps/",
+    ] {
         seen.push(browser.get(path).await);
     }
     for path in ["/ways-in", "/ways-in/second-step", "/sign-in/password"] {

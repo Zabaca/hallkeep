@@ -11,15 +11,16 @@ use crate::run::{ALL, Done, Said, named, notes};
 use crate::server::{Ask, Server};
 use crate::shown::{flag, items, joined, pairs, table, text, time};
 
+/// `M` is what making another organization needs at the machine itself.
 #[derive(Subcommand)]
-pub enum Organization {
+pub enum Organization<M: Args> {
     /// The organization itself and its settings.
     #[command(name = "organization")]
     Settings {
         #[command(flatten)]
         place: Place,
         #[command(subcommand)]
-        command: SettingsCommand,
+        command: SettingsCommand<M>,
     },
     /// The sign-in rules: what people have to prove before they are let in.
     Rules {
@@ -44,8 +45,26 @@ pub enum Organization {
     },
 }
 
+/// Another organization, with the invitation of its first owner.
+#[derive(Args)]
+pub struct OrganizationToCreate<M: Args> {
+    /// What people read, such as "Northwind Dental"
+    pub title: String,
+    /// The email address of its first owner. The link that is printed makes whoever has it that owner
+    #[arg(long, value_name = "ADDRESS")]
+    pub owner: String,
+    /// Its short name, for addresses, commands and files. Without it, one is made of the title
+    #[arg(long)]
+    pub name: Option<String>,
+    #[command(flatten, next_help_heading = "At the machine itself")]
+    pub machine: M,
+}
+
 #[derive(Subcommand)]
-pub enum SettingsCommand {
+pub enum SettingsCommand<M: Args> {
+    /// Make another organization in this Hallkeep, at the machine it runs on and without a key. Prints
+    /// the link for its first owner, once. It works in the database, and not over --server.
+    Create(OrganizationToCreate<M>),
     /// Show it, with the id that another organization needs to offer an app to it.
     Show,
     /// Change what is given, and leave the rest as it is.
@@ -167,7 +186,7 @@ pub struct ItsVersion {
     pub if_version: Option<i64>,
 }
 
-impl Organization {
+impl<M: Args> Organization<M> {
     pub(crate) fn place(&self) -> &Place {
         match self {
             Self::Settings { place, .. }
@@ -178,7 +197,7 @@ impl Organization {
     }
 }
 
-pub async fn run(server: &Server, command: &Organization) -> Done {
+pub async fn run<M: Args>(server: &Server, command: &Organization<M>) -> Done {
     match command {
         Organization::Settings { command, .. } => settings(server, command).await,
         Organization::Rules { command, .. } => rules(server, command).await,
@@ -208,13 +227,14 @@ pub(crate) fn some_of<const N: usize>(
     Ok(Value::Object(body))
 }
 
-fn given(text: &Option<String>) -> Option<Value> {
+pub(crate) fn given(text: &Option<String>) -> Option<Value> {
     text.as_ref().map(|text| json!(text))
 }
 
-async fn settings(server: &Server, command: &SettingsCommand) -> Done {
+async fn settings<M: Args>(server: &Server, command: &SettingsCommand<M>) -> Done {
     let ask = match command {
-        SettingsCommand::Show => Ask::get(&[]),
+        // The program makes one before it asks any server, so for this one there is only what it shows.
+        SettingsCommand::Create(_) | SettingsCommand::Show => Ask::get(&[]),
         SettingsCommand::Change {
             name,
             title,

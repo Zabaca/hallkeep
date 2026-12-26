@@ -314,10 +314,15 @@ pub enum Event {
     AddressVouched {
         member: Named<MembershipId>,
     },
+    /// The address does not count as theirs any more. Whoever runs the machine said so, or Hallkeep did when
+    /// they joined another organization and had never given it.
+    AddressTakenBack {
+        member: Named<MembershipId>,
+    },
     MailSettingsChanged {
         changes: Vec<Change>,
     },
-    /// Its letters go through the installation's own server again, if there is one.
+    /// New letters go through the installation's own server again, if there is one.
     MailSettingsRemoved,
 
     // 14
@@ -494,6 +499,7 @@ impl Event {
             | Self::RecoveryCodesMade
             // 13
             | Self::InvitationEnded { .. }
+            | Self::AddressTakenBack { .. }
             | Self::MailSettingsRemoved
             // 14
             | Self::SignInRulesChanged { .. }
@@ -608,6 +614,7 @@ impl Event {
         "invitation_accepted",
         "member_changed",
         "address_vouched",
+        "address_taken_back",
         "mail_settings_changed",
         "mail_settings_removed",
         // 14
@@ -1039,6 +1046,12 @@ mod tests {
                     member: member.clone(),
                 },
                 json!({ "kind": "address_vouched", "member": robin }),
+            ),
+            (
+                Event::AddressTakenBack {
+                    member: member.clone(),
+                },
+                json!({ "kind": "address_taken_back", "member": robin }),
             ),
             (
                 Event::MailSettingsChanged { changes: changes() },

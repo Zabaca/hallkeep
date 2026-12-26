@@ -22,7 +22,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodFilter, MethodRouter, any, get, on};
 use hallkeep_core::{
     AccessStorage, Approvals, Asking, Explains, FrontChecks, Installation, Invitations, KeyStorage,
-    Mailing, Management, Means, Organizations, Plans, Sessions, SignIns, Tries,
+    Mailing, Management, Means, Organizations, Plans, Postbox, Sessions, SignIns, Tries,
 };
 use hallkeep_keys::KeyRing;
 use tower_http::catch_panic::CatchPanicLayer;
@@ -104,6 +104,8 @@ struct App<S> {
     storage: S,
     /// For what is kept sealed.
     ring: Arc<KeyRing>,
+    post: Arc<dyn Postbox>,
+    tests: Arc<mail::Tests>,
     /// Read once: it never changes after setup.
     issuer: OnceLock<Arc<str>>,
     callers: limits::Callers,
@@ -167,10 +169,12 @@ fn names() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
 }
 
 /// Everything under `/api`.
-pub fn routes<S: Storage>(storage: S, ring: Arc<KeyRing>) -> Router {
+pub fn routes<S: Storage>(storage: S, ring: Arc<KeyRing>, post: Arc<dyn Postbox>) -> Router {
     let app = Arc::new(App {
         storage,
         ring,
+        post,
+        tests: Arc::default(),
         issuer: OnceLock::new(),
         callers: limits::Callers::default(),
         exports: Arc::default(),

@@ -2,7 +2,7 @@
 
 An open source login server for companies and for the apps they build, written in Rust.
 
-**Status: not ready to use.** What works so far: you set it up, make a passkey, sign in and sign out. You can add apps and say who may open them, from the command or with the API, and people sign in to them with OpenID Connect. Signing out of Hallkeep also ends the sign-ins to apps that were begun from there, unless an app is set to outlast it, and tells each app that wants to know.
+**Status: not ready to use.** What works so far: you set it up, make a passkey, sign in and sign out. You can invite people, add apps and say who may open them, from the command or with the API, and people sign in to the apps with OpenID Connect. Signing out of Hallkeep also ends the sign-ins to apps that were begun from there, unless an app is set to outlast it, and tells each app that wants to know.
 
 ## Try it
 
@@ -49,7 +49,19 @@ It prints the link to standard output and keeps it out of its own log. For anyth
 
 **Connections to Postgres.** One copy of Hallkeep opens up to 20, or what `HALLKEEP_DATABASE_CONNECTIONS` says (8 at least). Two fifths are kept for people who sign in. A fifth each is for changes, for what the API reads and for finding out who calls it, so changes and lists, however many, keep nobody from signing in, and no organization has more than half of what the API reads with. Postgres allows 100 in all unless it is set up otherwise, and a small hosted one often far fewer: `SHOW max_connections` tells. Take what it allows, leave out ten for yourself, for commands and for backups, and what other programs use, and divide the rest by the number of copies. Count one copy more, because the old and the new one run side by side during an update. So with 100 and three copies, 20 each is good; with 30 and one copy, give 10.
 
-**Apps in a private network.** Hallkeep tells an app that someone signed out at the address that was given for it, if one was. Admins write those addresses, so it reaches public ones only. If apps of yours are in a private network, name that network: `HALLKEEP_OUTGOING_NETWORKS=10.20.0.0/16`, with commas between several. Whoever may add an app can then have Hallkeep send such a message to anything in there, so name no more than you need. A proxy for outgoing requests is not used. When an app cannot be told, Hallkeep goes on trying for a day, and `hallkeep audit` says which app it is, what is wrong and since when, from the second try in a row that failed. Its own log says so from the first.
+**Apps in a private network.** Hallkeep tells an app that someone signed out at the address that was given for it, if one was. Admins write those addresses, so it reaches public ones only. If apps of yours are in a private network, name that network: `HALLKEEP_OUTGOING_NETWORKS=10.20.0.0/16`, with commas between several. Whoever may add an app can then have Hallkeep send such a message to anything in there, so name no more than you need. The same setting lets an organization name a mail server of its own in there, which is reached only at port 25, 465, 587 or 2525. The mail server of your own settings can be anywhere without it. A proxy for outgoing requests is not used. When an app cannot be told, Hallkeep goes on trying for a day, and `hallkeep audit` says which app it is, what is wrong and since when, from the second try in a row that failed. Its own log says so from the first.
+
+**Mail.** Hallkeep sends invitations through a mail server that you name with `HALLKEEP_MAIL_HOST` and `HALLKEEP_MAIL_SENDER`, and mostly `HALLKEEP_MAIL_LOGIN` and `HALLKEEP_MAIL_PASSWORD`, or `HALLKEEP_MAIL_PASSWORD_FILE`. It insists on TLS, from the first moment on (port 465). `HALLKEEP_MAIL_SECURITY=starttls` is for port 587, and `none` sends letters open, for a server on the same machine or network. `hallkeep test-mail you@example.com`, with the same settings, sends a letter and says in plain words what is wrong when it does not go. Without a mail server nothing is missing but the letters: whoever invites somebody gets the link to pass on.
+
+With Docker, put the same settings in a file called `.env` beside `compose.yaml`, one on each line, such as `HALLKEEP_MAIL_HOST=smtp.example.com`, and type `docker compose up` again. `docker compose exec hallkeep hallkeep test-mail you@example.com` then tries them.
+
+An organization can have 500 open invitations. It sends at most 200 letters a day through your mail server, or as many as `HALLKEEP_MAIL_LETTERS_A_DAY` says, and 5 of those to one address. When a mail server is given a letter and does not say whether it took it, the letter may have arrived: it is sent twice more at most, two and six hours later, and each time counts. Links that are passed on by hand have no limit but that of open invitations. Neither do letters through an organization's own mail server, if it gave Hallkeep a login for that. Without a login they count like yours: that server could be your own, under another name.
+
+**Whose an address is.** Apps are told only an address that is known to be the person's. A letter from your mail server shows it, when somebody new joins by its link. A link that was passed on by hand shows nothing, nor does one that went through a mail server that an organization named itself, because its admins may read what goes through there. You can say it yourself, on the machine that Hallkeep runs on: `hallkeep vouch robin@example.com` says who has that address and where it comes from, and with `--yes` it is theirs. Look at both first: an admin can invite any address and accept the link themselves, and can show any address of their people. Whoever reads the mail that comes there will be able to sign in as that person. It counts in every organization, so no admin can vouch, and the audit log of each says that you did. An address that only an organization shows, and the person never gave, can be vouched for when they belong to no other organization, and stops counting when they join one. `--take-back` undoes it.
+
+Apps are told the name that the organization shows of somebody, and the address that it shows once that is known to be theirs. Until then they are told no address, also when the person has shown another one to be theirs, and whoever joins sees that before they do. When an admin changes the address, apps see none until the new one is known to be theirs. Vouch for your own after setup, for apps that let nobody in without an address.
+
+**Another organization.** `hallkeep organization create "Southwind" --owner sam@example.com`, on the same machine, makes one and prints a link for its first owner. The link works once and for seven days, also for someone who belongs to another organization here.
 
 Then add an app, from another terminal on the same machine with the same variables. With Docker, type `docker compose exec -e HALLKEEP_KEY hallkeep hallkeep` where this says `target/debug/hallkeep`, and leave `HALLKEEP_SERVER` as it is:
 
@@ -60,6 +72,7 @@ read -rs HALLKEEP_KEY && export HALLKEEP_KEY    # paste the key here, and press 
 target/debug/hallkeep app add wiki --redirect https://wiki.example.com/callback
 target/debug/hallkeep group add staff
 target/debug/hallkeep access grant --app wiki --group staff
+target/debug/hallkeep person invite sam@example.com --group staff
 target/debug/hallkeep audit
 ```
 

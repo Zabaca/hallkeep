@@ -121,6 +121,14 @@ codes! {
 
     // Each ticket of stage 2 adds its own under its number.
     // 13
+    AlreadyMember "already_member" CONFLICT "The address belongs to somebody here",
+    AlreadyInvited "already_invited" CONFLICT "The address is invited already",
+    InvitationAccepted "invitation_accepted" CONFLICT "The invitation was accepted",
+    TooManyInvitations "too_many_invitations" CONFLICT "Too many invitations are open",
+    TooManyLetters "too_many_letters" TOO_MANY_REQUESTS "Too many letters were sent",
+    NoMailServer "no_mail_server" CONFLICT "There is no mail server to send with",
+    NoOwnMailServer "no_own_mail_server" NOT_FOUND "The organization has no mail server of its own",
+    PasswordNeededAgain "password_needed_again" UNPROCESSABLE_ENTITY "The mail server's password is needed again",
 
     // 14
     ExternalIdTaken "external_id_taken" CONFLICT "The outside id is in use",

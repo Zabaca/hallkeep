@@ -98,12 +98,12 @@ impl Drop for Server {
 
 impl Server {
     pub async fn start() -> Self {
-        Self::start_with(Vec::new()).await
+        Self::start_as(Vec::new()).await
     }
 
     /// With a mail server at this port, which has no TLS and asks for no password.
     pub async fn start_with_mail(port: u16) -> Self {
-        Self::start_with(mail_at(port)).await
+        Self::start_as(mail_at(port)).await
     }
 
     /// Stops, and starts over the same database with no mail server.
@@ -127,7 +127,7 @@ impl Server {
         self.start_again();
     }
 
-    async fn start_with(settings: Vec<(&'static str, String)>) -> Self {
+    async fn start_as(settings: Vec<(&'static str, String)>) -> Self {
         let database = TestDatabase::create().await;
         let mut server = Self {
             store: Store::open(&database.url()).await.unwrap(),
@@ -365,9 +365,22 @@ impl Browser {
 
     /// As the script of a page of ours sends it.
     pub async fn post(&mut self, path: &str, body: &Value) -> Page {
+        self.send_json(reqwest::Method::POST, path, body).await
+    }
+
+    pub async fn patch(&mut self, path: &str, body: &Value) -> Page {
+        self.send_json(reqwest::Method::PATCH, path, body).await
+    }
+
+    pub async fn delete(&mut self, path: &str) -> Page {
+        self.send_json(reqwest::Method::DELETE, path, &json!({}))
+            .await
+    }
+
+    async fn send_json(&mut self, method: reqwest::Method, path: &str, body: &Value) -> Page {
         let request = self
             .http
-            .post(format!("{}{path}", self.base))
+            .request(method, format!("{}{path}", self.base))
             .header("origin", ISSUER)
             .header("sec-fetch-site", "same-origin")
             .header("accept", "application/json")

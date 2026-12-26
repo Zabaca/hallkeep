@@ -105,6 +105,7 @@ mod tests {
             sealed: new.sealed,
             attempts: 1,
             refusals: 0,
+            unsure: 0,
             created_at: OffsetDateTime::UNIX_EPOCH,
             line: Line {
                 name: String::new(),
