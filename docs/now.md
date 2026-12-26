@@ -6,7 +6,7 @@ Rewritten by the lead at each step. Git wins where they disagree.
 
 | Ticket | Branch | Worktree | Agent | State |
 |---|---|---|---|---|
-| 10b | merged: PR 19, 1366e2f. `10b-steady-test`, PR 28 (draft) at bba50c4 | `../hallkeep-wt/10b-steady`, `10b-main` | 50 requests at once of one person on a very slow server got 503 sooner than before 10b: they wait 6 s now and not 3. Seven tests made steady. hk-b10b's full report follows; the lead reads it, small mutants run, merge between two others | at its end |
+| 10b | merged: PR 19, 1366e2f, and its mend for a very slow server with seven steadier tests: PR 28, 6ac3d51 | `../hallkeep-wt/10b-steady`, `10b-main` | hk-b10b measures ordinary load at rising levels on 99a022d, 1366e2f and the mend, and looks at the race test that failed for hk-b12. What it finds is a pull request of its own from main | measuring |
 | 16 | `16-files`, PR 22 at 234d929, joined with main | `../hallkeep-wt/16` | cleared by all reviewers, checks green, mutants running. Then merge | its turn |
 | 18 | `18-explain`, PR 23 (draft) at bdc948e; 6de7b00 in the worktree, not pushed | `../hallkeep-wt/18` | cleared by all reviewers, 10b (ba4a97f) joined, their small points in and read by the lead, used by hand on a real server. When 16 is on main it joins that, pushes once, and has its turn for mutants | waits for 10b, 16 |
 | 15b | `15b-front-check-idle`, PR 27 (draft) at cf74736, joined with main (4bdbf15) | `../hallkeep-wt/15b` | built, checks green, mutants not run. hk-r15b-1 (the idle limit, who gets in) and hk-r15b-2 (hosts, the address, migration 0017, cost) review | review |
