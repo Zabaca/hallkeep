@@ -1208,6 +1208,15 @@ mod tests {
             assert_eq!(other.risks(), sends.into_iter().collect());
         }
 
+        let moved = |to: &str| Event::FrontCheckChanged {
+            app: app.clone(),
+            changes: vec![change("host", "old.example.com", to)],
+        };
+        let few = did(1, false, true);
+        assert_eq!(few.risk_of(&moved("wiki.example.com")), None);
+        assert_eq!(few.risk_of(&moved("evil.example.com")), sends);
+        assert_eq!(few.risk_of(&moved("wiki.example.com:444")), sends);
+
         // A host that it has by another of its settings is none that is new, and then it is looked at
         // whether anybody can still sign in.
         let moved = |field: &str, from: &str, to: &str| Event::AppChanged {
@@ -1232,6 +1241,32 @@ mod tests {
             };
             assert_eq!(asked.risk_of(&event), risk, "{event:?}");
         }
+    }
+
+    #[test]
+    fn a_person_and_whatever_had_another_name_is_told_of() {
+        let known = |kind, before: usize, was_at: usize| {
+            let one = Before {
+                was: "Payroll".to_owned(),
+                until: None,
+                by: None,
+                by_agent: true,
+            };
+            Known {
+                id: Uuid::nil(),
+                kind,
+                name: "Test".to_owned(),
+                before: vec![one.clone(); before],
+                at: Vec::new(),
+                was_at: vec![one; was_at],
+                people: None,
+                came: None,
+            }
+        };
+        assert!(!known(KnownKind::App, 0, 0).is_told());
+        assert!(known(KnownKind::App, 1, 0).is_told());
+        assert!(known(KnownKind::App, 0, 1).is_told());
+        assert!(known(KnownKind::Person, 0, 0).is_told());
     }
 
     #[test]
