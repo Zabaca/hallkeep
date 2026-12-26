@@ -16,7 +16,7 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hallkeep_keys::{KeyRing, TokenHash, TokenKind};
 use hallkeep_store::Store;
-use hallkeep_store::testing::TestDatabase;
+use hallkeep_store::testing::{TestDatabase, open};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::redirect::Policy;
 use serde_json::{Value, json};
@@ -84,6 +84,12 @@ impl Drop for Server {
             let _ = process.kill();
             let _ = process.wait();
         }
+        // What the program had to say of it, for whoever reads why a test failed.
+        if std::thread::panicking()
+            && let Ok(log) = self.log.lock()
+        {
+            eprintln!("the program's log:\n{log}");
+        }
     }
 }
 
@@ -91,7 +97,7 @@ impl Server {
     pub async fn start() -> Self {
         let database = TestDatabase::ready().await;
         let mut server = Self {
-            store: Store::open(&database.url()).await.unwrap(),
+            store: open(&database.url()).await,
             database,
             ring: KeyRing::new_line().unwrap().to_string(),
             base: String::new(),
@@ -127,7 +133,22 @@ impl Server {
         Copy(process)
     }
 
+    /// As whoever runs it does: when the database has not answered in time, once more.
     pub fn start_again(&mut self) {
+        for _ in 0..10 {
+            let said = self.try_to_start();
+            if said.contains("Hallkeep has started.") {
+                return;
+            }
+            let late = ["unavailable", "connection_failed", "interrupted"];
+            let is_late = late.map(|why| said.contains(&format!("[database_{why}]")));
+            assert!(is_late.contains(&true), "{said}");
+        }
+        panic!("the database never answered in time");
+    }
+
+    /// What it said until it had started, or until it ended.
+    fn try_to_start(&mut self) -> String {
         let mut process = self
             .serve()
             .stdout(Stdio::piped())
@@ -138,7 +159,9 @@ impl Server {
         self.process = Some(process);
         let mut said = String::new();
         while !said.contains("Hallkeep has started.") {
-            assert_ne!(log.read_line(&mut said).unwrap(), 0, "{said}");
+            if log.read_line(&mut said).unwrap() == 0 {
+                return said;
+            }
         }
         // Read on, or the program would come to a stop when the pipe is full.
         let kept = self.log.clone();
@@ -149,6 +172,7 @@ impl Server {
         });
         let (_, port) = said.rsplit_once("listening=127.0.0.1:").unwrap();
         self.base = format!("http://127.0.0.1:{}", port.trim());
+        said
     }
 
     /// What was logged since this was last asked. A request is logged before it is answered, so all
