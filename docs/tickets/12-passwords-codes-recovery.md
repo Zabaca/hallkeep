@@ -20,3 +20,47 @@
 ## Done when
 
 Browser tests go through each path, wrong turns included. A timing test over 200 tries cannot tell a known address from an unknown one. An organization that asks for two steps gets two, whichever way someone came in.
+
+## Result
+
+**Built**
+
+- *Passwords,* argon2id with the numbers that OWASP names. At least 12 characters, not one of the 72,540 that people choose most, and not little more than their own name, address or place. Hashes of authentik, Django and bcrypt are checked and replaced at the next sign-in.
+- *Hashing has a line of its own,* four at once at most. A browser that knows its person goes first, and the networks of the others take turns, so whoever sends thousands waits behind themselves.
+- *A second step:* six digits of an app, each good once; ten recovery codes, shown once. Between the two steps there is no session, only a row that belongs to one browser and one person for ten minutes.
+- *Codes by email* to sign in, and to show that an address is somebody's. The address is looked up when the letter is written, after the answer.
+- *Recovery,* always to a verified address of the person's. The link shows one thing. Where an organization asks for two, or the person has a second step, the page asks for that step, or an admin has to have started it. `POST /people/{person}/recovery` starts one: the answer, the log and the database never have the link, and nobody starts one for a role above their own. The person chooses whether what they had goes on working. They are told by mail, and for a week on their own pages.
+- *`/ways-in`,* a person's page about how they sign in. Every change takes a full sign-in from the last 15 minutes. The last way in stays, also when two are removed at once.
+- *Where an organization wants more than someone has,* they are led to exactly that, before the app or the console opens.
+- *What was shown before something was taken away begins no session.* The moment is kept on the person (`means_taken_at`), and a session looks at it behind the same lock.
+- No page but those with a passkey has a script. Every form goes on with 303.
+
+**Measured**
+
+- Known against unknown address, 100 of each, by the order of their times (Mann and Whitney; above 4 the test fails). Two runs: a wrong password 1.31 and 0.08 standard deviations, a code 1.27 and 1.61, a recovery 1.83 and 0.32. In a debug build on a busy Mac. It would see a difference of one millisecond among times that are scattered over two.
+- A wrong password is answered one second after it was looked at, or later.
+
+**Decided**
+
+- *A mailbox alone recovers nobody where two steps are asked for,* which is the usual rule. Otherwise whoever reads the mail would be the person.
+- *An admin's word is for the links that admins started,* and only for their own organization. A link that somebody asked for themselves, perhaps at another address, gains nothing by it. Who belongs to two strict organizations needs an admin of each.
+- *A second step that somebody set up is always asked for,* also where the rules want one step.
+- *A code by email is also the second thing beside a password,* only to set up what is missing. It opens no organization that does not take it.
+- *A new password in a recovery removes a second step that was not shown,* or they would be asked for what they have just lost. An app that was shown stays; the recovery codes go when they choose to remove what they had.
+- *Asking for a recovery is counted apart from asking for a code* (`Try::RecoveryAsked`), and links of strangers apart from those of each organization. So nobody uses up someone's way back.
+- *A link is kept only after its letter was taken by the mail server,* or a mail server that is away would use up the five that may wait.
+- *Whoever started a recovery is told the same* whether or not the person has a verified address.
+- *Rules that cannot be read* let nobody change anything by a detour.
+- *The common passwords* are from SecLists (MIT, (c) 2018 Daniel Miessler), kept as the first five bytes of each hash. `scripts/common-passwords` makes the file. Such a short piece can refuse a good password about once in 15 million.
+
+**Left**
+
+- *Without a mail server* someone who is no owner and lost everything cannot come back, and someone with a password alone can set up a second step only within 15 minutes of setting the password.
+- *Someone who signs in by code alone and joins a strict organization* needs a recovery that an admin starts.
+- *Adding or changing an address* of one's own is not in this ticket.
+- *Guessing a code by email* is bounded by the letters: five tries each, 40 letters and one more each 14 minutes for a person, over all networks.
+- *A stranger with several networks can use up someone's letters.* That person then waits, or uses a passkey or a password. It is as 10b left it.
+- *A hash from elsewhere that takes longer than a second to check* would show by its time that its person exists. Those that cost more than the limits in `passwords.rs` are not checked at all.
+- *The clocks of the copies have to agree* to the second, or a sign-in right after a password was changed is asked for again.
+- *With 13:* its `Postbox` knows whether mail is sent. Whoever joins `main` second has `start_recovery` answer `NoMailServer` when it is not.
+- *Not measured:* a flood of passwords against a release build, and hashing on a small server.
