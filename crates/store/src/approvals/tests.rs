@@ -1230,6 +1230,21 @@ async fn an_agent_ends_with_all_that_its_keys_made() {
         .await;
     assert_eq!(above.map(drop), Err(NotAllowed::AboveOwnRole.into()));
     assert_eq!(boss.role(), Role::Owner);
+    // Nor when its keys ended before.
+    let Through::Key(key) = boss.through() else {
+        panic!("{boss:?}")
+    };
+    store.end_key(&operator, key, now()).await.unwrap();
+    let above = store
+        .end_agent(&admin, &Ref::Name("boss".to_owned()), now())
+        .await;
+    assert_eq!(above.map(drop), Err(NotAllowed::AboveOwnRole.into()));
+    // The log names each agent that lost a key with it. That its own went goes without saying.
+    let said = "SELECT count(*) FILTER (WHERE details->'agent'->>'name' LIKE 'stolen-%') || ' '
+            || count(DISTINCT details->'agent'->>'name') FILTER (WHERE details->'agent'->>'name' LIKE 'second-%')
+            || ' ' || count(DISTINCT details->'agent'->>'name') FILTER (WHERE details->'agent'->>'name' LIKE 'third-%')
+        FROM audit_log WHERE kind = 'key_ended'";
+    assert_eq!(database.value(said).await, "0 10 10");
 }
 
 #[tokio::test]
