@@ -4,13 +4,13 @@
 //! against them (ADR 0007). So the limits on time are the organizations' too: the same session can
 //! be good for one of a person's organizations and too old for another.
 
-use std::collections::BTreeSet;
 use std::future::Future;
 
 use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
 
-use crate::{Missing, OrganizationId, PersonId, Rules, SessionId, SignInRefusal, Storage};
+use crate::means::asked_of_own;
+use crate::{Has, Missing, OrganizationId, PersonId, Rules, SessionId, SignInRefusal, Storage};
 
 /// A way to sign in, as an organization's rules name it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -338,27 +338,33 @@ impl SessionRow {
     /// no means of theirs opens it. When none is left, the usual rules are. The usual also stands in
     /// for a single rule that nobody can meet, or one organization's mistake would keep a person from
     /// taking a stolen passkey away.
+    ///
+    /// Someone who set up a second step is asked for it whatever the rules say. And where they have
+    /// nothing that an organization takes, two things of theirs are enough to set that up: see
+    /// [`Has::two_of_theirs`]. Not where its rules cannot be read, since nobody knows what it takes.
     pub(crate) fn fully_signed_in(
         &self,
         rules: &[Rules],
+        has: &Has,
         now: OffsetDateTime,
     ) -> Result<OffsetDateTime, Missing> {
         if !self.has_own_sign_in() {
             return Err(Missing::AnotherWay);
         }
-        let only_outside = BTreeSet::from([Method::OutsideLogin]);
-        let mut asked: Vec<_> = rules
-            .iter()
-            .filter(|rules| rules.methods != only_outside)
-            .map(Rules::or_usual)
-            .collect();
-        if asked.is_empty() {
-            asked.push(Rules::default());
-        }
         let mut since = now;
-        for rules in &asked {
-            let fresh = self.fresh(rules, now).into_iter().cloned().collect();
-            since = since.min(counted(fresh, Proven::is_own, rules)?.since);
+        for asked in asked_of_own(rules) {
+            let rules = Rules {
+                second_step: asked.second_step || has.second_step,
+                unread: false,
+                ..asked
+            };
+            let fresh: Vec<_> = self.fresh(&rules, now).into_iter().cloned().collect();
+            let shown = match counted(fresh.clone(), Proven::is_own, &rules) {
+                Ok(counted) => counted.since,
+                Err(missing) if asked.unread || has.can_meet(&rules) => return Err(missing),
+                Err(missing) => has.two_of_theirs(&fresh, now).ok_or(missing)?,
+            };
+            since = since.min(shown);
         }
         Ok(since)
     }
@@ -516,6 +522,14 @@ mod tests {
     const PASSWORD: Proven = Proven::SignIn(SignedInBy::Password);
     const EMAIL_CODE: Proven = Proven::SignIn(SignedInBy::EmailCode);
     const TOTP: Proven = Proven::SecondStep(SecondStep::Totp);
+    /// Whoever has these can meet any rule that a person's own means can.
+    const ALL: Has = Has {
+        passkeys: 1,
+        password_since: Some(datetime!(2027-01-01 12:00 UTC)),
+        second_step: false,
+        recovery_codes: 0,
+        address: true,
+    };
 
     /// Proven and seen an hour ago.
     fn session(proven: &[Proven]) -> SessionRow {
@@ -940,15 +954,120 @@ mod tests {
                 Some(Missing::SecondStep),
             ),
         ] {
-            let answer = session(&proven).fully_signed_in(&rules, NOW);
+            let answer = session(&proven).fully_signed_in(&rules, &ALL, NOW);
             assert_eq!(answer.err(), expected, "{proven:?} for {rules:?}");
         }
         // The oldest that was needed counts.
         let mut both = session(&[PASSWORD, PASSKEY]);
         both.proofs[1].at = NOW;
-        assert_eq!(both.fully_signed_in(&[usual()], NOW), Ok(NOW));
-        let since = both.fully_signed_in(&[usual(), alone()], NOW);
+        assert_eq!(both.fully_signed_in(&[usual()], &ALL, NOW), Ok(NOW));
+        let since = both.fully_signed_in(&[usual(), alone()], &ALL, NOW);
         assert_eq!(since, Ok(NOW - HOUR));
+    }
+
+    /// A stricter organization wants what they do not have, and they are to set it up.
+    #[test]
+    fn who_has_nothing_that_is_taken_shows_two_things() {
+        use Method::*;
+        let one_step = rules(&[Password, EmailCode], false);
+        let passkeys = rules(&[Passkey], true);
+        let passwords = rules(&[Password], true);
+        let password = Has { passkeys: 0, ..ALL };
+        let with_step = Has {
+            second_step: true,
+            ..password
+        };
+        let passkey = Has {
+            password_since: None,
+            ..ALL
+        };
+        let just_set = Has {
+            password_since: Some(NOW - 14 * Duration::MINUTE),
+            ..password
+        };
+        let ask = |methods: &[Method]| Some(Missing::Method(methods.iter().copied().collect()));
+        let (step, no) = (Some(Missing::SecondStep), Missing::SignIn);
+        for (proven, has, rules, expected) in [
+            // A password where a passkey is asked for.
+            (
+                vec![PASSWORD],
+                password,
+                vec![&one_step, &passkeys],
+                ask(&[Passkey]),
+            ),
+            (
+                vec![EMAIL_CODE],
+                password,
+                vec![&one_step, &passkeys],
+                ask(&[Passkey]),
+            ),
+            (
+                vec![PASSWORD, EMAIL_CODE],
+                password,
+                vec![&one_step, &passkeys],
+                None,
+            ),
+            (
+                vec![PASSWORD, TOTP],
+                with_step,
+                vec![&one_step, &passkeys],
+                None,
+            ),
+            (vec![PASSWORD], just_set, vec![&passkeys], None),
+            // A second step where they have none.
+            (vec![PASSWORD], password, vec![&passwords], step.clone()),
+            (vec![PASSWORD, EMAIL_CODE], password, vec![&passwords], None),
+            // And a passkey where a password is asked for.
+            (vec![PASSKEY], passkey, vec![&passwords], None),
+            (
+                vec![EMAIL_CODE],
+                passkey,
+                vec![&passwords],
+                ask(&[Password]),
+            ),
+            // What they have, they show.
+            (
+                vec![PASSWORD, EMAIL_CODE],
+                ALL,
+                vec![&passkeys],
+                ask(&[Passkey]),
+            ),
+            (vec![PASSWORD], with_step, vec![&one_step], step.clone()),
+            (
+                vec![PASSWORD, EMAIL_CODE],
+                with_step,
+                vec![&one_step, &passkeys],
+                step,
+            ),
+            (vec![PASSKEY], with_step, vec![], None),
+            // Nobody knows what these take.
+            (
+                vec![PASSWORD, TOTP],
+                with_step,
+                vec![&Rules::unreadable()],
+                ask(&[Passkey]),
+            ),
+            (
+                vec![TOTP],
+                with_step,
+                vec![&passkeys],
+                Some(Missing::AnotherWay),
+            ),
+        ] {
+            let rules: Vec<_> = rules.into_iter().cloned().collect();
+            let answer = session(&proven).fully_signed_in(&rules, &has, NOW);
+            assert_eq!(answer.err(), expected, "{proven:?} {has:?} {rules:?}");
+        }
+        // Not with what is too old for that organization.
+        let mut old = session(&[PASSWORD, EMAIL_CODE]);
+        old.proofs[0].at = NOW - 8 * 24 * HOUR;
+        let refused = old.fully_signed_in(std::slice::from_ref(&passkeys), &password, NOW);
+        assert_eq!(refused, Err(Missing::Method(passkeys.methods)));
+        for proof in &mut old.proofs {
+            proof.at = NOW - 8 * 24 * HOUR;
+        }
+        let refused = old.fully_signed_in(&[passwords], &password, NOW);
+        assert_eq!(refused, Err(no));
     }
 
     #[test]

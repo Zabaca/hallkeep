@@ -175,8 +175,9 @@ impl<'a> Walk<'a> {
 type Share = for<'a, 'b> fn(&'a mut Walk<'b>) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
 
 /// What each ticket's part of the store can change.
-const SHARES: [Share; 7] = [
+const SHARES: [Share; 8] = [
     |walk| Box::pin(crate::manage::tests::every_change(walk)),
+    |walk| Box::pin(crate::means::every_change(walk)),
     |walk| Box::pin(crate::invitations::every_change(walk)),
     |walk| Box::pin(crate::mail::every_change(walk)),
     |walk| Box::pin(crate::organization::every_change(walk)),

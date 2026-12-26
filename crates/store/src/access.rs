@@ -4,9 +4,9 @@
 use std::collections::BTreeSet;
 
 use hallkeep_core::{
-    AccessRows, AccessStorage, AppId, AppRow, AppSessionId, AppSessionRows, MembershipId,
-    MembershipRow, Mention, OrganizationId, OrganizationRow, PersonId, Role, Rules, RulesRow,
-    SessionId,
+    AccessRows, AccessStorage, AppId, AppRow, AppSessionId, AppSessionRows, Has, Means,
+    MembershipId, MembershipRow, Mention, OrganizationId, OrganizationRow, PersonId, Role, Rules,
+    RulesRow, SessionId,
 };
 use serde_json::Value;
 use sqlx::postgres::PgRow;
@@ -52,6 +52,10 @@ impl AccessStorage for Store {
         let found = found.await;
         turn.done();
         found
+    }
+
+    async fn what_they_have(&self, person: PersonId) -> Result<Has> {
+        self.has(person).await
     }
 
     async fn app_session_rows(

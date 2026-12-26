@@ -382,6 +382,8 @@ fn did(event: &Event) -> String {
             match why {
                 SignInRefusal::PasskeyUnknown => "the passkey is not known",
                 SignInRefusal::PasskeyFailed => "the passkey's answer was wrong",
+                SignInRefusal::PasswordWrong => "the password was wrong",
+                SignInRefusal::SecondStepWrong => "the code of the second step was wrong",
                 SignInRefusal::PersonDisabled => "their sign-in is turned off",
                 SignInRefusal::NotAMember =>
                     "they are no member of the organization whose login it was",

@@ -722,6 +722,18 @@ mod tests {
             ),
             (
                 Event::SignInRefused {
+                    why: SignInRefusal::PasswordWrong,
+                },
+                json!({ "kind": "sign_in_refused", "why": "password_wrong" }),
+            ),
+            (
+                Event::SignInRefused {
+                    why: SignInRefusal::SecondStepWrong,
+                },
+                json!({ "kind": "sign_in_refused", "why": "second_step_wrong" }),
+            ),
+            (
+                Event::SignInRefused {
                     why: SignInRefusal::PersonDisabled,
                 },
                 json!({ "kind": "sign_in_refused", "why": "person_disabled" }),

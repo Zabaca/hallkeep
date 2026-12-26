@@ -588,7 +588,7 @@ impl Tx<AsPerson> {
     }
 
     /// The session, or the one that took its place, and holds it. None when it has ended.
-    async fn last_session(&mut self, mut id: SessionId) -> Result<Option<SessionId>> {
+    pub(crate) async fn last_session(&mut self, mut id: SessionId) -> Result<Option<SessionId>> {
         while let Some(revoked) = self.lock_session(id).await? {
             if !revoked {
                 return Ok(Some(id));

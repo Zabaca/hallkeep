@@ -1,7 +1,798 @@
 //! A person's means to sign in besides passkeys, and their way back when they lost them (ticket
 //! 12).
 
-use crate::Storage;
+use std::collections::BTreeSet;
+use std::future::Future;
+
+use time::{Duration, OffsetDateTime};
+use uuid::Uuid;
+
+use crate::{
+    Acting, FullySignedIn, MembershipId, Method, NewJob, NewPasskey, OrganizationId, PersonId,
+    ProofRow, Proven, RequestId, Rules, RulesRow, SecondStep, SignedInBy, Storage,
+};
+
+/// How long the state between the two steps of a sign-in is good for.
+pub const FIRST_STEP_LASTS: Duration = Duration::minutes(10);
+/// The same of six digits that were sent by mail.
+pub const CODE_LASTS: Duration = Duration::minutes(10);
+/// How many recovery links of one person can wait at once. Whoever asks for more gets no more letters
+/// until one is over, and nobody has to say so: the last letter is there.
+pub const MOST_LINKS: i64 = 5;
+/// How long after it a person is told on their own pages that someone came back as them.
+pub const RECOVERY_IS_SHOWN_FOR: Duration = Duration::days(7);
+/// For how long a password that was just set stands for what it took to set it: a link that was theirs,
+/// or a full sign-in. Whoever has a password and nothing else sets up the rest in this time.
+const PASSWORD_IS_NEW_FOR: Duration = Duration::minutes(15);
+
+/// What a person could show, as it is kept. What they did show is in their session.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Has {
+    pub passkeys: usize,
+    /// When their password was set, if they have one.
+    pub password_since: Option<OffsetDateTime>,
+    /// Whether an app of theirs shows digits that were seen to be right.
+    pub second_step: bool,
+    /// Recovery codes that were not used yet.
+    pub recovery_codes: usize,
+    /// Whether an address was shown to be theirs. Without one there is no signing in with a password.
+    pub address: bool,
+}
+
+impl Rules {
+    /// Whether nobody opens this organization with one thing alone, such as a password. A passkey is
+    /// two: the device, and the finger or PIN that it asks for.
+    pub fn asks_for_two(&self) -> bool {
+        let one = [Method::Password, Method::EmailCode];
+        self.unread || self.second_step || !one.iter().any(|one| self.methods.contains(one))
+    }
+
+    /// Whether they take nothing but the organization's own outside login, which no means of a
+    /// person's opens.
+    pub(crate) fn take_only_outside(&self) -> bool {
+        self.methods == BTreeSet::from([Method::OutsideLogin])
+    }
+}
+
+/// The rules that a person's own means are held against, each with the usual in place of what nobody
+/// can meet. The usual ones, when no organization takes any means of theirs.
+pub(crate) fn asked_of_own<'a>(rules: impl IntoIterator<Item = &'a Rules>) -> Vec<Rules> {
+    let mut asked: Vec<_> = rules
+        .into_iter()
+        .filter(|rules| !rules.take_only_outside())
+        .map(|rules| Rules {
+            unread: rules.unread,
+            ..rules.or_usual()
+        })
+        .collect();
+    if asked.is_empty() {
+        asked.push(Rules::default());
+    }
+    asked
+}
+
+impl Has {
+    /// Whether they could satisfy these with what they have.
+    pub(crate) fn can_meet(&self, rules: &Rules) -> bool {
+        let has_two = !rules.second_step || self.second_step;
+        rules.methods.iter().any(|method| match method {
+            Method::Passkey => self.passkeys > 0,
+            Method::Password => self.password_since.is_some() && self.address && has_two,
+            Method::EmailCode => self.address && has_two,
+            Method::OutsideLogin => false,
+        })
+    }
+
+    /// Whether they can still sign in with this, and do so as each of their organizations wants or then
+    /// set up what is missing there. Nothing is removed that would make this false: see
+    /// [`MeansChange`].
+    pub fn lets_them_in(&self, belongs_to: &[RulesRow]) -> bool {
+        if self.passkeys > 0 {
+            return true;
+        }
+        let asked = asked_of_own(belongs_to.iter().map(|row| &row.rules));
+        let needs_two = asked.iter().any(Rules::asks_for_two);
+        let takes_codes = asked
+            .iter()
+            .any(|rules| rules.methods.contains(&Method::EmailCode));
+        let first = self.address && (self.password_since.is_some() || takes_codes);
+        first && (!needs_two || self.second_step)
+    }
+
+    /// The oldest of what they proved that makes two things of theirs, where an organization asks for
+    /// something that they do not have. Of several such pairs the latest counts.
+    ///
+    /// A passkey is two things. So are a password and a second step, a code by mail and a second step,
+    /// and a password and a code by mail. A password alone is one, unless it was set a moment ago.
+    /// Whoever has a second step shows it, and nothing but a passkey stands in for it.
+    pub(crate) fn two_of_theirs(
+        &self,
+        proofs: &[ProofRow],
+        now: OffsetDateTime,
+    ) -> Option<OffsetDateTime> {
+        let latest = |is: &dyn Fn(Proven) -> bool| {
+            let of_it = proofs.iter().filter(|proof| is(proof.proven));
+            of_it.map(|proof| proof.at).max()
+        };
+        let signed_in = |by| latest(&move |proven| proven == Proven::SignIn(by));
+        let second = latest(&|proven| matches!(proven, Proven::SecondStep(_)));
+        let password = signed_in(SignedInBy::Password);
+        let code = signed_in(SignedInBy::EmailCode);
+        let both =
+            |one: Option<OffsetDateTime>, other: Option<OffsetDateTime>| Some(one?.min(other?));
+        let is_new = |since| now - since < PASSWORD_IS_NEW_FOR;
+        [
+            signed_in(SignedInBy::Passkey),
+            both(password, second),
+            both(code, second),
+            both(password, code).filter(|_| !self.second_step),
+            password.filter(|_| !self.second_step && self.password_since.is_some_and(is_new)),
+        ]
+        .into_iter()
+        .flatten()
+        .max()
+    }
+}
+
+/// How a recovery came about, and what was shown since.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RecoveryRow {
+    /// The link was made at the machine itself, for whoever runs it to pass on.
+    pub printed: bool,
+    /// The organizations whose admins have started a recovery for them in the last hour.
+    pub vouched_by: BTreeSet<OrganizationId>,
+    /// Whether they showed a second step on the page of this link, in this browser.
+    pub shown: Option<SecondStep>,
+}
+
+/// What someone with a recovery link has to show before it lets them in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecoveryNeeds {
+    /// The digits of their app, or a recovery code. An admin of each organization that asks for two
+    /// steps can stand in for it.
+    SecondStep,
+    /// They have no second step, so an admin has to start it.
+    AnAdmin,
+}
+
+/// What a recovery link is short of. None when it is enough.
+///
+/// The link shows that they read the mail of their address, which is one thing. Where an organization
+/// asks for two, or they set up a second step themselves, it takes that second step, or an admin who
+/// knows that it is them. An admin speaks for their own organization and for no other: otherwise the
+/// admin of one could have someone let in to another.
+pub fn recovery_needs(
+    belongs_to: &[RulesRow],
+    has: &Has,
+    recovery: &RecoveryRow,
+) -> Option<RecoveryNeeds> {
+    if recovery.printed || recovery.shown.is_some() {
+        return None;
+    }
+    let own: Vec<_> = belongs_to
+        .iter()
+        .filter(|row| !row.rules.take_only_outside())
+        .collect();
+    let vouches = |row: &&RulesRow| recovery.vouched_by.contains(&row.organization);
+    let all_who_ask = own
+        .iter()
+        .filter(|row| row.rules.or_usual().asks_for_two() || row.rules.are_unread())
+        .all(vouches);
+    let someone = own.iter().any(vouches);
+    if all_who_ask && (someone || (!own.is_empty() && !has.second_step)) {
+        None
+    } else if has.second_step || has.recovery_codes > 0 {
+        Some(RecoveryNeeds::SecondStep)
+    } else {
+        Some(RecoveryNeeds::AnAdmin)
+    }
+}
+
+/// Which sign-in methods besides a passkey any organization here takes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Takes {
+    pub password: bool,
+    pub email_code: bool,
+}
+
+/// What a password that someone typed is held against.
+#[derive(Clone, PartialEq, Eq)]
+pub struct KeptPassword {
+    /// Whose the address is. None when it is nobody's.
+    pub person: Option<PersonId>,
+    pub hash: Option<String>,
+}
+
+/// What someone proved before they are asked for the second step.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FirstStep {
+    pub person: PersonId,
+    /// A password or a code by mail.
+    pub by: SignedInBy,
+    pub proven_at: OffsetDateTime,
+    /// Where they were going, with the organization that they chose to go through.
+    pub request: Option<RequestId>,
+    pub through: Option<OrganizationId>,
+}
+
+/// The secret of someone's authenticator app, sealed.
+#[derive(Clone, PartialEq, Eq)]
+pub struct KeptTotp {
+    pub id: Uuid,
+    pub sealed: Vec<u8>,
+}
+
+/// What a code by mail is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CodeFor {
+    SignIn,
+    /// To show that an address is theirs.
+    Verify,
+}
+
+impl CodeFor {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::SignIn => "sign_in",
+            Self::Verify => "verify",
+        }
+    }
+}
+
+/// Six digits to send. For a sign-in nobody has looked yet whether anyone has the address.
+#[derive(Clone)]
+pub struct MailedCode {
+    pub id: Uuid,
+    pub browser: [u8; 32],
+    pub address: String,
+    pub purpose: CodeFor,
+    /// Who asked to show that the address is theirs.
+    pub person: Option<PersonId>,
+    /// The digits, sealed for this id.
+    pub sealed: Vec<u8>,
+}
+
+/// A code that is being tried, which was counted.
+#[derive(Clone, PartialEq, Eq)]
+pub struct TriedCode {
+    pub address: String,
+    pub person: Option<PersonId>,
+    pub sealed: Vec<u8>,
+}
+
+/// A code that is to be sent now.
+#[derive(Clone, PartialEq, Eq)]
+pub struct CodeToSend {
+    pub to: String,
+    pub purpose: CodeFor,
+    pub sealed: Vec<u8>,
+    pub expires_at: OffsetDateTime,
+    /// Whether an organization of theirs lets them sign in with it.
+    pub is_taken: bool,
+}
+
+/// Someone who is to be sent a recovery link.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToRecover {
+    pub person: PersonId,
+    /// Shown to be theirs.
+    pub address: String,
+    pub name: String,
+    /// What the link will be short of.
+    pub needs: Option<RecoveryNeeds>,
+}
+
+/// Someone who holds a recovery link that works.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Recovering {
+    pub person: PersonId,
+    pub name: String,
+    /// Where to write that they came back. None when no address was shown to be theirs.
+    pub address: Option<String>,
+    pub has: Has,
+    pub needs: Option<RecoveryNeeds>,
+    pub shown: Option<SecondStep>,
+    /// Whether an organization of theirs takes a password.
+    pub takes_password: bool,
+}
+
+/// What someone who recovers signs in with from now on.
+#[derive(Clone, Debug)]
+pub enum NewMeans {
+    Passkey(NewPasskey),
+    /// The hash of a password.
+    Password(String),
+}
+
+/// How a recovery ends.
+#[derive(Clone)]
+pub struct RecoverWith {
+    pub link: [u8; 32],
+    pub browser: [u8; 32],
+    pub person: PersonId,
+    pub means: NewMeans,
+    /// Whether what they had goes on working. Otherwise all of it goes, and every session with it.
+    pub keeps_old: bool,
+    /// The letter that says so.
+    pub letter: Option<NewJob>,
+}
+
+/// One of a person's passkeys, as they see it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeptPasskey {
+    pub id: Uuid,
+    pub name: String,
+    pub created_at: OffsetDateTime,
+    pub last_used_at: Option<OffsetDateTime>,
+}
+
+/// One of a person's addresses.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnAddress {
+    pub id: Uuid,
+    pub address: String,
+    pub is_verified: bool,
+}
+
+/// All that a person can sign in with, for their own page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnMeans {
+    pub name: String,
+    pub has: Has,
+    pub passkeys: Vec<KeptPasskey>,
+    pub addresses: Vec<OwnAddress>,
+    pub belongs_to: Vec<RulesRow>,
+    /// The titles of their organizations.
+    pub places: Vec<String>,
+    pub recovered_at: Option<OffsetDateTime>,
+}
+
+impl OwnMeans {
+    /// Whether an organization of theirs lets them sign in this way.
+    pub fn takes(&self, method: Method) -> bool {
+        let mut rules = self.belongs_to.iter().map(|row| &row.rules);
+        rules.any(|rules| rules.or_usual().methods.contains(&method))
+    }
+}
+
+/// What a person changes about their own way in.
+#[derive(Clone, Debug)]
+pub enum MeansChange {
+    RenamePasskey {
+        id: Uuid,
+        name: String,
+    },
+    RemovePasskey {
+        id: Uuid,
+    },
+    /// Its hash.
+    SetPassword {
+        hash: String,
+    },
+    RemovePassword,
+    /// The secret of an app, which counts for nothing until it was seen to work.
+    BeginTotp {
+        id: Uuid,
+        sealed: Vec<u8>,
+    },
+    /// Its digits were right. It takes the place of the one before, and the codes that of theirs.
+    ConfirmTotp {
+        id: Uuid,
+        half_minute: i64,
+        codes: Vec<[u8; 32]>,
+    },
+    RemoveSecondStep,
+    NewRecoveryCodes {
+        codes: Vec<[u8; 32]>,
+    },
+    /// A code that was sent there came back.
+    VerifyAddress {
+        address: String,
+    },
+}
+
+/// What came of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Changed {
+    Done,
+    /// It would have left them no way to sign in, so nothing was done.
+    LastWayIn,
+    /// There is no such thing of theirs, or not any more.
+    Gone,
+    /// Someone else has shown that this address is theirs.
+    Taken,
+    /// Their session has ended since, or they were disabled.
+    SessionOver,
+}
 
 /// What `signin` needs of the database for them.
-pub trait Means: Storage {}
+pub trait Means: Storage {
+    /// The password of whoever has this address. The same work whether anyone does.
+    fn password_of(
+        &self,
+        address: &str,
+    ) -> impl Future<Output = Result<KeptPassword, Self::Error>> + Send;
+
+    /// Keeps a new hash of the same password in place of one that was made elsewhere. Nothing happens
+    /// when the password was changed meanwhile.
+    fn hash_password_again(
+        &self,
+        person: PersonId,
+        was: &str,
+        becomes: &str,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+
+    /// Whose address this is, if they have shown that.
+    fn person_at(
+        &self,
+        address: &str,
+    ) -> impl Future<Output = Result<Option<PersonId>, Self::Error>> + Send;
+
+    fn has(&self, person: PersonId) -> impl Future<Output = Result<Has, Self::Error>> + Send;
+
+    fn keep_first_step(
+        &self,
+        browser: [u8; 32],
+        step: &FirstStep,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Uuid, Self::Error>> + Send;
+
+    /// What was proven in this browser. None when it took too long, or was used.
+    fn first_step(
+        &self,
+        id: Uuid,
+        browser: [u8; 32],
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Option<FirstStep>, Self::Error>> + Send;
+
+    /// Takes it out, once.
+    fn take_first_step(
+        &self,
+        id: Uuid,
+        browser: [u8; 32],
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
+
+    /// The app whose digits count, or the one that is being set up.
+    fn totp(
+        &self,
+        person: PersonId,
+        is_confirmed: bool,
+    ) -> impl Future<Output = Result<Option<KeptTotp>, Self::Error>> + Send;
+
+    /// Whether digits of this half minute count. They do once, and none from before do after it.
+    fn use_totp(
+        &self,
+        person: PersonId,
+        id: Uuid,
+        half_minute: i64,
+    ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
+
+    /// Whether this is a recovery code of theirs that was not used yet. Now it was.
+    fn use_recovery_code(
+        &self,
+        person: PersonId,
+        code: [u8; 32],
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
+
+    /// Keeps a code and queues sending it. The same whether anyone has the address.
+    fn keep_code(
+        &self,
+        code: &MailedCode,
+        job: &NewJob,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+
+    /// The code to hold against what was typed. It counts the try, and gives none after the fifth.
+    fn try_code(
+        &self,
+        id: Uuid,
+        browser: [u8; 32],
+        purpose: CodeFor,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Option<TriedCode>, Self::Error>> + Send;
+
+    /// Whether the code still counts, once.
+    fn use_code(
+        &self,
+        id: Uuid,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
+
+    fn own_means(
+        &self,
+        person: PersonId,
+    ) -> impl Future<Output = Result<OwnMeans, Self::Error>> + Send;
+
+    /// Makes a change for someone who has shown all that it takes to be them. When it takes something
+    /// away, or changes the password, it ends all their other sessions.
+    fn change_means(
+        &self,
+        by: &FullySignedIn,
+        change: &MeansChange,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Changed, Self::Error>> + Send;
+
+    /// Queues looking for whoever has an address, and sending them a link. Nobody has looked yet.
+    fn ask_recovery(&self, job: &NewJob) -> impl Future<Output = Result<(), Self::Error>> + Send;
+
+    /// Starts a recovery for a member: `job` finds an address of their own and sends the link there. The
+    /// answer does not say whether they have one.
+    fn start_recovery(
+        &self,
+        by: &Acting,
+        member: MembershipId,
+        job: &NewJob,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+
+    /// Whom a recovery link is for. None when it does not work any more: it was used, its time is over,
+    /// the address that it went to is not theirs any more, or it was printed for an owner who is none
+    /// now.
+    fn recovering(
+        &self,
+        link: [u8; 32],
+        browser: [u8; 32],
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Option<Recovering>, Self::Error>> + Send;
+
+    /// Notes that a second step was shown on the page of a link, for this browser alone.
+    fn shown_in_recovery(
+        &self,
+        link: [u8; 32],
+        browser: [u8; 32],
+        person: PersonId,
+        step: SecondStep,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
+
+    /// Uses the link up, with every other of the person's, and keeps what they sign in with now. False
+    /// as [`Means::recovering`] is None, or while the link is short of something.
+    fn recover(
+        &self,
+        recovery: &RecoverWith,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
+}
+
+/// Who started a recovery for someone in an organization, and for whom.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct StartedBy {
+    pub organization: OrganizationId,
+    pub membership: MembershipId,
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+    use time::macros::datetime;
+
+    use super::*;
+
+    const NOW: OffsetDateTime = datetime!(2027-01-10 12:00 UTC);
+
+    fn row(methods: &[Method], second_step: bool) -> RulesRow {
+        RulesRow {
+            organization: OrganizationId::new(),
+            rules: Rules {
+                methods: methods.iter().copied().collect(),
+                second_step,
+                ..Rules::default()
+            },
+        }
+    }
+
+    fn password() -> Has {
+        Has {
+            password_since: Some(NOW - Duration::DAY),
+            address: true,
+            ..Has::default()
+        }
+    }
+
+    #[test]
+    fn what_is_left_has_to_let_them_in() {
+        use Method::*;
+        let usual = row(&[Passkey, Password], true);
+        let one_step = row(&[Password], false);
+        let codes = row(&[Passkey, EmailCode], false);
+        let outside = row(&[OutsideLogin], false);
+        let passkey = Has {
+            passkeys: 1,
+            ..Has::default()
+        };
+        let address = Has {
+            address: true,
+            ..Has::default()
+        };
+        let with_step = Has {
+            second_step: true,
+            ..password()
+        };
+        let no_address = Has {
+            address: false,
+            ..with_step
+        };
+        for (has, belongs_to, is_in) in [
+            (passkey, vec![&usual], true),
+            (passkey, vec![&one_step], true),
+            (passkey, vec![], true),
+            (Has::default(), vec![&usual], false),
+            (Has::default(), vec![], false),
+            (password(), vec![&usual], false),
+            (password(), vec![&one_step], true),
+            (password(), vec![&one_step, &usual], false),
+            (password(), vec![&outside], false),
+            (with_step, vec![&one_step, &usual], true),
+            (with_step, vec![], true),
+            (no_address, vec![&usual], false),
+            (address, vec![&codes], true),
+            (address, vec![&one_step], false),
+            (address, vec![&codes, &usual], false),
+            (Has::default(), vec![&codes], false),
+        ] {
+            let belongs_to: Vec<_> = belongs_to.into_iter().cloned().collect();
+            assert_eq!(
+                has.lets_them_in(&belongs_to),
+                is_in,
+                "{has:?} {belongs_to:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_link_by_mail_is_one_step() {
+        use Method::*;
+        let (strict, other) = (row(&[Passkey, Password], true), row(&[Passkey], false));
+        let one_step = row(&[Password], false);
+        let outside = row(&[OutsideLogin], true);
+        let unread = RulesRow {
+            rules: Rules::unreadable(),
+            ..row(&[], false)
+        };
+        let nothing = password();
+        let with_step = Has {
+            second_step: true,
+            ..nothing
+        };
+        let codes_left = Has {
+            recovery_codes: 3,
+            ..nothing
+        };
+        let by = |rows: &[&RulesRow]| RecoveryRow {
+            vouched_by: rows.iter().map(|row| row.organization).collect(),
+            ..RecoveryRow::default()
+        };
+        let alone = by(&[]);
+        let (step, admin) = (RecoveryNeeds::SecondStep, RecoveryNeeds::AnAdmin);
+        for (belongs_to, has, recovery, needs) in [
+            (vec![&strict], nothing, &alone, Some(admin)),
+            (vec![&strict], with_step, &alone, Some(step)),
+            (vec![&strict], codes_left, &alone, Some(step)),
+            (vec![&one_step], nothing, &alone, None),
+            // They asked for a second step themselves.
+            (vec![&one_step], with_step, &alone, Some(step)),
+            (vec![&one_step], with_step, &by(&[&one_step]), None),
+            (vec![&strict], nothing, &by(&[&strict]), None),
+            (vec![&strict], with_step, &by(&[&strict]), None),
+            // Nobody speaks for another organization.
+            (vec![&strict], nothing, &by(&[&other]), Some(admin)),
+            (vec![&strict, &other], nothing, &by(&[&other]), Some(admin)),
+            (
+                vec![&strict, &one_step],
+                nothing,
+                &by(&[&one_step]),
+                Some(admin),
+            ),
+            (
+                vec![&strict, &other],
+                nothing,
+                &by(&[&other, &strict]),
+                None,
+            ),
+            (vec![&strict, &one_step], with_step, &by(&[&strict]), None),
+            // Its rules cannot be read, so nobody knows what it asks for.
+            (vec![&unread], nothing, &alone, Some(admin)),
+            // It takes no means of theirs, and so says nothing of them.
+            (vec![&one_step, &outside], nothing, &alone, None),
+            (
+                vec![&one_step, &outside],
+                with_step,
+                &by(&[&outside]),
+                Some(step),
+            ),
+            (vec![&outside], nothing, &by(&[&outside]), Some(admin)),
+            (vec![], nothing, &alone, Some(admin)),
+        ] {
+            let belongs_to: Vec<_> = belongs_to.into_iter().cloned().collect();
+            let found = recovery_needs(&belongs_to, &has, recovery);
+            assert_eq!(found, needs, "{belongs_to:?} {has:?} {recovery:?}");
+            for enough in [
+                RecoveryRow {
+                    printed: true,
+                    ..recovery.clone()
+                },
+                RecoveryRow {
+                    shown: Some(SecondStep::RecoveryCode),
+                    ..recovery.clone()
+                },
+            ] {
+                assert_eq!(recovery_needs(&belongs_to, &has, &enough), None);
+            }
+        }
+    }
+
+    #[test]
+    fn two_things_are_two_and_as_old_as_the_older() {
+        let proof = |(proven, minutes): &(Proven, i64)| {
+            ProofRow::new(*proven, NOW - Duration::minutes(*minutes))
+        };
+        let passkey = Proven::SignIn(SignedInBy::Passkey);
+        let typed = Proven::SignIn(SignedInBy::Password);
+        let mailed = Proven::SignIn(SignedInBy::EmailCode);
+        let outside = Proven::SignIn(SignedInBy::OutsideLogin(OrganizationId::new()));
+        let digits = Proven::SecondStep(SecondStep::Totp);
+        let set = |minutes| Has {
+            password_since: Some(NOW - Duration::minutes(minutes)),
+            ..password()
+        };
+        for (proofs, has, since) in [
+            (vec![(passkey, 3)], set(999), Some(3)),
+            (vec![(typed, 3)], set(999), None),
+            (vec![(mailed, 3)], set(999), None),
+            (vec![(digits, 3)], set(999), None),
+            (vec![(outside, 3), (digits, 1)], set(999), None),
+            (vec![(outside, 3), (typed, 1)], set(999), None),
+            (vec![(typed, 3), (digits, 1)], set(999), Some(3)),
+            (vec![(mailed, 1), (digits, 2)], set(999), Some(2)),
+            (vec![(typed, 5), (mailed, 1)], set(999), Some(5)),
+            (
+                vec![(typed, 5), (mailed, 1), (passkey, 2)],
+                set(999),
+                Some(2),
+            ),
+            // Nothing but a password, right after it was set.
+            (vec![(typed, 3)], set(14), Some(3)),
+            (vec![(typed, 3)], set(15), None),
+            (vec![(mailed, 3)], set(1), None),
+        ] {
+            let proofs: Vec<_> = proofs.iter().map(proof).collect();
+            let since = since.map(|minutes| NOW - Duration::minutes(minutes));
+            assert_eq!(has.two_of_theirs(&proofs, NOW), since, "{proofs:?} {has:?}");
+        }
+    }
+
+    fn a_method() -> impl Strategy<Value = Method> {
+        prop_oneof![
+            Just(Method::Passkey),
+            Just(Method::Password),
+            Just(Method::EmailCode),
+            Just(Method::OutsideLogin),
+        ]
+    }
+
+    proptest! {
+        /// Whatever an organization asks for, a link that goes to a mailbox does not open it alone when
+        /// it asks for two, and no admin of another helps.
+        #[test]
+        fn no_mailbox_opens_an_organization_that_asks_for_two(
+            others in proptest::collection::vec(
+                (proptest::collection::btree_set(a_method(), 0..4), any::<bool>(), any::<bool>()), 0..4),
+            has_step in any::<bool>(), codes in 0..3_usize,
+        ) {
+            let strict = row(&[Method::Passkey, Method::Password], true);
+            let mut belongs_to = vec![strict.clone()];
+            let mut recovery = RecoveryRow::default();
+            for (methods, second_step, vouches) in others {
+                let methods: Vec<_> = methods.into_iter().collect();
+                let other = row(&methods, second_step);
+                if vouches {
+                    recovery.vouched_by.insert(other.organization);
+                }
+                belongs_to.push(other);
+            }
+            let has = Has { second_step: has_step, recovery_codes: codes, ..password() };
+            prop_assert!(recovery_needs(&belongs_to, &has, &recovery).is_some());
+        }
+    }
+}

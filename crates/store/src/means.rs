@@ -1,7 +1,1062 @@
-//! Passwords, second steps, codes and recovery (ticket 12).
+//! A person's passwords, second steps, codes and recovery (ticket 12).
+//!
+//! What counts once is used up by a single statement that says whether it still counted, so of any
+//! number at the same moment one wins.
 
-use hallkeep_core::Means;
+use std::collections::BTreeSet;
+
+use hallkeep_core::{
+    Acting, CODE_LASTS, Changed, CodeFor, CodeToSend, Event, FIRST_STEP_LASTS, FirstStep,
+    FullySignedIn, Has, KeptPasskey, KeptPassword, KeptTotp, LINK_LASTS, MOST_LINKS, MailedCode,
+    Means, MeansChange, MembershipId, Method, NewJob, NewMeans, NotAllowed, OrganizationId,
+    OwnAddress, OwnMeans, Permission, PersonId, RecoverWith, Recovering, RecoveryRow, RequestId,
+    SecondStep, SessionId, SignedInBy, StartedBy, Thing, ToRecover, TriedCode, recovery_needs,
+};
+use sqlx::Row;
+use sqlx::postgres::PgRow;
+use time::OffsetDateTime;
+use uuid::Uuid;
 
 use crate::Store;
+use crate::error::{Error, Result, Taken};
+use crate::manage::missing;
+use crate::roles::highest;
+use crate::scope::{AsPerson, System, Tx};
+use crate::sessions::{hold, not_disabled, still_open};
 
-impl Means for Store {}
+/// Has nobody's id, for work that is done for someone who is not there.
+fn nobody() -> PersonId {
+    PersonId::from_uuid(Uuid::nil())
+}
+
+impl Means for Store {
+    async fn password_of(&self, address: &str) -> Result<KeptPassword> {
+        self.system(System::FindPerson, |mut tx| async move {
+            let person = tx.person_at(address).await?;
+            let mut tx = tx.as_person(person.unwrap_or_else(nobody)).await?;
+            let hash = sqlx::query_scalar("SELECT hash FROM passwords WHERE person_id = $1")
+                .bind(tx.person())
+                .fetch_optional(tx.connection())
+                .await?;
+            Ok((tx, KeptPassword { person, hash }))
+        })
+        .await
+    }
+
+    async fn hash_password_again(&self, person: PersonId, was: &str, becomes: &str) -> Result<()> {
+        self.as_person(person, |mut tx| async move {
+            // `changed_at` stays: it is the same password.
+            sqlx::query("UPDATE passwords SET hash = $3 WHERE person_id = $1 AND hash = $2")
+                .bind(tx.person())
+                .bind(was)
+                .bind(becomes)
+                .execute(tx.connection())
+                .await?;
+            Ok((tx, ()))
+        })
+        .await
+    }
+
+    async fn person_at(&self, address: &str) -> Result<Option<PersonId>> {
+        self.system(System::FindPerson, |mut tx| async move {
+            let person = tx.person_at(address).await?;
+            Ok((tx, person))
+        })
+        .await
+    }
+
+    async fn has(&self, person: PersonId) -> Result<Has> {
+        self.as_person(person, |mut tx| async move {
+            let has = tx.has().await?;
+            Ok((tx, has))
+        })
+        .await
+    }
+
+    async fn keep_first_step(
+        &self,
+        browser: [u8; 32],
+        step: &FirstStep,
+        now: OffsetDateTime,
+    ) -> Result<Uuid> {
+        let id = Uuid::now_v7();
+        let method = match step.by {
+            SignedInBy::Password => Method::Password,
+            _ => Method::EmailCode,
+        };
+        self.system(System::SignIn, |mut tx| async move {
+            sqlx::query(
+                "INSERT INTO first_steps (id, browser_hash, person_id, method, proven_at,
+                    request_id, through, created_at, expires_at)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+            )
+            .bind(id)
+            .bind(browser.as_slice())
+            .bind(step.person.as_uuid())
+            .bind(method.as_str())
+            .bind(step.proven_at)
+            .bind(step.request.map(|id| id.as_uuid()))
+            .bind(step.through.map(OrganizationId::as_uuid))
+            .bind(now)
+            .bind(now + FIRST_STEP_LASTS)
+            .execute(tx.connection())
+            .await?;
+            Ok((tx, id))
+        })
+        .await
+    }
+
+    async fn first_step(
+        &self,
+        id: Uuid,
+        browser: [u8; 32],
+        now: OffsetDateTime,
+    ) -> Result<Option<FirstStep>> {
+        self.system(System::SignIn, |mut tx| async move {
+            let row = sqlx::query(
+                "SELECT person_id, method, proven_at, request_id, through FROM first_steps
+                WHERE id = $1 AND browser_hash = $2 AND expires_at > $3",
+            )
+            .bind(id)
+            .bind(browser.as_slice())
+            .bind(now)
+            .fetch_optional(tx.connection())
+            .await?;
+            let Some(row) = row else {
+                return Ok((tx, None));
+            };
+            let method: String = row.try_get("method")?;
+            let request: Option<Uuid> = row.try_get("request_id")?;
+            let through: Option<Uuid> = row.try_get("through")?;
+            let step = FirstStep {
+                person: PersonId::from_uuid(row.try_get("person_id")?),
+                by: if method == Method::Password.as_str() {
+                    SignedInBy::Password
+                } else {
+                    SignedInBy::EmailCode
+                },
+                proven_at: row.try_get("proven_at")?,
+                request: request.map(RequestId::from_uuid),
+                through: through.map(OrganizationId::from_uuid),
+            };
+            Ok((tx, Some(step)))
+        })
+        .await
+    }
+
+    async fn take_first_step(
+        &self,
+        id: Uuid,
+        browser: [u8; 32],
+        now: OffsetDateTime,
+    ) -> Result<bool> {
+        self.system(System::SignIn, |mut tx| async move {
+            let taken = sqlx::query(
+                "DELETE FROM first_steps
+                WHERE id = $1 AND browser_hash = $2 AND expires_at > $3",
+            )
+            .bind(id)
+            .bind(browser.as_slice())
+            .bind(now)
+            .execute(tx.connection())
+            .await?;
+            Ok((tx, taken.rows_affected() == 1))
+        })
+        .await
+    }
+
+    async fn totp(&self, person: PersonId, is_confirmed: bool) -> Result<Option<KeptTotp>> {
+        self.as_person(person, |mut tx| async move {
+            let row: Option<(Uuid, Vec<u8>)> = sqlx::query_as(
+                "SELECT id, sealed FROM second_steps
+                WHERE person_id = $1 AND kind = 'totp' AND (confirmed_at IS NOT NULL) = $2
+                ORDER BY created_at DESC, id DESC LIMIT 1",
+            )
+            .bind(tx.person())
+            .bind(is_confirmed)
+            .fetch_optional(tx.connection())
+            .await?;
+            Ok((tx, row.map(|(id, sealed)| KeptTotp { id, sealed })))
+        })
+        .await
+    }
+
+    async fn use_totp(&self, person: PersonId, id: Uuid, half_minute: i64) -> Result<bool> {
+        self.as_person(person, |mut tx| async move {
+            let used = sqlx::query(
+                "UPDATE second_steps SET last_step = $3
+                WHERE person_id = $1 AND id = $2 AND kind = 'totp' AND confirmed_at IS NOT NULL
+                    AND (last_step IS NULL OR last_step < $3)",
+            )
+            .bind(tx.person())
+            .bind(id)
+            .bind(half_minute)
+            .execute(tx.connection())
+            .await?;
+            Ok((tx, used.rows_affected() == 1))
+        })
+        .await
+    }
+
+    async fn use_recovery_code(
+        &self,
+        person: PersonId,
+        code: [u8; 32],
+        now: OffsetDateTime,
+    ) -> Result<bool> {
+        self.as_person(person, |mut tx| async move {
+            let used = sqlx::query(
+                "UPDATE second_steps SET used_at = $3
+                WHERE person_id = $1 AND kind = 'recovery_code' AND code_hash = $2
+                    AND used_at IS NULL",
+            )
+            .bind(tx.person())
+            .bind(code.as_slice())
+            .bind(now)
+            .execute(tx.connection())
+            .await?;
+            Ok((tx, used.rows_affected() == 1))
+        })
+        .await
+    }
+
+    async fn keep_code(&self, code: &MailedCode, job: &NewJob, now: OffsetDateTime) -> Result<()> {
+        self.system(System::SignIn, |mut tx| async move {
+            sqlx::query(
+                "INSERT INTO email_codes (id, browser_hash, person_id, address, purpose, sealed,
+                    created_at, expires_at)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+            )
+            .bind(code.id)
+            .bind(code.browser.as_slice())
+            .bind(code.person.map(PersonId::as_uuid))
+            .bind(&code.address)
+            .bind(code.purpose.as_str())
+            .bind(&code.sealed)
+            .bind(now)
+            .bind(now + CODE_LASTS)
+            .execute(tx.connection())
+            .await?;
+            tx.queue(job).await?;
+            Ok((tx, ()))
+        })
+        .await
+    }
+
+    async fn try_code(
+        &self,
+        id: Uuid,
+        browser: [u8; 32],
+        purpose: CodeFor,
+        now: OffsetDateTime,
+    ) -> Result<Option<TriedCode>> {
+        self.system(System::SignIn, |mut tx| async move {
+            let row: Option<(String, Option<Uuid>, Vec<u8>)> = sqlx::query_as(
+                "UPDATE email_codes SET tries = tries + 1
+                WHERE id = $1 AND browser_hash = $2 AND purpose = $3 AND tries < 5
+                    AND used_at IS NULL AND expires_at > $4
+                RETURNING address::text, person_id, sealed",
+            )
+            .bind(id)
+            .bind(browser.as_slice())
+            .bind(purpose.as_str())
+            .bind(now)
+            .fetch_optional(tx.connection())
+            .await?;
+            let tried = row.map(|(address, person, sealed)| TriedCode {
+                address,
+                person: person.map(PersonId::from_uuid),
+                sealed,
+            });
+            Ok((tx, tried))
+        })
+        .await
+    }
+
+    async fn use_code(&self, id: Uuid, now: OffsetDateTime) -> Result<bool> {
+        self.system(System::SignIn, |mut tx| async move {
+            let used = sqlx::query(
+                "UPDATE email_codes SET used_at = $2
+                WHERE id = $1 AND used_at IS NULL AND expires_at > $2",
+            )
+            .bind(id)
+            .bind(now)
+            .execute(tx.connection())
+            .await?;
+            Ok((tx, used.rows_affected() == 1))
+        })
+        .await
+    }
+
+    async fn own_means(&self, person: PersonId) -> Result<OwnMeans> {
+        self.as_person(person, |mut tx| async move {
+            let has = tx.has().await?;
+            let passkeys = sqlx::query(
+                "SELECT id, name::text, created_at, last_used_at FROM passkeys
+                WHERE person_id = $1 AND passkey_domain = (SELECT passkey_domain FROM issuers)
+                ORDER BY created_at, id",
+            )
+            .bind(tx.person())
+            .fetch_all(tx.connection())
+            .await?;
+            let passkey = |row: &PgRow| {
+                Ok(KeptPasskey {
+                    id: row.try_get("id")?,
+                    name: row.try_get("name")?,
+                    created_at: row.try_get("created_at")?,
+                    last_used_at: row.try_get("last_used_at")?,
+                })
+            };
+            let addresses: Vec<(Uuid, String, bool)> = sqlx::query_as(
+                "SELECT id, address::text, verified_at IS NOT NULL FROM person_emails
+                WHERE person_id = $1 ORDER BY id",
+            )
+            .bind(tx.person())
+            .fetch_all(tx.connection())
+            .await?;
+            let address = |(id, address, is_verified)| OwnAddress {
+                id,
+                address,
+                is_verified,
+            };
+            let (name, recovered_at): (String, Option<OffsetDateTime>) =
+                sqlx::query_as("SELECT name::text, recovered_at FROM people WHERE id = $1")
+                    .bind(tx.person())
+                    .fetch_one(tx.connection())
+                    .await?;
+            let places = sqlx::query_scalar(
+                "SELECT o.title::text FROM organizations o
+                JOIN memberships m ON m.organization_id = o.id
+                WHERE m.person_id = $1 AND m.ended_at IS NULL ORDER BY o.title",
+            )
+            .bind(tx.person())
+            .fetch_all(tx.connection())
+            .await?;
+            let means = OwnMeans {
+                name,
+                has,
+                passkeys: passkeys.iter().map(passkey).collect::<Result<_>>()?,
+                addresses: addresses.into_iter().map(address).collect(),
+                belongs_to: tx.belongs_to().await?,
+                places,
+                recovered_at,
+            };
+            Ok((tx, means))
+        })
+        .await
+    }
+
+    async fn change_means(
+        &self,
+        by: &FullySignedIn,
+        change: &MeansChange,
+        now: OffsetDateTime,
+    ) -> Result<Changed> {
+        let (person, session) = (by.person(), by.session());
+        let changed = self.as_person(person, |mut tx| async move {
+            // Of two that take something away at once, the second waits here, and then counts what
+            // the first has left.
+            hold(person).fetch_optional(tx.connection()).await?;
+            let enabled = not_disabled(person).fetch_optional(tx.connection()).await?;
+            let open = still_open(person, session);
+            let open = open.fetch_optional(tx.connection()).await?;
+            if enabled != Some(true) || open != Some(true) {
+                return Ok((tx, Changed::SessionOver));
+            }
+            let changed = tx.change_means(change, session, now).await?;
+            Ok((tx, changed))
+        });
+        match changed.await {
+            Err(Error::Taken(Taken::Address)) => Ok(Changed::Taken),
+            changed => changed,
+        }
+    }
+
+    async fn ask_recovery(&self, job: &NewJob) -> Result<()> {
+        self.system(System::SignIn, |mut tx| async move {
+            tx.queue(job).await?;
+            Ok((tx, ()))
+        })
+        .await
+    }
+
+    async fn start_recovery(&self, by: &Acting, member: MembershipId, job: &NewJob) -> Result<()> {
+        self.change(by, Permission::StartRecovery, |mut tx, judged| async move {
+            let found = tx.member(member).await?;
+            let whom = found.ok_or_else(|| missing(Thing::Person))?;
+            // Someone who helps with recoveries begins none for whoever has more to say here.
+            if !judged.reaches(highest(&whom.held)) {
+                return Err(NotAllowed::AboveOwnRole.into());
+            }
+            tx.queue(job).await?;
+            let event = Event::RecoveryStarted { member: whom.name };
+            tx.record(by.actor(), &event).await?;
+            Ok((tx, ()))
+        })
+        .await
+    }
+
+    async fn recovering(
+        &self,
+        link: [u8; 32],
+        browser: [u8; 32],
+        now: OffsetDateTime,
+    ) -> Result<Option<Recovering>> {
+        self.system(System::FindPerson, |mut tx| async move {
+            let person: Option<Uuid> = sqlx::query_scalar(
+                "SELECT person_id FROM recovery_links
+                WHERE token_hash = $1 AND used_at IS NULL AND expires_at > $2",
+            )
+            .bind(link.as_slice())
+            .bind(now)
+            .fetch_optional(tx.connection())
+            .await?;
+            // Without a link there is no person either, and none has the id zero.
+            let mut tx = tx
+                .as_person(PersonId::from_uuid(person.unwrap_or_default()))
+                .await?;
+            let found = tx.recovering(&link, &browser, now).await?;
+            Ok((tx, found))
+        })
+        .await
+    }
+
+    async fn shown_in_recovery(
+        &self,
+        link: [u8; 32],
+        browser: [u8; 32],
+        person: PersonId,
+        step: SecondStep,
+        now: OffsetDateTime,
+    ) -> Result<bool> {
+        self.as_person(person, |mut tx| async move {
+            let shown = sqlx::query(
+                "UPDATE recovery_links SET browser_hash = $3, shown = $4
+                WHERE person_id = $1 AND token_hash = $2 AND used_at IS NULL AND expires_at > $5",
+            )
+            .bind(tx.person())
+            .bind(link.as_slice())
+            .bind(browser.as_slice())
+            .bind(match step {
+                SecondStep::Totp => "totp",
+                SecondStep::RecoveryCode => "recovery_code",
+            })
+            .bind(now)
+            .execute(tx.connection())
+            .await?;
+            Ok((tx, shown.rows_affected() == 1))
+        })
+        .await
+    }
+
+    async fn recover(&self, recovery: &RecoverWith, now: OffsetDateTime) -> Result<bool> {
+        let person = recovery.person;
+        self.as_person(person, |mut tx| async move {
+            hold(person).fetch_optional(tx.connection()).await?;
+            let found = tx
+                .recovering(&recovery.link, &recovery.browser, now)
+                .await?;
+            // It is judged again here, whatever the pages did.
+            let Some(found) = found.filter(|found| found.needs.is_none()) else {
+                return Ok((tx, false));
+            };
+            if !tx.use_recovery_link(&recovery.link, now).await? {
+                return Ok((tx, false));
+            }
+            let app_works = found.shown == Some(SecondStep::Totp);
+            if !recovery.keeps_old {
+                tx.remove_all("passkeys", &Event::PasskeyRemoved).await?;
+                tx.remove_all("passwords", &Event::PasswordRemoved).await?;
+                tx.end_other_sessions(None, now).await?;
+            }
+            let is_password = matches!(recovery.means, NewMeans::Password(_));
+            // Whoever comes back with a password would be asked for a second step that they have just
+            // been unable to show.
+            if !app_works && (is_password || !recovery.keeps_old) {
+                tx.remove_all("second_steps", &Event::SecondStepRemoved)
+                    .await?;
+            }
+            match &recovery.means {
+                NewMeans::Passkey(passkey) => {
+                    let domain: String = sqlx::query_scalar("SELECT passkey_domain FROM issuers")
+                        .fetch_one(tx.connection())
+                        .await?;
+                    tx.add_passkey(&domain, passkey, now).await?;
+                }
+                NewMeans::Password(hash) => tx.set_password(hash, now).await?,
+            }
+            sqlx::query("UPDATE people SET recovered_at = $2 WHERE id = $1")
+                .bind(tx.person())
+                .bind(now)
+                .execute(tx.connection())
+                .await?;
+            tx.record(None, None, &Event::Recovered).await?;
+            if let Some(letter) = &recovery.letter {
+                tx.queue(letter).await?;
+            }
+            Ok((tx, true))
+        })
+        .await
+    }
+}
+
+/// What sending needs.
+impl Store {
+    /// The code to send. None when it was used meanwhile, or can hardly be typed any more.
+    pub async fn code_to_send(&self, id: Uuid, now: OffsetDateTime) -> Result<Option<CodeToSend>> {
+        self.system(System::SignIn, |mut tx| async move {
+            let row = sqlx::query(
+                "SELECT address::text, purpose, sealed, expires_at, person_id FROM email_codes
+                WHERE id = $1 AND used_at IS NULL AND expires_at > $2",
+            )
+            .bind(id)
+            .bind(now)
+            .fetch_optional(tx.connection())
+            .await?;
+            let Some(row) = row else {
+                return Ok((tx, None));
+            };
+            let to: String = row.try_get("address")?;
+            let verifies = row.try_get::<String, _>("purpose")? == CodeFor::Verify.as_str();
+            let asked_by: Option<Uuid> = row.try_get("person_id")?;
+            let mut code = CodeToSend {
+                sealed: row.try_get("sealed")?,
+                expires_at: row.try_get("expires_at")?,
+                purpose: CodeFor::Verify,
+                is_taken: true,
+                to,
+            };
+            if verifies {
+                // Only to an address that they still say is theirs.
+                let mut tx = tx
+                    .as_person(PersonId::from_uuid(asked_by.unwrap_or_default()))
+                    .await?;
+                let is_theirs: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT FROM person_emails WHERE person_id = $1
+                        AND lower(address COLLATE \"C\") = lower($2 COLLATE \"C\"))",
+                )
+                .bind(tx.person())
+                .bind(&code.to)
+                .fetch_one(tx.connection())
+                .await?;
+                return Ok((tx.enter(System::SignIn).await?, is_theirs.then_some(code)));
+            }
+            let mut tx = tx.enter(System::FindPerson).await?;
+            let Some(person) = tx.person_at(&code.to).await? else {
+                return Ok((tx.enter(System::SignIn).await?, None));
+            };
+            let mut tx = tx.as_person(person).await?;
+            let enabled = not_disabled(person).fetch_optional(tx.connection()).await?;
+            let belongs_to = tx.belongs_to().await?;
+            code.purpose = CodeFor::SignIn;
+            code.is_taken = belongs_to
+                .iter()
+                .any(|row| row.rules.methods.contains(&Method::EmailCode));
+            // As a second thing beside a password it counts wherever they belong.
+            let has = tx.has().await?;
+            code.is_taken |= has.password_since.is_some() && !has.second_step;
+            let is_sent = enabled == Some(true);
+            Ok((tx.enter(System::SignIn).await?, is_sent.then_some(code)))
+        })
+        .await
+    }
+
+    /// Who is to be sent a recovery link, with what it would be short of. None when nobody is: there is
+    /// no such person, no address was shown to be theirs, or enough links wait for them already.
+    pub async fn to_recover(
+        &self,
+        address: Option<&str>,
+        started: Option<StartedBy>,
+        now: OffsetDateTime,
+    ) -> Result<Option<ToRecover>> {
+        self.system(System::FindPerson, |mut tx| async move {
+            let (person, wanted) = match (address, started) {
+                (Some(address), None) => (tx.person_at(address).await?, address.to_owned()),
+                (None, Some(by)) => {
+                    let mut there = tx.in_organization(by.organization).await?;
+                    let member: Option<(Uuid, String)> = sqlx::query_as(
+                        "SELECT person_id, address::text FROM memberships
+                        WHERE organization_id = $1 AND id = $2 AND ended_at IS NULL",
+                    )
+                    .bind(there.organization())
+                    .bind(by.membership.as_uuid())
+                    .fetch_optional(there.connection())
+                    .await?;
+                    tx = there.enter(System::FindPerson).await?;
+                    let (person, address) = member.unzip();
+                    (person.map(PersonId::from_uuid), address.unwrap_or_default())
+                }
+                _ => (None, String::new()),
+            };
+            let Some(person) = person else {
+                return Ok((tx, None));
+            };
+            let mut tx = tx.as_person(person).await?;
+            // The one that was asked for, if it is shown to be theirs, or else another of theirs.
+            let found: Option<(String, String)> = sqlx::query_as(
+                "SELECT e.address::text, p.name::text FROM person_emails e
+                JOIN people p ON p.id = e.person_id
+                WHERE e.person_id = $1 AND e.verified_at IS NOT NULL AND p.disabled_at IS NULL
+                    AND (SELECT count(*) FROM recovery_links l WHERE l.person_id = $1
+                        AND l.used_at IS NULL AND l.expires_at > $3 AND l.sent_to IS NOT NULL) < $4
+                ORDER BY lower(e.address COLLATE \"C\") <> lower($2 COLLATE \"C\"), e.verified_at,
+                    e.id LIMIT 1",
+            )
+            .bind(tx.person())
+            .bind(&wanted)
+            .bind(now)
+            .bind(MOST_LINKS)
+            .fetch_optional(tx.connection())
+            .await?;
+            let to = match found {
+                Some((address, name)) => {
+                    let mut recovery = tx.recovery_row(None, now).await?;
+                    recovery
+                        .vouched_by
+                        .extend(started.map(|by| by.organization));
+                    let (belongs_to, has) = (tx.belongs_to().await?, tx.has().await?);
+                    Some(ToRecover {
+                        person,
+                        address,
+                        name,
+                        needs: recovery_needs(&belongs_to, &has, &recovery),
+                    })
+                }
+                None => None,
+            };
+            Ok((tx.enter(System::FindPerson).await?, to))
+        })
+        .await
+    }
+
+    /// Keeps the hash of a link that is about to be sent.
+    pub async fn add_sent_link(
+        &self,
+        link: [u8; 32],
+        to: &ToRecover,
+        started_in: Option<OrganizationId>,
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        self.system(System::Jobs, |mut tx| async move {
+            sqlx::query(
+                "INSERT INTO recovery_links
+                    (token_hash, person_id, created_at, expires_at, sent_to, started_in)
+                VALUES ($1, $2, $3, $4, $5, $6)",
+            )
+            .bind(link.as_slice())
+            .bind(to.person.as_uuid())
+            .bind(now)
+            .bind(now + LINK_LASTS)
+            .bind(&to.address)
+            .bind(started_in.map(OrganizationId::as_uuid))
+            .execute(tx.connection())
+            .await?;
+            Ok((tx, ()))
+        })
+        .await
+    }
+}
+
+impl Tx<System> {
+    /// Only in the scope that finds people, which sees no address that nobody has shown to be theirs.
+    pub(crate) async fn person_at(&mut self, address: &str) -> Result<Option<PersonId>> {
+        let person: Option<Uuid> = sqlx::query_scalar(
+            "SELECT person_id FROM person_emails
+            WHERE verified_at IS NOT NULL
+                AND lower(address COLLATE \"C\") = lower($1 COLLATE \"C\")",
+        )
+        .bind(address)
+        .fetch_optional(self.connection())
+        .await?;
+        Ok(person.map(PersonId::from_uuid))
+    }
+}
+
+impl Tx<AsPerson> {
+    pub(crate) async fn has(&mut self) -> Result<Has> {
+        let row = sqlx::query(
+            "SELECT
+                (SELECT count(*) FROM passkeys WHERE person_id = $1
+                    AND passkey_domain = (SELECT passkey_domain FROM issuers)) AS passkeys,
+                (SELECT changed_at FROM passwords WHERE person_id = $1) AS password_since,
+                EXISTS (SELECT FROM second_steps WHERE person_id = $1 AND kind = 'totp'
+                    AND confirmed_at IS NOT NULL) AS second_step,
+                (SELECT count(*) FROM second_steps WHERE person_id = $1
+                    AND kind = 'recovery_code' AND used_at IS NULL) AS recovery_codes,
+                EXISTS (SELECT FROM person_emails WHERE person_id = $1
+                    AND verified_at IS NOT NULL) AS address",
+        )
+        .bind(self.person())
+        .fetch_one(self.connection())
+        .await?;
+        let count = |name| {
+            let count: i64 = row.try_get(name)?;
+            Ok::<_, Error>(usize::try_from(count).unwrap_or_default())
+        };
+        Ok(Has {
+            passkeys: count("passkeys")?,
+            password_since: row.try_get("password_since")?,
+            second_step: row.try_get("second_step")?,
+            recovery_codes: count("recovery_codes")?,
+            address: row.try_get("address")?,
+        })
+    }
+
+    /// Sets the person's password, or changes it. The hash is made before, since that takes long. It
+    /// opens nothing by itself, and says nothing of who may do it: that is for the caller.
+    pub(crate) async fn set_password(&mut self, hash: &str, now: OffsetDateTime) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO passwords (person_id, hash, changed_at) VALUES ($1, $2, $3)
+            ON CONFLICT (person_id) DO UPDATE SET hash = $2, changed_at = $3",
+        )
+        .bind(self.person())
+        .bind(hash)
+        .bind(now)
+        .execute(self.connection())
+        .await?;
+        self.record(None, None, &Event::PasswordSet).await
+    }
+
+    async fn change_means(
+        &mut self,
+        change: &MeansChange,
+        session: SessionId,
+        now: OffsetDateTime,
+    ) -> Result<Changed> {
+        let has = self.has().await?;
+        let belongs_to = self.belongs_to().await?;
+        let lets_in = |has: Has| has.lets_them_in(&belongs_to);
+        // What went, unless nothing did.
+        let gone = match change {
+            MeansChange::RenamePasskey { id, name } => {
+                let renamed =
+                    sqlx::query("UPDATE passkeys SET name = $3 WHERE person_id = $1 AND id = $2")
+                        .bind(self.person())
+                        .bind(id)
+                        .bind(name)
+                        .execute(self.connection())
+                        .await?;
+                let is_there = renamed.rows_affected() == 1;
+                return Ok(if is_there {
+                    Changed::Done
+                } else {
+                    Changed::Gone
+                });
+            }
+            MeansChange::RemovePasskey { id } => {
+                let there: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT FROM passkeys WHERE person_id = $1 AND id = $2)",
+                )
+                .bind(self.person())
+                .bind(id)
+                .fetch_one(self.connection())
+                .await?;
+                if !there {
+                    return Ok(Changed::Gone);
+                }
+                let left = Has {
+                    passkeys: has.passkeys.saturating_sub(1),
+                    ..has
+                };
+                if !lets_in(left) {
+                    return Ok(Changed::LastWayIn);
+                }
+                sqlx::query("DELETE FROM passkeys WHERE person_id = $1 AND id = $2")
+                    .bind(self.person())
+                    .bind(id)
+                    .execute(self.connection())
+                    .await?;
+                self.record(None, None, &Event::PasskeyRemoved).await?;
+                true
+            }
+            MeansChange::SetPassword { hash } => {
+                self.set_password(hash, now).await?;
+                has.password_since.is_some()
+            }
+            MeansChange::RemovePassword => {
+                if has.password_since.is_none() {
+                    return Ok(Changed::Gone);
+                }
+                let left = Has {
+                    password_since: None,
+                    ..has
+                };
+                if !lets_in(left) {
+                    return Ok(Changed::LastWayIn);
+                }
+                self.remove_all("passwords", &Event::PasswordRemoved)
+                    .await?;
+                true
+            }
+            MeansChange::BeginTotp { id, sealed } => {
+                self.begin_totp(*id, sealed, now).await?;
+                return Ok(Changed::Done);
+            }
+            MeansChange::ConfirmTotp {
+                id,
+                half_minute,
+                codes,
+            } => {
+                if !self.confirm_totp(*id, *half_minute, now).await? {
+                    return Ok(Changed::Gone);
+                }
+                if has.second_step {
+                    self.record(None, None, &Event::SecondStepRemoved).await?;
+                }
+                self.record(None, None, &Event::SecondStepSet).await?;
+                self.replace_codes(codes, now).await?;
+                has.second_step
+            }
+            MeansChange::RemoveSecondStep => {
+                if !has.second_step {
+                    return Ok(Changed::Gone);
+                }
+                let left = Has {
+                    second_step: false,
+                    recovery_codes: 0,
+                    ..has
+                };
+                if !lets_in(left) {
+                    return Ok(Changed::LastWayIn);
+                }
+                self.remove_all("second_steps", &Event::SecondStepRemoved)
+                    .await?;
+                true
+            }
+            MeansChange::NewRecoveryCodes { codes } => {
+                if !has.second_step {
+                    return Ok(Changed::Gone);
+                }
+                self.replace_codes(codes, now).await?;
+                return Ok(Changed::Done);
+            }
+            MeansChange::VerifyAddress { address } => {
+                let verified = sqlx::query(
+                    "UPDATE person_emails SET verified_at = $3
+                    WHERE person_id = $1 AND verified_at IS NULL
+                        AND lower(address COLLATE \"C\") = lower($2 COLLATE \"C\")",
+                )
+                .bind(self.person())
+                .bind(address)
+                .bind(now)
+                .execute(self.connection())
+                .await?;
+                let is_there = verified.rows_affected() > 0;
+                return Ok(if is_there {
+                    Changed::Done
+                } else {
+                    Changed::Gone
+                });
+            }
+        };
+        if gone {
+            self.end_other_sessions(Some(session), now).await?;
+        }
+        Ok(Changed::Done)
+    }
+
+    async fn begin_totp(&mut self, id: Uuid, sealed: &[u8], now: OffsetDateTime) -> Result<()> {
+        sqlx::query(
+            "DELETE FROM second_steps
+            WHERE person_id = $1 AND kind = 'totp' AND confirmed_at IS NULL",
+        )
+        .bind(self.person())
+        .execute(self.connection())
+        .await?;
+        sqlx::query(
+            "INSERT INTO second_steps (id, person_id, kind, sealed, created_at)
+            VALUES ($1, $2, 'totp', $3, $4)",
+        )
+        .bind(id)
+        .bind(self.person())
+        .bind(sealed)
+        .bind(now)
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
+    /// False when that one was begun anew meanwhile, or confirmed.
+    async fn confirm_totp(
+        &mut self,
+        id: Uuid,
+        half_minute: i64,
+        now: OffsetDateTime,
+    ) -> Result<bool> {
+        let confirmed = sqlx::query(
+            "UPDATE second_steps SET confirmed_at = $4, last_step = $3
+            WHERE person_id = $1 AND id = $2 AND kind = 'totp' AND confirmed_at IS NULL",
+        )
+        .bind(self.person())
+        .bind(id)
+        .bind(half_minute)
+        .bind(now)
+        .execute(self.connection())
+        .await?;
+        if confirmed.rows_affected() == 0 {
+            return Ok(false);
+        }
+        sqlx::query("DELETE FROM second_steps WHERE person_id = $1 AND kind = 'totp' AND id <> $2")
+            .bind(self.person())
+            .bind(id)
+            .execute(self.connection())
+            .await?;
+        Ok(true)
+    }
+
+    async fn replace_codes(&mut self, codes: &[[u8; 32]], now: OffsetDateTime) -> Result<()> {
+        sqlx::query("DELETE FROM second_steps WHERE person_id = $1 AND kind = 'recovery_code'")
+            .bind(self.person())
+            .execute(self.connection())
+            .await?;
+        let ids: Vec<_> = codes.iter().map(|_| Uuid::now_v7()).collect();
+        let codes: Vec<_> = codes.iter().map(|code| code.to_vec()).collect();
+        sqlx::query(
+            "INSERT INTO second_steps (id, person_id, kind, code_hash, created_at)
+            SELECT one.id, $1, 'recovery_code', one.hash, $4
+            FROM unnest($2::uuid[], $3::bytea[]) AS one (id, hash)",
+        )
+        .bind(self.person())
+        .bind(ids)
+        .bind(codes)
+        .bind(now)
+        .execute(self.connection())
+        .await?;
+        self.record(None, None, &Event::RecoveryCodesMade).await
+    }
+
+    /// All of the person's in one of the tables that hold what they sign in with. It is written down
+    /// once, if there was any.
+    async fn remove_all(&mut self, table: &'static str, event: &Event) -> Result<()> {
+        let sql = match table {
+            "passkeys" => "DELETE FROM passkeys WHERE person_id = $1",
+            "passwords" => "DELETE FROM passwords WHERE person_id = $1",
+            _ => "DELETE FROM second_steps WHERE person_id = $1",
+        };
+        let removed = sqlx::query(sql)
+            .bind(self.person())
+            .execute(self.connection())
+            .await?;
+        if removed.rows_affected() > 0 {
+            self.record(None, None, event).await?;
+        }
+        Ok(())
+    }
+
+    /// Whoever got in with what was taken away is out. `but` is the session it was done in, or the one
+    /// that took its place since.
+    async fn end_other_sessions(
+        &mut self,
+        but: Option<SessionId>,
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        let but = match but {
+            Some(id) => self.last_session(id).await?,
+            None => None,
+        };
+        sqlx::query(
+            "UPDATE sessions SET revoked_at = $3 WHERE id IN (
+                SELECT id FROM sessions
+                WHERE person_id = $1 AND revoked_at IS NULL AND id IS DISTINCT FROM $2
+                ORDER BY id FOR UPDATE)",
+        )
+        .bind(self.person())
+        .bind(but.map(SessionId::as_uuid))
+        .bind(now)
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
+    /// How a recovery with this link came about. Without a link, one that is about to be sent.
+    async fn recovery_row(
+        &mut self,
+        link: Option<(&[u8; 32], &[u8; 32])>,
+        now: OffsetDateTime,
+    ) -> Result<RecoveryRow> {
+        let vouched_by: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT started_in FROM recovery_links WHERE person_id = $1 AND used_at IS NULL
+                AND expires_at > $2 AND started_in IS NOT NULL",
+        )
+        .bind(self.person())
+        .bind(now)
+        .fetch_all(self.connection())
+        .await?;
+        let vouched_by = vouched_by.into_iter().map(OrganizationId::from_uuid);
+        let mut recovery = RecoveryRow {
+            vouched_by: vouched_by.collect::<BTreeSet<_>>(),
+            ..RecoveryRow::default()
+        };
+        if let Some((link, browser)) = link {
+            let row: Option<(bool, Option<String>)> = sqlx::query_as(
+                "SELECT sent_to IS NULL, CASE WHEN browser_hash = $3 THEN shown END
+                FROM recovery_links WHERE person_id = $1 AND token_hash = $2",
+            )
+            .bind(self.person())
+            .bind(link.as_slice())
+            .bind(browser.as_slice())
+            .fetch_optional(self.connection())
+            .await?;
+            if let Some((printed, shown)) = row {
+                recovery.printed = printed;
+                recovery.shown = shown.map(|shown| match shown.as_str() {
+                    "totp" => SecondStep::Totp,
+                    _ => SecondStep::RecoveryCode,
+                });
+            }
+        }
+        Ok(recovery)
+    }
+
+    /// Whom a link is for, if it works and they are the person of this scope.
+    async fn recovering(
+        &mut self,
+        link: &[u8; 32],
+        browser: &[u8; 32],
+        now: OffsetDateTime,
+    ) -> Result<Option<Recovering>> {
+        let row: Option<(String, Option<String>, bool)> = sqlx::query_as(
+            "SELECT p.name::text, coalesce(l.sent_to::text, (
+                    SELECT e.address::text FROM person_emails e
+                    WHERE e.person_id = p.id AND e.verified_at IS NOT NULL
+                    ORDER BY e.verified_at, e.id LIMIT 1)), l.sent_to IS NULL
+            FROM recovery_links l JOIN people p ON p.id = l.person_id
+            WHERE l.person_id = $1 AND l.token_hash = $2 AND l.used_at IS NULL
+                AND l.expires_at > $3 AND p.disabled_at IS NULL
+                AND (l.sent_to IS NULL OR EXISTS (
+                    SELECT FROM person_emails e WHERE e.person_id = p.id
+                        AND e.verified_at IS NOT NULL
+                        AND lower(e.address COLLATE \"C\") = lower(l.sent_to COLLATE \"C\")))",
+        )
+        .bind(self.person())
+        .bind(link.as_slice())
+        .bind(now)
+        .fetch_optional(self.connection())
+        .await?;
+        let Some((name, address, printed)) = row else {
+            return Ok(None);
+        };
+        // The machine hands out links for owners alone.
+        if printed && self.name_of_owner().await?.is_none() {
+            return Ok(None);
+        }
+        let recovery = self.recovery_row(Some((link, browser)), now).await?;
+        let (belongs_to, has) = (self.belongs_to().await?, self.has().await?);
+        let mut rules = belongs_to.iter().map(|row| &row.rules);
+        Ok(Some(Recovering {
+            person: PersonId::from_uuid(self.person()),
+            name,
+            address,
+            needs: recovery_needs(&belongs_to, &has, &recovery),
+            shown: recovery.shown,
+            takes_password: rules.any(|rules| rules.methods.contains(&Method::Password)),
+            has,
+        }))
+    }
+}
+
+#[cfg(test)]
+pub(crate) use tests::every_change;
+
+#[cfg(test)]
+mod tests;

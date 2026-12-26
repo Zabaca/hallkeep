@@ -4,7 +4,7 @@ use std::future::Future;
 
 use time::{Duration, OffsetDateTime};
 
-use crate::{AppId, FullySignedIn, Mention, PersonId, Role, Session, Storage};
+use crate::{AppId, FullySignedIn, Mention, PersonId, Role, Session, Storage, Takes};
 
 /// How long a link from the machine itself is good for.
 pub const LINK_LASTS: Duration = Duration::hours(1);
@@ -17,6 +17,8 @@ pub struct Installation {
     pub passkey_domain: String,
     /// The title of the organization, when there is only one.
     pub organization: Option<String>,
+    /// What any organization here lets people sign in with besides a passkey.
+    pub takes: Takes,
 }
 
 /// A passkey to keep. What the library knows of it is JSON that only the library reads.
@@ -75,6 +77,10 @@ pub enum SignInRefusal {
     PasskeyUnknown,
     /// Its answer was wrong: the signature, the address it was given for, or no finger or PIN.
     PasskeyFailed,
+    /// It is not theirs, or they have none. Without a person, nobody has the address.
+    PasswordWrong,
+    /// Of an app, or a recovery code. Their password or their code by mail was right.
+    SecondStepWrong,
     PersonDisabled,
     /// They came through the outside login of an organization that they are no member of, or not
     /// any more.
@@ -100,23 +106,6 @@ pub trait SignIns: Storage {
         &self,
         link: [u8; 32],
         new: &NewInstallation,
-        now: OffsetDateTime,
-    ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
-
-    /// The owner that a recovery link is for, with their name. None when it does not work any more,
-    /// or they are not an owner now.
-    fn recovering(
-        &self,
-        link: [u8; 32],
-        now: OffsetDateTime,
-    ) -> impl Future<Output = Result<Option<(PersonId, String)>, Self::Error>> + Send;
-
-    /// Uses the link up and adds the passkey to its owner. False as [`SignIns::recovering`] is None.
-    fn recover(
-        &self,
-        link: [u8; 32],
-        person: PersonId,
-        passkey: &NewPasskey,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
 

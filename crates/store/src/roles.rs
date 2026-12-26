@@ -20,10 +20,10 @@ use crate::sessions::{hold, open_now};
 use crate::tokens::Ended;
 
 /// The member that a change is about.
-struct Whom {
-    name: Named<MembershipId>,
+pub(crate) struct Whom {
+    pub name: Named<MembershipId>,
     person: PersonId,
-    held: BTreeSet<Role>,
+    pub held: BTreeSet<Role>,
 }
 
 /// Everyone in an organization is at least a member.
@@ -303,7 +303,7 @@ impl Tx<InOrganization> {
     }
 
     /// Someone whose membership here has not ended.
-    async fn member(&mut self, id: MembershipId) -> Result<Option<Whom>> {
+    pub(crate) async fn member(&mut self, id: MembershipId) -> Result<Option<Whom>> {
         let row = sqlx::query(
             "SELECT m.name::text, m.person_id, ARRAY(
                 SELECT r.key::text FROM membership_roles h

@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::session::Counted;
 use crate::{
-    Acting, AppId, AppSessionId, AppSessionRow, MembershipId, Mention, Method, Named,
+    Acting, AppId, AppSessionId, AppSessionRow, Has, MembershipId, Mention, Method, Named,
     OrganizationId, PersonId, ProofRow, Proven, Role, Rules, SecondStep, SessionId, SessionRow,
     SignedInBy, Storage, Through,
 };
@@ -32,6 +32,12 @@ pub trait AccessStorage: Storage {
         person: PersonId,
         app_session: AppSessionId,
     ) -> impl Future<Output = Result<AppSessionRows, Self::Error>> + Send;
+
+    /// What this person could show, whatever they did show.
+    fn what_they_have(
+        &self,
+        person: PersonId,
+    ) -> impl Future<Output = Result<Has, Self::Error>> + Send;
 }
 
 /// What there is to judge.
@@ -395,6 +401,10 @@ impl FullySignedIn {
 /// wait until the rules can be read again, or be let in anew by whoever runs the machine. The other
 /// way round, a sign-in that this organization would refuse could add a passkey that opens it later.
 ///
+/// Where someone has nothing that an organization takes, such as a password where a passkey is asked
+/// for, they cannot show it either. Then it takes two things of theirs, whatever they are, to set up
+/// what is missing. One is not enough: it would open an organization that asks for two.
+///
 /// Someone who cannot do that yet, such as one who was just invited or is recovering, has to show
 /// something else, which is for that flow to check.
 pub async fn decide_fully_signed_in<S: AccessStorage>(
@@ -403,8 +413,10 @@ pub async fn decide_fully_signed_in<S: AccessStorage>(
     session: SessionId,
     now: OffsetDateTime,
 ) -> Result<Result<FullySignedIn, Refused>, S::Error> {
+    // First what they have. If something is taken away in between, more is asked of them, not less.
+    let has = storage.what_they_have(person).await?;
     let rows = storage.access_rows(person, session, None).await?;
-    Ok(judge_fully_signed_in(person, session, rows, now))
+    Ok(judge_fully_signed_in(person, session, rows, &has, now))
 }
 
 /// A membership that has not ended, with its organization.
@@ -604,6 +616,7 @@ fn judge_fully_signed_in(
     person: PersonId,
     session_id: SessionId,
     rows: AccessRows,
+    has: &Has,
     now: OffsetDateTime,
 ) -> Result<FullySignedIn, Refused> {
     let session = session_of(rows.session, now)?;
@@ -613,7 +626,7 @@ fn judge_fully_signed_in(
         .filter(|row| row.ended_at.is_none());
     let rules: Vec<_> = live.filter_map(|row| Some(row.shown?.rules)).collect();
     let auth_time = session
-        .fully_signed_in(&rules, now)
+        .fully_signed_in(&rules, has, now)
         .map_err(|missing| Refused::at([], missing.into()))?;
     Ok(FullySignedIn {
         person,
@@ -1010,6 +1023,7 @@ mod tests {
         #[test]
         fn an_outside_login_learns_nothing_of_other_organizations(
             rows in rows(), asked in an_organization(), chosen in of(an_organization()),
+            has in has(),
         ) {
             let here = organization(1);
             let mut both = rows;
@@ -1031,18 +1045,19 @@ mod tests {
                     "{:?} {:?} {:?}",
                     judge_app(person, chosen, session, rows(), NOW),
                     judge_inside(asked, through, rows(), NOW),
-                    judge_fully_signed_in(person, session, rows(), NOW),
+                    judge_fully_signed_in(person, session, rows(), &has, NOW),
                 )
             };
             prop_assert_eq!(answers(&both), answers(&only_here));
         }
 
         /// Whoever may change how they sign in could have entered each of their organizations that
-        /// takes a means of their own, with the usual rules in place of such that nobody can meet.
+        /// takes a means of their own, with the usual rules in place of such that nobody can meet. Or
+        /// they have nothing that it takes, and showed two things of theirs.
         #[test]
-        fn nobody_changes_how_they_sign_in_with_less_than_it_takes(rows in rows()) {
+        fn nobody_changes_how_they_sign_in_with_less_than_it_takes(rows in rows(), has in has()) {
             let (person, id) = (PersonId::new(), SessionId::new());
-            if let Ok(full) = judge_fully_signed_in(person, id, rows.clone(), NOW) {
+            if let Ok(full) = judge_fully_signed_in(person, id, rows.clone(), &has, NOW) {
                 prop_assert_eq!((full.person(), full.session()), (person, id));
                 let mut session = rows.session.unwrap();
                 prop_assert!(!is_over(Some(&session)) && session.person_disabled_at.is_none());
@@ -1050,19 +1065,54 @@ mod tests {
                     !matches!(proof.proven, Proven::SignIn(SignedInBy::OutsideLogin(_)))
                 });
                 prop_assert!(session.proofs.iter().any(|proof| proof.at == full.auth_time()));
+                let shown = |proven| session.proofs.iter().any(|proof| proof.proven == proven);
+                let [passkey, password, code] = [
+                    SignedInBy::Passkey, SignedInBy::Password, SignedInBy::EmailCode,
+                ].map(|by| shown(Proven::SignIn(by)));
+                let step = shown(Proven::SecondStep(SecondStep::Totp));
+                let is_new = has.password_since.is_some_and(|at| NOW - at < Duration::minutes(15));
+                let two = usize::from(password) + usize::from(code) + usize::from(step) > 1
+                    || (password && is_new);
+                let check = |organization, rules: &Rules| {
+                    let could = !has.second_step || passkey || step;
+                    prop_assert!(could, "a second step that they have was not asked for");
+                    let entered = is_enough(&session, organization, &rules.or_usual());
+                    let has_none = !rules.unread && !has.can_meet(&rules.or_usual());
+                    prop_assert!(entered || (has_none && (passkey || two)));
+                    Ok(())
+                };
                 let mut asked = 0;
                 for row in rows.memberships.iter().filter(|row| row.ended_at.is_none()) {
                     let Some(OrganizationRow { rules, .. }) = &row.shown else { continue };
                     if rules.methods != BTreeSet::from([Method::OutsideLogin]) {
                         asked += 1;
-                        prop_assert!(is_enough(&session, row.organization, &rules.or_usual()));
+                        check(row.organization, rules)?;
                     }
                 }
                 if asked == 0 {
-                    prop_assert!(is_enough(&session, organization(1), &Rules::default()));
+                    check(organization(1), &Rules::default())?;
                 }
             }
         }
+    }
+
+    fn has() -> impl Strategy<Value = Has> {
+        (
+            0..2_usize,
+            of(0..40_i64),
+            any::<bool>(),
+            0..2_usize,
+            any::<bool>(),
+        )
+            .prop_map(
+                |(passkeys, set, second_step, recovery_codes, address)| Has {
+                    passkeys,
+                    password_since: set.map(|minutes| NOW - Duration::minutes(minutes)),
+                    second_step,
+                    recovery_codes,
+                    address,
+                },
+            )
     }
 
     fn through() -> Through {
