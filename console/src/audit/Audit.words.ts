@@ -1,61 +1,55 @@
+import { words as time } from "../lib/time.words.ts";
+
+/** "1 December", with the year when it is not this one. */
+export const dayOf = (day: string, now: Date = new Date()): string => {
+  const at = new Date(`${day}T00:00:00`);
+  if (Number.isNaN(at.getTime())) return day;
+  return new Intl.DateTimeFormat(time.locale, {
+    day: "numeric",
+    month: "long",
+    ...(at.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+  }).format(at);
+};
+
 export const words = {
-  title: "Audit log",
-  none: { title: "Nothing has happened yet" },
-  nothing: {
-    title: "Nothing in the log matches",
-    clear: "Show everything",
+  tab: "Audit log",
+  today: (n: number, more: boolean) => {
+    if (n === 0) return "Nothing has happened today";
+    if (more) return `More than ${n} things happened today`;
+    return n === 1 ? "1 thing happened today" : `${n} things happened today`;
   },
-  details: "Details",
-  detailsSaid: (when: string) => `Details of the entry at ${when}`,
+  /** "4 changes of the sign-in rules", before who, about whom and when. */
+  counted: (n: number, more: boolean, one: string, many: string) => {
+    if (n === 0) return `No ${many}`;
+    if (more) return `More than ${n} ${many}`;
+    return n === 1 ? `1 ${one}` : `${n} ${many}`;
+  },
+  thing: { one: "thing", many: "things" },
+  by: "by",
+  about: "about",
+  since: (day: string) => `since ${day}`,
+  until: (day: string) => `until ${day}`,
+  none: { title: "Nothing has happened yet" },
+  nothing: { title: "Nothing in the log matches", clear: "Show everything" },
+  open: (when: string) => `${when}, open the entry`,
   export: "Download as a file",
-  exportHelp: "All that the filters leave, one entry on each line.",
+  find: "Find in the log",
+  findHelp: "A name, an app, or a word for what happened.",
+  found: "What can be looked for",
+  nobody: "Nothing here is called that.",
+  chosen: "Looked for",
+  remove: "Remove the filter",
+  filter: "Filter",
   filters: {
-    label: "What to look for",
-    who: "Who did it",
-    about: "About whom or what",
     what: "What happened",
     anything: "Anything",
     from: "From",
     to: "To",
-    clear: "Clear",
-    clearSaid: (what: string) => `Clear ${what}`,
-    find: "Type a part of a name",
-    none: "Nobody and nothing here is called that.",
-    found: "What could be chosen",
     person: "Person",
     agent: "Agent",
     group: "Group",
     app: "App",
-    gone: "Something that is not here any more",
+    kind: "What happened",
+    gone: "something that is not here any more",
   },
-  kinds: [
-    ["app_opened", "Someone was let in to an app"],
-    ["app_refused", "Someone was not let in to an app"],
-    ["sign_in_refused", "A sign-in was refused"],
-    ["tries_refused", "Too many tries were turned away"],
-    ["invitation_made", "Someone was invited"],
-    ["invitation_accepted", "Someone joined"],
-    ["membership_ended", "A membership ended"],
-    ["member_changed", "A name or address was changed"],
-    ["role_given", "A role was given"],
-    ["role_taken", "A role was taken"],
-    ["recovery_started", "A recovery was started"],
-    ["group_added", "A group was added"],
-    ["group_removed", "A group was removed"],
-    ["group_member_added", "Someone was put in a group"],
-    ["group_member_removed", "Someone was taken out of a group"],
-    ["app_added", "An app was added"],
-    ["app_changed", "An app was changed"],
-    ["app_removed", "An app was removed"],
-    ["access_given", "Access was given"],
-    ["access_taken", "Access was taken"],
-    ["app_secret_made", "An app got a new secret"],
-    ["agent_added", "An agent was added"],
-    ["key_made", "A key was made"],
-    ["key_ended", "A key was ended"],
-    ["sign_in_rules_changed", "The sign-in rules were changed"],
-    ["organization_changed", "The organization was changed"],
-    ["mail_settings_changed", "The mail server was changed"],
-    ["plan_applied", "A configuration file was applied"],
-  ],
 } as const;

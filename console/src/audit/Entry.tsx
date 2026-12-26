@@ -11,6 +11,7 @@ import { ready } from "../lib/load.ts";
 import { exactTime } from "../lib/time.ts";
 import { type AuditEntry, Sentence } from "../log/Sentence.tsx";
 import { words } from "./Entry.words.ts";
+import { kinds } from "./kinds.words.ts";
 import "../kit/Plan.css";
 import "../kit/Values.css";
 import "./Audit.css";
@@ -41,7 +42,11 @@ export default function Entry({ id }: { id: string }) {
   const found: Load<AuditEntry | undefined> =
     log.load.state === "ready" ? ready(log.load.value.find((one) => one.id === entry)) : log.load;
   return (
-    <Thing of={found} kind={words.kind} title={() => words.title}>
+    <Thing
+      of={found}
+      kind={words.kind}
+      title={(it) => (it === undefined ? words.title : (kinds[it.kind]?.title ?? words.title))}
+    >
       {(it) => (it === undefined ? <p>{words.gone}</p> : <Inside entry={it} />)}
     </Thing>
   );
@@ -57,13 +62,14 @@ const Inside = ({ entry }: { entry: AuditEntry }) => {
       : [];
   });
   const changes = details.changes ?? [];
+  // The address that it came from is given with an entry by its own route, later.
+  const cameFrom: string | undefined = undefined;
   return (
     <>
       <p className="theirs">
         <Sentence entry={entry} />
       </p>
       <dl className="values">
-        <Row label={words.when}>{exactTime(new Date(entry.at))}</Row>
         <Row label={words.who}>
           {actor.name === null ? (
             words.whoKind[actor.kind]
@@ -73,16 +79,10 @@ const Inside = ({ entry }: { entry: AuditEntry }) => {
             </>
           )}
         </Row>
+        <Row label={words.when}>{exactTime(new Date(entry.at))}</Row>
         {entry.key !== null && <Key id={entry.key} />}
-        {entry.plan !== null && <Row label={words.plan}>{words.planOf(details.file)}</Row>}
-        {reference !== null && <Row label={words.reference}>{reference}</Row>}
-        {more.map((one) => (
-          <Row key={one.label} label={one.label}>
-            <bdi>{one.value}</bdi>
-          </Row>
-        ))}
+        {cameFrom !== undefined && <Row label={words.from}>{cameFrom}</Row>}
       </dl>
-      {entry.approval !== null && <p>{words.approval}</p>}
       {changes.length > 0 && (
         <Section title={words.changes}>
           <div className="changes-made">
@@ -106,6 +106,16 @@ const Inside = ({ entry }: { entry: AuditEntry }) => {
           </div>
         </Section>
       )}
+      <dl className="values">
+        {entry.plan !== null && <Row label={words.plan}>{words.planOf(details.file)}</Row>}
+        {reference !== null && <Row label={words.reference}>{reference}</Row>}
+        {more.map((one) => (
+          <Row key={one.label} label={one.label}>
+            <bdi>{one.value}</bdi>
+          </Row>
+        ))}
+      </dl>
+      {entry.approval !== null && <p>{words.approval}</p>}
       {reference !== null && STOPPED.test(entry.kind) && (
         <div className="buttons">
           <Button onClick={() => show(`reference.${reference}`)}>{words.why}</Button>

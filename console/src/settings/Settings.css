@@ -7,6 +7,13 @@
 .settings-list .row-name {
   font-weight: 700;
 }
+.one-tick legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
 /* What a change does to people, before it is saved. */
 .effect {
   display: grid;

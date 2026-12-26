@@ -17,6 +17,11 @@ describe("what is as usual", () => {
     expect(notUsual(of)).toEqual({ signIn: 0, lasting: 0, mail: 0, log: 0 });
   });
 
+  test("a mail server of their own is as usual", () => {
+    const of = { rules: rules(), audit_kept_days: 365, through: "own" as const };
+    expect(notUsual(of).mail).toBe(0);
+  });
+
   test("the order of the ways says nothing", () => {
     const of = {
       rules: rules({ methods: ["password", "passkey"] }),

@@ -85,6 +85,7 @@ export const Lasting = ({ rules, read }: { rules: Rules; read: Read<Rules> }) =>
             label={text.longestUnit}
             {...saving.field("longest_unit")}
             of={["hours", "days"]}
+            one={saving.values.longest === "1"}
           />
         </div>
         <p className="help">{text.longestHelp}</p>
@@ -94,6 +95,7 @@ export const Lasting = ({ rules, read }: { rules: Rules; read: Read<Rules> }) =>
             label={text.idleUnit}
             {...saving.field("idle_unit")}
             of={["minutes", "hours", "days"]}
+            one={saving.values.idle === "1"}
           />
         </div>
         <p className="help">{text.idleHelp}</p>
@@ -117,7 +119,10 @@ const Units = ({
   value,
   onChange,
   of,
+  one,
 }: {
+  /** Whether the number beside it is one, so that the unit is said in the singular. */
+  one: boolean;
   label: string;
   value: string;
   onChange: (value: string) => void;
@@ -139,7 +144,7 @@ const Units = ({
       >
         {offered.map((unit) => (
           <option key={unit} value={unit}>
-            {text.units[unit]}
+            {one ? text.unit[unit] : text.units[unit]}
           </option>
         ))}
       </select>

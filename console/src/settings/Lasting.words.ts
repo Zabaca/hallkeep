@@ -7,6 +7,7 @@ export const words = {
   idleUnit: "Unit of the time away",
   idleHelp:
     "A page left open in a tab that asks by itself counts as being there, so only the longest time ends such a sign-in.",
+  unit: { minutes: "minute", hours: "hour", days: "day" },
   units: { minutes: "minutes", hours: "hours", days: "days" },
   notANumber: "Type a whole number",
   effect: {

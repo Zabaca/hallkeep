@@ -1,32 +1,105 @@
-/* One line of filters, which wraps where there is no room for one. */
-.filters {
+/* One field to look with, and the rest behind a button beside it. */
+.look {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-3);
+  align-items: start;
+}
+.look > .button {
+  /* Level with the field, under its label. */
+  margin-block-start: 1.95rem;
+  min-height: 3.125rem;
+}
+.look-rest {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
   gap: var(--space-3);
 }
-.filters > * {
+.look-rest > * {
   flex: 1 1 10rem;
   min-width: 0;
 }
-.filter-chosen {
+.chosen {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: 3.125rem;
+  gap: var(--space-3);
 }
-.filter-chosen bdi {
-  overflow-wrap: anywhere;
+.chosen > li {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  max-width: 100%;
+  padding: var(--space-1) var(--space-3);
+  border: 2px solid var(--edge);
+  border-radius: var(--radius-m);
+  font-weight: 650;
+}
+.chosen > li > span {
+  min-width: 0;
+}
+/* The days, and under each its lines: when, and what. */
+.entries section + section {
+  margin-block-start: var(--space-5);
+}
+.entries h2 {
+  font-size: var(--text-small);
+  font-weight: 650;
+  color: var(--ink-soft);
+}
+.entries li {
+  display: grid;
+  grid-template-columns: 3.5rem minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: baseline;
+  padding-block: var(--space-3);
+}
+.entries li + li {
+  border-block-start: 1px solid var(--rule);
+}
+.entry-when {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: start;
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+  text-decoration: underline 1px;
+  text-underline-offset: 0.24em;
+}
+.entry-when[aria-current] {
   font-weight: 700;
+  text-decoration-thickness: 2px;
+}
+.entry-arrow {
+  display: none;
+  margin: 0;
+  padding: var(--space-2);
+  border: 0;
+  background: none;
+  color: var(--ink-soft);
+}
+.entry-arrow .icon {
+  width: 1rem;
+  height: 1rem;
+}
+@media (max-width: 53.75rem) {
+  .entries li {
+    grid-template-columns: 3.5rem minmax(0, 1fr) auto;
+  }
+  .entry-arrow {
+    display: block;
+    align-self: center;
+  }
 }
 /* What others wrote stays inside the page, however long and whatever its direction. */
 .theirs {
   overflow-wrap: anywhere;
+  min-width: 0;
 }
 .theirs bdi {
   unicode-bidi: isolate;
 }
-.changes-made > li {
+.changes-made > ul > li {
   grid-template-columns: minmax(0, 1fr);
 }

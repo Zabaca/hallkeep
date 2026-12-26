@@ -34,30 +34,49 @@ test("who did that, and when: looked through, opened beside, and taken along", a
   });
 
   await page.goto(`${home}/audit-log`);
-  await expect(title(page)).toHaveText("Audit log");
-  await expect(page.locator(".log")).toContainText("You changed the sign-in rules: how long a sign-in counts");
+  await expect(title(page)).toHaveText(/^\d+ things happened today$/);
   await shown(page, "walk-audit");
 
-  await page.getByLabel("What happened", { exact: true }).selectOption("sign_in_rules_changed");
+  // A word for what happened is one way to look.
+  await page.getByLabel("Find in the log").fill("rules");
+  await page.getByRole("button", { name: "sign-in rules", exact: true }).click();
   await expect(page).toHaveURL(/what=sign_in_rules_changed/);
-  await expect(page.getByRole("button", { name: /^Details of/ })).toHaveCount(1);
-  await page.getByRole("button", { name: /^Details of/ }).click();
+  await expect(title(page)).toHaveText("1 change of the sign-in rules");
+  const opens = page.getByRole("button", { name: /open the entry$/ });
+  await expect(opens).toHaveCount(1);
+  await opens.click();
+  await expect(beside(page).getByRole("heading", { level: 1 })).toHaveText(
+    "The sign-in rules were changed",
+  );
   await expect(beside(page)).toContainText("how long a sign-in counts");
   await expect(beside(page)).toContainText("7 days");
   await expect(beside(page)).toContainText("24 hours");
   await shown(page, "walk-entry");
 
-  // What is looked for stands in the address, so it can be sent to someone and loaded again.
-  await page.getByLabel("About whom or what").fill("front");
-  await page.getByRole("button", { name: "Front desk" }).click();
+  // A name is another, and what is looked for stands in the address.
+  await page.getByLabel("Find in the log").fill("front");
+  await page.getByRole("button", { name: "about Front desk" }).click();
   await expect(page).toHaveURL(new RegExp(`about=group.${groups.get("front-desk")}`));
-  await expect(page.getByText("Nothing in the log matches")).toBeVisible();
-  await page.getByLabel("What happened", { exact: true }).selectOption("");
+  await expect(title(page).first()).toHaveText("No changes of the sign-in rules about Front desk");
+  await page.getByRole("button", { name: "Remove the filter sign-in rules" }).click();
+  await page.getByRole("button", { name: "Filter", exact: true }).click();
+  await page.getByLabel("From").fill("2020-12-01");
   await page.reload();
-  await expect(page.getByRole("button", { name: "Clear about whom or what" })).toBeVisible();
-  await expect(page.getByRole("search")).toContainText("Front desk");
-  await expect(page.locator(".log")).toContainText(/Ana Duarte.* in .*Front desk/);
+  await expect(title(page).first()).toHaveText(
+    /^\d+ things about Front desk since 1 December 2020$/,
+  );
+  await expect(page.getByRole("list", { name: "Looked for" })).toContainText("about Front desk");
+  await expect(page.locator(".entries")).toContainText(/Ana Duarte.* in .*Front desk/);
   await shown(page, "walk-filtered");
+
+  // On a phone the arrow at the right of a line opens it too.
+  await page.setViewportSize({ width: 360, height: 780 });
+  const back = page.getByRole("button", { name: "Back to Audit log" });
+  await back.click();
+  await page.locator(".entry-arrow").first().click();
+  await expect(beside(page).getByRole("heading", { level: 1 })).toBeVisible();
+  await back.click();
+  await page.setViewportSize({ width: 1440, height: 900 });
 
   const link = page.getByRole("link", { name: "Download as a file" });
   await expect(link).toHaveAttribute("href", /export\?about=/);
@@ -69,6 +88,52 @@ test("who did that, and when: looked through, opened beside, and taken along", a
   expect(lines.every((line) => line.includes("front-desk") || line.includes("Front desk"))).toBe(
     true,
   );
+});
+
+/** What somebody else wrote, as long and as hostile as it gets. */
+const HOSTILE = `<img src=x onerror=alert(1)></p>\u202e\u2066${"W".repeat(5000)}\u200f &amp; {app}`;
+
+test("text that others wrote leaves every page whole", async ({ hallkeep, device: _, page }) => {
+  test.setTimeout(120_000);
+  const { groups, apps, home } = await northwind(hallkeep, page);
+  const alerts: string[] = [];
+  page.on("dialog", (dialog) => {
+    alerts.push(dialog.message());
+    dialog.dismiss();
+  });
+  const db = hallkeep.database;
+  const group = groups.get("front-desk") as string;
+  const app = apps.get("wiki") as string;
+  // A title holds 200 characters at most; the log holds what it is given.
+  const title200 = HOSTILE.slice(0, 200);
+  await db`UPDATE groups SET title = ${title200} WHERE id = ${group}`;
+  await db`UPDATE apps SET title = ${title200} WHERE id = ${app}`;
+  await db`UPDATE organizations SET title = ${title200}`;
+  const details = {
+    app: { id: app, name: "wiki", title: HOSTILE },
+    group: { id: group, name: "front-desk", title: HOSTILE },
+    address: HOSTILE,
+    changes: [{ field: HOSTILE, from: HOSTILE, to: HOSTILE }],
+  };
+  await db`INSERT INTO audit_log
+      (id, organization_id, at, kind, actor, actor_id, actor_name, details)
+    SELECT gen_random_uuid(), id, now(), 'app_changed', 'agent', gen_random_uuid(),
+      ${HOSTILE}, ${db.json(details)} FROM organizations`;
+
+  for (const width of [360, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`${home}/audit-log?about=group.${group}`);
+    await expect(page.locator(".entries")).toContainText("WWWW");
+    await held(page, "hostile-log", `${width}`);
+    await page.locator(".entry-when").first().click();
+    await expect(beside(page).getByRole("heading", { level: 1 })).toHaveText("An app was changed");
+    await held(page, "hostile-entry", `${width}`);
+    await page.goto(`${home}/settings?open=setting.name`);
+    await expect(beside(page)).toContainText("WWWW");
+    await held(page, "hostile-settings", `${width}`);
+  }
+  expect(alerts).toEqual([]);
+  expect(await page.locator("img[src=x]").count()).toBe(0);
 });
 
 pictures(async ({ look, groups }) => {

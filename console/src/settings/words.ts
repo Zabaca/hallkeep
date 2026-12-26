@@ -24,14 +24,17 @@ export const words = {
   } as Record<string, string>,
   signInNow: (ways: string, second: boolean) =>
     second ? `With ${ways}, and a second step` : `With ${ways}, one step`,
-  lastingNow: (longest: string, idle: string) => `${longest} at most, ${idle} away`,
+  lastingNow: (longest: string, idle: string) =>
+    `For ${longest} at most, or until ${idle} without use`,
   mailNow: {
     installation: "Through the mail server of whoever runs Hallkeep",
-    own: (host: string) => `Through your mail server, ${host}`,
+    own: (host: string) => `Through ${host}`,
     ownUnknown: "Through your own mail server",
     nothing: "No letters can be sent",
   },
   logNow: (days: number) => `Entries are kept ${days} days`,
+  /** Which file sets a line, once the API says it. */
+  setBy: (file: string) => `${file} sets this`,
   file: (files: string, many: boolean) =>
     `${files} ${many ? "set" : "sets"} some of this organization. A change made here may be changed back the next time the file is applied.`,
   or: (all: readonly string[]) =>

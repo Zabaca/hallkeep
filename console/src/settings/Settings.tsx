@@ -17,6 +17,8 @@ interface Line {
   now: string;
   unusual: boolean;
   bad?: boolean;
+  /** The configuration file that sets it, once the API says so for each. */
+  setBy?: string;
 }
 
 export default function Settings() {
@@ -127,7 +129,10 @@ export default function Settings() {
                     onClick={() => show(line.id)}
                   >
                     <span className="row-name">{line.title}</span>
-                    <span className="row-meta">{line.now}</span>
+                    <span className="row-meta">
+                      {line.now}
+                      {line.setBy !== undefined && `. ${words.setBy(line.setBy)}`}
+                    </span>
                     {line.unusual && (
                       <span className={line.bad === true ? "state state-bad" : "state"}>
                         {words.marked}

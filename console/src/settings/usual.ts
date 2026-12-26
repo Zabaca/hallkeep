@@ -27,7 +27,8 @@ export const notUsual = (of: {
   lasting:
     Number(of.rules.idle_minutes !== USUAL.idle_minutes) +
     Number(of.rules.longest_hours !== USUAL.longest_hours),
-  mail: Number(of.through !== "installation"),
+  // A mail server of their own is nothing unusual; none at all is.
+  mail: Number(of.through === "nothing"),
   log: Number(of.audit_kept_days !== USUAL.audit_kept_days),
 });
 

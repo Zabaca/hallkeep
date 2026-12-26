@@ -1,18 +1,19 @@
-import { useId, useSyncExternalStore } from "react";
+import { Fragment, useSyncExternalStore } from "react";
 import { useOrganization } from "../api/organization.ts";
 import { useList } from "../api/read.ts";
-import { Page, PageHead } from "../app/Page.tsx";
-import { useOpen } from "../frame/use-open.ts";
+import { Page } from "../app/Page.tsx";
 import { Button, buttonClass } from "../kit/Button.tsx";
-import { Log } from "../kit/Log.tsx";
-import { replaceAddress, subscribeAddress } from "../lib/address-bar.ts";
-import { ready } from "../lib/load.ts";
-import { clockTime } from "../lib/time.ts";
+import { Loaded } from "../kit/Loaded.tsx";
+import { subscribeAddress, tellAddress } from "../lib/address-bar.ts";
+import { dayName } from "../lib/time.ts";
 import { More } from "../log/Happened.tsx";
-import { type AuditEntry, Sentence } from "../log/Sentence.tsx";
-import { words } from "./Audit.words.ts";
+import type { AuditEntry } from "../log/Sentence.tsx";
+import { dayOf, words } from "./Audit.words.ts";
+import { Entries } from "./Entries.tsx";
 import { type Filters, filtersIn, queryOf, withFilter } from "./filters.ts";
-import { Picker } from "./Picker.tsx";
+import { kinds } from "./kinds.words.ts";
+import { Look } from "./Look.tsx";
+import { NameOf } from "./names.tsx";
 import "../kit/Button.css";
 import "./Audit.css";
 
@@ -21,15 +22,18 @@ const PAGE = 50;
 
 const useFilters = () => {
   const search = useSyncExternalStore(subscribeAddress, () => window.location.search);
-  const set = (key: keyof Filters, value: string | undefined) =>
-    replaceAddress(withFilter(window.location.href, key, value));
+  const set = (key: keyof Filters, value: string | undefined) => {
+    // An entry opened before the filter changed is closed by dropping it from this address, not
+    // by going back, which would bring the old filter with it.
+    window.history.replaceState(null, "", withFilter(window.location.href, key, value));
+    tellAddress();
+  };
   return { filters: filtersIn(search), set };
 };
 
-/** Who did that, and when: sentences, a line of filters, and the whole of it as a file. */
+/** Who did that, and when: sentences, one field to look with, and the whole of it as a file. */
 export default function Audit() {
   const organization = useOrganization();
-  const { show } = useOpen();
   const { filters, set } = useFilters();
   const query = queryOf(filters);
   const log = useList("/audit-log", {}, query as never, PAGE);
@@ -39,32 +43,34 @@ export default function Audit() {
   const clear = () => {
     for (const key of ["who", "about", "kind", "from", "to"] as const) set(key, undefined);
   };
-  const lineOf = (entry: AuditEntry) => {
-    const when = clockTime(new Date(entry.at));
-    return {
-      id: entry.id,
-      at: entry.at,
-      sentence: (
-        <span className="theirs">
-          <Sentence entry={entry} />{" "}
-          <button
-            type="button"
-            className="link-button"
-            data-thing={`entry.${entry.id}@${entry.at}`}
-            aria-label={words.detailsSaid(when)}
-            onClick={() => show(`entry.${entry.id}@${entry.at}`)}
-          >
-            {words.details}
-          </button>
-        </span>
-      ),
-    };
-  };
 
   return (
-    <Page title={words.title}>
+    <Page title={words.tab}>
       <div className="stack-tight">
-        <PageHead title={words.title}>
+        <h1 className="theirs">
+          {log.load.state === "ready" ? (
+            <Said filters={filters} entries={log.load.value} more={log.more !== undefined} />
+          ) : (
+            words.tab
+          )}
+        </h1>
+        <Look filters={filters} set={set} />
+        <Loaded of={log.load} what={words.tab} rows={5}>
+          {(entries) =>
+            entries.length > 0 ? (
+              <Entries entries={entries} />
+            ) : filtered ? (
+              <div className="empty">
+                <p className="empty-title">{words.nothing.title}</p>
+                <Button onClick={clear}>{words.nothing.clear}</Button>
+              </div>
+            ) : (
+              <p>{words.none.title}</p>
+            )
+          }
+        </Loaded>
+        <More of={log} />
+        <div className="buttons">
           <a
             className={buttonClass()}
             href={`/api/v1/organizations/${organization.id}/audit-log/export${exported === "" ? "" : `?${exported}`}`}
@@ -72,87 +78,50 @@ export default function Audit() {
           >
             {words.export}
           </a>
-        </PageHead>
-        <Filtering filters={filters} set={set} />
-        <Log
-          of={log.load.state === "ready" ? ready(log.load.value.map(lineOf)) : log.load}
-          compact
-          empty={
-            filtered
-              ? {
-                  title: words.nothing.title,
-                  children: <Button onClick={clear}>{words.nothing.clear}</Button>,
-                }
-              : words.none
-          }
-        />
-        <More of={log} />
+        </div>
       </div>
     </Page>
   );
 }
 
-const Filtering = ({
+/** The state of what is shown: how many, of what, by whom, about what and since when. */
+const Said = ({
   filters,
-  set,
+  entries,
+  more,
 }: {
   filters: Filters;
-  set: (key: keyof Filters, value: string | undefined) => void;
+  entries: AuditEntry[];
+  more: boolean;
 }) => {
-  const what = useId();
-  const from = useId();
-  const to = useId();
-  const text = words.filters;
-  return (
-    <search className="filters" aria-label={text.label}>
-      <Picker
-        label={text.who}
-        of={["person", "agent"]}
-        chosen={filters.who}
-        onChoose={(one) => set("who", one)}
-      />
-      <Picker
-        label={text.about}
-        of={["person", "group", "app"]}
-        chosen={filters.about}
-        onChoose={(one) => set("about", one)}
-      />
-      <div className="field">
-        <label htmlFor={what}>{text.what}</label>
-        <select
-          id={what}
-          className="input"
-          value={filters.kind ?? ""}
-          onChange={(event) => set("kind", event.target.value)}
-        >
-          <option value="">{text.anything}</option>
-          {words.kinds.map(([kind, label]) => (
-            <option key={kind} value={kind}>
-              {label}
-            </option>
-          ))}
-        </select>
-      </div>
-      <div className="field">
-        <label htmlFor={from}>{text.from}</label>
-        <input
-          id={from}
-          type="date"
-          className="input"
-          value={filters.from ?? ""}
-          onChange={(event) => set("from", event.target.value)}
-        />
-      </div>
-      <div className="field">
-        <label htmlFor={to}>{text.to}</label>
-        <input
-          id={to}
-          type="date"
-          className="input"
-          value={filters.to ?? ""}
-          onChange={(event) => set("to", event.target.value)}
-        />
-      </div>
-    </search>
-  );
+  const { who, about, kind, from, to } = filters;
+  if (who === undefined && about === undefined && kind === undefined && !from && !to) {
+    const now = new Date();
+    const today = dayName(now, now);
+    const count = entries.filter((one) => dayName(new Date(one.at), now) === today).length;
+    return words.today(count, more && count === entries.length);
+  }
+  const { one, many } = (kind === undefined ? undefined : kinds[kind]?.look) ?? words.thing;
+  const parts = [
+    words.counted(entries.length, more, one, many),
+    who !== undefined && (
+      <>
+        {words.by} <NameOf chosen={who} />
+      </>
+    ),
+    about !== undefined && (
+      <>
+        {words.about} <NameOf chosen={about} />
+      </>
+    ),
+    from !== undefined && words.since(dayOf(from)),
+    to !== undefined && words.until(dayOf(to)),
+  ].filter((part) => part !== false);
+  return parts.map((part, at) => (
+    // biome-ignore lint/suspicious/noArrayIndexKey: the parts of a sentence never move
+    <Fragment key={at}>
+      {at > 0 && " "}
+      {part}
+    </Fragment>
+  ));
 };

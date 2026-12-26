@@ -78,19 +78,22 @@ export const SignIn = ({ rules, read }: { rules: Rules; read: Read<Rules> }) => 
           onChange={methods.onChange}
           options={offered.map((id) => ({ id, label: text[id], note: NOTES[id] }))}
         />
-        <Checks
-          name="second_step"
-          legend={text.second}
-          value={second.value ? ["on"] : []}
-          onChange={(value) => second.onChange(value.includes("on"))}
-          options={[{ id: "on", label: text.second, note: text.secondNote }]}
-        />
+        {/* One tick: its own words are all the heading that it needs. */}
+        <div className="one-tick">
+          <Checks
+            name="second_step"
+            legend={text.secondGroup}
+            value={second.value ? ["on"] : []}
+            onChange={(value) => second.onChange(value.includes("on"))}
+            options={[{ id: "on", label: text.second, note: text.secondNote }]}
+          />
+        </div>
         {saving.unsaved && (
           <div className="effect" role="status">
             <h3>{words.does}</h3>
             {removed.length > 0 && <p>{text.effect.removed(ways(removed))}</p>}
             {added.length > 0 && <p>{text.effect.added(ways(added))}</p>}
-            {second.value && !rules.second_step && <p>{text.effect.secondOn}</p>}
+            {second.value && !rules.second_step && <p>{text.effect.secondOn()}</p>}
             {!second.value && rules.second_step && <p>{text.effect.secondOff}</p>}
             {(removed.length > 0 || (second.value && !rules.second_step)) && (
               <p>{text.effect.atOnce}</p>

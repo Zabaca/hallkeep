@@ -1195,31 +1195,41 @@ fn field_of(fault: RulesFault) -> &'static str {
     }
 }
 
+/// A way to sign in, as a sentence names it.
+fn called(way: Way) -> &'static str {
+    match way {
+        Way::Passkey => "a passkey",
+        Way::Password => "a password",
+        Way::EmailCode => "a code by mail",
+        Way::OutsideLogin => "another login",
+    }
+}
+
 /// What someone has to do before they make rules that ask for this.
 fn first(missing: &Missing) -> (String, String) {
     match missing {
         Missing::Method(ways) => {
-            let ways: Vec<_> = ways.iter().map(|way| way.as_str()).collect();
+            let ways: Vec<_> = ways.iter().map(|way| called(*way)).collect();
             let ways = ways.join(" or ");
             (
-                format!("These rules want {ways}, and you did not sign in that way."),
+                format!("These rules ask for {ways}, and you did not sign in that way."),
                 format!(
-                    "Sign in with {ways} first, so that it is sure that you can, then send this again."
+                    "Sign in with {ways} first, so that it is sure that you can, then save again."
                 ),
             )
         }
         Missing::SecondStep => (
             "These rules want a second step, and you signed in without one.".to_owned(),
-            "Set up a second step, sign in with it, then send this again.".to_owned(),
+            "Set up a second step, sign in with it, then save again.".to_owned(),
         ),
         Missing::SignIn => (
             "By these rules your own sign-in is over already.".to_owned(),
-            "Sign in again and send this straight after that, or allow more time.".to_owned(),
+            "Sign in again and save straight after that, or allow more time.".to_owned(),
         ),
         Missing::AnotherWay => (
             "You signed in with the login of another organization, which counts for nothing here."
                 .to_owned(),
-            "Sign in another way, then send this again.".to_owned(),
+            "Sign in another way, then save again.".to_owned(),
         ),
     }
 }
@@ -1274,7 +1284,7 @@ impl From<OrganizationFailure> for Problem {
             OrganizationFailure::RulesShutOutOwners => Self::new(
                 Code::RulesShutOutOwners,
                 "No owner has set up what these rules want, so none of them could sign in any more. Nothing was changed.",
-                "Have an owner set up a passkey, or a second step beside their password, whichever these rules want. A code by mail counts only while Hallkeep has a mail server, and an outside login does not count yet. Then send this again.",
+                "Have an owner set up a passkey, or a second step beside their password, whichever these rules want. A code by mail counts only while Hallkeep has a mail server, and an outside login does not count yet. Then save again.",
             ),
             OrganizationFailure::LogShortenedByOwner => Self::new(
                 Code::LogShortenedByOwner,
