@@ -1367,6 +1367,67 @@ fn where_something_led_is_told_as_it_was() {
     assert_eq!(at, ["old@example.com"]);
 }
 
+/// A new name that comes with the change itself is no secret either, whatever gets it.
+#[test]
+fn a_name_that_comes_with_the_change_is_told() {
+    let changes = |field: &str| {
+        vec![hallkeep_core::Change {
+            field: field.to_owned(),
+            from: "Payroll".to_owned(),
+            to: "Test".to_owned(),
+        }]
+    };
+    let (app, group) = (AppId::new(), GroupId::new());
+    let member = MembershipId::new();
+    let title = "Test".to_owned();
+    let app_of = |id| Mention {
+        id,
+        name: "it".to_owned(),
+        title: "Test".to_owned(),
+    };
+    let did = Did {
+        events: vec![
+            Event::AppChanged {
+                app: app_of(app),
+                changes: changes("title"),
+            },
+            Event::AppRoleChanged {
+                app: app_of(app),
+                role: title.clone(),
+                changes: changes("name"),
+            },
+            Event::GroupChanged {
+                group: Mention {
+                    id: group,
+                    name: "it".to_owned(),
+                    title: title.clone(),
+                },
+                changes: changes("title"),
+            },
+            Event::MemberChanged {
+                member: Named {
+                    id: member,
+                    name: title,
+                },
+                changes: changes("name"),
+            },
+        ],
+        ..Did::default()
+    };
+    let renamed = with_this_change(&did);
+    for (kind, id, field) in [
+        (KnownKind::App, app.as_uuid(), "title"),
+        (KnownKind::AppRole, app.as_uuid(), "name"),
+        (KnownKind::Group, group.as_uuid(), "title"),
+        (KnownKind::Person, member.as_uuid(), "name"),
+    ] {
+        let [had] = &before(kind, &renamed[&id], field, "Test")[..] else {
+            panic!("{kind:?}")
+        };
+        assert_eq!((had.was.as_str(), had.until), ("Payroll", None));
+    }
+}
+
 /// The guards of an answer, each where nothing else would stop it.
 #[tokio::test]
 async fn an_answer_takes_the_role_and_counts_once() {
@@ -1805,7 +1866,7 @@ async fn no_new_key_slips_past_the_end_of_all() {
         thieves.spawn(async move {
             let mut with = stolen.hash;
             let mut number = 1;
-            loop {
+            for _ in 0..100_000 {
                 let by = match decide_key(&store, with, now).await {
                     Ok(Ok(by)) => by,
                     Ok(Err(_)) => return,
@@ -1824,6 +1885,7 @@ async fn no_new_key_slips_past_the_end_of_all() {
                 with = new.hash;
                 number += 1;
             }
+            panic!("nothing ends this key");
         });
     }
     while made.load(Ordering::Relaxed) < 10 {
