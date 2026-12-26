@@ -1,5 +1,13 @@
 /* What the pages of apps need beside the kit. */
 
+/* An app can be called something long without a space in it, and it stands in titles and buttons. */
+.status-says > b,
+.section-head > h2,
+.buttons > .button {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .choices {
   display: grid;
 }
