@@ -981,3 +981,51 @@ pictures(async ({ look, page, hallkeep, apps }) => {
     await expect(page.getByRole("alertdialog")).toBeVisible();
   });
 });
+
+test("the 40th app opens where the reader is, and is read to its end beside a list that stays", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  await setUp(hallkeep, page);
+  const names = Array.from({ length: 40 }, (_, at) => String(at + 1).padStart(2, "0"));
+  for (const n of names) {
+    await ask(page, hallkeep, "POST", "/apps", {
+      name: `app-${n}`,
+      title: `Practice ${n}`,
+      oidc: { redirect_addresses: [`https://app-${n}.example.com/callback`] },
+    });
+  }
+  await page.setViewportSize({ width: 1440, height: 700 });
+  await page.goto(`${hallkeep.address}/console/northwind-dental/apps`);
+  const list = page.locator(".leaf-list");
+  const row = list.getByRole("button", { name: "App Practice 40" });
+  await row.scrollIntoViewIfNeeded();
+  const down = () => page.evaluate(() => window.scrollY);
+  const was = await down();
+  expect(was).toBeGreaterThan(500);
+  await row.click();
+  const opened = beside(page).getByRole("heading", { level: 1 });
+  await expect(opened).toHaveText("Practice 40");
+  await expect(opened).toBeInViewport();
+  expect(await down()).toBe(was);
+
+  // Longer than the screen: its own end is reached, and the list has not moved.
+  await page.locator("details.advanced > summary").click();
+  const last = page.getByRole("button", { name: "Copy as…" }).last();
+  await expect(last).not.toBeInViewport();
+  await beside(page).hover();
+  await expect(async () => {
+    await page.mouse.wheel(0, 2000);
+    await expect(last).toBeInViewport({ timeout: 100 });
+  }).toPass();
+  await page.mouse.wheel(0, 2000);
+  await expect(row).toBeInViewport();
+  if (process.env.SHOTS !== undefined) await page.screenshot({ path: "shots/console-long-1440-light.png" });
+  expect(await down()).toBe(was);
+
+  // The next one is read from its top.
+  await list.getByRole("button", { name: "App Practice 39" }).click();
+  await expect(opened).toHaveText("Practice 39");
+  await expect(opened).toBeInViewport();
+});

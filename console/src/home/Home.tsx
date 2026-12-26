@@ -1,4 +1,3 @@
-import { useLayoutEffect } from "react";
 import { useOrganization } from "../api/organization.ts";
 import { useList } from "../api/read.ts";
 import { addressIn, areas } from "../app/areas.ts";
@@ -33,11 +32,6 @@ export default function Home() {
   const { load } = log;
   // Once something is open beside it, what happened is the list that it was chosen from.
   const list = open !== undefined;
-  // What is chosen next is read from its top.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: run for each thing that is opened
-  useLayoutEffect(() => {
-    document.querySelector(".leaf-thing")?.scrollTo(0, 0);
-  }, [open]);
   return (
     <Page
       title={words.title}
