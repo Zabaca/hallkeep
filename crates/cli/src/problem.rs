@@ -162,6 +162,15 @@ fn given(field: &str) -> String {
         "oidc.tell_sign_out_address" => "--tell-sign-out",
         "launch_address" => "--launch",
         "host" => "--host",
+        "address" => "The address",
+        "groups" => "--group",
+        "send" => "--by-hand",
+        "port" => "--port",
+        "security" => "--security",
+        "login" => "--login",
+        "password" => "--password-file",
+        "sender" => "--sender",
+        "sender_name" => "--sender-name",
         "proxy_networks" => "--network",
         "expires_in_days" => "--days",
         "to" => "--to",
@@ -174,7 +183,7 @@ fn given(field: &str) -> String {
         "Idempotency-Key" => "--idempotency-key",
         "If-Match" => "--if-version",
         "app" | "group" | "person" | "role" | "kind" | "actor" | "about" | "from" | "until"
-        | "reference" | "search" | "address" => return format!("--{name}"),
+        | "reference" | "search" | "state" => return format!("--{name}"),
         other => other,
     };
     match number {
@@ -202,6 +211,8 @@ pub(crate) fn with_commands(text: &str) -> String {
     {
         return format!("{before}--if-version {version}{after}");
     }
+    let text = text.replace("\"send\": false", "\"--by-hand\"");
+    let text = text.replace("\"login\": null", "--login \"\"");
     let parts: Vec<_> = text
         .split('"')
         .map(|part| command_for(part).unwrap_or_else(|| part.to_owned()))
@@ -218,7 +229,17 @@ fn command_for(request: &str) -> Option<String> {
     }
     if matches!(
         request,
-        "methods" | "second_step" | "idle_minutes" | "longest_hours" | "external_id"
+        "methods"
+            | "second_step"
+            | "idle_minutes"
+            | "longest_hours"
+            | "external_id"
+            | "host"
+            | "port"
+            | "security"
+            | "login"
+            | "password"
+            | "sender"
     ) {
         return Some(given(request));
     }
@@ -228,11 +249,20 @@ fn command_for(request: &str) -> Option<String> {
     let parts: Vec<_> = path.split('/').collect();
     Some(match (method, parts.as_slice()) {
         ("GET", ["people"]) => "hallkeep person list".to_owned(),
+        ("GET", ["invitations"]) => "hallkeep invitation list".to_owned(),
+        ("GET", ["invitations?state=open"]) => "hallkeep invitation list --state open".to_owned(),
+        ("GET", ["invitations", id]) => format!("hallkeep invitation show {id}"),
+        ("POST", ["invitations", id, "send-again"]) => {
+            format!("hallkeep invitation send-again {id}")
+        }
+        ("GET", ["mail"]) => "hallkeep mail show".to_owned(),
+        ("PATCH", ["mail"]) => "hallkeep mail change".to_owned(),
         ("GET", ["groups"]) => "hallkeep group list".to_owned(),
         ("GET", ["groups", group, "members"]) => format!("hallkeep group show {group}"),
         ("GET", ["apps"]) => "hallkeep app list".to_owned(),
         ("GET", ["access"]) => "hallkeep access list".to_owned(),
         ("GET", ["people", person]) => format!("hallkeep person show {person}"),
+        ("DELETE", ["people", "{person}"]) => "hallkeep person end PERSON".to_owned(),
         ("PATCH", ["apps", app]) => format!("hallkeep app change {app}"),
         ("GET", ["rules"]) => "hallkeep rules show".to_owned(),
         ("PATCH", ["rules"]) => "hallkeep rules change".to_owned(),
@@ -281,6 +311,18 @@ mod tests {
             (
                 "Send \"idle_minutes\" with a value that can be met.",
                 "Send \"--idle-minutes\" with a value that can be met.",
+            ),
+            (
+                "Pass it on with \"send\": false, or send \"login\": null and \"password\".",
+                "Pass it on with \"--by-hand\", or send --login \"\" and \"--password-file\".",
+            ),
+            (
+                "Use \"POST /api/v1/organizations/northwind/invitations/0193/send-again\".",
+                "Use \"hallkeep invitation send-again 0193\".",
+            ),
+            (
+                "\"GET /api/v1/organizations/northwind/invitations?state=open\" lists them.",
+                "\"hallkeep invitation list --state open\" lists them.",
             ),
             ("\"GET /api/v1/unheard-of\"", "\"GET /api/v1/unheard-of\""),
             ("Leave it out.", "Leave it out."),

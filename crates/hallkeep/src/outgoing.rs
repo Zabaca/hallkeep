@@ -61,7 +61,6 @@ pub struct OutgoingSettings {
 }
 
 impl OutgoingSettings {
-    #[cfg(test)]
     pub fn of(networks: &str) -> Self {
         Self {
             outgoing_networks: Some(networks.to_owned()),

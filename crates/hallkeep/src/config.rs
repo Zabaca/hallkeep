@@ -222,7 +222,7 @@ impl DatabaseSetting {
 }
 
 impl AddressSetting {
-    fn read(&self, faults: &mut Faults) -> Option<PublicAddress> {
+    pub fn read(&self, faults: &mut Faults) -> Option<PublicAddress> {
         let text = faults.needed(&Setting {
             name: "The public address",
             variable: "HALLKEEP_PUBLIC_ADDRESS",

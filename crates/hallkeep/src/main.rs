@@ -29,6 +29,7 @@ mod server;
 mod strangers;
 
 use config::{AddressSetting, DatabaseSetting, ListenSetting, ServeSettings};
+use mail::MailSettings;
 
 #[cfg(not(panic = "unwind"))]
 compile_error!("one bad request would end the program: build with panic = \"unwind\"");
@@ -67,6 +68,28 @@ enum Command {
         /// The owner's email address, when there are several owners.
         #[arg(long)]
         address: Option<String>,
+    },
+    /// Say that an email address is the person's who gave it, because you know it. Apps are told only an
+    /// address that somebody has shown to be theirs, by a letter or by your word. It counts in every
+    /// organization, so only whoever runs Hallkeep can say it.
+    Vouch {
+        /// The address
+        address: String,
+        /// The short name of an organization that they belong to, when several people gave the same
+        #[arg(long)]
+        organization: Option<String>,
+        #[command(flatten)]
+        database: DatabaseSetting,
+    },
+    /// Send a letter through the mail server that Hallkeep's settings name, and say what is wrong when it
+    /// does not go. Give it the same settings as \"hallkeep serve\".
+    TestMail {
+        /// An address whose mail you can read
+        to: String,
+        #[command(flatten)]
+        mail: Box<MailSettings>,
+        #[command(flatten)]
+        address: AddressSetting,
     },
     #[command(flatten)]
     Remote(hallkeep_cli::Command<DatabaseSetting>),
@@ -116,6 +139,12 @@ async fn run(command: Command) -> Result<String, (String, Exit)> {
         Command::RecoverOwner { database, address } => {
             links::recover_owner(&database, address.as_deref()).await
         }
+        Command::Vouch {
+            address,
+            organization,
+            database,
+        } => links::vouch(&database, &address, organization.as_deref()).await,
+        Command::TestMail { to, mail, address } => mail::test(&mail, &address, &to).await,
         Command::Remote(command) => return remote(&command).await,
     };
     done.map_err(|said| failed(said, false))
@@ -138,6 +167,10 @@ async fn remote(
         let made = owner_key::create(new, days, json).await;
         return made.map_err(|said| failed(said, json));
     }
+    if let Some(asked) = command.organization_to_create() {
+        let made = links::create_organization(asked.map_err(told)?, json).await;
+        return made.map_err(|said| failed(said, json));
+    }
     let variable = |name: &str| std::env::var(name).ok();
     let done = hallkeep_cli::run(command, &variable).await;
     done.map_err(told)
@@ -150,8 +183,9 @@ fn failed(said: String, json: bool) -> (String, Exit) {
         .and_then(|said| said.rsplit_once(" ["))
         .unwrap_or((&said, "failed"));
     let exit = match code {
-        "value_wrong" | "organization_unclear" => Exit::Usage,
-        "agent_has_another_role" => Exit::Conflict,
+        "value_wrong" | "organization_unclear" | "address_unclear" => Exit::Usage,
+        "address_not_found" => Exit::NotFound,
+        "agent_has_another_role" | "name_taken" | "address_taken" => Exit::Conflict,
         _ => Exit::Failed,
     };
     if json {

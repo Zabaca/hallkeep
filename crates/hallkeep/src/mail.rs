@@ -36,9 +36,9 @@ use tokio_rustls::rustls;
 use url::Host;
 use zeroize::Zeroizing;
 
-use crate::config::{Faults, Setting};
+use crate::config::{AddressSetting, Faults, Setting};
 use crate::jobs::letters::opened;
-use crate::outgoing::{Counted, NotTaken, Outgoing, tls_name, why};
+use crate::outgoing::{Counted, NotTaken, Outgoing, OutgoingSettings, tls_name, why};
 
 mod letter;
 #[cfg(test)]
@@ -250,6 +250,39 @@ impl MailSettings {
     }
 }
 
+/// `hallkeep test-mail`: tries the installation's own mail server, for whoever is at the machine.
+pub async fn test(
+    settings: &MailSettings,
+    address: &AddressSetting,
+    to: &str,
+) -> Result<String, String> {
+    let mut faults = Faults::default();
+    let own = settings.read(&mut faults);
+    // Only organizations' mail servers are held to the networks that are allowed.
+    let outgoing = OutgoingSettings::of("").read(&mut faults);
+    let name = address.read(&mut faults);
+    let (Some(own), Some(outgoing), Some(name)) = (own, outgoing, name) else {
+        return Err(faults.to_string());
+    };
+    let mailer = Mailer::new(own, &outgoing, name.domain().to_owned());
+    let mail = Mail {
+        to: to.trim().to_owned(),
+        subject: "A test from Hallkeep".to_owned(),
+        text: "The mail server works: this letter came through it.\n\nYou need not do anything."
+            .to_owned(),
+        code: None,
+        link: None,
+        good_until: None,
+    };
+    match mailer.send(&mail).await {
+        Ok(()) => Ok(format!(
+            "The mail server took a letter for {}. Look whether it arrives, also where unwanted mail goes.",
+            mail.to
+        )),
+        Err(why) => Err(format!("{why} [{}]", why.code())),
+    }
+}
+
 /// Sends letters. What it is made with holds a password, so it has no `Debug`.
 #[derive(Clone)]
 pub struct Mailer {
@@ -391,8 +424,6 @@ pub struct Post {
 /// Of an installation without a mail server.
 #[cfg(test)]
 pub fn no_post(ring: Arc<KeyRing>) -> Arc<Post> {
-    use crate::outgoing::OutgoingSettings;
-
     let outgoing = OutgoingSettings::of("").read(&mut Faults::default());
     let name = "login.example.com".to_owned();
     let mailer = Mailer::new(None, &outgoing.unwrap(), name);

@@ -1,0 +1,22 @@
+{% extends "door.html" %}
+{% block script %}{% if !invited.is_known %}<script src="/assets/{{ frame.assets }}/scripts/passkey.js" defer></script>{% endif %}{% endblock %}
+{% block title %}Join {{ invited.to }}{% endblock %}
+{% block question %}Join {{ invited.to }}{% endblock %}
+{% block more %}<p class="lede">This invitation is for <b class="address">{{ invited.address }}</b></p>{% endblock %}
+{% block note %}Is that not your address, or do you not know {{ invited.to }}? Close this page. Nothing has happened yet.{% endblock %}
+{% block answer %}
+{% if invited.is_known %}<p class="big">You sign in here with this address already. Sign in, and then join as who you are.</p>
+<div class="stack">
+<form method="post" action="{{ frame.issuer }}/invitation/{{ link }}/sign-in"><input type="hidden" name="form" value="{{ frame.form }}"><button class="b yes">Sign in to join</button></form>
+</div>
+{% else %}<form data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/invitation/{{ link }}" data-form="{{ frame.form }}" novalidate>
+<div class="f"><label for="name">Your name</label><input class="in" id="name" name="name" autocomplete="name"{% if let Some(name) = invited.name %} value="{{ name }}"{% endif %} required></div>
+{% include "trouble.html" %}
+<button class="b yes key">{% include "key.html" %}<span>Make your passkey<small>Then you have joined and are signed in</small></span></button>
+</form>
+<details class="other">
+<summary>I sign in here already</summary>
+<p>Then join as who you are, so that everything opens with one sign-in.</p>
+<form method="post" action="{{ frame.issuer }}/invitation/{{ link }}/sign-in"><input type="hidden" name="form" value="{{ frame.form }}"><button class="b">Sign in to join</button></form>
+</details>
+{% endif %}{% endblock %}

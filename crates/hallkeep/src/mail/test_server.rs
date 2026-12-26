@@ -12,6 +12,7 @@ use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use tokio_rustls::rustls::{ClientConfig, RootCertStore, ServerConfig};
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 
+#[allow(dead_code, reason = "each program that takes this in uses some of it")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Security {
     Tls,
@@ -63,6 +64,7 @@ struct Seen {
     logins: AtomicUsize,
 }
 
+#[allow(dead_code, reason = "each program that takes this in uses some of it")]
 pub struct TestServer {
     pub port: u16,
     /// What to trust to reach it. None without TLS.

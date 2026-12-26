@@ -112,6 +112,13 @@ impl Stranger {
         self.sends(path, "application/json", sent.to_string())
     }
 
+    /// Presses a button of an invitation that was made up.
+    fn presses(&self, button: &str) -> Asked {
+        let path = format!("/invitation/{}/{button}", token(TokenKind::Invitation));
+        let body = format!("form={}&session={}", self.form, Uuid::now_v7());
+        self.sends(&path, "application/x-www-form-urlencoded", body)
+    }
+
     /// Answers with a passkey that is none.
     fn answers(&self, path: &str, response: &Value) -> Asked {
         let credential =
@@ -247,6 +254,42 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
     (
         "signin \"/passkeys/new/finish\"",
         Ok(&[|they| they.answers("/passkeys/new/finish", &ATTESTED())]),
+    ),
+    (
+        "signin \"/invitation\"",
+        Ok(&[|they| they.opens(&format!("/invitation?request={}", Uuid::now_v7()))]),
+    ),
+    (
+        "signin \"/invitation/{link}\"",
+        Ok(&[
+            |they| they.opens(&format!("/invitation/{}", token(TokenKind::Invitation))),
+            |they| they.opens(&format!("/invitation/{}", Uuid::now_v7())),
+        ]),
+    ),
+    (
+        "signin \"/invitation/{link}/sign-in\"",
+        Ok(&[|they| they.presses("sign-in")]),
+    ),
+    (
+        "signin \"/invitation/{link}/join\"",
+        Ok(&[|they| they.presses("join")]),
+    ),
+    (
+        "signin \"/invitation/{link}/start\"",
+        Ok(&[|they| {
+            let link = token(TokenKind::Invitation);
+            they.step(
+                &format!("/invitation/{link}/start"),
+                &json!({ "name": "Robin" }),
+            )
+        }]),
+    ),
+    (
+        "signin \"/invitation/{link}/finish\"",
+        Ok(&[|they| {
+            let link = token(TokenKind::Invitation);
+            they.answers(&format!("/invitation/{link}/finish"), &ATTESTED())
+        }]),
     ),
     (
         "signin \"/recover/{link}\"",

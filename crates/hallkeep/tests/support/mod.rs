@@ -62,6 +62,8 @@ pub struct Server {
     pub base: String,
     /// Where it may reach apps beside public addresses. The apps of the tests are on this machine.
     pub networks: &'static str,
+    /// The port on this machine where its mail server is, if it has one.
+    pub mail: Option<u16>,
     process: Option<Child>,
     log: Arc<Mutex<String>>,
 }
@@ -87,6 +89,10 @@ impl Drop for Server {
 
 impl Server {
     pub async fn start() -> Self {
+        Self::start_with(None).await
+    }
+
+    pub async fn start_with(mail: Option<u16>) -> Self {
         let database = TestDatabase::create().await;
         let mut server = Self {
             store: Store::open(&database.url()).await.unwrap(),
@@ -94,6 +100,7 @@ impl Server {
             ring: KeyRing::new_line().unwrap().to_string(),
             base: String::new(),
             networks: "127.0.0.0/8",
+            mail,
             process: None,
             log: Arc::default(),
         };
@@ -106,6 +113,13 @@ impl Server {
         command
             .env(KeyRing::VARIABLE, &self.ring)
             .env("HALLKEEP_OUTGOING_NETWORKS", self.networks);
+        if let Some(port) = self.mail {
+            command
+                .env("HALLKEEP_MAIL_HOST", "127.0.0.1")
+                .env("HALLKEEP_MAIL_PORT", port.to_string())
+                .env("HALLKEEP_MAIL_SECURITY", "none")
+                .env("HALLKEEP_MAIL_SENDER", "login@example.com");
+        }
         command
     }
 

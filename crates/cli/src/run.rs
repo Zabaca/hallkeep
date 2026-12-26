@@ -130,6 +130,14 @@ pub(crate) fn notes(answer: &Value) -> String {
             "app_is_off" => {
                 format!("Turn it on again with \"hallkeep app change {name} --enabled true\".")
             }
+            "link_not_shown" => format!(
+                "If it is lost, make a new one with \"hallkeep invitation send-again {}\".",
+                text(answer, "/id")
+            ),
+            "link_is_sent" => format!(
+                "\"hallkeep invitation show {}\" says whether the mail server took it.",
+                text(answer, "/id")
+            ),
             _ => with_commands(&text(note, "/fix")),
         };
         said.push_str(&format!("\n\n{}\n  {fix}", text(note, "/detail")));
@@ -374,7 +382,7 @@ fn in_full(app: &Value, begins: &str) -> String {
 
 /// The id of a person given by id or by email address. Two people can share an address, and then it
 /// does not say who is meant.
-async fn person_id(server: &Server, sent: &str) -> Result<String, Problem> {
+pub(crate) async fn person_id(server: &Server, sent: &str) -> Result<String, Problem> {
     let sent = sent.trim();
     if !sent.contains('@') {
         let is_id = sent.len() == 36
@@ -700,7 +708,7 @@ fn about_group(group: &Value) -> String {
     pairs(&about)
 }
 
-fn group_names(person: &Value) -> String {
+pub(crate) fn group_names(person: &Value) -> String {
     let names: Vec<_> = items(person, "/groups")
         .iter()
         .map(|group| text(group, "/name"))
@@ -746,7 +754,7 @@ fn with_roles(person: &Value) -> String {
 }
 
 /// What became of the keys that someone made, when they lost what those rest on.
-fn keys_that_do_less(person: &Value) -> String {
+pub(crate) fn keys_that_do_less(person: &Value) -> String {
     let keys = items(person, "/keys");
     if keys.is_empty() {
         return String::new();
@@ -797,6 +805,7 @@ async fn person(server: &Server, command: &PersonCommand) -> Done {
                 format!("{}{}", with_roles(person), keys_that_do_less(person))
             }))
         }
+        PersonCommand::Membership(command) => crate::people::membership(server, command).await,
         PersonCommand::Show { person } => {
             let id = person_id(server, person).await?;
             let person = server.ask(Ask::get(&["people", &id])).await?;
@@ -807,6 +816,7 @@ async fn person(server: &Server, command: &PersonCommand) -> Done {
                     ("Roles", joined(person, "/roles", "member")),
                     ("Groups", group_names(person)),
                     ("Since", time(person, "/joined_at")),
+                    ("Version", text(person, "/version")),
                 ];
                 let left = time(person, "/ended_at");
                 if !left.is_empty() {

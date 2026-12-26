@@ -450,7 +450,7 @@ impl From<MailFailure> for Problem {
             MailFailure::NoSettings => Self::new(
                 Code::MailSettingsNotFound,
                 "The organization has no mail server of its own.",
-                "Name one with \"PATCH /api/v1/organizations/{organization}/mail\". \"GET\" at the same address says how invitations are sent now.",
+                "Name one with \"PATCH /api/v1/organizations/{organization}/mail\". \"GET /api/v1/organizations/{organization}/mail\" says how invitations are sent now.",
             ),
         }
     }

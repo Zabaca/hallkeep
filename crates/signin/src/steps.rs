@@ -48,7 +48,14 @@ pub enum Step {
         name: String,
     },
     // 12
-    // 13
+    Join {
+        state: PasskeyRegistration,
+        /// The hash of the invitation's link.
+        link: [u8; 32],
+        person: Uuid,
+        /// What somebody new calls themselves. None for someone who signs in here already.
+        name: Option<String>,
+    },
 }
 
 /// What the script sends, once it is known to come from a page made for this browser, and what that
