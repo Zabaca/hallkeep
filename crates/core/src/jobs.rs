@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
-use crate::{AppId, JobId, Mention, OrganizationId, PersonId, Storage};
+use crate::{AppId, JobId, Mention, OrganizationId, PersonId, StartedBy, Storage};
 
 /// What there is to do. The name and the fields are stored, and a secret is never among them: it
 /// goes in `sealed`.
@@ -33,7 +33,13 @@ pub enum Work {
     EndSignInsOfSession { session: Uuid },
     /// Makes a recovery link and sends it to the person (12). It is made when it is sent, so nobody
     /// else has ever seen it.
-    SendRecovery,
+    SendRecovery {
+        /// The admin's organization, and for whom they started it. None when somebody typed an address,
+        /// which is sealed with it: nobody has looked yet whether anyone has it.
+        started: Option<StartedBy>,
+    },
+    /// Sends the six digits of a code, which are kept sealed in its own row (12).
+    SendCode { code: Uuid },
     /// Sends the [`crate::Mail`] that is sealed with it through the mail server of whoever runs the
     /// installation (13).
     SendMail,
@@ -47,9 +53,11 @@ impl Work {
     /// by itself is always done in the end.
     pub fn can_be_given_up(&self) -> bool {
         match self {
-            Self::TellSignedOut(_) | Self::SendRecovery | Self::SendMail | Self::SendOwnMail => {
-                true
-            }
+            Self::TellSignedOut(_)
+            | Self::SendRecovery { .. }
+            | Self::SendCode { .. }
+            | Self::SendMail
+            | Self::SendOwnMail => true,
             Self::EndSignInsToApp { .. } | Self::EndSignInsOfSession { .. } => false,
         }
     }
@@ -1000,7 +1008,7 @@ mod tests {
             assert_eq!(job.again_at(Met::Silence, late), Some(late));
             assert!(job.again_at(Met::Refusal, late).is_some_and(|at| at > late));
         }
-        for work in [Work::SendRecovery, Work::SendMail] {
+        for work in [Work::SendRecovery { started: None }, Work::SendMail] {
             assert!(work.can_be_given_up());
         }
     }

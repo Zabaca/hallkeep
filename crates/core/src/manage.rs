@@ -433,6 +433,9 @@ pub enum Failure {
     TooManyKeys,
     /// The agent has [`MOST_KEYS_OF_AGENT`] that work.
     AgentHasTooManyKeys,
+    /// They were sent [`crate::LETTERS_TO_ONE_IN_A_DAY`] letters within a day, or were to be, invitations and
+    /// recoveries together.
+    TooManyRecoveries,
     /// It would take too long to find what was asked for.
     TooMuchToRead,
     /// The [`Once`] key was sent before, with another request.

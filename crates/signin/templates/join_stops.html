@@ -1,0 +1,23 @@
+{% extends "door.html" %}
+{% macro same() %}<input type="hidden" name="session" value="{{ session }}">{% for name in &fields %}<input type="hidden" name="{{ name }}" value="yes">{% endfor %}{% endmacro %}
+{% block script %}{% if makes_passkey %}<script src="/assets/{{ frame.assets }}/scripts/passkey.js" defer></script>{% endif %}{% endblock %}
+{% block title %}{% if stops.is_empty() %}Make a passkey to join{% else %}This stops working{% endif %}{% endblock %}
+{% block question %}{% if stops.is_empty() %}Make a passkey to join{% else %}This stops working{% endif %}{% endblock %}
+{% block note %}You have not joined {{ invited.to }} yet, and nothing was changed.{% endblock %}
+{% block answer %}
+{% if !stops.is_empty() %}<ul class="stops">
+{% for row in &stops %}<li><b class="address">{{ row.what }}</b><small>{{ row.more }}</small></li>
+{% endfor %}</ul>
+{% if loses_for_good %}<p class="hint">Hallkeep sends no mail here, so only whoever runs it can give you an address back.</p>
+{% endif %}{% endif %}{% if makes_passkey %}<form method="post" action="{{ frame.issuer }}/invitation/{{ link }}" data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/invitation/{{ link }}" data-form="{{ frame.form }}" novalidate>
+<input type="hidden" name="form" value="{{ frame.form }}">
+{% call same() %}{% endcall %}
+<p>{% if stops.is_empty() %}{{ invited.to }} lets people in with a passkey, and you have none yet.{% else %}You need a passkey to get in from then on.{% endif %}</p>
+{% include "trouble.html" %}
+<button class="b yes key">{% include "key.html" %}<span>Make a passkey and join<small>Your fingerprint, face or screen lock</small></span></button>
+</form>
+{% else %}<form method="post" action="{{ frame.issuer }}/invitation/{{ link }}/join"><input type="hidden" name="form" value="{{ frame.form }}"><input type="hidden" name="sure" value="yes">{% call same() %}{% endcall %}
+<div class="stack"><button class="b yes">Go on</button></div></form>
+{% endif %}<form class="other" method="post" action="{{ frame.issuer }}/invitation/{{ link }}/join"><input type="hidden" name="form" value="{{ frame.form }}"><input type="hidden" name="back" value="yes">{% call same() %}{% endcall %}
+<button class="as-link">Back</button></form>
+{% endblock %}

@@ -63,7 +63,7 @@ removed_apps      |      |      |      |      | upkeep sd
 roles             | siud | s    |      |      | operator s
 second_steps      |      | siud | siud |      |
 session_presence  |      | siu  | su   |      |
-session_proofs    |      | si   | si   |      |
+session_proofs    |      | sid  | sid  |      |
 sessions          |      | siu  | siu  |      | find_session s
 setup_links       |      |      |      |      | setup siu
 signing_keys      |      |      |      |      | signing siud
@@ -381,6 +381,13 @@ async fn may(store: &Store, scope: Settings, table: &Table, rows: &[String]) -> 
     may
 }
 
+/// Everybody typed their password too in each session, which is all that they may take out of one.
+async fn show_passwords(fixture: &Fixture) {
+    let typed = "INSERT INTO session_proofs (id, session_id, person_id, method, proven_at)
+        SELECT gen_random_uuid(), id, person_id, 'password', now() FROM sessions";
+    fixture.database.run(typed).await;
+}
+
 async fn who_may(fixture: &Fixture) -> String {
     let (a, store) = (&fixture.a, &fixture.store);
     let mut superuser = fixture.database.superuser().await;
@@ -429,6 +436,7 @@ async fn who_may(fixture: &Fixture) -> String {
 #[tokio::test]
 async fn no_scope_reaches_the_rows_of_another() {
     let fixture = Fixture::create().await;
+    show_passwords(&fixture).await;
     assert_eq!(breaches(&fixture).await, Vec::<String>::new());
 }
 
@@ -439,6 +447,7 @@ async fn the_walls_hold_for_a_login_that_owns_the_tables() {
     let database = TestDatabase::create_for(&login).await;
     let store = Store::open(&database.url_as(&login)).await.unwrap();
     let fixture = Fixture::fill(database, store).await;
+    show_passwords(&fixture).await;
     let mut tx = fixture.store.begin(Settings::default()).await.unwrap();
     let role: String = sqlx::query_scalar("SELECT current_user::text")
         .fetch_one(tx.connection())
@@ -452,6 +461,7 @@ async fn the_walls_hold_for_a_login_that_owns_the_tables() {
 #[tokio::test]
 async fn each_scope_may_do_what_is_listed_and_no_more() {
     let fixture = Fixture::create().await;
+    show_passwords(&fixture).await;
     assert_eq!(who_may(&fixture).await, WHO_MAY);
 }
 
@@ -1274,6 +1284,7 @@ async fn rules_hold_whatever_the_program_does() {
         ("a disabled person enabling themself", me, "UPDATE people SET disabled_at = NULL WHERE disabled_at IS NOT NULL".into(), TRIGGER),
         ("a proof from an outside login that names no organization", me, "INSERT INTO session_proofs (id, session_id, person_id, method, proven_at) SELECT gen_random_uuid(), id, person_id, 'outside_login', now() FROM sessions".into(), CHECK),
         ("another id for a person in an app", me, "INSERT INTO subjects (organization_id, person_id) SELECT organization_id, person_id FROM subjects".into(), UNIQUE),
+        ("a passkey taken out of a session", me, "DELETE FROM session_proofs WHERE method <> 'password'".into(), ""),
         ("a proof that is changed", me, "UPDATE session_proofs SET proven_at = now()".into(), ""),
     ];
     let mut superuser = fixture.database.superuser().await;
@@ -1316,6 +1327,28 @@ async fn rules_hold_whatever_the_program_does() {
         let error = superuser.execute(sql).await.unwrap_err();
         let state = error.as_database_error().unwrap().code().unwrap();
         assert_eq!(state, TRIGGER, "{sql}: {error}");
+    }
+}
+
+/// Refusal R31. Whatever writes an address here, none can look like another.
+#[tokio::test]
+async fn an_address_is_kept_in_plain_letters_alone() {
+    let fixture = Fixture::create().await;
+    let who = fixture.a.member.person.as_uuid();
+    let mut superuser = fixture.database.superuser().await;
+    for (address, is_kept) in [
+        ("sam@xn--xample-2of.com", true),
+        ("sam@\u{435}xample.com", false),
+        ("s\u{430}m@example.com", false),
+    ] {
+        for table in ["person_emails", "memberships"] {
+            let sql = format!("UPDATE {table} SET address = '{address}' WHERE person_id = '{who}'");
+            let done = superuser.execute(sqlx::AssertSqlSafe(sql)).await;
+            assert_eq!(done.is_ok(), is_kept, "{table} {address}");
+            if let Err(error) = done {
+                assert!(error.to_string().contains("address_is_plain"), "{error}");
+            }
+        }
     }
 }
 

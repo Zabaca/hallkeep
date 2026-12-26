@@ -133,6 +133,14 @@ async fn an_owner_without_their_passkey_gets_a_new_one_from_the_machine() {
     assert!(!good && said.contains("[owner_unclear]"), "{said}");
     let shown = "robin@example.com  Robin Vega, Northwind Dental (--organization northwind-dental)";
     assert!(said.contains(shown), "{said}");
+    // Who is no owner hears who can help.
+    for says in [
+        "No owner is shown with someone@example.com",
+        "an admin of their organization, who starts a recovery",
+        "make a link for its owner, who can then do that",
+    ] {
+        assert!(said.contains(says), "{said}");
+    }
     let elsewhere = ["recover-owner", "--organization", "southwind"];
     let (good, said) = run(&server.database, &elsewhere);
     assert!(!good && said.contains("[owner_unclear]"), "{said}");
@@ -156,7 +164,8 @@ async fn an_owner_without_their_passkey_gets_a_new_one_from_the_machine() {
         assert!(page.body.contains("Make a new passkey, Robin Vega"));
     }
     let mut passkey = Passkey::new();
-    let done = browser.make(&link, json!(null), &mut passkey).await;
+    let old = json!({ "old": "remove" });
+    let done = browser.make(&link, old, &mut passkey).await;
     assert_eq!(done.onward(), "/");
     assert_eq!(browser.get("/apps").await.status, 200);
     let again = browser.get(&link).await;
@@ -184,12 +193,13 @@ async fn a_recovery_link_is_refused_late_altered_or_with_another_links_step() {
     let mut passkey = Passkey::new();
     assert_eq!(browser.get(&altered(&one)).await.status, 404);
 
-    let (form, asked) = browser.start(&one, json!(null)).await;
+    let old = json!({ "old": "remove" });
+    let (form, asked) = browser.start(&one, old.clone()).await;
     let made = passkey.make(&asked["options"]);
     let moved = browser.finish(&two, &form, &asked, made).await;
     assert_eq!(moved.code(), "passkey_step_over");
 
-    let (form, asked) = browser.start(&one, json!(null)).await;
+    let (form, asked) = browser.start(&one, old).await;
     let made = passkey.make(&asked["options"]);
     server
         .database

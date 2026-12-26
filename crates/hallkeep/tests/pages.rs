@@ -39,6 +39,14 @@ async fn no_page_is_framed_kept_or_sent_on() {
     ] {
         seen.push(browser.get(path).await);
     }
+    for path in ["/ways-in", "/ways-in/second-step", "/sign-in/password"] {
+        seen.push(browser.get(path).await);
+        assert_eq!(seen.last().unwrap().status, 200, "{path}");
+    }
+    for path in ["/recover", "/recover/asked", &format!("{recover}/password")] {
+        seen.push(browser.get(path).await);
+        assert_eq!(seen.last().unwrap().status, 200, "{path}");
+    }
     // 303 is what makes the browser ask for the next page without sending the form again.
     let out = browser.sign_out().await;
     assert_eq!(out.status, 303);
@@ -243,11 +251,6 @@ async fn another_site_cannot_send_our_forms() {
             "/passkeys/new/start",
             &format!("{recover}/start"),
         ] {
-            let data = if path.contains("recover") {
-                json!(null)
-            } else {
-                data.clone()
-            };
             let answer = browser
                 .post(path, &json!({ "form": token, "data": data }))
                 .await;
@@ -332,6 +335,12 @@ async fn a_button_that_lost_its_script_gives_the_page_back_with_what_was_typed()
     let page = browser.get(&recover).await;
     let again = browser.press_without_script(&page, &[]).await;
     is_back(&again, &page);
+    assert!(!again.body.contains(" checked"), "{}", again.body);
+    let keep = [("old", "keep")];
+    let again = browser.press_without_script(&page, &keep).await;
+    is_back(&again, &page);
+    let kept = "value=\"keep\" checked";
+    assert!(again.body.contains(kept), "{}", again.body);
     let form = format!("form={}", page.form_token());
     let over = browser.submit("/recover/x", form.clone()).await;
     assert_eq!(over.status, 404);
@@ -348,7 +357,11 @@ async fn a_button_that_lost_its_script_gives_the_page_back_with_what_was_typed()
     let old = "UPDATE session_proofs SET proven_at = now() - interval '16 minutes'";
     server.database.run(old).await;
     let to = browser.press_without_script(&page, &phone).await.onward();
-    assert!(to.starts_with("/sign-in?request="), "{to}");
+    assert_eq!(to, "/sign-in?then=passkey");
+    let page = browser.get(&to).await;
+    let again = browser.press_without_script(&page, &[]).await;
+    is_back(&again, &page);
+    assert!(again.body.contains("name=\"then\" value=\"passkey\""));
 
     let wiki = app(&server, "Wiki").await;
     let mut guest = server.browser();

@@ -1,7 +1,7 @@
 use hallkeep_core::{
-    AppId, AppSessionId, AppSessionRow, Event, Granted, OrganizationId, PersonId, ProofRow, Proven,
-    RulesRow, SecondStep, SeenRow, Session, SessionId, SessionRow, Sessions, SignInRefusal,
-    SignedInBy, ToSignOut, session_ends_at,
+    AppId, AppSessionId, AppSessionRow, Event, Granted, JustShown, OrganizationId, PersonId,
+    ProofRow, Proven, RulesRow, SecondStep, SeenRow, Session, SessionId, SessionRow, Sessions,
+    SignInRefusal, SignedInBy, ToSignOut, session_ends_at,
 };
 use sqlx::postgres::PgRow;
 use sqlx::{Error as SqlError, Row};
@@ -36,20 +36,25 @@ impl Sessions for Store {
     async fn start_session(
         &self,
         person: PersonId,
-        by: SignedInBy,
+        by: impl Into<JustShown<SignedInBy>> + Send,
         cookie_hash: [u8; 32],
         now: OffsetDateTime,
     ) -> Result<Result<SessionId, SignInRefusal>> {
+        let shown = by.into();
+        let (by, version, passkey) = (shown.what, shown.version, shown.passkey.as_deref());
         self.as_person(person, |mut tx| async move {
             if !tx.hold_enabled().await? {
                 return Ok((tx, Err(SignInRefusal::PersonDisabled)));
+            }
+            if !tx.still_counts(version).await? {
+                return Ok((tx, Err(is_gone(by))));
             }
             let (proven, belongs_to) = (Proven::SignIn(by), tx.belongs_to().await?);
             if !proven.counts_in(&belongs_to) {
                 return Ok((tx, Err(SignInRefusal::NotAMember)));
             }
             let new = New {
-                proofs: vec![ProofRow::new(proven, now)],
+                proofs: vec![tx.new_proof(proven, passkey, now).await?],
                 belongs_to,
                 replaces: None,
             };
@@ -65,10 +70,11 @@ impl Sessions for Store {
         &self,
         before: [u8; 32],
         person: PersonId,
-        by: SignedInBy,
+        by: impl Into<JustShown<SignedInBy>> + Send,
         cookie_hash: [u8; 32],
         now: OffsetDateTime,
     ) -> Result<Result<SessionId, SignInRefusal>> {
+        let shown = by.into();
         let find = self.system(System::FindSession, |mut tx| async move {
             let found = tx.find_session(&before).await?;
             Ok((tx, found))
@@ -76,7 +82,7 @@ impl Sessions for Store {
         let before = match find.await? {
             Some((before, whose)) if whose == person => before,
             other => {
-                let started = self.start_session(person, by, cookie_hash, now).await?;
+                let started = self.start_session(person, shown, cookie_hash, now).await?;
                 // Only once there is somebody new.
                 if let (Some((before, whose)), Ok(_)) = (other, &started) {
                     self.end_session(whose, before, now).await?;
@@ -84,12 +90,16 @@ impl Sessions for Store {
                 return Ok(started);
             }
         };
+        let (by, version, passkey) = (shown.what, shown.version, shown.passkey.as_deref());
         self.as_person(person, |mut tx| async move {
             // As when something more is proven: nobody opens an app with the old session meanwhile.
             hold(person).fetch_optional(tx.connection()).await?;
             let enabled = not_disabled(person).fetch_optional(tx.connection()).await?;
             if enabled != Some(true) {
                 return Ok((tx, Err(SignInRefusal::PersonDisabled)));
+            }
+            if !tx.still_counts(version).await? {
+                return Ok((tx, Err(is_gone(by))));
             }
             let (proven, belongs_to) = (Proven::SignIn(by), tx.belongs_to().await?);
             if !proven.counts_in(&belongs_to) {
@@ -98,7 +108,7 @@ impl Sessions for Store {
             // In another tab it may have been replaced already, and then that one is.
             let last = tx.last_session(before).await?;
             let new = New {
-                proofs: vec![ProofRow::new(proven, now)],
+                proofs: vec![tx.new_proof(proven, passkey, now).await?],
                 belongs_to,
                 replaces: last,
             };
@@ -118,21 +128,27 @@ impl Sessions for Store {
         &self,
         person: PersonId,
         session: SessionId,
-        proven: Proven,
+        proven: impl Into<JustShown<Proven>> + Send,
         cookie_hash: [u8; 32],
         now: OffsetDateTime,
     ) -> Result<Option<SessionId>> {
+        let shown = proven.into();
+        let (proven, version, passkey) = (shown.what, shown.version, shown.passkey.as_deref());
         self.as_person(person, |mut tx| async move {
             // Nobody who opens an app with the old session is caught halfway: they are done, or they wait
             // for the new one.
             hold(person).fetch_optional(tx.connection()).await?;
+            if !tx.still_counts(version).await? {
+                return Ok((tx, None));
+            }
             // Of several at once, the others waited there, and now find it revoked.
             let (old, belongs_to) = tx.open_session(session, now).await?;
             let Some(old) = old.filter(|_| proven.counts_in(&belongs_to)) else {
                 return Ok((tx, None));
             };
+            let proof = tx.new_proof(proven, passkey, now).await?;
             let new = New {
-                proofs: old.stepped_up(proven, &belongs_to, now),
+                proofs: old.stepped_up(proof, &belongs_to, now),
                 belongs_to,
                 replaces: Some(session),
             };
@@ -253,6 +269,16 @@ struct New {
     proofs: Vec<ProofRow>,
     belongs_to: Vec<RulesRow>,
     replaces: Option<SessionId>,
+}
+
+/// Why nobody signs in with something that was shown before it was taken away: it is not theirs now.
+fn is_gone(by: SignedInBy) -> SignInRefusal {
+    match by {
+        SignedInBy::Passkey => SignInRefusal::PasskeyUnknown,
+        SignedInBy::Password => SignInRefusal::PasswordWrong,
+        SignedInBy::EmailCode => SignInRefusal::EmailCodeWrong,
+        SignedInBy::OutsideLogin(_) => SignInRefusal::NotAMember,
+    }
 }
 
 /// Whether the person is not disabled, which holds until the transaction ends. See
@@ -453,6 +479,27 @@ impl Tx<AsPerson> {
         Ok(enabled.unwrap_or(false))
     }
 
+    /// What they have just shown. `passkey` is the id by which their device knows it, if it was one.
+    async fn new_proof(
+        &mut self,
+        proven: Proven,
+        passkey: Option<&[u8]>,
+        now: OffsetDateTime,
+    ) -> Result<ProofRow> {
+        let mut proof = ProofRow::new(proven, now);
+        if let Some(passkey) = passkey {
+            proof.passkey = sqlx::query_scalar(
+                "SELECT id FROM passkeys WHERE person_id = $1 AND credential_id = $2
+                    AND passkey_domain = (SELECT passkey_domain FROM issuers)",
+            )
+            .bind(self.person())
+            .bind(passkey)
+            .fetch_optional(self.connection())
+            .await?;
+        }
+        Ok(proof)
+    }
+
     /// The person's session as it is, whether it is over or not.
     pub(crate) async fn session_row(&mut self, id: SessionId) -> Result<Option<SessionRow>> {
         // Each request to an app behind a front check asks this, so it is one question: a row for each
@@ -460,7 +507,8 @@ impl Tx<AsPerson> {
         let rows = sqlx::query(
             "SELECT p.disabled_at, s.revoked_at, s.expires_at, s.last_seen_at,
                 s.idle_seconds AS session_idle, n.organizations, n.last_seen, n.idle,
-                f.method, f.organization_id, f.proven_at, f.idle_seconds, f.idle_by, f.idle_by_seconds
+                f.method, f.organization_id, f.passkey_id, f.proven_at, f.idle_seconds, f.idle_by,
+                f.idle_by_seconds
             FROM sessions s JOIN people p ON p.id = s.person_id
             CROSS JOIN LATERAL (
                 SELECT array_agg(organization_id) AS organizations,
@@ -569,8 +617,8 @@ impl Tx<AsPerson> {
             sqlx::query(
                 "INSERT INTO session_proofs
                     (id, session_id, person_id, method, organization_id, proven_at, idle_seconds,
-                    idle_by, idle_by_seconds)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                        idle_by, idle_by_seconds, passkey_id)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
             )
             .bind(Uuid::now_v7())
             .bind(id.as_uuid())
@@ -581,6 +629,7 @@ impl Tx<AsPerson> {
             .bind(whole_seconds(proof.idle))
             .bind(idle_by)
             .bind(idle_by_seconds)
+            .bind(proof.passkey)
             .execute(self.connection())
             .await?;
         }
@@ -603,7 +652,7 @@ impl Tx<AsPerson> {
     }
 
     /// The session, or the one that took its place, and holds it. None when it has ended.
-    async fn last_session(&mut self, mut id: SessionId) -> Result<Option<SessionId>> {
+    pub(crate) async fn last_session(&mut self, mut id: SessionId) -> Result<Option<SessionId>> {
         while let Some(revoked) = self.lock_session(id).await? {
             if !revoked {
                 return Ok(Some(id));
@@ -806,6 +855,7 @@ fn proof(row: &PgRow) -> Result<ProofRow, SqlError> {
     let idle_by = idle_by.into_iter().map(OrganizationId::from_uuid);
     Ok(ProofRow {
         proven: proven(&name, organization.map(OrganizationId::from_uuid))?,
+        passkey: row.try_get("passkey_id")?,
         at: row.try_get("proven_at")?,
         idle: seconds(row.try_get("idle_seconds")?),
         idle_by: idle_by

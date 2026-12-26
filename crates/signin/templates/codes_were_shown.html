@@ -1,0 +1,11 @@
+{% extends "door.html" %}
+{% block script %}{% endblock %}
+{% block title %}Your recovery codes were shown{% endblock %}
+{% block question %}Your recovery codes were shown{% endblock %}
+{% block more %}<p class="lede">Hallkeep shows them once, when it makes them, and keeps nothing that it could show again.</p>{% endblock %}
+{% block note %}Nothing was changed just now.{% endblock %}
+{% block answer %}
+<p class="big">If you wrote them down, they work, and you are done.</p>
+<div class="stack"><a class="b yes" href="{{ next }}">I have written them down</a></div>
+<form class="other" method="post" action="{{ frame.issuer }}/ways-in/recovery-codes"><input type="hidden" name="form" value="{{ frame.form }}"><input type="hidden" name="replaces" value="{{ replaces }}"><p>If you did not, make new ones. They take the place of those.</p><div class="stack"><button class="b">Make new recovery codes</button></div></form>
+{% endblock %}

@@ -7,9 +7,10 @@ use axum::body::Body;
 use axum::http::Method;
 use futures_util::stream;
 use hallkeep_core::{
-    Acting, Actor, AppId, ApprovalId, Change, Entry, EntryFilter, EntryId, Event, GroupId, Holder,
-    KeyId, Listed, MembershipId, Mention, Named, NotAllowed, OrganizationId, Page, Permission,
-    PlanId, Proven, RequestFault, SecondStep, SignInRefusal, Through, ToldApp, decide_inside,
+    Acting, Actor, AppId, ApprovalId, Change, CodesGone, Entry, EntryFilter, EntryId, Event,
+    GroupId, Holder, KeyId, Listed, MembershipId, Mention, Named, NotAllowed, OrganizationId, Page,
+    Permission, PlanId, Proven, RequestFault, SecondStep, SignInRefusal, Through, ToldApp,
+    decide_inside,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -419,6 +420,9 @@ fn did(event: &Event) -> String {
             match why {
                 SignInRefusal::PasskeyUnknown => "the passkey is not known",
                 SignInRefusal::PasskeyFailed => "the passkey's answer was wrong",
+                SignInRefusal::PasswordWrong => "the password was wrong",
+                SignInRefusal::EmailCodeWrong => "the code from the email was wrong or had run out",
+                SignInRefusal::SecondStepWrong => "the code of the second step was wrong",
                 SignInRefusal::PersonDisabled => "their sign-in is turned off",
                 SignInRefusal::NotAMember =>
                     "they are no member of the organization whose login it was",
@@ -588,6 +592,20 @@ fn did(event: &Event) -> String {
         Event::SecondStepSet => "set up a second step".to_owned(),
         Event::SecondStepRemoved => "removed their second step".to_owned(),
         Event::RecoveryCodesMade => "made new recovery codes".to_owned(),
+        Event::RecoveryCodesRemoved { why } => {
+            let why = match why {
+                CodesGone::StepRemoved => "removed their second step",
+                CodesGone::Recovered => "came back by a recovery",
+                CodesGone::Joined => {
+                    "joined another organization and did not say that they are theirs"
+                }
+            };
+            format!("lost their recovery codes, because they {why}")
+        }
+        Event::SignedOutElsewhere => {
+            "was signed out on their other devices, because they joined another organization"
+                .to_owned()
+        }
         Event::RecoveryStarted { member } => format!("started a recovery for {}", member.name),
         Event::Recovered => "came back by a recovery".to_owned(),
         // 13
@@ -605,6 +623,9 @@ fn did(event: &Event) -> String {
         }
         Event::AddressTakenBack { member } => {
             format!("took back that the address is {}'s", member.name)
+        }
+        Event::AddressGivenUp { address } => {
+            format!("said that {address} is not theirs any more")
         }
         Event::MailSettingsChanged { changes } => {
             format!("changed {} of the mail settings", fields(changes))

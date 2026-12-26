@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use hallkeep_core::{
-    Failure, KeyRefused, MOST_KEYS, MOST_KEYS_OF_AGENT, Missing, NotAllowed, Permission, Reason,
-    Role, Thing,
+    Failure, KeyRefused, LETTERS_TO_ONE_IN_A_DAY, MOST_KEYS, MOST_KEYS_OF_AGENT, Missing,
+    NotAllowed, Permission, Reason, Role, Thing,
 };
 use serde::Serialize;
 use time::OffsetDateTime;
@@ -59,6 +59,7 @@ codes! {
     NotPermitted "not_permitted" FORBIDDEN "The caller's role does not allow this",
     RoleAboveOwn "role_above_own" FORBIDDEN "This is about a role above the caller's",
     LastOwner "last_owner" CONFLICT "An organization always has an owner",
+    OwnRecovery "own_recovery" FORBIDDEN "Nobody starts their own recovery",
     TooManyRequests "too_many_requests" TOO_MANY_REQUESTS "Too many requests",
 
     // What is asked for.
@@ -510,6 +511,11 @@ impl From<NotAllowed> for Problem {
                 "This is the last owner who can sign in by the organization's rules, and there is always one.",
                 "Make someone else an owner first, who has what the sign-in rules ask for. If there is another owner, they have to add it, such as a passkey.",
             ),
+            NotAllowed::OwnRecovery => Self::new(
+                Code::OwnRecovery,
+                "Starting a recovery says that someone else knows the person, and takes the place of their second step. A key counts as whoever made it.",
+                "Ask another admin of the organization to start it. If there is none, whoever runs Hallkeep can make a link for an owner with \"hallkeep recover-owner\".",
+            ),
         }
     }
 }
@@ -658,6 +664,14 @@ impl From<Failure> for Problem {
                 "End those it does not use any more, or choose another name to make a new agent. \"GET /api/v1/organizations/{organization}/keys\" lists them, with when each was used last.",
             )
             .as_problem(),
+            Failure::TooManyRecoveries => Self {
+                retry_after: Some(60 * 60),
+                ..Self::new(
+                    Code::TooManyLetters,
+                    format!("{LETTERS_TO_ONE_IN_A_DAY} letters were asked for within a day for this person, which is the most there can be. No recovery was started."),
+                    "Ask them to look for the letter where unwanted mail goes, and go on tomorrow. If nothing comes, whoever runs Hallkeep can make a link for an owner with \"hallkeep recover-owner\".",
+                )
+            },
             Failure::TooMuchToRead => Self::new(
                 Code::TooMuchToRead,
                 "Hallkeep stopped looking after a second. Nothing is wrong with what was asked, but there is too much to look through.",

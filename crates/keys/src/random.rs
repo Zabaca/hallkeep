@@ -47,7 +47,7 @@ const FORM: &[u8] = b"hallkeep form";
 const REFRESH: &[u8] = b"hallkeep refresh";
 
 /// Letters and digits that are not taken for one another when read aloud: Crockford's base 32.
-const REFERENCE_LETTERS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+pub(crate) const REFERENCE_LETTERS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 /// A token as whoever it is for has it. Only its hash is stored.
 pub struct RandomToken(Zeroizing<String>);

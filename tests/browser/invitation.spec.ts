@@ -2,22 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import type { Browser, Page } from "@playwright/test";
 import { App } from "./app.ts";
 import { Device, linkIn } from "./device.ts";
-import { expect, Hallkeep, setUp, test as base } from "./hallkeep.ts";
-import { Post } from "./post.ts";
-
-const test = base.extend<{ post: Post }>({
-  // biome-ignore lint/correctness/noEmptyPattern: Playwright reads what is asked for from here.
-  post: async ({}, use) => {
-    const post = await Post.open();
-    await use(post);
-    post.close();
-  },
-  hallkeep: async ({ post }, use) => {
-    const hallkeep = await Hallkeep.start(post.settings);
-    await use(hallkeep);
-    await hallkeep.stop();
-  },
-});
+import { expect, type Hallkeep, setUp, test } from "./hallkeep.ts";
 
 /** Another person at a device of their own. */
 async function somebody(browser: Browser): Promise<Page> {
@@ -38,7 +23,6 @@ async function anApp(hallkeep: Hallkeep): Promise<App> {
 
 test("a letter brings somebody in and to an app within two minutes", async ({
   hallkeep,
-  post,
   device: _,
   page,
   browser,
@@ -48,7 +32,7 @@ test("a letter brings somebody in and to an app within two minutes", async ({
 
   const began = Date.now();
   hallkeep.run("person", "invite", "sam@example.com", "--group", "staff");
-  const link = await post.linkTo("sam@example.com");
+  const link = await hallkeep.mailbox.invitation("sam@example.com");
   const sams = await somebody(browser);
   await sams.goto(link);
   await expect(sams.getByRole("heading", { level: 1 })).toHaveText("Join Northwind Dental");
@@ -73,7 +57,6 @@ test("a letter brings somebody in and to an app within two minutes", async ({
 
 test("someone of another organization joins as who they are, and opens an app", async ({
   hallkeep,
-  post,
   device: _,
   page,
   browser,
@@ -91,7 +74,7 @@ test("someone of another organization joins as who they are, and opens an app", 
   await kims.goto(`${hallkeep.address}/apps`);
   await kims.getByRole("button", { name: "Sign out" }).click();
   hallkeep.run("person", "invite", "kim@example.com", "--group", "staff");
-  await kims.goto(await post.linkTo("kim@example.com"));
+  await kims.goto(await hallkeep.mailbox.invitation("kim@example.com"));
   await kims.getByText("I sign in here already").click();
   await kims.getByRole("button", { name: "Sign in to join" }).click();
   await kims.getByRole("button", { name: "Use your passkey" }).click();
@@ -105,6 +88,113 @@ test("someone of another organization joins as who they are, and opens an app", 
   const [people] = await hallkeep.database`SELECT count(*)::int AS count FROM people`;
   expect(people?.count).toBe(2);
   app.stop();
+});
+
+test("somebody new joins with a password where no passkey counts", async ({
+  hallkeep,
+  device: _,
+  page,
+  browser,
+}) => {
+  await setUp(hallkeep, page);
+  hallkeep.manage();
+  hallkeep.run("person", "invite", "sam@example.com");
+  const rules = { methods: ["password"], second_step: false };
+  await hallkeep.database`UPDATE organizations SET rules = ${hallkeep.database.json(rules)}`;
+  const sams = await (await browser.newContext()).newPage();
+  await sams.goto(await hallkeep.mailbox.invitation("sam@example.com"));
+  await expect(sams.getByRole("button", { name: "Make your passkey" })).toHaveCount(0);
+  await sams.getByRole("link", { name: "Set a password to join" }).click();
+  await sams.getByLabel("Your name").fill("Sam Ito");
+  await expect(sams.getByLabel("You sign in with")).toHaveValue("sam@example.com");
+  await sams.getByLabel("Your new password").fill("sam@example.com");
+  await sams.keyboard.press("Enter");
+  // What they typed as their name is still there.
+  await expect(sams.getByText("This is little more than your name")).toBeVisible();
+  await expect(sams.getByLabel("Your name")).toHaveValue("Sam Ito");
+  await sams.getByLabel("Your new password").fill("seven green boats");
+  await sams.keyboard.press("Enter");
+  await expect(sams).toHaveURL(`${hallkeep.address}/apps`);
+  await sams.getByRole("button", { name: "Sign out" }).click();
+  await sams.goto(`${hallkeep.address}/sign-in/password`);
+  await sams.getByLabel("Your email address").fill("sam@example.com");
+  await sams.getByLabel("Your password").fill("seven green boats");
+  await sams.keyboard.press("Enter");
+  await expect(sams).toHaveURL(`${hallkeep.address}/apps`);
+});
+
+/** Somebody who has another passkey, a password and an address, and is invited elsewhere. */
+async function withMore(hallkeep: Hallkeep): Promise<string> {
+  const db = hallkeep.database;
+  hallkeep.run("vouch", "robin@example.com", "--yes");
+  const made = hallkeep.run("organization", "create", "Southwind", "--owner", "work@example.com");
+  await db`INSERT INTO passkeys (id, person_id, passkey_domain, credential_id, credential, name, last_used_at)
+    SELECT gen_random_uuid(), person_id, passkey_domain, 'another', '{}', 'Office laptop', now()
+    FROM passkeys`;
+  await db`INSERT INTO passwords (person_id, hash, changed_at)
+    SELECT DISTINCT person_id, 'none', now() - interval '1 day' FROM passkeys`;
+  await db`INSERT INTO sessions (id, person_id, cookie_hash, expires_at)
+    SELECT gen_random_uuid(), person_id, pg_catalog.sha256('elsewhere'::bytea), expires_at
+    FROM sessions`;
+  return linkIn(made);
+}
+
+test("whoever joins ticks what is theirs, and reads what stops working", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  await setUp(hallkeep, page);
+  const db = hallkeep.database;
+  await page.goto(await withMore(hallkeep));
+  // The passkey that they have just made is not among them.
+  await expect(page.getByRole("checkbox")).toHaveCount(3);
+  const laptop = page.getByRole("checkbox", { name: /^Office laptop/ });
+  const password = page.getByRole("checkbox", { name: /^The password/ });
+  const address = page.getByRole("checkbox", { name: /^robin@example.com/ });
+  for (const box of [laptop, password, address]) await expect(box).not.toBeChecked();
+  await expect(page.getByText("On your other devices you sign in again.")).toBeVisible();
+  await password.check();
+  await page.getByRole("button", { name: "Join as Robin Vega" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("This stops working");
+  await expect(page.getByRole("listitem")).toHaveCount(2);
+  await expect(page).toHaveTitle("This stops working");
+  // They forgot one, and go back.
+  await page.getByRole("button", { name: "Back" }).click();
+  await expect(password).toBeChecked();
+  await expect(laptop).not.toBeChecked();
+  await address.check();
+  await page.getByRole("button", { name: "Join as Robin Vega" }).click();
+  await expect(page.getByRole("listitem")).toHaveCount(1);
+  await expect(page.getByRole("listitem")).toContainText("Office laptop");
+  await page.getByRole("button", { name: "Go on" }).click();
+  await expect(page).toHaveURL(new RegExp(`^${hallkeep.address}/console`));
+  const [left] = await db`SELECT (SELECT count(*)::int FROM passkeys) AS passkeys,
+    (SELECT count(*)::int FROM passwords) AS passwords,
+    (SELECT count(verified_at)::int FROM person_emails) AS addresses`;
+  expect(left).toEqual({ passkeys: 1, passwords: 1, addresses: 1 });
+});
+
+test("whoever is left with nothing makes a passkey to join", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  await setUp(hallkeep, page);
+  const db = hallkeep.database;
+  const link = await withMore(hallkeep);
+  await db`UPDATE organizations SET rules = ${db.json({ methods: ["passkey", "password"], second_step: false })}`;
+  await db`DELETE FROM passkeys`;
+  await page.goto(link);
+  await page.getByRole("button", { name: "Join as Robin Vega" }).click();
+  await expect(page.getByText("You need a passkey to get in from then on.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Go on" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Make a passkey and join" }).click();
+  await expect(page).toHaveURL(new RegExp(`^${hallkeep.address}/console`));
+  const [left] = await db`SELECT (SELECT count(*)::int FROM passkeys) AS passkeys,
+    (SELECT count(*)::int FROM passwords) AS passwords,
+    (SELECT count(verified_at)::int FROM person_emails) AS addresses`;
+  expect(left).toEqual({ passkeys: 1, passwords: 0, addresses: 0 });
 });
 
 for (const colorScheme of ["light", "dark"] as const) {
@@ -126,8 +216,17 @@ for (const colorScheme of ["light", "dark"] as const) {
         expect(over, where).toBe(0);
       };
       await setUp(hallkeep, page);
+      await page.goto(await withMore(hallkeep));
+      await fits(page, "for someone who is asked what is theirs");
+      await hallkeep.database`INSERT INTO person_emails (id, person_id, address, verified_at)
+        SELECT gen_random_uuid(), id, 'late@example.com', now() FROM people`;
+      await page.getByRole("button", { name: "Join as Robin Vega" }).click();
+      await expect(page.getByText("Something here is new")).toBeVisible();
+      await fits(page, "something is new");
+      await page.getByRole("button", { name: "Join as Robin Vega" }).click();
+      await fits(page, "what stops working");
       const long = `${"a-very-long-name".repeat(3)}@${"department.".repeat(5)}example.com`;
-      const made = hallkeep.run("organization", "create", "Southwind", "--owner", long);
+      const made = hallkeep.run("organization", "create", "Eastwind", "--owner", long);
       const link = linkIn(made);
       await page.goto(link);
       await page.getByText("I am not Robin Vega").click();
@@ -150,9 +249,9 @@ for (const colorScheme of ["light", "dark"] as const) {
       hallkeep.run("person", "end", "sam@example.com");
       await other.goto(invite());
       await expect(other.getByRole("button", { name: "Sign in to join" })).toBeVisible();
-      await expect(other.getByLabel("Your name")).toBeHidden();
+      await expect(other.getByLabel("Your name")).toHaveCount(0);
       await fits(other, "for somebody who comes back");
-      await other.getByText("I cannot sign in that way any more").click();
+      await other.getByText("I am new here, or cannot sign in that way any more").click();
       await expect(other.getByLabel("Your name")).toBeVisible();
       await fits(other, "for somebody who comes back without their passkey");
     });

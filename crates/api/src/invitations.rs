@@ -5,7 +5,7 @@ use hallkeep_core::{
     GroupId, INVITATION_LASTS, Invitation, InvitationFailure, InvitationFilter, InvitationId,
     InvitationKind, InvitationState, LETTERS_TO_ONE_IN_A_DAY, Letter, Made, Mail, MailRoute,
     MemberChange, MembershipId, Named, NewInvitation, NewLink, NotSentWhy, OPEN_INVITATIONS,
-    Permission, Role, Sending, Thing, Through, Whose, day_and_time,
+    Permission, Role, Sending, Thing, Through, Whose, could_be_a_link, day_and_time,
 };
 use hallkeep_keys::{RandomToken, TokenKind, letter, own_letter};
 use serde::Serialize;
@@ -230,6 +230,8 @@ pub struct InvitationMade {
 #[schema(example = json!({ "address": "robin@example.com", "name": "Robin Vega", "groups": ["staff"] }))]
 #[allow(dead_code, reason = "it describes what `invite` reads")]
 pub struct PersonToInvite {
+    /// Plain letters before the @. A domain in another alphabet is kept and shown as `xn--`, so that no
+    /// address looks like somebody else's. Look at the answer for the one that was taken.
     #[schema(max_length = 254)]
     address: String,
     /// What to call them until they say it themselves.
@@ -267,7 +269,7 @@ pub struct PersonToChange {
     #[schema(max_length = 200, nullable = false)]
     name: Option<String>,
     /// Apps are told it once the person has shown that it is theirs. Until then they are told the first
-    /// address that the person has shown, or none.
+    /// address that the person has shown, or none. A domain in another alphabet is kept and shown as `xn--`.
     #[schema(max_length = 254, nullable = false)]
     address: Option<String>,
 }
@@ -335,16 +337,7 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
             Ok,
         )
     });
-    let address = query.may("address", |value| {
-        let address = text(value)?;
-        if address.contains('\0') {
-            return wrong(
-                "This is not an address.",
-                "Give one such as robin@example.com.",
-            );
-        }
-        Ok(address.to_owned())
-    });
+    let address = query.may("address", rules::mail_address);
     query.done(Some(()))?;
     let filter = InvitationFilter { state, address };
     let found = call.storage.invitations(&call.by, &filter, page, call.now);
@@ -429,30 +422,6 @@ async fn link<S: Storage>(call: &Call<S>, to: &str, send: Option<bool>) -> Resul
     })
 }
 
-/// Whether a mail program could make a link of something in it, which it does with whatever looks like an
-/// address: `https://...`, `robin@example.com` and also `example.com` alone. A telephone makes one of a
-/// number that it could call.
-fn could_be_a_link(text: &str) -> bool {
-    // Some programs take the others for a dot.
-    let mut parts = text.split(['.', '\u{2024}', '\u{3002}', '\u{ff0e}', '\u{ff61}']);
-    let mut before = parts.next().unwrap_or_default();
-    let has_name = parts.any(|part| {
-        let joined = before.ends_with(|last: char| !last.is_whitespace());
-        before = part;
-        joined
-            && part
-                .chars()
-                .take(2)
-                .filter(|one| one.is_alphabetic())
-                .count()
-                == 2
-    });
-    let numbers = text.split(|one: char| !one.is_numeric() && !" -().+/".contains(one));
-    let mut long = numbers.map(|part| part.chars().filter(|one| one.is_numeric()).count());
-    let has_number = long.any(|digits| digits >= 7);
-    has_name || has_number || text.contains("://") || text.contains('@')
-}
-
 fn write<S>(
     call: &Call<S>,
     to: &str,
@@ -515,7 +484,11 @@ fn made(
         Note::new(
             "begins_again",
             format!("{} belonged here with this address and has left. If they sign in as they did then, that place begins again, with nothing but what this invitation gives.", left.name),
-            "Tell them to sign in with the passkey that they had. If they make a new one, your apps take them for somebody new, and whoever runs Hallkeep has to say again whose the address is.",
+            if is_by_hand {
+                "If it is the same person, tell them to sign in as they did then. Otherwise your apps take them for somebody new, and whoever runs Hallkeep has to say again whose the address is."
+            } else {
+                "If it is the same person, tell them to sign in as they did then. Otherwise your apps take them for somebody new."
+            },
         )
     });
     InvitationMade {
@@ -598,11 +571,16 @@ async fn change_person<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem>
         .change_person(&call.by, id, call.version, &change);
     let person = person.await.map_err(failed)?;
     // Said of every address: whether it is known to be theirs is not the organization's to learn here.
+    let fix = if call.post.has_server() {
+        "They have a code sent to it on the page about how they sign in, at /ways-in."
+    } else {
+        "Whoever runs Hallkeep can say that it is with \"hallkeep vouch\", if they belong to no other organization. Anybody else has to accept an invitation to it first."
+    };
     let shown = change.address.map(|address| {
         Note::new(
             "address_to_be_shown",
             format!("Apps are told {address} once they have shown that it is theirs, and see no address of them until then."),
-            "Whoever runs Hallkeep can say that it is with \"hallkeep vouch\", if they belong to no other organization. Anybody else has to accept an invitation to it first.",
+            fix,
         )
     });
     let version = person.version;
@@ -667,40 +645,6 @@ impl From<InvitationFailure> for Problem {
                     "Ask them to look where unwanted mail goes. To pass the link on by hand, use \"send\": false.",
                 )
             },
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn what_a_mail_program_makes_a_link_of_is_known() {
-        for link in [
-            "https://evil.example.com",
-            "ftp://x",
-            "Pay at evil.example",
-            "evil.example/pay",
-            "Northwind (evil.example)",
-            "www.evil",
-            "robin@localhost",
-            "Call 1 800 555 0100",
-            "evil\u{3002}example",
-        ] {
-            assert!(could_be_a_link(link), "{link}");
-        }
-        for name in [
-            "Northwind Dental",
-            "Dr. Vega & Co.",
-            "J.R. Vega",
-            "No. 5",
-            "Open 9.30 to 17.00",
-            "\u{6771}\u{4eac}",
-            "...",
-            "",
-        ] {
-            assert!(!could_be_a_link(name), "{name}");
         }
     }
 }

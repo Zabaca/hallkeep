@@ -47,6 +47,7 @@ mod organization;
 mod people;
 mod plans;
 mod problem;
+mod recovery;
 mod route;
 mod rules;
 mod shown;
@@ -146,6 +147,7 @@ pub fn table<S: Storage>() -> Vec<Route<S>> {
         plans::routes(),
         approvals::routes(),
         explain::routes(),
+        recovery::routes(),
     ]
     .into_iter()
     .flatten()

@@ -1,5 +1,7 @@
 //! People as their organization knows them, which is by their memberships, and whoever is asking.
 
+use std::collections::BTreeSet;
+
 use hallkeep_core::{
     Acting, Actor, Event, GroupId, Invitation, InvitationId, Listed, Member, MemberChanged,
     MemberFilter, MembershipId, Mention, Named, NewLink, OrganizationId, Page, PersonId, Role,
@@ -103,15 +105,18 @@ pub struct Holder {
     pub shown_by: Vec<String>,
     /// They typed the address themselves, or accepted an invitation to it.
     pub gave_it: bool,
+    /// When they said that it is not theirs after all.
+    pub gave_it_up_at: Option<OffsetDateTime>,
 }
 
 /// What came of saying that an address is somebody's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Vouched {
-    /// It would be this one's. Nothing was changed, because it was only asked.
-    Would(Holder),
-    /// It counts as theirs from now on.
-    Now(Holder),
+    /// It would be the first one's. Nothing was changed, because it was only asked. The other has shown that
+    /// it is theirs, belongs to no organization now, and would lose it.
+    Would(Holder, Option<Holder>),
+    /// It counts as the first one's from now on, and no longer as the other's.
+    Now(Holder, Option<Holder>),
     /// They have shown it before, or somebody vouched for it.
     Before(Holder),
     /// It was not said of whom, and these have it.
@@ -121,7 +126,10 @@ pub enum Vouched {
     /// Only an organization shows it of these, who belong to others too. Its admins would decide what
     /// counts as theirs there.
     OnlyShown(Vec<Holder>),
-    /// Somebody else has shown that it is theirs, who belongs to no organization now.
+    /// Somebody has shown that it is theirs who belongs to no organization and is disabled. They keep it, as
+    /// they do when somebody new is invited to it.
+    Disabled(Holder),
+    /// Somebody else has shown at the same moment that it is theirs.
     Another,
 }
 
@@ -129,7 +137,9 @@ pub enum Vouched {
 struct Candidate {
     person: PersonId,
     is_verified: bool,
+    is_disabled: bool,
     gave_it: bool,
+    gave_it_up_at: Option<OffsetDateTime>,
     places: Vec<HeldPlace>,
 }
 
@@ -156,13 +166,19 @@ impl Candidate {
                 .map(|place| place.organization.name.clone())
                 .collect(),
             gave_it: self.gave_it,
+            gave_it_up_at: self.gave_it_up_at,
         }
     }
 
+    fn belongs(&self) -> bool {
+        self.places.iter().any(|place| !place.has_left)
+    }
+
     /// Whether the operator's word is enough. An address that only an organization shows is what its admins
-    /// say, and a verified one counts everywhere: so no other organization may be opened by it.
+    /// say, and a verified one counts everywhere: so no other organization may be opened by it. One that
+    /// they gave up came from them once, and the operator is told to ask them.
     fn can_be_vouched_for(&self) -> bool {
-        self.is_verified || self.gave_it || self.places.len() == 1
+        self.is_verified || self.gave_it || self.gave_it_up_at.is_some() || self.places.len() == 1
     }
 }
 
@@ -230,8 +246,12 @@ impl Store {
             if let Some(name) = organization {
                 all.retain(|one| one.places.iter().any(|at| at.organization.name == name));
             }
-            let (all, only_shown): (Vec<_>, Vec<_>) =
+            let (mut all, only_shown): (Vec<_>, Vec<_>) =
                 all.into_iter().partition(Candidate::can_be_vouched_for);
+            // Whoever gave it up is not in the way of somebody who did not.
+            if all.iter().any(|one| one.gave_it_up_at.is_none()) {
+                all.retain(|one| one.gave_it_up_at.is_none());
+            }
             let one = match all.as_slice() {
                 [] if !only_shown.is_empty() => {
                     let shown = only_shown.iter().map(Candidate::shown).collect();
@@ -247,13 +267,23 @@ impl Store {
             if one.is_verified {
                 return Ok((tx, Vouched::Before(one.shown())));
             }
+            // If anybody, somebody who belongs nowhere: of the others, whoever has shown it is the one.
+            let from = tx.who_has_shown(address).await?;
+            if let Some(from) = from.as_ref().filter(|from| from.is_disabled) {
+                return Ok((tx, Vouched::Disabled(from.shown())));
+            }
             if !is_sure {
-                return Ok((tx, Vouched::Would(one.shown())));
+                let from = from.as_ref().map(Candidate::shown);
+                return Ok((tx, Vouched::Would(one.shown(), from)));
             }
             // They may be joining another organization at this moment. Nobody does from here on.
-            let mut own = tx.as_person(one.person).await?;
-            hold(one.person).fetch_optional(own.connection()).await?;
-            let mut tx = own.enter(System::Operator).await?;
+            let both = from.iter().map(|from| from.person).chain([one.person]);
+            for person in both.collect::<BTreeSet<_>>() {
+                let mut own = tx.as_person(person).await?;
+                hold(person).fetch_optional(own.connection()).await?;
+                tx = own.enter(System::Operator).await?;
+            }
+            let gave_it_up_at = one.gave_it_up_at;
             let now_there = tx.places_with(address, false).await?;
             let now_there = now_there.into_iter().find(|now| now.person == one.person);
             let one = match &now_there {
@@ -261,13 +291,34 @@ impl Store {
                 Some(now) => return Ok((tx, Vouched::OnlyShown(vec![now.shown()]))),
                 None => return Ok((tx, Vouched::Nobody)),
             };
+            if one.gave_it_up_at != gave_it_up_at {
+                let from = from.as_ref().map(Candidate::shown);
+                return Ok((tx, Vouched::Would(one.shown(), from)));
+            }
+            let from_now = tx.who_has_shown(address).await?;
+            let is_same = from_now.as_ref().map(|now| now.person) == from.map(|from| from.person);
+            if !is_same || from_now.iter().any(Candidate::belongs) {
+                return Ok((tx, Vouched::Another));
+            }
+            if let Some(from) = from_now.as_ref().filter(|from| from.is_disabled) {
+                return Ok((tx, Vouched::Disabled(from.shown())));
+            }
+            if let Some(from) = &from_now {
+                let own = tx.as_person(from.person).await?;
+                let own = own.take_back(address, None, now).await?;
+                tx = own.enter(System::Operator).await?;
+                let event = |member| Event::AddressTakenBack { member };
+                tx = tx.record_of(from, event).await?;
+            }
             let mut own = tx.as_person(one.person).await?;
-            own.has_address(address, false).await?;
+            // They told the operator that it is theirs after all.
+            own.has_address(address, one.gave_it_up_at.is_some())
+                .await?;
             let mut tx = own.enter(System::Operator).await?;
             sqlx::query(
                 "UPDATE person_emails SET verified_at = $3 WHERE verified_at IS NULL AND id = (
                     SELECT id FROM person_emails WHERE person_id = $1
-                        AND lower(address COLLATE \"C\") = lower($2 COLLATE \"C\")
+                        AND address_key = lower($2 COLLATE \"C\")
                     ORDER BY id LIMIT 1)",
             )
             .bind(one.person.as_uuid())
@@ -277,7 +328,8 @@ impl Store {
             .await?;
             let event = |member| Event::AddressVouched { member };
             let tx = tx.record_of(one, event).await?;
-            Ok((tx, Vouched::Now(one.shown())))
+            let from = from_now.as_ref().map(Candidate::shown);
+            Ok((tx, Vouched::Now(one.shown(), from)))
         });
         match vouched.await {
             Err(Error::Taken(Taken::Address)) => Ok(Vouched::Another),
@@ -287,17 +339,21 @@ impl Store {
 
     /// Takes back that an address counts as somebody's, whether it was vouched for or a letter showed it,
     /// and says whose it was. Also from someone who has left, who would keep it from whoever it belongs to.
-    pub async fn take_back_address(&self, address: &str) -> Result<Option<Holder>> {
+    pub async fn take_back_address(
+        &self,
+        address: &str,
+        now: OffsetDateTime,
+    ) -> Result<Option<Holder>> {
         self.system(System::Operator, |mut tx| async move {
-            let all = tx.places_with(address, true).await?;
-            let Some(one) = all.iter().find(|one| one.is_verified) else {
+            let Some(one) = tx.who_has_shown(address).await? else {
                 return Ok((tx, None));
             };
             let mut own = tx.as_person(one.person).await?;
-            own.take_back(address).await?;
+            hold(one.person).fetch_optional(own.connection()).await?;
+            let own = own.take_back(address, None, now).await?;
             let tx = own.enter(System::Operator).await?;
             let event = |member| Event::AddressTakenBack { member };
-            let tx = tx.record_of(one, event).await?;
+            let tx = tx.record_of(&one, event).await?;
             Ok((tx, Some(one.shown())))
         })
         .await
@@ -313,7 +369,7 @@ impl Tx<System> {
         event: impl Fn(Named<MembershipId>) -> Event,
     ) -> Result<Self> {
         let mut tx = self;
-        let belongs = one.places.iter().any(|place| !place.has_left);
+        let belongs = one.belongs();
         for place in &one.places {
             if belongs && place.has_left {
                 continue;
@@ -337,24 +393,34 @@ impl Tx<System> {
         Ok(all)
     }
 
+    /// Whoever has shown that it is theirs, also when they have left.
+    async fn who_has_shown(&mut self, address: &str) -> Result<Option<Candidate>> {
+        let all = self.places_with(address, true).await?;
+        Ok(all.into_iter().find(|one| one.is_verified))
+    }
+
     /// The same with every place of theirs, and with those that they have left if that is asked for.
     async fn places_with(&mut self, address: &str, with_left: bool) -> Result<Vec<Candidate>> {
         let rows = sqlx::query(
             "SELECT m.person_id, m.id AS member_id, m.name::text AS member_name,
                 o.id, o.name::text, o.title::text,
-                lower(m.address COLLATE \"C\") = lower($1 COLLATE \"C\") AS shows_it,
+                m.address_key = lower($1 COLLATE \"C\") AS shows_it,
                 m.ended_at IS NOT NULL AS has_left,
                 EXISTS (SELECT FROM person_emails g WHERE g.person_id = m.person_id
-                    AND lower(g.address COLLATE \"C\") = lower($1 COLLATE \"C\") AND g.given) AS gave_it,
+                    AND g.address_key = lower($1 COLLATE \"C\") AND g.given) AS gave_it,
                 EXISTS (SELECT FROM person_emails v WHERE v.person_id = m.person_id
-                    AND lower(v.address COLLATE \"C\") = lower($1 COLLATE \"C\")
-                    AND v.verified_at IS NOT NULL) AS is_verified
+                    AND v.address_key = lower($1 COLLATE \"C\")
+                    AND v.verified_at IS NOT NULL) AS is_verified,
+                (SELECT max(u.given_up_at) FROM person_emails u WHERE u.person_id = m.person_id
+                    AND u.address_key = lower($1 COLLATE \"C\")) AS gave_it_up_at,
+                EXISTS (SELECT FROM people p WHERE p.id = m.person_id
+                    AND p.disabled_at IS NOT NULL) AS is_disabled
             FROM memberships m JOIN organizations o ON o.id = m.organization_id
             WHERE (m.ended_at IS NULL OR $2) AND m.person_id IN (
                 SELECT person_id FROM person_emails
-                WHERE lower(address COLLATE \"C\") = lower($1 COLLATE \"C\")
+                WHERE address_key = lower($1 COLLATE \"C\")
                 UNION SELECT person_id FROM memberships
-                WHERE lower(address COLLATE \"C\") = lower($1 COLLATE \"C\") AND ended_at IS NULL)
+                WHERE address_key = lower($1 COLLATE \"C\") AND ended_at IS NULL)
             ORDER BY m.person_id, o.name",
         )
         .bind(address)
@@ -378,7 +444,9 @@ impl Tx<System> {
                 None => all.push(Candidate {
                     person,
                     is_verified: row.try_get("is_verified")?,
+                    is_disabled: row.try_get("is_disabled")?,
                     gave_it: row.try_get("gave_it")?,
+                    gave_it_up_at: row.try_get("gave_it_up_at")?,
                     places: vec![place],
                 }),
             }
@@ -395,7 +463,7 @@ impl Tx<InOrganization> {
     ) -> Result<Listed<Member>> {
         let rows = sqlx::query(select_members!(
             "AND ($2::uuid IS NULL OR m.id > $2)
-            AND ($4::text IS NULL OR lower(m.address COLLATE \"C\") = lower($4 COLLATE \"C\"))
+            AND ($4::text IS NULL OR m.address_key = lower($4 COLLATE \"C\"))
             AND ($5::uuid IS NULL OR EXISTS (SELECT FROM group_members i
                 WHERE i.organization_id = $1 AND i.group_id = $5 AND i.membership_id = m.id))
             AND ($6 OR m.ended_at IS NULL)

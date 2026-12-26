@@ -174,6 +174,9 @@ _Avoid_: Token
 An admin's offer of a membership, which becomes one when the person accepts. It is made to an address, and its link works once, for whoever has it, for as long as whoever made it may still give what it gives. When they may not, it is **suspended**: its link does nothing and its letter is not sent, until somebody sends it again.
 _Avoid_: Invite (as a noun), sign-up link
 
+**Address** (of a person):
+An email address in plain letters, the only way Hallkeep keeps, compares and shows one. A domain in another alphabet is written as `xn--`, however it was typed, and before the `@` no letter of another alphabet is taken. So no address looks like somebody else's.
+
 **Verified address**:
 An address that is known to be a person's: a link or a code that Hallkeep itself sent there came back, or the operator **vouched** for it. Only such an address is told to apps, and only the one that the organization shows through which the person came. The address that an organization shows of a member proves nothing by itself.
 _Avoid_: Confirmed email

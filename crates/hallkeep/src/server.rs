@@ -67,7 +67,7 @@ const READY_LIMIT: Duration = Duration::from_secs(2);
 /// How long a page waits for a lost database. Someone is looking at it.
 const PAGE_PATIENCE: Duration = Duration::from_secs(3);
 
-/// Everything Hallkeep answers.
+/// Everything Hallkeep answers. `sends_mail` says whether the installation has a mail server.
 pub fn router(
     store: &Store,
     address: PublicAddress,
@@ -77,6 +77,7 @@ pub fn router(
     post: Arc<dyn Postbox>,
     limits: Limits,
 ) -> Router {
+    let store = &store.with_mail(post.has_server());
     let health = Router::new()
         .route("/healthz", get(async || health(StatusCode::OK, "ok\n")))
         .route("/readyz", get(ready))

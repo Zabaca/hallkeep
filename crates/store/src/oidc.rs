@@ -520,7 +520,7 @@ impl Tx<AsPerson> {
                     AS subject,
                 (SELECT e.address::text FROM person_emails e
                     WHERE e.person_id = p.id AND e.verified_at IS NOT NULL
-                        AND lower(e.address COLLATE \"C\") = lower(m.address COLLATE \"C\")
+                        AND e.address_key = m.address_key
                     ORDER BY e.id LIMIT 1) AS address
             FROM people p
             LEFT JOIN memberships m ON m.organization_id = $3 AND m.person_id = p.id
@@ -537,20 +537,6 @@ impl Tx<AsPerson> {
             name: row.try_get("name")?,
             address: row.try_get("address")?,
         })
-    }
-
-    /// Whether they have shown that this address is theirs.
-    pub(crate) async fn has_shown(&mut self, address: &str) -> Result<bool> {
-        let has = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT FROM person_emails
-                WHERE person_id = $1 AND verified_at IS NOT NULL
-                    AND lower(address COLLATE \"C\") = lower($2 COLLATE \"C\"))",
-        )
-        .bind(self.person())
-        .bind(address)
-        .fetch_one(self.connection())
-        .await?;
-        Ok(has)
     }
 
     /// The id that the owner of an app has for the person, which is made once.
