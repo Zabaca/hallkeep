@@ -1,16 +1,27 @@
 import { type Area, MOST_FOUND } from "../app/area.ts";
-import { words } from "./Person.words.ts";
+import { words } from "./area.words.ts";
 
-/** Its page comes with ticket 23. A person opens beside whatever names them. */
 export const area: Area = {
   path: "people",
   title: words.people,
   place: "bar",
   order: 20,
   needs: "read",
+  screen: () => import("./People.tsx"),
   things: {
-    person: { title: words.kind, needs: "read", part: () => import("./Person.tsx") },
+    person: { title: words.person, needs: "read", part: () => import("./Person.tsx") },
+    "new-person": { title: words.adding, needs: "manage_people", part: () => import("./Add.tsx") },
+    invitation: { title: words.invitation, needs: "read", part: () => import("./Invitation.tsx") },
+    leaving: { title: words.leaving, needs: "manage_people", part: () => import("./Leaving.tsx") },
   },
+  jobs: [
+    {
+      title: words.adding,
+      words: words.otherWords,
+      needs: "manage_people",
+      to: "people?open=new-person",
+    },
+  ],
   finds: {
     title: words.people,
     order: 20,

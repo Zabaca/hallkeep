@@ -1,0 +1,33 @@
+const people = (n: number) => (n === 1 ? "1 person" : `${n} people`);
+
+export const words = {
+  title: "People",
+  count: people,
+  add: "Add someone",
+  find: "Find by name or address",
+  alone: "So far it is only you. Add your colleagues: one form, as many addresses as you like.",
+  waiting: (n: number, more: boolean) =>
+    more
+      ? `More than ${n} invitations are still open.`
+      : n === 1
+        ? "1 invitation is still open."
+        : `${n} invitations are still open.`,
+  invited: {
+    title: "Invited, not joined yet",
+    open: "Not joined yet",
+    suspended: "Link does not work",
+    notSent: "Letter not sent",
+    expired: "Link ran out",
+    all: (n: number) => `Show all ${n} invitations`,
+    fewer: "Show fewer",
+  },
+  empty: { title: "Nobody here yet" },
+  nobody: {
+    title: "Nobody is called that",
+    detail: "Every word has to be somewhere in the name or the address.",
+  },
+  you: "You",
+  left: "Left",
+  withLeft: "Also show who has left",
+  member: "Member",
+} as const;
