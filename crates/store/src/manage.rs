@@ -1353,43 +1353,48 @@ pub(crate) mod tests {
         ]
         .map(|copy| copy.with_patience(std::time::Duration::from_secs(60)));
         let store = &copies[0];
-        let mut agents = Vec::new();
-        for round in 0..3_u8 {
-            for (which, name) in [(1, "one"), (2, "two")] {
-                let hash = [round * 10 + which; 32];
-                agents.push(agent(store, a, &format!("{name}-{round}"), hash).await);
+        // Whoever takes something away goes first, and a change that hangs meanwhile gives way to them. On a
+        // slow machine they all do.
+        let gave_way = |error: &Error| matches!(error, Error::Unavailable | Error::TooLong);
+        let operator = Acting::operator(a.organization);
+        let new_agent = async |name: String, hash| loop {
+            let made = store.add_key(&operator, &key(&name, hash), None, now).await;
+            if !made.as_ref().is_err_and(gave_way) {
+                let id = made.unwrap().into_inner().id;
+                break (decide_key(store, hash, now).await.unwrap().unwrap(), id);
             }
-        }
+        };
         let mut in_turn = copies.iter().cycle();
         let mut tasks = JoinSet::new();
-        for (round, pair) in (0_u8..).zip(agents.chunks(2)) {
-            let [(one, one_id), (two, two_id)] = pair else {
-                panic!("two of each round");
-            };
-            for (by, id) in [(one, *two_id), (two, *one_id), (two, *two_id)] {
-                let by = by.clone();
+        for round in 0..3_u8 {
+            let of = move |which: u8| [round * 10 + which + 1; 32];
+            let (one, one_id) = new_agent(format!("one-{round}"), of(0)).await;
+            let (two, two_id) = new_agent(format!("two-{round}"), of(1)).await;
+            for (by, id) in [
+                (one.clone(), two_id),
+                (two.clone(), one_id),
+                (two.clone(), two_id),
+            ] {
                 let store = in_turn.next().unwrap().clone();
                 tasks.spawn(async move { store.end_key(&by, id, now).await.map(drop) });
             }
-            for by in [one, two, &admin] {
-                let by = by.clone();
+            for by in [one, two, admin.clone()] {
                 let (store, app) = (in_turn.next().unwrap().clone(), Ref::Id(a.app));
                 let change = titled(&format!("Title {round}"));
                 tasks.spawn(async move {
                     let done = store.change_app(&by, &app, None, &change, now).await;
-                    // Whoever takes something away goes first, and a change that hangs meanwhile gives
-                    // way to them. On a slow machine they all do.
-                    match done.map(drop) {
-                        Err(Error::Unavailable | Error::TooLong) => Ok(()),
-                        done => done,
-                    }
+                    done.map(drop).or_else(
+                        |error| {
+                            if gave_way(&error) { Ok(()) } else { Err(error) }
+                        },
+                    )
                 });
             }
             let (person, session) = (a.admin.person, a.admin.session);
             let store = store.clone();
             tasks.spawn(async move {
                 let totp = Proven::SecondStep(SecondStep::Totp);
-                let step_up = store.step_up(person, session, totp, [round * 10 + 3; 32], now);
+                let step_up = store.step_up(person, session, totp, of(2), now);
                 step_up.await.map(drop)
             });
         }

@@ -22,7 +22,7 @@ use hallkeep_core::{
 };
 use hallkeep_store::testing::{Fixture, Side, end_membership};
 use hallkeep_store::{Error, Result, Store};
-use sqlx::{AssertSqlSafe, Executor};
+use sqlx::{AssertSqlSafe, Executor, PgConnection};
 use time::OffsetDateTime;
 use tokio::sync::Mutex;
 use tokio::task::JoinSet;
@@ -604,6 +604,37 @@ async fn a_key_is_ended_when_the_changes_under_way_give_up() {
     }
 }
 
+/// Does this, and sees that nobody waits in the database for a change that hangs because of this
+/// connection. The program lets such a change go after a while and begins again, so how long somebody
+/// waited would say little.
+async fn nobody_waits_behind<T>(
+    fixture: &Fixture,
+    holder: &mut PgConnection,
+    done: impl Future<Output = T>,
+) -> T {
+    let own = sqlx::query_scalar("SELECT pg_backend_pid()");
+    let own: i32 = own.fetch_one(holder).await.unwrap();
+    let mut looks = fixture.database.superuser().await;
+    let watch = async {
+        loop {
+            let behind: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT FROM pg_stat_activity a, unnest(pg_blocking_pids(a.pid)) b
+                WHERE a.datname = current_database() AND $1 = ANY (pg_blocking_pids(b)))",
+            )
+            .bind(own)
+            .fetch_one(&mut looks)
+            .await
+            .unwrap();
+            assert!(!behind, "somebody waits for the change that hangs");
+            sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::select! {
+        done = done => done,
+        () = watch => unreachable!("it goes on until the other is done"),
+    }
+}
+
 /// Twelve browsers of A's admin sign in, each with a session it had before, while a change that they are
 /// making hangs. Right after them someone signs in to B.
 #[tokio::test(flavor = "multi_thread")]
@@ -653,17 +684,16 @@ async fn whoever_makes_a_change_that_hangs_signs_in_and_out_meanwhile() {
             pages.end_session(admin.person, before, now).await
         });
     }
-    sleep(Duration::from_millis(100)).await;
-    let started = Instant::now();
-    assert_eq!(sign_in(&pages, b).await, Ok(()));
-    let took = started.elapsed();
-    assert!(browsers.join_all().await.iter().all(Result::is_ok));
-    let all = started.elapsed();
-    println!("a member of B signed in in {took:?}, and the admin 12 times in {all:?}");
+    let all = async { tokio::join!(sign_in(&pages, b), browsers.join_all()) };
+    let (other, own) = nobody_waits_behind(&fixture, &mut holder, all).await;
+    assert_eq!(other, Ok(()));
+    assert!(own.iter().all(Result::is_ok), "{own:?}");
     assert!(changes.iter().all(|change| !change.is_finished()));
 
     // Nor is the very session waited for that the change is made with, and then nothing is saved.
-    let ended = pages.end_session(admin.person, a.admin.session, now).await;
+    until_waiting(&fixture, 1).await;
+    let ends = pages.end_session(admin.person, a.admin.session, now);
+    let ended = nobody_waits_behind(&fixture, &mut holder, ends).await;
     assert_eq!(ended, Ok(()));
     assert!(!changes[1].is_finished());
     holder.execute("ROLLBACK").await.unwrap();
