@@ -627,9 +627,10 @@ impl Store {
             let to = match found {
                 Some((address, name)) => {
                     let mut recovery = tx.recovery_row(None, now).await?;
-                    recovery
-                        .vouched_by
-                        .extend(started.map(|by| by.organization));
+                    match started {
+                        Some(by) => _ = recovery.vouched_by.insert(by.organization),
+                        None => recovery.vouched_by.clear(),
+                    }
                     let (belongs_to, has) = (tx.belongs_to().await?, tx.has().await?);
                     Some(ToRecover {
                         person,
@@ -960,13 +961,31 @@ impl Tx<AsPerson> {
         Ok(())
     }
 
-    /// Whoever got in with what was taken away is out. `but` is the session it was done in, or the one
-    /// that took its place since.
+    /// Whether something shown at this moment still counts, since nothing was taken away after it. Only
+    /// behind a lock that whoever takes something away waits for, or in a statement after it.
+    pub(crate) async fn still_counts(&mut self, shown_at: OffsetDateTime) -> Result<bool> {
+        let counts: Option<bool> = sqlx::query_scalar(
+            "SELECT means_taken_at IS NULL OR means_taken_at <= $2 FROM people WHERE id = $1",
+        )
+        .bind(self.person())
+        .bind(shown_at)
+        .fetch_optional(self.connection())
+        .await?;
+        Ok(counts == Some(true))
+    }
+
+    /// Whoever got in with what was taken away is out, and so is whoever is halfway in. `but` is the
+    /// session it was done in, or the one that took its place since.
     async fn end_other_sessions(
         &mut self,
         but: Option<SessionId>,
         now: OffsetDateTime,
     ) -> Result<()> {
+        sqlx::query("UPDATE people SET means_taken_at = $2 WHERE id = $1")
+            .bind(self.person())
+            .bind(now)
+            .execute(self.connection())
+            .await?;
         let but = match but {
             Some(id) => self.last_session(id).await?,
             None => None,
@@ -1005,8 +1024,9 @@ impl Tx<AsPerson> {
             ..RecoveryRow::default()
         };
         if let Some((link, browser)) = link {
-            let row: Option<(bool, Option<String>)> = sqlx::query_as(
-                "SELECT sent_to IS NULL, CASE WHEN browser_hash = $3 THEN shown END
+            let row: Option<(bool, bool, Option<String>)> = sqlx::query_as(
+                "SELECT sent_to IS NULL, started_in IS NOT NULL,
+                    CASE WHEN browser_hash = $3 THEN shown END
                 FROM recovery_links WHERE person_id = $1 AND token_hash = $2",
             )
             .bind(self.person())
@@ -1014,8 +1034,13 @@ impl Tx<AsPerson> {
             .bind(browser.as_slice())
             .fetch_optional(self.connection())
             .await?;
-            if let Some((printed, shown)) = row {
+            if let Some((printed, is_started, shown)) = row {
                 recovery.printed = printed;
+                // A stranger who reads another mailbox of theirs may have asked for this one, and an
+                // admin's word is not about that.
+                if !is_started {
+                    recovery.vouched_by.clear();
+                }
                 recovery.shown = shown.map(|shown| match shown.as_str() {
                     "totp" => SecondStep::Totp,
                     _ => SecondStep::RecoveryCode,

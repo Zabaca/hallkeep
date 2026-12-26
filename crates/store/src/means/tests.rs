@@ -1,8 +1,8 @@
 //! What each code, link and change is refused for, and that one of many at once wins.
 
 use hallkeep_core::{
-    Decision, JobId, NewPasskey, Proven, RecoveryNeeds, Sessions, SignIns, Whose, Work,
-    decide_access, decide_fully_signed_in, decide_inside,
+    Decision, JobId, NewPasskey, Proven, RecoveryNeeds, Sessions, SignInRefusal, SignIns, Whose,
+    Work, decide_access, decide_fully_signed_in, decide_inside,
 };
 use time::Duration;
 use tokio::task::JoinSet;
@@ -454,6 +454,73 @@ async fn whoever_got_in_with_what_is_taken_away_is_out() {
     store.end_session(person, own, now()).await.unwrap();
     let refused = store.change_means(&by, &change, now()).await;
     assert_eq!(refused, Ok(Changed::SessionOver));
+}
+
+/// Someone can be halfway through signing in with what is taken away in that moment.
+#[tokio::test]
+async fn what_was_shown_before_something_was_taken_away_signs_nobody_in() {
+    let fixture = Fixture::create().await;
+    let (store, member) = (&fixture.store, &fixture.a.member);
+    let person = member.person;
+    let ways = [
+        (SignedInBy::Passkey, SignInRefusal::PasskeyUnknown),
+        (SignedInBy::Password, SignInRefusal::PasswordWrong),
+        (SignedInBy::EmailCode, SignInRefusal::EmailCodeWrong),
+    ];
+    let own = store
+        .start_session(person, SignedInBy::Passkey, [70; 32], now())
+        .await;
+    let own = own.unwrap().unwrap();
+    let by = decide_fully_signed_in(store, person, own, now()).await;
+    let shown_at = now();
+    let change = MeansChange::SetPassword {
+        hash: "new".to_owned(),
+    };
+    let by = by.unwrap().unwrap();
+    let done = store.change_means(&by, &change, now()).await;
+    assert_eq!(done, Ok(Changed::Done));
+    for (by, why) in ways {
+        let start = store.start_session(person, by, [71; 32], shown_at).await;
+        assert_eq!(start, Ok(Err(why)));
+        let before = [70; 32];
+        let after = store.start_session_after(before, person, by, [71; 32], shown_at);
+        assert_eq!(after.await, Ok(Err(why)));
+        let more = Proven::SignIn(by);
+        let step_up = store.step_up(person, own, more, [71; 32], shown_at).await;
+        assert_eq!(step_up, Ok(None));
+    }
+    // The session that it was done in goes on, and what is shown from now on counts.
+    assert!(store.session([70; 32], now()).await.unwrap().is_some());
+    for (at, (by, _)) in (72..).zip(ways) {
+        let start = store.start_session(person, by, [at; 32], now()).await;
+        assert!(start.unwrap().is_ok());
+    }
+    // It is nothing to anybody else.
+    let other = fixture.a.admin.person;
+    let start = store.start_session(other, SignedInBy::Password, [80; 32], shown_at);
+    assert!(start.await.unwrap().is_ok());
+}
+
+/// Whoever reads one mailbox of someone's asks for a link there, and waits until an admin starts a
+/// recovery that goes to another.
+#[tokio::test]
+async fn an_admins_word_is_for_the_links_that_admins_started() {
+    let fixture = Fixture::create().await;
+    let (store, person) = (&fixture.store, fixture.a.member.person);
+    send(&fixture, None, LINK).await;
+    let to = send(&fixture, Some(&fixture.a), [6; 32]).await;
+    assert_eq!(to.needs, None);
+    let found = store.recovering(LINK, BROWSER, now()).await.unwrap();
+    assert!(found.unwrap().needs.is_some());
+    let recovery = recover_with(person, a_passkey(1));
+    assert_eq!(store.recover(&recovery, now()).await, Ok(false));
+    // Nor is one that is asked for after it.
+    assert!(send(&fixture, None, [5; 32]).await.needs.is_some());
+    let theirs = RecoverWith {
+        link: [6; 32],
+        ..recover_with(person, a_passkey(1))
+    };
+    assert_eq!(store.recover(&theirs, now()).await, Ok(true));
 }
 
 #[tokio::test]

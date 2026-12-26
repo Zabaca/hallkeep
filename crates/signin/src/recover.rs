@@ -307,7 +307,9 @@ pub async fn finish<S: Storage>(
         .read_new(&answer.credential, &state, name)?;
     let means = NewMeans::Passkey(passkey);
     app.recover(&here, link, &found, means, keeps_old).await?;
-    let session = here.start_session(&app, found.person, SignedInBy::Passkey);
+    // From after what they had was taken away.
+    let now = OffsetDateTime::now_utc();
+    let session = here.start_session(&app, found.person, SignedInBy::Passkey, now);
     Ok(go(&here.link("/"), session.await?.ok()))
 }
 

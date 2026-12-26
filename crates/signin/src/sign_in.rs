@@ -14,6 +14,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use webauthn_rs::prelude::PublicKeyCredential;
 
+use crate::means::FIRST_STEP_OVER;
 use crate::pages::{Frame, SignInPage, show};
 use crate::problem::Problem;
 use crate::site::{Here, secret_value};
@@ -177,33 +178,41 @@ impl<S: Storage> App<S> {
         Ok(reference)
     }
 
-    /// Someone with something that works is refused only for being disabled.
-    async fn disabled(&self, person: PersonId, why: SignInRefusal) -> Result<Problem, Problem> {
+    /// Someone with something that worked is refused for being disabled, or because it was taken away or
+    /// replaced in that moment.
+    async fn no_session(&self, person: PersonId, why: SignInRefusal) -> Result<Problem, Problem> {
         let reference = self.refused(Some(person), why).await?;
-        Ok(Problem::PersonDisabled { reference })
+        Ok(match why {
+            SignInRefusal::PersonDisabled | SignInRefusal::NotAMember => {
+                Problem::PersonDisabled { reference }
+            }
+            _ => Problem::from(&FIRST_STEP_OVER),
+        })
     }
 
     /// Goes on with someone whose password or code by mail was right. Whoever has a second step is asked
-    /// for it before there is any session, whatever they were on the way to.
+    /// for it before there is any session, whatever they were on the way to. `at` is from before it was
+    /// looked at.
     pub async fn first_shown(
         &self,
         here: &Here,
         person: PersonId,
         by: SignedInBy,
+        at: OffsetDateTime,
         asked: &Asked,
     ) -> Result<Response, Problem> {
-        let now = OffsetDateTime::now_utc();
         let has = self.storage.has(person).await;
         if !has.map_err(Problem::stored::<S>)?.second_step {
-            return self.all_shown(here, person, by, None, now, asked).await;
+            return self.all_shown(here, person, by, None, at, asked).await;
         }
         let step = FirstStep {
             person,
             by,
-            proven_at: now,
+            proven_at: at,
             request: asked.request(),
             through: asked.through(),
         };
+        let now = OffsetDateTime::now_utc();
         let kept = self.storage.keep_first_step(here.browser(), &step, now);
         let id = kept.await.map_err(Problem::stored::<S>)?;
         let next = asked.at(&format!("/sign-in/second-step/{id}"));
@@ -222,7 +231,7 @@ impl<S: Storage> App<S> {
     ) -> Result<Response, Problem> {
         let cookie = match here.shown(self, person, by, second, at).await? {
             Ok(cookie) => cookie,
-            Err(why) => return Err(self.disabled(person, why).await?),
+            Err(why) => return Err(self.no_session(person, why).await?),
         };
         let to = self.goes_to(here, asked).await?;
         Ok(with_cookie(&to, cookie))
@@ -305,6 +314,7 @@ pub async fn finish<S: Storage>(
     let named = credential.get_user_unique_id();
     let named = named.and_then(|id| Uuid::from_slice(id).ok());
     let person = PersonId::from_uuid(named.unwrap_or_default());
+    let began = OffsetDateTime::now_utc();
     let known = app.storage.passkey(person, &here.site.domain, id);
     let known = known.await.map_err(Problem::stored::<S>)?;
 
@@ -329,9 +339,9 @@ pub async fn finish<S: Storage>(
     app.storage.it_worked(attempt).await;
 
     let by = SignedInBy::Passkey;
-    let session = match here.start_session(&app, person, by).await? {
+    let session = match here.start_session(&app, person, by, began).await? {
         Ok(session) => session,
-        Err(why) => return Err(app.disabled(person, why).await?),
+        Err(why) => return Err(app.no_session(person, why).await?),
     };
     let asked = Asked {
         request: request.map(|id| id.to_string()),

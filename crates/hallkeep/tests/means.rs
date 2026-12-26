@@ -341,6 +341,23 @@ async fn a_second_step_belongs_to_one_browser_and_one_person_and_counts_once() {
     assert!(!again.cookies.contains_key(SESSION));
 }
 
+/// Someone who has both things of Robin's is between the two when Robin changes the password.
+#[tokio::test]
+async fn a_changed_password_ends_what_was_begun_with_the_old_one() {
+    let mut place = Place::with_a_password().await;
+    let (_, codes) = second_step(&mut place.browser).await;
+    let mut thief = place.server.browser();
+    let step = password(&mut thief, ROBIN, PASSWORD).await.onward();
+    let set = [("password", "eight red kites here")];
+    let done = place.browser.fill_in("/ways-in/password", &set).await;
+    assert_eq!(done.onward(), "/ways-in?said=password-set");
+    let page = thief.fill_in(&step, &[("code", &codes[0])]).await;
+    assert_eq!(page.status, 409, "{}", page.body);
+    assert!(page.body.contains("begin again"));
+    assert!(!thief.cookies.contains_key(SESSION));
+    assert_eq!(place.inside(&mut place.browser.clone()).await, "in");
+}
+
 #[tokio::test]
 async fn of_50_at_once_one_second_step_signs_in() {
     let mut place = Place::with_a_password().await;
@@ -715,7 +732,7 @@ async fn an_admin_starts_a_recovery_and_only_the_person_gets_the_link() {
 }
 
 #[tokio::test]
-async fn a_recovery_link_that_ran_out_or_was_replaced_does_nothing() {
+async fn a_recovery_link_that_ran_out_does_nothing() {
     let place = Place::with_a_password().await;
     let link = || link_in(&run(&place.server.database, &["recover-owner"]).1).unwrap();
     let link = link();
@@ -841,6 +858,58 @@ async fn how_one_signs_in_is_changed_only_right_after_signing_in() {
         let back = place.browser.clone().sign_in(&to, &mut place.passkey).await;
         assert_eq!(back.onward(), path);
     }
+}
+
+/// Every form there is about the ways in, sent by another site, and with the token of another browser or
+/// none. And no page of theirs is kept or framed (refusal R8).
+#[tokio::test]
+async fn no_form_about_a_way_in_is_taken_from_elsewhere() {
+    let mut place = Place::with_a_password().await;
+    let id = place.value("SELECT id FROM passkeys").await;
+    let email = place.value("SELECT id FROM person_emails").await;
+    let link = link_in(&run(&place.server.database, &["recover-owner"]).1).unwrap();
+    let nobody = "00000000-0000-7000-8000-000000000000";
+    let form = place.browser.get("/ways-in").await.form_token();
+    let others = place.server.browser().get("/sign-in").await.form_token();
+    let filled_in = format!(
+        "address={ROBIN}&password=eight+red+kites+here&old=remove&name=Mine&id={nobody}&code=000000"
+    );
+    let before = "SELECT concat(max(hash), max(name), count(*)) FROM passwords, passkeys";
+    let had = place.value(before).await;
+    for path in [
+        "/sign-in/password".to_owned(),
+        "/sign-in/code".to_owned(),
+        format!("/sign-in/code/{nobody}"),
+        "/sign-in/second-step".to_owned(),
+        format!("/sign-in/second-step/{nobody}"),
+        "/recover".to_owned(),
+        format!("{link}/second-step"),
+        format!("{link}/password"),
+        format!("/ways-in/passkeys/{id}/name"),
+        format!("/ways-in/passkeys/{id}/remove"),
+        "/ways-in/password".to_owned(),
+        "/ways-in/password/remove".to_owned(),
+        "/ways-in/second-step".to_owned(),
+        "/ways-in/second-step/remove".to_owned(),
+        "/ways-in/recovery-codes".to_owned(),
+        format!("/ways-in/addresses/{email}"),
+        format!("/ways-in/codes/{nobody}"),
+    ] {
+        let body = |token: &str| format!("form={token}&{filled_in}");
+        let mut elsewhere = place.browser.clone().with("origin", "https://evil.example");
+        let page = elsewhere.submit(&path, body(&form)).await;
+        assert_eq!(page.status, 403, "{path}: {}", page.body);
+        assert!(page.body.contains("This did not come from Hallkeep"));
+        for token in ["", others.as_str()] {
+            let page = place.browser.submit(&path, body(token)).await;
+            assert_eq!(page.status, 403, "{path}: {}", page.body);
+            assert!(page.body.contains("out of date"), "{path}: {}", page.body);
+            assert_eq!(page.header("cache-control"), "no-store");
+            assert_eq!(page.header("x-frame-options"), "DENY");
+        }
+    }
+    assert_eq!(place.value(before).await, had);
+    assert_eq!(place.value("SELECT count(*) FROM email_codes").await, "0");
 }
 
 /// Refusal R25: guessing gets slow, and whoever guesses is in nobody's way but their own.

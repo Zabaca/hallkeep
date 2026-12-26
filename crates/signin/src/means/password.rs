@@ -62,6 +62,8 @@ pub async fn typed<S: Storage>(
     }
     let attempt = here.attempt(Try::Password, Some(address.as_bytes()));
     app.may_try(attempt).await?;
+    // It may be changed while it is looked at, and then it is the old one that was right.
+    let began = OffsetDateTime::now_utc();
     let kept = app.storage.password_of(&address).await;
     let kept = kept.map_err(Problem::stored::<S>)?;
     let password = Password::typed(typed.password);
@@ -93,7 +95,7 @@ pub async fn typed<S: Storage>(
         let kept = app.storage.hash_password_again(person, was, anew);
         kept.await.map_err(Problem::stored::<S>)?;
     }
-    app.first_shown(&here, person, SignedInBy::Password, &asked)
+    app.first_shown(&here, person, SignedInBy::Password, began, &asked)
         .await
 }
 

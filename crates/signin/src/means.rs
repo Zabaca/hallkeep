@@ -1,6 +1,6 @@
 //! The other ways to sign in, the second step, recovery codes, and a person's page about their own
-//! (ticket 12). What can go wrong on these pages is
-//! a [`Told`](crate::problem::Told) of this module's own.
+//! (ticket 12). What can go wrong on these pages is a [`Told`](crate::problem::Told) of this module's
+//! own.
 //!
 //! All of it works without a script. A page that a form leads back to says beside the field what was
 //! wrong, and the pages between two steps say the same whoever is there: nothing is looked up for them.
@@ -23,11 +23,12 @@ pub use own::{Said, fresh, fresh_to_change, page_for};
 pub use password::{New, new_password};
 pub use second_step::{check, wrong_code};
 
-/// What was kept for the second step is not there: it is too old, was used, or is another browser's.
-const FIRST_STEP_OVER: Told = Told {
+/// What was kept for the second step is not there: it is too old, was used, or is another browser's. Or
+/// what they showed was taken away or replaced while they were at it.
+pub const FIRST_STEP_OVER: Told = Told {
     status: StatusCode::CONFLICT,
     code: "first_step_over",
-    title: "That took too long, or was already used",
+    title: "That took too long, or does not work any more",
     detail: "You were not signed in. Go back to the sign-in page and begin again.",
 };
 

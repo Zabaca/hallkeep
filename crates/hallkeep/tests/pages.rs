@@ -22,6 +22,14 @@ async fn no_page_is_framed_kept_or_sent_on() {
     for path in ["/", "/apps", "/passkeys/new", &recover, "/none", "/apps/"] {
         seen.push(browser.get(path).await);
     }
+    for path in ["/ways-in", "/ways-in/second-step", "/sign-in/password"] {
+        seen.push(browser.get(path).await);
+        assert_eq!(seen.last().unwrap().status, 200, "{path}");
+    }
+    for path in ["/recover", "/recover/asked", &format!("{recover}/password")] {
+        seen.push(browser.get(path).await);
+        assert_eq!(seen.last().unwrap().status, 200, "{path}");
+    }
     // 303 is what makes the browser ask for the next page without sending the form again.
     let out = browser.sign_out().await;
     assert_eq!(out.status, 303);

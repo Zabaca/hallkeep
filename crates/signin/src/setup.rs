@@ -131,7 +131,8 @@ pub async fn finish<S: Storage>(
         return Err(OVER);
     }
     app.set_up.notify_one();
-    let session = here.start_session(&app, person, SignedInBy::Passkey);
+    let now = OffsetDateTime::now_utc();
+    let session = here.start_session(&app, person, SignedInBy::Passkey, now);
     Ok(go(&here.link("/"), session.await?.ok()))
 }
 

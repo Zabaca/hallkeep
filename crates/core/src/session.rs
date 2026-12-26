@@ -101,6 +101,9 @@ pub trait Sessions: Storage {
     /// Starts a session for someone who has just signed in. Refused when the person is disabled, or
     /// came through the outside login of an organization they do not belong to.
     ///
+    /// `now` is from before what they showed was looked at. It is refused too when something that they
+    /// sign in with was taken away or replaced since: it may be what they showed.
+    ///
     /// For a browser that had no session. See [`Sessions::start_session_after`].
     fn start_session(
         &self,
@@ -128,7 +131,8 @@ pub trait Sessions: Storage {
     /// the old one is over, or was replaced a moment ago, or the proof is the outside login of an
     /// organization they left: then they sign in from the start.
     ///
-    /// `person` is whom the check was about. It is refused when the session is someone else's.
+    /// `person` is whom the check was about. It is refused when the session is someone else's. `now` is
+    /// as in [`Sessions::start_session`].
     fn step_up(
         &self,
         person: PersonId,

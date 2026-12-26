@@ -44,6 +44,9 @@ impl Sessions for Store {
             if !tx.hold_enabled().await? {
                 return Ok((tx, Err(SignInRefusal::PersonDisabled)));
             }
+            if !tx.still_counts(now).await? {
+                return Ok((tx, Err(is_gone(by))));
+            }
             let (proven, belongs_to) = (Proven::SignIn(by), tx.belongs_to().await?);
             if !proven.counts_in(&belongs_to) {
                 return Ok((tx, Err(SignInRefusal::NotAMember)));
@@ -91,6 +94,9 @@ impl Sessions for Store {
             if enabled != Some(true) {
                 return Ok((tx, Err(SignInRefusal::PersonDisabled)));
             }
+            if !tx.still_counts(now).await? {
+                return Ok((tx, Err(is_gone(by))));
+            }
             let (proven, belongs_to) = (Proven::SignIn(by), tx.belongs_to().await?);
             if !proven.counts_in(&belongs_to) {
                 return Ok((tx, Err(SignInRefusal::NotAMember)));
@@ -126,6 +132,9 @@ impl Sessions for Store {
             // Nobody who opens an app with the old session is caught halfway: they are done, or they wait
             // for the new one.
             hold(person).fetch_optional(tx.connection()).await?;
+            if !tx.still_counts(now).await? {
+                return Ok((tx, None));
+            }
             // Of several at once, the others waited there, and now find it revoked.
             let (old, belongs_to) = tx.open_session(session, now).await?;
             let Some(old) = old.filter(|_| proven.counts_in(&belongs_to)) else {
@@ -253,6 +262,16 @@ struct New {
     proofs: Vec<ProofRow>,
     belongs_to: Vec<RulesRow>,
     replaces: Option<SessionId>,
+}
+
+/// Why nobody signs in with something that was shown before it was taken away: it is not theirs now.
+fn is_gone(by: SignedInBy) -> SignInRefusal {
+    match by {
+        SignedInBy::Passkey => SignInRefusal::PasskeyUnknown,
+        SignedInBy::Password => SignInRefusal::PasswordWrong,
+        SignedInBy::EmailCode => SignInRefusal::EmailCodeWrong,
+        SignedInBy::OutsideLogin(_) => SignInRefusal::NotAMember,
+    }
 }
 
 /// Whether the person is not disabled, which holds until the transaction ends. See

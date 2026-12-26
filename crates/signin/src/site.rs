@@ -109,15 +109,16 @@ impl Here {
     }
 
     /// Starts a session for someone who has just proven who they are, in the place of the one the
-    /// browser had. Gives the cookie, or why there is no session for them.
+    /// browser had. `at` is from before that was looked at. Gives the cookie, or why there is no session
+    /// for them.
     pub async fn start_session<S: Storage>(
         &self,
         app: &App<S>,
         person: PersonId,
         by: SignedInBy,
+        at: OffsetDateTime,
     ) -> Result<Result<HeaderValue, SignInRefusal>, Problem> {
-        let now = OffsetDateTime::now_utc();
-        let begun = self.begin_session(app, person, by, now).await?;
+        let begun = self.begin_session(app, person, by, at).await?;
         Ok(begun.map(|(_, cookie)| cookie))
     }
 

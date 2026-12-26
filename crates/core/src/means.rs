@@ -272,7 +272,8 @@ impl Has {
 pub struct RecoveryRow {
     /// The link was made at the machine itself, for whoever runs it to pass on.
     pub printed: bool,
-    /// The organizations whose admins have started a recovery for them in the last hour.
+    /// The organizations whose admins have started a recovery for them in the last hour. None for a link
+    /// that no admin started.
     pub vouched_by: BTreeSet<OrganizationId>,
     /// Whether they showed a second step on the page of this link, in this browser.
     pub shown: Option<SecondStep>,

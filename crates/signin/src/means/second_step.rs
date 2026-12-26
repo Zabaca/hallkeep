@@ -315,6 +315,8 @@ pub async fn set<S: Storage>(
     };
     change(&app, &full, &confirm).await?;
     let (session, second) = (full.session(), Proven::SecondStep(SecondStep::Totp));
+    // From after the one they had before was taken away.
+    let now = OffsetDateTime::now_utc();
     let whole = here.step_up(&app, person, session, second, now).await?;
     let (_, cookie) = whole.ok_or(Problem::SignInAgain)?;
     let page = RecoveryCodesPage {

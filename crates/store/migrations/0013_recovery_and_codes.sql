@@ -12,6 +12,10 @@ ALTER TABLE recovery_links
 -- When someone last came back by a recovery, which their own pages say for a while.
 ALTER TABLE people ADD COLUMN recovered_at timestamptz;
 
+-- When something that they sign in with was last taken away or replaced. What was shown before that
+-- begins no session: it may have been shown with what is gone.
+ALTER TABLE people ADD COLUMN means_taken_at timestamptz;
+
 -- Someone who is not signed in asks for a code or a link. It is queued the same whether or not anyone
 -- has the address, and names nobody.
 CREATE POLICY sign_in_creates ON jobs FOR INSERT WITH CHECK (scope_purpose() = 'sign_in'

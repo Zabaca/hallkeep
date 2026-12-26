@@ -161,6 +161,7 @@ pub async fn typed<S: Storage>(
 ) -> Result<Response, Problem> {
     let attempt = here.attempt(Try::EmailCode, Some(id.as_bytes()));
     app.may_try(attempt).await?;
+    let began = OffsetDateTime::now_utc();
     let tried = app.code_is_right(&here, id, CodeFor::SignIn, &typed.code);
     let (tried, is_right) = tried.await?;
     // Looked up also when it was wrong, for the log, so that both take as long.
@@ -177,7 +178,7 @@ pub async fn typed<S: Storage>(
         return show_as(StatusCode::FORBIDDEN, &page);
     };
     app.storage.it_worked(attempt).await;
-    app.first_shown(&here, person, SignedInBy::EmailCode, &asked)
+    app.first_shown(&here, person, SignedInBy::EmailCode, began, &asked)
         .await
 }
 
