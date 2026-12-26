@@ -1365,6 +1365,58 @@ mod tests {
         }
     }
 
+    /// Refusal: whoever sets `outlasts_sign_out` back leaves those who signed in before with a token that
+    /// outlasts it. Turning the app off and on again ends that token for good, whether or not the ends were
+    /// written down in between, and a new sign-in does not bring it back. A plan advises just this.
+    #[tokio::test]
+    async fn an_app_turned_off_and_on_again_takes_no_token_from_before() {
+        // None is not turned off, and else whether the ends are written down before it is on again.
+        for turned_off in [None, Some(false), Some(true)] {
+            let fixture = Fixture::create().await;
+            let (store, a) = (&fixture.store, &fixture.a);
+            let owner = Acting::operator(a.organization);
+            let change = async |change: AppChange| {
+                let app = Ref::Id(a.app);
+                let done = store.change_app(&owner, &app, None, &change, now());
+                done.await.unwrap();
+            };
+            let outlasts = |offline, outlasts| AppChange {
+                offline_access: offline,
+                outlasts_sign_out: Some(outlasts),
+                ..AppChange::default()
+            };
+            let enabled = |enabled| AppChange {
+                enabled: Some(enabled),
+                ..AppChange::default()
+            };
+            change(outlasts(Some(true), true)).await;
+            let id = AppSessionId::new();
+            let begin = sign_in_to(a.app, id, a.member.app_session);
+            fixture.database.run(begin).await;
+            let sign_in = known(&fixture, a, &a.member, id).await;
+            assert!(give(store, &sign_in).await);
+            change(outlasts(None, false)).await;
+            if let Some(written) = turned_off {
+                change(enabled(false)).await;
+                if written {
+                    fixture.write_ends().await;
+                }
+                change(enabled(true)).await;
+                let again = AppSessionId::new();
+                let begin = sign_in_to(a.app, again, a.member.app_session);
+                fixture.database.run(begin).await;
+                let again = known(&fixture, a, &a.member, again).await;
+                assert!(is_open(&fixture, &again).await, "{written}");
+            } else {
+                End::SignedOut.happens(&fixture).await;
+            }
+            let works = turned_off.is_none();
+            assert_eq!(is_open(&fixture, &sign_in).await, works, "{turned_off:?}");
+            let sent = send(store, a, FIRST, 32, now()).await;
+            assert_eq!(matches!(sent, Refreshed::Given(..)), works, "{sent:?}");
+        }
+    }
+
     #[tokio::test]
     async fn signing_in_again_keeps_the_sign_ins_to_apps_and_somebody_else_does_not() {
         let fixture = Fixture::create().await;
