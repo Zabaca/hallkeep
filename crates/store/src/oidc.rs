@@ -31,7 +31,7 @@ impl Store {
                 JOIN apps a ON a.organization_id = c.organization_id AND a.id = c.app_id
                 LEFT JOIN front_checks f
                     ON f.organization_id = c.organization_id AND f.app_id = c.app_id
-                WHERE c.client_id = ANY($1) ORDER BY c.client_id",
+                WHERE c.client_id = ANY($1)",
             )
             .bind(ids)
             .fetch_all(tx.connection())
@@ -79,7 +79,7 @@ impl Store {
             let rows = sqlx::query(
                 "SELECT c.hash::bytea, c.person_id, c.organization_id, c.app_id, c.app_session_id, s.sid
                 FROM auth_codes c JOIN app_sessions s ON s.id = c.app_session_id
-                WHERE c.hash = ANY($1) ORDER BY c.hash",
+                WHERE c.hash = ANY($1)",
             )
             .bind(hashes)
             .fetch_all(tx.connection())
@@ -103,7 +103,7 @@ impl Store {
         self.system(System::FindToken, |mut tx| async move {
             let found: Vec<(Uuid, Uuid, Uuid, Uuid, Option<Uuid>)> = sqlx::query_as(
                 "SELECT sid, person_id, organization_id, id, session_id FROM app_sessions
-                WHERE sid = ANY($1) ORDER BY sid",
+                WHERE sid = ANY($1)",
             )
             .bind(sids)
             .fetch_all(tx.connection())

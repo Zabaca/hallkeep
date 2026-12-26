@@ -417,7 +417,7 @@ impl Store {
         self.system(System::FindToken, |mut tx| async move {
             let found: Vec<([u8; 32], Uuid)> = sqlx::query_as(
                 "SELECT cookie_hash::bytea, person_id FROM front_sessions
-                WHERE cookie_hash = ANY($1) ORDER BY cookie_hash",
+                WHERE cookie_hash = ANY($1)",
             )
             .bind(hashes)
             .fetch_all(tx.connection())
@@ -588,7 +588,7 @@ impl Tx<System> {
                 f.proxy_networks, f.refuse_sent_headers, f.host_since
             FROM front_checks f
             JOIN oidc_connections c ON c.organization_id = f.organization_id AND c.app_id = f.app_id
-            WHERE f.host = ANY($1) ORDER BY f.host",
+            WHERE f.host = ANY($1)",
         )
         .bind(hosts)
         .fetch_all(self.connection())

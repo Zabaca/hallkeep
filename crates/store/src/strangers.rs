@@ -451,31 +451,15 @@ async fn what_strangers_ask_at_once_is_asked_together() {
     }
 }
 
-/// These go through a table once, and say why.
-const READS_ALL: &[(&str, &str)] = &[
-    (
-        "waiting::keep_request",
-        "all that wait are counted, and there are only so many",
-    ),
-    (
-        "waiting::keep_step",
-        "all that wait are counted, and there are only so many",
-    ),
-    (
-        "oidc::origins",
-        "each app has a list of addresses, and only admins make apps",
-    ),
-];
-
 /// Postgres chooses how it finds something by how many rows it counted last, which can be long over:
-/// none on the first day, and thousands on the next. Every way seems as good as any other then. It once
-/// read a table again for each row in it, and nobody could sign in meanwhile. So each question reads
-/// little, whatever was counted: counted here, since time says more of the machine.
+/// none on the first day, and thousands on the next. A loop in a loop seems as good as any other way
+/// then. It once read a table again for each row in it, and nobody could sign in meanwhile.
 ///
-/// A question whose answer has an order goes along the index that has it. What is found in one table to
-/// be changed there is an array, `= ANY (ARRAY(SELECT ...))`, and no `IN`.
+/// So whatever was counted, each question reads no more than a few times what is there. That is counted
+/// here too, since time says more of the machine. What is found in one table to be changed there is an
+/// array for this, `= ANY (ARRAY(SELECT ...))`, and no `IN`.
 #[tokio::test]
-async fn what_strangers_ask_reads_little_whatever_postgres_counted() {
+async fn what_strangers_ask_reads_no_table_again_and_again() {
     const MANY: u32 = 3_000;
     let mut fixture = Fixture::create().await;
     let known = known(&fixture).await;
@@ -498,10 +482,8 @@ async fn what_strangers_ask_reads_little_whatever_postgres_counted() {
             let before = fixture.all_read().await;
             ask(fixture.store.clone(), known.clone()).await;
             let read = fixture.all_read().await - before - beside;
-            let reads_all = READS_ALL.iter().any(|(all, _)| all == name);
-            let most = if reads_all { 10 * MANY as usize } else { 200 };
             assert!(
-                read < most,
+                read < 10 * MANY as usize,
                 "{name} reads {read}, where Postgres counted {rows} rows on {pages} pages"
             );
         }

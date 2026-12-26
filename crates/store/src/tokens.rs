@@ -221,7 +221,7 @@ impl Tx<System> {
                 t.id_token_claims, t.userinfo_claims, t.expires_at,
                 t.used_at IS NULL AND t.revoked_at IS NULL AS is_unused
             FROM refresh_tokens t JOIN app_sessions s ON s.id = t.app_session_id
-            WHERE t.hash = ANY($1) ORDER BY t.hash",
+            WHERE t.hash = ANY($1)",
         )
         .bind(hashes)
         .fetch_all(self.connection())

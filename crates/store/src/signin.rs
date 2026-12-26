@@ -528,8 +528,7 @@ impl Tx<System> {
     async fn installation(&mut self) -> Result<Option<Installation>> {
         let row: Option<(String, String, Option<String>)> = sqlx::query_as(
             "SELECT origin, passkey_domain, (
-                SELECT min(title) FROM (SELECT title::text FROM organizations LIMIT 2) AS there
-                HAVING count(*) = 1)
+                SELECT min(title::text) FROM organizations HAVING count(*) = 1)
             FROM issuers ORDER BY id LIMIT 1",
         )
         .fetch_optional(self.connection())
