@@ -42,6 +42,8 @@ export class Hallkeep {
       HALLKEEP_KEY_RING: ringLine(),
       HALLKEEP_LISTEN: `127.0.0.1:${port}`,
       HALLKEEP_PUBLIC_ADDRESS: address,
+      // The program that a test has let in says who it is there.
+      HALLKEEP_OUTGOING_NETWORKS: "127.0.0.0/8",
     };
     const database = postgres(url.href, { max: 1, connection: { search_path: "hallkeep" } });
     const hallkeep = new Hallkeep(env, address, database);
