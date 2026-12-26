@@ -201,7 +201,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       await expect(other.getByRole("button", { name: "Sign in to join" })).toBeVisible();
       await expect(other.getByLabel("Your name")).toBeHidden();
       await fits(other, "for somebody who comes back");
-      await other.getByText("I cannot sign in that way any more").click();
+      await other.getByText("I am new here, or cannot sign in that way any more").click();
       await expect(other.getByLabel("Your name")).toBeVisible();
       await fits(other, "for somebody who comes back without their passkey");
     });
