@@ -97,7 +97,7 @@ impl Event {
             Self::SignInRulesChanged { .. } => Some(Risk::ChangesSignInRules),
             Self::AppOffered { .. } => Some(Risk::OpensToOthers),
             Self::AppOfferAnswered { accepted: true, .. } => Some(Risk::TakesInApp),
-            Self::MailSettingsChanged { .. } => Some(Risk::ChangesMail),
+            Self::MailSettingsChanged { .. } | Self::MailSettingsRemoved => Some(Risk::ChangesMail),
             Self::OrganizationChanged { changes } => {
                 let shorter = |from: &str, to: &str| match (from.parse(), to.parse::<u32>()) {
                     (Ok(from), Ok(to)) => to < from,
@@ -111,7 +111,68 @@ impl Event {
                 });
                 shortens.then_some(Risk::ShortensLog)
             }
-            _ => None,
+            // Each by its name, so that whoever adds a kind has to say whether it waits.
+            Self::AppOfferAnswered {
+                accepted: false, ..
+            }
+            | Self::SessionStarted { .. }
+            | Self::SessionSteppedUp { .. }
+            | Self::SessionEnded
+            | Self::SignInRefused { .. }
+            | Self::PasskeyAdded
+            | Self::AppOpened { .. }
+            | Self::AppRefused { .. }
+            | Self::AppRequestRefused { .. }
+            | Self::OrganizationMade { .. }
+            | Self::RecoveryLinkMade { .. }
+            | Self::RoleTaken { .. }
+            | Self::MembershipEnded { .. }
+            | Self::GroupAdded { .. }
+            | Self::GroupRemoved { .. }
+            | Self::GroupMemberAdded { .. }
+            | Self::GroupMemberRemoved { .. }
+            | Self::AppAdded { .. }
+            | Self::AppChanged { .. }
+            | Self::AppRemoved { .. }
+            | Self::AppSecretMade { .. }
+            | Self::AccessGiven { .. }
+            | Self::AccessTaken { .. }
+            | Self::AgentAdded { .. }
+            | Self::KeyEnded { .. }
+            | Self::RingKeyAdded
+            | Self::SigningKeyAdded { .. }
+            | Self::SigningKeyActivated { .. }
+            | Self::SigningKeyRetired { .. }
+            | Self::SigningKeyRemoved { .. }
+            | Self::TriesRefused { .. }
+            | Self::AppSignedOut { .. }
+            | Self::RefreshReplayed { .. }
+            | Self::SignOutNotTold { .. }
+            | Self::PasskeyRemoved
+            | Self::PasswordSet
+            | Self::PasswordRemoved
+            | Self::SecondStepSet
+            | Self::SecondStepRemoved
+            | Self::RecoveryCodesMade
+            | Self::RecoveryStarted { .. }
+            | Self::Recovered
+            | Self::InvitationEnded { .. }
+            | Self::InvitationAccepted { .. }
+            | Self::MemberChanged { .. }
+            | Self::AddressVouched { .. }
+            | Self::GroupChanged { .. }
+            | Self::AppRoleAdded { .. }
+            | Self::AppRoleChanged { .. }
+            | Self::AppRoleRemoved { .. }
+            | Self::AppClosedTo { .. }
+            | Self::FrontCheckAdded { .. }
+            | Self::FrontCheckChanged { .. }
+            | Self::ProxyKeyMade { .. }
+            | Self::FrontCheckEnded { .. }
+            | Self::PlanApplied { .. }
+            | Self::ApprovalAsked { .. }
+            | Self::ApprovalAnswered { .. }
+            | Self::AgentEnded { .. } => None,
         }
     }
 
@@ -493,4 +554,226 @@ pub fn signed_in_since(
 ) -> Option<OffsetDateTime> {
     let counted = session.proofs_for(organization, rules, now);
     counted.ok().map(|counted| counted.since)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Change, GroupId, InvitationId, Mention};
+
+    fn at<I>(id: I) -> Mention<I> {
+        Mention {
+            id,
+            name: "it".to_owned(),
+            title: "It".to_owned(),
+        }
+    }
+
+    fn who<I>(id: I) -> Named<I> {
+        Named {
+            id,
+            name: "Robin Vega".to_owned(),
+        }
+    }
+
+    fn key(role: Option<Role>, read_only: bool) -> Event {
+        Event::KeyMade {
+            agent: who(AgentId::new()),
+            key: KeyId::new(),
+            expires_at: OffsetDateTime::UNIX_EPOCH,
+            role,
+            read_only,
+            apps: None,
+        }
+    }
+
+    fn invited(role: Role) -> Event {
+        Event::InvitationMade {
+            invitation: InvitationId::new(),
+            address: "robin@example.com".to_owned(),
+            role,
+            groups: Vec::new(),
+        }
+    }
+
+    fn setting(field: &str, from: &str, to: &str) -> Event {
+        Event::OrganizationChanged {
+            changes: vec![Change {
+                field: field.to_owned(),
+                from: from.to_owned(),
+                to: to.to_owned(),
+            }],
+        }
+    }
+
+    #[test]
+    fn what_is_risky_and_whose_word_it_takes() {
+        let member = || who(MembershipId::new());
+        let other = || at(OrganizationId::new());
+        let app = || at(AppId::new());
+        let given = |role| Event::RoleGiven { to: member(), role };
+        let taken = |role| Event::RoleTaken {
+            from: member(),
+            role,
+        };
+        let left = |roles: &[Role]| Event::MembershipEnded {
+            member: member(),
+            roles: roles.iter().copied().collect(),
+        };
+        let agent = |role| Event::AgentAdded {
+            agent: who(AgentId::new()),
+            role,
+        };
+        let answered = |accepted| Event::AppOfferAnswered {
+            app: app(),
+            by: other(),
+            accepted,
+        };
+        let offered = Event::AppOffered {
+            app: app(),
+            to: other(),
+        };
+        let rules = Event::SignInRulesChanged {
+            changes: Vec::new(),
+        };
+        let mail = Event::MailSettingsChanged {
+            changes: Vec::new(),
+        };
+        let kept = "audit_kept_days";
+        let (owner, admin) = (Role::Owner, Role::Admin);
+        for (event, risk, needs) in [
+            (given(owner), Some(Risk::MakesOwner), owner),
+            (given(admin), Some(Risk::MakesAdmin), admin),
+            (given(Role::Helper), None, admin),
+            (invited(owner), Some(Risk::MakesOwner), owner),
+            (invited(admin), Some(Risk::MakesAdmin), admin),
+            (invited(Role::Member), None, admin),
+            (taken(owner), None, owner),
+            (taken(admin), None, admin),
+            (left(&[owner]), None, owner),
+            (left(&[admin]), None, admin),
+            (agent(owner), None, owner),
+            (agent(admin), None, admin),
+            (key(None, false), Some(Risk::MakesKey), owner),
+            (key(Some(owner), false), Some(Risk::MakesKey), owner),
+            (key(Some(admin), false), Some(Risk::MakesKey), admin),
+            (key(Some(Role::Auditor), false), None, admin),
+            (key(Some(admin), true), None, admin),
+            (key(Some(Role::Auditor), true), None, admin),
+            (rules, Some(Risk::ChangesSignInRules), admin),
+            (offered, Some(Risk::OpensToOthers), admin),
+            (answered(true), Some(Risk::TakesInApp), admin),
+            (answered(false), None, admin),
+            (mail, Some(Risk::ChangesMail), admin),
+            (Event::MailSettingsRemoved, Some(Risk::ChangesMail), admin),
+            (setting(kept, "90", "89"), Some(Risk::ShortensLog), owner),
+            (setting(kept, "90", "90"), None, admin),
+            (setting(kept, "90", "91"), None, admin),
+            // What cannot be read is taken for the worse.
+            (setting(kept, "90", "?"), Some(Risk::ShortensLog), owner),
+            (setting("title", "9", "8"), None, admin),
+            (
+                setting(NEED_APPROVAL, "true", "false"),
+                Some(Risk::ChangesApproval),
+                admin,
+            ),
+        ] {
+            assert_eq!((event.risk(), event.needs()), (risk, needs), "{event:?}");
+        }
+    }
+
+    #[test]
+    fn ten_people_may_lose_something_and_eleven_not() {
+        let lose = |now: usize, lately| Did {
+            lose: (0..now).map(|_| MembershipId::new()).collect(),
+            lately,
+            ..Did::default()
+        };
+        let none = BTreeSet::new();
+        let many = BTreeSet::from([Risk::TakesFromMany]);
+        for (now, lately, risks) in [
+            (0, 0, &none),
+            (10, 0, &none),
+            (11, 0, &many),
+            (1, 9, &none),
+            (1, 10, &many),
+            // Whoever takes nothing from anyone is not asked for what was taken before.
+            (0, 40, &none),
+        ] {
+            assert_eq!(&lose(now, lately).risks(), risks, "{now} and {lately}");
+        }
+        let there = |gain| Did {
+            elsewhere: vec![(OrganizationId::new(), Event::SessionEnded, gain)],
+            ..Did::default()
+        };
+        assert_eq!(there(true).risks(), BTreeSet::from([Risk::OpensToOthers]));
+        assert_eq!(
+            there(false).risks(),
+            BTreeSet::from([Risk::TakesFromOthers])
+        );
+
+        // One line of many decides.
+        let mut did = Did {
+            events: vec![invited(Role::Member), invited(Role::Owner)],
+            ..Did::default()
+        };
+        did.events.push(invited(Role::Member));
+        assert_eq!(did.risks(), BTreeSet::from([Risk::MakesOwner]));
+        assert_eq!(did.needs(), Role::Owner);
+        assert_eq!(Did::default().needs(), Role::Admin);
+    }
+
+    #[test]
+    fn a_key_for_named_apps_writes_of_nothing_else() {
+        let (mine, other) = (at(AppId::new()), at(AppId::new()));
+        let apps = BTreeSet::from([mine.id]);
+        let secret = |app: &Mention<AppId>| Event::AppSecretMade { app: app.clone() };
+        assert!(secret(&mine).is_within(&apps));
+        assert!(!secret(&other).is_within(&apps));
+        assert!(!secret(&mine).is_within(&BTreeSet::new()));
+        let plan = Event::PlanApplied {
+            plan: PlanId::new(),
+            file: "main".to_owned(),
+        };
+        assert!(plan.is_within(&apps));
+        // Not even one that it would make itself.
+        assert!(!Event::AppAdded { app: mine.clone() }.is_within(&apps));
+        let group = at(GroupId::new());
+        assert!(!Event::GroupAdded { group }.is_within(&apps));
+        assert!(!key(Some(Role::Auditor), true).is_within(&apps));
+    }
+
+    #[test]
+    fn what_was_made_is_found_by_its_id() {
+        let (app, group) = (at(AppId::new()), at(GroupId::new()));
+        let (agent, invitation) = (who(AgentId::new()), InvitationId::new());
+        let new = key(None, false);
+        let Event::KeyMade { key, .. } = &new else {
+            unreachable!()
+        };
+        let ids = [
+            app.id.as_uuid(),
+            group.id.as_uuid(),
+            agent.id.as_uuid(),
+            key.as_uuid(),
+            invitation.as_uuid(),
+        ];
+        let made = [
+            Event::AppAdded { app: app.clone() },
+            Event::GroupAdded { group },
+            Event::AgentAdded {
+                agent,
+                role: Role::Admin,
+            },
+            new,
+            Event::InvitationMade {
+                invitation,
+                address: "robin@example.com".to_owned(),
+                role: Role::Member,
+                groups: Vec::new(),
+            },
+        ];
+        assert_eq!(made.map(|event| event.made()), ids.map(Some));
+        assert_eq!(Event::AppRemoved { app }.made(), None);
+    }
 }
