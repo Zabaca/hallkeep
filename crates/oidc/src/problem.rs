@@ -5,6 +5,7 @@ use axum::Json;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use hallkeep_core::{AppId, CodeOf, ConnectedApp, Event, Mention, Outage, PersonId, RequestFault};
+use hallkeep_keys::NoKeys;
 use serde::Serialize;
 use time::Duration;
 use uuid::Uuid;
@@ -160,11 +161,11 @@ impl Failed {
         }
     }
 
-    /// Without a reference: there is no fault to look for.
-    pub fn starting() -> Self {
-        tracing::warn!("a sign-in to an app has to wait: there is no signing key yet");
+    /// Without a reference: nothing is wrong yet, or the log says what is each minute.
+    pub fn without_keys(why: NoKeys) -> Self {
+        tracing::warn!("a sign-in to an app could not go on: {why}");
         Self {
-            outage: Some(Outage::Starting),
+            outage: Some(why.outage()),
             reference: None,
         }
     }
@@ -231,6 +232,12 @@ impl IntoResponse for AppProblem {
                         unavailable,
                         "temporarily_unavailable",
                         "Hallkeep is still starting. Try again in a moment.",
+                        reference,
+                    ),
+                    Some(Outage::KeyClosed) => (
+                        unavailable,
+                        "server_error",
+                        "Hallkeep cannot sign anyone in to an app: its signing key does not open. Whoever runs Hallkeep has to look at it, and its log says what to do.",
                         reference,
                     ),
                     Some(Outage::Away | Outage::Busy) => {

@@ -316,6 +316,18 @@ fn ready_says_whether_the_server_on_this_machine_is() {
             Some("503 Service Unavailable\r\n\r\nstarting: there is no signing key yet\n"),
             "[starting]",
         ),
+        (
+            Some(
+                "503 Service Unavailable\r\n\r\nthe signing key does not open: the log says what to do\n",
+            ),
+            "[signing_key_closed]",
+        ),
+        (
+            Some(
+                "503 Service Unavailable\r\n\r\nthe signing keys were not read for hours: the log says why\n",
+            ),
+            "[signing_keys_stale]",
+        ),
         (Some("503 Service Unavailable"), "[not_ready]"),
         (Some("404 Not Found"), "[not_ready]"),
         (None, "[not_running]"),

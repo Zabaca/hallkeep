@@ -163,7 +163,7 @@ pub trait Storage: Send + Sync {
     fn outage(error: &Self::Error) -> Option<Outage>;
 }
 
-/// Why Hallkeep could not do its work this time, which passes.
+/// Why Hallkeep could not do its work this time, where that is no fault in the program.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outage {
     /// The database cannot be reached, or went away in the middle.
@@ -172,4 +172,6 @@ pub enum Outage {
     Busy,
     /// There is no signing key yet. It is made as soon as Hallkeep is set up.
     Starting,
+    /// The signing key does not open, which only whoever runs Hallkeep can put right.
+    KeyClosed,
 }

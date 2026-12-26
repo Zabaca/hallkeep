@@ -9,10 +9,11 @@ use hallkeep_keys::{
     Algorithm, Change, KeyRing, KeySet, KnownKeys, LibraryFailed, PastKey, RingCheck, RingError,
     Sealed, SigningKey, State, rotate,
 };
-use hallkeep_keys::{Keys, KeysNow};
+use hallkeep_keys::{Keys, KeysNow, NoKeys};
 use hallkeep_store::{PastKeyRow, SetupError, SigningKeyChange, SigningKeyRow, Store};
 use time::OffsetDateTime;
-use tokio::sync::{Notify, watch};
+use tokio::sync::{Mutex, Notify, watch};
+use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 use uuid::Uuid;
 
@@ -74,7 +75,10 @@ pub struct Opened {
     store: Store,
     ring: Arc<KeyRing>,
     /// The keys as they were last read, for whoever signs.
-    keys: watch::Sender<Option<Arc<Keys>>>,
+    keys: watch::Sender<Result<Arc<Keys>, NoKeys>>,
+    /// What could not be saved the last time, with the keys it was worked out from. It is not made
+    /// again while those are the same.
+    unsaved: Mutex<Option<(Vec<SigningKeyRow>, Vec<SigningKeyChange>)>>,
 }
 
 impl Opened {
@@ -98,11 +102,12 @@ impl Opened {
             })
             .await?
             .map_err(StartError::Ring)?;
-        let keys = watch::Sender::new(None);
+        let keys = watch::Sender::new(Err(NoKeys::NotYet));
         Ok(Self {
             store,
             ring: Arc::new(ring),
             keys,
+            unsaved: Mutex::default(),
         })
     }
 
@@ -135,7 +140,7 @@ impl Opened {
         for issuer in &issuers {
             self.rotate_keys_of(*issuer, now).await?;
         }
-        Ok(match self.keys.borrow().is_some() {
+        Ok(match self.keys.borrow().is_ok() {
             true => EVERY,
             // Another copy can be the one that is set up.
             false if issuers.is_empty() => SOON,
@@ -146,17 +151,23 @@ impl Opened {
 
     async fn rotate_keys_of(&self, issuer: IssuerId, now: OffsetDateTime) -> Result<(), KeysError> {
         let mut rows = self.store.signing_keys(issuer).await?;
-        // Making a key can take seconds, and Postgres ends a transaction in which nothing happens.
-        let (keys, id) = (read(&rows)?, Uuid::now_v7());
-        let algorithm = Algorithm::default();
-        let changes = rotate(&self.ring, issuer.as_uuid(), algorithm, &keys, id, now)?;
-        let changes = changes.into_iter().map(stored);
-        let changes = changes.collect::<Result<Vec<_>, _>>()?;
+        let mut unsaved = self.unsaved.lock().await;
+        let changes = match unsaved.take() {
+            Some((judged, changes)) if judged == rows => changes,
+            _ => self.judge(issuer, &rows, now).await?,
+        };
         if !changes.is_empty() {
             let store = &self.store;
             let changed = store.change_signing_keys(issuer, now, &rows, &changes);
-            rows = changed.await?;
+            match changed.await {
+                Ok(changed) => rows = changed,
+                Err(error) => {
+                    *unsaved = Some((rows, changes));
+                    return Err(error.into());
+                }
+            }
         }
+        drop(unsaved);
         // One that does not open is noticed here, and not first by someone who signs in.
         let rows = read(&rows)?;
         let (published, left_out) = KeySet::published(&self.ring, &rows, issuer.as_uuid(), now);
@@ -166,16 +177,44 @@ impl Opened {
         let active = rows.iter().find(|key| key.state == State::Active);
         let past = self.store.past_signing_keys(issuer).await?;
         let past = past.iter().map(read_past).collect::<Result<Vec<_>, _>>()?;
-        // Without one that signs, what was read before goes on until it is too old.
         if let Some(Ok(signer)) = active.map(|key| key.open(&self.ring, now)) {
             let keys = Arc::new(Keys {
                 signer,
                 known: KnownKeys::new(&published, &past),
                 published,
             });
-            self.keys.send_replace(Some(keys));
+            let _ = self.keys.send_replace(Ok(keys));
+        } else {
+            self.does_not_open(now);
         }
         Ok(())
+    }
+
+    /// What has to change now in the stored keys. Making a key can take seconds: no transaction is open
+    /// meanwhile, since Postgres ends one in which nothing happens, and nobody else waits for it.
+    async fn judge(
+        &self,
+        issuer: IssuerId,
+        rows: &[SigningKeyRow],
+        now: OffsetDateTime,
+    ) -> Result<Vec<SigningKeyChange>, KeysError> {
+        let (ring, keys, id) = (self.ring(), read(rows)?, Uuid::now_v7());
+        let (issuer, algorithm) = (issuer.as_uuid(), Algorithm::default());
+        let judged = spawn_blocking(move || rotate(&ring, issuer, algorithm, &keys, id, now));
+        // Only a panic ends it early.
+        let changes = judged.await.map_err(|_| LibraryFailed)??;
+        changes.into_iter().map(stored).collect()
+    }
+
+    /// What was read before goes on until it is too old.
+    fn does_not_open(&self, now: OffsetDateTime) {
+        self.keys.send_if_modified(|keys| {
+            let goes_on = keys.as_ref().is_ok_and(|keys| keys.signer.is_fresh(now));
+            if !goes_on {
+                *keys = Err(NoKeys::Closed);
+            }
+            !goes_on
+        });
     }
 
     /// Looks after the signing keys for as long as the program runs, and at once when setup has made
@@ -196,9 +235,12 @@ impl Opened {
             tracing::error!(code = error.code(), "{error}");
             match error {
                 // Trying does not help against that.
-                KeysError::Unknown { .. } => AGAIN,
-                _ if self.keys.borrow().is_some() => AGAIN,
-                _ => SOON,
+                KeysError::Unknown { .. } => {
+                    self.does_not_open(now);
+                    AGAIN
+                }
+                _ if self.keys.borrow().as_ref().err() == Some(&NoKeys::NotYet) => SOON,
+                _ => AGAIN,
             }
         })
     }
@@ -251,7 +293,7 @@ fn stored(change: Change) -> Result<SigningKeyChange, KeysError> {
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_keys::{ACTIVE_FOR, PUBLISHED_AHEAD, RETIRED_FOR};
+    use hallkeep_keys::{ACTIVE_FOR, PUBLISHED_AHEAD, READ_AGAIN_WITHIN, RETIRED_FOR};
     use hallkeep_store::testing::{Fixture, TestDatabase};
 
     use super::*;
@@ -364,7 +406,7 @@ mod tests {
         // Before setup there is no issuer, and so nothing to do but to look again soon.
         assert_eq!(look(start).await, SOON);
         let signs = copies.each_ref().map(Opened::keys);
-        assert!(signs.iter().all(|keys| keys.borrow().is_none()));
+        assert!(signs.iter().all(|keys| keys.borrow().is_err()));
         assert_eq!(
             database.value("SELECT count(*) FROM signing_keys").await,
             "0"
@@ -439,8 +481,90 @@ mod tests {
             database.run(wrong).await;
             let next = other.look_after_signing_keys(OffsetDateTime::now_utc());
             assert_eq!(next.await, AGAIN);
+            let keys = other.keys().borrow().clone();
+            assert_eq!(keys.unwrap_err(), NoKeys::Closed);
         }
         assert_eq!(states(database).await, "active");
+
+        // The first copy goes on with what it read, until that is too old.
+        let now = OffsetDateTime::now_utc();
+        opened.look_after_signing_keys(now).await;
+        assert!(Keys::now(&opened.keys(), now).is_ok());
+        let late = now + READ_AGAIN_WITHIN;
+        opened.look_after_signing_keys(late).await;
+        let keys = Keys::now(&opened.keys(), late);
+        assert_eq!(keys.unwrap_err(), NoKeys::Closed);
+    }
+
+    #[tokio::test]
+    async fn a_signing_key_that_could_not_be_saved_is_kept_for_the_next_try() {
+        let fixture = Fixture::create().await;
+        let database = &fixture.database;
+        let full = "DELETE FROM key_ring_checks; DELETE FROM signing_keys;
+            CREATE FUNCTION full_disk() RETURNS trigger LANGUAGE plpgsql AS
+                $$ BEGIN RAISE EXCEPTION 'no space left'; END $$;
+            CREATE TRIGGER full_disk BEFORE INSERT ON signing_keys
+                FOR EACH ROW EXECUTE FUNCTION full_disk()";
+        database.run(full).await;
+        let opened = open(database, &ring()).await.unwrap();
+        let look = || opened.look_after_signing_keys(OffsetDateTime::now_utc());
+        let made = async || match opened.unsaved.lock().await.as_ref() {
+            Some((_, changes)) => match changes.as_slice() {
+                [SigningKeyChange::Add(key)] => Some(key.id),
+                other => panic!("{other:?}"),
+            },
+            None => None,
+        };
+        assert_eq!(look().await, SOON);
+        let first = made().await.unwrap();
+        assert_eq!(look().await, SOON);
+        assert_eq!(made().await, Some(first));
+        database.run("DROP TRIGGER full_disk ON signing_keys").await;
+        assert_eq!(look().await, EVERY);
+        assert_eq!(made().await, None);
+        let stored = database.value("SELECT id::text FROM signing_keys").await;
+        assert_eq!(stored, first.to_string());
+        // What was worked out from other keys is not used: another copy was faster.
+        let issuer = opened.store.issuers().await.unwrap()[0];
+        let rows = opened.store.signing_keys(issuer).await.unwrap();
+        let old = (Vec::new(), vec![SigningKeyChange::Retire(first)]);
+        *opened.unsaved.lock().await = Some(old);
+        assert_eq!(look().await, EVERY);
+        assert_eq!(opened.store.signing_keys(issuer).await.unwrap(), rows);
+    }
+
+    /// `docs/signing-key.md` says what to do when a key is lost for good. This does just that.
+    #[tokio::test]
+    async fn the_guide_leads_from_a_lost_key_ring_to_a_new_signing_key() {
+        let guide = include_str!("../../../docs/signing-key.md");
+        let mut steps = guide
+            .split(
+                "```sql
+",
+            )
+            .skip(1);
+        let mut step = || steps.next().unwrap().split("```").next().unwrap();
+        let (one_key, whole_ring) = (step(), step());
+        let database = TestDatabase::create().await;
+        let (lost, new) = (ring(), ring());
+        open(&database, &lost).await.unwrap();
+        database
+            .run("INSERT INTO issuers (id, origin, passkey_domain) VALUES (gen_random_uuid(), 'https://login.example.com', 'login.example.com')")
+            .await;
+        let look = async |ring: &str| {
+            let opened = open(&database, ring).await.unwrap();
+            let next = opened.look_after_signing_keys(OffsetDateTime::now_utc());
+            assert_eq!(next.await, EVERY);
+            database.value("SELECT id::text FROM signing_keys").await
+        };
+        let first = look(&lost).await;
+        database.run(one_key).await;
+        let second = look(&lost).await;
+        assert_ne!(first, second);
+        assert_eq!(refused(&database, &new).await, "key_ring_wrong");
+        database.run(whole_ring).await;
+        let third = look(&new).await;
+        assert_ne!(second, third);
     }
 
     #[tokio::test]

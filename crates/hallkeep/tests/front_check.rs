@@ -1206,7 +1206,7 @@ async fn when_something_of_ours_breaks_nobody_is_let_through() {
             panic!("no page is asked for")
         }
     }
-    let (_none, keys) = tokio::sync::watch::channel(None);
+    let (_none, keys) = tokio::sync::watch::channel(Err(hallkeep_keys::NoKeys::NotYet));
     let routes = hallkeep_front_check::routes(server.store.clone(), keys, NoPages);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mut asks = server

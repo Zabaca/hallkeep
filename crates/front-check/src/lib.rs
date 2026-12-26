@@ -37,7 +37,7 @@ use axum::routing::{any, get};
 use hallkeep_core::{
     ASKED_BY_CADDY, ASKED_BY_ENVOY, ASKED_BY_NGINX, ASKED_BY_TRAEFIK, AccessStorage, Attempt,
     CameFrom, ConnectedFrom, Connections, FrontChecks, FrontSession, Granted, Guarded, MayTry,
-    OWN_PATH, Outage, Reason, Sessions, SignIns, Tries, Try, decide_again, origin_of,
+    OWN_PATH, Reason, Sessions, SignIns, Tries, Try, decide_again, origin_of,
 };
 use hallkeep_keys::{Binding, Cookies, Keys, KeysNow, TokenKind, TokenType};
 use serde_json::{Map, Value, json};
@@ -278,18 +278,7 @@ impl<S: Storage, P: Pages> App<S, P> {
 
     /// The keys, when they are fresh enough for what they sign to be checked by the app.
     fn keys(&self) -> Result<Arc<Keys>, Refusal> {
-        let keys = self.keys.borrow().clone().ok_or_else(Refusal::starting)?;
-        if keys.signer.is_fresh(OffsetDateTime::now_utc()) {
-            return Ok(keys);
-        }
-        match Refusal::failed("the signing keys were not read for hours") {
-            // It passes: they are looked for again every minute.
-            Refusal::Failed { reference, .. } => Err(Refusal::Failed {
-                outage: Some(Outage::Away),
-                reference,
-            }),
-            other => Err(other),
-        }
+        Keys::now(&self.keys, OffsetDateTime::now_utc()).map_err(Refusal::without_keys)
     }
 }
 

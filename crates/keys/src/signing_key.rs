@@ -123,12 +123,27 @@ pub struct StaleKeys;
 pub enum SigningKeyError {
     #[error("Signing key {id} is not the active one, so it may not sign. Use the active one.")]
     NotActive { id: Uuid },
-    #[error("Signing key {id} did not open. {source}")]
+    #[error("Signing key {id} does not open: {}", mend(.source))]
     Closed { id: Uuid, source: OpenError },
     #[error(
-        "The private and public halves of signing key {id} do not belong together. Restore its row from a backup."
+        "The private and public halves of signing key {id} do not belong together. Restore its row from a backup, or see {GUIDE} for how to go on with a new one."
     )]
     Mismatch { id: Uuid },
+}
+
+/// What helps when a signing key is lost for good.
+const GUIDE: &str = "docs/signing-key.md";
+
+/// Nobody can enter a signing key again, as they can other secrets.
+fn mend(source: &OpenError) -> String {
+    match source {
+        OpenError::MissingKey { missing } => format!(
+            "it was sealed with ring key {missing}, which is not in the key ring here. Put that line back into the key ring and restart Hallkeep. If it is lost for good, see {GUIDE}."
+        ),
+        OpenError::Damaged => format!(
+            "it was changed, or moved here from another row. Restore its row from a backup, or see {GUIDE} for how to go on with a new one."
+        ),
+    }
 }
 
 /// What has to change now in the signing keys of one issuer and algorithm. A timer calls this.
@@ -580,9 +595,19 @@ pub(crate) mod tests {
             for moved in moved {
                 let refused = moved.open(&ring, NOW).unwrap_err();
                 assert_eq!(refused.code(), "encrypted_value_damaged");
+                let said = refused.to_string();
+                assert!(
+                    said.contains("from a backup") && said.contains(GUIDE),
+                    "{said}"
+                );
             }
             let refused = key.open(&self::ring(), NOW).unwrap_err();
             assert_eq!(refused.code(), "ring_key_missing");
+            let said = refused.to_string();
+            assert!(
+                said.contains("Put that line back") && said.contains(GUIDE),
+                "{said}"
+            );
         }
     }
 

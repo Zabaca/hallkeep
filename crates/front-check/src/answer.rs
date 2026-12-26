@@ -4,6 +4,7 @@ use axum::Json;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use hallkeep_core::Outage;
+use hallkeep_keys::NoKeys;
 use serde::Serialize;
 use time::Duration;
 
@@ -54,11 +55,11 @@ impl Refusal {
         }
     }
 
-    /// Without a reference: there is no fault to look for.
-    pub fn starting() -> Self {
-        tracing::warn!("a front check has to wait: there is no signing key yet");
+    /// Without a reference: nothing is wrong yet, or the log says what is each minute.
+    pub fn without_keys(why: NoKeys) -> Self {
+        tracing::warn!("a front check could not be made: {why}");
         Self::Failed {
-            outage: Some(Outage::Starting),
+            outage: Some(why.outage()),
             reference: None,
         }
     }
@@ -138,6 +139,15 @@ impl Refusal {
                 "starting",
                 "Hallkeep is still starting, so nobody is let through yet.",
                 LATER,
+            ),
+            Self::Failed {
+                outage: Some(Outage::KeyClosed),
+                ..
+            } => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "signing_key_closed",
+                "Hallkeep's signing key does not open, so nobody is let through.",
+                "Whoever runs Hallkeep has to look at it, and its log says what to do.",
             ),
             Self::Failed {
                 outage: Some(Outage::Away | Outage::Busy),

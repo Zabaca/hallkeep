@@ -767,7 +767,9 @@ mod tests {
     #[tokio::test]
     async fn the_keys_of_an_organization_are_looked_up_over_half_of_the_connections() {
         let fixture = Fixture::create().await;
-        let store = fixture.store.with_patience(Duration::from_millis(400));
+        let store = &fixture.store;
+        // Only for what has to be refused: all else may take as long as the machine needs.
+        let impatient = store.with_patience(Duration::from_millis(400));
         let (a, b, now) = (&fixture.a, &fixture.b, OffsetDateTime::now_utc());
         for (side, hash) in [(a, 1), (a, 2), (b, 3)] {
             let new = NewKey {
@@ -780,19 +782,20 @@ mod tests {
             let by = Acting::operator(side.organization);
             store.add_key(&by, &new, None, now).await.unwrap();
         }
-        let look_up = async |hash| decide_key(&store, [hash; 32], now).await;
+        let look_up = async |hash| decide_key(store, [hash; 32], now).await;
         let thief = look_up(1).await.unwrap().unwrap();
         let (id, caller) = (a.organization.as_uuid(), Some((&thief).into()));
         let (_, first) = store.judge(id, caller).await.unwrap();
         let (_, _second) = store.judge(id, caller).await.unwrap();
         // The first time, it is not known whose a key is.
         assert!(look_up(2).await.is_ok());
-        assert_eq!(look_up(2).await.err(), Some(Error::Busy));
-        assert_eq!(store.whoami(&thief).await.err(), Some(Error::Busy));
+        let refused = decide_key(&impatient, [2; 32], now).await;
+        assert_eq!(refused.err(), Some(Error::Busy));
+        assert_eq!(impatient.whoami(&thief).await.err(), Some(Error::Busy));
         for _ in 0..2 {
             assert!(look_up(3).await.is_ok());
         }
-        let inside = decide_inside(&store, a.admin.person, a.organization, a.admin.session, now);
+        let inside = decide_inside(store, a.admin.person, a.organization, a.admin.session, now);
         assert!(store.whoami(&inside.await.unwrap().unwrap()).await.is_ok());
         first.done();
         assert!(look_up(2).await.is_ok());

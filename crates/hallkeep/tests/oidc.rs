@@ -1168,7 +1168,7 @@ async fn a_code_is_not_used_up_where_there_are_no_keys() {
     let (mut browser, _) = server.set_up().await;
     let app = connect(&server, "Wiki", true).await;
     let code = app.code(&browser.get(&app.asking(&[])).await);
-    let (_none, keys) = tokio::sync::watch::channel(None);
+    let (_none, keys) = tokio::sync::watch::channel(Err(hallkeep_keys::NoKeys::NotYet));
     let routes = hallkeep_oidc::routes(server.store.clone(), NoPages, keys);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mut without_keys = app.caller(&server);

@@ -15,7 +15,7 @@ use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use hallkeep_core::{CameFrom, ConnectedFrom};
-use hallkeep_keys::{KeyRing, KeysNow};
+use hallkeep_keys::{KeyRing, Keys, KeysNow, NoKeys};
 use hallkeep_signin::{Problem, PublicAddress};
 use hallkeep_store::Store;
 use hyper::body::Incoming;
@@ -24,6 +24,7 @@ use hyper::service::{Service, service_fn};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::server::graceful::GracefulShutdown;
 use hyper_util::service::TowerToHyperService;
+use time::OffsetDateTime;
 use tokio::net::TcpListener;
 use tokio::sync::Notify;
 use tokio::time::{sleep, timeout};
@@ -109,8 +110,14 @@ fn limited(routes: Router, limit: Duration) -> Router {
         .layer(from_fn(note))
 }
 
-/// What `/readyz` says while nobody can sign in to an app yet. `hallkeep ready` knows it by this.
-pub const STARTING: &str = "starting: there is no signing key yet\n";
+/// What `/readyz` says while nobody can sign in to an app. `hallkeep ready` knows it by this.
+pub fn unready(why: NoKeys) -> &'static str {
+    match why {
+        NoKeys::NotYet => "starting: there is no signing key yet\n",
+        NoKeys::Closed => "the signing key does not open: the log says what to do\n",
+        NoKeys::Stale => "the signing keys were not read for hours: the log says why\n",
+    }
+}
 
 fn health(status: StatusCode, said: &'static str) -> Response {
     (status, [(header::CACHE_CONTROL, "no-store")], said).into_response()
@@ -119,10 +126,12 @@ fn health(status: StatusCode, said: &'static str) -> Response {
 /// Before setup there is nothing to sign, and whoever sets it up has to reach it.
 async fn ready(State((store, keys)): State<(Store, KeysNow)>) -> Response {
     let unavailable = StatusCode::SERVICE_UNAVAILABLE;
-    match timeout(READY_LIMIT, store.is_set_up()).await {
-        Ok(Ok(true)) if keys.borrow().is_none() => health(unavailable, STARTING),
-        Ok(Ok(_)) => health(StatusCode::OK, "ok\n"),
-        _ => health(unavailable, "the database does not answer\n"),
+    let Ok(Ok(is_set_up)) = timeout(READY_LIMIT, store.is_set_up()).await else {
+        return health(unavailable, "the database does not answer\n");
+    };
+    match Keys::now(&keys, OffsetDateTime::now_utc()) {
+        Err(why) if is_set_up => health(unavailable, unready(why)),
+        _ => health(StatusCode::OK, "ok\n"),
     }
 }
 
@@ -245,7 +254,6 @@ mod tests {
     use axum::Extension;
     use hallkeep_keys::READ_AGAIN_WITHIN;
     use hallkeep_store::testing::{Fixture, TestDatabase};
-    use time::OffsetDateTime;
     use tokio::io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional};
     use tokio::net::TcpStream;
     use tokio::sync::oneshot;
@@ -327,7 +335,11 @@ mod tests {
 
     /// Everything, before there are any signing keys.
     fn whole(store: &Store, limits: Limits) -> Router {
-        let (_, keys) = tokio::sync::watch::channel(None);
+        without_keys(store, limits, NoKeys::NotYet)
+    }
+
+    fn without_keys(store: &Store, limits: Limits, why: NoKeys) -> Router {
+        let (_, keys) = tokio::sync::watch::channel(Err(why));
         let ring = KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap();
         router(store, address(), Arc::default(), keys, ring.into(), limits)
     }
@@ -405,7 +417,7 @@ mod tests {
         let server = serve(whole(&fixture.store, SHORT)).await;
         let page = "/oauth/sign-out?id_token_hint=hint";
         for (path, says) in [
-            ("/readyz", STARTING),
+            ("/readyz", unready(NoKeys::NotYet)),
             ("/oauth/keys", "Hallkeep is still starting. Try again"),
             (page, "<h1>Hallkeep is still starting"),
         ] {
@@ -420,7 +432,28 @@ mod tests {
         }
     }
 
-    /// A copy that has lost its database for hours is not starting, and the log says what it was.
+    /// That does not pass, so nobody is told to wait.
+    #[tokio::test]
+    async fn a_signing_key_that_does_not_open_is_for_whoever_runs_hallkeep() {
+        let fixture = Fixture::create().await;
+        let routes = without_keys(&fixture.store, SHORT, NoKeys::Closed);
+        let server = serve(routes).await;
+        let page = "/oauth/sign-out?id_token_hint=hint";
+        for (path, says) in [
+            ("/readyz", unready(NoKeys::Closed)),
+            ("/oauth/keys", "Whoever runs Hallkeep has to look at it"),
+            (page, "<h1>Hallkeep cannot sign anyone in to an app"),
+        ] {
+            let answer = server.get(path).await;
+            assert!(answer.starts_with("HTTP/1.1 503"), "{path}: {answer}");
+            assert!(answer.contains(says), "{path}: {answer}");
+            for wrong in ["starting", "in a moment", "temporarily"] {
+                assert!(!answer.contains(wrong), "{path}: {answer}");
+            }
+        }
+    }
+
+    /// A copy that has lost its database for hours. `/readyz` says the same as the ways in.
     #[tokio::test]
     async fn signing_keys_that_were_not_read_for_hours_are_not_used() {
         let fixture = Fixture::create().await;
@@ -441,7 +474,9 @@ mod tests {
                 "{answer}"
             );
             assert!(!answer.contains("starting"), "{answer}");
-            assert_eq!(answer.contains("reference"), status == 503, "{answer}");
+            let ready = server.get("/readyz").await;
+            assert!(ready.starts_with(&format!("HTTP/1.1 {status}")), "{ready}");
+            assert_eq!(ready.ends_with(unready(NoKeys::Stale)), status == 503);
         }
     }
 

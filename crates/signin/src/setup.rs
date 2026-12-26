@@ -141,7 +141,7 @@ pub async fn finish<S: Storage>(
     let session = here.start_session(&app, person, SignedInBy::Passkey);
     let session = session.await?.ok();
     // So that the first app they open can sign them in. It is set up without it too.
-    let _ = timeout(FIRST_KEY, app.keys.clone().wait_for(Option::is_some)).await;
+    let _ = timeout(FIRST_KEY, app.keys.clone().wait_for(Result::is_ok)).await;
     Ok(go(&here.link("/"), session))
 }
 
