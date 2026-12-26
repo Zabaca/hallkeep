@@ -86,7 +86,8 @@ pub struct With {
 /// What this copy has begun and not finished.
 #[derive(Default)]
 struct UnderWay {
-    jobs: HashMap<Id, Job>,
+    /// Each with when it was begun.
+    jobs: HashMap<Id, (Job, OffsetDateTime)>,
     doing: Doing,
 }
 
@@ -160,8 +161,9 @@ pub async fn keep_doing(with: Arc<With>) {
         for job in take(&with, &under_way.doing).await {
             let (with, own) = (with.clone(), job.clone());
             let task = tasks.spawn(async move { do_one(&with, &own).await });
-            under_way.doing.begins(&job.line);
-            under_way.jobs.insert(task.id(), job);
+            let now = OffsetDateTime::now_utc();
+            under_way.doing.begins(&job.line, now);
+            under_way.jobs.insert(task.id(), (job, now));
         }
         tokio::select! {
             Some(ended) = tasks.join_next_with_id() => {
@@ -230,11 +232,11 @@ async fn end(
         let why = "Something went wrong in Hallkeep while it did this. Its log says more.";
         (error.id(), Err(NotDone::silence(why)))
     });
-    let Some(job) = under_way.jobs.remove(&id) else {
+    let Some((job, began)) = under_way.jobs.remove(&id) else {
         return;
     };
-    under_way.doing.ends(&job.line);
     let now = OffsetDateTime::now_utc();
+    under_way.doing.ends(&job.line, began, now);
     let said = match done {
         Ok(()) => store.job_done(&job, now).await,
         Err(NotDone { met, why }) => match store.job_failed(&job, met, &why, now).await {

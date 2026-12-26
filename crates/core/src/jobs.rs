@@ -4,7 +4,7 @@
 //! other. The same work, by its `key`, does not wait twice. It can be done twice, when a copy of
 //! the program stops between doing it and saying so.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 
 use serde::{Deserialize, Serialize};
@@ -136,108 +136,230 @@ pub struct WaitingLine {
     pub is_last_try: bool,
 }
 
-/// What one copy of the program has under way, and whose turn it was when.
+/// What one copy of the program has under way, whose turn it was when, and who was slow.
 #[derive(Clone, Debug, Default)]
 pub struct Doing {
-    lines: Vec<Line>,
+    /// Each with when it was begun.
+    lines: Vec<(Line, OffsetDateTime)>,
     /// For each share, the number of the turn in which it last got a place.
     turns: BTreeMap<String, u64>,
     turn: u64,
+    /// The shares of which something was not quick, and when that was last seen. Each copy finds it out
+    /// for itself, and one that starts anew knows of none.
+    slow: BTreeMap<String, OffsetDateTime>,
 }
 
 impl Doing {
-    pub fn begins(&mut self, line: &Line) {
+    pub fn begins(&mut self, line: &Line, now: OffsetDateTime) {
         self.turn = self.turn.saturating_add(1);
         self.turns.insert(line.share.clone(), self.turn);
-        self.lines.push(line.clone());
+        self.lines.push((line.clone(), now));
     }
 
-    pub fn ends(&mut self, line: &Line) {
-        if let Some(at) = self.lines.iter().position(|one| one.name == line.name) {
+    /// `began` is what [`Doing::begins`] was told.
+    pub fn ends(&mut self, line: &Line, began: OffsetDateTime, now: OffsetDateTime) {
+        let is_it = |one: &(Line, OffsetDateTime)| one.0.name == line.name && one.1 == began;
+        if let Some(at) = self.lines.iter().position(is_it) {
             self.lines.swap_remove(at);
         }
+        self.slow.retain(|_, seen| now < *seen + SLOW_FOR);
+        if is_late(line, began, now) {
+            self.slow.insert(line.share.clone(), now);
+        }
+    }
+
+    /// The shares that count as slow now.
+    fn slow_now(&self, now: OffsetDateTime) -> BTreeSet<&str> {
+        let seen = self.slow.iter().filter(|(_, seen)| now < **seen + SLOW_FOR);
+        let late = self.lines.iter();
+        let late = late.filter(|(line, began)| is_late(line, *began, now));
+        seen.map(|(share, _)| share.as_str())
+            .chain(late.map(|(line, _)| line.share.as_str()))
+            .collect()
     }
 }
 
-/// How much one copy of the program does at once. The rest of these say how much of that goes where,
-/// so that whatever is silent holds up nobody else.
-pub const AT_ONCE: usize = 32;
-/// Of one kind, so that a letter does not wait behind any number of apps that are told of ends.
-const EACH_KIND: usize = 16;
+impl Line {
+    /// Whether whoever runs the installation chose the place, and no organization: the mail server that
+    /// everybody's codes go through. It is what it is, and never counts as slow.
+    fn is_the_installations(&self) -> bool {
+        let owner = self.share.strip_prefix(&self.kind);
+        owner.is_some_and(|owner| owner.trim().is_empty())
+    }
+}
+
+/// Whether this has taken longer than whatever is quick.
+fn is_late(line: &Line, began: OffsetDateTime, now: OffsetDateTime) -> bool {
+    now >= began + QUICK && !line.is_the_installations()
+}
+
+/// What is done in this time is quick. What is not gives its place to another and goes on among the
+/// slow ones. So however many organizations have an app that takes all the time it is given, each holds
+/// a place of the quick ones for no longer than this, and once in [`SLOW_FOR`].
+const QUICK: Duration = Duration::SECOND;
+/// For how long all that goes to places of one organization counts as slow after one of them was. It
+/// goes by the organization, which can make itself a new app whenever it likes.
+const SLOW_FOR: Duration = Duration::HOUR;
+
+/// How much one copy of the program does at once for those who are quick. The rest of these say how much
+/// of that goes where, so that whatever is slow or silent holds up nobody else.
+const QUICK_ONES: usize = 64;
+/// And for those who are not. Nearly all of it is waiting for somebody to answer, which costs little.
+const SLOW_ONES: usize = 128;
+/// Of all together. There can be more slow ones than their places, since some were quick when they began.
+const AT_ONCE: usize = 256;
+/// To places that failed the last time, of whomever they are. They are among the slow ones.
+const FAILING: usize = 16;
 /// To places of one organization, whatever number of apps it has.
 const EACH_SHARE: usize = 8;
-/// To places that failed the last time, of whomever they are.
-const FAILING: usize = 8;
 const EACH_LINE: usize = 4;
 
 /// Which lines to take from and how much, when this is under way. Whoever has the least goes first: a
 /// kind, then an organization, then a line. Of equals it is the organization whose last turn is the
 /// longest ago, so that none waits behind others that always have something, and then the line that has
 /// waited longest. A line that fails goes last, and one at a time.
-pub fn share_out<'a>(waiting: &'a [WaitingLine], doing: &Doing) -> Vec<(&'a Line, usize)> {
-    let mut held = Held::default();
-    for line in &doing.lines {
-        held.add(line);
-    }
-    let order = |held: &Held, one: &WaitingLine| {
-        let turn = doing.turns.get(&one.line.share).copied();
-        let ([kind, share, own], is_failing) = (held.of(&one.line), one.line.is_failing);
-        (
-            (is_failing, one.is_last_try, kind, share),
-            (turn, own, one.since),
-        )
+pub fn share_out<'a>(
+    waiting: &'a [WaitingLine],
+    doing: &Doing,
+    now: OffsetDateTime,
+) -> Vec<(&'a Line, usize)> {
+    let mut numbers = Numbers {
+        slow: doing.slow_now(now),
+        ..Numbers::default()
     };
+    let turn = |one: &WaitingLine| doing.turns.get(&one.line.share).copied();
+    let free = waiting.iter();
+    let free = free.map(|one| (one, turn(one), numbers.of(&one.line)));
+    let mut free: Vec<(&WaitingLine, Option<u64>, Place)> = free.collect();
+    let mut held = Held::default();
+    for (line, _) in &doing.lines {
+        held.add(&numbers.of(line));
+    }
     let mut taken: BTreeMap<&str, (&Line, usize)> = BTreeMap::new();
     for _ in doing.lines.len()..AT_ONCE {
-        let free = waiting.iter().filter(|one| held.has_room_for(&one.line));
-        let Some(next) = free.min_by_key(|one| order(&held, one)) else {
+        // Whoever has no room now has none later either, since nothing ends meanwhile.
+        free.retain(|(_, _, place)| held.has_room_for(place));
+        let next = free.iter().min_by_key(|(one, turn, place)| {
+            let [kind, share, own] = held.by(place);
+            (
+                (
+                    place.is_slow,
+                    place.is_failing,
+                    one.is_last_try,
+                    kind,
+                    share,
+                ),
+                (*turn, own, one.since),
+            )
+        });
+        let Some((next, _, place)) = next else {
             break;
         };
-        held.add(&next.line);
+        held.add(place);
         let (_, places) = taken.entry(&next.line.name).or_insert((&next.line, 0));
         *places += 1;
     }
     taken.into_values().collect()
 }
 
+/// A line as it is counted, with a number in the place of each name: thousands can wait.
+struct Place {
+    is_slow: bool,
+    is_failing: bool,
+    /// Of its kind among those who are as quick.
+    kind: usize,
+    share: usize,
+    own: usize,
+}
+
+#[derive(Default)]
+struct Numbers<'a> {
+    slow: BTreeSet<&'a str>,
+    kinds: BTreeMap<(&'a str, bool), usize>,
+    shares: BTreeMap<&'a str, usize>,
+    lines: BTreeMap<&'a str, usize>,
+}
+
+impl<'a> Numbers<'a> {
+    fn of(&mut self, line: &'a Line) -> Place {
+        fn number<K: Ord>(numbers: &mut BTreeMap<K, usize>, name: K) -> usize {
+            let next = numbers.len();
+            *numbers.entry(name).or_insert(next)
+        }
+        let is_slow = line.is_failing || self.slow.contains(line.share.as_str());
+        Place {
+            is_slow,
+            is_failing: line.is_failing,
+            kind: number(&mut self.kinds, (&line.kind, is_slow)),
+            share: number(&mut self.shares, &line.share),
+            own: number(&mut self.lines, &line.name),
+        }
+    }
+}
+
+/// How many there are of each number.
+#[derive(Default)]
+struct Counts(Vec<usize>);
+
+impl Counts {
+    fn of(&self, number: usize) -> usize {
+        self.0.get(number).copied().unwrap_or(0)
+    }
+
+    fn add(&mut self, number: usize) {
+        if self.0.len() <= number {
+            self.0.resize(number + 1, 0);
+        }
+        if let Some(count) = self.0.get_mut(number) {
+            *count += 1;
+        }
+    }
+}
+
 /// How many places are in use, and by whom.
 #[derive(Default)]
 struct Held {
+    quick: usize,
+    slow: usize,
     failing: usize,
-    kinds: BTreeMap<String, usize>,
-    shares: BTreeMap<String, usize>,
-    lines: BTreeMap<String, usize>,
+    kinds: Counts,
+    shares: Counts,
+    lines: Counts,
 }
 
 impl Held {
-    fn add(&mut self, line: &Line) {
-        self.failing += usize::from(line.is_failing);
-        for (held, by) in [
-            (&mut self.kinds, &line.kind),
-            (&mut self.shares, &line.share),
-            (&mut self.lines, &line.name),
-        ] {
-            *held.entry(by.clone()).or_default() += 1;
-        }
+    fn add(&mut self, place: &Place) {
+        self.quick += usize::from(!place.is_slow);
+        self.slow += usize::from(place.is_slow);
+        self.failing += usize::from(place.is_failing);
+        self.kinds.add(place.kind);
+        self.shares.add(place.share);
+        self.lines.add(place.own);
     }
 
     /// By its kind, its share and itself.
-    fn of(&self, line: &Line) -> [usize; 3] {
-        let count = |held: &BTreeMap<String, usize>, by| held.get(by).copied().unwrap_or(0);
+    fn by(&self, place: &Place) -> [usize; 3] {
         [
-            count(&self.kinds, &line.kind),
-            count(&self.shares, &line.share),
-            count(&self.lines, &line.name),
+            self.kinds.of(place.kind),
+            self.shares.of(place.share),
+            self.lines.of(place.own),
         ]
     }
 
-    fn has_room_for(&self, line: &Line) -> bool {
-        let [kind, share, own] = self.of(line);
-        let each_line = if line.is_failing { 1 } else { EACH_LINE };
-        kind < EACH_KIND
+    fn has_room_for(&self, place: &Place) -> bool {
+        let [kind, share, own] = self.by(place);
+        let (all, most) = if place.is_slow {
+            (self.slow, SLOW_ONES)
+        } else {
+            (self.quick, QUICK_ONES)
+        };
+        let each_line = if place.is_failing { 1 } else { EACH_LINE };
+        all < most
+            // Half, so that a letter does not wait behind any number of apps that are told of ends.
+            && kind < most / 2
             && share < EACH_SHARE
             && own < each_line
-            && (!line.is_failing || self.failing < FAILING)
+            && (!place.is_failing || self.failing < FAILING)
     }
 }
 
@@ -383,14 +505,21 @@ mod tests {
         }
     }
 
+    const NOW: OffsetDateTime = OffsetDateTime::UNIX_EPOCH;
+
     fn nothing() -> Doing {
         Doing::default()
+    }
+
+    /// What is taken when all that is under way has just begun.
+    fn share_out<'a>(waiting: &'a [WaitingLine], doing: &Doing) -> Vec<(&'a Line, usize)> {
+        super::share_out(waiting, doing, NOW)
     }
 
     fn doing<'a>(lines: impl IntoIterator<Item = &'a Line>) -> Doing {
         let mut doing = nothing();
         for line in lines {
-            doing.begins(line);
+            doing.begins(line, NOW);
         }
         doing
     }
@@ -423,7 +552,7 @@ mod tests {
             .collect();
         waiting.push(waits(line("mail", 7, 0), 100));
         let taken = share_out(&waiting, &nothing());
-        assert_eq!(places(&taken, |line| line.kind == "tell"), EACH_KIND);
+        assert_eq!(places(&taken, |line| line.kind == "tell"), QUICK_ONES / 2);
         assert_eq!(places(&taken, |line| line.kind == "mail"), EACH_LINE);
     }
 
@@ -435,11 +564,12 @@ mod tests {
         let taken = share_out(&waiting, &nothing());
         assert_eq!(taken.len(), FAILING);
         assert!(taken.iter().all(|(_, places)| *places == 1));
-        for owner in 50..70 {
+        for owner in 50..90 {
             waiting.push(waits(line("tell", owner, 0), 100));
         }
         let taken = share_out(&waiting, &nothing());
-        assert_eq!(places(&taken, |line| !line.is_failing), EACH_KIND);
+        assert_eq!(places(&taken, |line| !line.is_failing), QUICK_ONES / 2);
+        assert_eq!(places(&taken, |line| line.is_failing), FAILING);
     }
 
     #[test]
@@ -451,7 +581,7 @@ mod tests {
             let taken = share_out(&waiting, &doing);
             assert_eq!(places(&taken, |_| true), expected, "{count}");
             for _ in 0..count {
-                doing.ends(&own);
+                doing.ends(&own, NOW, NOW);
             }
             assert_eq!(places(&share_out(&waiting, &doing), |_| true), 4);
         }
@@ -459,11 +589,11 @@ mod tests {
         let waiting = [waits(slow.clone(), 0)];
         assert_eq!(share_out(&waiting, &nothing()), [(&slow, 1)]);
         assert!(share_out(&waiting, &doing([&own])).is_empty());
-        // Seven that fail leave room for one more, and eight for none.
-        let others: Vec<_> = (2..10)
+        // One place less than there are leaves room for one more.
+        let others: Vec<_> = (2..2 + FAILING)
             .map(|owner| failing(line("mail", owner, 0)))
             .collect();
-        assert_eq!(share_out(&waiting, &doing(&others[..7])).len(), 1);
+        assert_eq!(share_out(&waiting, &doing(&others[1..])).len(), 1);
         assert_eq!(share_out(&waiting, &doing(&others)).len(), 0);
     }
 
@@ -475,34 +605,167 @@ mod tests {
             waiting.extend((0..40).map(|owner| waits(line(kind, owner, 0), 0)));
         }
         let taken = share_out(&waiting, &nothing());
-        assert_eq!(places(&taken, |_| true), AT_ONCE);
+        assert_eq!(places(&taken, |_| true), QUICK_ONES);
         for kind in kinds {
-            assert!(places(&taken, |line| line.kind == kind) >= AT_ONCE / 3);
+            assert!(places(&taken, |line| line.kind == kind) >= QUICK_ONES / 3);
         }
         assert!(share_out(&[], &nothing()).is_empty());
     }
 
-    /// Twenty organizations have more to do than there are places, all of it older and all of it slow.
+    /// More organizations have something to do than there are places, and all of it is older.
     #[test]
     fn organizations_take_turns() {
+        const OTHERS: usize = QUICK_ONES / 2 + 4;
         let mut waiting = Vec::new();
-        for owner in 0..20 {
+        for owner in 0..OTHERS {
             waiting.extend((0..20).map(|app| waits(line("tell", owner, app), 0)));
         }
         let mut doing = nothing();
         for line in share_out(&waiting, &nothing()) {
-            doing.begins(line.0);
+            doing.begins(line.0, NOW);
         }
-        assert_eq!(doing.lines.len(), EACH_KIND);
+        assert_eq!(doing.lines.len(), QUICK_ONES / 2);
         waiting.push(waits(line("tell", 99, 0), 100));
         // One is finished at a time, and one begun. The four that had none yet are first.
         for turn in 0..5 {
-            let slow = doing.lines[0].clone();
-            doing.ends(&slow);
+            let (first, began) = doing.lines[0].clone();
+            doing.ends(&first, began, NOW);
             let taken = share_out(&waiting, &doing);
             assert_eq!(places(&taken, |_| true), 1);
             assert_eq!(taken[0].0.share == "tell 99", turn == 4, "{turn}");
-            doing.begins(&taken[0].0.clone());
+            doing.begins(&taken[0].0.clone(), NOW);
+        }
+    }
+
+    #[test]
+    fn whoever_is_not_quick_gives_their_place_to_another() {
+        let waiting: Vec<_> = (0..500)
+            .map(|owner| waits(line("tell", owner, 0), 0))
+            .collect();
+        let mut doing = nothing();
+        let begin = |doing: &mut Doing, now| {
+            let taken = super::share_out(&waiting, doing, now);
+            for (line, places) in &taken {
+                for _ in 0..*places {
+                    doing.begins(line, now);
+                }
+            }
+            places(&taken, |_| true)
+        };
+        assert_eq!(begin(&mut doing, NOW), QUICK_ONES / 2);
+        let before = NOW + QUICK - Duration::MILLISECOND;
+        assert_eq!(begin(&mut doing, before), 0);
+        // They go on, now with the slow ones, and whoever waits is served all the same.
+        let mut now = NOW + QUICK;
+        assert!(begin(&mut doing, now) >= QUICK_ONES / 2);
+        for _ in 0..10 {
+            now += QUICK;
+            begin(&mut doing, now);
+        }
+        // But not without an end.
+        assert_eq!(doing.lines.len(), AT_ONCE);
+    }
+
+    #[test]
+    fn an_organization_with_something_slow_waits_with_the_slow_for_an_hour() {
+        let own = line("tell", 1, 0);
+        let is_slow = |doing: &Doing, now| doing.slow_now(now).contains("tell 1");
+        let mut doing = nothing();
+        doing.begins(&own, NOW);
+        let almost = NOW + QUICK - Duration::MILLISECOND;
+        assert!(!is_slow(&doing, almost));
+        assert!(is_slow(&doing, NOW + QUICK));
+        // Whoever was quick after all is not remembered.
+        let mut quick = doing.clone();
+        quick.ends(&own, NOW, almost);
+        assert!(quick.lines.is_empty());
+        assert!(!is_slow(&quick, NOW + QUICK));
+
+        let ended = NOW + QUICK;
+        doing.ends(&own, NOW, ended);
+        assert!(doing.lines.is_empty());
+        assert!(is_slow(&doing, ended + SLOW_FOR - Duration::SECOND));
+        assert!(!is_slow(&doing, ended + SLOW_FOR));
+        // All of its apps, also one that it has just made, wait for each other and for nobody quick.
+        let now = ended + Duration::SECOND;
+        let mut waiting: Vec<_> = (1..9).map(|app| waits(line("tell", 1, app), 0)).collect();
+        waiting.extend((2..99).map(|owner| waits(line("tell", owner, 0), 100)));
+        let taken = super::share_out(&waiting, &doing, now);
+        assert_eq!(
+            places(&taken, |line| line.share != "tell 1"),
+            QUICK_ONES / 2
+        );
+        assert_eq!(places(&taken, |line| line.share == "tell 1"), EACH_SHARE);
+        // And it is forgotten in the end.
+        let later = ended + SLOW_FOR;
+        doing.begins(&own, later);
+        doing.ends(&own, later, later);
+        assert!(doing.slow.is_empty());
+    }
+
+    /// What everybody's codes go through does not wait with the servers that organizations chose.
+    #[test]
+    fn the_installations_own_mail_server_never_counts_as_slow() {
+        let own = Line {
+            name: "send_mail 0193e0a2".to_owned(),
+            kind: "send_mail".to_owned(),
+            share: "send_mail ".to_owned(),
+            is_failing: false,
+        };
+        let mut doing = nothing();
+        doing.begins(&own, NOW);
+        let later = NOW + Duration::MINUTE;
+        assert!(doing.slow_now(later).is_empty());
+        doing.ends(&own, NOW, later);
+        assert!(doing.slow_now(later).is_empty());
+    }
+
+    /// How long an app that answers at once waits when so many other organizations each have more to do than
+    /// can be done, all of it older. Each of their apps takes nearly all the time that it is given.
+    fn wait_behind(others: usize, apps: usize, is_known: bool) -> Duration {
+        let mut waiting: Vec<_> = (0..others)
+            .flat_map(|owner| (0..apps).map(move |app| waits(line("tell", owner, app), 0)))
+            .collect();
+        waiting.push(waits(line("tell", others, 0), 1));
+        let mut doing = nothing();
+        if is_known {
+            for one in &waiting[..others * apps] {
+                doing.slow.insert(one.line.share.clone(), NOW);
+            }
+        }
+        let mut now = NOW;
+        loop {
+            for (line, began) in doing.lines.clone() {
+                if now >= began + Duration::seconds(10) {
+                    doing.ends(&line, began, now);
+                }
+            }
+            for (line, places) in super::share_out(&waiting, &doing, now) {
+                if line == &waiting[others * apps].line {
+                    return now - NOW;
+                }
+                for _ in 0..places {
+                    doing.begins(line, now);
+                }
+            }
+            now += Duration::SECOND;
+        }
+    }
+
+    #[test]
+    fn slow_apps_of_many_organizations_hold_up_no_other() {
+        for (others, apps, first, then) in [
+            (20, 1, 0, 0),
+            (20, 20, 1, 0),
+            (200, 1, 6, 0),
+            (200, 20, 9, 0),
+        ] {
+            let waits = |is_known| wait_behind(others, apps, is_known).whole_seconds();
+            let told = (waits(false), waits(true));
+            assert!(
+                told.0 <= first && told.1 <= then,
+                "{others} {apps}: {told:?}"
+            );
         }
     }
 
@@ -513,7 +776,7 @@ mod tests {
             is_last_try: true,
             ..waits(failing(line("tell", owner, 0)), 0)
         };
-        let mut waiting: Vec<_> = (0..20).map(last).collect();
+        let mut waiting: Vec<_> = (0..40).map(last).collect();
         assert_eq!(share_out(&waiting, &nothing()).len(), FAILING);
         waiting.extend((50..55).map(|owner| waits(failing(line("tell", owner, 0)), 100)));
         let taken = share_out(&waiting, &nothing());
@@ -528,8 +791,8 @@ mod tests {
             .map(|owner| waits(line("tell", owner, 0), 40 - i64::try_from(owner).unwrap()))
             .collect();
         let taken = share_out(&waiting, &nothing());
-        assert_eq!(taken.len(), EACH_KIND);
-        assert!((24..40).all(|owner| places(&taken, |one| *one == line("tell", owner, 0)) == 1));
+        assert_eq!(taken.len(), QUICK_ONES / 2);
+        assert!((8..40).all(|owner| places(&taken, |one| *one == line("tell", owner, 0)) == 1));
     }
 
     fn job(work: Work) -> Job {

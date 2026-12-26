@@ -138,7 +138,7 @@ impl Jobs for Store {
     async fn take_jobs(&self, doing: &Doing, now: OffsetDateTime) -> Result<Vec<Job>> {
         self.system(System::Jobs, |mut tx| async move {
             let waiting = tx.waiting_lines(now).await?;
-            let mut lines = share_out(&waiting, doing);
+            let mut lines = share_out(&waiting, doing, now);
             // A last try is no turn of its line's: it says nothing of how long the pause is to be.
             let last_try = waiting.iter().filter(|one| one.is_last_try);
             let last_try: BTreeSet<_> = last_try.map(|one| one.line.name.as_str()).collect();
@@ -651,7 +651,7 @@ mod tests {
     fn doing(jobs: &[Job]) -> Doing {
         let mut doing = nothing();
         for job in jobs {
-            doing.begins(&job.line);
+            doing.begins(&job.line, now());
         }
         doing
     }
@@ -1399,13 +1399,16 @@ mod tests {
         assert_eq!(count("attempts = 0").await, 0);
     }
 
-    /// Twenty organizations, each with twenty apps that never answer, or with one that takes nearly all
-    /// the time it has. In between somebody signs out of an app that is well.
+    /// Many organizations, each with apps that never answer, or with one that takes nearly all the time it
+    /// has. In between somebody signs out of an app that is well.
     #[tokio::test]
     async fn silent_and_slow_apps_of_many_organizations_hold_up_no_other() {
-        for (apps, answers_after, is_silent) in [
-            (20, Duration::seconds(10), true),
-            (1, Duration::milliseconds(9500), false),
+        let (silent, slow) = (Duration::seconds(10), Duration::milliseconds(9500));
+        for (others, apps, answers_after, is_silent, most) in [
+            (20, 20, silent, true, 2),
+            (20, 1, slow, false, 2),
+            (200, 4, silent, true, 10),
+            (200, 1, slow, false, 10),
         ] {
             let fixture = Fixture::create().await;
             let (store, a) = (&fixture.store, &fixture.a);
@@ -1415,7 +1418,7 @@ mod tests {
                 SELECT gen_random_uuid(), '{}', 'tell_signed_out', md5(owner || ' ' || app)::uuid,
                     ('{data}'::jsonb - 'kind') || jsonb_build_object('owner', md5(owner::text)::uuid),
                     concat_ws(' ', owner, app, number)
-                FROM generate_series(1, 20) owner, generate_series(1, {apps}) app,
+                FROM generate_series(1, {others}) owner, generate_series(1, {apps}) app,
                     generate_series(1, 40 / {apps} + 5) number",
                 a.organization
             );
@@ -1433,7 +1436,7 @@ mod tests {
                         under_way.push((until, job));
                         continue;
                     }
-                    doing.ends(&job.line);
+                    doing.ends(&job.line, until - answers_after, at);
                     if is_silent {
                         let silent = store.job_failed(&job, Met::Silence, "It is silent.", at);
                         silent.await.unwrap();
@@ -1445,15 +1448,16 @@ mod tests {
                     if job.id == good {
                         break 'time;
                     }
-                    doing.begins(&job.line);
+                    doing.begins(&job.line, at);
                     under_way.push((at + answers_after, job));
                 }
                 waited += Duration::SECOND;
                 assert!(waited < Duration::minutes(5), "silent: {is_silent}");
             }
+            println!("{others} organizations with {apps} apps, silent {is_silent}: {waited}");
             assert!(
-                waited <= Duration::seconds(20),
-                "{waited}, silent: {is_silent}"
+                waited <= Duration::seconds(most),
+                "{others} with {apps}: {waited}, silent: {is_silent}"
             );
         }
     }
