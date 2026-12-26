@@ -13,21 +13,22 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Form, Router};
 use hallkeep_core::{
-    Accepted, FullySignedIn, Invited, InvitedAs, NewPasskey, NewPerson, PendingRequest, PersonId,
-    RequestId, Session, SignedInBy, Try, Visitor, day_and_time,
+    Accepted, FullySignedIn, Invited, InvitedAs, NewMeans, NewPasskey, NewPerson, PendingRequest,
+    PersonId, RequestId, Session, SignedInBy, Try, Visitor, day_and_time,
 };
 use hallkeep_keys::{TokenHash, TokenKind};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use webauthn_rs::prelude::RegisterPublicKeyCredential;
 
-use crate::means::{NotFresh, code_to_show, fresh_to_change, who_is_fresh};
-use crate::pages::{Frame, show};
+use crate::hashing::Sets;
+use crate::means::{New, NotFresh, code_to_show, fresh_to_change, new_password, who_is_fresh};
+use crate::pages::{Frame, show, show_as};
 use crate::problem::{Problem, Told, WrongField};
 use crate::setup::wrong_title;
-use crate::sign_in::{Asked, onward};
+use crate::sign_in::{Asked, onward, with_cookie};
 use crate::site::{Here, Part};
-use crate::steps::{Answer, Sent, Step, go};
+use crate::steps::{Answer, Posted, Sent, Step, go};
 use crate::{App, Storage};
 
 /// Where someone comes back to who had to sign in first.
@@ -56,6 +57,13 @@ const IS_KNOWN: Problem = told(&Told {
     detail: "Nothing was changed, and the invitation still works. Load the page again and sign in, then join as who you are.",
 });
 
+const NO_PASSWORD: Problem = told(&Told {
+    status: StatusCode::CONFLICT,
+    code: "password_not_taken",
+    title: "You cannot join with a password here",
+    detail: "Nothing was done, and the invitation still works. Open its link again and make a passkey: your fingerprint, face or screen lock is then all it takes.",
+});
+
 const SOMEONE_ELSE: Problem = told(&Told {
     status: StatusCode::CONFLICT,
     code: "signed_in_as_someone_else",
@@ -76,6 +84,10 @@ pub fn routes<S: Storage>() -> Router<App<S>> {
         .route("/invitation/{link}", get(page::<S>))
         .route("/invitation/{link}/sign-in", post(sign_in::<S>))
         .route("/invitation/{link}/join", post(join::<S>))
+        .route(
+            "/invitation/{link}/password",
+            get(password_page::<S>).post(password::<S>),
+        )
         .route("/invitation/{link}/address", post(show_address::<S>))
         .route("/invitation/{link}/start", post(start::<S>))
         .route("/invitation/{link}/finish", post(finish::<S>))
@@ -94,6 +106,20 @@ impl InvitationPage {
     fn until(&self) -> String {
         day_and_time(self.invited.expires_at)
     }
+}
+
+/// For somebody new who joins with a password.
+#[derive(Template)]
+#[template(path = "join_password.html")]
+struct JoinPasswordPage {
+    frame: Frame,
+    link: String,
+    invited: Invited,
+    name: String,
+    address: String,
+    wrong_name: Option<&'static str>,
+    /// What is wrong with the password.
+    wrong: Option<&'static str>,
 }
 
 /// For someone who is signed in.
@@ -454,11 +480,101 @@ async fn finish<S: Storage>(
     let new = NewPerson {
         id: person,
         name,
-        passkey,
+        means: NewMeans::Passkey(passkey),
     };
     let now = OffsetDateTime::now_utc();
     let joined = app.storage.join_as_new(link, &new, now).await;
     refused(joined.map_err(Problem::stored::<S>)?)?;
     let session = here.start_session(&app, person, SignedInBy::Passkey, now);
     Ok(go(&here.link("/"), session.await?.ok()))
+}
+
+/// A link that works, for somebody new who may join with a password.
+async fn with_password<S: Storage>(
+    app: &App<S>,
+    here: &Here,
+    link: &str,
+) -> Result<([u8; 32], Invited), Problem> {
+    let (hash, invited) = working(app, here, link).await?;
+    if invited.is_known {
+        return Err(IS_KNOWN);
+    }
+    if !invited.takes_password {
+        return Err(NO_PASSWORD);
+    }
+    Ok((hash, invited))
+}
+
+async fn password_page<S: Storage>(
+    State(app): State<App<S>>,
+    Extension(here): Extension<Here>,
+    Part(link): Part<String>,
+) -> Result<Response, Problem> {
+    let (_, invited) = with_password(&app, &here, &link).await?;
+    show(&JoinPasswordPage {
+        frame: Frame::of(&here),
+        link,
+        name: invited.name.clone().unwrap_or_default(),
+        address: invited.address.clone(),
+        invited,
+        wrong_name: None,
+        wrong: None,
+    })
+}
+
+/// Not to be printed, for the password in it.
+#[derive(Deserialize)]
+struct NewNamed {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    password: String,
+}
+
+/// Somebody new joins with a password. Their address is known to be theirs by the link, which only a
+/// letter to it had.
+async fn password<S: Storage>(
+    State(app): State<App<S>>,
+    Part(link): Part<String>,
+    Posted(here, _, typed): Posted<NewNamed>,
+) -> Result<Response, Problem> {
+    let (hash, invited) = with_password(&app, &here, &link).await?;
+    let name = typed.name.trim().to_owned();
+    let again = |wrong_name, wrong| {
+        let page = JoinPasswordPage {
+            frame: Frame::of(&here),
+            link: link.clone(),
+            name: name.clone(),
+            address: invited.address.clone(),
+            invited: invited.clone(),
+            wrong_name,
+            wrong,
+        };
+        show_as(StatusCode::UNPROCESSABLE_ENTITY, &page)
+    };
+    if let Some(message) = wrong_title(&name) {
+        return again(Some(message), None);
+    }
+    let about = [&*name, &*invited.address, &*invited.to];
+    let new = new_password(&app, &here, Sets::Link(hash), typed.password, &about).await?;
+    let means = match new {
+        New::Kept(new) => NewMeans::Password(new),
+        New::Unfit(message) => return again(None, Some(message)),
+    };
+    let new = NewPerson {
+        id: PersonId::new(),
+        name,
+        means,
+    };
+    let now = OffsetDateTime::now_utc();
+    let joined = app.storage.join_as_new(hash, &new, now).await;
+    if refused(joined.map_err(Problem::stored::<S>)?)? != Accepted::Joined {
+        return Err(NO_PASSWORD);
+    }
+    let session = here.start_session(&app, new.id, SignedInBy::Password, now);
+    let to = here.link("/");
+    Ok(match session.await? {
+        Ok(cookie) => with_cookie(&to, cookie),
+        Err(_) => Redirect::to(&to).into_response(),
+    })
 }

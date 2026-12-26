@@ -2,6 +2,10 @@
 {% macro sign_in(yes) %}<div class="stack">
 <form method="post" action="{{ frame.issuer }}/invitation/{{ link }}/sign-in"><input type="hidden" name="form" value="{{ frame.form }}"><button class="b{% if yes %} yes{% endif %}">Sign in to join</button></form>
 </div>{% endmacro %}
+{% macro begin() %}{% if invited.takes_passkey || !invited.takes_password %}{% call make_passkey() %}{% endcall %}
+{% if invited.takes_password %}<p class="other"><a href="{{ frame.issuer }}/invitation/{{ link }}/password">Set a password instead</a></p>
+{% endif %}{% else %}<p><a class="b yes" href="{{ frame.issuer }}/invitation/{{ link }}/password">Set a password to join</a></p>
+{% endif %}{% endmacro %}
 {% macro make_passkey() %}<form data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/invitation/{{ link }}" data-form="{{ frame.form }}" novalidate>
 <div class="f"><label for="name">Your name</label><input class="in" id="name" name="name" autocomplete="name"{% if let Some(name) = invited.name %} value="{{ name }}"{% endif %} required></div>
 {% include "trouble.html" %}
@@ -19,10 +23,10 @@
 {% call sign_in(true) %}{% endcall %}
 <details class="other">
 <summary>I cannot sign in that way any more</summary>
-<p>Or it was not you? Make a passkey here. You join as somebody new, and the apps of {{ invited.to }} do not know you from before.</p>
-{% call make_passkey() %}{% endcall %}
+<p>Or it was not you? Join as somebody new here. The apps of {{ invited.to }} do not know you from before.</p>
+{% call begin() %}{% endcall %}
 </details>
-{% else %}{% call make_passkey() %}{% endcall %}
+{% else %}{% call begin() %}{% endcall %}
 <details class="other">
 <summary>I sign in here already</summary>
 <p>Then join as who you are, so that everything opens with one sign-in.</p>

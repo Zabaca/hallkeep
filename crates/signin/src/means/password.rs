@@ -5,13 +5,13 @@ use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
-use hallkeep_core::{MeansChange, OwnMeans, PersonId, SignInRefusal, SignedInBy, Try};
+use hallkeep_core::{MeansChange, OwnMeans, SignInRefusal, SignedInBy, Try};
 use hallkeep_keys::{LONGEST, Password, SHORTEST, Unfit};
 use serde::Deserialize;
 use time::OffsetDateTime;
 use tokio::time::Instant;
 
-use crate::hashing::BUSY;
+use crate::hashing::{BUSY, Sets};
 use crate::means::NO_ADDRESS;
 use crate::means::own::{Said, change, fresh, fresh_to_change};
 use crate::pages::{Frame, PasswordPage, SetPasswordPage, Wrong, show, show_as};
@@ -103,12 +103,12 @@ pub enum New {
     Unfit(&'static str),
 }
 
-/// Looks whether a new password of this person may be one, and hashes it. `about` is what others would
+/// Looks whether a new password may be one, and hashes it. `about` is what others would
 /// try first: their name and addresses.
 pub async fn new_password<S: Storage>(
     app: &App<S>,
     here: &Here,
-    person: PersonId,
+    sets: Sets,
     password: String,
     about: &[&str],
 ) -> Result<New, Problem> {
@@ -121,7 +121,7 @@ pub async fn new_password<S: Storage>(
     let password = Password::typed(password);
     let of_the_place = [here.site.title.as_str(), here.site.domain.as_str()];
     Ok(match password.is_fit(&[about, &of_the_place].concat()) {
-        Ok(()) => New::Kept(app.hash_password(here, person, password).await?),
+        Ok(()) => New::Kept(app.hash_password(here, sets, password).await?),
         Err(Unfit::TooShort) => {
             New::Unfit("Use at least 12 characters. A few words in a row are easy to remember.")
         }
@@ -193,7 +193,8 @@ pub async fn set<S: Storage>(
         return Err(Problem::from(&NO_ADDRESS));
     }
     let (person, about) = (full.person(), about(&means));
-    let hash = match new_password(&app, &here, person, typed.password, &about).await? {
+    let hash = match new_password(&app, &here, Sets::Person(person), typed.password, &about).await?
+    {
         New::Kept(hash) => hash,
         New::Unfit(message) => {
             let page = set_as(&here, asked, &means, Some(message));

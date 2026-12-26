@@ -5,6 +5,7 @@ use std::future::Future;
 use time::{Duration, OffsetDateTime};
 
 use crate::manage::Setter;
+use crate::means::NewMeans;
 use crate::{
     Acting, Change, FullySignedIn, GroupId, InvitationId, KeyLowered, Listed, Made, Maker, Member,
     MembershipId, Mention, Named, NewJob, NewPasskey, NotAllowed, Once, OrganizationId, Page,
@@ -197,6 +198,11 @@ pub struct Invited {
     /// Whether somebody with this address belonged to this organization and has left. It knows that by
     /// itself.
     pub was_here: bool,
+    /// Whether the organization lets people in with a passkey.
+    pub takes_passkey: bool,
+    /// Whether somebody new can join with a password: the organization lets people in with one, and the
+    /// link itself shows that the address is theirs, without which nobody signs in with a password.
+    pub takes_password: bool,
     pub expires_at: OffsetDateTime,
 }
 
@@ -218,12 +224,12 @@ pub enum InvitedAs {
 }
 
 /// Somebody who signs in here for the first time.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct NewPerson {
     /// Made when their passkey was asked for, because the passkey holds it.
     pub id: PersonId,
     pub name: String,
-    pub passkey: NewPasskey,
+    pub means: NewMeans,
 }
 
 /// What came of accepting an invitation.
@@ -235,7 +241,8 @@ pub enum Accepted {
     /// Somebody signs in with the address already, and has shown that it is theirs.
     IsKnown,
     MemberAlready,
-    /// They have to make a passkey with it.
+    /// They have to make a passkey with it. Nor does anybody new join with a password by a link that shows no
+    /// address to be theirs.
     NeedsPasskey,
     /// Their session has ended since, or they were disabled.
     SignedOut,

@@ -318,12 +318,16 @@ pub enum RecoveryNeeds {
 /// asks for two, or they set up a second step themselves, it takes that second step, or an admin who
 /// knows that it is them. An admin speaks for their own organization and for no other: otherwise the
 /// admin of one could have someone let in to another.
+///
+/// For whoever belongs nowhere the link is enough. It opens nothing until an admin invites them, who knows
+/// that it is them, and nobody else could help them back to who they were.
 pub fn recovery_needs(
     belongs_to: &[RulesRow],
     has: &Has,
     recovery: &RecoveryRow,
 ) -> Option<RecoveryNeeds> {
-    if recovery.printed || recovery.shown.is_some() {
+    let opens_nothing = belongs_to.is_empty() && !has.second_step;
+    if recovery.printed || recovery.shown.is_some() || opens_nothing {
         return None;
     }
     let own: Vec<_> = belongs_to
@@ -479,7 +483,7 @@ impl Recovering {
     }
 }
 
-/// What someone who recovers signs in with from now on. Not to be printed, for the hash in it.
+/// What someone who recovers, or is new, signs in with from now on. Not to be printed, for the hash in it.
 #[derive(Clone)]
 pub enum NewMeans {
     Passkey(NewPasskey),
@@ -1129,7 +1133,10 @@ mod tests {
                 Some(step),
             ),
             (vec![&outside], nothing, &by(&[&outside]), Some(admin)),
-            (vec![], nothing, &alone, Some(admin)),
+            // They have left, and what an organization asks for is asked when it takes them back.
+            (vec![], nothing, &alone, None),
+            (vec![], with_step, &alone, Some(step)),
+            (vec![&outside], nothing, &alone, Some(admin)),
         ] {
             let belongs_to: Vec<_> = belongs_to.into_iter().cloned().collect();
             let found = recovery_needs(&belongs_to, &has, recovery);

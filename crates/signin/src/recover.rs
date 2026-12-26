@@ -19,6 +19,7 @@ use serde::Deserialize;
 use time::OffsetDateTime;
 use webauthn_rs::prelude::RegisterPublicKeyCredential;
 
+use crate::hashing::Sets;
 use crate::means::{New, check, new_password, wrong_code};
 use crate::pages::{
     AskRecoveryPage, Frame, KeysShown, RecoverPage, RecoverPasswordPage, RecoveryAskedPage, Wrong,
@@ -422,7 +423,8 @@ pub async fn password<S: Storage>(
         return again(None, Some(CHOOSE));
     };
     let about = [found.name.as_str(), address.as_str()];
-    let new = match new_password(&app, &here, found.person, typed.password, &about).await? {
+    let sets = Sets::Person(found.person);
+    let new = match new_password(&app, &here, sets, typed.password, &about).await? {
         New::Kept(new) => new,
         New::Unfit(message) => return again(Some(message), None),
     };

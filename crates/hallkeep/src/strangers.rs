@@ -296,6 +296,20 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
         Ok(&[|they| they.presses("join")]),
     ),
     (
+        "signin \"/invitation/{link}/password\"",
+        Ok(&[
+            |they| {
+                let link = token(TokenKind::Invitation);
+                they.opens(&format!("/invitation/{link}/password"))
+            },
+            |they| {
+                let link = token(TokenKind::Invitation);
+                let typed = "name=Robin&password=eight+red+kites+here";
+                they.fills_in(&format!("/invitation/{link}/password"), typed)
+            },
+        ]),
+    ),
+    (
         "signin \"/invitation/{link}/address\"",
         Ok(&[|they| they.presses("address")]),
     ),

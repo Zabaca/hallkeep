@@ -7,10 +7,10 @@ use hallkeep_core::{
     Accepted, Acting, Actor, Event, Failure, FullySignedIn, GroupId, Has, INVITATION_LASTS,
     Invitation, InvitationFailure, InvitationFilter, InvitationId, InvitationState, Invitations,
     Invited, InvitedAs, JobId, KeyId, KeyLowered, LETTERS_TO_ONE_IN_A_DAY, Listed, Made, MailRoute,
-    Member, MemberChange, MembershipId, Mention, Method, Named, NewInvitation, NewLink, NewPasskey,
-    NewPerson, NotAllowed, NotSentWhy, OPEN_INVITATIONS, OWN_LOGIN_GONE, OWN_SERVER_GONE, Once,
-    OrganizationId, Page, Permission, PersonId, Role, SENT_AGAIN_AFTER, Sending, SessionId, Thing,
-    Through, may_invite, still_invites, within_makers,
+    Member, MemberChange, MembershipId, Mention, Method, Named, NewInvitation, NewLink, NewMeans,
+    NewPasskey, NewPerson, NotAllowed, NotSentWhy, OPEN_INVITATIONS, OWN_LOGIN_GONE,
+    OWN_SERVER_GONE, Once, OrganizationId, Page, Permission, PersonId, Role, SENT_AGAIN_AFTER,
+    Sending, SessionId, Thing, Through, may_invite, still_invites, within_makers,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -268,6 +268,9 @@ impl Invitations for Store {
             let Some(used) = found else {
                 return Ok((tx.anywhere(), Accepted::LinkOver));
             };
+            if new.means.is_password() && !used.by_mail {
+                return Ok((tx.anywhere(), Accepted::NeedsPasskey));
+            }
             let mut finding = tx.enter(System::FindPerson).await?;
             if used.by_mail && finding.signs_in(&used.address).await? {
                 return Ok((finding.anywhere(), Accepted::IsKnown));
@@ -277,7 +280,10 @@ impl Invitations for Store {
             let made = tx.join_as_new_person(&new.name, &used.address, verified_at, now);
             let membership = made.await?;
             let mut tx = tx.as_person(new.id).await?;
-            tx.add_own_passkey(&new.passkey, now).await?;
+            match &new.means {
+                NewMeans::Passkey(passkey) => tx.add_own_passkey(passkey, now).await?,
+                NewMeans::Password(hash) => tx.set_password(hash, now).await?,
+            }
             let mut tx = tx.in_organization(id).await?;
             let member = Named {
                 id: membership,
@@ -569,6 +575,8 @@ impl Store {
                     continue;
                 };
                 let to = inside.settings(None).await?.organization.title;
+                let rules = inside.rules(None).await?.rules;
+                let takes = |method| rules.methods.contains(&method);
                 let was_here = inside.who_left(&used.address).await?.is_some();
                 let mut finding = inside.enter(System::FindPerson).await?;
                 let is_known = used.by_mail && finding.signs_in(&used.address).await?;
@@ -579,6 +587,8 @@ impl Store {
                     name: used.name,
                     is_known,
                     was_here,
+                    takes_passkey: takes(Method::Passkey),
+                    takes_password: used.by_mail && takes(Method::Password),
                     expires_at,
                 };
                 found.insert(link, invited);
@@ -1473,7 +1483,7 @@ mod tests {
         NewPerson {
             id,
             name: "Robin Vega".to_owned(),
-            passkey: passkey(id.as_uuid()),
+            means: NewMeans::Passkey(passkey(id.as_uuid())),
         }
     }
 
@@ -2764,6 +2774,69 @@ mod tests {
         assert_eq!(loses(4).await, ["admins-own@example.com"]);
         join(4).await;
         assert_eq!(verified(&fixture, "admins-own@example.com").await, "false");
+    }
+
+    /// Somebody new joins with a password only by a letter that shows whose the address is.
+    #[tokio::test]
+    async fn a_link_that_was_passed_on_lets_nobody_in_with_a_password() {
+        use hallkeep_core::Means;
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let by = inside(store, a, &a.admin).await;
+        let rules = async |methods: &str| {
+            let set = format!(
+                "UPDATE organizations SET rules = '{{\"methods\": [{methods}], \"second_step\": false}}'"
+            );
+            fixture.database.run(set).await;
+        };
+        let takes = async |number: u8| {
+            let invited = store.invited(hash(number), now()).await.unwrap().unwrap();
+            (invited.takes_passkey, invited.takes_password)
+        };
+        invite(store, &by, &new("hand@example.com", hash(1))).await;
+        for (number, address, through) in [
+            (2, "letter@example.com", MailRoute::Installation),
+            (3, "own@example.com", MailRoute::Organization),
+        ] {
+            let link = by_mail(hash(number), a.organization, through);
+            let link = NewInvitation {
+                link,
+                ..new(address, hash(number))
+            };
+            invite(store, &by, &link).await;
+        }
+        for (methods, passkey, password) in [
+            ("\"passkey\", \"password\"", true, true),
+            ("\"passkey\"", true, false),
+            ("\"password\"", false, true),
+            ("\"email_code\"", false, false),
+        ] {
+            rules(methods).await;
+            assert_eq!(takes(1).await, (passkey, false), "{methods}");
+            assert_eq!(takes(2).await, (passkey, password), "{methods}");
+            assert_eq!(takes(3).await, (passkey, false), "{methods}");
+        }
+        rules("\"password\"").await;
+        let with_password = || NewPerson {
+            means: NewMeans::Password("a hash".to_owned()),
+            ..person()
+        };
+        for number in [1, 3] {
+            let refused = store
+                .join_as_new(hash(number), &with_password(), now())
+                .await;
+            assert_eq!(refused, Ok(Accepted::NeedsPasskey));
+        }
+        let new = with_password();
+        let joined = store.join_as_new(hash(2), &new, now()).await;
+        assert_eq!(joined, Ok(Accepted::Joined));
+        let kept = store.password_of("letter@example.com").await.unwrap();
+        assert_eq!(
+            (kept.person, kept.hash.as_deref()),
+            (Some(new.id), Some("a hash"))
+        );
+        let again = store.join_as_new(hash(2), &with_password(), now()).await;
+        assert_eq!(again, Ok(Accepted::LinkOver));
     }
 
     /// With their password they sign in at an address, and that is about to be lost.

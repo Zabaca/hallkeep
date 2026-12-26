@@ -989,6 +989,35 @@ async fn keep_link(store: &Store, link: [u8; 32], to: &ToRecover, by: Option<Org
     store.link_was_sent(link, to.person, now()).await.unwrap();
 }
 
+/// They belong nowhere, so it opens nothing. Once an organization has them that asks for two, it is one step.
+#[tokio::test]
+async fn a_link_is_enough_for_someone_only_while_they_belong_nowhere() {
+    let fixture = Fixture::create().await;
+    let (store, database, member) = (&fixture.store, &fixture.database, &fixture.a.member);
+    let belongs = async |ended_at: &str| {
+        let id = member.membership.as_uuid();
+        let change = format!(
+            "SET session_replication_role = replica;
+            UPDATE memberships SET ended_at = {ended_at} WHERE id = '{id}'"
+        );
+        database.run(change).await;
+    };
+    let needs = async || {
+        let found = store.recovering(LINK, BROWSER, now()).await.unwrap();
+        found.unwrap().needs
+    };
+    belongs("now()").await;
+    let to = store.to_recover(Some("member-a@example.com"), None, JobId::new(), now());
+    keep_link(store, LINK, &to.await.unwrap().unwrap(), None).await;
+    assert_eq!(needs().await, None);
+    belongs("NULL").await;
+    assert_eq!(needs().await, Some(RecoveryNeeds::AnAdmin));
+    let with = recover_with(member.person, a_passkey(9));
+    assert_eq!(store.recover(&with, now()).await, Ok(false));
+    belongs("now()").await;
+    assert_eq!(store.recover(&with, now()).await, Ok(true));
+}
+
 /// The link alone is one step, and their organization asks for two.
 #[tokio::test]
 async fn a_link_by_mail_alone_does_not_recover_who_is_asked_for_two() {

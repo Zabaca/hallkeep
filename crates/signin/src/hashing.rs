@@ -69,6 +69,14 @@ enum Who {
     Network(Option<IpAddr>),
 }
 
+/// Who sets a password.
+#[derive(Clone, Copy)]
+pub enum Sets {
+    Person(PersonId),
+    /// Somebody who is about to join by the link with this hash. Whoever has one waits among strangers.
+    Link([u8; 32]),
+}
+
 #[derive(Clone)]
 pub struct Hashing {
     ours: Places,
@@ -369,19 +377,22 @@ impl<S: Storage> App<S> {
         checked == Checked::RightAndOld
     }
 
-    /// The hash of a new password, for someone who has shown who they are. Each is counted, whatever
-    /// becomes of it: they are work that no wrong password holds back.
+    /// The hash of a new password, for someone who has shown who they are or has a link that works. Each
+    /// is counted, whatever becomes of it: they are work that no wrong password holds back.
     pub async fn hash_password(
         &self,
         here: &Here,
-        person: PersonId,
+        sets: Sets,
         password: Password,
     ) -> Result<String, Problem> {
-        let id = person.as_uuid();
-        let attempt = here.attempt(Try::PasswordSet, Some(id.as_bytes()));
-        self.may_try(attempt).await?;
+        let (about, who) = match sets {
+            Sets::Person(person) => (person.as_uuid().as_bytes().to_vec(), Who::Person(person)),
+            Sets::Link(link) => (link.to_vec(), Who::Network(network(here.from))),
+        };
+        self.may_try(here.attempt(Try::PasswordSet, Some(&about)))
+            .await?;
         let hash = move || -> Result<String, LibraryFailed> { password.hash() };
-        let hash = self.hashing.ours.work(Who::Person(person), PATIENCE, hash);
+        let hash = self.hashing.ours.work(who, PATIENCE, hash);
         hash.await?.map_err(Problem::failed)
     }
 }

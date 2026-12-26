@@ -51,8 +51,8 @@ pub enum Try {
     /// Asking for a recovery link. It is a letter as [`Try::EmailCodeSent`] is, and counted by itself:
     /// whoever has used up somebody's codes has not taken their way back.
     RecoveryAsked,
-    /// Setting a password. Whoever does has shown who they are, so it is counted for the work: hashing
-    /// costs the most of all that a member can ask for.
+    /// Setting a password. Whoever does has shown who they are, or has an invitation by which they join, so
+    /// it is counted for the work: hashing costs the most of all that they can ask for.
     PasswordSet,
 
     // 15
@@ -193,7 +193,7 @@ impl Try {
         }
     }
 
-    /// Whether what it is about is a person, by their address or id.
+    /// Whether what it is about is a person, by their address or id, or by the invitation that they have.
     pub fn is_about_a_person(self) -> bool {
         matches!(
             self,
