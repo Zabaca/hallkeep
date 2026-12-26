@@ -811,6 +811,14 @@ impl Management for Store {
         .await
     }
 
+    async fn key(&self, by: &Acting, id: KeyId) -> Result<Key> {
+        self.read(by, |mut tx| async move {
+            let key = tx.key(id).await?;
+            Ok((tx, key))
+        })
+        .await
+    }
+
     async fn add_key(
         &self,
         by: &Acting,

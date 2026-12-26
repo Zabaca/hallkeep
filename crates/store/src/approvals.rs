@@ -142,31 +142,12 @@ impl Tx<InOrganization> {
     async fn allow(&mut self, yes: &Yes, by: &Acting) -> Result<()> {
         // It holds the organization, so nobody else answers meanwhile.
         let role = self.still_may(&yes.by, Permission::Read).await?;
-        let (Actor::Person(own), Through::Session { person, session }) =
-            (yes.by.actor(), yes.by.through())
-        else {
-            return Err(ApprovalFailure::ForPeople.into());
-        };
-        let now = OffsetDateTime::now_utc();
-        let waits = self.approval_that_waits(yes.approval, now).await?;
+        let waits = self.may_answer(&yes.by, role, yes.approval).await?;
         if by.through() != Through::Key(waits.key) || by.actor() != Actor::Agent(waits.agent.id) {
             return Err(NotAllowed::Permission.into());
         }
-        if !role.reaches(waits.asked.needs) {
-            return Err(NotAllowed::AboveOwnRole.into());
-        }
-        if !self.signed_in_lately(person, session, now).await? {
-            return Err(ApprovalFailure::SignInAgain.into());
-        }
         if waits.asked.seen != yes.seen {
             return Err(ApprovalFailure::Changed(Box::new(waits.asked)).into());
-        }
-        // Otherwise a second person would be asked and the first could answer. Where there is no second
-        // who could, the only owner is neither stuck nor asked by nobody: it is their word all the same,
-        // with a sign-in from now, and the log says so.
-        let is_own = waits.on_word_of.is_some_and(|word| word.id == own);
-        if is_own && self.has_another(own, waits.asked.needs).await? {
-            return Err(ApprovalFailure::OwnAgent.into());
         }
         self.was_allowed();
         self.word.approval = Some(yes.approval);
@@ -177,6 +158,30 @@ impl Tx<InOrganization> {
             seen: yes.seen.clone(),
         });
         Ok(())
+    }
+
+    /// The change that waits, when someone with this role is the one to answer it now.
+    async fn may_answer(&mut self, by: &Acting, role: Role, id: ApprovalId) -> Result<Approval> {
+        let (Actor::Person(own), Through::Session { person, session }) = (by.actor(), by.through())
+        else {
+            return Err(ApprovalFailure::ForPeople.into());
+        };
+        let now = OffsetDateTime::now_utc();
+        let waits = self.approval_that_waits(id, now).await?;
+        if !role.reaches(waits.asked.needs) {
+            return Err(NotAllowed::AboveOwnRole.into());
+        }
+        // Otherwise a second person would be asked and the first could answer. Where there is no second
+        // who could, the only owner is neither stuck nor asked by nobody: it is their word all the same,
+        // with a sign-in from now, and the log says so.
+        let is_own = waits.on_word_of.as_ref().is_some_and(|word| word.id == own);
+        if is_own && self.has_another(own, waits.asked.needs).await? {
+            return Err(ApprovalFailure::OwnAgent.into());
+        }
+        if !self.signed_in_lately(person, session, now).await? {
+            return Err(ApprovalFailure::SignInAgain.into());
+        }
+        Ok(waits)
     }
 
     /// Whether they signed in within the last minutes, with all that the organization asks for.
@@ -920,6 +925,14 @@ impl Approvals for Store {
         self.read(by, |mut tx| async move {
             let approval = tx.approval(id, now).await?;
             Ok((tx, approval))
+        })
+        .await
+    }
+
+    async fn may_allow(&self, by: &Acting, id: ApprovalId) -> Result<()> {
+        self.read(by, |mut tx| async move {
+            tx.may_answer(by, by.role(), id).await?;
+            Ok((tx, ()))
         })
         .await
     }

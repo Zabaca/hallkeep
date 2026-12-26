@@ -114,8 +114,10 @@ const FILTERS: &[Parameter] = &[
     } },
     "reference": null,
     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+    "on_word_of": { "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d62", "name": "Robin Vega" },
     "plan": null,
-    "approval": null
+    "approval": null,
+    "approved_by": null
 }))]
 pub struct EntryShown {
     #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
@@ -138,12 +140,19 @@ pub struct EntryShown {
     /// The key that the agent used. The list of keys says who made it.
     #[schema(required = true, example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61")]
     key: Option<Uuid>,
+    /// The person that this key goes back to: who made it, or made the key that it was made with. Null
+    /// for a key that was made at the machine itself.
+    #[schema(required = true)]
+    on_word_of: Option<Who>,
     /// The plan that this was a part of.
     #[schema(required = true, example = json!(null))]
     plan: Option<Uuid>,
     /// The approval that a person gave for it.
     #[schema(required = true, example = json!(null))]
     approval: Option<Uuid>,
+    /// Who gave it, with the name they had then.
+    #[schema(required = true, example = json!(null))]
+    approved_by: Option<Who>,
 }
 
 fn kinds() -> Schema {
@@ -312,8 +321,15 @@ impl From<Entry> for EntryShown {
             // It is stored with what was missing, and one word is easier to decide by.
             details.insert("reason".to_owned(), reason.code().into());
         }
+        let mut sentence = sentence(who, &entry.kind, event.as_ref());
+        if let Some(by) = &entry.allowed_by
+            && entry.kind != "approval_answered"
+        {
+            sentence.push_str(&format!(" {} allowed it.", by.name));
+        }
+        let of_person = |one| Who::of(one, MembershipId::as_uuid);
         Self {
-            sentence: sentence(who, &entry.kind, event.as_ref()),
+            sentence,
             id: entry.id.as_uuid(),
             at: entry.at,
             kind: entry.kind,
@@ -327,6 +343,8 @@ impl From<Entry> for EntryShown {
             key: entry.word.key.map(KeyId::as_uuid),
             plan: entry.word.plan.map(PlanId::as_uuid),
             approval: entry.word.approval.map(ApprovalId::as_uuid),
+            on_word_of: entry.on_word_of.map(of_person),
+            approved_by: entry.allowed_by.map(of_person),
         }
     }
 }
@@ -364,7 +382,7 @@ fn with(role: &Option<String>) -> String {
 }
 
 /// What someone did, after their name.
-fn did(event: &Event) -> String {
+pub fn did(event: &Event) -> String {
     let app = |app: &Mention<AppId>| format!("the app {}", app.title);
     match event {
         Event::SessionStarted { by } => format!("signed in with {}", way(*by)),

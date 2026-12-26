@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+{% let assets = &frame.assets %}
+{% include "head.html" %}
+<title>{{ self.title() }}</title>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the page</a>
+<header class="head">
+{% include "mark.html" %}
+<form method="post" action="{{ frame.issuer }}/sign-out"><input type="hidden" name="form" value="{{ frame.form }}"><button class="b">Sign out</button></form>
+</header>
+<main id="main" class="leaves">
+<section class="leaf">
+<h1>{{ self.title() }}</h1>
+<p class="lede">An agent is a program that works here with a key. What is risky, it has to ask a person for, and nothing happens until someone says yes.</p>
+<p class="quiet"><a href="{{ frame.issuer }}/apps">Go to my apps</a></p>
+</section>
+<section class="leaf sheet" aria-label="What waits">
+{% if waiting.is_empty() %}
+<p class="lede">When an agent asks for something, it is listed here for a day.</p>
+{% else %}
+<ul class="waits">
+{% for one in &waiting %}<li><a href="{{ one.link }}"><strong>{{ one.title }}</strong><span>{{ one.agent }} asked {{ one.since }}{% if several %}, at {{ one.organization }}{% endif %}</span></a></li>
+{% endfor %}</ul>
+{% endif %}
+</section>
+</main>
+</body>
+</html>

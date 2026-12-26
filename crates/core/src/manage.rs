@@ -610,6 +610,8 @@ pub trait Management: Storage<Error: Into<Failure>> {
         page: Page<KeyId>,
     ) -> impl Future<Output = Result<Listed<Key>, Self::Error>> + Send;
 
+    fn key(&self, by: &Acting, id: KeyId) -> impl Future<Output = Result<Key, Self::Error>> + Send;
+
     fn add_key(
         &self,
         by: &Acting,

@@ -101,8 +101,10 @@ impl Someone {
     }
 }
 
-/// The key that `hallkeep key create --owner` prints at the machine.
-fn owner_key(server: &Server) -> String {
+/// The key that `hallkeep key create --owner` prints at the machine, where no agent has to ask.
+async fn owner_key(server: &Server) -> String {
+    let alone = "UPDATE organizations SET agents_need_approval = false";
+    server.database.run(alone).await;
     let made = command(&server.database, &["key", "create", "--owner"]);
     let made = { made }.output().unwrap();
     let said = String::from_utf8(made.stdout).unwrap();
@@ -122,7 +124,7 @@ fn key_in(said: &str) -> String {
 async fn an_app_is_added_and_opened_to_a_group_with_the_command_alone() {
     let server = Server::start().await;
     server.set_up().await;
-    let owner = Someone::with(&server.base, &owner_key(&server));
+    let owner = Someone::with(&server.base, &owner_key(&server).await);
     let said = owner.types("whoami").good();
     assert!(said.contains("Northwind Dental") && said.contains("owner"));
 
@@ -212,7 +214,7 @@ async fn an_app_is_added_and_opened_to_a_group_with_the_command_alone() {
 async fn a_front_check_is_set_up_and_ended_with_the_command() {
     let server = Server::start().await;
     server.set_up().await;
-    let owner = Someone::with(&server.base, &owner_key(&server));
+    let owner = Someone::with(&server.base, &owner_key(&server).await);
     owner
         .types("app add wiki --public --redirect https://wiki.example.com/_hallkeep/back")
         .good();
@@ -262,7 +264,7 @@ async fn a_front_check_is_set_up_and_ended_with_the_command() {
 async fn whoever_gets_it_wrong_is_told_what_to_do() {
     let server = Server::start().await;
     server.set_up().await;
-    let owner = Someone::with(&server.base, &owner_key(&server));
+    let owner = Someone::with(&server.base, &owner_key(&server).await);
     let nowhere = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e";
 
     // Wrong names and ids.
@@ -400,7 +402,7 @@ async fn whoever_gets_it_wrong_is_told_what_to_do() {
 async fn whoever_has_no_good_key_or_server_is_told_which() {
     let server = Server::start().await;
     server.set_up().await;
-    let key = owner_key(&server);
+    let key = owner_key(&server).await;
     let nobody = Someone::new();
     let said = nobody.types("app list").bad(2, "server_not_given");
     assert!(said.contains("HALLKEEP_SERVER") && said.contains("HALLKEEP_KEY"));
@@ -491,7 +493,7 @@ fn no_server_keeps_the_command_reading() {
 async fn others_are_answered_while_a_file_is_read() {
     let mut server = Server::start().await;
     server.set_up().await;
-    let key = owner_key(&server);
+    let key = owner_key(&server).await;
     server.stop();
     server.threads = Some(1);
     server.start_again();
@@ -542,7 +544,7 @@ async fn others_are_answered_while_a_file_is_read() {
 async fn files_are_taken_from_a_few_at_a_time() {
     let server = Server::start().await;
     server.set_up().await;
-    let key = owner_key(&server);
+    let key = owner_key(&server).await;
     let me = reqwest::Client::new().get(format!("{}/api/v1/me", server.base));
     let me = me.bearer_auth(&key).send().await.unwrap();
     let me: Value = me.json().await.unwrap();
@@ -587,7 +589,7 @@ async fn files_are_taken_from_a_few_at_a_time() {
 async fn others_are_answered_while_a_plan_is_worked_out() {
     let mut server = Server::start().await;
     server.set_up().await;
-    let key = owner_key(&server);
+    let key = owner_key(&server).await;
     let people = "WITH new AS (INSERT INTO people (id, name)
             SELECT gen_random_uuid(), 'Person ' || n FROM generate_series(1, 1500) n RETURNING id, name)
         INSERT INTO memberships (id, organization_id, person_id, name, address)
@@ -771,7 +773,7 @@ fn what_is_no_hallkeep_is_told_apart_and_gets_no_key_from_another() {
 async fn a_saved_profile_is_for_its_owner_and_its_server() {
     let server = Server::start().await;
     server.set_up().await;
-    let key = owner_key(&server);
+    let key = owner_key(&server).await;
     let mut robin = Someone::with(&server.base, "hunter2");
     // One that does not work is not saved.
     robin.types("profile save").bad(3, "key_malformed");
@@ -859,7 +861,7 @@ async fn a_program_gets_json_and_nothing_else() {
 async fn a_long_list_comes_whole() {
     let server = Server::start().await;
     server.set_up().await;
-    let owner = Someone::with(&server.base, &owner_key(&server));
+    let owner = Someone::with(&server.base, &owner_key(&server).await);
     server
         .database
         .run(
@@ -924,14 +926,17 @@ async fn the_first_key_is_made_at_the_machine_and_says_what_is_wrong() {
     let boss = Someone::with(&server.base, &key_in(&said));
     let said = boss.types("audit --kind key_made").good();
     assert!(said.contains("Whoever runs Hallkeep made a key for the agent boss."));
-    boss.types("key create helper --role admin").good();
+    let waits = boss.types("key create helper --role admin");
+    assert_eq!((waits.exit, waits.err.as_str()), (9, ""), "{}", waits.out);
+    let said = boss.types("key create reader --role auditor").good();
+    assert!(said.contains("reader"), "{said}");
     let said = boss.types("key list").good();
     assert!(said.contains("at the machine") && said.contains("agent boss"));
     let said = boss
         .types("key create later --role admin --days 91")
         .bad(4, "outlives_own_key");
     assert!(said.contains("--days") && said.contains("at most 89"));
-    let (good, said) = run(&["key", "create", "helper", "--owner"]);
+    let (good, said) = run(&["key", "create", "reader", "--owner"]);
     assert!(!good && said.contains("[agent_has_another_role]"), "{said}");
 }
 
@@ -940,7 +945,7 @@ async fn the_first_key_is_made_at_the_machine_and_says_what_is_wrong() {
 async fn an_organization_is_looked_after_with_the_command_alone() {
     let server = Server::start().await;
     let (mut browser, _) = server.set_up().await;
-    let owner = Someone::with(&server.base, &owner_key(&server));
+    let owner = Someone::with(&server.base, &owner_key(&server).await);
     let good = |line: &str| owner.types(line).good();
     let has = |said: &str, parts: &[&str]| {
         for part in parts {
@@ -1089,7 +1094,7 @@ async fn an_organization_is_looked_after_with_the_command_alone() {
 async fn an_app_is_opened_to_another_organization_with_the_command_alone() {
     let server = Server::start().await;
     server.set_up().await;
-    let ours = Someone::with(&server.base, &owner_key(&server));
+    let ours = Someone::with(&server.base, &owner_key(&server).await);
     // Making a second one has no command yet (ticket 17).
     let secret = RandomToken::new(TokenKind::Key).unwrap();
     let hash = secret.hash();
@@ -1101,7 +1106,7 @@ async fn an_app_is_opened_to_another_organization_with_the_command_alone() {
     let other = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e";
     for sql in [
         format!(
-            "INSERT INTO organizations (id, name, title) VALUES ('{other}', 'harbor', 'Harbor Books')"
+            "INSERT INTO organizations (id, name, title, agents_need_approval) VALUES ('{other}', 'harbor', 'Harbor Books', false)"
         ),
         format!(
             "INSERT INTO roles (id, organization_id, key, title)
@@ -1180,7 +1185,7 @@ async fn an_app_is_opened_to_another_organization_with_the_command_alone() {
 async fn a_key_follows_its_maker_and_the_command_says_so() {
     let server = Server::start().await;
     server.set_up().await;
-    let owner = Someone::with(&server.base, &owner_key(&server));
+    let owner = Someone::with(&server.base, &owner_key(&server).await);
     let secret = RandomToken::new(TokenKind::Key).unwrap();
     let hash: String = secret
         .hash()
@@ -1238,7 +1243,7 @@ async fn a_key_follows_its_maker_and_the_command_says_so() {
 async fn an_organization_is_set_up_from_a_file_with_the_command_alone() {
     let server = Server::start().await;
     server.set_up().await;
-    let key = owner_key(&server);
+    let key = owner_key(&server).await;
     let mut agent = Someone::with(&server.base, &key);
     let file = agent.home.path().join("hallkeep.toml");
     let path = file.display().to_string();
@@ -1410,5 +1415,77 @@ proxy_key = { file = \"proxy.key\" }
     for text in [&log, &written, &done, &logged, &kept] {
         assert!(!text.contains(&secret) && !text.contains(&for_proxy));
         assert!(!text.contains(&key));
+    }
+}
+
+/// What is risky waits for a person, and the command says so without an error.
+#[tokio::test]
+async fn an_agent_is_told_that_a_change_waits_and_how_it_went_on() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let owner = Someone::with(&server.base, &owner_key(&server).await);
+    let again = "UPDATE organizations SET agents_need_approval = true";
+    server.database.run(again).await;
+    let settings = owner.types("organization show").good();
+    assert!(settings.contains("yes, for what is risky"), "{settings}");
+    assert_eq!(
+        owner.types("approval list").good().trim(),
+        "Nothing waits for a person."
+    );
+
+    let ask = "key create deploy-agent --role admin";
+    let waits = owner.types(ask);
+    assert_eq!((waits.exit, waits.err.as_str()), (9, ""), "{}", waits.out);
+    let secret = key_in(&waits.out);
+    let page = support::link_in(&waits.out).unwrap();
+    let id = page.rsplit('/').next().unwrap().to_owned();
+    let deploy = Someone::with(&server.base, &secret);
+    deploy.types("whoami").bad(3, "key_unknown");
+
+    // The same again is the same one, for a program too.
+    let json = owner.types(&format!("{ask} --json"));
+    assert_eq!((json.exit, json.err.as_str()), (9, ""));
+    let json: Value = serde_json::from_str(&json.out).unwrap();
+    assert_eq!(json["code"], "waits_for_approval");
+    assert_eq!(json["approval"]["id"], id.as_str());
+    assert!(json.get("secret").is_none(), "{json}");
+    let listed = owner.types("approval list").good();
+    assert!(listed.contains(&id) && listed.contains("waits until"));
+
+    let form = browser.get(&page).await;
+    let sent = format!(
+        "form={}&seen={}&answer=yes",
+        form.form_token(),
+        support::field(&form.body, "seen")
+    );
+    assert_eq!(browser.submit(&page, sent).await.status, 303);
+    let said = deploy.types("whoami").good();
+    assert!(said.contains("with the role admin"), "{said}");
+    let said = owner.types(&format!("approval show {id}")).good();
+    assert!(said.contains("Robin Vega said yes"), "{said}");
+
+    // Narrower ones wait too when they change something, and one that only reads does not.
+    let narrow = owner.types("key create robot --role admin --read-only");
+    let robot = Someone::with(&server.base, &key_in(&narrow.good()));
+    robot.types("app list").good();
+    robot.types("group add staff").bad(4, "not_permitted");
+    deploy
+        .types("app add wiki --redirect https://wiki.example.com/callback")
+        .good();
+    let one = owner.types("key create wiki-agent --role admin --app wiki");
+    assert_eq!(one.exit, 9);
+    assert!(one.out.contains("change only"), "{}", one.out);
+    let listed = owner.types("key list").good();
+    assert!(listed.contains("reads only"), "{listed}");
+
+    // Ending one ends what it made.
+    let made = deploy.types("key create child --role auditor").good();
+    let child = Someone::with(&server.base, &key_in(&made));
+    let said = owner.types("agent show deploy-agent").good();
+    assert!(said.contains("child"), "{said}");
+    let said = owner.types("agent end deploy-agent").good();
+    assert!(said.contains("2 keys"), "{said}");
+    for one in [&deploy, &child] {
+        one.types("whoami").bad(3, "key_ended");
     }
 }

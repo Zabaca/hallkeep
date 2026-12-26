@@ -384,6 +384,14 @@ pub trait Approvals: Management {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Approval, Self::Error>> + Send;
 
+    /// Whether this person could say yes to it as things are, or why not. It is judged again when they
+    /// do.
+    fn may_allow(
+        &self,
+        by: &Acting,
+        id: ApprovalId,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+
     /// The request that waits, sealed as it was given, and the agent that it is made for.
     fn request_that_waits(
         &self,
@@ -413,6 +421,46 @@ pub trait Approvals: Management {
         id: ApprovalId,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Approval, Self::Error>> + Send;
+}
+
+/// What an approval is about, in sentences. What others wrote stands in quotes in them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Told {
+    /// The whole in a few words.
+    pub title: String,
+    /// What it does that is risky, and to whom.
+    pub says: Vec<String>,
+    /// All that a plan does, of which most is harmless. Empty for a change alone.
+    pub plan: Vec<String>,
+    /// What else there is to know.
+    pub notes: Vec<String>,
+}
+
+/// Why a person's yes came to nothing, for them to read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotDone {
+    /// None when the change itself could not be made.
+    pub why: Option<ApprovalFailure>,
+    pub detail: String,
+    pub fix: String,
+}
+
+/// What a page needs to ask a person. What waits is a request to the API, so the API says what it is and
+/// makes the change.
+pub trait Approves: Clone + Send + Sync + 'static {
+    fn told(
+        &self,
+        by: &Acting,
+        approval: &Approval,
+    ) -> impl Future<Output = Result<Told, NotDone>> + Send;
+
+    /// The person allows it, and it is made at once. `seen` is [`Asked::seen`] of what they were shown.
+    fn allow(
+        &self,
+        by: &Acting,
+        id: ApprovalId,
+        seen: String,
+    ) -> impl Future<Output = Result<(), NotDone>> + Send;
 }
 
 /// Why something of it was not done. Its words are in `api`'s module of the same name.

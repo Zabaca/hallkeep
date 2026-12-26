@@ -1,0 +1,476 @@
+//! What agents ask a person for: the page that lists it, the one that shows a change and takes the yes
+//! or the no, and the way to sign in again for it (ticket 17).
+//!
+//! What a change is, in words, and making it are the API's: see [`Approves`]. Here is only who looks and
+//! what they answered.
+
+use askama::Template;
+use axum::extract::State;
+use axum::extract::rejection::FormRejection;
+use axum::response::{IntoResponse, Redirect, Response};
+use axum::routing::get;
+use axum::{Extension, Form, Router};
+use hallkeep_core::{
+    Acting, Approval, ApprovalFailure, ApprovalFilter, ApprovalId, ApprovalState, Approves,
+    Failure, Mention, NotAllowed, NotDone, OrganizationId, Page, PendingRequest, Permission, Role,
+    Session, Told, Try, Visitor, decide_inside,
+};
+use serde::Deserialize;
+use time::{Duration, OffsetDateTime};
+
+use crate::pages::{Frame, show};
+use crate::problem::Problem;
+use crate::sign_in::onward;
+use crate::site::{Here, Part};
+use crate::{App, Storage};
+
+pub fn routes<S: Storage, A: Approves>(approver: A) -> Router<App<S>> {
+    Router::new()
+        .route("/approvals", get(list::<S, A>))
+        .route(
+            "/approvals/{organization}/{approval}",
+            get(page::<S, A>).post(answer::<S, A>),
+        )
+        .route(
+            "/approvals/{organization}/{approval}/sign-in",
+            get(again::<S>),
+        )
+        .layer(Extension(approver))
+}
+
+/// How many of one organization are listed. No more than these wait at once.
+const MOST: u16 = 100;
+
+impl<S: Storage> App<S> {
+    /// Sends someone to sign in, and back to `to` afterwards.
+    pub async fn sign_in_first(&self, here: &Here, to: String) -> Result<Response, Problem> {
+        self.may_try(here.attempt(Try::SignInBegun, None)).await?;
+        let back = PendingRequest {
+            app: None,
+            continue_at: to,
+            data: "{}".to_owned(),
+        };
+        let visitor = Visitor {
+            browser: here.browser(),
+            also: &[],
+            from: here.from,
+            person: here.session(self).await?.map(|session| session.person),
+        };
+        let now = OffsetDateTime::now_utc();
+        let kept = self.storage.keep_request(visitor, &back, now);
+        let id = kept.await.map_err(Problem::stored::<S>)?;
+        let sign_in = here.link(&onward("/sign-in", id, None));
+        Ok(Redirect::to(&sign_in).into_response())
+    }
+
+    /// The person in one of their organizations, when they may see there what waits.
+    async fn inside(
+        &self,
+        session: &Session,
+        organization: OrganizationId,
+    ) -> Result<Option<Acting>, Problem> {
+        let now = OffsetDateTime::now_utc();
+        let (person, session) = (session.person, session.id);
+        let by = decide_inside(&self.storage, person, organization, session, now).await;
+        let by = by.map_err(Problem::stored::<S>)?.ok();
+        Ok(by.filter(|by| by.may(Permission::Read)))
+    }
+
+    async fn organizations(
+        &self,
+        session: &Session,
+    ) -> Result<Vec<Mention<OrganizationId>>, Problem> {
+        let own = self.storage.organizations_of(session).await;
+        own.map_err(Problem::stored::<S>)
+    }
+}
+
+/// The path of the page of one. None for what is no address of one, whoever wrote it.
+fn path_of((organization, approval): &(String, String)) -> Option<String> {
+    let plain = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-';
+    let whole = |part: &str| (1..=63).contains(&part.len()) && part.bytes().all(plain);
+    (whole(organization) && whole(approval))
+        .then(|| format!("/approvals/{organization}/{approval}"))
+}
+
+/// For a yes, which takes a sign-in from the last minutes. It leads back to what was asked.
+async fn again<S: Storage>(
+    State(app): State<App<S>>,
+    Extension(here): Extension<Here>,
+    Part(names): Part<(String, String)>,
+) -> Result<Response, Problem> {
+    let to = path_of(&names).ok_or(Problem::NotFound)?;
+    app.sign_in_first(&here, to).await
+}
+
+/// One that waits, in the list.
+struct Waiting {
+    organization: String,
+    link: String,
+    agent: String,
+    title: String,
+    since: String,
+}
+
+#[derive(Template)]
+#[template(path = "approvals.html")]
+struct ListPage {
+    frame: Frame,
+    waiting: Vec<Waiting>,
+    /// Whether it says of each in which organization it is.
+    several: bool,
+}
+
+impl ListPage {
+    fn title(&self) -> String {
+        match self.waiting.len() {
+            0 => "Nothing waits for you".to_owned(),
+            1 => "One thing waits for a yes".to_owned(),
+            count => format!("{count} things wait for a yes"),
+        }
+    }
+}
+
+async fn list<S: Storage, A: Approves>(
+    State(app): State<App<S>>,
+    Extension(here): Extension<Here>,
+    Extension(approver): Extension<A>,
+) -> Result<Response, Problem> {
+    let Some(session) = here.session(&app).await? else {
+        return app.sign_in_first(&here, "/approvals".to_owned()).await;
+    };
+    let now = OffsetDateTime::now_utc();
+    let mut waiting = Vec::new();
+    let mut looked = 0;
+    for organization in app.organizations(&session).await? {
+        let Some(by) = app.inside(&session, organization.id).await? else {
+            continue;
+        };
+        looked += 1;
+        let all = Page {
+            after: None,
+            limit: MOST,
+        };
+        let filter = ApprovalFilter { waiting: true };
+        let found = app.storage.approvals(&by, filter, all, now).await;
+        for approval in found.map_err(Problem::stored::<S>)?.items {
+            let told = approver.told(&by, &approval).await;
+            waiting.push(Waiting {
+                organization: organization.title.clone(),
+                link: here.link(&format!("/approvals/{}/{}", organization.name, approval.id)),
+                title: told.map_or_else(|not| not.detail, |told| told.title),
+                since: ago(now - approval.created_at),
+                agent: approval.agent.name,
+            });
+        }
+    }
+    show(&ListPage {
+        frame: Frame::of(&here),
+        waiting,
+        several: looked > 1,
+    })
+}
+
+/// What whoever looks can do about it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Can {
+    Answer,
+    /// Once they have signed in again.
+    SignInAgain,
+    /// The agent works for them, and someone else can.
+    OnlyRefuse,
+    /// Their role does not reach that far.
+    Look,
+    /// It is over.
+    Nothing,
+}
+
+#[derive(Template)]
+#[template(path = "approval.html")]
+struct ApprovalPage {
+    frame: Frame,
+    /// The address of the page itself.
+    here: String,
+    organization: String,
+    approval: Approval,
+    told: Told,
+    can: Can,
+    own: bool,
+    /// What became of the answer that was just given.
+    trouble: Option<(String, String)>,
+    now: OffsetDateTime,
+}
+
+impl ApprovalPage {
+    fn question(&self) -> String {
+        let agent = &self.approval.agent.name;
+        let what = lower(&self.told.title);
+        match self.approval.state {
+            ApprovalState::Waits => format!("{agent} asks to {what}"),
+            _ => format!("{agent} asked to {what}"),
+        }
+    }
+
+    fn yes(&self) -> String {
+        format!("Yes, {}", lower(&self.told.title))
+    }
+
+    /// Who may answer it.
+    fn whoever(&self) -> &'static str {
+        if self.approval.asked.needs == Role::Owner {
+            "An owner"
+        } else {
+            "An admin or an owner"
+        }
+    }
+
+    fn asked(&self) -> String {
+        ago(self.now - self.approval.created_at)
+    }
+
+    fn left(&self) -> String {
+        long(self.approval.expires_at - self.now)
+    }
+
+    fn answered(&self) -> String {
+        let at = self.approval.answered_at;
+        at.map_or_else(String::new, |at| ago(self.now - at))
+    }
+
+    fn answered_by(&self) -> &str {
+        let by = self.approval.answered_by.as_ref();
+        by.map_or("Someone", |by| &by.name)
+    }
+}
+
+/// A title in the middle of a sentence. All begin with a word of ours.
+fn lower(title: &str) -> String {
+    let mut letters = title.chars();
+    let first = letters.next().map(|first| first.to_ascii_lowercase());
+    first.into_iter().chain(letters).collect()
+}
+
+/// A time in words. Nobody has to know in which zone the server is.
+fn long(time: Duration) -> String {
+    let (hours, minutes) = (time.whole_hours(), time.whole_minutes());
+    match (hours, minutes) {
+        (_, ..1) => "less than a minute".to_owned(),
+        (_, 1) => "1 minute".to_owned(),
+        (0, minutes) => format!("{minutes} minutes"),
+        (1, _) => "1 hour".to_owned(),
+        (hours, _) if hours < 48 => format!("{hours} hours"),
+        (hours, _) => format!("{} days", hours / 24),
+    }
+}
+
+fn ago(time: Duration) -> String {
+    if time < Duration::MINUTE {
+        "just now".to_owned()
+    } else {
+        format!("{} ago", long(time))
+    }
+}
+
+/// Who looks, and at what.
+struct Seen {
+    by: Acting,
+    organization: Mention<OrganizationId>,
+    approval: ApprovalId,
+}
+
+impl<S: Storage> App<S> {
+    /// None when they have to sign in first. What is not theirs to see is not there.
+    async fn seen(
+        &self,
+        here: &Here,
+        (organization, approval): &(String, String),
+    ) -> Result<Option<Seen>, Problem> {
+        let Some(session) = here.session(self).await? else {
+            return Ok(None);
+        };
+        let own = self.organizations(&session).await?.into_iter();
+        let organization = own
+            .into_iter()
+            .find(|own| own.name == *organization || own.id.to_string() == *organization)
+            .ok_or(Problem::NotFound)?;
+        let by = self.inside(&session, organization.id).await?;
+        Ok(Some(Seen {
+            by: by.ok_or(Problem::NotFound)?,
+            organization,
+            approval: approval.parse().map_err(|_| Problem::NotFound)?,
+        }))
+    }
+
+    async fn show_approval<A: Approves>(
+        &self,
+        here: &Here,
+        approver: &A,
+        seen: Seen,
+        trouble: Option<(String, String)>,
+    ) -> Result<Response, Problem> {
+        let now = OffsetDateTime::now_utc();
+        let approval = self.storage.approval(&seen.by, seen.approval, now).await;
+        let approval = approval.map_err(|error| stored_or_missing::<S>(error))?;
+        let own = approval
+            .on_word_of
+            .as_ref()
+            .is_some_and(|word| seen.by.actor() == hallkeep_core::Actor::Person(word.id));
+        let may = self.storage.may_allow(&seen.by, seen.approval).await;
+        let can = match may.map_err(Into::into) {
+            Ok(()) => Can::Answer,
+            Err(Failure::Approval(ApprovalFailure::SignInAgain)) => Can::SignInAgain,
+            Err(Failure::Approval(ApprovalFailure::OwnAgent)) => Can::OnlyRefuse,
+            Err(Failure::Approval(ApprovalFailure::NoLongerWaits(_))) => Can::Nothing,
+            Err(Failure::NotAllowed(_)) if own => Can::OnlyRefuse,
+            Err(Failure::NotAllowed(_)) => Can::Look,
+            Err(error) => return Err(failed(error)),
+        };
+        let told = approver.told(&seen.by, &approval).await;
+        let told = told.unwrap_or_else(|not| Told {
+            title: "Change something".to_owned(),
+            says: vec![not.detail],
+            plan: Vec::new(),
+            notes: vec![not.fix],
+        });
+        let path = format!("/approvals/{}/{}", seen.organization.name, seen.approval);
+        show(&ApprovalPage {
+            frame: Frame::of(here),
+            here: here.link(&path),
+            organization: seen.organization.title,
+            approval,
+            told,
+            can,
+            own,
+            trouble,
+            now,
+        })
+    }
+}
+
+fn failed(error: Failure) -> Problem {
+    Problem::failed(format!("{error:?}"))
+}
+
+/// What is not there is not there for them, and all else is as it always is.
+fn stored_or_missing<S: Storage>(error: S::Error) -> Problem {
+    if S::outage(&error).is_some() {
+        return Problem::stored::<S>(error);
+    }
+    match error.into() {
+        Failure::NotFound(_) | Failure::NotAllowed(_) => Problem::NotFound,
+        other => failed(other),
+    }
+}
+
+async fn page<S: Storage, A: Approves>(
+    State(app): State<App<S>>,
+    Extension(here): Extension<Here>,
+    Extension(approver): Extension<A>,
+    Part(names): Part<(String, String)>,
+) -> Result<Response, Problem> {
+    let Some(seen) = app.seen(&here, &names).await? else {
+        let to = path_of(&names).ok_or(Problem::NotFound)?;
+        return app.sign_in_first(&here, to).await;
+    };
+    app.show_approval(&here, &approver, seen, None).await
+}
+
+#[derive(Deserialize)]
+struct Answered {
+    form: String,
+    /// The hash of what they were shown.
+    #[serde(default)]
+    seen: String,
+    answer: Answer,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Answer {
+    Yes,
+    No,
+}
+
+async fn answer<S: Storage, A: Approves>(
+    State(app): State<App<S>>,
+    Extension(here): Extension<Here>,
+    Extension(approver): Extension<A>,
+    Part(names): Part<(String, String)>,
+    sent: Result<Form<Answered>, FormRejection>,
+) -> Result<Response, Problem> {
+    let Form(sent) = sent.map_err(|_| Problem::Unreadable)?;
+    let here = here.of_form(&sent.form).ok_or(Problem::PageOver)?;
+    let seen = app.seen(&here, &names).await?;
+    let seen = seen.ok_or(Problem::PageOver)?;
+    let done = match sent.answer {
+        Answer::Yes => approver.allow(&seen.by, seen.approval, sent.seen).await,
+        Answer::No => {
+            let now = OffsetDateTime::now_utc();
+            let refused = app.storage.refuse(&seen.by, seen.approval, now).await;
+            match refused.map_err(Into::into) {
+                Ok(_) => Ok(()),
+                Err(Failure::NotFound(_)) => return Err(Problem::NotFound),
+                // The page says who may, or what became of it.
+                Err(Failure::Approval(_) | Failure::NotAllowed(NotAllowed::Permission)) => Ok(()),
+                Err(error) => return Err(failed(error)),
+            }
+        }
+    };
+    match done {
+        // So that loading the page again sends nothing again (refusal R8).
+        Ok(()) => {
+            let page = format!("/approvals/{}/{}", seen.organization.name, seen.approval);
+            Ok(Redirect::to(&here.link(&page)).into_response())
+        }
+        Err(NotDone { detail, fix, .. }) => {
+            let trouble = Some((detail, fix));
+            app.show_approval(&here, &approver, seen, trouble).await
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn someone_comes_back_only_to_a_page_of_ours() {
+        let path = |organization: &str, approval: &str| {
+            path_of(&(organization.to_owned(), approval.to_owned()))
+        };
+        let id = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e";
+        assert_eq!(
+            path("northwind", id),
+            Some(format!("/approvals/northwind/{id}"))
+        );
+        for bad in [
+            "",
+            "..",
+            "/evil.example.com",
+            "a?b",
+            "a#b",
+            "a\r\nb",
+            "a%2f",
+            "a\\b",
+        ] {
+            assert_eq!(path("northwind", bad), None, "{bad}");
+            assert_eq!(path(bad, id), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_time_is_said_in_words() {
+        for (seconds, said) in [
+            (59, "less than a minute"),
+            (60, "1 minute"),
+            (3599, "59 minutes"),
+            (3600, "1 hour"),
+            (86_399, "23 hours"),
+            (172_800, "2 days"),
+        ] {
+            assert_eq!(long(Duration::seconds(seconds)), said);
+        }
+        assert_eq!(ago(Duration::seconds(-3)), "just now");
+        assert_eq!(ago(Duration::minutes(5)), "5 minutes ago");
+    }
+}

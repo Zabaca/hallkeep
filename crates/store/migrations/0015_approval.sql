@@ -22,6 +22,10 @@ ALTER POLICY upkeep_reads ON approvals USING (
 ALTER POLICY upkeep_removes ON approvals USING (
     scope_purpose() = 'upkeep' AND expires_at < now() - interval '7 days');
 
+-- Who allowed what the log says: whoever wrote the answer to the approval that an entry names.
+CREATE INDEX audit_log_of_answer ON audit_log (organization_id, approval_id)
+    WHERE kind = 'approval_answered';
+
 -- A plan that waits for approval is there for as long as that waits.
 ALTER TABLE plans ADD COLUMN waits_until timestamptz;
 ALTER POLICY upkeep_reads ON plans USING (

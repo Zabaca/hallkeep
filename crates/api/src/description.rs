@@ -6,6 +6,7 @@ use serde_json::{Map, Value, json};
 use utoipa::openapi::{RefOr, Schema};
 use utoipa::{PartialSchema, ToSchema};
 
+use crate::approvals::WaitsShown;
 use crate::problem::{Code, ProblemShown, name_of};
 use crate::route::{LINES, Route, Takes};
 use crate::shown::List;
@@ -200,6 +201,19 @@ fn operation<S: Storage>(route: &Route<S>) -> Value {
     } else {
         answers.insert("200".to_owned(), good("It went well.", Map::new()));
     }
+    if route.can_wait() {
+        let waits = Shape::of::<WaitsShown>();
+        let example = example(&waits.reference(), &waits.all);
+        let content =
+            json!({ "application/json": { "schema": waits.reference(), "example": example } });
+        answers.insert(
+            "202".to_owned(),
+            json!({
+                "description": "Only for a key. Nothing was changed yet, and a person has to allow it first. There is nothing to correct and nothing to send again.",
+                "content": content,
+            }),
+        );
+    }
     answers.insert(
         "default".to_owned(),
         json!({ "$ref": "#/components/responses/Problem" }),
@@ -232,6 +246,8 @@ const ABOUT: &str = "Everything that can be done in Hallkeep can be done here.
 
 **Sending twice.** What creates something takes an `Idempotency-Key`, and a change to what has a `version` takes `If-Match`. Where one of these headers means nothing it is refused.
 
+**When an agent asks for something risky**, such as making someone an admin, the answer is 202 with `waits_for_approval`. It is no error. Nothing is changed until a person allows it on the page in `approval.page`, and `GET /api/v1/organizations/{organization}/approvals/{approval}` says what has become of it. A person who does the same needs a sign-in from the last 15 minutes, or the answer is `sign_in_again`.
+
 **How fast.** A key may send 100 requests at once and 10 a second after that. Beyond that the answer is `too_many_requests`, with `Retry-After`.";
 
 /// The whole description.
@@ -239,6 +255,7 @@ pub fn description<S: Storage>() -> Value {
     let problem = Shape::of::<ProblemShown>();
     let mut paths: BTreeMap<String, Map<String, Value>> = BTreeMap::new();
     let mut schemas = problem.all.clone();
+    schemas.extend(Shape::of::<WaitsShown>().all);
     for route in table::<S>() {
         let method = route.method.as_str().to_lowercase();
         let path = paths.entry(route.whole_path()).or_default();

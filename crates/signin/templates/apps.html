@@ -8,7 +8,7 @@
 <body>
 <a class="skip" href="#main">Skip to the page</a>
 <header class="head">
-<a class="mark" href="{{ frame.issuer }}/apps"><svg viewBox="0 0 30 24" aria-hidden="true"><path d="M2 5a4 4 0 0 1 4-4h8v22H6a4 4 0 0 1-4-4z" fill="var(--ink)"/><path d="M16 1h8a4 4 0 0 1 4 4v14a4 4 0 0 1-4 4h-8z" fill="var(--accent)"/></svg><span>{{ frame.place }}</span></a>
+{% include "mark.html" %}
 <form method="post" action="{{ frame.issuer }}/sign-out"><input type="hidden" name="form" value="{{ frame.form }}"><button class="b">Sign out</button></form>
 </header>
 <main id="main" class="leaves">
@@ -16,6 +16,7 @@
 <h1>{{ self.title() }}</h1>
 <p class="lede">You are signed in as <b>{{ home.name }}</b>{% if !home.places.is_empty() %}, {{ self.places() }}{% endif %}.</p>
 {% if crate::home::looks_after_something(home) %}<p class="quiet"><a href="{{ frame.issuer }}/console">Go to the console</a></p>
+<p class="quiet"><a href="{{ frame.issuer }}/approvals">See what agents ask for</a></p>
 {% endif %}<p class="quiet"><a href="{{ frame.issuer }}/passkeys/new">Add another passkey</a></p>
 </section>
 <section class="leaf sheet" aria-label="My apps">

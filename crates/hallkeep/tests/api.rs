@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use hallkeep_api::{Code, Route, description, routes, table};
+use hallkeep_api::{Api as Mounted, Code, Route, description, table};
 use hallkeep_core::{
     Acting, Event, GroupId, KeyId, Management, NewKey, OrganizationId, Organizations, PersonId,
     Role, Sessions, SignedInBy,
@@ -105,10 +105,13 @@ struct Asked {
 }
 
 impl Api {
+    /// The agents of these tests may do what their role lets them. What waits for a person is tested in
+    /// `approvals`.
     async fn start() -> Self {
         let fixture = Fixture::create().await;
+        fixture.agents_need_no_approval().await;
         let ring = KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap();
-        let router = routes(fixture.store.clone(), ring.into());
+        let router = Mounted::new(fixture.store.clone(), ring.into()).routes();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async { axum::serve(listener, router).await.unwrap() });
@@ -314,6 +317,7 @@ POST   /api/v1/organizations/{organization}/access                        manage
 DELETE /api/v1/organizations/{organization}/access/{access}               manage_access
 GET    /api/v1/organizations/{organization}/keys                          read
 POST   /api/v1/organizations/{organization}/keys                          manage_agents
+POST   /api/v1/organizations/{organization}/keys/{key}/renew              manage_agents
 DELETE /api/v1/organizations/{organization}/keys/{key}                    manage_agents
 GET    /api/v1/organizations/{organization}/audit-log                     read_audit_log
 GET    /api/v1/organizations/{organization}/audit-log/export              read_audit_log
@@ -2850,13 +2854,15 @@ async fn an_app_is_opened_to_another_organization_by_an_offer_and_a_yes() {
         .await
         .good();
     let turned = list(&format!("{THERE}/audit-log?kind=app_changed"), &theirs).await;
-    assert_eq!(turned.len(), 1, "{turned:?}");
-    assert_eq!(
-        turned[0]["sentence"],
-        "The other organization turned off the app notes."
-    );
-    let changes = turned[0]["details"]["changes"].as_array().unwrap();
-    assert_eq!(changes.len(), 1, "{changes:?}");
+    assert_eq!(turned.len(), 2, "{turned:?}");
+    for (turned, on_or_off) in turned.iter().zip(["on", "off"]) {
+        assert_eq!(
+            turned["sentence"],
+            format!("The other organization turned {on_or_off} the app notes.")
+        );
+        let changes = turned["details"]["changes"].as_array().unwrap();
+        assert_eq!(changes.len(), 1, "{changes:?}");
+    }
 
     let closed = api
         .delete(&format!("{served}/{}", b.organization), &ours)

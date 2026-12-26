@@ -154,6 +154,8 @@ async fn remote(
     let told = |problem: Problem| {
         let said = if json {
             problem.to_json()
+        } else if problem.exit == Exit::Waits {
+            problem.to_string()
         } else {
             format!("hallkeep: {problem}")
         };
@@ -195,6 +197,11 @@ fn end(done: Result<String, (String, Exit)>) -> ExitCode {
         Ok(said) => {
             let _ = writeln!(io::stdout(), "{said}");
             ExitCode::SUCCESS
+        }
+        // It is no error, and can have a new key in it, which is for whoever reads the answer.
+        Err((said, exit @ Exit::Waits)) => {
+            let _ = writeln!(io::stdout(), "{said}");
+            ExitCode::from(exit as u8)
         }
         Err((said, exit)) => {
             let _ = writeln!(io::stderr(), "{said}");

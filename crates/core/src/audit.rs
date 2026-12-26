@@ -52,6 +52,10 @@ pub struct Entry {
     /// The rest of the [`Event`], as JSON.
     pub details: String,
     pub word: Word,
+    /// Whom the agent's key goes back to.
+    pub on_word_of: Option<Named<MembershipId>>,
+    /// Who gave the approval, with the name they had then.
+    pub allowed_by: Option<Named<MembershipId>>,
 }
 
 /// On what word a change was made, besides that of whoever made it.
