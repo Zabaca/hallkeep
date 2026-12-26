@@ -1,0 +1,186 @@
+import { useEffect, useState } from "react";
+import { useApi, useOrganization } from "../api/organization.ts";
+import { readAgain, useInLists, useList, useRead } from "../api/read.ts";
+import { Line, Lines } from "../app/Lines.tsx";
+import { Handle, Section } from "../app/Page.tsx";
+import { Field } from "../kit/Form.tsx";
+import { Loaded } from "../kit/Loaded.tsx";
+import { Name } from "../kit/Name.tsx";
+import { byName } from "../lib/by-name.ts";
+import { More } from "../log/Happened.tsx";
+import { words } from "./Who.words.ts";
+
+const PAUSE = 200;
+const MOST = 6;
+/** How many groups are offered before anything is typed. */
+const OFFERED = 4;
+
+export const Who = ({
+  app,
+  title,
+  step,
+}: {
+  app: string;
+  title: string;
+  /** Its number among the steps of a new app. */
+  step?: number | undefined;
+}) => {
+  const api = useApi();
+  const organization = useOrganization();
+  const inLists = useInLists();
+  const access = useList("/access", {}, { app });
+  const opens = useList("/apps/{app}/people", { app }, { opens: true });
+  const may = organization.may("manage_access");
+  const nobody = access.load.state === "ready" && access.load.value.length === 0;
+  const count =
+    opens.load.state === "ready" && !nobody
+      ? words.count(opens.load.value.length, opens.more !== undefined)
+      : undefined;
+  const onlyYou =
+    opens.load.state === "ready" &&
+    opens.load.value.length === 1 &&
+    opens.load.value[0]?.person.id === organization.caller.id;
+
+  return (
+    <Section
+      title={step === undefined ? words.title : `${step}. ${words.title}`}
+      aside={count !== undefined && <span className="soft">{count}</span>}
+    >
+      {nobody ? (
+        <div className={may ? "waiting nobody" : "nobody"}>
+          <p>
+            <b>{words.nobody.title(title)}</b>
+          </p>
+          <p>{words.nobody.detail}</p>
+        </div>
+      ) : (
+        <>
+          {onlyYou && may && <p>{words.onlyYou}</p>}
+          <Loaded of={access.load} what={words.label}>
+            {(all) => (
+              <Lines label={words.label}>
+                {byName(all, (one) => one.group?.title ?? one.person?.name ?? "").map(
+                  ({ id: grant, person, group, role }) => (
+                    <Line
+                      key={grant}
+                      act={
+                        may
+                          ? {
+                              label: words.take,
+                              busyLabel: words.taking,
+                              action: async () => {
+                                await api.remove("/access/{access}", { access: grant });
+                                inLists(
+                                  "/access",
+                                  (all) => all.filter((one) => one.id !== grant),
+                                  {},
+                                );
+                                readAgain();
+                              },
+                            }
+                          : undefined
+                      }
+                    >
+                      {person !== null && (
+                        <Handle kind="person" id={person.id} name={person.name} />
+                      )}
+                      {group !== null && <Handle kind="group" id={group.id} name={group.title} />}
+                      {role !== null && <span className="soft"> {words.as(role)}</span>}
+                    </Line>
+                  ),
+                )}
+              </Lines>
+            )}
+          </Loaded>
+          <More of={access} />
+        </>
+      )}
+      {may && access.load.state === "ready" && (
+        <LetIn
+          app={app}
+          given={access.load.value.map((one) => one.group?.id ?? one.person?.id ?? "")}
+          // Offered before anything is typed only while there is nobody to speak of.
+          suggest={nobody || onlyYou}
+        />
+      )}
+    </Section>
+  );
+};
+
+/** Finds a person or a group by what is typed, and lets them in with one press. */
+const LetIn = ({ app, given, suggest }: { app: string; given: string[]; suggest: boolean }) => {
+  const [typed, setTyped] = useState("");
+  const [asked, setAsked] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setAsked(typed.trim()), PAUSE);
+    return () => clearTimeout(timer);
+  }, [typed]);
+  return (
+    <div className="stack-tight">
+      <Field
+        name="let-in"
+        label={words.find}
+        help={words.findHelp}
+        value={typed}
+        onChange={setTyped}
+      />
+      {(suggest || typed.trim() !== "") && (
+        <Candidates app={app} given={given} search={typed.trim() === "" ? "" : asked} />
+      )}
+    </div>
+  );
+};
+
+const Candidates = ({ app, given, search }: { app: string; given: string[]; search: string }) => {
+  const api = useApi();
+  const { caller } = useOrganization();
+  const groups = useRead(
+    "/groups",
+    {},
+    search === "" ? { limit: OFFERED + given.length } : { search, limit: MOST },
+  );
+  const people = useRead("/people", {}, search === "" ? { limit: 1 } : { search, limit: MOST });
+
+  const give = (to: { group: string } | { person: string }) => ({
+    label: words.give,
+    busyLabel: words.giving,
+    action: async () => {
+      await api.post("/access", {}, { app, ...to });
+      readAgain();
+    },
+  });
+
+  if (groups.load.state !== "ready" || people.load.state !== "ready") return null;
+  const offered = groups.load.value.items
+    .filter((group) => !given.includes(group.id))
+    .slice(0, search === "" ? OFFERED : MOST);
+  const found =
+    search === "" ? [] : people.load.value.items.filter((one) => !given.includes(one.id));
+  const you = search === "" && !given.includes(caller.id);
+  const more = search !== "" && (groups.load.value.next ?? people.load.value.next) !== null;
+  if (offered.length === 0 && found.length === 0 && !you) {
+    return search === "" ? null : <p role="status">{words.noMatch}</p>;
+  }
+  return (
+    <div role="status">
+      <Lines label={words.offered}>
+        {you && (
+          <Line act={give({ person: caller.id })}>
+            <Name kind="person" name={caller.name} /> <span className="soft">{words.me}</span>
+          </Line>
+        )}
+        {offered.map((group) => (
+          <Line key={group.id} act={give({ group: group.id })}>
+            <Name kind="group" name={group.title} />
+          </Line>
+        ))}
+        {found.map((person) => (
+          <Line key={person.id} act={give({ person: person.id })}>
+            <Name kind="person" name={person.name} /> <span className="soft">{person.address}</span>
+          </Line>
+        ))}
+      </Lines>
+      {more && <p className="soft">{words.others}</p>}
+    </div>
+  );
+};

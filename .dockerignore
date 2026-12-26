@@ -4,6 +4,7 @@
 !Cargo.lock
 !crates
 !console
+!docs/front-check
 # What was built outside, which the image builds itself.
 console/dist
 console/node_modules

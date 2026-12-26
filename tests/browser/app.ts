@@ -27,22 +27,29 @@ export class App {
   private constructor(
     readonly address: string,
     private readonly server: Server,
+    /** The path that people are sent back to. */
+    private readonly callback: string,
   ) {}
 
   /** Adds an app with the command, as whoever runs Hallkeep would. Nobody has access yet. */
   static async add(hallkeep: Hallkeep, name: string): Promise<App> {
-    const server = createServer().listen(0, "127.0.0.1");
-    await once(server, "listening");
-    const { port } = server.address() as AddressInfo;
-    const app = new App(`http://127.0.0.1:${port}`, server);
-    const redirect = `${app.address}/callback`;
+    const app = await App.listen();
     const made = JSON.parse(
       hallkeep.run(
-        ...["app", "add", name, "--title", "Wiki", "--redirect", redirect],
+        ...["app", "add", name, "--title", "Wiki", "--redirect", `${app.address}/callback`],
         ...["--logout", `${app.address}/bye`, "--json"],
       ),
     );
-    app.settings = made.settings;
+    app.use(made.settings);
+    return app;
+  }
+
+  /** One that Hallkeep has not been told of: what its settings page is given comes with `use`. */
+  static async listen(callback = "/callback"): Promise<App> {
+    const server = createServer().listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const { port } = server.address() as AddressInfo;
+    const app = new App(`http://127.0.0.1:${port}`, server, callback);
     server.on("request", async (request, response) => {
       const url = new URL(request.url ?? "/", app.address);
       try {
@@ -50,9 +57,9 @@ export class App {
           response.writeHead(200, { "content-type": "text/plain" }).end("Bye.");
           return;
         }
-        const callback = url.pathname === "/callback";
-        if (!callback && url.pathname !== "/") return response.writeHead(404).end();
-        if (!callback) return response.writeHead(302, { location: await app.begin(url) }).end();
+        const back = url.pathname === app.callback;
+        if (!back && url.pathname !== "/") return response.writeHead(404).end();
+        if (!back) return response.writeHead(302, { location: await app.begin(url) }).end();
         const said = await app.finish(url.searchParams);
         response.writeHead(200, { "content-type": "text/plain" }).end(said);
       } catch (error) {
@@ -60,6 +67,10 @@ export class App {
       }
     });
     return app;
+  }
+
+  use(settings: Settings) {
+    this.settings = settings;
   }
 
   /** `page` in the address comes back with the person, so that a test can tell its tabs apart. */
@@ -74,7 +85,7 @@ export class App {
     const to = new URL(authorization_endpoint);
     to.search = new URLSearchParams({
       client_id,
-      redirect_uri: `${this.address}/callback`,
+      redirect_uri: `${this.address}${this.callback}`,
       response_type: "code",
       scope: "openid profile email",
       state,
@@ -109,7 +120,7 @@ export class App {
       body: new URLSearchParams({
         grant_type: "authorization_code",
         code: answer.get("code") ?? "",
-        redirect_uri: `${this.address}/callback`,
+        redirect_uri: `${this.address}${this.callback}`,
         code_verifier: begun.verifier,
       }),
     });

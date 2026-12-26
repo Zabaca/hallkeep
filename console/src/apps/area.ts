@@ -1,14 +1,22 @@
 import { type Area, MOST_FOUND } from "../app/area.ts";
-import { words } from "./App.words.ts";
+import { words } from "./area.words.ts";
 
-/** Its page comes with ticket 22. An app opens beside whatever names it. */
 export const area: Area = {
   path: "apps",
   title: words.apps,
   place: "bar",
   order: 10,
   needs: "read",
-  things: { app: { title: words.kind, needs: "read", part: () => import("./App.tsx") } },
+  screen: () => import("./Apps.tsx"),
+  things: {
+    app: { title: words.kind, needs: "read", part: () => import("./App.tsx") },
+    "new-app": { title: words.add, needs: "manage_apps", part: () => import("./AddApp.tsx") },
+    // By the reference that somebody was shown, so that it opens from any entry.
+    why: { title: words.why, needs: "read_audit_log", part: () => import("./Why.tsx") },
+  },
+  jobs: [
+    { title: words.add, words: words.addWords, needs: "manage_apps", to: "apps?open=new-app" },
+  ],
   finds: {
     title: words.apps,
     order: 30,

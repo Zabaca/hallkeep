@@ -1,0 +1,110 @@
+/* What the pages of apps need beside the kit. */
+
+.choices {
+  display: grid;
+}
+.choice {
+  display: grid;
+  grid-template-columns: 1.5rem minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: center;
+  padding-block: var(--space-2);
+  cursor: pointer;
+}
+.choice input {
+  appearance: none;
+  width: 1.5rem;
+  height: 1.5rem;
+  margin: 0;
+  display: grid;
+  place-content: center;
+  border: 2px solid var(--edge);
+  border-radius: 50%;
+  background: var(--sheet);
+  cursor: pointer;
+}
+.choice input:checked {
+  border-color: var(--ink);
+}
+.choice input:checked::after {
+  content: "";
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 50%;
+  background: var(--ink);
+}
+
+.status-says {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  font-size: var(--text-say);
+}
+.status-says .icon {
+  flex: none;
+  width: 1em;
+  height: 1em;
+  align-self: center;
+}
+.works {
+  font-size: var(--text-say);
+  font-weight: 700;
+}
+.explained-title {
+  font-weight: 700;
+}
+
+.fix,
+.nobody.waiting {
+  padding: var(--space-4) var(--space-5);
+  border-radius: var(--radius-l);
+}
+
+.quiet-details > summary {
+  padding-block: var(--space-2);
+  cursor: pointer;
+  font-weight: 600;
+  text-decoration: underline 1px;
+  text-underline-offset: 0.24em;
+  width: fit-content;
+}
+.quiet-details[open] > summary {
+  margin-block-end: var(--space-3);
+}
+
+.file {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.file figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+}
+.file pre {
+  max-height: 18rem;
+  margin: 0;
+  overflow: auto;
+}
+
+.listed {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-3);
+  align-items: end;
+}
+/* Each field of a list is named for a screen reader; the legend says it to the eye. */
+.listed label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.listed > .link-button {
+  min-height: 3.125rem;
+}
