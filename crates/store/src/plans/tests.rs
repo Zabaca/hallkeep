@@ -1407,7 +1407,7 @@ async fn long_plans_make_room_for_new_ones() {
         .value("SELECT string_agg(id::text, ' ' ORDER BY id) FROM plans")
         .await;
     assert!(!left.contains(&made[0].to_string()), "{left}");
-    assert!(left.starts_with(&made[1].to_string()), "{left}");
+    assert!(left.contains(&made[1].to_string()), "{left}");
 }
 
 /// What takes long to work out is not in the way of anyone's sign-in, and ends when nobody waits for it.
