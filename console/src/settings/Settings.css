@@ -1,0 +1,35 @@
+/* The groups of settings: each a line that opens, with what it is now under its name. */
+.settings-list .row {
+  grid-template-areas:
+    "name state"
+    "meta meta";
+}
+.settings-list .row-name {
+  font-weight: 700;
+}
+/* What a change does to people, before it is saved. */
+.effect {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  border-radius: var(--radius-m);
+  background: var(--sheet-2);
+}
+.effect h3 {
+  color: var(--ink);
+}
+.number-and-unit {
+  display: grid;
+  grid-template-columns: minmax(0, 17rem) minmax(0, 10rem);
+  gap: var(--space-3);
+  align-items: end;
+}
+.letters > li {
+  overflow-wrap: anywhere;
+}
+.what-is-wrong {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-5);
+  border-radius: var(--radius-l);
+}

@@ -1,0 +1,104 @@
+import { useApi, useOrganization } from "../api/organization.ts";
+import type { Read } from "../api/read.ts";
+import { Checks } from "../kit/Form.tsx";
+import { ProblemError } from "../lib/problem.ts";
+import { SavingForm } from "../save/SavingForm.tsx";
+import { useSaving } from "../save/use-saving.ts";
+import { words as text } from "./SignIn.words.ts";
+import { ways } from "./summaries.ts";
+import { useFileWord } from "./use-file-word.ts";
+import type { Method, Rules } from "./usual.ts";
+import { words } from "./words.ts";
+
+const NOTES: Record<Method, string> = {
+  passkey: text.passkeyNote,
+  password: text.passwordNote,
+  email_code: text.emailNote,
+  outside_login: text.outsideNote,
+};
+
+/** The ways that count and whether a second step is asked, with what a change does to people. */
+export const SignIn = ({ rules, read }: { rules: Rules; read: Read<Rules> }) => {
+  const api = useApi();
+  const may = useOrganization().may("change_organization");
+  const file = useFileWord();
+  const saving = useSaving({
+    name: "rules.signin",
+    read,
+    value: rules,
+    fields: (it) => ({
+      methods: [...it.methods] as readonly string[],
+      second_step: it.second_step,
+    }),
+    send: async (changes, version) => {
+      const body = {
+        ...(changes.methods === undefined ? {} : { methods: changes.methods as Method[] }),
+        ...(changes.second_step === undefined ? {} : { second_step: changes.second_step }),
+      };
+      try {
+        return file.heard(await api.patch("/rules", {}, body, { version }));
+      } catch (thrown) {
+        // Said at what was changed: a refusal about who would be shut out names no field.
+        if (thrown instanceof ProblemError && thrown.problem.field === undefined) {
+          const field = changes.methods === undefined ? "second_step" : "methods";
+          throw new ProblemError({ ...thrown.problem, field });
+        }
+        throw thrown;
+      }
+    },
+  });
+  if (!may) return <p>{words.cannot}</p>;
+
+  const methods = saving.field("methods");
+  const second = saving.field("second_step");
+  const chosen = methods.value as Method[];
+  const removed = rules.methods.filter((one) => !chosen.includes(one));
+  const added = chosen.filter((one) => !rules.methods.includes(one));
+  // Another login is offered only where it was set already: it lets nobody in yet.
+  const offered: Method[] = [
+    "passkey",
+    "password",
+    "email_code",
+    ...(rules.methods.includes("outside_login") ? (["outside_login"] as const) : []),
+  ];
+  return (
+    <>
+      <SavingForm
+        saving={saving}
+        label={text.form}
+        submit={words.save}
+        busy={words.busy}
+        labels={{ methods: text.ways, second_step: text.second }}
+      >
+        <Checks
+          name="methods"
+          legend={text.ways}
+          help={text.waysHelp}
+          value={chosen}
+          onChange={methods.onChange}
+          options={offered.map((id) => ({ id, label: text[id], note: NOTES[id] }))}
+        />
+        <Checks
+          name="second_step"
+          legend={text.second}
+          value={second.value ? ["on"] : []}
+          onChange={(value) => second.onChange(value.includes("on"))}
+          options={[{ id: "on", label: text.second, note: text.secondNote }]}
+        />
+        {saving.unsaved && (
+          <div className="effect" role="status">
+            <h3>{words.does}</h3>
+            {removed.length > 0 && <p>{text.effect.removed(ways(removed))}</p>}
+            {added.length > 0 && <p>{text.effect.added(ways(added))}</p>}
+            {second.value && !rules.second_step && <p>{text.effect.secondOn}</p>}
+            {!second.value && rules.second_step && <p>{text.effect.secondOff}</p>}
+            {(removed.length > 0 || (second.value && !rules.second_step)) && (
+              <p>{text.effect.atOnce}</p>
+            )}
+          </div>
+        )}
+      </SavingForm>
+      {file.word !== undefined && <p role="status">{file.word}</p>}
+    </>
+  );
+};

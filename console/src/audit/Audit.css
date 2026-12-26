@@ -1,0 +1,32 @@
+/* One line of filters, which wraps where there is no room for one. */
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+.filters > * {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+.filter-chosen {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 3.125rem;
+}
+.filter-chosen bdi {
+  overflow-wrap: anywhere;
+  font-weight: 700;
+}
+/* What others wrote stays inside the page, however long and whatever its direction. */
+.theirs {
+  overflow-wrap: anywhere;
+}
+.theirs bdi {
+  unicode-bidi: isolate;
+}
+.changes-made > li {
+  grid-template-columns: minmax(0, 1fr);
+}
