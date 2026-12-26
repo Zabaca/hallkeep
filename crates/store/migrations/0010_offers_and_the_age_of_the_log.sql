@@ -94,8 +94,8 @@ BEGIN
 END
 $$;
 
--- Writes one entry in the log of each of `others`, by nobody that they know. What ended there has ended
--- by now, so this is also where the apps are told of the sign-ins that went with it (ticket 11).
+-- Writes one entry in the log of each of `others`, by nobody that they know. It ends nothing and tells
+-- no app: whatever takes something away there sees to both itself (migration 0009).
 CREATE FUNCTION record_in_others(others uuid[], ids uuid[], kinds text[], details jsonb[]) RETURNS void
 LANGUAGE plpgsql AS $$
 DECLARE
