@@ -22,7 +22,7 @@ use crate::connections::most_open;
 use crate::jobs;
 use crate::keys::Opened;
 use crate::links::{about_setup_link, new_setup_link};
-use crate::mail::Mailer;
+use crate::mail::{Mailer, Post};
 use crate::outgoing::Outgoing;
 use crate::proxies::Proxies;
 use crate::server::{self, LIMITS, Limits};
@@ -75,7 +75,10 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
         set_up.clone(),
         opened.keys(),
         opened.ring(),
-        mailer.has_server(),
+        Arc::new(Post {
+            mailer: mailer.clone(),
+            ring: opened.ring(),
+        }),
         LIMITS,
     );
     let work = Arc::new(jobs::With {

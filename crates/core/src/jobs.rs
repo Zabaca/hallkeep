@@ -34,8 +34,12 @@ pub enum Work {
     /// Makes a recovery link and sends it to the person (12). It is made when it is sent, so nobody
     /// else has ever seen it.
     SendRecovery,
-    /// Sends the [`crate::Mail`] that is sealed with it (13).
+    /// Sends the [`crate::Mail`] that is sealed with it through the mail server of whoever runs the
+    /// installation (13).
     SendMail,
+    /// The same through the organization's own mail server (13). When it has none any more it goes
+    /// through the installation's.
+    SendOwnMail,
 }
 
 impl Work {
@@ -43,7 +47,9 @@ impl Work {
     /// by itself is always done in the end.
     pub fn can_be_given_up(&self) -> bool {
         match self {
-            Self::TellSignedOut(_) | Self::SendRecovery | Self::SendMail => true,
+            Self::TellSignedOut(_) | Self::SendRecovery | Self::SendMail | Self::SendOwnMail => {
+                true
+            }
             Self::EndSignInsToApp { .. } | Self::EndSignInsOfSession { .. } => false,
         }
     }
@@ -72,8 +78,7 @@ pub struct SignedOut {
     pub sign_in: Uuid,
 }
 
-/// Whose work it is, which says who loses it when they go. Mail for an organization goes through
-/// the organization's own mail server, and any other through the installation's.
+/// Whose work it is, which says who loses it when they go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Whose {
     Organization(OrganizationId),

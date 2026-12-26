@@ -24,7 +24,7 @@ use tokio::time::{sleep, timeout};
 use crate::mail::{Mailer, NotSent};
 use crate::outgoing::Outgoing;
 
-mod letters;
+pub mod letters;
 mod recovery;
 mod sign_out;
 
@@ -215,6 +215,8 @@ async fn do_one(with: &With, job: &Job) -> Result<(), NotDone> {
             }
             (Work::SendRecovery, _) => recovery::send(with, job).await,
             (Work::SendMail, _) => letters::send(with, job).await,
+            (Work::SendOwnMail, Whose::Organization(id)) => letters::send_own(with, job, id).await,
+            (Work::SendOwnMail, _) => Err(NotDone::silence("It does not say whose letter it is.")),
         }
     };
     let late = |_| NotDone::silence("It took longer than a minute.");
@@ -277,7 +279,7 @@ fn what(work: &Work) -> (&'static str, Option<&str>) {
             None,
         ),
         Work::SendRecovery => ("A recovery link could not be sent", None),
-        Work::SendMail => ("A letter could not be sent", None),
+        Work::SendMail | Work::SendOwnMail => ("A letter could not be sent", None),
     }
 }
 

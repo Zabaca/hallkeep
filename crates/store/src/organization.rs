@@ -484,7 +484,7 @@ impl Organizations for Store {
 
 /// Refuses a change that was made for an earlier version. Nobody else changes anything in the
 /// organization until this one is done.
-fn expected(version: Option<i64>, is: i64) -> Result<()> {
+pub(crate) fn expected(version: Option<i64>, is: i64) -> Result<()> {
     match version {
         Some(version) if version != is => Err(Failure::VersionOld(is).into()),
         _ => Ok(()),

@@ -14,7 +14,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use hallkeep_core::{CameFrom, ConnectedFrom};
+use hallkeep_core::{CameFrom, ConnectedFrom, Postbox};
 use hallkeep_keys::{KeyRing, KeysNow};
 use hallkeep_signin::{Problem, PublicAddress};
 use hallkeep_store::Store;
@@ -66,14 +66,14 @@ const READY_LIMIT: Duration = Duration::from_secs(2);
 /// How long a page waits for a lost database. Someone is looking at it.
 const PAGE_PATIENCE: Duration = Duration::from_secs(3);
 
-/// Everything Hallkeep answers. `sends_mail` says whether the installation has a mail server.
+/// Everything Hallkeep answers.
 pub fn router(
     store: &Store,
     address: PublicAddress,
     set_up: Arc<Notify>,
     keys: KeysNow,
     ring: Arc<KeyRing>,
-    sends_mail: bool,
+    post: Arc<dyn Postbox>,
     limits: Limits,
 ) -> Router {
     let health = Router::new()
@@ -85,14 +85,14 @@ pub fn router(
         address,
         set_up,
         ring.clone(),
-        sends_mail,
+        post.has_server(),
     );
     let apps = hallkeep_oidc::routes(store.with_patience(PAGE_PATIENCE), Drawn, keys.clone());
     let front_check =
         hallkeep_front_check::routes(store.with_patience(PAGE_PATIENCE), keys.clone(), Drawn);
     let mcp = hallkeep_mcp::routes(store.clone(), keys);
     let console = hallkeep_console::routes(store.with_patience(PAGE_PATIENCE));
-    let api = hallkeep_api::routes(store.clone(), ring);
+    let api = hallkeep_api::routes(store.clone(), ring, post);
     let all = health
         .merge(pages)
         .merge(apps)
@@ -328,16 +328,9 @@ mod tests {
     /// Everything, before there are any signing keys.
     fn whole(store: &Store, limits: Limits) -> Router {
         let (_, keys) = tokio::sync::watch::channel(None);
-        let ring = KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap();
-        router(
-            store,
-            address(),
-            Arc::default(),
-            keys,
-            ring.into(),
-            false,
-            limits,
-        )
+        let ring = Arc::new(KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap());
+        let post = crate::mail::no_post(ring.clone());
+        router(store, address(), Arc::default(), keys, ring, post, limits)
     }
 
     /// More requests than there are connections to the database, all of them given up on, and

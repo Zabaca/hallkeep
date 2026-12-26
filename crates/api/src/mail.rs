@@ -1,19 +1,516 @@
 //! How the organization sends its mail (ticket 13).
 
-use hallkeep_core::MailFailure;
+use std::collections::HashMap;
+use std::sync::{Mutex, PoisonError};
 
-use crate::problem::Problem;
-use crate::{Route, Storage};
+use axum::http::Method;
+use hallkeep_core::{
+    MAIL_PORTS, Mail, MailChange, MailFailure, MailSecurity, MailServer, MailSettings,
+    OrganizationId, Permission, SealedPassword,
+};
+use hallkeep_keys::mail_password_place;
+use serde::Serialize;
+use serde_json::Value;
+use time::{Duration, OffsetDateTime};
+use url::Host;
+use utoipa::ToSchema;
+
+use crate::caller::failed;
+use crate::description::Shape;
+use crate::fields::{Read, text, wrong};
+use crate::problem::{Code, Fault, Problem};
+use crate::route::{Answer, Call, Route};
+use crate::shown::Note;
+use crate::{Storage, rules};
 
 /// What the names in its paths stand for.
 pub const NAMES: &[(&str, &str)] = &[];
 
+/// How often an organization can try its mail server in an hour. Each is a letter to anybody, and a
+/// connection to wherever the settings say.
+const TRIES_IN_AN_HOUR: usize = 20;
+
 pub fn routes<S: Storage>() -> Vec<Route<S>> {
-    Vec::new()
+    vec![
+        Route::inside(
+            Method::GET,
+            "/mail",
+            "get_mail",
+            "Shows how the organization's invitations are sent.",
+            Permission::Read,
+            Shape::of::<MailShown>(),
+            show,
+        )
+        .more("The password is never shown.")
+        .tells_version(),
+        Route::inside(
+            Method::PATCH,
+            "/mail",
+            "change_mail",
+            "Names a mail server of the organization's own, or changes what is sent of it.",
+            Permission::ChangeOrganization,
+            Shape::of::<MailShown>(),
+            change,
+        )
+        .more("New settings need `host` and `sender`. With another host, port or security, the password has to be given again. A mail server in a network that is not public is reached only when whoever runs Hallkeep allows that network. Codes and recovery never go this way, and a link that does is no proof of whose the address is. Try it afterwards with `POST .../mail/test`.")
+        .takes::<MailToChange>()
+        .versioned()
+        .tells_version(),
+        Route::inside(
+            Method::POST,
+            "/mail/test",
+            "test_mail",
+            "Sends a letter through the organization's own mail server now, and says what came of it.",
+            Permission::ChangeOrganization,
+            Shape::of::<MailTested>(),
+            test,
+        )
+        .more("When it is not sent, the answer is still 200, with `sent` false and the reason.")
+        .takes::<MailToTest>(),
+        Route::inside(
+            Method::DELETE,
+            "/mail",
+            "remove_mail",
+            "Removes the organization's own mail server, with its password.",
+            Permission::ChangeOrganization,
+            Shape::of::<MailShown>(),
+            remove,
+        )
+        .more("Letters that wait go through the mail server of whoever runs Hallkeep, if there is one. The answer is how invitations are sent from now on.")
+        .versioned()
+        .tells_version(),
+    ]
+}
+
+/// How invitations are sent.
+#[derive(Serialize, ToSchema)]
+#[schema(as = MailSettings)]
+pub struct MailShown {
+    through: ThroughShown,
+    /// The organization's own mail server. Null when it has none.
+    #[schema(required = true)]
+    server: Option<MailServerShown>,
+    /// Goes up with each change, and is 0 when there is no server of its own. Send it as `If-Match` with
+    /// a change that rests on what you read.
+    #[schema(example = 1)]
+    version: i64,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(as = MailThrough, example = "own")]
+pub enum ThroughShown {
+    /// The organization's own mail server.
+    Own,
+    /// That of whoever runs Hallkeep.
+    Installation,
+    /// There is none: links are shown to whoever invites, to be passed on by hand.
+    Nothing,
+}
+
+/// A mail server, without its password.
+#[derive(Serialize, ToSchema)]
+#[schema(as = MailServer)]
+pub struct MailServerShown {
+    #[schema(example = "smtp.example.com")]
+    host: String,
+    #[schema(example = 465)]
+    port: u16,
+    security: MailSecurityShown,
+    /// What the mail server knows Hallkeep by. Null when it asks for no login. With one there is a
+    /// password too.
+    #[schema(required = true, example = "hallkeep")]
+    login: Option<String>,
+    /// The address that letters come from.
+    #[schema(example = "login@example.com")]
+    sender: String,
+    /// The name that they come from. Empty when there is none.
+    #[schema(example = "Northwind Dental")]
+    sender_name: String,
+}
+
+/// How what is sent is kept from others on the way.
+#[derive(Clone, Copy, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(as = MailSecurity, example = "tls")]
+pub enum MailSecurityShown {
+    /// TLS from the first moment on, usually with port 465.
+    Tls,
+    /// TLS that is asked for first, usually with port 587. A server that does not offer it is not used.
+    Starttls,
+    /// Nothing is kept from anybody, so there can be no password.
+    None,
+}
+
+/// What to change of the mail server.
+#[derive(ToSchema)]
+#[schema(example = json!({
+    "host": "smtp.example.com",
+    "login": "hallkeep",
+    "password": "...",
+    "sender": "login@example.com",
+    "sender_name": "Northwind Dental"
+}))]
+#[allow(dead_code, reason = "it describes what `change` reads")]
+pub struct MailToChange {
+    /// Its name, without a port.
+    #[schema(max_length = 253, nullable = false)]
+    host: Option<String>,
+    /// 25, 465, 587 or 2525. Without it, the usual one for `security` when the settings are new.
+    #[schema(nullable = false)]
+    port: Option<u16>,
+    /// Without it, `tls` when the settings are new.
+    #[schema(nullable = false)]
+    security: Option<MailSecurityShown>,
+    /// Null takes the login and the password away.
+    #[schema(max_length = 500)]
+    login: Option<String>,
+    /// It is kept sealed, and never shown again. A login that is new needs one.
+    #[schema(max_length = 500, nullable = false)]
+    password: Option<String>,
+    /// The mail server has to let its login send as this address.
+    #[schema(max_length = 254, nullable = false)]
+    sender: Option<String>,
+    #[schema(max_length = 200, nullable = false)]
+    sender_name: Option<String>,
+}
+
+/// Where to send a letter to see whether it works.
+#[derive(ToSchema)]
+#[schema(example = json!({ "address": "robin@example.com" }))]
+#[allow(dead_code, reason = "it describes what `test` reads")]
+pub struct MailToTest {
+    /// An address whose mail you can read, so that you see whether it arrives.
+    #[schema(max_length = 254)]
+    address: String,
+}
+
+/// What came of it.
+#[derive(Serialize, ToSchema)]
+pub struct MailTested {
+    /// Whether the mail server took the letter. It can still end where unwanted mail goes.
+    #[schema(example = true)]
+    sent: bool,
+    /// Why not. Null when it was sent.
+    #[schema(required = true, example = json!(null))]
+    reason: Option<Note>,
+}
+
+impl From<MailServer> for MailServerShown {
+    fn from(server: MailServer) -> Self {
+        Self {
+            host: server.host,
+            port: server.port,
+            security: match server.security {
+                MailSecurity::Tls => MailSecurityShown::Tls,
+                MailSecurity::Starttls => MailSecurityShown::Starttls,
+                MailSecurity::None => MailSecurityShown::None,
+            },
+            login: server.login,
+            sender: server.sender,
+            sender_name: server.sender_name,
+        }
+    }
+}
+
+fn shown<S>(call: &Call<S>, settings: Option<MailSettings>) -> Answer {
+    let version = settings.as_ref().map_or(0, |settings| settings.version);
+    let through = if settings.is_some() {
+        ThroughShown::Own
+    } else if call.post.has_server() {
+        ThroughShown::Installation
+    } else {
+        ThroughShown::Nothing
+    };
+    let shown = MailShown {
+        through,
+        server: settings.map(|settings| settings.server.into()),
+        version,
+    };
+    Answer::of(&shown).at_version(version)
+}
+
+async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let settings = call.storage.mail_settings(&call.by).await;
+    Ok(shown(&call, settings.map_err(failed)?))
+}
+
+fn host(value: &Value) -> Read<String> {
+    let sent = text(value)?;
+    // It is read in the same way when a letter is sent.
+    match Host::parse(sent) {
+        Ok(host) if sent.len() <= 253 => Ok(host.to_string()),
+        _ => wrong(
+            "This is not the name of a mail server.",
+            "Give the name and nothing else, such as smtp.example.com. The port goes in \"port\".",
+        ),
+    }
+}
+
+fn port(value: &Value) -> Read<u16> {
+    let port = value.as_u64().and_then(|port| u16::try_from(port).ok());
+    port.filter(|port| MAIL_PORTS.contains(port)).map_or_else(
+        || {
+            wrong(
+                "Mail is taken on port 25, 465, 587 or 2525, and Hallkeep connects to no other for an organization.",
+                "Give one of those, without quotes. 465 usually goes with tls, and 587 with starttls.",
+            )
+        },
+        Ok,
+    )
+}
+
+fn security(value: &Value) -> Read<MailSecurity> {
+    MailSecurity::from_name(text(value)?).map_or_else(
+        || {
+            wrong(
+                "There is no such way to keep letters from others.",
+                "Give tls, starttls or none.",
+            )
+        },
+        Ok,
+    )
+}
+
+/// A login or a password. What it is, is not repeated.
+fn credential(value: &Value) -> Read<String> {
+    let sent = text(value)?;
+    if sent.is_empty() || sent.chars().count() > 500 || sent.contains(char::is_control) {
+        return wrong(
+            "This is empty, longer than 500 characters, or has a character in it that cannot be seen.",
+            "Copy it again, as the mail server's own settings show it.",
+        );
+    }
+    Ok(sent.to_owned())
+}
+
+async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let mut body = std::mem::take(&mut call.body);
+    let login = body.may_end("login", credential);
+    let password = body.may("password", credential);
+    let mut change = MailChange {
+        host: body.may("host", host),
+        port: body.may("port", port),
+        security: body.may("security", security),
+        login: None,
+        sender: body.may("sender", rules::mail_address),
+        sender_name: body.may("sender_name", rules::title),
+    };
+    match (&login, &password) {
+        (Some(None), Some(_)) => body.fault(
+            "password",
+            "The login is taken away, and there is no password without one.",
+            "Leave the password out, or give the login that it belongs to.",
+        ),
+        (Some(Some(_)), None) if !body.has_faults() => body.fault(
+            "login",
+            "A login needs its password.",
+            "Give \"password\" too.",
+        ),
+        _ => {}
+    }
+    body.done(Some(()))?;
+    let login = match (login, password) {
+        (None, None) => None,
+        (Some(login), Some(password)) => Some(login.zip(Some(password))),
+        (Some(_), None) => Some(None),
+        // Another password for the login that is there.
+        (None, Some(password)) => {
+            let is = call.storage.mail_settings(&call.by).await.map_err(failed)?;
+            let login = is.and_then(|is| is.server.login).ok_or_else(|| {
+                Problem::from(Fault::new(
+                    "login",
+                    Code::FieldMissing,
+                    "There is no login that this password could belong to.",
+                    "Give \"login\" too.",
+                ))
+            })?;
+            Some(Some((login, password)))
+        }
+    };
+    let place = mail_password_place(call.by.organization());
+    change.login = match login {
+        None => None,
+        Some(None) => Some(None),
+        Some(Some((login, password))) => {
+            let sealed = call.ring.seal(&place, password.as_bytes());
+            let sealed = sealed.map_err(Problem::failed)?;
+            Some(Some((login, SealedPassword(sealed.as_bytes().to_vec()))))
+        }
+    };
+    let done = call
+        .storage
+        .change_mail_settings(&call.by, call.version, &change);
+    let done = done.await.map_err(failed)?;
+    Ok(shown(&call, Some(done)))
+}
+
+async fn remove<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let removed = call.storage.remove_mail_settings(&call.by, call.version);
+    removed.await.map_err(failed)?;
+    Ok(shown(&call, None))
+}
+
+/// When each organization tried its mail server in the last hour.
+#[derive(Default)]
+pub struct Tests(Mutex<HashMap<OrganizationId, Vec<OffsetDateTime>>>);
+
+impl Tests {
+    /// Counts one more, or says when there can be one again.
+    fn one_more(&self, of: OrganizationId, now: OffsetDateTime) -> Result<(), Duration> {
+        let hour = Duration::HOUR;
+        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        all.retain(|_, times| {
+            times.retain(|time| now - *time < hour);
+            !times.is_empty()
+        });
+        let times = all.entry(of).or_default();
+        match times.first() {
+            Some(first) if times.len() >= TRIES_IN_AN_HOUR => Err(*first + hour - now),
+            _ => {
+                times.push(now);
+                Ok(())
+            }
+        }
+    }
+}
+
+async fn test<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let mut body = std::mem::take(&mut call.body);
+    let to = body.need("address", "\"robin@example.com\"", rules::mail_address);
+    let to = body.done(to)?;
+    let organization = call.by.organization();
+    let server = call.storage.mail_server_to_test(&call.by).await;
+    let server = server.map_err(failed)?;
+    if let Err(wait) = call.tests.one_more(organization, call.now) {
+        return Err(Problem {
+            retry_after: Some(wait.whole_seconds().max(1).unsigned_abs()),
+            ..Problem::new(
+                Code::TooManyLetters,
+                format!(
+                    "The mail server was tried {TRIES_IN_AN_HOUR} times within an hour. Nothing was sent."
+                ),
+                "Wait, then try it again. Invitations are sent all the same.",
+            )
+        });
+    }
+    let mail = Mail {
+        to,
+        subject: "A test from Hallkeep".to_owned(),
+        text: "The mail server works: this letter came through it.\n\nYou need not do anything."
+            .to_owned(),
+        code: None,
+        link: None,
+        good_until: None,
+    };
+    let sent = call.post.send_through(organization, server, &mail).await;
+    let reason = sent
+        .err()
+        .map(|why| Note::new(why.code, why.detail, why.fix));
+    Ok(Answer::of(&MailTested {
+        sent: reason.is_none(),
+        reason,
+    }))
 }
 
 impl From<MailFailure> for Problem {
     fn from(why: MailFailure) -> Self {
-        match why {}
+        match why {
+            MailFailure::Missing(field) => Fault::new(
+                field,
+                Code::FieldMissing,
+                "The organization has no mail server yet, and a new one needs this.",
+                match field {
+                    "host" => "Add \"host\", such as \"smtp.example.com\".",
+                    _ => "Add \"sender\", such as \"login@example.com\". The mail server has to let its login send as it.",
+                },
+            )
+            .into(),
+            MailFailure::Port => Fault::new(
+                "port",
+                Code::ValueWrong,
+                "Hallkeep connects to no such port for an organization.",
+                "Give 25, 465, 587 or 2525.",
+            )
+            .into(),
+            MailFailure::PasswordAgain => Fault::new(
+                "password",
+                Code::PasswordNeededAgain,
+                "The password was given for the mail server as it was, and is sent to no other. Nothing was changed.",
+                "Give \"login\" and \"password\" too, or \"login\": null for a server that asks for none.",
+            )
+            .as_problem(),
+            MailFailure::PasswordOpen => Fault::new(
+                "security",
+                Code::ValueWrong,
+                "With none, anybody on the way could read the password.",
+                "Give tls or starttls, or \"login\": null for a server that asks for none.",
+            )
+            .into(),
+            MailFailure::NoSettings => Self::new(
+                Code::MailSettingsNotFound,
+                "The organization has no mail server of its own.",
+                "Name one with \"PATCH /api/v1/organizations/{organization}/mail\". \"GET\" at the same address says how invitations are sent now.",
+            ),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use time::macros::datetime;
+
+    use super::*;
+
+    #[test]
+    fn a_mail_server_is_a_name_and_one_of_the_ports_for_mail() {
+        assert_eq!(
+            host(&json!("SMTP.example.com")).unwrap(),
+            "smtp.example.com"
+        );
+        for bad in [
+            "",
+            "smtp.example.com:25",
+            "smtp://a",
+            "a b",
+            "a/b",
+            &"a.".repeat(200),
+        ] {
+            assert!(host(&json!(bad)).is_err(), "{bad}");
+        }
+        for good in MAIL_PORTS {
+            assert_eq!(port(&json!(good)).unwrap(), good);
+        }
+        for bad in [
+            json!(22),
+            json!(5432),
+            json!(0),
+            json!(66_001),
+            json!("465"),
+        ] {
+            assert!(port(&bad).is_err(), "{bad}");
+        }
+        assert!(credential(&json!("a\0b")).is_err());
+        let wrong = credential(&json!("secret\n")).unwrap_err();
+        assert!(!format!("{wrong:?}").contains("secret"));
+    }
+
+    #[test]
+    fn a_mail_server_is_tried_so_often_in_an_hour() {
+        let (tests, start) = (Tests::default(), datetime!(2027-01-10 09:00 UTC));
+        let (one, other) = (OrganizationId::new(), OrganizationId::new());
+        for minute in 0..20 {
+            let now = start + Duration::minutes(minute);
+            assert_eq!(tests.one_more(one, now), Ok(()));
+        }
+        let now = start + Duration::minutes(30);
+        assert_eq!(tests.one_more(one, now), Err(Duration::minutes(30)));
+        assert_eq!(tests.one_more(other, now), Ok(()));
+        let now = start + Duration::minutes(60);
+        assert_eq!(tests.one_more(one, now), Ok(()));
+        assert!(tests.one_more(one, now).is_err());
+        let _ = tests.one_more(one, start + Duration::DAY);
+        assert_eq!(tests.0.lock().unwrap().len(), 1);
     }
 }

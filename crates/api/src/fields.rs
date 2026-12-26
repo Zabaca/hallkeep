@@ -34,6 +34,15 @@ const ELSEWHERE: &[(&str, &str)] = &[
     ("expires_in", "expires_in_days"),
     ("group_id", "group"),
     ("group_name", "group"),
+    ("group_ids", "groups"),
+    ("encryption", "security"),
+    ("from", "sender"),
+    ("from_address", "sender"),
+    ("from_name", "sender_name"),
+    ("smtp_host", "host"),
+    ("smtp_port", "port"),
+    ("server", "host"),
+    ("tls", "security"),
     ("label", "title"),
     ("member", "person"),
     ("member_id", "person"),
@@ -47,6 +56,8 @@ const ELSEWHERE: &[(&str, &str)] = &[
     ("user", "person"),
     ("user_id", "person"),
     ("username", "person"),
+    ("username", "login"),
+    ("user", "login"),
 ];
 
 /// One fault with the whole of a value.
@@ -225,6 +236,10 @@ impl Fields {
         self.unknown.append(&mut part.unknown);
         self.faults.append(&mut part.faults);
         value
+    }
+
+    pub fn has_faults(&self) -> bool {
+        !self.faults.is_empty()
     }
 
     /// Something that is wrong with several fields together.

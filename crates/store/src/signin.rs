@@ -91,7 +91,10 @@ impl SignIns for Store {
             tx.record(Actor::Operator, &event).await?;
 
             let mut tx = tx.joining(id, new.person).await?;
-            let membership = tx.join_as_new_person(new, now).await?;
+            // Their address is only what they typed, so it is not verified: a mistake in it would
+            // otherwise let a stranger recover the owner.
+            let membership = tx.join_as_new_person(&new.name, &new.address, None, now);
+            let membership = membership.await?;
 
             let mut tx = tx.as_person(new.person).await?;
             tx.add_passkey(&new.passkey_domain, &new.passkey, now)
@@ -288,7 +291,7 @@ impl SignIns for Store {
 
 /// What goes when its time is over, a thousand at a time where there can be many. What hangs on others
 /// is before them.
-const EXPIRED: [&str; 21] = [
+const EXPIRED: [&str; 22] = [
     "DELETE FROM setup_links WHERE expires_at < now()",
     "DELETE FROM recovery_links WHERE expires_at < now()",
     "DELETE FROM passkey_steps WHERE expires_at < now()",
@@ -299,6 +302,8 @@ const EXPIRED: [&str; 21] = [
     // 12
     "DELETE FROM email_codes WHERE expires_at < now()",
     "DELETE FROM first_steps WHERE expires_at < now()",
+    // 13. Its policy keeps each for a while after its time, for whoever looks what became of it.
+    "DELETE FROM invitations WHERE expires_at < now()",
     // Begun, and never shown to work.
     "DELETE FROM second_steps WHERE kind = 'totp' AND confirmed_at IS NULL
         AND created_at < now() - interval '1 day'",
@@ -549,7 +554,7 @@ impl Tx<System> {
 
 impl Tx<InOrganization> {
     /// The roles inside Hallkeep, which every organization has. Gives the owner's.
-    async fn create_roles(&mut self) -> Result<RoleId> {
+    pub(crate) async fn create_roles(&mut self) -> Result<RoleId> {
         let owner = RoleId::new();
         for (role, title) in [
             (Role::Owner, "Owner"),
@@ -598,44 +603,38 @@ impl Tx<InOrganization> {
 }
 
 impl Tx<Joining> {
-    /// Makes the person and their membership. Their address is only what they typed, so it is not
-    /// verified: a mistake in it would otherwise let a stranger recover the owner.
-    async fn join_as_new_person(
+    /// Makes the person and their membership. The address is verified only when something that was sent
+    /// to it, and to nobody else, has come back.
+    pub(crate) async fn join_as_new_person(
         &mut self,
-        new: &NewInstallation,
+        name: &str,
+        address: &str,
+        verified_at: Option<OffsetDateTime>,
         now: OffsetDateTime,
     ) -> Result<MembershipId> {
-        let (organization, person) = self.both();
+        let (_, person) = self.both();
         sqlx::query("INSERT INTO people (id, name, created_at) VALUES ($1, $2, $3)")
             .bind(person)
-            .bind(&new.name)
+            .bind(name)
             .bind(now)
             .execute(self.connection())
             .await?;
-        sqlx::query("INSERT INTO person_emails (id, person_id, address) VALUES ($1, $2, $3)")
-            .bind(Uuid::now_v7())
-            .bind(person)
-            .bind(&new.address)
-            .execute(self.connection())
-            .await?;
-        let membership = MembershipId::new();
         sqlx::query(
-            "INSERT INTO memberships (id, organization_id, person_id, name, address)
-            VALUES ($1, $2, $3, $4, $5)",
+            "INSERT INTO person_emails (id, person_id, address, verified_at)
+            VALUES ($1, $2, $3, $4)",
         )
-        .bind(membership.as_uuid())
-        .bind(organization)
+        .bind(Uuid::now_v7())
         .bind(person)
-        .bind(&new.name)
-        .bind(&new.address)
+        .bind(address)
+        .bind(verified_at)
         .execute(self.connection())
         .await?;
-        Ok(membership)
+        self.join_as(name, address).await
     }
 }
 
 impl Tx<AsPerson> {
-    async fn add_passkey(
+    pub(crate) async fn add_passkey(
         &mut self,
         domain: &str,
         passkey: &NewPasskey,
@@ -695,7 +694,7 @@ impl Tx<AsPerson> {
 }
 
 /// The name an organization has in files and commands: what is left of its title.
-fn short_name(title: &str) -> String {
+pub(crate) fn short_name(title: &str) -> String {
     let mut name = String::new();
     for letter in title.to_ascii_lowercase().chars() {
         if letter.is_ascii_alphanumeric() {

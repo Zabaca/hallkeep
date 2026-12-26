@@ -11,6 +11,7 @@ use hallkeep_core::{
     RequestId,
 };
 use sqlx::PgPool;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use together::Together;
@@ -58,6 +59,7 @@ mod waiting;
 mod walls;
 
 pub use error::{Error, Result, Taken};
+pub use people::{Holder, NewOrganization, Vouched};
 pub use scope::{AsPerson, InOrganization, Joining, System, Tx};
 pub use setup::{FEWEST_CONNECTIONS, SetupError, USUAL_CONNECTIONS, migrate};
 pub use signin::{Owner, Recovery};
@@ -123,6 +125,8 @@ struct Pages {
     requests: Together<(RequestId, [u8; 32]), waiting::Kept>,
     /// Apps behind a front check, by their hosts.
     guarded: Together<String, Guarded>,
+    /// By their links, each with when it ends.
+    invitations: Together<[u8; 32], (hallkeep_core::Invited, OffsetDateTime)>,
     /// The cookies on the hosts of those apps.
     front_cookies: Together<[u8; 32], PersonId>,
     /// Whether the database is there.

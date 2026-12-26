@@ -1,10 +1,419 @@
-//! Bringing people into an organization (ticket 13).
+//! Bringing people into an organization, what it shows of them, and their leaving (ticket 13).
 
-use crate::Storage;
+use std::future::Future;
+
+use time::{Duration, OffsetDateTime};
+
+use crate::manage::Setter;
+use crate::{
+    Acting, Change, FullySignedIn, GroupId, InvitationId, KeyLowered, Listed, Made, Maker, Member,
+    MembershipId, Mention, NewJob, NewPasskey, NotAllowed, Once, OrganizationId, Page, Permission,
+    PersonId, Ref, Role, Storage,
+};
+
+/// How long the link of an invitation is good for.
+pub const INVITATION_LASTS: Duration = Duration::days(7);
+
+/// How many invitations of one organization can be open at once.
+pub const OPEN_INVITATIONS: i64 = 500;
+
+/// How many letters one organization sends in a day through the mail server of whoever runs the
+/// installation. Everybody's codes go through that one, so nobody is to give it a bad name.
+pub const LETTERS_IN_A_DAY: i64 = 200;
+
+/// The same to one address, which may belong to somebody who wants nothing of it.
+pub const LETTERS_TO_ONE_IN_A_DAY: i64 = 5;
+
+/// An invitation as its organization sees it. The link itself nobody can read again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Invitation {
+    pub id: InvitationId,
+    pub address: String,
+    /// What to call them until they say it themselves.
+    pub name: Option<String>,
+    pub role: Role,
+    pub groups: Vec<Mention<GroupId>>,
+    pub made_by: Maker,
+    pub created_at: OffsetDateTime,
+    pub expires_at: OffsetDateTime,
+    pub state: InvitationState,
+    pub sending: Sending,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InvitationState {
+    /// Its link works.
+    Open,
+    /// Its link does not work, because whoever invited may not give this any more. If they may again, it
+    /// works again.
+    Suspended,
+    Accepted(OffsetDateTime),
+    /// Ended, or sent again, which made another.
+    Ended(OffsetDateTime),
+    Expired,
+}
+
+impl InvitationState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Suspended => "suspended",
+            Self::Accepted(_) => "accepted",
+            Self::Ended(_) => "ended",
+            Self::Expired => "expired",
+        }
+    }
+}
+
+/// What came of the letter with the link.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Sending {
+    /// There is none: the link was shown once, to be passed on.
+    ByHand,
+    /// It waits. `why` says what went wrong the last time, if something did.
+    Waiting { why: Option<NotSentWhy> },
+    /// The mail server took it.
+    Sent(OffsetDateTime),
+    /// It was given up.
+    NotSent { why: Option<NotSentWhy> },
+}
+
+/// Why a letter did not go out, as far as it is the organization's to know.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NotSentWhy {
+    /// In the words of what the organization's own mail server answered, or of what an answer about this
+    /// address or this letter was.
+    Said(String),
+    /// Something is wrong with the installation's mail server, which is whoever runs it's to know.
+    Installation,
+}
+
+/// Which invitations to list. What is None leaves nothing out.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct InvitationFilter {
+    pub state: Option<InvitationKind>,
+    /// In any mix of capitals.
+    pub address: Option<String>,
+}
+
+/// What is asked for by a state. An open one can be suspended, which its own state says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InvitationKind {
+    Open,
+    Accepted,
+    Ended,
+    Expired,
+}
+
+impl InvitationKind {
+    pub const ALL: [Self; 4] = [Self::Open, Self::Accepted, Self::Ended, Self::Expired];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Accepted => "accepted",
+            Self::Ended => "ended",
+            Self::Expired => "expired",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|one| one.as_str() == name)
+    }
+}
+
+#[derive(Clone)]
+pub struct NewInvitation {
+    pub address: String,
+    pub name: Option<String>,
+    pub role: Role,
+    pub groups: Vec<Ref<GroupId>>,
+    pub link: NewLink,
+}
+
+/// The link of an invitation, before it is anywhere.
+#[derive(Clone)]
+pub struct NewLink {
+    pub hash: [u8; 32],
+    /// The letter that brings it. Without one it is passed on by hand.
+    pub letter: Option<Letter>,
+}
+
+/// A letter to queue with an invitation.
+#[derive(Clone)]
+pub struct Letter {
+    pub job: NewJob,
+    pub through: MailRoute,
+}
+
+/// Whose mail server a letter goes through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MailRoute {
+    /// That of whoever runs the installation. A link sent by it was seen by nobody but whoever reads
+    /// what comes to the address.
+    Installation,
+    /// The organization's own. An admin chose it and may read what goes through it, so a link sent by it
+    /// says no more about the address than one passed on by hand.
+    Organization,
+}
+
+/// Whether an invitation still counts. `by` is the role that whoever made it has at this moment, and
+/// None when they may do nothing here any more.
+pub fn still_invites(by: Option<Role>, role: Role, has_groups: bool) -> bool {
+    by.is_some_and(|by| may_invite(by, role, has_groups).is_ok())
+}
+
+/// Whether someone with the role `by` may invite somebody as `role`, and into groups. The same is asked
+/// when they do it and when it is accepted.
+pub fn may_invite(by: Role, role: Role, has_groups: bool) -> Result<(), NotAllowed> {
+    if !by.may(Permission::ManagePeople) || has_groups && !by.may(Permission::ManageGroups) {
+        return Err(NotAllowed::Permission);
+    }
+    if !by.reaches(role) {
+        return Err(NotAllowed::AboveOwnRole);
+    }
+    Ok(())
+}
+
+/// What a link that works says to whoever has it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Invited {
+    pub organization: OrganizationId,
+    /// The organization's title.
+    pub to: String,
+    pub address: String,
+    pub name: Option<String>,
+    /// Whether somebody signs in with this address already. It is said only when the link was sent to the
+    /// address by the installation, so whoever has it can know. Otherwise it is false.
+    pub is_known: bool,
+}
+
+/// What it is for someone who is signed in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InvitedAs {
+    /// They belong there already, and the invitation stays as it is.
+    MemberAlready,
+    /// They can join. `needs_passkey` when the organization takes nothing but passkeys and they have none:
+    /// once they belong there, they could not add one any more.
+    CanJoin { needs_passkey: bool },
+}
+
+/// Somebody who signs in here for the first time.
+#[derive(Clone, Debug)]
+pub struct NewPerson {
+    /// Made when their passkey was asked for, because the passkey holds it.
+    pub id: PersonId,
+    pub name: String,
+    pub passkey: NewPasskey,
+}
+
+/// What came of accepting an invitation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Accepted {
+    Joined,
+    /// The link does not work any more, or never did. Nothing was changed, nor by any of the others.
+    LinkOver,
+    /// Somebody signs in with the address already, and has shown that it is theirs.
+    IsKnown,
+    MemberAlready,
+    /// They have to make a passkey with it.
+    NeedsPasskey,
+    /// Their session has ended since, or they were disabled.
+    SignedOut,
+}
+
+/// What an organization shows of a person, to change. What is None stays as it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MemberChange {
+    pub name: Option<String>,
+    pub address: Option<String>,
+}
+
+impl Member {
+    /// As they become, and each that differs from what it is now.
+    pub fn changed(&self, change: &MemberChange) -> (Self, Vec<Change>) {
+        let mut becomes = self.clone();
+        let mut changes = Vec::new();
+        let mut set = Setter(&mut changes);
+        set.text("name", &mut becomes.name, &change.name);
+        set.text("address", &mut becomes.address, &change.address);
+        (becomes, changes)
+    }
+}
 
 /// What the API and the page behind an invitation need of the database.
-pub trait Invitations: Storage {}
+pub trait Invitations: Storage {
+    fn invitations(
+        &self,
+        by: &Acting,
+        filter: &InvitationFilter,
+        page: Page<InvitationId>,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Listed<Invitation>, Self::Error>> + Send;
+
+    fn invitation(
+        &self,
+        by: &Acting,
+        id: InvitationId,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Invitation, Self::Error>> + Send;
+
+    /// Says nothing of whether the address belongs to someone outside the organization, in no way.
+    fn invite(
+        &self,
+        by: &Acting,
+        new: &NewInvitation,
+        once: Option<&Once>,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Made<Invitation>, Self::Error>> + Send;
+
+    /// Ends an invitation and makes another like it, which is from whoever does this.
+    fn invite_again(
+        &self,
+        by: &Acting,
+        id: InvitationId,
+        link: &NewLink,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Invitation, Self::Error>> + Send;
+
+    /// Ends an invitation. One that was over already stays as it was.
+    fn end_invitation(
+        &self,
+        by: &Acting,
+        id: InvitationId,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Invitation, Self::Error>> + Send;
+
+    fn change_person(
+        &self,
+        by: &Acting,
+        id: MembershipId,
+        version: Option<i64>,
+        change: &MemberChange,
+    ) -> impl Future<Output = Result<Member, Self::Error>> + Send;
+
+    /// Ends someone's membership, and says which of the keys that they made do nothing from then on.
+    fn end_membership(
+        &self,
+        by: &Acting,
+        id: MembershipId,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<(Member, Vec<KeyLowered>), Self::Error>> + Send;
+
+    /// What a link says. None when it does not work.
+    fn invited(
+        &self,
+        link: [u8; 32],
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Option<Invited>, Self::Error>> + Send;
+
+    /// What an invitation to this organization is for someone who is signed in.
+    fn invited_as(
+        &self,
+        organization: OrganizationId,
+        person: PersonId,
+    ) -> impl Future<Output = Result<InvitedAs, Self::Error>> + Send;
+
+    /// Uses the link up, and makes a person who belongs to the organization.
+    fn join_as_new(
+        &self,
+        link: [u8; 32],
+        new: &NewPerson,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Accepted, Self::Error>> + Send;
+
+    /// Uses the link up for someone who has shown all that it takes to be them. A membership of theirs
+    /// that has ended begins again, with nothing of what it had. No address of theirs is verified by it:
+    /// whoever has the mailbox could have passed the link on to them, to get into what is theirs later.
+    fn join(
+        &self,
+        link: [u8; 32],
+        by: &FullySignedIn,
+        passkey: Option<&NewPasskey>,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Accepted, Self::Error>> + Send;
+}
 
 /// Why something of it was not done. Its words are in `api`'s module of the same name.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum InvitationFailure {}
+pub enum InvitationFailure {
+    /// Somebody who belongs to the organization has this address in it.
+    MemberAlready(MembershipId),
+    /// There is an open invitation to this address.
+    InvitedAlready(InvitationId),
+    /// It was accepted, so there is nothing to end or to send.
+    AcceptedAlready,
+    /// The organization has [`OPEN_INVITATIONS`].
+    TooManyOpen,
+    /// It has sent [`LETTERS_IN_A_DAY`].
+    TooManyLetters,
+    /// It has sent [`LETTERS_TO_ONE_IN_A_DAY`] to this address.
+    TooManyLettersToOne,
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+
+    /// For every pair of roles, so that a new one is thought of here.
+    #[test]
+    fn nobody_invites_above_their_own_role_nor_has_invited_once_theirs_is_less() {
+        for by in Role::ALL {
+            for role in Role::ALL {
+                for has_groups in [false, true] {
+                    let may = by >= Role::Admin && role <= by;
+                    assert_eq!(
+                        may_invite(by, role, has_groups).is_ok(),
+                        may,
+                        "{by:?} {role:?}"
+                    );
+                    assert_eq!(still_invites(Some(by), role, has_groups), may);
+                }
+                assert!(!still_invites(None, role, false));
+            }
+        }
+        let above = Err(NotAllowed::AboveOwnRole);
+        assert_eq!(may_invite(Role::Admin, Role::Owner, false), above);
+        let not = Err(NotAllowed::Permission);
+        assert_eq!(may_invite(Role::Helper, Role::Member, false), not);
+    }
+
+    #[test]
+    fn a_person_says_what_differs() {
+        let member = Member {
+            id: MembershipId::new(),
+            name: "Robin".to_owned(),
+            address: "robin@example.com".to_owned(),
+            external_id: None,
+            version: 1,
+            roles: BTreeSet::new(),
+            groups: Vec::new(),
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            ended_at: None,
+        };
+        let same = MemberChange {
+            name: Some("Robin".to_owned()),
+            address: None,
+        };
+        assert_eq!(member.changed(&same), (member.clone(), vec![]));
+        let (becomes, changes) = member.changed(&MemberChange {
+            name: Some("Robin Vega".to_owned()),
+            address: Some("vega@example.com".to_owned()),
+        });
+        assert_eq!(becomes.name, "Robin Vega");
+        assert_eq!(becomes.address, "vega@example.com");
+        let fields: Vec<_> = changes.iter().map(|change| &*change.field).collect();
+        assert_eq!(fields, ["name", "address"]);
+    }
+
+    #[test]
+    fn a_state_that_can_be_asked_for_has_a_name() {
+        for kind in InvitationKind::ALL {
+            assert_eq!(InvitationKind::from_name(kind.as_str()), Some(kind));
+        }
+        assert_eq!(InvitationKind::from_name("suspended"), None);
+        assert_eq!(InvitationState::Suspended.as_str(), "suspended");
+    }
+}

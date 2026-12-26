@@ -10,14 +10,15 @@
 //! What this cannot see: an address that a macro or a loop adds, but for the table of the API.
 
 use std::path::Path;
+use std::pin::Pin;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::Request;
 use hallkeep_api::table;
 use hallkeep_core::{
-    Attempt, CameFrom, CodeTaken, ConnectedFrom, Connections, Event, MayTry, RequestFault, Tokens,
-    Tries, Try,
+    Attempt, CameFrom, CodeTaken, ConnectedFrom, Connections, Event, Mail, MayTry, OrganizationId,
+    OwnMailServer, Postbox, RequestFault, Tokens, Tries, Try, Undelivered,
 };
 use hallkeep_keys::{Cookies, KeyRing, RandomToken, TokenKind};
 use hallkeep_store::Store;
@@ -614,6 +615,24 @@ async fn use_up(store: &Store, from: CameFrom) {
     }
 }
 
+/// Of an installation that sends mail. No stranger gets as far as sending any here.
+struct Post;
+
+impl Postbox for Post {
+    fn has_server(&self) -> bool {
+        true
+    }
+
+    fn send_through<'a>(
+        &'a self,
+        _: OrganizationId,
+        _: OwnMailServer,
+        _: &'a Mail,
+    ) -> Pin<Box<dyn Future<Output = Result<(), Undelivered>> + Send + 'a>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
 struct Everything {
     fixture: Fixture,
     right: Right,
@@ -670,7 +689,8 @@ impl Everything {
         let address = ISSUER.parse().unwrap();
         let (keys, ring) = (opened.keys(), opened.ring());
         let set_up = std::sync::Arc::default();
-        let routes = router(opened.store(), address, set_up, keys, ring, true, LIMITS);
+        let post = std::sync::Arc::new(Post);
+        let routes = router(opened.store(), address, set_up, keys, ring, post, LIMITS);
         // The keys are gone with whoever reads them.
         std::mem::forget(opened);
         let routes = TowerToHyperService::new(routes);

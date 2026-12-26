@@ -12,11 +12,15 @@ use std::io;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
 use clap::Args;
-use hallkeep_core::{Mail, MailSecurity, MailServer};
+use hallkeep_core::{
+    Mail, MailSecurity, MailServer, OrganizationId, OwnMailServer, Postbox, Undelivered,
+};
+use hallkeep_keys::KeyRing;
 use lettre::Address;
 use lettre::transport::smtp::Error as SmtpError;
 use lettre::transport::smtp::authentication::{Credentials, Mechanism};
@@ -33,6 +37,7 @@ use url::Host;
 use zeroize::Zeroizing;
 
 use crate::config::{Faults, Setting};
+use crate::jobs::letters::opened;
 use crate::outgoing::{Counted, NotTaken, Outgoing, tls_name, why};
 
 mod letter;
@@ -43,13 +48,9 @@ pub use letter::is_address;
 
 /// How long sending one letter takes at most. A mail server may keep whoever is new to it waiting for
 /// a while before it says anything.
-const LASTS: Duration = Duration::from_secs(45);
+pub const LASTS: Duration = Duration::from_secs(45);
 /// The same while someone waits to hear whether it works, which is less than a request may take.
-#[expect(
-    dead_code,
-    reason = "the test of a mail server comes with its settings"
-)]
-pub const LASTS_WHILE_SOMEONE_WAITS: Duration = Duration::from_secs(15);
+const LASTS_WHILE_SOMEONE_WAITS: Duration = Duration::from_secs(10);
 /// The letter is sent by then, whatever comes of saying goodbye.
 const GOODBYE: Duration = Duration::from_secs(1);
 
@@ -331,7 +332,6 @@ pub enum NotSent {
 
 impl NotSent {
     /// A name for programs, which never changes.
-    #[expect(dead_code, reason = "the same")]
     pub fn code(self) -> &'static str {
         match self {
             Self::NoServer => "mail_no_server",
@@ -364,6 +364,67 @@ impl NotSent {
     }
 }
 
+impl From<NotSent> for Undelivered {
+    fn from(why: NotSent) -> Self {
+        let said = why.to_string();
+        let (detail, fix) = match said.split_once(". ") {
+            Some((detail, fix)) => (format!("{detail}."), fix.to_owned()),
+            None => (
+                said,
+                "Look in the mail server's own log for why, or ask whoever runs it.".to_owned(),
+            ),
+        };
+        Self {
+            code: why.code(),
+            detail,
+            fix,
+        }
+    }
+}
+
+/// The mailer, for the API, where somebody waits for what comes of a letter.
+pub struct Post {
+    pub mailer: Mailer,
+    pub ring: Arc<KeyRing>,
+}
+
+/// Of an installation without a mail server.
+#[cfg(test)]
+pub fn no_post(ring: Arc<KeyRing>) -> Arc<Post> {
+    use crate::outgoing::OutgoingSettings;
+
+    let outgoing = OutgoingSettings::of("").read(&mut Faults::default());
+    let name = "login.example.com".to_owned();
+    let mailer = Mailer::new(None, &outgoing.unwrap(), name);
+    Arc::new(Post { mailer, ring })
+}
+
+impl Postbox for Post {
+    fn has_server(&self) -> bool {
+        self.mailer.has_server()
+    }
+
+    fn send_through<'a>(
+        &'a self,
+        organization: OrganizationId,
+        server: OwnMailServer,
+        mail: &'a Mail,
+    ) -> Pin<Box<dyn Future<Output = Result<(), Undelivered>> + Send + 'a>> {
+        Box::pin(async move {
+            let opened = opened(&self.ring, organization, server).map_err(|error| {
+                tracing::error!(code = error.code(), "{error}");
+                Undelivered {
+                    code: error.code(),
+                    detail: "The password for the mail server cannot be opened with Hallkeep's key ring.".to_owned(),
+                    fix: "Give the login and the password again. If that does not help, tell whoever runs Hallkeep.".to_owned(),
+                }
+            })?;
+            let within = LASTS_WHILE_SOMEONE_WAITS;
+            Ok(self.mailer.send_through(&opened, mail, within).await?)
+        })
+    }
+}
+
 impl Mailer {
     pub fn new(own: Option<Opened>, outgoing: &Outgoing, name: String) -> Self {
         Self {
@@ -389,10 +450,6 @@ impl Mailer {
     }
 
     /// The same through the one that an organization named.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the settings of an organization come next")
-    )]
     pub async fn send_through(
         &self,
         opened: &Opened,
@@ -880,6 +937,71 @@ mod tests {
         assert_eq!(mailer.send(&until(Span::seconds(-1))).await, Ok(()));
         assert_eq!(server.connections(), 0);
         assert_eq!(mailer.send(&until(Span::minutes(1))).await, Ok(()));
+        assert_eq!(server.letters().len(), 1);
+    }
+
+    #[test]
+    fn what_went_wrong_is_told_with_what_to_do_about_it() {
+        let told = |why: NotSent| Undelivered::from(why);
+        let login = told(NotSent::Login(535));
+        assert_eq!(login.code, "mail_login_refused");
+        assert_eq!(
+            login.detail,
+            "The mail server did not take the login (535)."
+        );
+        assert!(login.fix.starts_with("Check the name and the password."));
+        for why in [
+            NotSent::Host,
+            NotSent::NotPublic,
+            NotSent::NotReached,
+            NotSent::TooSlow,
+            NotSent::Certificate,
+            NotSent::NoTls,
+            NotSent::NoStarttls,
+            NotSent::NotUnderstood,
+            NotSent::TurnedAway(554),
+            NotSent::NoLogin,
+            NotSent::Sender(550),
+            NotSent::Recipient(550),
+            NotSent::Letter(552),
+            NotSent::NoAddress,
+        ] {
+            let told = told(why);
+            assert!(
+                told.detail.ends_with('.') && told.fix.ends_with('.'),
+                "{told:?}"
+            );
+            assert!(told.fix.starts_with(char::is_uppercase), "{told:?}");
+        }
+    }
+
+    /// The API reaches an organization's mail server with the password that was sealed for it, and only
+    /// that one's.
+    #[tokio::test]
+    async fn a_test_letter_goes_out_with_the_password_that_was_kept() {
+        let server = TestServer::start(Security::Tls, Answers::default()).await;
+        let ring = Arc::new(KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap());
+        let outgoing = OutgoingSettings::of("127.0.0.0/8, ::1").read(&mut Faults::default());
+        let name = "login.example.com".to_owned();
+        let mut mailer = Mailer::new(None, &outgoing.unwrap(), name);
+        mailer.trusted = server.certificate.clone();
+        let post = Post {
+            mailer,
+            ring: ring.clone(),
+        };
+        let organization = OrganizationId::new();
+        let place = hallkeep_keys::mail_password_place(organization);
+        let sealed = ring.seal(&place, b"correct horse").unwrap();
+        let own = OwnMailServer {
+            server: with_login(opened(&server, MailSecurity::Tls)).server,
+            password: Some(hallkeep_core::SealedPassword(sealed.as_bytes().to_vec())),
+        };
+        let mail = mail();
+        let sent = post.send_through(organization, own.clone(), &mail).await;
+        assert_eq!(sent, Ok(()));
+        assert!(server.letters().iter().all(|letter| letter.logged_in));
+        let other = post.send_through(OrganizationId::new(), own, &mail).await;
+        assert!(other.unwrap_err().fix.contains("Give the login"));
         assert_eq!(server.letters().len(), 1);
     }
 

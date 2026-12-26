@@ -30,12 +30,13 @@ const PORTION: i32 = 500;
 const COUNTED_FOR: Duration = Duration::hours(1);
 
 /// The names of [`Work`]. What a later version queued is left to it.
-const KINDS: [&str; 5] = [
+const KINDS: [&str; 6] = [
     "tell_signed_out",
     "end_sign_ins_to_app",
     "end_sign_ins_of_session",
     "send_recovery",
     "send_mail",
+    "send_own_mail",
 ];
 
 impl<S> Tx<S> {
@@ -1516,6 +1517,7 @@ mod tests {
             Work::EndSignInsOfSession { session },
             Work::SendRecovery,
             Work::SendMail,
+            Work::SendOwnMail,
         ] {
             // So that a new one is added here as well.
             match work {
@@ -1523,7 +1525,8 @@ mod tests {
                 | Work::EndSignInsToApp { .. }
                 | Work::EndSignInsOfSession { .. }
                 | Work::SendRecovery
-                | Work::SendMail => {}
+                | Work::SendMail
+                | Work::SendOwnMail => {}
             }
             let stored = serde_json::to_value(&work).unwrap();
             assert!(KINDS.contains(&stored["kind"].as_str().unwrap()));

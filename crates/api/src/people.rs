@@ -61,7 +61,8 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Permission::Read,
             Shape::of::<Person>(),
             show,
-        ),
+        )
+        .tells_version(),
     ]
 }
 
@@ -79,6 +80,10 @@ pub struct Person {
     /// What another system calls them.
     #[schema(required = true, example = "e-1042")]
     external_id: Option<String>,
+    /// Goes up with each change of the name or the address. Send it as `If-Match` with a change that
+    /// rests on what you read.
+    #[schema(example = 1)]
+    version: i64,
     /// Inside Hallkeep. What they are in an app is in the access they were given.
     roles: Vec<RoleShown>,
     groups: Vec<Short>,
@@ -99,6 +104,7 @@ impl From<Member> for Person {
             name: member.name,
             address: member.address,
             external_id: member.external_id,
+            version: member.version,
             roles: member.roles.into_iter().map(RoleShown::from).collect(),
             groups: groups
                 .map(|group| Short::of(group, GroupId::as_uuid))
@@ -111,6 +117,11 @@ impl From<Member> for Person {
 
 pub fn listed(people: hallkeep_core::Listed<Member>) -> Answer {
     Answer::of(&List::of(people, |one| one.id.as_uuid(), Person::from))
+}
+
+pub fn one(person: Member) -> Answer {
+    let version = person.version;
+    Answer::of(&Person::from(person)).at_version(version)
 }
 
 async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
@@ -154,5 +165,5 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
 async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let id = call.id("person", MembershipId::from_uuid, Thing::Person)?;
     let person = call.storage.person(&call.by, id).await.map_err(failed)?;
-    Ok(Answer::of(&Person::from(person)))
+    Ok(one(person))
 }

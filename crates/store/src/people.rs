@@ -1,25 +1,30 @@
 //! People as their organization knows them, which is by their memberships, and whoever is asking.
 
 use hallkeep_core::{
-    Actor, GroupId, Listed, Member, MemberFilter, MembershipId, Mention, Named, OrganizationId,
-    Page, Thing, Whoami,
+    Acting, Actor, Event, GroupId, Invitation, InvitationId, Listed, Member, MemberFilter,
+    MembershipId, Mention, Named, NewLink, OrganizationId, Page, PersonId, Role, Thing, Through,
+    Whoami,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
 use sqlx::types::Json;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::Store;
 use crate::access::role;
-use crate::error::Result;
+use crate::error::{Error, Result, Taken};
+use crate::invitations::To;
 use crate::manage::{listed, mention, missing, rows_of};
-use crate::scope::{AsPerson, InOrganization, Tx};
+use crate::scope::{AsPerson, InOrganization, System, Tx};
+use crate::signin::short_name;
 
 /// $1 is the organization.
 macro_rules! select_members {
     ($rest:literal) => {
         concat!(
-            "SELECT m.id, m.name::text, m.address::text, m.external_id, m.created_at, m.ended_at,
-                ARRAY(
+            "SELECT m.id, m.name::text, m.address::text, m.external_id, m.version, m.created_at,
+                m.ended_at, ARRAY(
                     SELECT r.key::text FROM membership_roles h
                     JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
                     WHERE h.organization_id = m.organization_id AND h.membership_id = m.id
@@ -49,6 +54,7 @@ fn read(row: &PgRow) -> Result<Member> {
         name: row.try_get("name")?,
         address: row.try_get("address")?,
         external_id: row.try_get("external_id")?,
+        version: row.try_get("version")?,
         roles: roles
             .iter()
             .map(|name| role(name))
@@ -60,6 +66,216 @@ fn read(row: &PgRow) -> Result<Member> {
 }
 
 const ORGANIZATION: [&str; 3] = ["id", "name", "title"];
+
+/// An organization that whoever runs the machine makes, and whom it is for.
+#[derive(Clone, Debug)]
+pub struct NewOrganization {
+    pub title: String,
+    /// The short name. Without one it is what is left of the title.
+    pub name: Option<String>,
+    /// Of its first owner.
+    pub owner: String,
+}
+
+/// Somebody whom an address can belong to, as whoever runs the machine is shown them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Holder {
+    pub name: String,
+    /// The short names of the organizations that they belong to.
+    pub organizations: Vec<String>,
+}
+
+/// What came of saying that an address is somebody's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Vouched {
+    /// It counts as theirs from now on.
+    Now(Holder),
+    /// They have shown it before, or somebody vouched for it.
+    Before(Holder),
+    /// It was not said of whom, and these have it.
+    Which(Vec<Holder>),
+    /// Nobody has it who belongs to an organization, or not to the one that was named.
+    Nobody,
+    /// Somebody else has shown that it is theirs, who belongs to no organization now.
+    Another,
+}
+
+/// Somebody who has an address, with their places.
+struct Candidate {
+    person: PersonId,
+    is_verified: bool,
+    places: Vec<HeldPlace>,
+}
+
+struct HeldPlace {
+    organization: Mention<OrganizationId>,
+    member: Named<MembershipId>,
+    /// Whether the organization shows the person with this address.
+    shows_it: bool,
+}
+
+impl Candidate {
+    fn shown(&self) -> Holder {
+        let names = self.places.iter();
+        Holder {
+            name: self
+                .places
+                .first()
+                .map(|place| place.member.name.clone())
+                .unwrap_or_default(),
+            organizations: names.map(|place| place.organization.name.clone()).collect(),
+        }
+    }
+}
+
+/// What is done at the machine itself.
+impl Store {
+    /// Makes an organization with the invitation of its first owner. Whether somebody signs in with that
+    /// address already is not looked at, so nothing says it.
+    pub async fn create_organization(
+        &self,
+        by: &Acting,
+        new: &NewOrganization,
+        link: &NewLink,
+        now: OffsetDateTime,
+    ) -> Result<(Mention<OrganizationId>, Invitation)> {
+        if by.through() != Through::Machine {
+            return Err(hallkeep_core::NotAllowed::Permission.into());
+        }
+        self.system(System::Operator, |mut tx| async move {
+            let organization = Mention {
+                id: by.organization(),
+                name: new.name.clone().unwrap_or_else(|| short_name(&new.title)),
+                title: new.title.clone(),
+            };
+            sqlx::query("INSERT INTO organizations (id, name, title) VALUES ($1, $2, $3)")
+                .bind(organization.id.as_uuid())
+                .bind(&organization.name)
+                .bind(&organization.title)
+                .execute(tx.connection())
+                .await?;
+            let mut tx = tx.in_organization(organization.id).await?;
+            tx.create_roles().await?;
+            let event = Event::OrganizationMade {
+                organization: organization.clone(),
+            };
+            tx.record(by.actor(), &event).await?;
+            let to = To {
+                address: &new.owner,
+                name: None,
+                role: Role::Owner,
+                groups: &[],
+            };
+            let id = InvitationId::new();
+            tx.make_invitation(id, by, &to, link, now).await?;
+            let invitation = tx.invitation(id, now).await?;
+            Ok((tx, (organization, invitation)))
+        })
+        .await
+    }
+
+    /// Takes the word of whoever runs the machine that an address belongs to the person who has given it
+    /// as theirs. It counts in every organization of theirs, so no admin can do it. `organization` is the
+    /// short name of one that they belong to, for when several people gave the same.
+    pub async fn vouch(
+        &self,
+        address: &str,
+        organization: Option<&str>,
+        now: OffsetDateTime,
+    ) -> Result<Vouched> {
+        let vouched = self.system(System::Operator, |mut tx| async move {
+            let mut all = tx.who_gave(address).await?;
+            if let Some(name) = organization {
+                all.retain(|one| one.places.iter().any(|at| at.organization.name == name));
+            }
+            let one = match all.as_slice() {
+                [] => return Ok((tx, Vouched::Nobody)),
+                [one] => one,
+                several => {
+                    let several = several.iter().map(Candidate::shown).collect();
+                    return Ok((tx, Vouched::Which(several)));
+                }
+            };
+            if one.is_verified {
+                return Ok((tx, Vouched::Before(one.shown())));
+            }
+            sqlx::query(
+                "UPDATE person_emails SET verified_at = $3 WHERE verified_at IS NULL AND id = (
+                    SELECT id FROM person_emails WHERE person_id = $1
+                        AND lower(address COLLATE \"C\") = lower($2 COLLATE \"C\")
+                    ORDER BY id LIMIT 1)",
+            )
+            .bind(one.person.as_uuid())
+            .bind(address)
+            .bind(now)
+            .execute(tx.connection())
+            .await?;
+            // Where it is shown, or else everywhere: somewhere it has to be written.
+            let is_shown = one.places.iter().any(|place| place.shows_it);
+            for place in &one.places {
+                if is_shown && !place.shows_it {
+                    continue;
+                }
+                let mut inside = tx.in_organization(place.organization.id).await?;
+                let member = place.member.clone();
+                let event = Event::AddressVouched { member };
+                inside.record(Actor::Operator, &event).await?;
+                tx = inside.enter(System::Operator).await?;
+            }
+            Ok((tx, Vouched::Now(one.shown())))
+        });
+        match vouched.await {
+            Err(Error::Taken(Taken::Address)) => Ok(Vouched::Another),
+            vouched => vouched,
+        }
+    }
+}
+
+impl Tx<System> {
+    /// Everybody who has given this address as theirs and belongs to an organization now.
+    async fn who_gave(&mut self, address: &str) -> Result<Vec<Candidate>> {
+        let rows = sqlx::query(
+            "SELECT m.person_id, m.id AS member_id, m.name::text AS member_name,
+                o.id, o.name::text, o.title::text,
+                lower(m.address COLLATE \"C\") = lower($1 COLLATE \"C\") AS shows_it,
+                EXISTS (SELECT FROM person_emails v WHERE v.person_id = m.person_id
+                    AND lower(v.address COLLATE \"C\") = lower($1 COLLATE \"C\")
+                    AND v.verified_at IS NOT NULL) AS is_verified
+            FROM memberships m JOIN organizations o ON o.id = m.organization_id
+            WHERE m.ended_at IS NULL AND m.person_id IN (SELECT person_id FROM person_emails
+                WHERE lower(address COLLATE \"C\") = lower($1 COLLATE \"C\"))
+            ORDER BY m.person_id, o.name",
+        )
+        .bind(address)
+        .fetch_all(self.connection())
+        .await?;
+        let mut all: Vec<Candidate> = Vec::new();
+        for row in &rows {
+            let person = PersonId::from_uuid(row.try_get("person_id")?);
+            let place = HeldPlace {
+                organization: mention(row, ORGANIZATION, OrganizationId::from_uuid)?,
+                member: Named {
+                    id: MembershipId::from_uuid(row.try_get("member_id")?),
+                    name: row.try_get("member_name")?,
+                },
+                shows_it: row.try_get("shows_it")?,
+            };
+            match all.last_mut().filter(|one| one.person == person) {
+                Some(one) => one.places.push(place),
+                None => all.push(Candidate {
+                    person,
+                    is_verified: row.try_get("is_verified")?,
+                    places: vec![place],
+                }),
+            }
+        }
+        // Whoever has shown that it is theirs is the one, whoever else typed it.
+        if let Some(at) = all.iter().position(|one| one.is_verified) {
+            return Ok(vec![all.swap_remove(at)]);
+        }
+        Ok(all)
+    }
+}
 
 impl Tx<InOrganization> {
     pub(crate) async fn people(

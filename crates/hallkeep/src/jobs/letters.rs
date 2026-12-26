@@ -1,12 +1,45 @@
 //! Sending the letter that is sealed with a job (ticket 13).
 
-use hallkeep_core::Job;
-use hallkeep_keys::open_letter;
+use hallkeep_core::{Job, Mailing, OrganizationId, OwnMailServer};
+use hallkeep_keys::{KeyRing, OpenError, Sealed, mail_password_place, open_letter};
+use zeroize::Zeroizing;
 
 use crate::jobs::{NotDone, With};
+use crate::mail::{LASTS, Opened};
 
 pub async fn send(with: &With, job: &Job) -> Result<(), NotDone> {
     // It opens again with the right key ring, or it never does and is given up with the rest.
     let mail = open_letter(&with.ring, job).map_err(NotDone::silence)?;
     Ok(with.mailer.send(&mail).await?)
+}
+
+/// Through the organization's own mail server. When that was taken out meanwhile, whoever did it wants
+/// nothing more to go that way, and the letter goes through the installation's.
+pub async fn send_own(with: &With, job: &Job, organization: OrganizationId) -> Result<(), NotDone> {
+    let own = with.store.mail_server_of(organization).await;
+    let Some(own) = own.map_err(NotDone::silence)? else {
+        return send(with, job).await;
+    };
+    let own = opened(&with.ring, organization, own).map_err(NotDone::silence)?;
+    let mail = open_letter(&with.ring, job).map_err(NotDone::silence)?;
+    Ok(with.mailer.send_through(&own, &mail, LASTS).await?)
+}
+
+/// An organization's mail server with its password as it is sent there.
+pub fn opened(
+    ring: &KeyRing,
+    organization: OrganizationId,
+    own: OwnMailServer,
+) -> Result<Opened, OpenError> {
+    let place = mail_password_place(organization);
+    let open = |sealed| {
+        let password = ring.open(&place, &Sealed::from_bytes(sealed))?;
+        let password = std::str::from_utf8(password.expose()).map_err(|_| OpenError::Damaged)?;
+        Ok(Zeroizing::new(password.to_owned()))
+    };
+    let password = own.password.map(|sealed| open(sealed.0));
+    Ok(Opened {
+        server: own.server,
+        password: password.transpose()?,
+    })
 }

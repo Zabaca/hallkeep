@@ -68,6 +68,8 @@ pub struct Member {
     pub name: String,
     pub address: String,
     pub external_id: Option<String>,
+    /// Counts the changes of the name and the address.
+    pub version: i64,
     /// Inside Hallkeep.
     pub roles: BTreeSet<Role>,
     pub groups: Vec<Mention<GroupId>>,

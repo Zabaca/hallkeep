@@ -1,19 +1,586 @@
 //! Inviting people, and changing and ending memberships (ticket 13).
 
-use hallkeep_core::InvitationFailure;
+use axum::http::Method;
+use hallkeep_core::{
+    GroupId, INVITATION_LASTS, Invitation, InvitationFailure, InvitationFilter, InvitationId,
+    InvitationKind, InvitationState, LETTERS_IN_A_DAY, LETTERS_TO_ONE_IN_A_DAY, Letter, Made, Mail,
+    MailRoute, MemberChange, MembershipId, NewInvitation, NewLink, NotSentWhy, OPEN_INVITATIONS,
+    Permission, Role, Sending, Thing, Through, Whose,
+};
+use hallkeep_keys::{RandomToken, TokenKind, letter, own_letter};
+use serde::Serialize;
+use serde_json::Value;
+use time::OffsetDateTime;
+use time::macros::format_description;
+use utoipa::ToSchema;
+use uuid::Uuid;
 
-use crate::problem::Problem;
-use crate::{Route, Storage};
+use crate::caller::failed;
+use crate::description::Shape;
+use crate::fields::{Fields, Read, each, flag, text, wrong};
+use crate::organization::PersonLowered;
+use crate::people::{Person, one};
+use crate::problem::{Code, Fault, Problem};
+use crate::route::{Answer, Call, Parameter, Route, Takes, a_reference, page};
+use crate::shown::{ActorShown, List, Note, RoleShown, Short};
+use crate::{Storage, rules};
 
 /// What the names in its paths stand for.
-pub const NAMES: &[(&str, &str)] = &[];
+pub const NAMES: &[(&str, &str)] = &[(
+    "invitation",
+    "The invitation's id, from the list of invitations. It is not the link.",
+)];
+
+const GROUPS: usize = 50;
 
 pub fn routes<S: Storage>() -> Vec<Route<S>> {
-    Vec::new()
+    vec![
+        Route::inside(
+            Method::GET,
+            "/invitations",
+            "list_invitations",
+            "Lists the invitations, with what became of each and of its letter.",
+            Permission::Read,
+            Shape::list_of::<InvitationShown>(),
+            list,
+        )
+        .more("One that was accepted, ended or has expired stays in the list for three weeks after its last day.")
+        .lists(&[
+            Parameter {
+                name: "state",
+                what: "Only those in this state. With open you also get the suspended ones.",
+                example: "open",
+                takes: Takes::OneOf(&["open", "accepted", "ended", "expired"]),
+            },
+            Parameter {
+                name: "address",
+                what: "Only those to this email address, in capitals or not.",
+                example: "robin@example.com",
+                takes: Takes::Text,
+            },
+        ]),
+        Route::inside(
+            Method::GET,
+            "/invitations/{invitation}",
+            "get_invitation",
+            "Shows one invitation, with what became of it and of its letter.",
+            Permission::Read,
+            Shape::of::<InvitationShown>(),
+            show,
+        ),
+        Route::inside(
+            Method::POST,
+            "/invitations",
+            "invite",
+            "Invites somebody into the organization by a link, which works once and for seven days.",
+            Permission::ManagePeople,
+            Shape::of::<InvitationMade>(),
+            invite,
+        )
+        .more("The link is sent to the address when there is a mail server, and otherwise it is in this answer, to be passed on. Whoever has it can join with it, so pass it on only to the person it is for. Nobody invites as a role above their own. The link stops working when whoever made it may no longer give what it gives. Whether the address belongs to somebody in another organization is never said.")
+        .takes::<PersonToInvite>()
+        .creates(),
+        Route::inside(
+            Method::POST,
+            "/invitations/{invitation}/send-again",
+            "invite_again",
+            "Ends an invitation and makes another like it, with a new link and seven more days.",
+            Permission::ManagePeople,
+            Shape::of::<InvitationMade>(),
+            invite_again,
+        )
+        .more("The link from before no longer works. The new one is from whoever sends this. Use it also when a link was lost: none can be shown again.")
+        .takes::<LinkToMake>(),
+        Route::inside(
+            Method::DELETE,
+            "/invitations/{invitation}",
+            "end_invitation",
+            "Ends an invitation, so that its link stops working.",
+            Permission::ManagePeople,
+            Shape::of::<InvitationShown>(),
+            end,
+        )
+        .more("One that has ended or expired before stays as it was."),
+        Route::inside(
+            Method::PATCH,
+            "/people/{person}",
+            "change_person",
+            "Changes what the organization calls a person, and leaves the rest as it is.",
+            Permission::ManagePeople,
+            Shape::of::<Person>(),
+            change_person,
+        )
+        .more("The address is what this organization wrote down. They do not sign in by it, and it proves nothing about whose it is. Another organization that has the same person keeps its own.")
+        .takes::<PersonToChange>()
+        .versioned()
+        .tells_version(),
+        Route::inside(
+            Method::DELETE,
+            "/people/{person}",
+            "end_membership",
+            "Ends a person's place in the organization.",
+            Permission::ManagePeople,
+            Shape::of::<PersonLowered>(),
+            end_membership,
+        )
+        .more("They are signed out of its apps, lose their roles, groups and access, and the keys that they made stop working. The answer lists those keys. The last owner cannot leave. To have them back, invite them again: they begin with nothing but what that invitation gives."),
+    ]
+}
+
+/// An invitation, without its link.
+#[derive(Serialize, ToSchema)]
+#[schema(as = Invitation)]
+pub struct InvitationShown {
+    #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
+    id: Uuid,
+    #[schema(example = "robin@example.com")]
+    address: String,
+    /// What to call them until they say it themselves.
+    #[schema(required = true, example = "Robin Vega")]
+    name: Option<String>,
+    /// What they become inside Hallkeep.
+    role: RoleShown,
+    groups: Vec<Short>,
+    state: InvitationStateShown,
+    /// When it was accepted or ended. Null for the others.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, required = true, format = DateTime, example = json!(null))]
+    over_at: Option<OffsetDateTime>,
+    /// What came of the letter with the link. Null when there is none, and the link was passed on by
+    /// hand.
+    #[schema(required = true)]
+    letter: Option<LetterShown>,
+    /// Who invited, as they are called now.
+    made_by: ActorShown,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime, example = "2027-01-10T09:30:00Z")]
+    created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime, example = "2027-01-17T09:30:00Z")]
+    expires_at: OffsetDateTime,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(as = InvitationState, example = "open")]
+pub enum InvitationStateShown {
+    /// Its link works.
+    Open,
+    /// Its link does not work, because whoever invited may not give this any more. Send it again to make
+    /// it yours.
+    Suspended,
+    Accepted,
+    /// Somebody ended it, or sent it again, which made another.
+    Ended,
+    Expired,
+}
+
+/// A letter on its way.
+#[derive(Serialize, ToSchema)]
+#[schema(as = Letter)]
+pub struct LetterShown {
+    state: LetterState,
+    /// When the mail server took it. That it did does not say that it arrived.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, required = true, format = DateTime, example = "2027-01-10T09:30:02Z")]
+    sent_at: Option<OffsetDateTime>,
+    /// What went wrong the last time, with what to do about it. Null when nothing did.
+    #[schema(required = true, example = json!(null))]
+    why: Option<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(example = "sent")]
+pub enum LetterState {
+    /// It is sent within seconds, or tried again when something went wrong.
+    Waiting,
+    Sent,
+    /// It was given up.
+    NotSent,
+}
+
+/// An invitation that was just made.
+#[derive(Serialize, ToSchema)]
+pub struct InvitationMade {
+    #[serde(flatten)]
+    invitation: InvitationShown,
+    /// The link to pass on. Only in the answer that made it, and only when no letter brings it.
+    #[schema(
+        required = true,
+        example = "https://login.example.com/invitation/hk_invite_..."
+    )]
+    link: Option<String>,
+    notes: Vec<Note>,
+}
+
+/// Whom to invite.
+#[derive(ToSchema)]
+#[schema(example = json!({ "address": "robin@example.com", "name": "Robin Vega", "groups": ["staff"] }))]
+#[allow(dead_code, reason = "it describes what `invite` reads")]
+pub struct PersonToInvite {
+    #[schema(max_length = 254)]
+    address: String,
+    /// What to call them until they say it themselves.
+    #[schema(max_length = 200, nullable = false)]
+    name: Option<String>,
+    /// What they become inside Hallkeep. Without this, a member: they open apps and change nothing here.
+    #[schema(nullable = false)]
+    role: Option<RoleShown>,
+    /// The ids or short names of the groups that they come into, which give them access to apps.
+    #[schema(max_items = 50, nullable = false)]
+    groups: Option<Vec<String>>,
+    /// Whether to send the link. With false it is in the answer, to be passed on by hand. Without this
+    /// it is sent when there is a mail server.
+    #[schema(nullable = false)]
+    send: Option<bool>,
+}
+
+/// How the new link gets to them.
+#[derive(ToSchema)]
+#[schema(example = json!({}))]
+#[allow(dead_code, reason = "it describes what `invite_again` reads")]
+pub struct LinkToMake {
+    /// Whether to send the link. With false it is in the answer, to be passed on by hand. Without this
+    /// it is sent when there is a mail server.
+    #[schema(nullable = false)]
+    send: Option<bool>,
+}
+
+/// What to change of a person.
+#[derive(ToSchema)]
+#[schema(example = json!({ "name": "Robin Vega" }))]
+#[allow(dead_code, reason = "it describes what `change_person` reads")]
+pub struct PersonToChange {
+    /// It goes to the organization's apps when they sign in next.
+    #[schema(max_length = 200, nullable = false)]
+    name: Option<String>,
+    #[schema(max_length = 254, nullable = false)]
+    address: Option<String>,
+}
+
+impl From<Invitation> for InvitationShown {
+    fn from(one: Invitation) -> Self {
+        let (state, over_at) = match one.state {
+            InvitationState::Open => (InvitationStateShown::Open, None),
+            InvitationState::Suspended => (InvitationStateShown::Suspended, None),
+            InvitationState::Accepted(at) => (InvitationStateShown::Accepted, Some(at)),
+            InvitationState::Ended(at) => (InvitationStateShown::Ended, Some(at)),
+            InvitationState::Expired => (InvitationStateShown::Expired, None),
+        };
+        let why = |why| {
+            match why {
+            NotSentWhy::Said(said) => said,
+            NotSentWhy::Installation => "Something is wrong with the mail server of whoever runs Hallkeep. Tell them. Until it works, send the invitation again with \"send\": false, and pass the link on by hand.".to_owned(),
+        }
+        };
+        let (letter, sent_at, why) = match one.sending {
+            Sending::ByHand => (None, None, None),
+            Sending::Waiting { why: said } => (Some(LetterState::Waiting), None, said.map(why)),
+            Sending::Sent(at) => (Some(LetterState::Sent), Some(at), None),
+            Sending::NotSent { why: said } => (Some(LetterState::NotSent), None, said.map(why)),
+        };
+        let groups = one.groups.into_iter();
+        Self {
+            id: one.id.as_uuid(),
+            address: one.address,
+            name: one.name,
+            role: one.role.into(),
+            groups: groups
+                .map(|group| Short::of(group, GroupId::as_uuid))
+                .collect(),
+            state,
+            over_at,
+            letter: letter.map(|state| LetterShown {
+                state,
+                sent_at,
+                why,
+            }),
+            made_by: one.made_by.into(),
+            created_at: one.created_at,
+            expires_at: one.expires_at,
+        }
+    }
+}
+
+async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let mut query = std::mem::take(&mut call.query);
+    let page = page(&mut query, InvitationId::from_uuid);
+    let state = query.may("state", |value| {
+        InvitationKind::from_name(text(value)?).map_or_else(
+            || {
+                wrong(
+                    "An invitation has no such state to look for.",
+                    "Give open, accepted, ended or expired.",
+                )
+            },
+            Ok,
+        )
+    });
+    let address = query.may("address", |value| {
+        let address = text(value)?;
+        if address.contains('\0') {
+            return wrong(
+                "This is not an address.",
+                "Give one such as robin@example.com.",
+            );
+        }
+        Ok(address.to_owned())
+    });
+    query.done(Some(()))?;
+    let filter = InvitationFilter { state, address };
+    let found = call.storage.invitations(&call.by, &filter, page, call.now);
+    let found = found.await.map_err(failed)?;
+    let shown = List::of(found, |one| one.id.as_uuid(), InvitationShown::from);
+    Ok(Answer::of(&shown))
+}
+
+fn invitation<S>(call: &Call<S>) -> Result<InvitationId, Problem> {
+    call.id("invitation", InvitationId::from_uuid, Thing::Invitation)
+}
+
+async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let id = invitation(&call)?;
+    let one = call.storage.invitation(&call.by, id, call.now).await;
+    Ok(Answer::of(&InvitationShown::from(one.map_err(failed)?)))
+}
+
+/// The role somebody is invited as.
+fn invited_role(value: &Value) -> Read<Role> {
+    Role::from_name(text(value)?).map_or_else(
+        || {
+            wrong(
+                "There is no such role inside Hallkeep.",
+                "Give member, auditor, helper, admin or owner. What they are in an app comes from the groups and the access they are given.",
+            )
+        },
+        Ok,
+    )
+}
+
+/// A link that was just made, and how it gets to them.
+struct Link {
+    new: NewLink,
+    /// None when a letter brings it.
+    shown: Option<String>,
+}
+
+/// `send` is what the caller said about it, or None.
+async fn link<S: Storage>(call: &Call<S>, to: &str, send: Option<bool>) -> Result<Link, Problem> {
+    let token = RandomToken::new(TokenKind::Invitation).map_err(Problem::failed)?;
+    let address = format!("{}/invitation/{}", call.issuer, token.expose());
+    let hash = *token.hash().as_bytes();
+    let by_hand = |address| Link {
+        new: NewLink { hash, letter: None },
+        shown: Some(address),
+    };
+    if send == Some(false) {
+        return Ok(by_hand(address));
+    }
+    let own = call.storage.mail_settings(&call.by).await.map_err(failed)?;
+    let through = if own.is_some() {
+        MailRoute::Organization
+    } else if call.post.has_server() {
+        MailRoute::Installation
+    } else if send == Some(true) {
+        return Err(Fault::new(
+            "send",
+            Code::NoMailServer,
+            "Neither the organization nor whoever runs Hallkeep has named a mail server. Nobody was invited.",
+            "Leave this out to get the link in the answer and pass it on by hand, or name a mail server with \"PATCH /api/v1/organizations/{organization}/mail\".",
+        )
+        .as_problem());
+    } else {
+        return Ok(by_hand(address));
+    };
+    let who = call.storage.whoami(&call.by).await.map_err(failed)?;
+    let until = call.now + INVITATION_LASTS;
+    let mail = write(call, to, &who, address, until);
+    let organization = call.by.organization();
+    let job = match through {
+        MailRoute::Organization => own_letter(&call.ring, organization, &mail),
+        MailRoute::Installation => {
+            letter(&call.ring, Whose::Organization(organization), None, &mail)
+        }
+    };
+    let job = job.map_err(Problem::failed)?;
+    let letter = Some(Letter { job, through });
+    Ok(Link {
+        new: NewLink { hash, letter },
+        shown: None,
+    })
+}
+
+fn write<S>(
+    call: &Call<S>,
+    to: &str,
+    who: &hallkeep_core::Whoami,
+    address: String,
+    until: OffsetDateTime,
+) -> Mail {
+    let title = &who.organization.title;
+    let invites = match call.by.through() {
+        // The name of a program says nothing to whoever gets this.
+        Through::Key(_) | Through::Machine => format!("You are invited to join {title}."),
+        Through::Session { .. } => format!("{} invites you to join {title}.", who.name),
+    };
+    let day = format_description!("[day padding:none] [month repr:long] [year] at [hour]:[minute]");
+    let day = until.format(day).unwrap_or_default();
+    Mail {
+        to: to.to_owned(),
+        subject: format!("Join {title}"),
+        text: format!(
+            "{invites}\n\nThe link below works once, until {day} UTC. Whoever has it can join in your place, so do not pass it on.\n\nIf you do not know what this is about, you need not do anything."
+        ),
+        code: None,
+        link: Some((format!("Join {title}"), address)),
+        good_until: Some(until),
+    }
+}
+
+fn made(one: Invitation, shown: Option<String>, before: bool) -> InvitationMade {
+    let is_by_hand = one.sending == Sending::ByHand;
+    let note = match (is_by_hand, before) {
+        (true, false) => Note::new(
+            "link_shown_once",
+            "The link is in this answer and is never shown again. No letter was sent.",
+            "Pass it on to the person it is for, and to nobody else: whoever has it can join with it.",
+        ),
+        (true, true) => Note::new(
+            "link_not_shown",
+            "The same request made this invitation before, and its link was shown then.",
+            "If it is lost, make a new one with \"send-again\".",
+        ),
+        (false, _) => Note::new(
+            "link_is_sent",
+            "The link goes to the address in a letter.",
+            "Read the invitation again to see in \"letter\" whether the mail server took it.",
+        ),
+    };
+    InvitationMade {
+        invitation: one.into(),
+        link: shown.filter(|_| is_by_hand && !before),
+        notes: vec![note],
+    }
+}
+
+async fn invite<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let mut body = std::mem::take(&mut call.body);
+    let address = body.need("address", "\"robin@example.com\"", rules::mail_address);
+    let name = body.may("name", rules::title);
+    let role = body.may("role", invited_role).unwrap_or(Role::Member);
+    let groups = body.may("groups", |value| {
+        let fewer = "Name fewer, and add them to the rest when they have joined.";
+        each(value, GROUPS, fewer, |one| {
+            a_reference(one, GroupId::from_uuid)
+        })
+    });
+    let send = body.may("send", flag);
+    let address = body.done(address)?;
+    let link = link(&call, &address, send).await?;
+    let new = NewInvitation {
+        address,
+        name,
+        role,
+        groups: groups.unwrap_or_default(),
+        link: link.new,
+    };
+    let once = call.once.as_ref();
+    let done = call.storage.invite(&call.by, &new, once, call.now).await;
+    // Nothing else that this names can be missing.
+    let done = done.map_err(|error| failed(error).at("groups"))?;
+    let before = matches!(done, Made::Before(_));
+    let shown = made(done.into_inner(), link.shown, before);
+    Ok(Answer::made(&shown, before))
+}
+
+async fn invite_again<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let id = invitation(&call)?;
+    let mut body = std::mem::take(&mut call.body);
+    let send = body.may("send", flag);
+    body.done(Some(()))?;
+    let was = call.storage.invitation(&call.by, id, call.now).await;
+    let was = was.map_err(failed)?;
+    let link = link(&call, &was.address, send).await?;
+    let again = call.storage.invite_again(&call.by, id, &link.new, call.now);
+    let again = again.await.map_err(failed)?;
+    Ok(Answer::of(&made(again, link.shown, false)))
+}
+
+async fn end<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let id = invitation(&call)?;
+    let ended = call.storage.end_invitation(&call.by, id, call.now).await;
+    Ok(Answer::of(&InvitationShown::from(ended.map_err(failed)?)))
+}
+
+async fn change_person<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let id = call.id("person", MembershipId::from_uuid, Thing::Person)?;
+    let mut body: Fields = std::mem::take(&mut call.body);
+    let change = MemberChange {
+        name: body.may("name", rules::title),
+        address: body.may("address", rules::mail_address),
+    };
+    body.done(Some(()))?;
+    let person = call
+        .storage
+        .change_person(&call.by, id, call.version, &change);
+    Ok(one(person.await.map_err(failed)?))
+}
+
+async fn end_membership<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let id = call.id("person", MembershipId::from_uuid, Thing::Person)?;
+    let ended = call.storage.end_membership(&call.by, id, call.now).await;
+    let (person, keys) = ended.map_err(failed)?;
+    Ok(Answer::of(&PersonLowered::of(person, keys)))
 }
 
 impl From<InvitationFailure> for Problem {
     fn from(why: InvitationFailure) -> Self {
-        match why {}
+        match why {
+            InvitationFailure::MemberAlready(id) => Fault::new(
+                "address",
+                Code::AlreadyMember,
+                "Somebody who belongs to the organization has this address. Nobody was invited.",
+                format!(
+                    "Look at \"GET /api/v1/organizations/{{organization}}/people/{id}\". To give them more, give them a role, a group or access."
+                ),
+            )
+            .as_problem(),
+            InvitationFailure::InvitedAlready(id) => Fault::new(
+                "address",
+                Code::AlreadyInvited,
+                "There is an open invitation to this address. No other was made.",
+                format!(
+                    "To get a new link, use \"POST /api/v1/organizations/{{organization}}/invitations/{id}/send-again\". To invite them as something else, end that one first."
+                ),
+            )
+            .as_problem(),
+            InvitationFailure::AcceptedAlready => Self::new(
+                Code::InvitationAccepted,
+                "They have joined with it, so there is nothing left to end or to send. Nothing was changed.",
+                "To take them out of the organization, use \"DELETE /api/v1/organizations/{organization}/people/{person}\" with their id from the list of people.",
+            ),
+            InvitationFailure::TooManyOpen => Self::new(
+                Code::TooManyInvitations,
+                format!("The organization has {OPEN_INVITATIONS} open invitations, which is the most there can be. Nobody was invited."),
+                "End those that nobody waits for. \"GET /api/v1/organizations/{organization}/invitations?state=open\" lists them.",
+            ),
+            InvitationFailure::TooManyLetters => Self {
+                retry_after: Some(60 * 60),
+                ..Self::new(
+                    Code::TooManyLetters,
+                    format!("The organization has had {LETTERS_IN_A_DAY} letters sent within a day through the mail server of whoever runs Hallkeep. Nobody was invited."),
+                    "Go on tomorrow, pass the link on by hand with \"send\": false, or name a mail server of your own, which has no such limit.",
+                )
+            },
+            InvitationFailure::TooManyLettersToOne => Self {
+                retry_after: Some(60 * 60),
+                ..Self::new(
+                    Code::TooManyLetters,
+                    format!("This address was sent {LETTERS_TO_ONE_IN_A_DAY} letters within a day. No other was sent."),
+                    "Ask them to look where unwanted mail goes. To pass the link on by hand, use \"send\": false.",
+                )
+            },
+        }
     }
 }
