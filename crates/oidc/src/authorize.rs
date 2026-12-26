@@ -6,7 +6,7 @@ use axum::extract::{Query, RawForm, RawQuery, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use hallkeep_core::{
-    Attempt, CameFrom, CodeIssued, ConnectedApp, Decision, Granted, Missing, NewCode,
+    AppId, Attempt, CameFrom, CodeIssued, ConnectedApp, Decision, Granted, Missing, NewCode,
     OrganizationId, PendingRequest, PersonId, REQUEST_LASTS, REQUESTS_OF_A_BROWSER, Reason,
     Refused, RequestFault, RequestId, Session, Try, Visitor, decide_access,
 };
@@ -58,6 +58,8 @@ pub struct By<'a> {
     pub from: Option<CameFrom>,
     /// Who is signed in, once that is known.
     pub person: Option<PersonId>,
+    /// The app that sent them, and whose it is.
+    pub at: (OrganizationId, AppId),
 }
 
 /// The kept request that the person came back with.
@@ -388,7 +390,7 @@ impl<S: Storage, P: Pages> App<S, P> {
         }
         // Someone who has just signed in for this is not asked over and over.
         let just_now = asked_at.is_some_and(|asked_at| signed_in_at >= Some(asked_at));
-        if !self.is_whom_the_app_means(&turn, session.person).await? {
+        if !self.is_whom_the_app_means(&turn, &session).await? {
             if !just_now {
                 return self.sign_in(headers, &turn).await;
             }
@@ -453,13 +455,14 @@ impl<S: Storage, P: Pages> App<S, P> {
     async fn is_whom_the_app_means(
         &self,
         turn: &Turn,
-        person: PersonId,
+        session: &Session,
     ) -> Result<bool, PageProblem> {
         let meant = &turn.asked.wanted.meant;
         if meant.is_empty() {
             return Ok(true);
         }
-        let profile = self.storage.profile(person, turn.app.owner).await;
+        let (person, owner) = (session.person, turn.app.owner);
+        let profile = self.storage.profile(person, session.id, owner).await;
         let subject = profile.map_err(Failed::stored::<S>)?.subject;
         let subject = subject.map(|subject| subject.to_string());
         Ok(meant.iter().all(|meant| Some(meant) == subject.as_ref()))
@@ -571,6 +574,7 @@ impl<S: Storage, P: Pages> App<S, P> {
             issuer: &turn.issuer,
             from: turn.from,
             person: turn.person,
+            at: (turn.app.owner, turn.app.app.id),
         };
         self.keep_and_send(&by, &request, to).await
     }
@@ -583,15 +587,19 @@ impl<S: Storage, P: Pages> App<S, P> {
         request: &PendingRequest,
         to: impl Fn(RequestId) -> String,
     ) -> Result<Response, PageProblem> {
+        let ours = Cookies::of(by.issuer);
+        let session = ours.read(cookies(by.headers), TokenKind::Session);
         let attempt = Attempt {
             what: Try::SignInBegun,
             about: None,
             from: by.from,
+            at: Some(by.at),
+            session: session.map(|cookie| *cookie.hash().as_bytes()),
         };
         if let Some(wait) = self.has_to_wait(attempt).await? {
             return Err(PageProblem::TooManyTries { wait });
         }
-        let kept_for = Cookies::of(by.issuer).keep_for(cookies(by.headers));
+        let kept_for = ours.keep_for(cookies(by.headers));
         let kept_for = kept_for.map_err(Failed::new)?;
         let visitor = Visitor {
             browser: kept_for.browser(),

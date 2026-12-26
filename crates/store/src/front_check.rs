@@ -1,5 +1,7 @@
 //! Front checks and the sessions behind them (ticket 15).
 
+use std::collections::HashMap;
+
 use hallkeep_core::{
     Acting, AppId, AppSessionId, Event, Failure, FrontCheck, FrontCheckChange, FrontCheckFailure,
     FrontChecks, FrontSession, Guarded, Made, NewFrontCheck, NewFrontSession, Once, OrganizationId,
@@ -16,6 +18,7 @@ use crate::manage::before;
 use crate::scope::{AsPerson, InOrganization, Mode, System, Tx};
 use crate::sessions::open_now;
 use crate::tokens::Ended;
+use crate::turns::Caller;
 
 impl From<FrontCheckFailure> for Error {
     fn from(why: FrontCheckFailure) -> Self {
@@ -148,8 +151,32 @@ impl FrontChecks for Store {
         host: &str,
         cookie_hash: Option<[u8; 32]>,
     ) -> Result<Option<(Guarded, Option<FrontSession>)>> {
-        self.run(Mode::OneMoment, System::FindApp, |mut tx| async move {
-            let guarded = tx.guarded(host).await?;
+        // Anyone can ask, at any host and with any cookie. Only for one that there is does it take a
+        // connection of its own, and those of one person go in turn.
+        let guarded = self.together(
+            |store| &store.pages.guarded,
+            host.to_owned(),
+            Self::guarded_at,
+        );
+        let there = async {
+            let Some(hash) = cookie_hash else {
+                return Ok(None);
+            };
+            self.together(
+                |store| &store.pages.front_cookies,
+                hash,
+                Self::front_cookies,
+            )
+            .await
+        };
+        let (guarded, there) = tokio::try_join!(guarded, there)?;
+        let (Some(_), Some(whose), Some(cookie)) = (&guarded, there, cookie_hash) else {
+            return Ok(guarded.map(|guarded| (guarded, None)));
+        };
+        let browser = Caller::with_cookie(cookie);
+        let (store, turn) = self.for_person(whose, browser).await?;
+        let found = store.run(Mode::OneMoment, System::FindApp, |mut tx| async move {
+            let guarded = tx.guarded(&[host.to_owned()]).await?.remove(host);
             // Without a cookie there is no person, and none has the id zero.
             let nobody = PersonId::from_uuid(Uuid::nil());
             let (Some(guarded), Some(hash)) = (&guarded, cookie_hash) else {
@@ -167,8 +194,10 @@ impl FrontChecks for Store {
                 _ => None,
             };
             Ok((tx, Some((guarded.clone(), session))))
-        })
-        .await
+        });
+        let found = found.await;
+        turn.done();
+        found
     }
 
     async fn start_front_session(&self, new: &NewFrontSession<'_>) -> Result<bool> {
@@ -198,6 +227,35 @@ impl FrontChecks for Store {
             Err(Error::Reference) => Ok(false),
             started => started,
         }
+    }
+}
+
+impl Store {
+    async fn guarded_at(self, hosts: Vec<String>) -> Result<HashMap<String, Guarded>> {
+        let hosts = &hosts;
+        self.system(System::FindApp, |mut tx| async move {
+            let found = tx.guarded(hosts).await?;
+            Ok((tx, found))
+        })
+        .await
+    }
+
+    /// Whose these cookies of an app's host are or were.
+    async fn front_cookies(self, hashes: Vec<[u8; 32]>) -> Result<HashMap<[u8; 32], PersonId>> {
+        let hashes: &Vec<&[u8]> = &hashes.iter().map(|hash| &hash[..]).collect();
+        self.system(System::FindToken, |mut tx| async move {
+            let found: Vec<([u8; 32], Uuid)> = sqlx::query_as(
+                "SELECT cookie_hash::bytea, person_id FROM front_sessions
+                WHERE cookie_hash = ANY($1)",
+            )
+            .bind(hashes)
+            .fetch_all(tx.connection())
+            .await?;
+            let found = found.into_iter();
+            let found = found.map(|(hash, person)| (hash, PersonId::from_uuid(person)));
+            Ok((tx, found.collect()))
+        })
+        .await
     }
 }
 
@@ -343,18 +401,22 @@ impl Tx<InOrganization> {
 }
 
 impl Tx<System> {
-    async fn guarded(&mut self, host: &str) -> Result<Option<Guarded>> {
-        let row = sqlx::query(
+    async fn guarded(&mut self, hosts: &[String]) -> Result<HashMap<String, Guarded>> {
+        let rows = sqlx::query(
             "SELECT f.app_id, f.organization_id, c.client_id, f.host, f.proxy_key_hash,
                 f.proxy_networks, f.refuse_sent_headers, f.host_since
             FROM front_checks f
             JOIN oidc_connections c ON c.organization_id = f.organization_id AND c.app_id = f.app_id
-            WHERE f.host = $1",
+            WHERE f.host = ANY($1)",
         )
-        .bind(host)
-        .fetch_optional(self.connection())
+        .bind(hosts)
+        .fetch_all(self.connection())
         .await?;
-        Ok(row.as_ref().map(guarded).transpose()?)
+        let found = rows.iter().map(|row| {
+            let guarded = guarded(row)?;
+            Ok((guarded.host.clone(), guarded))
+        });
+        found.collect()
     }
 
     async fn front_session(&mut self, hash: &[u8; 32]) -> Result<Option<PgRow>> {

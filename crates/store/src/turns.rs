@@ -12,7 +12,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use hallkeep_core::{Acting, KeyId, Role, Through};
+use hallkeep_core::{ASKS, Acting, KeyId, PersonId, Role, Through};
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 use tokio::time::{Instant, sleep, timeout, timeout_at};
@@ -20,11 +20,18 @@ use uuid::Uuid;
 
 use crate::Lane;
 use crate::error::{Error, Result};
-use crate::setup::ANSWER_WAIT;
+use crate::setup::{ANSWER_WAIT, PATIENCE};
 
-/// How many changes of one organization can wait, and how much of one key or session that goes in turn.
-/// One key may send 100 at once.
+/// How many changes of one organization can wait.
 const MOST: usize = 100;
+/// How much of one key or session, that goes in turn: all that it may ask for at once, and what it may
+/// ask for more while the first of that waits, which is for half the patience at most.
+const MOST_OF_A_CALLER: usize = {
+    let more = PATIENCE.as_millis() / 2 / ASKS.every.unsigned_abs().as_millis();
+    ASKS.at_once as usize + more as usize
+};
+/// The same for one network, which can be an office whose people all come at once.
+const MOST_OF_A_NETWORK: usize = 500;
 /// Ends go before changes for this long, and then one change goes first. Otherwise a key that ends
 /// things without a pause would keep everyone else from changing anything.
 const ENDS_ALONE: Duration = Duration::from_millis(500);
@@ -63,14 +70,24 @@ struct Waiting {
 /// signed in. It is the key or session that counts, not whose it is, so that a stolen one is not in the
 /// way of the same agent's new one.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Caller {
-    through: Through,
-    role: Role,
+pub(crate) enum Caller {
+    Acting {
+        through: Through,
+        role: Role,
+    },
+    /// Someone who tries something where they signed in before.
+    Person(PersonId),
+    /// One of the browsers or apps in which a person is signed in, by its session.
+    SignedIn(Uuid),
+    /// Whoever sent a key that is being looked up. Those are looked up before more are counted.
+    Unknown,
+    /// Anybody from one network, by its hash.
+    Network([u8; 32]),
 }
 
 impl From<&Acting> for Caller {
     fn from(by: &Acting) -> Self {
-        Self {
+        Self::Acting {
             through: by.through(),
             role: by.role(),
         }
@@ -78,15 +95,24 @@ impl From<&Acting> for Caller {
 }
 
 impl Caller {
+    pub fn with_cookie(hash: [u8; 32]) -> Self {
+        let (half, _) = hash.split_at(16);
+        Self::SignedIn(Uuid::from_slice(half).unwrap_or_default())
+    }
+
     pub fn key(id: KeyId, role: Role) -> Self {
-        Self {
+        Self::Acting {
             through: Through::Key(id),
             role,
         }
     }
 
-    fn rank(self) -> (Role, bool) {
-        (self.role, !matches!(self.through, Through::Key(_)))
+    fn rank(self) -> (Option<Role>, bool) {
+        match self {
+            Self::Acting { through, role } => (Some(role), !matches!(through, Through::Key(_))),
+            Self::Person(_) | Self::SignedIn(_) | Self::Unknown => (None, true),
+            Self::Network(_) => (None, false),
+        }
     }
 }
 
@@ -102,7 +128,12 @@ impl Line {
                 }
             },
         };
-        if waiting.len() >= MOST {
+        let most = match caller {
+            None => MOST,
+            Some(Caller::Network(_)) => MOST_OF_A_NETWORK,
+            Some(_) => MOST_OF_A_CALLER,
+        };
+        if waiting.len() >= most {
             return Err(Error::Busy);
         }
         waiting.push_back(new);
@@ -331,14 +362,15 @@ mod tests {
     use std::time::Duration;
 
     use hallkeep_core::{
-        AppChange, KeyStorage, Management, NewKey, Page, PersonId, Ref, SessionId, Sessions,
-        SignedInBy, decide_access, decide_inside, decide_key,
+        AppChange, KeyStorage, Management, NewKey, Page, Ref, SessionId, Sessions, SignedInBy,
+        decide_access, decide_inside, decide_key,
     };
     use sqlx::{AssertSqlSafe, Executor};
     use time::OffsetDateTime;
     use tokio::task::JoinSet;
 
     use super::*;
+    use crate::keys::UNKNOWN_KEYS;
     use crate::scope::Limits;
     use crate::testing::{Fixture, Side};
     use crate::{Store, System};
@@ -348,6 +380,30 @@ mod tests {
             title: Some(title.to_owned()),
             ..AppChange::default()
         }
+    }
+
+    /// Lets the others go on until each line is so. It takes them a few steps, or for ever.
+    async fn until_there(turns: &Turns, is_so: impl Fn(&Line) -> bool) {
+        for _ in 0..10_000 {
+            if turns.lines().of.values().all(&is_so) {
+                return;
+            }
+            tokio::task::yield_now().await;
+        }
+        panic!("they never came into the line");
+    }
+
+    /// As much as it may ask for until the first of it has waited too long, and not one more: what is
+    /// too much has to end somewhere.
+    #[test]
+    fn there_is_room_for_all_that_a_caller_may_ask() {
+        let mut may = ASKS.at_once as usize;
+        let mut at = ASKS.every;
+        while at <= PATIENCE / 2 {
+            may += 1;
+            at += ASKS.every;
+        }
+        assert_eq!(MOST_OF_A_CALLER, may);
     }
 
     /// Whoever goes away in the middle of a change leaves its connection waiting for an answer. If the
@@ -391,14 +447,7 @@ mod tests {
             let (turns, until) = (turns.clone(), soon());
             waiting.spawn(async move { turns.wait(a, None, until).await.map(Turn::done) });
         }
-        while turns
-            .lines()
-            .of
-            .values()
-            .any(|line| line.changes.len() < MOST)
-        {
-            tokio::task::yield_now().await;
-        }
+        until_there(&turns, |line| line.changes.len() >= MOST).await;
         // One more is told at once, and another organization has a line of its own.
         let started = Instant::now();
         assert_eq!(turns.wait(a, None, soon()).await.err(), Some(Error::Busy));
@@ -440,12 +489,12 @@ mod tests {
         let turns = Arc::new(Turns::default());
         let id = Uuid::now_v7();
         let far = Instant::now() + Duration::from_secs(60);
-        let agent = |role| Caller {
+        let agent = |role| Caller::Acting {
             through: Through::Key(KeyId::new()),
             role,
         };
         let (thief, admin, owner) = (agent(Role::Admin), agent(Role::Admin), agent(Role::Owner));
-        let signed_in = Caller {
+        let signed_in = Caller::Acting {
             through: Through::Session {
                 person: PersonId::new(),
                 session: SessionId::new(),
@@ -483,9 +532,7 @@ mod tests {
                         .map(|(_, ends)| ends.len())
                         .sum::<usize>()
             };
-            while turns.lines().of.values().any(|line| waiting(line) <= there) {
-                tokio::task::yield_now().await;
-            }
+            until_there(&turns, |line| waiting(line) > there).await;
         }
         // One who goes away is nobody's to wait for.
         let gone = turns.wait(id, Some(owner), Instant::now()).await;
@@ -518,14 +565,14 @@ mod tests {
         let id = Uuid::now_v7();
         let far = Instant::now() + Duration::from_secs(1);
         let [thief, admin] = [(); 2].map(|()| {
-            Some(Caller {
+            Some(Caller::Acting {
                 through: Through::Key(KeyId::new()),
                 role: Role::Admin,
             })
         });
         let first = turns.wait(id, None, far).await.unwrap();
         let mut all = JoinSet::new();
-        for _ in 0..=MOST {
+        for _ in 0..=MOST_OF_A_CALLER {
             let turns = turns.clone();
             all.spawn(async move { turns.wait(id, thief, far).await.map(Turn::done) });
         }
@@ -563,6 +610,27 @@ mod tests {
         assert!(changed.is_ok());
     }
 
+    /// A slow server lets a person in late, and does not turn them away.
+    #[tokio::test]
+    async fn a_person_waits_for_their_turn_all_the_time_they_have() {
+        let fixture = Fixture::create().await;
+        let store = fixture.store.with_patience(Duration::from_secs(4));
+        let (person, now) = (fixture.a.admin.person, OffsetDateTime::now_utc());
+        let started = store.start_session(person, SignedInBy::Passkey, [1; 32], now);
+        started.await.unwrap().unwrap();
+        let mut others = Vec::new();
+        for _ in 0..store.people.at_once {
+            let other = Caller::SignedIn(Uuid::now_v7());
+            others.push(store.for_person(person, other).await.unwrap());
+        }
+        let release = async {
+            sleep(Duration::from_millis(2500)).await;
+            drop(others);
+        };
+        let (session, ()) = tokio::join!(store.session([1; 32], now), release);
+        assert!(session.unwrap().is_some());
+    }
+
     /// A change that hangs begins again, as long as nobody waits for it to end something.
     #[tokio::test]
     async fn a_change_that_hangs_begins_again() {
@@ -581,6 +649,31 @@ mod tests {
         let change = store.change_app(&by, &app, None, &other, now);
         let (changed, ()) = tokio::join!(change, release);
         assert!(changed.is_ok(), "{changed:?}");
+    }
+
+    /// But not while someone waits who takes something away: the change gives way to them.
+    #[tokio::test]
+    async fn a_change_that_hangs_lets_an_end_go_first() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let mut holder = fixture.database.superuser().await;
+        let hold = format!("BEGIN; SELECT FROM apps WHERE id = '{}' FOR UPDATE", a.app);
+        holder.execute(AssertSqlSafe(hold)).await.unwrap();
+        let (by, app) = (Acting::operator(a.organization), Ref::Id(a.app));
+        let (other, now) = (titled("Other"), OffsetDateTime::now_utc());
+        let page = Page {
+            after: None,
+            limit: 1,
+        };
+        let key = store.keys(&by, page).await.unwrap().items[0].id;
+        let end = async {
+            fixture.database.until_one_waits().await;
+            store.end_key(&by, key, now).await.map(drop)
+        };
+        let change = store.change_app(&by, &app, None, &other, now);
+        let (changed, ended) = tokio::join!(change, end);
+        assert_eq!(ended, Ok(()));
+        assert!(changed.is_err());
     }
 
     /// Whoever asks a lot is looked up one time after another, and nobody else waits for that.
@@ -614,10 +707,13 @@ mod tests {
         let opened = decide_access(&store, a.admin.person, a.app, None, session.id, now);
         assert!(opened.await.is_ok());
 
-        let one = Uuid::from_bytes([2; 16]);
-        let (_, _asks) = store.judge(one, None).await.unwrap();
-        let (_, _asks_more) = store.judge(one, None).await.unwrap();
+        // Keys that nobody knows wait for each other, and nobody else waits for them.
+        let unknown = Some(Caller::Unknown);
+        let (_, first) = store.judge(UNKNOWN_KEYS, unknown).await.unwrap();
+        let (_, _second) = store.judge(UNKNOWN_KEYS, unknown).await.unwrap();
         assert_eq!(store.key_row([2; 32]).await.err(), Some(Error::Busy));
+        assert!(store.whoami(&admin).await.is_ok());
+        first.done();
         assert_eq!(store.key_row([3; 32]).await, Ok(None));
     }
 
@@ -738,7 +834,7 @@ mod tests {
         let turns = Arc::new(Turns::default());
         let id = Uuid::now_v7();
         let far = Instant::now() + Duration::from_secs(60);
-        let thief = Caller {
+        let thief = Caller::Acting {
             through: Through::Key(KeyId::new()),
             role: Role::Admin,
         };

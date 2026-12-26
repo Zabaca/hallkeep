@@ -27,7 +27,7 @@ struct Whom {
 }
 
 /// Everyone in an organization is at least a member.
-fn highest(held: &BTreeSet<Role>) -> Role {
+pub(crate) fn highest(held: &BTreeSet<Role>) -> Role {
     held.last().copied().unwrap_or(Role::Member)
 }
 
@@ -214,52 +214,6 @@ impl Tx<InOrganization> {
         let (makers, person) = self.makers_of(key).await?;
         let role = role.and_then(|role| within_makers(role, &makers));
         Ok((role, person))
-    }
-
-    /// Whom a key goes back to, with the highest role that each of them has now, as in
-    /// [`hallkeep_core::KeyRow::makers`]. And the person among them, whom a change with the key is made on
-    /// the word of.
-    pub(crate) async fn makers_of(
-        &mut self,
-        key: KeyId,
-    ) -> Result<(Vec<Option<Role>>, Option<PersonId>)> {
-        let row = sqlx::query(
-            "SELECT k.made_by_agent IS NOT NULL AS by_agent, r.key::text AS agent_role,
-                coalesce(k.made_by_membership, k.goes_back_to) AS member,
-                m.last_ended_at IS NULL OR k.created_at > m.last_ended_at AS made_since
-            FROM keys k
-            LEFT JOIN agents a ON a.organization_id = k.organization_id AND a.id = k.made_by_agent
-                AND a.ended_at IS NULL
-            LEFT JOIN roles r ON r.organization_id = a.organization_id AND r.id = a.role_id
-            LEFT JOIN memberships m ON m.organization_id = k.organization_id
-                AND m.id = coalesce(k.made_by_membership, k.goes_back_to)
-            WHERE k.organization_id = $1 AND k.id = $2",
-        )
-        .bind(self.organization())
-        .bind(key.as_uuid())
-        .fetch_optional(self.connection())
-        .await?;
-        let Some(row) = row else {
-            return Ok((vec![None], None));
-        };
-        let (mut makers, mut person) = (Vec::new(), None);
-        if row.try_get("by_agent")? {
-            let name: Option<&str> = row.try_get("agent_role")?;
-            makers.push(name.map(role).transpose()?);
-        }
-        if let Some(id) = row.try_get("member")? {
-            let made_since: bool = row.try_get("made_since")?;
-            let member = self.member(MembershipId::from_uuid(id)).await?;
-            let now = match member {
-                Some(member) if made_since && self.is_enabled(member.person).await? => {
-                    person = Some(member.person);
-                    Some(highest(&member.held))
-                }
-                _ => None,
-            };
-            makers.push(now);
-        }
-        Ok((makers, person))
     }
 
     /// The keys that work and go back to someone, and do less now that this is their highest role, or

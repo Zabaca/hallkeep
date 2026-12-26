@@ -324,6 +324,7 @@ impl<S: Storage, P: Pages> App<S, P> {
             issuer,
             from,
             person: Some(person),
+            at: (app.owner, app.app.id),
         };
         let to = |request| format!("{issuer}/sign-out?request={request}");
         self.keep_and_send(&by, &request, to).await

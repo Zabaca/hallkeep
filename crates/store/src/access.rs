@@ -16,6 +16,7 @@ use uuid::Uuid;
 use crate::Store;
 use crate::error::Result;
 use crate::scope::{AsPerson, Mode, System, Tx};
+use crate::turns::Caller;
 
 impl AccessStorage for Store {
     async fn access_rows(
@@ -27,11 +28,11 @@ impl AccessStorage for Store {
         // Without an app they ask for something in Hallkeep itself, which is not in the way of whoever
         // signs in to an app.
         let (store, turn) = match app {
-            Some(_) => (self.clone(), None),
-            None => {
-                let (store, turn) = self.judge(session.as_uuid(), None).await?;
-                (store, Some(turn))
+            Some(_) => {
+                let browser = Caller::SignedIn(session.as_uuid());
+                self.for_person(person, browser).await?
             }
+            None => self.judge(session.as_uuid(), None).await?,
         };
         let found = store.run(
             Mode::OneMoment,
@@ -49,9 +50,7 @@ impl AccessStorage for Store {
             },
         );
         let found = found.await;
-        if let Some(turn) = turn {
-            turn.done();
-        }
+        turn.done();
         found
     }
 
@@ -60,7 +59,9 @@ impl AccessStorage for Store {
         person: PersonId,
         app_session: AppSessionId,
     ) -> Result<AppSessionRows> {
-        self.run(
+        let app = Caller::SignedIn(app_session.as_uuid());
+        let (store, turn) = self.for_person(person, app).await?;
+        let found = store.run(
             Mode::OneMoment,
             AsPerson::new(person),
             |mut tx| async move {
@@ -74,8 +75,10 @@ impl AccessStorage for Store {
                 };
                 Ok((tx, rows))
             },
-        )
-        .await
+        );
+        let found = found.await;
+        turn.done();
+        found
     }
 }
 

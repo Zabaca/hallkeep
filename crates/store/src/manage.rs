@@ -45,7 +45,7 @@ impl From<Error> for Failure {
             Error::Taken(Taken::GroupMember) => Self::AlreadyInGroup,
             Error::Taken(Taken::Access) => Self::AlreadyHasAccess,
             // The API writes none of the rows that the others are about.
-            Error::Taken(_) | Error::TooManyWaiting | Error::Refused { .. } => Self::Fault,
+            Error::Taken(_) | Error::Refused { .. } => Self::Fault,
         }
     }
 }

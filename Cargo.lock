@@ -1317,6 +1317,7 @@ dependencies = [
  "jsonwebtoken",
  "lettre",
  "reqwest",
+ "rustix",
  "rustls-platform-verifier",
  "serde_json",
  "tempfile",
@@ -1509,6 +1510,7 @@ dependencies = [
 name = "hallkeep-store"
 version = "0.0.0"
 dependencies = [
+ "aws-lc-rs",
  "hallkeep-core",
  "hallkeep-store",
  "serde_json",
