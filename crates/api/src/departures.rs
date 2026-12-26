@@ -312,7 +312,7 @@ async fn departure<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         return Err(Problem::new(
             Code::DepartureNotFound,
             "There is no report on this person: they have not left, or longer ago than the audit log is kept.",
-            "Their \"ended_at\" in \"GET /api/v1/organizations/{organization}/people/{person}\" says which. For what would end if they left now, send \"before=true\".",
+            "\"GET /api/v1/organizations/{organization}/people/{person}\" says which. For what would end if they left now, use \"GET /api/v1/organizations/{organization}/people/{person}/departure?before=true\".",
         ));
     };
     Ok(Answer::of(&DepartureShown::from(left)))

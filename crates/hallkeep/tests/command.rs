@@ -1340,9 +1340,14 @@ async fn somebody_is_invited_and_let_go_with_the_command() {
             .types(&format!("person end robin@example.com{sure}"))
             .bad(6, "last_owner");
     }
-    owner
+    let said = owner
         .types("person departure samira@example.com")
         .bad(5, "departure_not_found");
+    assert!(said.contains("\"hallkeep person show "), "{said}");
+    assert!(
+        said.contains(" --before\"") && !said.contains("GET"),
+        "{said}"
+    );
     // First it says what would end, and does nothing.
     let said = owner
         .types("person end samira@example.com")
