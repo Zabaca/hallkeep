@@ -624,7 +624,7 @@ mod tests {
     use tokio::task::JoinSet;
 
     use super::*;
-    use crate::testing::{Fixture, Member, Side, all_turns, until};
+    use crate::testing::{Fixture, Member, Side, hold_line, open, patient, until};
 
     const BROWSER: [u8; 32] = [1; 32];
 
@@ -1047,17 +1047,16 @@ mod tests {
     #[tokio::test]
     async fn codes_of_one_person_go_in_turn() {
         let fixture = Fixture::create().await;
-        let store = fixture
-            .store
-            .with_patience(std::time::Duration::from_millis(500));
+        let store = &fixture.store;
+        // Only for what waits in vain.
+        let hurried = store.with_patience(std::time::Duration::from_millis(500));
         let (a, b) = (&fixture.a, &fixture.b);
         let take = |app, side: &Side, hash| store.take_code(app, side.organization, hash, now());
         let first = take(a.app, a, a.member.code).await;
         assert!(matches!(first, Ok(CodeTaken::Taken(_))));
-        let one_more = async || store.for_person(a.member.person, Caller::Unknown).await;
-        let others = all_turns(one_more).await;
-        let again = take(a.app, a, a.member.code).await;
-        assert!(matches!(again, Err(Error::Busy)));
+        let others = hold_line(store, a.member.person.as_uuid()).await;
+        let again = hurried.take_code(a.app, a.organization, a.member.code, now());
+        assert!(matches!(again.await, Err(Error::Busy)));
         // Nobody else waits for that.
         let made_up = take(a.app, a, [9; 32]).await;
         assert!(matches!(made_up, Ok(CodeTaken::Unknown)));
@@ -1190,20 +1189,14 @@ mod tests {
         fixture.database.value(open).await
     }
 
-    async fn two_wait(fixture: &Fixture) -> bool {
-        let waiting = "SELECT count(*) >= 2 FROM pg_stat_activity
-            WHERE datname = current_database() AND wait_event_type = 'Lock'";
-        fixture.database.value(waiting).await == "true"
-    }
-
     /// The code is halfway when it happens: the session was found open, and the app's request is
     /// still to be answered. The fixture comes back to be dropped when all cases are done, see
     /// [`crate::testing::TestDatabase`].
     async fn ends_while_a_code_is_given_out(end: End) -> Fixture {
         let fixture = Fixture::create().await;
-        let (store, a) = (&fixture.store, &fixture.a);
+        let (store, a) = (&patient(&fixture.store), &fixture.a);
         let me = &a.member;
-        let other = Store::open(&fixture.database.url()).await.unwrap();
+        let other = patient(&open(&fixture.database.url()).await);
         let request = pending(store).await;
         let mut holder = fixture.database.superuser().await;
         let hold = format!(
@@ -1224,10 +1217,7 @@ mod tests {
         let release = async {
             // Access is looked at again when the sign-in begins, so until then nobody waits to take it.
             let is_answered = || answered.load(Ordering::SeqCst);
-            until("the end waits or is answered", async || {
-                is_answered() || two_wait(&fixture).await
-            })
-            .await;
+            fixture.database.until_waiting(2, is_answered).await;
             assert_eq!(is_answered(), end == End::Access, "{end:?}");
             holder.execute("ROLLBACK").await.unwrap();
         };
@@ -1527,7 +1517,7 @@ mod tests {
             fixture.write_ends().await;
         };
         let release = async {
-            until("both wait", async || two_wait(&fixture).await).await;
+            fixture.database.until_waiting(2, || false).await;
             first.execute("COMMIT").await.unwrap();
         };
         let (second, (), ()) = tokio::join!(second, ending, release);
