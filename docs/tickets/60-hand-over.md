@@ -30,6 +30,7 @@ The lead adds a line here at each decision that changes what people meet. Each c
 | A new owner that a configuration file names is named by their id, not by their address | Whoever writes the file looks the id up once | 13, 16 |
 | Whoever came back to an organization is given their role by hand once, not by a file that named them before | One more step after a return | 13, 16 |
 | A person's own risky changes need a sign-in from the last 15 minutes | They sign in again now and then, and come back to where they were | 17 |
+| An agent that invites somebody is not handed the link; a person hands it out where there is no mail server | One press for each new colleague, by a person, until mail is set up | 17 |
 | Without a mail server, somebody who is no owner and lost everything does not come back alone | An admin invites them again | 12 |
 
 ## Done when
