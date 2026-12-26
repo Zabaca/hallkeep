@@ -99,7 +99,8 @@ impl Store {
             },
         );
         let found = found.await;
-        turn.done();
+        // It is judged last of all, and signing takes no connection.
+        turn.over();
         found
     }
 }

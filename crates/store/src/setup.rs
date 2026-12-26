@@ -249,6 +249,7 @@ impl Store {
             people: Arc::new(Turns::with(half(signing_in))),
             noting: Arc::new(Semaphore::new(NOTING)),
             asked_by: None,
+            kept: None,
             memory: Arc::default(),
             pages: Arc::default(),
             #[cfg(any(test, feature = "testing"))]

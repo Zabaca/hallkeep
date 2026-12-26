@@ -71,7 +71,11 @@ impl Store {
     {
         let (tell, told) = oneshot::channel();
         if of(self).ask(key, tell) {
-            let store = self.clone();
+            // What it goes on with is not only for the one who came first, and has no turn of theirs.
+            let store = Self {
+                kept: None,
+                ..self.clone()
+            };
             // It goes on for the others when the one who came first has gone away.
             tokio::spawn(async move {
                 while let Some(asked) = of(&store).next() {
@@ -101,8 +105,10 @@ mod tests {
     use tokio::sync::Semaphore;
     use tokio::task::JoinSet;
 
+    use hallkeep_core::Connections;
+
     use super::*;
-    use crate::testing::Fixture;
+    use crate::testing::{Fixture, hold_line};
 
     static ASKED: AtomicU32 = AtomicU32::new(0);
     static MAY_ANSWER: Semaphore = Semaphore::const_new(0);
@@ -119,6 +125,30 @@ mod tests {
         assert!(!numbers.contains(&17), "on purpose");
         let even = numbers.into_iter().filter(|number| number % 2 == 0);
         Ok(even.map(|number| (number, number * 2)).collect())
+    }
+
+    /// A question goes on when the one who asked it first has gone away, and their turn does not.
+    #[tokio::test]
+    async fn a_question_for_many_keeps_nobodys_turn() {
+        static STARTED: Semaphore = Semaphore::const_new(0);
+        static NOTHING: LazyLock<Together<u32, u32>> = LazyLock::new(Together::default);
+        async fn never_ends(_: Store, _: Vec<u32>) -> Result<HashMap<u32, u32>> {
+            STARTED.add_permits(1);
+            std::future::pending().await
+        }
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let (me, line) = (&a.member, a.member.person.as_uuid());
+        let asks = store.in_one_turn();
+        let profile = asks.profile(me.person, me.session, a.organization).await;
+        assert!(profile.is_ok());
+        let _others = hold_line(store, line).await;
+        let first = tokio::spawn(async move { asks.together(|_| &NOTHING, 1, never_ends).await });
+        STARTED.acquire().await.unwrap().forget();
+        first.abort();
+        assert!(first.await.unwrap_err().is_cancelled());
+        // There is one, which was theirs.
+        hold_line(store, line).await;
     }
 
     #[tokio::test]

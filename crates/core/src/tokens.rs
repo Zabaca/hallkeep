@@ -17,6 +17,10 @@ use crate::{AppId, AppSessionId, AppSignIn, CodeOf, OrganizationId, PersonId, St
 /// same.
 pub const ASKED_TWICE_WITHIN: Duration = Duration::seconds(30);
 
+/// For how long after that use the salt is kept: also for a request that came at the last moment, and
+/// then waited for as long as any may. Without the salt an honest app would be taken for a thief.
+pub const SALT_KEPT_FOR: Duration = ASKED_TWICE_WITHIN.saturating_add(Duration::seconds(20));
+
 /// What came of [`Tokens::refresh`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refreshed {
@@ -77,7 +81,7 @@ pub trait Tokens: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Refreshed, Self::Error>> + Send;
 
-    /// Forgets each salt that is older than [`ASKED_TWICE_WITHIN`], and says how many there were.
+    /// Forgets each salt that is older than [`SALT_KEPT_FOR`], and says how many there were.
     fn forget_salts(
         &self,
         now: OffsetDateTime,

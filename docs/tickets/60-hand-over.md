@@ -18,7 +18,7 @@ The lead adds a line here at each decision that changes what people meet. Each c
 | Decision | What it costs | Ticket |
 |---|---|---|
 | A mailbox shows who reads it now, not who somebody was. Whoever left every organization and cannot sign in as before begins as a new person | Somebody who really comes back and lost their passkey starts anew in their apps | 12, 13 |
-| Whoever joins a further organization says which of their other passkeys, addresses and password are theirs; the others stop working | A question more on that page, for whoever has more than the one passkey they signed in with | 12, 13 |
+| Whoever joins a further organization says which of their other passkeys, addresses and password are theirs; the others stop working | A question more on that page, for whoever has more than the one passkey they signed in with; and they sign in again on their other devices | 12, 13 |
 | An app is told the address that the organization shows, once it is verified, and otherwise none | Some apps let nobody in until the address was shown by a code | 13 |
 | "Remove it" in a recovery ends all that somebody had: sign-ins to apps that would outlast signing out, and every key they made | Agents that use such a key stop | 12 |
 | Being there counts for the idle limit only of the organization through which somebody came | A sign-in more for whoever works for two | 15b |
