@@ -11,7 +11,7 @@ Rewritten by the lead at each step. Git wins where they disagree.
 | 22 | `22-console-apps`, from main d5d4491 | `../hallkeep-wt/22` | hk-b22 (Sonnet, high effort): the first walk works (add, copy, try, a wrong path mended, access) and the lead has looked at it. Now the page changes with where the person is: new, stuck, working; a first try that stops at the app's own path is a question and no error | building |
 | 12 | `12-passwords`, PR 26 (draft) at d9714c2; joined with 13 on the local branch `12-with-13` at 86778c1 | `../hallkeep-wt/12` | cleared by hk-r12-1 and hk-r13-1, the version number for changed ways in included. hk-b12 joins main 67838d9 locally and mends five small points of hk-r12-1 (a code typed as its address goes over; the second look at an address for a password; two tests; notes for 36 and for updates), which the lead reads. Then, when PR 34 and 18 are there: one join, migration 0019, one push, its mutants in CI, merge | after 18 |
 
-**Mutants:** nextest stops at the first failing test, then the tests of documentation for what is left. A share takes 14 to 114 minutes. 16 shares stay, 8 at once (hk-bmut changes `ci.yml` with its next pull request). After `button-without-script` it mends the order of the tests (`mutants-order`), where most of the time goes.
+**Mutants:** nextest stops at the first failing test, then the tests of documentation for what is left; the tests that look at the changed file, and since PR 40 the programs that go through its whole crate, come first. A share took 14 to 114 minutes before that; one change took half as long with it. 16 shares, 8 at once from PR 39 on; measured again with the turn of 12. On Linux each program gets 4 GiB at most.
 
 **On main since 33:** a failed browser test leaves its evidence (PR 32), and each test copies a ready-made database (PR 33): a test that reads `pg_locks` must name its database, since a table has the same id in each copy.
 
@@ -19,7 +19,7 @@ Rewritten by the lead at each step. Git wins where they disagree.
 
 **Tests that fail now and then:** nine are mended for their causes (PR 37). hk-b10b goes on with eight more (`steady-tests-2`, `../hallkeep-wt/steady`).
 
-**A passkey button without its script** (PR 39, draft, `button-without-script` at 9f1c242, `../hallkeep-wt/button`, hk-bmut): when a browser loses `passkey.js`, the button sent a plain form with what was typed in the address. Now the page comes back with it and says why. In review with hk-r13-1 alone; green: merge, after 18 and before 12.
+**A passkey button without its script** (PR 39, draft, `button-without-script` at 14cb6ab, `../hallkeep-wt/button`, hk-bmut): cleared by hk-r13-1; five little ones in one more push (what to do when the script stays blocked, JavaScript off, an outline on `join.html`). Green: merge, before 12.
 
 **Open question:** the browser test `console.spec.ts:74` hung once for 30 s in CI. hk-r10b-2 looked: the program cannot hold a session's row for more than some seconds (limits of 4 s for a lock, 5 s for an idle transaction; cut requests tried), and Postgres's log of that run shows no lock. What hung is not known. hk-bmut has CI keep the page's snapshot and Postgres say who waits, so that the next time tells.
 
