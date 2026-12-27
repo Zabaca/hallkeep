@@ -83,9 +83,8 @@ const One = ({
         id: of.id,
         sentence: (
           <>
-            <Handle kind="person" id={person.id} name={person.name} />{" "}
-            <bdi>({person.address})</bdi> {words.asks}{" "}
-            <Handle kind="app" id={app.id} name={app.title} />
+            <Handle kind="person" id={person.id} name={person.name} /> <bdi>({person.address})</bdi>{" "}
+            {words.asks} <Handle kind="app" id={app.id} name={app.title} />
           </>
         ),
         doubts: doubtsAbout(person),
