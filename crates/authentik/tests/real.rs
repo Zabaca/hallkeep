@@ -227,17 +227,18 @@ async fn tokens(authentik: &Authentik, moving: &Moving) {
 
 /// Whoever is not in this group is not signed in any more, so no app behind it is as it was.
 async fn a_condition_on_signing_in(authentik: &Authentik, reader: &hallkeep_authentik::Authentik) {
+    let flow = "default-authentication-flow";
+    let signs_in = authentik.get(&format!("flows/instances/{flow}/")).await;
+    // Another flow has the same stage, and either can come first.
     let stages = authentik.get("flows/bindings/?page_size=100").await;
-    let login = stages["results"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|stage| stage["stage_obj"]["name"] == "default-authentication-login");
+    let login = stages["results"].as_array().unwrap().iter().find(|stage| {
+        stage["target"] == signs_in["pk"]
+            && stage["stage_obj"]["name"] == "default-authentication-login"
+    });
     let group = authentik.get("core/groups/?name=Staff").await["results"][0]["pk"].clone();
     let bound = json!({ "target": login.unwrap()["policybindingmodel_ptr_id"], "order": 0, "group": group });
     authentik.make("policies/bindings/", bound).await;
     let moving = reader.read(&[]).await.unwrap();
-    let flow = "default-authentication-flow";
     let gate = moving.gates.iter().find(|gate| gate.flow == flow).unwrap();
     assert!(
         gate.turns_away[0]
