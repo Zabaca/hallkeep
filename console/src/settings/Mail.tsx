@@ -168,8 +168,11 @@ interface Password {
   /** The version and `besideIt` when it was typed. */
   on: string | undefined;
   beside: string;
-  /** Why the field was emptied: somebody else changed something, or a refusal at it says why. */
-  gone: "moved" | "refused" | undefined;
+  /**
+   * Why the field was emptied: somebody else changed something, another host or login was chosen,
+   * or a refusal at the field says why.
+   */
+  gone: "moved" | "elsewhere" | "refused" | undefined;
 }
 
 const noPassword = (gone?: Password["gone"]): Password => ({
@@ -179,6 +182,13 @@ const noPassword = (gone?: Password["gone"]): Password => ({
   gone,
 });
 
+const whyEmpty = (gone: Password["gone"]) =>
+  gone === "moved"
+    ? text.passwordMoved
+    : gone === "elsewhere"
+      ? text.passwordElsewhere
+      : text.passwordAgain;
+
 /** Three questions, and the rest folded. The password is typed, sent once and kept nowhere. */
 const Server = ({ settings, read }: { settings: Settings; read: Read<Settings> }) => {
   const api = useApi();
@@ -187,7 +197,6 @@ const Server = ({ settings, read }: { settings: Settings; read: Read<Settings> }
   // somebody else changed meanwhile, it is typed again.
   const [password, setPassword] = useState(() => noPassword());
   const forget = (gone?: Password["gone"]) => setPassword(noPassword(gone));
-  if (password.value !== "" && password.on !== read.version) forget("moved");
   const saving = useSaving({
     name: "mail",
     read,
@@ -202,9 +211,7 @@ const Server = ({ settings, read }: { settings: Settings; read: Read<Settings> }
         // The version too: after a try that was too late, `settings` is not what is there.
         const title =
           password.value === ""
-            ? password.gone === "moved"
-              ? text.passwordMoved
-              : text.passwordAgain
+            ? whyEmpty(password.gone)
             : password.on !== version
               ? text.passwordMoved
               : password.beside !== besideIt(all)
@@ -239,6 +246,11 @@ const Server = ({ settings, read }: { settings: Settings; read: Read<Settings> }
   );
 
   const { values } = saving;
+  // At once, or what is typed next would be added to it and take it along.
+  if (password.value !== "") {
+    if (password.on !== read.version) forget("moved");
+    else if (password.beside !== besideIt(values)) forget("elsewhere");
+  }
   const mark = saving.field("password_typed");
   const security = saving.field("security");
   const unusual = [
@@ -247,9 +259,7 @@ const Server = ({ settings, read }: { settings: Settings; read: Read<Settings> }
   ].filter(Boolean).length;
   const help =
     values.password_typed && password.value === "" && password.gone !== "refused"
-      ? password.gone === "moved"
-        ? text.passwordMoved
-        : text.passwordAgain
+      ? whyEmpty(password.gone)
       : settings.server?.login == null
         ? text.passwordNew
         : text.passwordKept;

@@ -111,7 +111,7 @@ test("the mail server's form is there after signing in again, but for the passwo
   await mail.login(page).fill("hallkeep");
   await mail.password(page).fill(PASSWORD);
   await mail.from(page).fill("Northwind Dental");
-  // Chosen after the password, in one\x27s own hand: the password stays.
+  // Chosen after the password, in one's own hand: the password stays.
   await page.getByText("Advanced").click();
   await mail.security(page).selectOption("starttls");
   await mail.port(page).fill("2525");
@@ -245,6 +245,47 @@ test("a password goes to no other server when theirs is taken", async ({
   expect(bodies).toEqual([]);
 });
 
+test("a password typed after another one, for another host, does not take the first with it", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  await withServer(page, hallkeep);
+  const bodies = sent(page);
+  await mail.host(page).fill("smtp.c.example.com");
+  await mail.password(page).click();
+  await page.keyboard.type("password of c");
+  await mail.host(page).fill("smtp.d.example.com");
+  // Gone before anybody types in it again, and it says why.
+  await expect(mail.password(page)).toHaveValue("");
+  await expect(beside(page)).toContainText(ELSEWHERE);
+  await mail.password(page).click();
+  await page.keyboard.type("password of d");
+  await save(page);
+  await expect.poll(() => bodies.length).toBe(1);
+  expect(JSON.stringify(bodies)).not.toContain("password of c");
+});
+
+test("a password typed after another one, for another login, does not take the first with it", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  await withServer(page, hallkeep);
+  const bodies = sent(page);
+  await mail.login(page).fill("first");
+  await mail.password(page).click();
+  await page.keyboard.type("password of the first");
+  await mail.login(page).fill("second");
+  await expect(mail.password(page)).toHaveValue("");
+  await expect(beside(page)).toContainText(ELSEWHERE);
+  await mail.password(page).click();
+  await page.keyboard.type("password of the second");
+  await save(page);
+  await expect.poll(() => bodies.length).toBe(1);
+  expect(JSON.stringify(bodies)).not.toContain("password of the first");
+});
+
 test("whatever is taken from somebody else, the password is typed again", async ({
   hallkeep,
   device: _,
@@ -260,7 +301,7 @@ test("whatever is taken from somebody else, the password is typed again", async 
   await meanwhile(page, hallkeep, { port: 587, password: PASSWORD });
   await signInAndBack(page);
 
-  // Theirs is taken for the port alone, which by one\x27s own hand would not matter.
+  // Theirs is taken for the port alone, which by one's own hand would not matter.
   await mail.password(page).fill(PASSWORD);
   await page.getByRole("button", { name: "Use theirs" }).click();
   await expect(mail.password(page)).toHaveValue("");
