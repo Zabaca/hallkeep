@@ -8,7 +8,7 @@ use time::OffsetDateTime;
 use url::{Host, Url};
 
 use crate::reading::{self, Asked, Read};
-use crate::ways::ExternalIds;
+use crate::ways::{ExternalIds, FindsByAddress};
 use crate::{
     AccountId, Answer, AppAccount, Closing, Fault, LONGEST_ANSWER, Method, NotSent, Person,
     Preview, Print, Request, Sends, Should, Step, Token, Ways, matching,
@@ -232,25 +232,39 @@ impl App {
             let there = self.read_one(sends, id, now).await?;
             found.extend(there.map(|read| read.account));
         }
+        let own = match &person.should {
+            Should::Have(profile) => matching::compared(&profile.address),
+            Should::HaveNone => None,
+        };
+        let has_own = |one: &AppAccount| {
+            own.as_ref()
+                .is_some_and(|own| matching::addresses(one).contains(own))
+        };
         let id = person.id.as_uuid().to_string();
+        let is_ours = |one: &AppAccount| {
+            let keeps_ours = self.ways.external_ids != ExternalIds::NotKept;
+            keeps_ours && one.external_id.as_deref() == Some(id.as_str())
+        };
+        // Which questions are still to be asked. One about the whole list answers all of them.
+        let mut questions = Vec::new();
         if found.is_empty() && self.ways.external_ids != ExternalIds::NotKept {
             let filter = format!("externalId eq \"{id}\"");
-            let all = self.search(sends, Some(filter), now).await?;
-            // Some apps know no such filter and send everybody.
-            let ours = |one: &AppAccount| one.external_id.as_deref() == Some(id.as_str());
-            found.extend(all.into_iter().filter(ours));
+            questions.push(self.ways.finds_by_external_id.then_some(filter));
         }
+        // Somebody whose account has the address holds it already.
         if let Should::Have(profile) = &person.should
-            && let Some(own) = matching::compared(&profile.address)
+            && own.is_some()
+            && !found.iter().any(has_own)
         {
-            let has_it = |one: &AppAccount| matching::addresses(one).contains(&own);
-            // Somebody whose account has the address holds it already.
-            if !found.iter().any(has_it) {
-                for filter in self.by_address(&profile.address) {
-                    let all = self.search(sends, filter, now).await?;
-                    found.extend(all.into_iter().filter(has_it));
-                }
-            }
+            questions.extend(self.by_address(&profile.address));
+        }
+        if questions.contains(&None) {
+            questions = vec![None];
+        }
+        for filter in questions {
+            let all = self.search(sends, filter, now).await?;
+            // Some apps know no such filter and send everybody.
+            found.extend(all.into_iter().filter(|one| is_ours(one) || has_own(one)));
         }
         let mut ids = HashSet::new();
         found.retain(|account| ids.insert(account.id.clone()));
@@ -262,14 +276,16 @@ impl App {
     /// The questions that find an address: one filter in each, since some apps take no more, or the whole
     /// list.
     fn by_address(&self, address: &str) -> Vec<Option<String>> {
+        let attribute = match self.ways.finds_by_address {
+            FindsByAddress::Standard => "emails.value",
+            FindsByAddress::Email => "email",
+            FindsByAddress::Never => return vec![None],
+        };
         // As a text of JSON (RFC 7644, 3.4.2.2), so nothing in it ends the filter.
         let address = serde_json::Value::from(address);
-        if !self.ways.finds_by_address {
-            return vec![None];
-        }
-        let mut filters = vec![Some(format!("emails.value eq {address}"))];
+        let mut filters = vec![Some(format!("{attribute} eq {address}"))];
         if self.ways.keeps_user_name {
-            filters.insert(0, Some(format!("userName eq {address}")));
+            filters.push(Some(format!("userName eq {address}")));
         }
         filters
     }

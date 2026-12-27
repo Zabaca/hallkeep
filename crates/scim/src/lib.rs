@@ -47,4 +47,4 @@ pub use app::{App, Listing, MOST_ACCOUNTS};
 pub use fault::{Again, Fault};
 pub use preview::{By, Difference, Field, Preview, Print, Step, Unclear};
 pub use sending::{Answer, LONGEST_ANSWER, Method, NotSent, Request, Sends, Token};
-pub use ways::{Changes, Closing, ExternalIds, Names, Ways};
+pub use ways::{Changes, Closing, ExternalIds, FindsByAddress, Names, Ways};

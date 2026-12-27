@@ -13,9 +13,10 @@ pub struct Ways {
     /// Whether the app keeps `userName` as it was sent, which is the person's address. Some make a name
     /// of their own out of it. Then it is no difference, and nobody is looked for by it.
     pub keeps_user_name: bool,
-    /// Whether the app finds an account by `emails.value`. Where it does not, its whole list is read to
-    /// find one by address, so that none is made beside one that is there.
-    pub finds_by_address: bool,
+    /// Whether the app finds an account by `externalId`. Where it does not, and nothing else leads to the
+    /// account, the whole list is read.
+    pub finds_by_external_id: bool,
+    pub finds_by_address: FindsByAddress,
     pub changes: Changes,
     /// Whether a closed account still holds its address. Where it does, a closed account with somebody's
     /// address is opened again, because the app would refuse a second one. Where it does not, a closed
@@ -33,7 +34,8 @@ impl Default for Ways {
         Self {
             external_ids: ExternalIds::Kept,
             keeps_user_name: true,
-            finds_by_address: true,
+            finds_by_external_id: true,
+            finds_by_address: FindsByAddress::Standard,
             changes: Changes::Patch,
             closed_holds_address: true,
             names: Names::InTwo,
@@ -43,14 +45,26 @@ impl Default for Ways {
     }
 }
 
+/// How an account is found by one of its addresses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FindsByAddress {
+    /// By `emails.value`.
+    Standard,
+    /// By `email`, a name that the standard does not have.
+    Email,
+    /// Not at all. The whole list is read, so that no account is made beside one that is there.
+    Never,
+}
+
 /// What becomes of `externalId`, our id for a person. It is sent with every new account, because some apps
 /// refuse one without it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ExternalIds {
-    /// The app keeps it, finds an account by it, and takes another one later.
+    /// The app keeps it, and takes another one later.
     Kept,
-    /// The same, but it stays what it was when the account was made. One that was there before stays
+    /// It stays what it was when the account was made. One that was there before stays
     /// without ours, and that is no difference.
     KeptAsMade,
     /// An account is known by the app's id and by address alone.
