@@ -1358,6 +1358,10 @@
             "example": "sign_in",
             "type": "string"
           },
+          "back": {
+            "description": "Whether its key signed before, so that this was the way back.",
+            "type": "boolean"
+          },
           "belongs_to": {
             "$ref": "#/components/schemas/Short",
             "description": "Whose app was offered, in the log of whoever answered."
@@ -1382,11 +1386,16 @@
             "type": "integer"
           },
           "expires_at": {
-            "description": "Until when the key was made to work.",
+            "description": "Until when the key was made to work, or the certificate counts.",
             "format": "date-time",
             "type": "string"
           },
           "file": {
+            "type": "string"
+          },
+          "fingerprint": {
+            "description": "The certificate that an organization signs with for SAML from then on: SHA-256 over it.",
+            "example": "3F:0A:99",
             "type": "string"
           },
           "from": {
@@ -1473,6 +1482,11 @@
               "string",
               "null"
             ]
+          },
+          "since": {
+            "description": "Since when that key had stood beside the one that signed.",
+            "format": "date-time",
+            "type": "string"
           },
           "to": {
             "$ref": "#/components/schemas/Holding",

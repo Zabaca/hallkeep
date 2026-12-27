@@ -1195,7 +1195,13 @@ mod tests {
             (Event::MailSettingsRemoved, Some(Risk::ChangesMail), admin),
             (Event::SamlKeyAdded { key: saml }, None, admin),
             (
-                Event::SamlKeyActivated { key: saml },
+                Event::SamlKeyActivated {
+                    key: saml,
+                    fingerprint: "AB:CD".to_owned(),
+                    expires_at: OffsetDateTime::UNIX_EPOCH,
+                    back: false,
+                    since: OffsetDateTime::UNIX_EPOCH,
+                },
                 Some(Risk::StopsSignIn),
                 admin,
             ),

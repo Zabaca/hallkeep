@@ -1,8 +1,9 @@
 //! What an organization signs its SAML answers with, as rows (ticket 32b).
 
+use aws_lc_rs::digest::{SHA256, digest};
 use hallkeep_core::{
     Acting, Event, Failure, NewSamlKey, OrganizationId, Permission, SamlKey, SamlKeyFailure,
-    SamlKeyId, SamlKeyState, SamlKeys, SamlLogins, SealedSamlKey,
+    SamlKeyId, SamlKeyState, SamlKeys, SamlLogins, SealedSamlKey, shown_fingerprint,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -143,8 +144,15 @@ impl Tx<InOrganization> {
         .bind(now)
         .execute(self.connection())
         .await?;
-        self.record(by.actor(), &Event::SamlKeyActivated { key })
-            .await?;
+        // Of the key as it was found, so that a yes is for this one and for how it stood there.
+        let event = Event::SamlKeyActivated {
+            key,
+            fingerprint: shown_fingerprint(digest(&SHA256, &beside.certificate).as_ref()),
+            expires_at: beside.ends_at,
+            back: beside.state == SamlKeyState::Former,
+            since: beside.since,
+        };
+        self.record(by.actor(), &event).await?;
         self.saml_keys_there().await
     }
 
@@ -508,7 +516,14 @@ mod tests {
         };
         assert_eq!(asked.risks, BTreeSet::from([Risk::StopsSignIn]));
         assert_eq!(asked.needs, Role::Admin);
-        assert_eq!(asked.events, [Event::SamlKeyActivated { key: two.id }]);
+        let told = |new: &NewSamlKey, back, since| Event::SamlKeyActivated {
+            key: new.id,
+            fingerprint: shown_fingerprint(digest(&SHA256, &new.certificate).as_ref()),
+            expires_at: new.ends_at,
+            back,
+            since,
+        };
+        assert_eq!(asked.events, [told(&two, false, at)]);
         assert_eq!(store.saml_keys(&by).await, Ok(Some(ready)));
         // What it signs with already needs nobody's word.
         store.sign_with_saml_key(&by, one.id, at).await.unwrap();
@@ -523,13 +538,11 @@ mod tests {
         let over = allowed.sign_with_saml_key(&by, two.id, at).await.unwrap();
         assert_eq!(over.active().id, two.id);
         // The way back stops as many, and to end what does not sign stops nobody.
-        let back = store.sign_with_saml_key(&by, one.id, at).await;
-        assert!(matches!(
-            back,
-            Err(Error::Management(Failure::Approval(
-                ApprovalFailure::Waits(_)
-            )))
-        ));
+        let back = match store.sign_with_saml_key(&by, one.id, at).await {
+            Err(Error::Management(Failure::Approval(ApprovalFailure::Waits(asked)))) => *asked,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(back.events, [told(&one, true, at)]);
         store.end_saml_key(&by, one.id).await.unwrap();
     }
 
@@ -567,6 +580,68 @@ mod tests {
         let gone = Err(SamlKeyFailure::NotThere.into());
         assert_eq!(allowed.sign_with_saml_key(&by, two.id, at).await, gone);
         assert_eq!(store.saml_keys(&by).await, Ok(Some(left)));
+    }
+
+    /// The apps were told of one certificate, and by the time somebody answers there is another next key, or
+    /// the one that was next signed already and is the one before. Refusal R26.
+    #[tokio::test]
+    async fn a_yes_is_for_one_certificate_and_for_how_its_key_stood_there() {
+        let fixture = empty().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let by = agent(store, a, "rotator", [5; 32]).await.0;
+        let person = admin(&fixture, a).await;
+        let [one, two, three] = ["one", "two", "three"].map(|what| new(a.organization, what));
+        let at = now();
+        let waits = async |key| match store.sign_with_saml_key(&by, key, at).await {
+            Err(Error::Management(Failure::Approval(ApprovalFailure::Waits(asked)))) => *asked,
+            other => panic!("{other:?}"),
+        };
+        store.begin_saml(&by, &one, at).await.unwrap();
+        store.add_next_saml_key(&by, &two, at).await.unwrap();
+        let for_two = waits(two.id).await;
+        let approval = store.ask(&by, &to_ask(for_two.clone()), at).await.unwrap();
+        let allowed = store.with_yes(Yes {
+            approval: approval.id,
+            by: person.clone(),
+            seen: for_two.seen.clone(),
+        });
+
+        // The agent exchanges the next key, which nobody has to allow. It is asked for as another.
+        store.end_saml_key(&by, two.id).await.unwrap();
+        store.add_next_saml_key(&by, &three, at).await.unwrap();
+        let for_three = waits(three.id).await;
+        assert_ne!(for_three.events, for_two.events);
+        assert_ne!(for_three.seen, for_two.seen);
+        let before = store.saml_keys(&by).await;
+        let changed = |done| match done {
+            Err(Error::Management(Failure::Approval(ApprovalFailure::Changed(asked)))) => *asked,
+            other => panic!("{other:?}"),
+        };
+        let other = allowed.sign_with_saml_key(&by, three.id, at).await;
+        assert_eq!(changed(other).events, for_three.events);
+        assert_eq!(store.saml_keys(&by).await, before);
+
+        // The same key, which signed meanwhile and stands beside the third one.
+        store.end_saml_key(&person, three.id).await.unwrap();
+        store.add_next_saml_key(&person, &two, at).await.unwrap();
+        assert_eq!(waits(two.id).await.seen, for_two.seen);
+        let later = at + Duration::HOUR;
+        let go = async |key| {
+            let gone = store.sign_with_saml_key(&person, key, later).await;
+            gone.unwrap();
+        };
+        go(two.id).await;
+        store.end_saml_key(&person, one.id).await.unwrap();
+        store.add_next_saml_key(&person, &three, at).await.unwrap();
+        go(three.id).await;
+        let before = store.saml_keys(&by).await;
+        let back = changed(allowed.sign_with_saml_key(&by, two.id, at).await);
+        assert!(matches!(
+            back.events.as_slice(),
+            [Event::SamlKeyActivated { key, back: true, since, .. }]
+                if *key == two.id && *since == later
+        ));
+        assert_eq!(store.saml_keys(&by).await, before);
     }
 
     /// Two people who do not know of each other. Whoever comes second is refused, and somebody signs in at

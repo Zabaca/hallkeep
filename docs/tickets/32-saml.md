@@ -58,7 +58,7 @@ Each goes to `main` alone and in this order, after 17. **Nothing can make a SAML
 - **32d:** the address and access are looked at again after the person signed in. An id is taken once.
 - **32d:** over about 3,000 groups there is no answer (`TooMuchToSay`): a sentence for the person, and one for the admin that says to send fewer.
 - **32e:** the first key is made with the first SAML app, in the same transaction: `Tx::begin_saml`. The key itself is made before that, since it can take a second on a slow machine. `docs/signing-key.md` gets what to do about a key for SAML that does not open, and `docs/approval/README.md` that another key waits.
-- **32e, from the review of 32b:** the next key is opened before it is let sign, since one that was sealed with a lost ring could be let and then signs nothing. The approval says whether it goes to the next key or back. `docs/signing-key.md` names SAML where a ring is lost.
+- **32e, from the review of 32b:** the next key is opened before it is let sign, since one that was sealed with a lost ring could be let and then signs nothing. `docs/signing-key.md` names SAML where a ring is lost.
 - **32g, from the review of 32b:** after a theft the old key is to be ended at once, since the metadata names its certificate until then: the page says so where the change is made.
 - **32f:** going over is offered only with the sentence that each app has to have the new certificate first, and names the apps that somebody was given.
 - **32e, 32g:** an app whose requests are to be checked has to send them by redirect. Slack's page says that it posts, so its check stays off, and the setting says why.
@@ -136,6 +136,7 @@ Built 2026-12-27. Nothing calls it on `main` until 32e, so nobody can have such 
 - **A certificate is called `Hallkeep <the id of its key>`.** Two by one name are taken for one by OpenSSL and `xmlsec1`, so an app that was given both would refuse what the second signs, and that is the moment of going over. `scripts/test-saml` tries both programs with two that are trusted, in both orders. The name says nothing of the server or the organization. The key identifiers that a certificate can carry as well are not in it: `samael` writes none.
 - **Whoever says yes to a key that signs already is told so,** and that nothing was done. For a key that is gone, that it is gone. Asked for by hand, going over to the key that signs does nothing and is no error.
 - **A key is named when it is to sign or to end,** so a page or an approval that is old does nothing to another key.
+- **A yes is for one certificate.** The entry and the approval have its fingerprint (SHA-256), its end, whether it is the way back, and since when its key stood beside the one that signs. All of that is part of what a yes is held against. So when the next key was exchanged meanwhile, or signed and was left again, the same request is shown anew and nothing is done.
 - **Going back waits for a person as well.** Ending the one beside does not: nothing is signed with it.
 - **Going over and ending go past a full line** (`take_away`): they are the answer to a key that somebody stole.
 - **A certificate that has ended does not sign again.** One that ends while it signs goes on: many apps never look, and to stop would lock out everybody at those too.

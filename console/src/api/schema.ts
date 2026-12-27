@@ -1909,6 +1909,8 @@ export interface components {
              * @example sign_in
              */
             asked_at?: string;
+            /** @description Whether its key signed before, so that this was the way back. */
+            back?: boolean;
             /** @description Whose app was offered, in the log of whoever answered. */
             belongs_to?: components["schemas"]["Short"];
             /** @description The organization that answered an offer, and what it said. */
@@ -1920,10 +1922,15 @@ export interface components {
             count?: number;
             /**
              * Format: date-time
-             * @description Until when the key was made to work.
+             * @description Until when the key was made to work, or the certificate counts.
              */
             expires_at?: string;
             file?: string;
+            /**
+             * @description The certificate that an organization signs with for SAML from then on: SHA-256 over it.
+             * @example 3F:0A:99
+             */
+            fingerprint?: string;
             /** @description Who lost the role or the access. */
             from?: components["schemas"]["Holding"];
             group?: components["schemas"]["Short"];
@@ -1975,6 +1982,11 @@ export interface components {
              *     is in the log about the same one is found by it, with `about`.
              */
             sign_in?: string | null;
+            /**
+             * Format: date-time
+             * @description Since when that key had stood beside the one that signed.
+             */
+            since?: string;
             /** @description Who was given the role or the access. */
             to?: components["schemas"]["Holding"];
             told_app?: components["schemas"]["ToldApp"];

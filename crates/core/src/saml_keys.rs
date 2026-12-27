@@ -43,6 +43,13 @@ pub struct SamlKey {
     pub private_key: SealedSamlKey,
 }
 
+/// A fingerprint as most programs show it, by which people tell one certificate from another.
+pub fn shown_fingerprint(fingerprint: &[u8]) -> String {
+    let two = |byte: &u8| format!("{byte:02X}");
+    let two: Vec<_> = fingerprint.iter().map(two).collect();
+    two.join(":")
+}
+
 /// The private half, sealed with the key ring for this organization and this key alone.
 #[derive(Clone, PartialEq, Eq)]
 pub struct SealedSamlKey(pub Vec<u8>);
@@ -238,6 +245,11 @@ mod tests {
         assert_eq!(of(a).id(), format!("https://login.example.com/saml/{a}"));
         assert_ne!(of(a).id(), of(b).id());
         assert_eq!(of(a).organization(), a);
+    }
+
+    #[test]
+    fn a_fingerprint_is_shown_as_other_programs_show_it() {
+        assert_eq!(shown_fingerprint(&[0, 0x0a, 0xff]), "00:0A:FF");
     }
 
     #[test]
