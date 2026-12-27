@@ -32,3 +32,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | The source test for `IN` does not see `AND id IN (SELECT` or `NOT IN (SELECT` | A slow statement could come in unnoticed | PR 54 |
 | `console.spec.ts:558` and `a_code_that_cannot_be_sent...` failed once each on a busy machine, cause unknown | A red run that says nothing | 12 |
 | Not judged by mutants: what 12 changed since bf4b03e | A line there may have no test | 12 |
+| The container job compiles the image a second time, most likely in the test's own `compose build` | Five minutes more for each pull request; not on the longest path | PR 64 |
