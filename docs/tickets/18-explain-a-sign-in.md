@@ -77,3 +77,32 @@ For each reason in `Reason` and each refusal of the token endpoint a test brings
 - An admin of an organization that an app was opened to cannot try it.
 - A test sign-in does not look at apps behind a front check, nor at `id_token_hint`, nor whether the `client_id` was sent twice. `hallkeep try --sent` says so of both beside the link, and the page does not.
 - Access that was lost with a group or a role, or because the app was closed to an organization, is not named as what ended a sign-in: the log does not say whether it was that. It is told as not known.
+
+**Added for the console (22)**
+
+- *Whether an app gets people in* is on `GET .../apps/{app}`, in the list of apps, and in `hallkeep app show` and `app list`: `sign_ins`, with a `state`. It comes from the function that tells an explanation whether an app works, which now takes many apps at once, so the two cannot disagree. Only the organization that the app belongs to is told, and only who may read the audit log. For anybody else, and when it takes too long to find out, it is null and the app is shown all the same.
+- *The rule:* the latest that counts says it, and what counts is only what no stranger can cause.
+
+  | What happened | What it says |
+  |---|---|
+  | The app was given the tokens of a sign-in, or its front check let somebody in | It gets people in |
+  | It came with somebody's code and a wrong secret, a wrong address or PKCE that did not fit | It does not, at the first one |
+  | It never came for a code, came too late, or came twice with the same | Nothing once: that is a closed tab, or a page that was loaded again. After three sign-ins of that kind, one after the other, it is `not_known` whether the app still works. An app that nobody ever got into has `stopped` with it |
+  | The person signed out meanwhile, or the code was another app's | Nothing |
+  | A wrong request, with or without somebody signed in, or somebody who was given no access | Nothing against an app that ever worked. Of a request the reference is told beside the state |
+
+  | `state` | What it says |
+  |---|---|
+  | `never_tried` | Nobody has come to it |
+  | `works` | The latest that counts got in. `last_at` is when, for the organization's own people. When only people of other organizations got in it is null, as above |
+  | `stopped` | The latest that counts did not get in, with `stopped_since` and the `reference` of the last. Where nobody ever got in, everything that went wrong counts |
+  | `not_known` | Nothing that counts is known since the app was set in another way, or any more, or nothing came of the last three sign-ins |
+
+- *Why it is not known* is `why`, because one reason is usual and another wants a look. `changed`: nobody of the organization got in since the app was set in another way, with `why_since` for when that was. `unfinished`: nothing came of the last sign-ins, with how many (`unfinished`) and since when. `long_ago`: somebody may have got in since, and nothing that is kept says it. It is null for an app that somebody is on their way into for the first time. `changed` is said only when all that was tried since can be seen. An app that is open to other organizations can have let in their people meanwhile; that is not told, so the words are about the organization's own.
+- *Whether anybody ever got in* is `ever_worked`, beside each state. With `stopped` it tells an app that was never set up right from one that worked, and with `not_known` one that nobody opened lately from one that nobody ever got into. It is kept in a table of its own (`apps_that_worked`, migration 0021), because sign-ins go a day after they end and the log is cut. It is written after whoever got in was answered, the first time ever and the first time after the app failed. It says nothing of when. An app from before counts from its next sign-in, or at once when it has an open one.
+- *That an app fails* is kept there too (`went_wrong_at`), and the next sign-in that goes well takes it away. The log alone would say "stopped" of an app that failed once and worked for days after, as soon as those sign-ins are gone.
+- *A change* is only one that signing in rests on: turned on or off, the redirect addresses, the secret, PKCE, the front check and its key, and to whom the app is open. Its title, name and picture are none. When that was is kept with each row that is changed (`set_at`), so nobody who changes one waits for somebody who changes another, and it does not hang on how much else is in the log.
+- *Three sign-ins that the app never came for* are something that somebody else can cause: whoever has a page can send visitors who are signed in to the app's own address, with a `state` that the app refuses. So the state is then `not_known` and never `stopped`, and an explanation still offers no command that makes the app less safe. Only a failure with a real code does that. Until now an app that worked got no such command at all, also when its secret had become wrong.
+- *Whether an address is a verified one* is on `GET /me`, for each organization of the caller: `address_is_verified`, asked of the address that this organization shows of them, as apps are told it (13). It is null for an agent.
+- *Left:* that nobody came for a code is known for a day. After that nothing tells such a sign-in from one that went well and ended. So an app that nobody ever got into is `not_known` then and no longer `stopped`, and one with an older sign-in that is still open says `works` again, until somebody tries it. An app that only ever failed is `never_tried` again when the log is cut. What an app does with a refresh token does not count.
+- *Measured* once, in a debug build, in a Postgres of its own with 500 apps, 1,000,000 entries about them and 50,000 open sign-ins, at a load of about 25: one app took 10 to 24 ms, 200 apps, which are a full page, 49 to 67 ms, and all 500 at once 0.11 to 0.13 s. The migration took 0.36 s.

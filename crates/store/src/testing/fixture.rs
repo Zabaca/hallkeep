@@ -584,6 +584,7 @@ async fn side(
         "INSERT INTO managed (organization_id, kind, object_id, file) VALUES ($1, 'app', $2, 'main')",
         "INSERT INTO approvals (id, organization_id, agent_id, key_id, kind, change, expires_at) VALUES (gen_random_uuid(), $1, $3, $4, 'key_made', '{}', now() + interval '1 day')",
         "INSERT INTO key_apps (organization_id, key_id, app_id) VALUES ($1, $4, $2)",
+        "INSERT INTO apps_that_worked (organization_id, app_id) VALUES ($1, $2)",
         "INSERT INTO not_told (organization_id, app_id, app, job_id, why, since, given_up_at, count) VALUES ($1, gen_random_uuid(), '{\"id\": \"00000000-0000-0000-0000-000000000001\", \"name\": \"gone\", \"title\": \"Gone\"}', gen_random_uuid(), 'It is silent.', now(), 'infinity', 1)",
     ] {
         // Postgres wants to know the type of a parameter that a statement leaves out.

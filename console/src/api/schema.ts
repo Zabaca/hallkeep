@@ -1185,9 +1185,13 @@ export interface components {
             notes: components["schemas"]["Note"][];
             settings: components["schemas"]["Settings"];
         };
+        /** @description An app, with how signing in to it goes. */
+        AppListed: components["schemas"]["App"] & {
+            sign_ins: components["schemas"]["AppSignIns"] | null;
+        };
         /** @description Part of a list. */
-        AppList: {
-            items: components["schemas"]["App"][];
+        AppListedList: {
+            items: components["schemas"]["AppListed"][];
             /**
              * @description Send this as `after`, just as it is, to go on. Null when there is nothing after these.
              * @example null
@@ -1308,6 +1312,62 @@ export interface components {
             title?: string;
         };
         /**
+         * @description Whether an app gets people in, as it is set now. The latest that counts says it. An explanation goes by
+         *     the same.
+         */
+        AppSignIns: {
+            /**
+             * @description Whether anybody ever got in, however it was set then and however long ago that was. With
+             *     `stopped` it tells an app that was never set up right from one that worked.
+             * @example true
+             */
+            ever_worked: boolean;
+            /**
+             * Format: date-time
+             * @description When it last got somebody of this organization in. Null in every other state, and for an app that
+             *     works and got only people of other organizations in.
+             * @example 2027-01-10T09:30:00Z
+             */
+            last_at: string | null;
+            /**
+             * @description Of the last that went wrong, for `GET .../explanation?reference=`. Beside `works` and `not_known` it
+             *     is something that anyone can have sent in the app's name, and says nothing against it. Null when
+             *     nothing went wrong, and when the app was sent somebody and never came for them: then ask by the
+             *     person.
+             * @example null
+             */
+            reference: string | null;
+            state: components["schemas"]["AppSignInsState"];
+            /**
+             * Format: date-time
+             * @description Since when nobody got in. Null in every other state.
+             * @example null
+             */
+            stopped_since: string | null;
+            /**
+             * Format: int32
+             * @description With `unfinished` how many sign-ins, of the last ones that are looked at. Otherwise null.
+             * @example null
+             */
+            unfinished: number | null;
+            why: components["schemas"]["WhyAppSignInsNotKnown"] | null;
+            /**
+             * Format: date-time
+             * @description With `changed` when that was, and with `unfinished` when the first of them was. Otherwise null.
+             * @example null
+             */
+            why_since: string | null;
+        };
+        /**
+         * @description `never_tried`: nobody has come to it yet. `works`: it got somebody in since it was last set in another
+         *     way, and nothing that counts went wrong since. `stopped`: an app that worked came with somebody's code
+         *     and could not use it, and nobody got in since. Without `ever_worked` nobody ever got in, and whatever
+         *     went wrong counts. `not_known`: nothing that counts is known since it was set in another way, or any more.
+         *     `why` says which.
+         * @enum {string}
+         */
+        AppSignInsState: "never_tried" | "works" | "stopped" | "not_known";
+        /**
          * @description An app to add.
          * @example {
          *       "name": "grafana-prod",
@@ -1368,6 +1428,7 @@ export interface components {
              * @example hallkeep.toml
              */
             set_by_file: string | null;
+            sign_ins: components["schemas"]["AppSignIns"] | null;
         };
         /** @description Where each kind of proxy asks, at the address by which it reaches Hallkeep. */
         AsksAt: {
@@ -2185,6 +2246,12 @@ export interface components {
         };
         /** @description An organization, and the caller in it. */
         MyOrganization: {
+            /**
+             * @description Whether the address that the organization shows of the caller is known to be theirs. Only then is
+             *     an app told it, and some apps let nobody in without one. Null for an agent, and when `role` is.
+             * @example null
+             */
+            address_is_verified: boolean | null;
             /**
              * Format: uuid
              * @description The caller's own id here: that of the agent, or of the person's place in the organization.
@@ -3035,6 +3102,13 @@ export interface components {
             name: string;
             title: string;
         };
+        /**
+         * @description `changed`: nobody of this organization got in since the app was set in another way, which is usual.
+         *     `long_ago`: somebody may have, and nothing that is kept says it any more. `unfinished`: at least the last
+         *     three sign-ins were begun and nothing came of them, which wants a look.
+         * @enum {string}
+         */
+        WhyAppSignInsNotKnown: "changed" | "long_ago" | "unfinished";
     };
     responses: {
         /**
@@ -3214,6 +3288,7 @@ export interface operations {
                      *       "kind": "agent",
                      *       "organizations": [
                      *         {
+                     *           "address_is_verified": null,
                      *           "caller_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5f",
                      *           "caller_name": "deploy-agent",
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -3611,6 +3686,16 @@ export interface operations {
                      *             ],
                      *             "tell_sign_out_address": null
                      *           },
+                     *           "sign_ins": {
+                     *             "ever_worked": true,
+                     *             "last_at": "2027-01-10T09:30:00Z",
+                     *             "reference": null,
+                     *             "state": "never_tried",
+                     *             "stopped_since": null,
+                     *             "unfinished": null,
+                     *             "why": "changed",
+                     *             "why_since": null
+                     *           },
                      *           "title": "Grafana",
                      *           "version": 1
                      *         }
@@ -3618,7 +3703,7 @@ export interface operations {
                      *       "next": null
                      *     }
                      */
-                    "application/json": components["schemas"]["AppList"];
+                    "application/json": components["schemas"]["AppListedList"];
                 };
             };
             default: components["responses"]["Problem"];
@@ -3972,6 +4057,16 @@ export interface operations {
                      *         "token_address": "https://login.example.com/oauth/token",
                      *         "userinfo_address": "https://login.example.com/oauth/userinfo"
                      *       },
+                     *       "sign_ins": {
+                     *         "ever_worked": true,
+                     *         "last_at": "2027-01-10T09:30:00Z",
+                     *         "reference": null,
+                     *         "state": "never_tried",
+                     *         "stopped_since": null,
+                     *         "unfinished": null,
+                     *         "why": "changed",
+                     *         "why_since": null
+                     *       },
                      *       "title": "Grafana",
                      *       "version": 1
                      *     }
@@ -4136,6 +4231,16 @@ export interface operations {
                      *         "sign_out_address": "https://login.example.com/oauth/sign-out",
                      *         "token_address": "https://login.example.com/oauth/token",
                      *         "userinfo_address": "https://login.example.com/oauth/userinfo"
+                     *       },
+                     *       "sign_ins": {
+                     *         "ever_worked": true,
+                     *         "last_at": "2027-01-10T09:30:00Z",
+                     *         "reference": null,
+                     *         "state": "never_tried",
+                     *         "stopped_since": null,
+                     *         "unfinished": null,
+                     *         "why": "changed",
+                     *         "why_since": null
                      *       },
                      *       "title": "Grafana",
                      *       "version": 1
