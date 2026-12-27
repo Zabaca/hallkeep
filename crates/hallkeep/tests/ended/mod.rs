@@ -916,6 +916,69 @@ async fn an_app_is_told_of_an_end_until_it_has_heard_it() {
     assert!(!log.contains("eyJ") && !log.contains(id["sub"].as_str().unwrap()));
 }
 
+/// The report on somebody who left follows the program as it tells the app of them.
+#[tokio::test]
+async fn whoever_left_is_reported_on_as_the_app_is_told() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    let app = connect_offline(&server, "Wiki", true).await;
+    let told = Told::default();
+    let there = told.listen().await;
+    tell_at(&server, &app, &format!("{there}/wiki")).await;
+    let here = "/api/v1/organizations/northwind-dental";
+    let sam = json!({ "address": "sam@example.com", "send": false });
+    let made = owner
+        .post(&format!("{here}/invitations"), &sam)
+        .await
+        .json();
+    let link = made["link"]
+        .as_str()
+        .unwrap()
+        .strip_prefix(ISSUER)
+        .unwrap()
+        .to_owned();
+    let mut sam = server.browser();
+    let joined = sam
+        .make(&link, json!({ "name": "Sam Ito" }), &mut Passkey::new())
+        .await;
+    assert_eq!(joined.status, 200, "{}", joined.body);
+    let id = "SELECT id FROM memberships WHERE name = 'Sam Ito'";
+    let id = server.database.value(id).await;
+    let access = json!({ "app": app.id, "person": id });
+    let given = owner.post(&format!("{here}/access"), &access).await;
+    assert_eq!(given.status, 201, "{}", given.body);
+    let tokens = app.open(&server, &mut sam).await;
+    // Their owner is signed in there too, and stays so.
+    let owners = app.open(&server, &mut owner).await;
+
+    told.answer.store(500, Ordering::SeqCst);
+    let left = owner.delete(&format!("{here}/people/{id}")).await.json();
+    let telling = json!({ "state": "telling", "at": null, "why": null });
+    assert_eq!(left["apps"][0]["sign_ins"], telling, "{left}");
+    assert!(left["apps"][0]["last_opened_at"].is_string(), "{left}");
+    let refused = app.refresh(&server, &tokens["refresh_token"], &[]).await;
+    assert_eq!(refused.status, 400, "{}", refused.body);
+    let path = format!("{here}/people/{id}/departure");
+    let mut reaches = async |state: &str, why: &str| {
+        for _ in 0..1000 {
+            let now = owner.get(&path).await.json()["apps"][0]["sign_ins"].clone();
+            let says = now["why"].as_str().unwrap_or_default();
+            if now["state"] == state && says.contains(why) {
+                return now;
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+        panic!("it was never {state}");
+    };
+    reaches("telling", "500 Internal Server Error").await;
+    until_value(&server, "SELECT count(*) FROM silent_lines", "1").await;
+    told.answer.store(200, Ordering::SeqCst);
+    server.database.run(NOW).await;
+    let now = reaches("told", "").await;
+    assert!(now["at"].is_string() && now["why"].is_null(), "{now}");
+    app.next(&server, &owners).await;
+}
+
 /// What an app says about one sign-in, or that it was not there, is no reason not to tell it of the
 /// next. Nothing here is hurried on by hand.
 #[tokio::test]

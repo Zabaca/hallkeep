@@ -30,6 +30,10 @@ const them = {
     keys: (agents: string) => `Making new keys for what runs with those of ${agents}.`,
     files: (files: string) =>
       `Taking them out of ${files}: its next plan is refused while it names them.`,
+    planned: (files: string) =>
+      `Taking them out of ${files} before a text that names them is applied.`,
+    unknown: (files: string) =>
+      `Looking in ${files} for them: Hallkeep does not know who is named there.`,
   },
   ask: (name: string) => `End ${name}'s membership now?`,
   yes: (name: string) => `Yes, end ${name}'s membership`,
@@ -66,6 +70,10 @@ const you: typeof them = {
     keys: (agents) => `Somebody has to make new keys for what runs with those of ${agents}.`,
     files: (files) =>
       `Somebody has to take you out of ${files}: its next plan is refused while it names you.`,
+    planned: (files) =>
+      `Somebody has to take you out of ${files} before a text that names you is applied.`,
+    unknown: (files) =>
+      `Somebody has to look in ${files} for you: Hallkeep does not know who is named there.`,
   },
   ask: () => "End your membership now?",
   yes: () => "Yes, end my membership",
@@ -96,4 +104,5 @@ export const words = {
   no: "No, not yet",
   gone: (when: string) => `They left already, ${when}.`,
   report: "See what is left to do",
+  kept: "I have kept it, go on",
 } as const;

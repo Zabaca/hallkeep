@@ -196,7 +196,7 @@ impl AppRole {
 }
 
 /// One time that access was given, as one of the people it reaches has it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Given {
     pub id: AccessId,
     /// The group they have it through. None when it was given to them.

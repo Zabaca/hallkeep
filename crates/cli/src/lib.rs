@@ -6,6 +6,7 @@
 mod approvals;
 mod commands;
 mod config_files;
+mod departures;
 mod explain;
 mod front_check;
 mod organization;
