@@ -2088,6 +2088,8 @@ async fn joining_takes_a_sign_in_from_a_moment_ago() {
     server.database.run(old).await;
     let page = browser.get(&link).await;
     assert!(page.body.contains("Sign in again to join"));
+    // Signing in again would lose what was typed, so the names are asked afterwards.
+    assert!(!page.body.contains("given_name"), "{}", page.body);
     let to = press_join(&mut browser, &link, &page).await.onward();
     assert!(to.starts_with("/sign-in?request="), "{to}");
     assert_eq!(count(&server, "memberships").await, "1");

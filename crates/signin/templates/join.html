@@ -21,7 +21,7 @@
 <p class="hint">Each of these gets somebody in as you. What you do not tick stops working.{% if keeps_passkey %} The passkey you just used stays.{% endif %}</p>
 {% for row in &asks %}<input type="hidden" name="asked-{{ row.key }}" value="yes"><label><input type="checkbox" name="mine-{{ row.key }}" value="yes"{% if row.is_ticked %} checked{% endif %}><span><b class="address">{{ row.what }}</b><small>{{ row.more }}</small></span></label>
 {% endfor %}</fieldset>
-{% endif %}{% include "name_parts.html" %}
+{% endif %}{% if !signs_in_first %}{% include "name_parts.html" %}{% endif %}
 {% if is_elsewhere %}<p class="hint">On your other devices you sign in again.</p>
 {% endif %}<div class="stack"><button class="b yes">{% if signs_in_first %}Sign in again to join{% else %}Join as {{ name }}{% endif %}</button></div></form>
 {% endif %}<details class="other">
