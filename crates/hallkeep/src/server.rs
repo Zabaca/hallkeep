@@ -67,7 +67,7 @@ const READY_LIMIT: Duration = Duration::from_secs(2);
 /// How long a page waits for a lost database. Someone is looking at it.
 const PAGE_PATIENCE: Duration = Duration::from_secs(3);
 
-/// Everything Hallkeep answers. `sends_mail` says whether the installation has a mail server.
+/// Everything Hallkeep answers.
 pub fn router(
     store: &Store,
     address: PublicAddress,

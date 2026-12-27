@@ -1606,7 +1606,7 @@ pub(crate) mod tests {
 
     use hallkeep_core::{
         AppChange, Decision, EntryFilter, GrantFilter, Holder, JobId, Management, Means, Missing,
-        NewKey, NewMeans, NewPasskey, NotAllowed, Reason, RecoverWith, decide_access,
+        NewKey, NewMeans, NewPasskey, NotAllowed, Reason, RecoverWith, Sessions, decide_access,
         decide_inside,
     };
     use time::Duration;
@@ -2068,6 +2068,45 @@ pub(crate) mod tests {
         let entries = store.entries(&operator, &kinds, page()).await.unwrap();
         assert_eq!(entries.items.len(), 2, "what was refused is not in the log");
         assert!(entries.items[1].details.contains("passkey, password"));
+    }
+
+    /// Refusal R19: an owner who came by the organization's own outside login can have it take nothing else.
+    /// For anybody else that would shut the owners out, as far as is known.
+    #[tokio::test]
+    async fn an_owner_who_came_by_the_outside_login_may_leave_it_as_the_only_way() {
+        use Method::{OutsideLogin, Passkey};
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        break_rules(&fixture, a, r#"{"methods": ["passkey", "outside_login"]}"#).await;
+        let outside = SignedInBy::OutsideLogin(a.organization);
+        let only_outside = methods(&[OutsideLogin]);
+        for (role, by, may) in [
+            (Role::Admin, outside, false),
+            (Role::Owner, SignedInBy::Passkey, false),
+            (Role::Owner, outside, true),
+        ] {
+            set_roles(&fixture, a, &a.admin, &[role]).await;
+            if role == Role::Admin {
+                set_roles(&fixture, a, &a.member, &[Role::Owner]).await;
+            } else {
+                set_roles(&fixture, a, &a.member, &[]).await;
+            }
+            let person = a.admin.person;
+            let cookie = [80 + u8::from(may); 32];
+            fixture.database.run("DELETE FROM sessions").await;
+            let session = store.start_session(person, by, cookie, now()).await;
+            let session = session.unwrap().unwrap();
+            let inside = decide_inside(store, person, a.organization, session, now()).await;
+            let inside = inside.unwrap().unwrap();
+            let changed = store
+                .change_rules(&inside, None, &only_outside, now())
+                .await;
+            let what = format!("{role:?} {by:?}");
+            assert_eq!(changed.is_ok(), may, "{what} {changed:?}");
+        }
+        let rules = store.sign_in_rules(&Acting::operator(a.organization)).await;
+        let rules = rules.unwrap().rules;
+        assert!(!rules.methods.contains(&Passkey) && rules.methods.contains(&OutsideLogin));
     }
 
     /// Refusal R19: a code that nobody sends lets no owner in, and neither does a password that there is no

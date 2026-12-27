@@ -9,3 +9,6 @@
   padding-block: var(--space-1);
   font-weight: 650;
 }
+.home-list {
+  margin-block-start: var(--space-5);
+}

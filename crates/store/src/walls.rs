@@ -25,6 +25,7 @@ app_organizations | siud | s    |      |      | find_app s
 app_sessions      | su   | siu  | su   |      | find_token s, upkeep sd
 approvals         | siu  |      |      |      |
 apps              | siud | s    |      |      | find_app s
+apps_that_worked  | siu  |      |      |      | find_token s
 audit_log         | si   | i    | i    |      | operator si, upkeep si
 audit_log_about   | si   | i    | i    |      |
 auth_codes        | su   | siu  | su   |      | find_token s

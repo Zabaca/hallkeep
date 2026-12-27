@@ -1195,6 +1195,77 @@ mod tests {
         assert_eq!(database.value(forced).await, "true");
     }
 
+    /// The sign-ins that there are tell it of the apps that were there before.
+    #[tokio::test]
+    async fn an_app_that_works_when_it_is_first_kept_is_known_to_have_worked() {
+        let login = TestLogin::create("").await;
+        let database = TestDatabase::create_for(&login).await;
+        let url = database.url_as(&login);
+        migrate_before(21, &url).await;
+        let [organization, issuer] = [(); 2].map(|()| uuid::Uuid::now_v7());
+        let mut rows = format!(
+            "SET session_replication_role = replica; SET search_path = hallkeep;
+            INSERT INTO issuers (id, origin, passkey_domain)
+                VALUES ('{issuer}', 'https://login.example.com', 'login.example.com');
+            INSERT INTO organizations (id, name, title) VALUES ('{organization}', 'org', 'Org');"
+        );
+        // Whether its sign-in is over, and its code, which goes some time after it was used.
+        for (name, ended, code) in [
+            ("came", "NULL", Some("now()")),
+            ("came-long-ago", "NULL", None),
+            ("never-came", "NULL", Some("NULL")),
+            ("over", "now()", None),
+        ] {
+            let [app, sign_in, someone] = [(); 3].map(|()| uuid::Uuid::now_v7());
+            rows += &format!(
+                "INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                    VALUES ('{app}', '{organization}', '{issuer}', '{name}', '{name}');
+                INSERT INTO app_sessions (id, organization_id, app_id, membership_id, person_id,
+                    issuer_id, auth_time, methods, ended_at)
+                    VALUES ('{sign_in}', '{organization}', '{app}', '{someone}', '{someone}',
+                        '{issuer}', now(), '{{passkey}}', {ended});"
+            );
+            if name == "came" {
+                rows += &format!(
+                    "INSERT INTO oidc_connections (organization_id, app_id, client_id, redirect_addresses)
+                    VALUES ('{organization}', '{app}', '{name}', '{{https://a.example.com/}}');"
+                );
+            }
+            if let Some(used) = code {
+                rows += &format!(
+                    "INSERT INTO auth_codes (hash, organization_id, person_id, app_id, app_session_id,
+                        redirect_address, scopes, expires_at, used_at)
+                    VALUES (pg_catalog.sha256('{name}'::bytea), '{organization}', '{someone}', '{app}',
+                        '{sign_in}', 'https://a.example.com/', '{{openid}}', now(), {used});"
+                );
+            }
+        }
+        rows += "UPDATE apps SET created_at = '2027-01-01';
+            INSERT INTO audit_log (id, organization_id, actor, kind, at, details)
+            SELECT gen_random_uuid(), organization_id, 'person', kind, day::timestamptz,
+                jsonb_build_object('app', jsonb_build_object('id', id))
+            FROM apps, (VALUES ('app_changed', '2027-01-02'), ('proxy_key_made', '2027-01-03'),
+                ('app_opened', '2027-01-04')) AS log (kind, day)
+            WHERE name = 'came';";
+        superuser(&database, rows).await;
+        open(&url).await.unwrap();
+        let worked = "SELECT string_agg(a.name, ' ' ORDER BY a.name)
+            FROM apps_that_worked w JOIN apps a ON a.id = w.app_id";
+        assert_eq!(database.value(worked).await, "came came-long-ago");
+        // When it was set as it is, as far as the log has it.
+        let set_at = "SELECT string_agg(DISTINCT concat_ws(' ', a.name = 'came', a.set_at::date,
+                c.set_at::date), ', ')
+            FROM apps a LEFT JOIN oidc_connections c ON c.app_id = a.id";
+        assert_eq!(
+            database.value(set_at).await,
+            "f 2027-01-01, t 2027-01-03 2027-01-03"
+        );
+        let forced = "SELECT bool_and(relforcerowsecurity) FROM pg_class
+            WHERE relname IN ('apps', 'app_sessions', 'auth_codes', 'apps_that_worked',
+                'oidc_connections', 'front_checks', 'audit_log')";
+        assert_eq!(database.value(forced).await, "true");
+    }
+
     /// Whoever sets up may own the tables without being let past their walls.
     #[tokio::test]
     async fn a_log_from_before_can_be_asked_for_what_it_is_about() {
