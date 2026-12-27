@@ -503,7 +503,7 @@ pub trait Jobs: Storage {
     /// The same for the letters that anybody can ask for, which [`Jobs::take_jobs`] leaves alone: so many
     /// at most. What was never tried goes first, and only what that leaves is for those that failed before,
     /// since one to an address that nobody has never fails. Of those that wait it is one from each network
-    /// or person in turn, the oldest first.
+    /// or person in turn, and whoever had theirs goes behind all that did not.
     fn take_letters(
         &self,
         most: usize,

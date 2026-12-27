@@ -1702,7 +1702,7 @@ async fn a_thousand_requests_in_a_minute_are_one_write_over_two_copies() {
             END $$;
         DO $$ DECLARE t text; BEGIN
             FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = 'hallkeep'
-                AND tablename NOT IN ('jobs', 'signing_keys', 'silent_lines')
+                AND tablename NOT IN ('jobs', 'last_turns', 'signing_keys', 'silent_lines')
             LOOP EXECUTE format('CREATE TRIGGER counted AFTER INSERT OR UPDATE OR DELETE
                 ON hallkeep.%I FOR EACH ROW EXECUTE FUNCTION public.count_one()', t);
             END LOOP; END $$";

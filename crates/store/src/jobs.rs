@@ -39,12 +39,13 @@ const KINDS: [&str; 5] = [
     "send_own_mail",
 ];
 
-/// A letter that anybody can ask for, as the index has it that they are found by.
-const WAITING_LETTER: &str =
-    "j.done_at IS NULL AND j.kind IN ('send_code', 'send_recovery') AND j.tried";
-/// Several copies of the program can take letters at the same moment, and each passes over what another
-/// has just taken. So each looks at as many as so many copies take.
-const COPIES: i64 = 4;
+/// A letter that anybody can ask for, as the indexes have it that they are found by.
+const WAITING_LETTER: &str = "j.done_at IS NULL AND j.kind IN ('send_code', 'send_recovery')";
+/// How many letters get their turn at once. It is far more than are asked for in a second, and little enough
+/// for one statement.
+const TURNS_AT_ONCE: i64 = 5000;
+/// Held by the copy of the program that gives turns, until it has taken its letters.
+const TURNS_LOCK: &str = "SELECT pg_advisory_xact_lock(hashtextextended('turns of letters', 0))";
 
 impl<S> Tx<S> {
     /// Queues work with the change that it follows from. The same work, by its key, waits only
@@ -218,12 +219,8 @@ impl Jobs for Store {
                 .bind(lines)
                 .execute(tx.connection())
                 .await?;
-            sqlx::query("UPDATE recovery_links SET sent_at = $2 WHERE token_hash = ANY ($1)")
-                .bind(links)
-                .bind(now)
-                .execute(tx.connection())
-                .await?;
             // Those that the same job sent before end here: whoever asked once has one link that works.
+            // They come first, as where a recovery ends all links of a person, or each could wait for the other.
             sqlx::query(
                 "UPDATE recovery_links SET used_at = $2 WHERE used_at IS NULL AND token_hash = ANY (ARRAY(
                     SELECT before.token_hash FROM recovery_links sent
@@ -235,6 +232,11 @@ impl Jobs for Store {
             .bind(now)
             .execute(tx.connection())
             .await?;
+            sqlx::query("UPDATE recovery_links SET sent_at = $2 WHERE token_hash = ANY ($1)")
+                .bind(links)
+                .bind(now)
+                .execute(tx.connection())
+                .await?;
             Ok((tx, ()))
         })
         .await
@@ -488,41 +490,23 @@ impl Tx<System> {
         Ok(rows)
     }
 
-    /// Takes so many letters that anybody can ask for: see [`Jobs::take_letters`]. It goes from each network
-    /// to the next, and reads as many of each as could be taken, however many wait there.
+    /// Takes so many letters that anybody can ask for: see [`Jobs::take_letters`].
     async fn take_in_turn(&mut self, most: i64, now: OffsetDateTime) -> Result<Vec<PgRow>> {
         self.follow_indexes().await?;
+        self.give_turns(now).await?;
+        // A copy of an older version takes them by their line, so one with a turn can be on its way.
         let sql = format!(
-            "WITH RECURSIVE asked AS (
-                SELECT own.tried, (SELECT j.came_from FROM jobs j
-                    WHERE {WAITING_LETTER} = own.tried ORDER BY j.came_from LIMIT 1) AS came_from
-                FROM (VALUES (0), (1)) AS own (tried)
-                UNION ALL
-                SELECT asked.tried, (SELECT j.came_from FROM jobs j
-                    WHERE {WAITING_LETTER} = asked.tried AND j.came_from > asked.came_from
-                    ORDER BY j.came_from LIMIT 1)
-                FROM asked WHERE asked.came_from IS NOT NULL),
-            due AS (
-                SELECT asked.tried, first.id, first.next_at, row_number() OVER (
-                    PARTITION BY asked.tried, asked.came_from ORDER BY first.next_at, first.id) AS turn
-                FROM asked CROSS JOIN LATERAL (SELECT j.id, j.next_at FROM jobs j
-                    WHERE {WAITING_LETTER} = asked.tried AND j.came_from = asked.came_from
-                        AND j.next_at <= $1
-                    ORDER BY j.next_at, j.id LIMIT $2 * $3) first),
-            in_turn AS (SELECT ARRAY(
-                SELECT id FROM due ORDER BY tried, turn, next_at, id LIMIT $2 * $3) AS ids)
-            UPDATE jobs SET attempts = attempts + 1, next_at = $1 + $4 WHERE id = ANY (ARRAY(
-                SELECT j.id FROM jobs j WHERE j.id = ANY ((SELECT ids FROM in_turn)::uuid[])
-                    AND j.done_at IS NULL AND j.next_at <= $1
-                ORDER BY array_position((SELECT ids FROM in_turn), j.id) LIMIT $2
-                FOR NO KEY UPDATE SKIP LOCKED))
+            "UPDATE jobs SET attempts = attempts + 1, next_at = $1 + $3, turn = NULL
+            WHERE id = ANY (ARRAY(
+                SELECT j.id FROM jobs j
+                WHERE {WAITING_LETTER} AND j.turn IS NOT NULL AND j.next_at <= $1
+                ORDER BY j.tried, j.turn, j.next_at, j.id LIMIT $2 FOR NO KEY UPDATE SKIP LOCKED))
             RETURNING id, organization_id, person_id, kind, app_id, data, sealed, attempts,
                 refusals, unsure, created_at, line"
         );
         let rows = sqlx::query(AssertSqlSafe(sql))
             .bind(now)
             .bind(most)
-            .bind(COPIES)
             .bind(TAKEN_FOR)
             .fetch_all(self.connection())
             .await?;
@@ -534,6 +518,59 @@ impl Tx<System> {
             .execute(self.connection())
             .await?;
         Ok(rows)
+    }
+
+    /// Gives a turn to each letter whose time has come: the one after the last that the same place was given,
+    /// and none before the turn that goes out now. So whoever comes later waits for one letter of each other
+    /// place at most. It is done here and not where a letter is asked for: there it would be one thing more
+    /// that takes its time, and many asks at once would get the same turn.
+    async fn give_turns(&mut self, now: OffsetDateTime) -> Result<()> {
+        // Postgres takes what comes out of a step for a row or two, and would go through all of it for each.
+        sqlx::query("SELECT set_config('enable_nestloop', 'off', true)")
+            .execute(self.connection())
+            .await?;
+        sqlx::query(TURNS_LOCK).execute(self.connection()).await?;
+        // What is left of each kind of turns when nothing waits is over as well.
+        let first = format!(
+            "SELECT (SELECT j.turn FROM jobs j
+                WHERE {WAITING_LETTER} AND j.turn IS NOT NULL AND j.tried = own.tried
+                ORDER BY j.turn LIMIT 1)
+            FROM (VALUES (0), (1)) AS own (tried) ORDER BY own.tried"
+        );
+        let first: Vec<Option<i64>> = sqlx::query_scalar(AssertSqlSafe(first))
+            .fetch_all(self.connection())
+            .await?;
+        sqlx::query(
+            "DELETE FROM last_turns WHERE turn < coalesce(($1::bigint[])[tried + 1], turn + 1)",
+        )
+        .bind(&first)
+        .execute(self.connection())
+        .await?;
+        let give = format!(
+            "WITH new AS MATERIALIZED (
+                SELECT j.id, j.tried, j.came_from, j.next_at FROM jobs j
+                WHERE {WAITING_LETTER} AND j.turn IS NULL AND j.next_at <= $1
+                ORDER BY j.next_at, j.id LIMIT $3 FOR NO KEY UPDATE SKIP LOCKED),
+            given AS MATERIALIZED (
+                SELECT new.id, new.tried, new.came_from,
+                    greatest(last.turn + 1, ($2::bigint[])[new.tried + 1], 1) - 1 + row_number() OVER (
+                        PARTITION BY new.tried, new.came_from ORDER BY new.next_at, new.id) AS turn
+                FROM new LEFT JOIN last_turns last
+                    ON last.tried = new.tried AND last.came_from = new.came_from),
+            kept AS (
+                INSERT INTO last_turns (tried, came_from, turn)
+                SELECT tried, came_from, max(turn) FROM given GROUP BY tried, came_from
+                ON CONFLICT (tried, came_from) DO UPDATE SET turn = excluded.turn)
+            UPDATE jobs SET turn = given.turn FROM given
+            WHERE jobs.id = given.id AND jobs.id = ANY (ARRAY(SELECT id FROM given))"
+        );
+        sqlx::query(AssertSqlSafe(give))
+            .bind(now)
+            .bind(&first)
+            .bind(TURNS_AT_ONCE)
+            .execute(self.connection())
+            .await?;
+        Ok(())
     }
 
     /// What was taken. One that this version cannot read is given up.
@@ -1788,7 +1825,11 @@ mod tests {
 
     /// Asks for a recovery link from a network, each time for another address.
     async fn ask_from(store: &Store, network: u8, count: usize) -> Vec<JobId> {
-        let from = Some(CameFrom(IpAddr::from([198, 51, 100, network])));
+        ask_at(store, IpAddr::from([198, 51, 100, network]), count).await
+    }
+
+    async fn ask_at(store: &Store, address: IpAddr, count: usize) -> Vec<JobId> {
+        let from = Some(CameFrom(address));
         let mut asked = Vec::new();
         for _ in 0..count {
             let id = JobId::new();
@@ -1828,6 +1869,99 @@ mod tests {
         // Whoever is there has all the places.
         let rest = store.take_letters(10, now()).await.unwrap();
         assert_eq!(ids(&rest), flood[5..15].iter().copied().collect());
+    }
+
+    /// In which second a letter is taken, when so many are taken in each.
+    async fn second_of(store: &Store, own: JobId, most: usize) -> usize {
+        for second in 1..=100 {
+            if ids(&store.take_letters(most, now()).await.unwrap()).contains(&own) {
+                return second;
+            }
+        }
+        panic!("It is not taken.");
+    }
+
+    /// A network that had its turn goes behind all that did not, however many wait: whoever comes later
+    /// waits for one letter of each at most.
+    #[tokio::test]
+    async fn whoever_comes_later_waits_for_one_letter_of_each_network_at_most() {
+        for (networks, most, longest) in
+            [(24, 25, 1), (26, 25, 2), (60, 25, 3), (3, 1, 4), (1, 1, 2)]
+        {
+            let fixture = Fixture::create().await;
+            let store = &fixture.store;
+            for network in 0..networks {
+                ask_from(store, network, 4).await;
+            }
+            // Before anything went out, and in the middle of it.
+            for network in [200, 201] {
+                let own = ask_from(store, network, 1).await[0];
+                let second = second_of(store, own, most).await;
+                assert!(
+                    second <= longest,
+                    "{networks} networks, {most} a second: {second}"
+                );
+            }
+        }
+    }
+
+    /// The same while each network asks for more every second, for a first letter and for the second that
+    /// its own network waits for.
+    #[tokio::test]
+    async fn a_flood_that_goes_on_keeps_nobody_waiting() {
+        let fixture = Fixture::create().await;
+        let store = &fixture.store;
+        for network in 0..6 {
+            ask_from(store, network, 5).await;
+        }
+        let mut own = Vec::new();
+        for second in 0..20 {
+            if second == 5 {
+                own = ask_from(store, 200, 2).await;
+            }
+            for network in 0..6 {
+                ask_from(store, network, 1).await;
+            }
+            let taken = ids(&store.take_letters(2, now()).await.unwrap());
+            own.retain(|one| !taken.contains(one));
+            // Seven networks, two letters a second: a round is over in four.
+            assert!(second < 5 + 4 || own.len() < 2, "second {second}");
+            assert!(second < 5 + 8 || own.is_empty(), "second {second}");
+        }
+    }
+
+    /// Whoever has one address of IPv6 often has 65,536 networks of it.
+    #[tokio::test]
+    async fn all_networks_of_one_site_have_one_turn() {
+        let fixture = Fixture::create().await;
+        let store = &fixture.store;
+        let address = |site, network| IpAddr::from([0x2001, 0xdb8, site, network, 0, 0, 0, 1u16]);
+        for network in 0..30 {
+            ask_at(store, address(1, network), 1).await;
+        }
+        let own = ask_at(store, address(2, 0), 1).await[0];
+        assert_eq!(second_of(store, own, 2).await, 1);
+    }
+
+    /// Letters that failed, all of whose time has come, go out in turn as well.
+    #[tokio::test]
+    async fn letters_that_failed_go_out_in_turn_by_network() {
+        let fixture = Fixture::create().await;
+        let store = &fixture.store;
+        for network in [1, 2, 3] {
+            ask_from(store, network, 10).await;
+        }
+        let own = ask_from(store, 200, 1).await[0];
+        for job in store.take_letters(31, now()).await.unwrap() {
+            let failed = store.job_failed(&job, Met::Refusal, "Why.", now()).await;
+            assert!(failed.unwrap().unwrap().again_at.is_some());
+        }
+        let later = now() + Duration::hours(1);
+        let mut taken = BTreeSet::new();
+        for _ in 0..2 {
+            taken.extend(ids(&store.take_letters(2, later).await.unwrap()));
+        }
+        assert!(taken.contains(&own));
     }
 
     /// A letter to an address that nobody has never fails. So one that failed, which somebody has, takes no
@@ -1910,7 +2044,8 @@ mod tests {
         assert_eq!(fixture.database.value(open).await, "1");
     }
 
-    /// Whatever Postgres counted last. It looks once at each network, and at no more of each than it takes.
+    /// Whatever Postgres counted last. Each letter is read when it gets its turn and when it is taken, and
+    /// all others are left alone.
     #[tokio::test]
     async fn to_take_letters_reads_no_more_the_more_wait() {
         let mut fixture = Fixture::create().await;
@@ -1918,16 +2053,29 @@ mod tests {
             SELECT gen_random_uuid(), 'send_recovery', '{\"started\": null}', n || ' ' || m,
                 sha256(m::text::bytea) FROM generate_series(1, 500) n, generate_series(1, 20) m";
         fixture.database.run(fill).await;
+        let without_turn = "SELECT count(*) FROM jobs
+            WHERE turn IS NULL AND attempts = 0 AND key LIKE '% %' AND kind = 'send_recovery'";
+        for left in ["5000", "0"] {
+            assert!(
+                fixture
+                    .store
+                    .take_letters(0, now())
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+            assert_eq!(fixture.database.value(without_turn).await, left);
+        }
         for (rows, pages) in [(0, 0), (1_000_000, 50_000)] {
             fixture.count_as(rows, pages, pages).await;
+            ask_from(&fixture.store, 1, 10).await;
             let before = fixture.rows_read("jobs").await;
             assert_eq!(
                 fixture.store.take_letters(25, now()).await.unwrap().len(),
                 25
             );
             let read = fixture.rows_read("jobs").await - before;
-            // Of 10,000: a hundred of each network at most, which are looked at twice.
-            assert!(read < 5_000, "{rows} rows counted: read {read}");
+            assert!(read < 200, "{rows} rows counted: read {read}");
             let before = fixture.rows_read("jobs").await;
             assert!(
                 fixture

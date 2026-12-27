@@ -264,6 +264,13 @@ impl Fixture {
 
         insert(
             &mut db,
+            sqlx::query("INSERT INTO last_turns (tried, came_from, turn) VALUES (0, $1, 1)")
+                .bind(hash().to_vec()),
+        )
+        .await;
+
+        insert(
+            &mut db,
             sqlx::query("INSERT INTO removed_apps (app_id) VALUES ($1)").bind(Uuid::now_v7()),
         )
         .await;

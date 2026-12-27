@@ -2211,6 +2211,9 @@ impl Subscriber for Statements {
 /// is somebody. That it takes as long says a clock, and this says that it is the same.
 #[tokio::test]
 async fn as_much_is_done_for_an_address_that_nobody_has() {
+    // While there is one subscriber alone, `tracing` asks only the thread that logs something first whether
+    // anybody wants it, and keeps the answer. That can be the thread of another test.
+    let _others = [(); 2].map(|()| tracing::Dispatch::new(Statements::default()));
     let fixture = Fixture::create().await;
     let store = &fixture.store;
     let asked = async |address: &str| {

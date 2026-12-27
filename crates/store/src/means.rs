@@ -24,7 +24,7 @@ use crate::manage::missing;
 use crate::scope::{AsPerson, System, Tx};
 use crate::sessions::{hold, not_disabled, still_open};
 use crate::tokens::Ended;
-use crate::tries::{network, person as of_person};
+use crate::tries::{person as of_person, site};
 
 /// For how long after a recovery was started it is written down that it was stopped. A letter is given up only
 /// when a try fails after a day. The next try can be some hours after the last one before that, and the link
@@ -274,7 +274,7 @@ impl Means for Store {
         from: Option<CameFrom>,
         now: OffsetDateTime,
     ) -> Result<()> {
-        let asked_from = &code.person.map_or_else(|| network(from), of_person);
+        let asked_from = &code.person.map_or_else(|| site(from), of_person);
         self.system(System::SignIn, |mut tx| async move {
             sqlx::query(
                 "INSERT INTO email_codes (id, browser_hash, person_id, address, purpose, sealed,
@@ -419,7 +419,7 @@ impl Means for Store {
     }
 
     async fn ask_recovery(&self, job: &NewJob, from: Option<CameFrom>) -> Result<()> {
-        let asked_from = &network(from);
+        let asked_from = &site(from);
         self.system(System::SignIn, |mut tx| async move {
             tx.queue_from(job, asked_from).await?;
             Ok((tx, ()))

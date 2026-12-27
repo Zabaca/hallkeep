@@ -2369,7 +2369,8 @@ async fn ones_own_letter_tells_nothing_of_anothers() {
 
 /// What came of a letter is written down two seconds later. Whoever stops the program before then has
 /// nobody sent a second one.
-#[tokio::test]
+// Whoever waits for the program to stop holds a thread, and the mail server of the test needs one too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn what_was_sent_is_written_down_when_the_program_stops() {
     let mut place = Place::with_a_password().await;
     place.rules(ONE_STEP).await;
