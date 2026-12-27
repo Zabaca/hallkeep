@@ -30,7 +30,7 @@ use time::OffsetDateTime;
 use tokio::task::{Id, JoinError, JoinSet};
 use tokio::time::{Instant, MissedTickBehavior, interval, timeout};
 
-use crate::mail::Trial;
+use crate::mail::{Trial, Tried};
 
 use super::{
     LAST_WORK, LONGEST, NotDone, Places, Told, With, can_work, codes, ended, recovery, say_failed,
@@ -41,7 +41,11 @@ const BEAT: Duration = Duration::from_secs(1);
 const WRITTEN_AFTER: u64 = 2;
 /// How long after a moment the connections of a trial are kept: until just before the second one after it, whose
 /// letters are to find as many places as there were.
-const TRIED_FOR: Duration = Duration::from_millis(1800);
+const TRIED_UNTIL: Duration = Duration::from_millis(1800);
+/// How long after a moment the first of them is made, when it was looked up for all whether somebody is there.
+const TRIED_FROM: Duration = Duration::from_millis(300);
+/// In how much time from then on the others follow, one after the other in their turn.
+const TRIED_WITHIN: Duration = Duration::from_millis(200);
 
 /// What came of a letter: a recovery link that somebody may have now, and whether it went out.
 pub struct Sent {
@@ -138,8 +142,12 @@ impl Letters {
         // By how many were taken and not by how many are held, which only those to somebody are.
         let under_way = taken.len() + before + are_late;
         let is_trial = self.with.mailer.at_once().is_trial(under_way);
-        let trial = is_trial.then(|| began + TRIED_FOR);
-        for job in taken {
+        let apart = TRIED_WITHIN / u32::try_from(taken.len().max(1)).unwrap_or(u32::MAX);
+        for (turn, job) in (0..).zip(taken) {
+            let trial = is_trial.then(|| Tried {
+                from: began + TRIED_FROM + apart * turn,
+                until: began + TRIED_UNTIL,
+            });
             let (with, own) = (self.with.clone(), job.clone());
             let task = self
                 .tasks

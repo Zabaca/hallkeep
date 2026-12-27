@@ -380,8 +380,18 @@ pub async fn test(
     }
 }
 
-/// Until when connections are kept, when this moment is a trial of how many the mail server takes.
-pub type Trial = Option<Instant>;
+/// One of the connections with which it is tried how many the mail server takes.
+#[derive(Clone, Copy, Debug)]
+pub struct Tried {
+    /// When it is made. The server turns away whoever comes last, and who that is must not go by how long it took
+    /// to look up whom a letter is for.
+    pub from: Instant,
+    /// Until when it is kept.
+    pub until: Instant,
+}
+
+/// None when no more letters go than the server was seen to take.
+pub type Trial = Option<Tried>;
 
 /// Sends letters. What it is made with holds a password, so it has no `Debug`.
 #[derive(Clone)]
@@ -670,9 +680,10 @@ impl Mailer {
     pub async fn write_for_nobody(&self, mail: &Mail, trial: Trial) -> Result<(), NotSent> {
         let own = self.own.as_ref().ok_or(NotSent::NoServer)?;
         let message = letter::write(&own.server, mail).ok_or(NotSent::NoAddress)?;
-        if trial.is_none() {
+        let Some(tried) = trial else {
             return Ok(());
-        }
+        };
+        sleep_until(tried.from).await;
         let ready = async {
             let mut connection = self.connect(&self.anywhere, own).await?;
             let taken = say_from_whom(&mut connection, &message).await;
@@ -718,6 +729,9 @@ impl Mailer {
         }
         let message = letter::write(&opened.server, mail).ok_or(NotSent::NoAddress)?;
         let trial = ours.and_then(|(_, trial)| trial);
+        if let Some(tried) = trial {
+            sleep_until(tried.from).await;
+        }
         let ready = async {
             let mut connection = self.connect(outgoing, opened).await?;
             let mut taken = say_from_whom(&mut connection, &message).await;
@@ -826,8 +840,8 @@ impl Mailer {
 /// came of the letter when the program stops.
 async fn leave(mut connection: AsyncSmtpConnection, held: Option<Held>, trial: Trial) {
     let goodbye = async move {
-        if let (Some(until), Some(_)) = (trial, &held) {
-            sleep_until(until).await;
+        if let (Some(tried), Some(_)) = (trial, &held) {
+            sleep_until(tried.until).await;
         }
         let _ = timeout(GOODBYE, connection.abort()).await;
         drop(held);
@@ -1212,7 +1226,9 @@ mod tests {
         let mailer = mailer(Some(opened(&server, MailSecurity::None)), None);
         assert_eq!(mailer.write_for_nobody(&mail(), None).await, Ok(()));
         assert_eq!(server.connections(), 0);
-        let trial = Some(Instant::now() + Duration::from_secs(2));
+        let until = Instant::now() + Duration::from_secs(2);
+        let from = until - Duration::from_millis(1500);
+        let trial = Some(Tried { from, until });
         assert_eq!(mailer.write_for_nobody(&mail(), trial).await, Ok(()));
         for _ in 0..2 {
             // Whichever of the two comes second.
@@ -1220,15 +1236,18 @@ mod tests {
             assert_eq!(mailer.write_for_nobody(&mail(), trial).await, away);
             assert_eq!(mailer.send_by_clock(&mail(), trial).await, away);
         }
+        assert!(Instant::now() >= from, "it did not wait for its moment");
         assert_eq!((server.connections(), server.turned_away()), (5, 4));
         // It is over by itself, and one to somebody keeps its place too.
-        let until = Instant::now() + Duration::from_secs(30);
+        let patience = Instant::now() + Duration::from_secs(30);
         while mailer.send_by_clock(&mail(), None).await.is_err() {
-            assert!(Instant::now() < until, "it was never let go");
+            assert!(Instant::now() < patience, "it was never let go");
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        assert!(Some(Instant::now()) >= trial, "it was let go too soon");
-        let trial = Some(Instant::now() + Duration::from_secs(20));
+        assert!(Instant::now() >= until, "it was let go too soon");
+        let from = Instant::now();
+        let until = from + Duration::from_secs(20);
+        let trial = Some(Tried { from, until });
         assert_eq!(mailer.send_by_clock(&mail(), trial).await, Ok(()));
         let away = Err(NotSent::TooMany(421));
         assert_eq!(mailer.write_for_nobody(&mail(), trial).await, away);
