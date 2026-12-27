@@ -150,6 +150,7 @@ const All = ({ read, app, front }: Parts) => {
         title: app.title,
         address,
         client: front === undefined ? app.settings.client_id : undefined,
+        proven: app.sign_ins?.ever_worked !== false,
       }}
       watch={watch}
       onOpen={watch.start}

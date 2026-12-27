@@ -3496,6 +3496,11 @@
           "kind": {
             "$ref": "#/components/schemas/CallerKind"
           },
+          "only_one_passkey": {
+            "description": "Whether the caller has one passkey and nothing else to sign in with, so that losing its device\nshuts them out. False for an agent.",
+            "example": false,
+            "type": "boolean"
+          },
           "organizations": {
             "description": "Where they can call something. Its `id` or its `name` goes in the address of every other\nroute.",
             "items": {
@@ -3506,6 +3511,7 @@
         },
         "required": [
           "kind",
+          "only_one_passkey",
           "organizations"
         ],
         "type": "object"
@@ -5585,6 +5591,7 @@
               "application/json": {
                 "example": {
                   "kind": "agent",
+                  "only_one_passkey": false,
                   "organizations": [
                     {
                       "address_is_verified": null,

@@ -11,17 +11,23 @@ export interface Organization {
   caller: { id: string; name: string };
   /** Nothing has shown yet that the reader's address is theirs, so no app is told it. */
   unverified: boolean;
+  /** The reader has one passkey and nothing else to sign in with. */
+  onePasskey: boolean;
   role: NonNullable<MyOrganization["role"]>;
   may: (permission: Permission) => boolean;
 }
 
 /** None when the reader cannot do anything there at the moment. */
-export const organizationOf = (mine: MyOrganization): Organization | undefined => {
+export const organizationOf = (
+  mine: MyOrganization,
+  onePasskey: boolean,
+): Organization | undefined => {
   const { id, name, title, caller_id, caller_name, role, permissions } = mine;
   if (role === null || caller_id === null) return undefined;
   const caller = { id: caller_id, name: caller_name ?? "" };
   const unverified = mine.address_is_verified === false;
-  return { id, name, title, caller, unverified, role, may: (one) => permissions.includes(one) };
+  const may = (one: Permission) => permissions.includes(one);
+  return { id, name, title, caller, unverified, onePasskey, role, may };
 };
 
 export const OrganizationContext = createContext<Organization | undefined>(undefined);

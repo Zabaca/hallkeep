@@ -43,6 +43,33 @@ export const useWatch = (app: string) => {
   );
 
   /**
+   * The reader's last request that was refused. Who would be stopped at something else as things are
+   * now, such as for want of access, is told of that alone when asked by name: what the app sent
+   * wrong is then found in the log, and explained by its number.
+   */
+  const refused = useCallback(
+    async (signal: AbortSignal) => {
+      const { value } = await api.get("/audit-log", {}, { about: app, limit: 50 }, { signal });
+      return value.items.find(
+        (one) => one.kind === "app_request_refused" && one.actor.id === caller.id,
+      );
+    },
+    [api, caller.id, app],
+  );
+
+  /** What is known of the reader's last try. */
+  const last = useCallback(
+    async (signal: AbortSignal) => {
+      const latest = await ask(signal);
+      if (latest.outcome !== "would_stop") return latest;
+      const reference = (await refused(signal))?.reference;
+      if (!reference) return latest;
+      return (await api.get("/explanation", {}, { reference }, { signal })).value;
+    },
+    [api, ask, refused],
+  );
+
+  /**
    * When the reader got through since the press, if that was before an address was stopped which
    * anybody's link can send. The explanation says the last alone, so it is read in the log: there
    * an app that then came without showing that it was the app says that they did not get in.
@@ -76,7 +103,7 @@ export const useWatch = (app: string) => {
       // this effect is cleared only a moment after.
       const press = presses.current;
       const over = () => press !== presses.current;
-      ask(stop.signal)
+      last(stop.signal)
         .then(async (latest) => {
           if (over() || latest.at === null || latest.at === before.current) return;
           // Anybody's link can be stopped right after they got in: that says nothing of them.
@@ -103,7 +130,7 @@ export const useWatch = (app: string) => {
       clearInterval(timer);
       window.removeEventListener("focus", look);
     };
-  }, [since, done, reads, ask, through]);
+  }, [since, done, reads, last, through]);
 
   /**
    * For the reader's press on a button that opens the app, and for nothing else. Done once what
@@ -124,7 +151,7 @@ export const useWatch = (app: string) => {
     const late = AbortSignal.timeout(NOTED_WITHIN);
     while (press === presses.current) {
       try {
-        const { at } = await ask(late);
+        const { at } = await last(late);
         if (press !== presses.current) return;
         before.current = at;
         setSince(Date.now());
@@ -136,7 +163,7 @@ export const useWatch = (app: string) => {
       }
     }
     if (press === presses.current) setUnnoted(true);
-  }, [reads, ask]);
+  }, [reads, last]);
 
   /** Forgets what was seen, until the app is opened again. */
   const rest = useCallback(() => {

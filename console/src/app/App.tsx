@@ -41,7 +41,7 @@ export const App = () => {
     return (
       // Without this a link in a menu loads the whole console again.
       <RouterProvider navigate={goTo}>
-        <Inside organizations={load.value.organizations} />
+        <Inside organizations={load.value.organizations} onePasskey={load.value.only_one_passkey} />
       </RouterProvider>
     );
   }
@@ -75,18 +75,27 @@ const usualOf = (all: readonly MyOrganization[]): MyOrganization | undefined =>
   all.find((one) => one.permissions.includes("read")) ??
   all[0];
 
-const Inside = ({ organizations }: { organizations: readonly MyOrganization[] }) => {
+const Inside = ({
+  organizations,
+  onePasskey,
+}: {
+  organizations: readonly MyOrganization[];
+  onePasskey: boolean;
+}) => {
   const path = usePath();
   const [, , named = "", ...within] = path.replace(/\/+$/, "").split("/");
   const asked = organizations.find((one) => one.name === named || one.id === named);
   const mine = asked ?? usualOf(organizations);
-  const organization = mine === undefined ? undefined : organizationOf(mine);
+  const organization = mine === undefined ? undefined : organizationOf(mine, onePasskey);
 
   useEffect(() => {
     dropDraftsOfOthers(organizations);
   }, [organizations]);
   useEffect(() => {
-    if (named === "" && mine !== undefined) replaceAddress(addressIn(mine.name));
+    // What was to be opened beside it stays in the address.
+    if (named === "" && mine !== undefined) {
+      replaceAddress(`${addressIn(mine.name)}${window.location.search}`);
+    }
   }, [named, mine]);
   useEffect(() => {
     if (asked !== undefined) localStorage.setItem(LAST, asked.id);

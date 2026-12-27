@@ -53,6 +53,7 @@ export const Left = ({ person }: { person: Person }) => {
       ) : (
         <>
           {headline}
+          <p>{words.ownStays(organization.title)}</p>
           <p>{words.closed}</p>
         </>
       )}
@@ -93,6 +94,7 @@ export const OnlyReport = ({ report, self = false }: { report: Departure; self?:
       <p className="told-large">
         {self ? words.youOut(organization.title) : words.noMore(organization.title)}
       </p>
+      {!self && <p>{words.ownStays(organization.title)}</p>}
       <div className="waiting ask">
         <p>
           <b>{words.only}</b>
@@ -137,6 +139,7 @@ const Written = ({ person }: { person: Person }) => {
           ? words.back(back.back_since === null ? undefined : moment(back.back_since))
           : words.noMore(organization.title)}
       </Headline>
+      {back?.is_here === false && <p>{words.ownStays(organization.title)}</p>}
       <Loaded of={departure.load} what={words.hand.title}>
         {(report) => <Report report={report} />}
       </Loaded>

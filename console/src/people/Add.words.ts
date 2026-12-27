@@ -36,7 +36,8 @@ export const words = {
     letter: (address: string) => `A letter with the link is on its way to ${address}.`,
     letterHelp: "If it does not arrive, open the invitation to see what the mail server said.",
     instead: "Make a link to hand on instead",
-    insteadHelp: "The link in the letter stops working then.",
+    insteadHelp:
+      "A link that you make takes the place of the one in the letter, which stops working.",
     making: "Making it…",
     lost: (address: string) => `The link for ${address} was shown before, and is not shown again.`,
     another: "Make a new link",

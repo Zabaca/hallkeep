@@ -1,0 +1,35 @@
+#!/bin/sh
+# Every signature in /documents has to be right, and wrong in the altered copy and for another
+# certificate. Stops at the first that is not so.
+set -eu
+cd /documents
+
+# is_right <document> <element that is signed> <certificate>
+is_right() {
+  case "$2" in
+    Response) place="/*[local-name()='Response']/*[local-name()='Signature']" ;;
+    Assertion) place="/*[local-name()='Response']/*[local-name()='Assertion']/*[local-name()='Signature']" ;;
+  esac
+  # Only with the key it is given, and only over an element of this document.
+  xmlsec1 --verify --lax-key-search --enabled-key-data rsa --pubkey-cert-pem "$3" \
+    --enabled-reference-uris same-doc \
+    --id-attr:ID urn:oasis:names:tc:SAML:2.0:protocol:Response \
+    --id-attr:ID urn:oasis:names:tc:SAML:2.0:assertion:Assertion \
+    --node-xpath "$place" "$1" >/tmp/said 2>&1
+}
+
+fail() {
+  echo "xmlsec1: $1" >&2
+  cat /tmp/said >&2
+  exit 1
+}
+
+count=0
+while read -r file element; do
+  is_right "$file.xml" "$element" certificate.pem || fail "refused the $element of $file.xml"
+  ! is_right "$file.altered.xml" "$element" certificate.pem || fail "took the $element of $file.altered.xml"
+  ! is_right "$file.xml" "$element" another.pem || fail "took $file.xml for another certificate"
+  count=$((count + 1))
+done <signatures
+[ "$count" -gt 300 ] || fail "there were only $count signatures"
+echo "$(xmlsec1 --version): $count signatures are right, and wrong when altered or for another certificate"

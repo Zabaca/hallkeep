@@ -51,6 +51,14 @@ test("somebody asks with one press, and an admin lets them in with one", async (
   await plainToRead(sams, "asked");
   const asked = sams.url();
 
+  const rules = `${hallkeep.address}/api/v1/organizations/northwind-dental/rules`;
+  const version = (await page.request.get(rules)).headers()["etag"] ?? "";
+  const changed = await page.request.patch(rules, {
+    headers: { origin: hallkeep.address, "if-match": version },
+    data: { second_step: true },
+  });
+  expect(changed.ok(), await changed.text()).toBe(true);
+
   await page.goto(await hallkeep.mailbox.console("robin@example.com"));
   await expect(title(page)).toHaveText("One request waits");
   await expect(page.getByText("They wrote: “For <b>June</b>”")).toBeVisible();
@@ -59,12 +67,15 @@ test("somebody asks with one press, and an admin lets them in with one", async (
   const said = page.getByText("You said yes. Sam Ito can open Wiki.");
   await expect(said).toBeVisible();
   await expect(said).toBeFocused();
+  // What else is asked of whoever was let in.
+  await expect(page.getByText("A second step is asked for here")).toBeVisible();
   await expect(title(page)).toHaveText(/happened today$/);
 
   await sams.goto(asked);
   await expect(sams.getByText("Hello Sam Ito")).toBeVisible();
   await sams.goto(`${hallkeep.address}/apps`);
   await expect(sams.getByText("You asked for")).toHaveCount(0);
+  await expect(sams.getByText("Opens at its own address")).toBeVisible();
   app.stop();
 });
 

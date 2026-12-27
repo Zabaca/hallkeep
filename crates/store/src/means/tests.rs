@@ -1,18 +1,23 @@
 //! What each code, link and change is refused for, and that one of many at once wins.
 
 use std::cell::Cell;
-use std::sync::Arc;
+use std::fmt::Debug;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use hallkeep_core::{
-    Actor, Attempt, Decision, Departures, Failure, Invitations, JustShown, KeyId, Made, Maker,
-    Management, MemberKnown, NewInvitation, NewKey, NewLink, NewPasskey, Proven, RecoveryNeeds,
-    Role, Sessions, SignInRefusal, SignIns, Try, Whose, Work, decide_access,
+    Actor, Attempt, Decision, Departures, Failure, Invitations, Jobs, JustShown, KeyId, Made,
+    Maker, Management, MemberKnown, NewInvitation, NewKey, NewLink, NewPasskey, Proven,
+    RecoveryNeeds, Role, Sessions, SignInRefusal, SignIns, Try, Whose, Work, decide_access,
     decide_fully_signed_in, decide_inside, decide_key,
 };
 use sqlx::{AssertSqlSafe, Executor};
 use time::Duration;
 use tokio::task::JoinSet;
+use tracing::field::{Field, Visit};
+use tracing::span::{Attributes, Id, Record};
+use tracing::subscriber::set_default;
+use tracing::{Event as Logged, Metadata, Subscriber};
 
 use super::*;
 use crate::changes::Walk;
@@ -141,7 +146,7 @@ fn code(purpose: CodeFor, person: Option<PersonId>) -> MailedCode {
 
 async fn keep(store: &Store, code: &MailedCode, at: OffsetDateTime) {
     let job = job(Work::SendCode { code: code.id });
-    store.keep_code(code, &job, at).await.unwrap();
+    store.keep_code(code, &job, None, at).await.unwrap();
 }
 
 #[tokio::test]
@@ -270,7 +275,8 @@ async fn a_code_is_sent_only_to_whoever_has_the_address() {
     let (store, database, shared) = (&fixture.store, &fixture.database, fixture.shared);
     let sent = async |code: &MailedCode, at| {
         keep(store, code, now()).await;
-        store.code_to_send(code.id, at).await.unwrap()
+        let found = store.code_to_send(code.id, at).await.unwrap();
+        found.filter(|code| code.has_somebody)
     };
     let sign_in = || code(CodeFor::SignIn, None);
     // A password alone makes a code worth something, whatever their organizations take.
@@ -1084,6 +1090,7 @@ async fn an_address_that_is_taken_back_opens_nothing_any_more() {
         let tried = store.try_code(code.id, BROWSER, code.purpose, now()).await;
         assert_eq!(tried.unwrap().is_some(), still_works, "{:?}", code.purpose);
         let sent = store.code_to_send(code.id, now()).await.unwrap();
+        let sent = sent.filter(|code| code.has_somebody);
         assert_eq!(sent.is_some(), still_works, "{:?}", code.purpose);
     }
     // Whoever is in may have got in by it.
@@ -1164,7 +1171,7 @@ async fn whoever_asked_once_has_one_link_that_works() {
         assert_eq!(kept, Ok(true));
     };
     let sent = async |link| {
-        let noted = store.link_was_sent(link, whom.person, now()).await;
+        let noted = store.letters_done(&[], &[link], now()).await;
         assert_eq!(noted, Ok(()));
     };
     add([1; 32], asked).await;
@@ -1190,7 +1197,7 @@ async fn keep_link(store: &Store, link: [u8; 32], to: &ToRecover, by: Option<Org
         .add_link_to_send(link, to, by, JobId::new(), now())
         .await
         .unwrap();
-    store.link_was_sent(link, to.person, now()).await.unwrap();
+    store.letters_done(&[], &[link], now()).await.unwrap();
 }
 
 /// Their mailbox can be somebody else's by now, and nobody can say that it is them.
@@ -2175,4 +2182,92 @@ async fn whoever_is_looked_up_by_an_address_is_found_without_reading_everybody()
         let read = read().await - before;
         assert!(read < 100, "{what} reads {read} rows");
     }
+}
+
+/// The first words of each statement that is run while it is the subscriber.
+#[derive(Clone, Default)]
+struct Statements(Arc<Mutex<Vec<String>>>);
+
+impl Visit for Statements {
+    fn record_debug(&mut self, field: &Field, value: &dyn Debug) {
+        let said = format!("{value:?}");
+        // This one opens a connection, which whoever comes next may have to.
+        if field.name() == "summary" && !said.contains("SET ROLE") {
+            self.0.lock().unwrap().push(said);
+        }
+    }
+}
+
+impl Subscriber for Statements {
+    fn enabled(&self, _: &Metadata<'_>) -> bool {
+        true
+    }
+    fn new_span(&self, _: &Attributes<'_>) -> Id {
+        Id::from_u64(1)
+    }
+    fn record(&self, _: &Id, _: &Record<'_>) {}
+    fn record_follows_from(&self, _: &Id, _: &Id) {}
+    fn event(&self, logged: &Logged<'_>) {
+        logged.record(&mut self.clone());
+    }
+    fn enter(&self, _: &Id) {}
+    fn exit(&self, _: &Id) {}
+}
+
+/// Refusal R13: whoever listens to how quick everything else is meanwhile hears nothing of whether there
+/// is somebody. That it takes as long says a clock, and this says that it is the same.
+#[tokio::test]
+async fn as_much_is_done_for_an_address_that_nobody_has() {
+    // While there is one subscriber alone, `tracing` asks only the thread that logs something first whether
+    // anybody wants it, and keeps the answer. That can be the thread of another test.
+    let _others = [(); 2].map(|()| tracing::Dispatch::new(Statements::default()));
+    let fixture = Fixture::create().await;
+    let store = &fixture.store;
+    let asked = async |address: &str| {
+        let own = MailedCode {
+            address: address.to_owned(),
+            ..code(CodeFor::SignIn, None)
+        };
+        keep(store, &own, now()).await;
+        let (code_seen, link_seen, kept) = (
+            Statements::default(),
+            Statements::default(),
+            Statements::default(),
+        );
+        let job = JobId::new();
+        let found = {
+            let _seen = set_default(code_seen.clone());
+            store.code_to_send(own.id, now()).await.unwrap().unwrap()
+        };
+        let to = {
+            let _seen = set_default(link_seen.clone());
+            store
+                .to_recover(Some(address), None, job, now())
+                .await
+                .unwrap()
+        };
+        assert_eq!(found.has_somebody, to.is_some());
+        {
+            let _seen = set_default(kept.clone());
+            match &to {
+                Some(to) => {
+                    let kept = store.add_link_to_send([7; 32], to, None, job, now()).await;
+                    assert_eq!(kept, Ok(true));
+                }
+                None => store.add_no_link(job).await.unwrap(),
+            }
+        }
+        let seen = |of: Statements| of.0.lock().unwrap().clone();
+        (
+            to.is_some(),
+            seen(code_seen),
+            seen(link_seen),
+            seen(kept).len(),
+        )
+    };
+    let known = asked("member-a@example.com").await;
+    let nobody = asked("nobody@example.com").await;
+    assert!(known.0 && !nobody.0);
+    assert!(known.1.len() > 3 && known.2.len() > 3, "{known:?}");
+    assert_eq!((known.1, known.2, known.3), (nobody.1, nobody.2, nobody.3));
 }

@@ -23,7 +23,7 @@
 <p class="soft small">Made on {{ self::day(passkey.created_at) }}{% if let Some(at) = passkey.last_used_at %}, last used on {{ self::day(at) }}{% endif %}</p>
 <details><summary>Rename or remove<span class="unseen"> {{ passkey.name }}</span></summary>
 <form class="row" method="post" action="{{ frame.issuer }}/ways-in/passkeys/{{ passkey.id }}/name"><input type="hidden" name="form" value="{{ frame.form }}"><input class="in" name="name" value="{{ passkey.name }}" aria-label="A new name for {{ passkey.name }}" autocomplete="off" maxlength="200" required><button class="b">Rename it</button></form>
-<form method="post" action="{{ frame.issuer }}/ways-in/passkeys/{{ passkey.id }}/remove"><input type="hidden" name="form" value="{{ frame.form }}"><p>If you remove it, it opens nothing here any more, and you are signed out everywhere else.</p>{% for asks in self.without_a_passkey() %}<p>{{ asks }}</p>{% endfor %}<button class="b">Remove this passkey</button></form>
+<form method="post" action="{{ frame.issuer }}/ways-in/passkeys/{{ passkey.id }}/remove"><input type="hidden" name="form" value="{{ frame.form }}"><p>If you remove it, it opens nothing here any more, and you are signed out of Hallkeep everywhere else. An app you opened there may keep you signed in until you sign out in it too.</p>{% for asks in self.without_a_passkey() %}<p>{{ asks }}</p>{% endfor %}<button class="b">Remove this passkey</button></form>
 </details></li>
 {% endfor %}</ul>
 <p><a class="b{% if means.has.passkeys == 0 || means.has.passkeys == 1 && means.has.password_since.is_none() %} waits{% endif %}" href="{{ frame.issuer }}/passkeys/new">Add a passkey</a></p>
@@ -31,7 +31,7 @@
 {% if let Some(taken) = self.taken(Method::Password) %}<p class="soft small">{{ taken }}</p>
 {% endif %}{% if let Some(since) = means.has.password_since %}<p>You set it on {{ self::day(since) }}. <a href="{{ frame.issuer }}/ways-in/password">Change your password</a></p>
 <details><summary>Remove your password</summary>
-<form method="post" action="{{ frame.issuer }}/ways-in/password/remove"><input type="hidden" name="form" value="{{ frame.form }}"><p>If you remove it, you sign in with what is left and are signed out everywhere else.</p>{% for asks in self.without_password() %}<p>{{ asks }}</p>{% endfor %}<button class="b">Remove my password</button></form>
+<form method="post" action="{{ frame.issuer }}/ways-in/password/remove"><input type="hidden" name="form" value="{{ frame.form }}"><p>If you remove it, you sign in with what is left and are signed out of Hallkeep everywhere else. An app you opened there may keep you signed in until you sign out in it too.</p>{% for asks in self.without_password() %}<p>{{ asks }}</p>{% endfor %}<button class="b">Remove my password</button></form>
 </details>
 {% else if means.has.address %}<p>You have none. A passkey is safer, so set one only if you need it. <a href="{{ frame.issuer }}/ways-in/password">Set a password</a></p>
 {% else %}<p>You have none. To set one, first show below that your address is yours.</p>
