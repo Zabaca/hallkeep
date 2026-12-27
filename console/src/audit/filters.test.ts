@@ -23,7 +23,7 @@ describe("filters in the address", () => {
       to: "2027-01-10",
     });
     expect(query.actor).toBe("a1");
-    expect(query.about).toBe("b2");
+    expect(query.about).toEqual(["b2"]);
     const day = 24 * 60 * 60 * 1000;
     expect(Date.parse(query.until ?? "") - Date.parse(query.from ?? "")).toBeLessThanOrEqual(
       day + 60 * 60 * 1000,

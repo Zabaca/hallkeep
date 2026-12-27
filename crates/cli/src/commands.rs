@@ -562,9 +562,10 @@ pub struct AuditFilter {
     /// Only what this person or agent did: their id
     #[arg(long, value_name = "ID")]
     pub actor: Option<String>,
-    /// Only what names this app, group, person, agent or key: its id
+    /// Only what names this app, group, person, agent or key: its id. Given twice, only what names both,
+    /// such as an app and the person who was let into it
     #[arg(long, value_name = "ID")]
-    pub about: Option<String>,
+    pub about: Vec<String>,
     /// Only what a person was shown this reference for, when something went wrong for them
     #[arg(long)]
     pub reference: Option<String>,

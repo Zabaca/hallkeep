@@ -330,7 +330,7 @@ const Works = ({ app, just, at }: { app: AppInFull; just: boolean; at: string | 
 /** When somebody last got in, and who, which the log says. */
 const Last = ({ app, when }: { app: string; when: string }) => {
   const { caller } = useOrganization();
-  const asked = { about: app, kind: "app_opened" as const, limit: 1 };
+  const asked = { about: [app], kind: "app_opened" as const, limit: 1 };
   const { load } = useRead("/audit-log", {}, asked);
   if (load.state === "loading") return null;
   const actor = load.state === "ready" ? load.value.items[0]?.actor : undefined;
