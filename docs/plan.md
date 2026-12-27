@@ -61,11 +61,13 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 36a | Reading an authentik, ahead of 31 | 16 | doing |
 | 36 | Importer from authentik | 31, 36a | todo |
 | | **5. App login** | | |
-| 40 | Contract for stage 5 | 34 | todo |
+| 40a | The large database, ahead of 40 | 17 | doing |
+| 44a | Outside logins, the crate alone, ahead of 40 | 11 | doing |
+| 40 | Contract for stage 5 | 34, 40a | todo |
 | 41 | Open sign-up, protection from fake sign-ups | 40 | todo |
 | 42 | Customer organizations | 40 | todo |
 | 43 | Look for each organization and app | 40 | todo |
-| 44 | Outside logins: Google, GitHub, any OIDC | 40 | todo |
+| 44 | Outside logins: Google, GitHub, any OIDC | 40, 44a | todo |
 | 45 | A customer's own SAML login, with its decision | 44, 32 | todo |
 | 46 | TypeScript library and example app | 41 | todo |
 | | **6. Hardening** | | |
