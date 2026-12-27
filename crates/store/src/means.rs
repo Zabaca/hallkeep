@@ -449,7 +449,7 @@ impl Means for Store {
             tx.has_room_for_recovery(member, now).await?;
             // An agent asks for its organization, which goes in turn with people and networks.
             let own = PersonId::from_uuid(by.organization().as_uuid());
-            let asked_from = of_person(tx.on_the_word_of().unwrap_or(own));
+            let asked_from = of_person(tx.made_by().unwrap_or(own));
             tx.queue_from(job, &asked_from).await?;
             let event = Event::RecoveryStarted { member: whom.name };
             tx.record(by.actor(), &event).await?;

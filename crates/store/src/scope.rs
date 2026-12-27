@@ -496,6 +496,12 @@ impl Tx<InOrganization> {
         self.allowed_by = self.by.take();
     }
 
+    /// Whoever makes this change: they are there, or made the key that acts. None for a key from the machine
+    /// itself. What nobody may do for themselves asks [`Tx::is_on_the_word_of`], which knows who allowed it.
+    pub(crate) fn made_by(&self) -> Option<PersonId> {
+        self.by.map(|(person, _)| person)
+    }
+
     /// Whether this change is made on the word of this person: they are there, or made the key that acts, or
     /// allowed what an agent asked for.
     pub(crate) fn is_on_the_word_of(&self, person: PersonId) -> bool {
