@@ -24,7 +24,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 10 | Contract: schema, types, routes, dependencies for stage 2 | 07 | merged |
 | 10b | Limits on tries: nobody is kept out by a stranger | 10 | merged |
 | 11 | OIDC complete: refresh, revocation, both logouts | 10 | merged |
-| 12 | Passwords with a second step, emailed codes, recovery | 10b | review |
+| 12 | Passwords with a second step, emailed codes, recovery | 10b | merged |
 | 13 | People, invitations and mail | 10b, 11 | merged |
 | 14 | Groups, roles, access and audit log in the API | 10 | merged |
 | 15 | Front check behind nginx, Caddy, Traefik, Envoy | 10 | merged |
@@ -36,7 +36,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 20 | Three design directions, one chosen | 00 | merged |
 | 21a | The console's kit: tokens, frame, parts | 20 | merged |
 | 21 | Console ground: generated client, signing in, built into the program | 21a, 05 | merged |
-| 22 | Apps and test sign-in | 21, 18 | doing |
+| 22 | Apps and test sign-in | 21, 18 | merged |
 | 23 | People, groups, offboarding | 21, 12, 13 | doing |
 | 24a | Audit log, settings | 21, 12, 13 | doing |
 | 24b | Agents, approvals, plans | 24a, 17 | todo |

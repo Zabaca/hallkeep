@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
 use hallkeep_core::{
-    Acting, Actor, Event, NotAllowed, OrganizationId, PersonId, PlanFailure, SessionId, Word,
+    Acting, Actor, Event, Has, NotAllowed, OrganizationId, PersonId, PlanFailure, SessionId, Word,
 };
 use sqlx::postgres::PgArguments;
 use sqlx::query::QueryScalar;
@@ -21,6 +21,7 @@ use tokio::time::{Instant, sleep, timeout_at};
 use uuid::Uuid;
 
 use crate::error::{Error, Result};
+use crate::means::has;
 use crate::sessions::{not_disabled, still_open};
 use crate::setup::PATIENCE;
 use crate::turns::{Caller, Turn, Turns};
@@ -43,6 +44,13 @@ impl Limits {
     pub const USUAL: Self = Self {
         lock: Duration::from_secs(4),
         statement: Duration::from_secs(15),
+    };
+    /// Where it is not known yet who asks. There are few connections for signing in, and a statement that
+    /// goes wrong holds one for as long as this. Waiting for a lock counts in a statement's time, and
+    /// only a lock that is given up is asked for again, so that comes first.
+    const STRANGER: Self = Self {
+        lock: Duration::from_secs(1),
+        statement: Duration::from_secs(2),
     };
     /// A change that hangs lets go of its organization after this, in every copy of the program, so
     /// that what takes something away is waited for no longer than that for each copy.
@@ -135,6 +143,23 @@ impl System {
         Self::Tries,
         Self::Upkeep,
     ];
+
+    /// Whether somebody can cause it who has not shown who they are. The rest is for the machine itself
+    /// and for the program.
+    fn is_for_strangers(self) -> bool {
+        match self {
+            Self::Setup
+            | Self::FindApp
+            | Self::FindPerson
+            | Self::FindSession
+            | Self::FindToken
+            | Self::FindKey
+            | Self::FindInvitation
+            | Self::SignIn
+            | Self::Tries => true,
+            Self::Operator | Self::Signing | Self::Jobs | Self::Upkeep => false,
+        }
+    }
 
     pub(crate) fn name(self) -> &'static str {
         match self {
@@ -248,6 +273,8 @@ pub struct Tx<S> {
     by: Option<(PersonId, Option<SessionId>)>,
     /// On what word it is made, for every entry of the audit log that it writes.
     pub(crate) word: Word,
+    /// As in [`Store`].
+    pub(crate) sends_mail: bool,
     /// What a plan did so far. It is written down in the end: see [`Tx::record`].
     pub(crate) entries: Vec<(Actor, Event)>,
 }
@@ -301,6 +328,7 @@ impl<S> Tx<S> {
             open: self.open,
             by: self.by,
             word: self.word,
+            sends_mail: self.sends_mail,
             entries: self.entries,
         }
     }
@@ -314,6 +342,7 @@ impl<S> Tx<S> {
             open: self.open,
             by: self.by,
             word: self.word,
+            sends_mail: self.sends_mail,
             entries: self.entries,
         })
     }
@@ -381,6 +410,12 @@ impl Tx<InOrganization> {
         self.by = Some((person, session));
     }
 
+    /// The person whose word this change is made on: whoever is there, or made the key that acts. None for
+    /// the machine itself.
+    pub(crate) fn on_the_word_of(&self) -> Option<PersonId> {
+        self.by.map(|(person, _)| person)
+    }
+
     /// [`Tx::confirm`] for what is about to end sign-ins to apps, which can be those of whoever makes
     /// this change. Signing out takes the person first and then their sign-ins, and so does this.
     pub(crate) async fn confirm_before_ends(&mut self) -> Result<()> {
@@ -406,6 +441,19 @@ impl Tx<InOrganization> {
 }
 
 impl Tx<InOrganization> {
+    /// What somebody has to sign in with, asked in their own scope as in [`Tx::ask_as`]. An organization
+    /// may not see it, so it shows in nothing but what is decided by it.
+    pub(crate) async fn has_as(&mut self, id: PersonId) -> Result<Has> {
+        let there: Settings = AsPerson(id).into();
+        let back: Settings = self.scope.into();
+        self.inner.execute(AssertSqlSafe(there.sql())).await?;
+        let found = has(&mut self.inner, id, self.sends_mail).await;
+        let returned = self.inner.execute(AssertSqlSafe(back.sql())).await;
+        let found = found?;
+        returned?;
+        Ok(found)
+    }
+
     /// Which of these people are not disabled, asked in the scope of each and in one trip.
     pub(crate) async fn enabled(
         &mut self,
@@ -733,15 +781,20 @@ impl Store {
         #[cfg(any(test, feature = "testing"))]
         self.begun.fetch_add(1, Ordering::Relaxed);
         let settings: Settings = scope.into();
+        let is_unknown = settings.system.is_some_and(System::is_for_strangers);
+        let limits = match self.limits {
+            Limits::USUAL if is_unknown => Limits::STRANGER,
+            limits => limits,
+        };
         let left = deadline.saturating_duration_since(Instant::now());
         // Nothing would mean no limit.
-        let lock_wait = left.clamp(Duration::from_millis(100), self.limits.lock);
+        let lock_wait = left.clamp(Duration::from_millis(100), limits.lock);
         let statement = format!(
             "{}; {}; {}; SET LOCAL statement_timeout = {}; {}",
             mode.begin(),
             self.role.set_local(),
-            limits(lock_wait, IDLE),
-            self.limits.statement.as_millis(),
+            self::limits(lock_wait, IDLE),
+            limits.statement.as_millis(),
             settings.sql()
         );
         let begun = timeout_at(deadline, self.pool.begin_with(AssertSqlSafe(statement))).await;
@@ -763,6 +816,7 @@ impl Store {
             open: Open::new(&self.open),
             by: None,
             word: Word::default(),
+            sends_mail: self.sends_mail,
             entries: Vec::new(),
         })
     }
@@ -1301,6 +1355,25 @@ mod tests {
             found.push(limits.await.unwrap());
         }
         assert_eq!(found, ["2s 4s", "4s 15s"]);
+    }
+
+    /// There are eight connections for signing in, and with 15 seconds for each a stranger who finds a
+    /// slow question would hold them all.
+    #[tokio::test]
+    async fn what_a_stranger_can_cause_is_given_up_sooner() {
+        let fixture = Fixture::create().await;
+        for system in System::ALL {
+            let limits = fixture.store.system(*system, |mut tx| async move {
+                let sql = "SELECT current_setting('lock_timeout') || ' ' || current_setting('statement_timeout')";
+                let limits: String = sqlx::query_scalar(sql).fetch_one(tx.connection()).await?;
+                Ok((tx, limits))
+            });
+            let expected = match system {
+                System::Operator | System::Signing | System::Jobs | System::Upkeep => "4s 15s",
+                _ => "1s 2s",
+            };
+            assert_eq!(limits.await.as_deref(), Ok(expected), "{system:?}");
+        }
     }
 
     #[tokio::test]

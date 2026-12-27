@@ -51,6 +51,10 @@ impl Store {
     async fn origins(self, origins: Vec<String>) -> Result<HashMap<String, ()>> {
         let origins = &origins;
         self.system(System::FindApp, |mut tx| async move {
+            // Where Postgres last counted few apps, it would go through all of them for each connection.
+            sqlx::query("SELECT set_config('enable_nestloop', 'off', true)")
+                .execute(tx.connection())
+                .await?;
             // An origin is all before the path, so each address is held against all of them at once.
             let found: Vec<String> = sqlx::query_scalar(
                 "SELECT DISTINCT origin FROM oidc_connections c
@@ -579,7 +583,7 @@ impl Tx<System> {
 /// Whether an address, $2, is a verified one of the person $1.
 pub(crate) const HAS_SHOWN: &str = "SELECT EXISTS (SELECT FROM person_emails
     WHERE person_id = $1 AND verified_at IS NOT NULL
-        AND lower(address COLLATE \"C\") = lower($2 COLLATE \"C\"))";
+        AND address_key = lower($2 COLLATE \"C\"))";
 
 impl Tx<AsPerson> {
     /// What the apps of `owner` are told of someone who comes `through` this organization: the address that it
@@ -596,7 +600,7 @@ impl Tx<AsPerson> {
                     AS subject,
                 (SELECT e.address::text FROM person_emails e
                     WHERE e.person_id = p.id AND e.verified_at IS NOT NULL
-                        AND lower(e.address COLLATE \"C\") = lower(m.address COLLATE \"C\")
+                        AND e.address_key = m.address_key
                     ORDER BY e.id LIMIT 1) AS address
             FROM people p
             LEFT JOIN memberships m ON m.organization_id = $3 AND m.person_id = p.id
@@ -613,16 +617,6 @@ impl Tx<AsPerson> {
             name: row.try_get("name")?,
             address: row.try_get("address")?,
         })
-    }
-
-    /// Whether they have shown that this address is theirs.
-    pub(crate) async fn has_shown(&mut self, address: &str) -> Result<bool> {
-        let has = sqlx::query_scalar(HAS_SHOWN)
-            .bind(self.person())
-            .bind(address)
-            .fetch_one(self.connection())
-            .await?;
-        Ok(has)
     }
 
     /// The id that the owner of an app has for the person, which is made once.

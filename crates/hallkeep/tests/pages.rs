@@ -5,10 +5,11 @@
 
 mod support;
 
-use hallkeep_core::{AppId, Mention, PendingRequest, Visitor, Waiting};
+use hallkeep_core::{AppId, Mention};
 use serde_json::json;
-use support::{BROWSER, Browser, ISSUER, POLICY, Page, SCRIPT_LOST, SESSION, Server, link_in, run};
-use time::OffsetDateTime;
+use support::{
+    BROWSER, Browser, ISSUER, POLICY, Page, SCRIPT_LOST, SESSION, Server, link_in, pending, run,
+};
 
 /// Refusal R8, for every page there is.
 #[tokio::test]
@@ -38,6 +39,14 @@ async fn no_page_is_framed_kept_or_sent_on() {
         "/apps/",
     ] {
         seen.push(browser.get(path).await);
+    }
+    for path in ["/ways-in", "/ways-in/second-step", "/sign-in/password"] {
+        seen.push(browser.get(path).await);
+        assert_eq!(seen.last().unwrap().status, 200, "{path}");
+    }
+    for path in ["/recover", "/recover/asked", &format!("{recover}/password")] {
+        seen.push(browser.get(path).await);
+        assert_eq!(seen.last().unwrap().status, 200, "{path}");
     }
     // 303 is what makes the browser ask for the next page without sending the form again.
     let out = browser.sign_out().await;
@@ -231,6 +240,7 @@ async fn another_site_cannot_send_our_forms() {
             let answer = browser.submit(path, format!("form={form}")).await;
             assert_eq!(answer.status, 403, "{path}");
             assert!(answer.body.contains("This did not come from Hallkeep"));
+            assert!(answer.body.contains("Go to my apps"), "{}", answer.body);
         }
     }
 
@@ -243,11 +253,6 @@ async fn another_site_cannot_send_our_forms() {
             "/passkeys/new/start",
             &format!("{recover}/start"),
         ] {
-            let data = if path.contains("recover") {
-                json!(null)
-            } else {
-                data.clone()
-            };
             let answer = browser
                 .post(path, &json!({ "form": token, "data": data }))
                 .await;
@@ -332,6 +337,12 @@ async fn a_button_that_lost_its_script_gives_the_page_back_with_what_was_typed()
     let page = browser.get(&recover).await;
     let again = browser.press_without_script(&page, &[]).await;
     is_back(&again, &page);
+    assert!(!again.body.contains(" checked"), "{}", again.body);
+    let keep = [("old", "keep")];
+    let again = browser.press_without_script(&page, &keep).await;
+    is_back(&again, &page);
+    let kept = "value=\"keep\" checked";
+    assert!(again.body.contains(kept), "{}", again.body);
     let form = format!("form={}", page.form_token());
     let over = browser.submit("/recover/x", form.clone()).await;
     assert_eq!(over.status, 404);
@@ -348,7 +359,11 @@ async fn a_button_that_lost_its_script_gives_the_page_back_with_what_was_typed()
     let old = "UPDATE session_proofs SET proven_at = now() - interval '16 minutes'";
     server.database.run(old).await;
     let to = browser.press_without_script(&page, &phone).await.onward();
-    assert!(to.starts_with("/sign-in?request="), "{to}");
+    assert_eq!(to, "/sign-in?then=passkey");
+    let page = browser.get(&to).await;
+    let again = browser.press_without_script(&page, &[]).await;
+    is_back(&again, &page);
+    assert!(again.body.contains("name=\"then\" value=\"passkey\""));
 
     let wiki = app(&server, "Wiki").await;
     let mut guest = server.browser();
@@ -360,6 +375,11 @@ async fn a_button_that_lost_its_script_gives_the_page_back_with_what_was_typed()
     // It still leads to where they were going.
     let request = format!("name=\"request\" value=\"{id}\"");
     assert!(again.body.contains(&request), "{}", again.body);
+    // In another browser it is nobody's, and does not go along.
+    let page = format!("/sign-in?request={id}");
+    let page = server.browser().get(&page).await;
+    assert_eq!(page.status, 200, "{}", page.body);
+    assert!(!page.body.contains("name=\"request\""), "{}", page.body);
     let sent = json!({ "form": again.form_token(), "data": { "request": id } });
     let asked = guest.post("/sign-in/start", &sent).await.json();
     let used = passkey.sign(&asked["options"]);
@@ -426,30 +446,6 @@ async fn what_cannot_be_read_is_refused_and_nothing_breaks() {
     }
 }
 
-/// Keeps a request for a browser as the way in of an app will.
-async fn pending(server: &Server, browser: &mut Browser, app: Option<Mention<AppId>>) -> String {
-    if !browser.cookies.contains_key(BROWSER) {
-        browser.get("/sign-in").await;
-    }
-    let request = PendingRequest {
-        app,
-        continue_at: "/continue".to_owned(),
-        data: r#"{"state": "a secret of the app"}"#.to_owned(),
-    };
-    let now = OffsetDateTime::now_utc();
-    let kept = server.store.keep_request(
-        Visitor {
-            browser: browser.hash(),
-            also: &[],
-            from: None,
-            person: None,
-        },
-        &request,
-        now,
-    );
-    kept.await.unwrap().to_string()
-}
-
 async fn app(server: &Server, name: &str) -> Mention<AppId> {
     let id = AppId::new();
     server
@@ -507,6 +503,14 @@ async fn a_person_is_told_why_an_app_does_not_open() {
     let page = browser.get(&path).await;
     assert_eq!(page.status, 200);
     assert!(page.body.contains("You do not have access to Payroll"));
+    // Whoever is not signed in does that first, and by way of no page of their own.
+    let mut guest = server.browser();
+    let own = pending(&server, &mut guest, Some(payroll.clone())).await;
+    let to = format!("/no-access?request={own}&then=password");
+    assert_eq!(
+        guest.get(&to).await.onward(),
+        format!("/sign-in?request={own}")
+    );
     let (_, number) = page.body.split_once("give them this number: ").unwrap();
     let entry = format!(
         "SELECT kind || ' ' || (details ->> 'reason') || ' ' || (organization_id IS NOT NULL)

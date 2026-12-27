@@ -21,10 +21,10 @@ use crate::sessions::{hold, open_now};
 use crate::tokens::Ended;
 
 /// The member that a change is about.
-struct Whom {
-    name: Named<MembershipId>,
-    person: PersonId,
-    held: BTreeSet<Role>,
+pub(crate) struct Whom {
+    pub name: Named<MembershipId>,
+    pub person: PersonId,
+    pub held: BTreeSet<Role>,
 }
 
 impl Tx<InOrganization> {
@@ -171,10 +171,7 @@ impl Tx<InOrganization> {
         let role = if by.organization().as_uuid() != organization {
             None
         } else {
-            sqlx::query("SELECT FROM organizations WHERE id = $1 FOR NO KEY UPDATE")
-                .bind(organization)
-                .execute(self.connection())
-                .await?;
+            self.hold().await?;
             match (by.actor(), by.through()) {
                 (Actor::Person(id), Through::Session { person, session })
                     if self.is_enabled(person).await?
@@ -198,6 +195,15 @@ impl Tx<InOrganization> {
         };
         role.filter(|role| role.may(permission))
             .ok_or_else(|| NotAllowed::Permission.into())
+    }
+
+    /// Waits until no other change is being made in this organization, and lets none begin.
+    pub(crate) async fn hold(&mut self) -> Result<()> {
+        sqlx::query("SELECT FROM organizations WHERE id = $1 FOR NO KEY UPDATE")
+            .bind(self.organization())
+            .execute(self.connection())
+            .await?;
+        Ok(())
     }
 
     /// What a key does now, with its agent's role and its makers' looked at, and the person it goes back
@@ -299,7 +305,7 @@ impl Tx<InOrganization> {
     }
 
     /// Someone whose membership here has not ended.
-    async fn member(&mut self, id: MembershipId) -> Result<Option<Whom>> {
+    pub(crate) async fn member(&mut self, id: MembershipId) -> Result<Option<Whom>> {
         let row = sqlx::query(
             "SELECT m.name::text, m.person_id, ARRAY(
                 SELECT r.key::text FROM membership_roles h

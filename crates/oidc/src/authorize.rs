@@ -497,7 +497,7 @@ impl<S: Storage, P: Pages> App<S, P> {
                 if wanted.takes_way(way) {
                     return self.issue(headers, &turn, granted).await;
                 }
-                // It is asked for where it can help: a passkey is the way there is.
+                // It is asked for where it can help: a passkey does for all that there is.
                 if !just_now && !wanted.quietly && wanted.takes_way(Some(BY_PASSKEY)) {
                     return self.sign_in(headers, &turn).await;
                 }

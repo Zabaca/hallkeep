@@ -40,6 +40,7 @@ mod tests {
     use time::Duration;
 
     use super::*;
+    use crate::hashing::Hashing;
 
     const WAIT: Duration = Duration::seconds(90);
 
@@ -71,6 +72,7 @@ mod tests {
             keys: tokio::sync::watch::channel(Err(hallkeep_keys::NoKeys::NotYet)).1,
             ring: Arc::new(KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap()),
             sends_mail: false,
+            hashing: Hashing::new(),
         };
         let attempt = Attempt {
             what: Try::Link,

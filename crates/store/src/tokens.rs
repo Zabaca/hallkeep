@@ -119,9 +119,9 @@ impl Tokens for Store {
     async fn forget_salts(&self, now: OffsetDateTime) -> Result<u64> {
         self.system(System::Upkeep, |mut tx| async move {
             let forgotten = sqlx::query(
-                "UPDATE refresh_tokens SET salt = NULL WHERE hash IN (
+                "UPDATE refresh_tokens SET salt = NULL WHERE hash = ANY (ARRAY(
                     SELECT hash FROM refresh_tokens WHERE salt IS NOT NULL AND used_at <= $1
-                    ORDER BY used_at LIMIT 10000 FOR NO KEY UPDATE SKIP LOCKED)",
+                    ORDER BY used_at LIMIT 10000 FOR NO KEY UPDATE SKIP LOCKED))",
             )
             .bind(now - SALT_KEPT_FOR)
             .execute(tx.connection())
@@ -468,8 +468,9 @@ mod tests {
     use std::collections::BTreeSet;
 
     use hallkeep_core::{
-        AccessStorage, Acting, AppChange, ClaimsAsked, Connections, Management, Organizations,
-        Proven, Ref, SecondStep, Sessions, SignedInBy, decide_again, decide_inside,
+        AccessStorage, Acting, AppChange, ClaimsAsked, Connections, Management, Means, NewMeans,
+        Organizations, Proven, RecoverWith, Ref, SecondStep, Sessions, SignedInBy, decide_again,
+        decide_inside,
     };
     use sqlx::{AssertSqlSafe, Executor};
     use time::Duration;
@@ -1078,6 +1079,10 @@ mod tests {
     #[derive(Clone, Copy, Debug, PartialEq)]
     enum End {
         SignedOut,
+        /// A recovery with a new password, which keeps the rest.
+        NewPassword,
+        /// A recovery that takes away whatever they had.
+        Recovered,
         Membership,
         Access,
         LeftGroup,
@@ -1088,8 +1093,10 @@ mod tests {
     }
 
     impl End {
-        const ALL: [Self; 8] = [
+        const ALL: [Self; 10] = [
             Self::SignedOut,
+            Self::NewPassword,
+            Self::Recovered,
             Self::Membership,
             Self::Access,
             Self::LeftGroup,
@@ -1099,12 +1106,40 @@ mod tests {
             Self::AppRemoved,
         ];
 
+        /// Whether they are signed out by it, and nothing more.
+        fn is_sign_out(self) -> bool {
+            matches!(self, Self::SignedOut | Self::NewPassword)
+        }
+
         async fn happens(self, fixture: &Fixture) {
             let (store, a) = (&fixture.store, &fixture.a);
             let (me, app) = (&a.member, Ref::Id(a.app));
             let operator = Acting::operator(a.organization);
             match self {
                 Self::SignedOut => store.end_session(me.person, me.session, now()).await,
+                Self::NewPassword | Self::Recovered => {
+                    let link = [77; 32];
+                    let vouched = format!(
+                        "INSERT INTO recovery_links
+                            (token_hash, person_id, sent_to, started_in, expires_at)
+                        SELECT decode(repeat('4d', 32), 'hex'), person_id, address, '{}',
+                            now() + interval '1 hour'
+                        FROM person_emails WHERE person_id = '{}'",
+                        a.organization,
+                        me.person.as_uuid()
+                    );
+                    fixture.database.run(vouched).await;
+                    let recovery = RecoverWith {
+                        link,
+                        browser: [78; 32],
+                        person: me.person,
+                        means: NewMeans::Password("new".to_owned()),
+                        keeps_old: self == Self::NewPassword,
+                        letter: None,
+                    };
+                    let done = store.recover(&recovery, now()).await;
+                    done.map(|done| assert!(done.is_some()))
+                }
                 Self::Membership => end_membership(store, &operator, me.membership).await,
                 Self::Access => {
                     let id = format!("SELECT id FROM access WHERE group_id = '{}'", a.group);
@@ -1208,8 +1243,8 @@ mod tests {
             assert_eq!(fixture.database.value(open).await, "0", "{end:?}");
             fixture
         }
-        let [a, b, c, d, e, f, g, h] = End::ALL.map(ends_soon);
-        let _until_all_are_done = tokio::join!(a, b, c, d, e, f, g, h);
+        let [a, b, c, d, e, f, g, h, i, j] = End::ALL.map(ends_soon);
+        let _until_all_are_done = tokio::join!(a, b, c, d, e, f, g, h, i, j);
     }
 
     /// More than one portion of them.
@@ -1278,7 +1313,7 @@ mod tests {
                 let (is_over, ()) = tokio::join!(refresh, ends);
                 assert!(!is_open(&fixture, &sign_in).await, "{end:?}");
                 // Who signs out in that moment did so after it.
-                assert!(is_over || end == End::SignedOut, "{end:?}, first: {first}");
+                assert!(is_over || end.is_sign_out(), "{end:?}, first: {first}");
             }
         }
     }
@@ -1597,7 +1632,7 @@ mod tests {
                     assert!(give(store, &sign_in).await);
                 }
                 end.happens(&fixture).await;
-                let outlasts = end == End::SignedOut && holds && settings == both;
+                let outlasts = end.is_sign_out() && holds && settings == both;
                 let what = format!("{end:?} {settings} {later} {holds}");
                 // At once, and when the app was told.
                 let mut token = FIRST;

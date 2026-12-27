@@ -1,8 +1,14 @@
-//! What tickets 10b, 11 and 12 write to the log. They have no routes in the API.
+//! What tickets 10b, 11 and 12 write to the log, and the one route that these have: ticket 12's.
 
 use super::Part;
 
 pub const PART: Part = Part {
+    needs: "
+POST   /api/v1/organizations/{organization}/people/{person}/recovery      start_recovery
+",
+    held: 1,
+    // The admin who makes all changes is also the person whom the route names.
+    left: &["own_recovery"],
     entries: &[
         ("tries_refused", r#"{ "what": "app_secret", "count": 40 }"#),
         (

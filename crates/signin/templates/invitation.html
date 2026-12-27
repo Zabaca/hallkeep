@@ -2,28 +2,32 @@
 {% macro sign_in(yes) %}<div class="stack">
 <form method="post" action="{{ frame.issuer }}/invitation/{{ link }}/sign-in"><input type="hidden" name="form" value="{{ frame.form }}"><button class="b{% if yes %} yes{% endif %}">Sign in to join</button></form>
 </div>{% endmacro %}
+{% macro begin() %}{% if invited.takes_passkey() || !invited.takes_password() %}{% if !invited.takes_passkey() %}<p class="big">First make a passkey, which keeps your place here. {% if invited.wants_password() && !invited.by_mail %}{{ invited.to }} lets people in with a password. You can set one once {% if sends_mail %}a code by email{% else %}whoever runs Hallkeep{% endif %} has shown that this address is yours, because this link alone does not.{% else if invited.wants_code() %}{{ invited.to }} lets people in with a code by email, and asks you for one when you open an app.{% else %}{{ invited.to }} asks for its own sign-in when you open an app.{% endif %}</p>
+{% endif %}{% call make_passkey() %}{% endcall %}
+{% if invited.takes_password() %}<p class="other"><a href="{{ frame.issuer }}/invitation/{{ link }}/password">Set a password instead</a></p>
+{% else if invited.wants_password() && invited.takes_passkey() %}<p class="other">Would you rather have a password? You can set one once this address is shown to be yours. This link alone does not show it.</p>
+{% endif %}{% else %}<p><a class="b yes" href="{{ frame.issuer }}/invitation/{{ link }}/password">Set a password to join</a></p>
+{% endif %}{% endmacro %}
 {% macro make_passkey() %}<form method="post" action="{{ frame.issuer }}/invitation/{{ link }}" data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/invitation/{{ link }}" data-form="{{ frame.form }}" novalidate>
 <input type="hidden" name="form" value="{{ frame.form }}">
 <div class="f"><label for="name">Your name</label><input class="in" id="name" name="name" autocomplete="name" value="{{ name }}" required></div>
 {% include "trouble.html" %}
-<button class="b yes key">{% include "key.html" %}<span>Make your passkey<small>Then you have joined and are signed in</small></span></button>
+<button class="b yes key">{% include "key.html" %}<span>Make your passkey<small>{% if invited.takes_passkey() %}Then you have joined and are signed in{% else %}Then you have joined{% endif %}</small></span></button>
 </form>{% endmacro %}
-{% block script %}{% if !invited.is_known %}<script src="/assets/{{ frame.assets }}/scripts/passkey.js" defer></script>{% endif %}{% endblock %}
+{% block script %}{% if !self.asks_who() %}<script src="/assets/{{ frame.assets }}/scripts/passkey.js" defer></script>{% endif %}{% endblock %}
 {% block title %}Join {{ invited.to }}{% endblock %}
 {% block question %}Join {{ invited.to }}{% endblock %}
-{% block more %}<p class="lede">This invitation is for <b class="address">{{ invited.address }}</b>. It works until {{ self.until() }}.</p>{% endblock %}
-{% block note %}Is that not your address, or do you not know {{ invited.to }}? Close this page. Nothing has happened yet.{% endblock %}
+{% block more %}<p class="lede">This invitation is for <b class="address">{{ invited.address }}</b>.</p>{% if invited.by_mail && !self.asks_who() %}
+<p class="lede">Whoever reads the mail that comes there can get in as you. So go on only if that is nobody but you.</p>{% endif %}{% endblock %}
+{% block note %}Not your address, or do you not know {{ invited.to }}? Close this page: nothing has happened yet. It works until {{ self.until() }}.{% endblock %}
 {% block answer %}
 {% if invited.is_known %}<p class="big">You sign in here with this address already. Sign in, and then join as who you are.</p>
 {% call sign_in(true) %}{% endcall %}
-{% else if invited.was_here %}<p class="big">Somebody belonged to {{ invited.to }} with this address before. If that was you, sign in as you did then, and your place there begins again.</p>
+{% else if self.asks_who() %}<p class="big">{% if invited.was_here %}Somebody belonged to {{ invited.to }} with this address before. If that was you, sign in as you did then.{% else %}Somebody signed in here with this address before. If that was you, sign in as you did then.{% endif %}</p>
 {% call sign_in(true) %}{% endcall %}
-<details class="other"{% if frame.script_lost %} open{% endif %}>
-<summary>I cannot sign in that way any more</summary>
-<p>Or it was not you? Make a passkey here. You join as somebody new, and the apps of {{ invited.to }} do not know you from before.</p>
-{% call make_passkey() %}{% endcall %}
-</details>
-{% else %}{% call make_passkey() %}{% endcall %}
+<p class="other"><a href="{{ frame.issuer }}/invitation/{{ link }}?new">I am new here, or cannot sign in that way any more</a></p>
+{% else %}{% if self.was_somebody() %}<p class="big">No app here will know you from before.</p>
+{% endif %}{% call begin() %}{% endcall %}
 <details class="other">
 <summary>I sign in here already</summary>
 <p>Then join as who you are, so that everything opens with one sign-in.</p>

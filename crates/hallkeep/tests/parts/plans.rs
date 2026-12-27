@@ -5,7 +5,7 @@ use std::path::Path;
 
 use hallkeep_api::{description, table};
 use hallkeep_config::shape::{COVERED, LEFT_OUT};
-use hallkeep_core::{MOST_APP_ROLES, Role, Sessions, SignedInBy};
+use hallkeep_core::{Invitations, MOST_APP_ROLES, Role, Sessions, SignedInBy};
 use hallkeep_keys::{RandomToken, TokenKind};
 use hallkeep_store::Store;
 use hallkeep_store::testing::until;
@@ -420,7 +420,18 @@ async fn whoever_came_back_is_made_no_owner_by_a_file() {
     let session = session.await.unwrap().unwrap();
     let by = hallkeep_core::decide_fully_signed_in(store, bo.person, session, now).await;
     let by = by.unwrap().unwrap();
-    let joined = hallkeep_core::Invitations::join(store, link, &by, None, now).await;
+    // They keep all that they sign in with.
+    let invited = store.invited(link, now).await.unwrap().unwrap();
+    let invited_as = store.invited_as(&invited, bo.person, Some(&by)).await;
+    let hallkeep_core::InvitedAs::CanJoin(joins) = invited_as.unwrap() else {
+        panic!("they belong there");
+    };
+    let all: std::collections::BTreeSet<_> = joins.opens.iter().map(|one| one.key()).collect();
+    let keeps = hallkeep_core::Keeps {
+        shown: all.clone(),
+        mine: all,
+    };
+    let joined = store.join(link, &by, &keeps, None, now).await;
     assert_eq!(joined, Ok(hallkeep_core::Accepted::Joined));
     // Whoever gives the role by hand sees that it was the admin who wrote name and address.
     let shown = api.get(&person, &owner).await.good();
