@@ -3,7 +3,9 @@
 //! stored. And their word for whose an address is.
 
 use hallkeep_cli::OrganizationToCreate;
-use hallkeep_core::{Acting, Failure, NewLink, OrganizationId, SignIns, day_and_time};
+use hallkeep_core::{
+    Acting, Failure, NewLink, OrganizationId, SignIns, day_and_time, mail_address,
+};
 use hallkeep_keys::{RandomToken, TokenKind};
 use hallkeep_signin::PublicAddress;
 use hallkeep_store::{Holder, NewOrganization, Owner, Recovery, Store, Vouched};
@@ -12,7 +14,6 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use crate::config::{AddressSetting, DatabaseSetting};
-use crate::mail::is_address;
 
 /// A new link to set Hallkeep up with, or None when that has been done.
 pub async fn new_setup_link(
@@ -52,6 +53,10 @@ pub async fn recover_owner(
     address: Option<&str>,
     organization: Option<&str>,
 ) -> Result<String, String> {
+    let address = address
+        .map(|typed| typed_address("--address", typed))
+        .transpose()?;
+    let address = address.as_deref();
     let url = database.alone().map_err(|faults| faults.to_string())?;
     let store = open(&url).await?;
     let coded = |error: hallkeep_store::Error| format!("{error} [{}]", error.code());
@@ -107,10 +112,7 @@ pub async fn create_organization(
     new: &OrganizationToCreate<DatabaseSetting>,
     json: bool,
 ) -> Result<String, String> {
-    let owner = new.owner.trim();
-    if !is_address(owner) {
-        return Err("--owner is not an email address. Give one and nothing else, such as robin@example.com. Nothing was made. [value_wrong]".to_owned());
-    }
+    let owner = typed_address("--owner", &new.owner)?;
     let url = new.machine.alone().map_err(|faults| faults.to_string())?;
     let store = open(&url).await?;
     let coded = |error: hallkeep_store::Error| format!("{error} [{}]", error.code());
@@ -122,7 +124,7 @@ pub async fn create_organization(
     let wanted = NewOrganization {
         title: new.title.trim().to_owned(),
         name: new.name.clone(),
-        owner: owner.to_owned(),
+        owner: owner.clone(),
     };
     let link = NewLink {
         hash: *token.hash().as_bytes(),
@@ -164,6 +166,16 @@ It is never shown again. If it is lost, a key for the new organization makes ano
     ))
 }
 
+/// An email address that somebody typed at the machine, as Hallkeep writes it. `at` is where they did.
+pub fn typed_address(at: &str, typed: &str) -> Result<String, String> {
+    mail_address(typed.trim()).map_err(|why| {
+        format!(
+            "{at} cannot be used. {why} {} Nothing was done. [value_wrong]",
+            why.fix()
+        )
+    })
+}
+
 /// Takes the word of whoever is at the machine for whose an address is.
 pub async fn vouch(
     database: &DatabaseSetting,
@@ -172,9 +184,9 @@ pub async fn vouch(
     is_sure: bool,
     json: bool,
 ) -> Result<String, String> {
+    let address = &typed_address("The address", address)?;
     let url = database.alone().map_err(|faults| faults.to_string())?;
     let store = open(&url).await?;
-    let address = address.trim();
     let vouched = store.vouch(address, organization, is_sure, OffsetDateTime::now_utc());
     let vouched = vouched
         .await
@@ -263,9 +275,9 @@ pub async fn take_back(
     address: &str,
     json: bool,
 ) -> Result<String, String> {
+    let address = &typed_address("The address", address)?;
     let url = database.alone().map_err(|faults| faults.to_string())?;
     let store = open(&url).await?;
-    let address = address.trim();
     let taken = store
         .take_back_address(address, OffsetDateTime::now_utc())
         .await;

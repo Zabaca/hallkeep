@@ -1,53 +1,36 @@
 export const words = {
-  apps: "Apps",
   kind: "App",
-  off: "It is turned off, so nobody can open it.",
-  access: { title: "Who can open it", none: "Nobody can open it yet" },
-  as: (role: string) => `as ${role}`,
-  settings: {
-    title: "Its settings",
-    save: "Save",
-    busy: "Saving…",
-    name: "What people call it",
-    token: "What the app is told at sign-in",
-    groups: "Groups and roles, also in the ID token",
-    groupsNote: "Only for an app that looks for them there",
-  },
-  needs: {
-    title: "What the app asks for",
-    issuer: "Issuer",
-    client: "Client ID",
-    secret: "Client secret",
-    shown: "Shown once, when it was made",
-  },
+  file: (file: string) =>
+    `${file} sets this app. What is changed here is put back by its next plan, unless the file is changed too.`,
+  connection: (date: string) => `Connection: added on ${date}`,
   lately: "What happened lately",
-  told: {
-    app_opened: "opened {app}",
-    app_refused: "was not let in to {app}{reason}",
-    app_added: "added the app {app}",
-    app_changed: "changed {changes} of {app}",
-    app_removed: "removed the app {app} and all access to it",
-    app_secret_made: "made a new secret for {app}, and the one before stopped working",
-    access_given: "gave {to} access to {app}",
-    access_taken: "took access to {app} from {from}",
+  /** A request of the app that was wrong, in the log on its page. */
+  wrong: (self: boolean, who: string | null) => {
+    const what = "and the app asked for something that is not set up";
+    if (self) return `You tried to sign in, ${what}`;
+    return who === null ? `Somebody tried to sign in, ${what}` : `${who} tried to sign in, ${what}`;
   },
-  /** What a setting is called in the log, by its name in the API. */
-  changed: {
-    name: "the short name",
-    title: "the title",
-    enabled: "whether anyone can open it",
-    "oidc.redirect_addresses": "where people are sent after signing in",
-    "oidc.logout_addresses": "where people are sent after signing out",
-    "oidc.pkce_required": "whether PKCE is needed",
-    "oidc.groups_in_id_token": "whether the ID token names groups and roles",
-    "oidc.offline_access": "whether it gets a refresh token",
-    "oidc.outlasts_sign_out": "whether its refresh token goes on after signing out",
-    "oidc.tell_sign_out_address": "where it is told that someone signed out",
-    launch_address: "where the page of apps leads",
+  why: "Why?",
+  nothing: "Nothing has happened to it yet",
+  off: {
+    trigger: (app: string) => `Turn ${app} off`,
+    title: (app: string) => `Turn ${app} off?`,
+    ends: (app: string) => `Every sign-in to ${app} ends.`,
+    kept: "Nothing else is lost: you can turn it on again at any time.",
+    yes: (app: string) => `Yes, turn ${app} off`,
+    busy: "Turning off…",
+    no: (app: string) => `Keep ${app} on`,
   },
-  fixes: {
-    app_not_found: "It may have been removed meanwhile. Look in the list of apps.",
-    access_not_found: "It may have been taken away meanwhile. Load the page again.",
-    nobody_has_access: "Give a group or a person access to it.",
+  remove: {
+    trigger: (app: string) => `Remove ${app}`,
+    title: (app: string) => `Remove ${app}?`,
+    access: "All access to it that was given.",
+    secrets: "Its client ID and secret. Added again, it gets new ones, which go into it anew.",
+    front: "Its front check: the proxy is refused, and nobody reaches the app through it.",
+    yes: (app: string) => `Yes, remove ${app}`,
+    busy: "Removing…",
+    no: (app: string) => `Keep ${app}`,
   },
+  who: (n: number, more: boolean, app: string) =>
+    `${more ? "More than " : ""}${n === 1 ? "1 person" : `${n} people`} can no longer sign in to ${app}.`,
 } as const;

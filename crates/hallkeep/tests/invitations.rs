@@ -1530,6 +1530,12 @@ async fn whoever_goes_back_finds_what_they_ticked() {
     let again = press(&mut owner, &link, &stops, &back).await;
     assert_eq!(again.status, 200, "{}", again.body);
     assert_eq!(ticked(&again), ["one@example.com"]);
+    let new = "Something here is new";
+    assert!(!again.body.contains(new), "{}", again.body);
+    // What the page did not ask about is new.
+    back.retain(|name| !name.ends_with(one.strip_prefix("mine-").unwrap()));
+    let again = press(&mut owner, &link, &stops, &back).await;
+    assert!(again.body.contains(new), "{}", again.body);
     let left = "SELECT count(verified_at) FROM person_emails";
     assert_eq!(server.database.value(left).await, "2");
     // Nor does somebody else's page go back in this browser.
@@ -2139,6 +2145,8 @@ async fn whoever_keeps_no_address_makes_a_passkey_to_join() {
         assert!(page.body.contains(says), "{says} {}", page.body);
     }
     assert!(!page.body.contains("Go on"), "{}", page.body);
+    // A letter can bring the address back.
+    assert!(!page.body.contains("sends no mail here"), "{}", page.body);
     // Without the script it comes back with what stops working, and with what they said.
     assert!(!page.body.contains(SCRIPT_LOST));
     let again = sam.press_without_script(&page, &[]).await;

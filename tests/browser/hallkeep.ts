@@ -4,7 +4,7 @@ import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { writeFile } from "node:fs/promises";
-import { createServer } from "node:net";
+import { type AddressInfo, connect, createServer, type Server, type Socket } from "node:net";
 import { fileURLToPath } from "node:url";
 import { test as base, expect, type Page } from "@playwright/test";
 import postgres from "postgres";
@@ -19,11 +19,17 @@ export class Hallkeep {
   private process: ChildProcess | undefined;
   private printed = "";
   private log = "";
+  /** The port that the program took, which its log names. */
+  private port = 0;
+  private stopping = false;
+  /** What to do when the program ends by itself, so that nothing goes on waiting for it. */
+  onEnd = () => {};
 
   private constructor(
     private readonly env: NodeJS.ProcessEnv,
     readonly address: string,
     readonly database: postgres.Sql,
+    private readonly front: Front,
     readonly mailbox: Mailbox,
   ) {}
 
@@ -36,8 +42,8 @@ export class Hallkeep {
     await admin.end();
     const url = new URL(server as string);
     url.pathname = `/${name}`;
-    const port = await freePort();
-    const address = `http://localhost:${port}`;
+    const front = await Front.open();
+    const address = `http://localhost:${front.port}`;
     const mailbox = await Mailbox.open();
     const env = {
       ...process.env,
@@ -47,12 +53,13 @@ export class Hallkeep {
       HALLKEEP_MAIL_SENDER: "login@example.com",
       HALLKEEP_DATABASE_URL: url.href,
       HALLKEEP_KEY_RING: ringLine(),
-      HALLKEEP_LISTEN: `127.0.0.1:${port}`,
+      HALLKEEP_LISTEN: "127.0.0.1:0",
       HALLKEEP_PUBLIC_ADDRESS: address,
     };
     const database = postgres(url.href, { max: 1, connection: { search_path: "hallkeep" } });
-    const hallkeep = new Hallkeep(env, address, database, mailbox);
+    const hallkeep = new Hallkeep(env, address, database, front, mailbox);
     await hallkeep.serve();
+    front.passTo(hallkeep.port);
     return hallkeep;
   }
 
@@ -65,12 +72,27 @@ export class Hallkeep {
     // Only of this start, since it says so again after each.
     let log = "";
     await new Promise<void>((started, failed) => {
+      let serves = false;
       child.stderr.on("data", (text) => {
         log += text;
         this.log += text;
-        if (log.includes("Hallkeep has started.")) started();
+        // The whole line, or the number could be cut short.
+        const port = /Hallkeep has started\..* listening=127\.0\.0\.1:(\d+)\n/.exec(log)?.[1];
+        if (port === undefined || serves) return;
+        serves = true;
+        this.port = Number(port);
+        started();
       });
-      child.on("exit", () => failed(new Error(log)));
+      // Once all that it had to say is read.
+      child.on("close", (code, signal) => {
+        const said = `the program ended (${signal ?? code}):\n${log.slice(-4000)}`;
+        if (!serves) failed(new Error(said));
+        else if (!this.stopping) {
+          this.onEnd();
+          // Thrown from here, it is told as what failed the test that runs.
+          throw new Error(said);
+        }
+      });
     });
   }
 
@@ -85,12 +107,13 @@ export class Hallkeep {
   }
 
   /** Makes a key, so that the commands after this one can change what is in the organization, which
-   * has to be named when there are several. */
+   * has to be named when there are several. They ask the program itself: while one runs, nothing
+   * else here does, so nothing would be passed on. */
   manage(...organization: string[]) {
     const which = organization.flatMap((name) => ["--organization", name]);
     const made = this.run("key", "create", "--owner", "--json", ...which);
     this.env.HALLKEEP_KEY = JSON.parse(made).secret;
-    this.env.HALLKEEP_SERVER = this.address;
+    this.env.HALLKEEP_SERVER = `http://127.0.0.1:${this.port}`;
   }
 
   recoveryLink(): string {
@@ -112,11 +135,13 @@ export class Hallkeep {
   }
 
   async stop() {
+    this.stopping = true;
     const child = this.process;
     if (child && child.exitCode === null) {
       child.kill();
       await once(child, "exit");
     }
+    this.front.close();
     this.mailbox.close();
     const name = new URL(this.env.HALLKEEP_DATABASE_URL as string).pathname.slice(1);
     await this.database.end();
@@ -134,14 +159,72 @@ function ringLine(): string {
   return line;
 }
 
-async function freePort(): Promise<number> {
-  const probe = createServer().listen(0, "127.0.0.1");
-  await once(probe, "listening");
-  const address = probe.address();
-  probe.close();
-  await once(probe, "close");
-  if (address === null || typeof address === "string") throw new Error("no port");
-  return address.port;
+/**
+ * The address that a test knows Hallkeep by. The program takes a port of its own, which only its
+ * log names, and has to be told its public address before that. So this holds a port from the
+ * first and passes every connection on, as a proxy in front of it does. A port that is looked for
+ * and let go can be taken by another before the program has it.
+ */
+class Front {
+  private to = 0;
+  private readonly open = new Set<Socket>();
+  private readonly servers: Server[] = [];
+
+  /**
+   * `localhost` is 127.0.0.1 and ::1, and a browser asks ::1 first. Both are held: else whoever
+   * listens there, or on every address with this port, is asked in place of this.
+   */
+  static async open(): Promise<Front> {
+    for (let tries = 1; ; tries++) {
+      const front = new Front();
+      await front.hold("127.0.0.1", 0);
+      try {
+        await front.hold("::1", front.port);
+        return front;
+      } catch (error) {
+        // A machine without IPv6 has nobody there either.
+        if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE") return front;
+        front.close();
+        if (tries === 20) throw error;
+      }
+    }
+  }
+
+  private async hold(host: string, port: number) {
+    const server = createServer((from) => this.passOn(from));
+    server.listen(port, host);
+    await once(server, "listening");
+    this.servers.push(server);
+  }
+
+  private passOn(from: Socket) {
+    const on = connect(this.to, "127.0.0.1");
+    for (const [one, other] of [
+      [from, on],
+      [on, from],
+    ] as const) {
+      this.open.add(one);
+      one.on("error", () => other.destroy());
+      one.on("close", () => {
+        this.open.delete(one);
+        other.end();
+      });
+      one.pipe(other);
+    }
+  }
+
+  get port(): number {
+    return (this.servers[0]?.address() as AddressInfo).port;
+  }
+
+  passTo(port: number) {
+    this.to = port;
+  }
+
+  close() {
+    for (const server of this.servers) server.close();
+    for (const one of this.open) one.destroy();
+  }
 }
 
 interface Fixtures {
@@ -152,9 +235,12 @@ interface Fixtures {
 }
 
 export const test = base.extend<Fixtures>({
-  // biome-ignore lint/correctness/noEmptyPattern: Playwright reads what is asked for from here.
-  hallkeep: async ({}, use, info) => {
+  hallkeep: async ({ browser }, use, info) => {
     const hallkeep = await Hallkeep.start();
+    // With its pages closed, a test stops waiting for them.
+    hallkeep.onEnd = () => {
+      for (const context of browser.contexts()) context.close().catch(() => {});
+    };
     await use(hallkeep);
     if (info.status !== info.expectedStatus) {
       await writeFile(info.outputPath("program.txt"), await hallkeep.evidence());

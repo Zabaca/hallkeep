@@ -83,7 +83,7 @@ impl Tx<InOrganization> {
         )
         .bind(self.organization())
         .bind(page.after.map(GroupId::as_uuid))
-        .bind(rows_of(page))
+        .bind(rows_of(&page))
         .bind(search.map(|words| &words.0))
         .fetch_all(self.connection())
         .await?;

@@ -26,7 +26,7 @@ use crate::pages::{
     show, show_as,
 };
 use crate::problem::{Problem, Told, WrongField};
-use crate::setup::wrong_address;
+use crate::setup::typed_address;
 use crate::sign_in::{Asked, with_cookie};
 use crate::site::{Here, Part};
 use crate::steps::{Answer, Posted, Sent, Step, go};
@@ -72,18 +72,17 @@ pub async fn asked<S: Storage>(
     State(app): State<App<S>>,
     Posted(here, asked, typed): Posted<Address>,
 ) -> Result<Response, Problem> {
-    let address = typed.address.trim();
-    let wrong = wrong_address(address);
-    if wrong.is_some() || !app.sends_mail {
+    let address = typed_address(&typed.address);
+    let (true, Ok(address)) = (app.sends_mail, &address) else {
         let page = AskRecoveryPage {
             frame: Frame::of(&here),
             asked,
-            address: address.to_owned(),
+            address: typed.address.trim().to_owned(),
             sends_mail: app.sends_mail,
-            wrong,
+            wrong: address.err(),
         };
         return show_as(StatusCode::UNPROCESSABLE_ENTITY, &page);
-    }
+    };
     let attempt = here.attempt(Try::RecoveryAsked, Some(address.as_bytes()));
     app.may_try(attempt).await?;
     let job = recovery_asked(&app.ring, address).map_err(Problem::failed)?;
@@ -249,7 +248,10 @@ pub async fn start<S: Storage>(
     let (link, found) = enough(&app, &here, &link).await?;
     let Some(keeps_old) = choice.keeps_old() else {
         let (name, message) = ("old", CHOOSE);
-        return Err(Problem::Fields(vec![WrongField { name, message }]));
+        return Err(Problem::Fields(vec![WrongField {
+            name,
+            message: message.into(),
+        }]));
     };
     let person = found.person;
     let have = app.storage.passkey_ids(person, &here.site.domain);

@@ -351,9 +351,9 @@ impl Tx<System> {
     async fn take_turns(&mut self, lines: &[&str], now: OffsetDateTime) -> Result<Vec<String>> {
         let turns = sqlx::query_scalar(
             "UPDATE silent_lines SET next_at = $2 + $3, new_at = $2 + $3, trying = true
-            WHERE line IN (
+            WHERE line = ANY (ARRAY(
                 SELECT line FROM silent_lines WHERE line = ANY($1) AND new_at <= $2
-                ORDER BY line FOR UPDATE SKIP LOCKED)
+                ORDER BY line FOR UPDATE SKIP LOCKED))
             RETURNING line",
         )
         .bind(lines)
@@ -513,10 +513,10 @@ impl Tx<System> {
         now: OffsetDateTime,
     ) -> Result<Vec<OrganizationId>> {
         let whose: Vec<Option<Uuid>> = sqlx::query_scalar(
-            "UPDATE jobs SET done_at = $2, last_error = $3 WHERE id IN (
+            "UPDATE jobs SET done_at = $2, last_error = $3 WHERE id = ANY (ARRAY(
                 SELECT id FROM jobs WHERE line = $1 AND done_at IS NULL AND created_at <= $4
                     AND tried = 1 AND next_at <= $2
-                ORDER BY next_at, id LIMIT $5 FOR NO KEY UPDATE SKIP LOCKED)
+                ORDER BY next_at, id LIMIT $5 FOR NO KEY UPDATE SKIP LOCKED))
             RETURNING organization_id",
         )
         .bind(&line.name)
@@ -1315,6 +1315,28 @@ mod tests {
             at += Duration::minutes(1);
             assert!(at < start + Duration::DAY);
         }
+    }
+
+    /// Also when Postgres counted the jobs when there were none: it then gave up all of a line at once.
+    #[tokio::test]
+    async fn only_so_many_are_given_up_at_once() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        fixture.database.run("DELETE FROM jobs").await;
+        queue_many(&fixture, a.organization, 1, 1_300).await;
+        let old = "UPDATE jobs SET attempts = 1, created_at = now() - interval '30 days',
+            next_at = now() - interval '1 hour'";
+        fixture.database.run(old).await;
+        let jobs = store.take_jobs(&nothing(), now()).await.unwrap();
+        fixture.count_as(0, 500, 200).await;
+        let line = &jobs[0].line;
+        let given_up = store.system(System::Jobs, |mut tx| async move {
+            let whose = tx.give_up_old(line, "It is silent.", now()).await?;
+            Ok((tx, whose.len()))
+        });
+        assert_eq!(given_up.await, Ok(PORTION as usize));
+        let done = "SELECT count(*) FROM jobs WHERE done_at IS NOT NULL";
+        assert_eq!(fixture.database.value(done).await, PORTION.to_string());
     }
 
     /// An app that answers to some ends that it is broken, each time, is asked about each other one within

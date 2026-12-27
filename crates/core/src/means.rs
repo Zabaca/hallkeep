@@ -21,7 +21,7 @@ pub const CODE_LASTS: Duration = Duration::minutes(10);
 /// until one is over, and nobody has to say so: the last letter is there.
 pub const MOST_LINKS: i64 = 5;
 /// How long after it a person is told on their own pages that someone came back as them.
-pub const RECOVERY_IS_SHOWN_FOR: Duration = Duration::days(7);
+const RECOVERY_IS_SHOWN_FOR: Duration = Duration::days(7);
 /// For how long a password that was just set stands for what it took to set it: a link that was theirs,
 /// or a full sign-in. Whoever has a password and nothing else sets up the rest in this time.
 const PASSWORD_IS_NEW_FOR: Duration = Duration::minutes(15);
@@ -85,6 +85,22 @@ impl Has {
     /// Whether they could satisfy these with what they have.
     pub fn can_meet(&self, rules: &Rules) -> bool {
         self.first_for(rules).is_some()
+    }
+
+    /// Whether these rules take the first step of something that they have. The page to sign in offers
+    /// nothing that no rules take, but for a passkey.
+    pub(crate) fn signs_in_with_one_of(&self, rules: &Rules) -> bool {
+        let takes = |method| rules.methods.contains(&method);
+        self.passkeys > 0
+            || (self.has_password() && takes(Method::Password))
+            || (self.gets_codes && takes(Method::EmailCode))
+    }
+
+    /// Whether they could show two things of theirs, which it takes to set up another. See
+    /// [`Has::two_of_theirs`], but for a password that was set a moment ago. Not asked of whoever has a
+    /// second step: with a first one that is taken, they lack nothing.
+    pub(crate) fn shows_two_without_step(&self) -> bool {
+        self.passkeys > 0 || (self.has_password() && self.gets_codes)
     }
 
     /// Whether they have a password, and an address to type it with.
@@ -249,26 +265,22 @@ impl Has {
             Show::Passkey => !passkey,
             Show::Password => !password,
             Show::EmailCode => !code,
-            Show::SecondStep => !second,
+            // It is asked for above, and is the first of nothing.
+            Show::SecondStep => false,
         };
         let asked = asked_of_own(belongs_to);
         let wanted = asked.iter().filter_map(|(_, rules)| {
-            let rules = Rules {
-                second_step: rules.second_step || self.second_step,
-                ..rules.clone()
-            };
             let takes = |method| rules.methods.contains(&method);
             let one = (password && takes(Method::Password)) || (code && takes(Method::EmailCode));
             let is_met =
                 (passkey && takes(Method::Passkey)) || (one && (second || !rules.second_step));
-            (!is_met).then(|| self.first_for(&rules)).flatten()
+            (!is_met).then(|| self.first_for(rules)).flatten()
         });
         if let Some(show) = wanted.into_iter().find(is_new) {
             return Some(show);
         }
-        // Two things of theirs, whichever they are.
+        // Two things of theirs, whichever they are, or a passkey, which is two.
         let usual = Rules {
-            methods: BTreeSet::from([Method::Passkey, Method::Password]),
             second_step: false,
             ..Rules::default()
         };
@@ -276,11 +288,7 @@ impl Has {
             methods: BTreeSet::from([Method::EmailCode]),
             ..usual.clone()
         };
-        let password_alone = Rules {
-            methods: BTreeSet::from([Method::Password]),
-            ..usual.clone()
-        };
-        let all = [&usual, &password_alone, &mail];
+        let all = [usual, mail];
         let mut all = all.iter().filter_map(|rules| self.first_for(rules));
         all.find(is_new).filter(|_| !passkey)
     }
@@ -512,6 +520,11 @@ pub struct OwnKey {
     pub agent: String,
     /// The title of the organization.
     pub place: String,
+}
+
+/// When somebody last came back by a recovery, for as long as their own pages say so.
+pub fn recovered_lately(at: Option<OffsetDateTime>, now: OffsetDateTime) -> Option<OffsetDateTime> {
+    at.filter(|at| now - *at < RECOVERY_IS_SHOWN_FOR)
 }
 
 /// How a recovery ends.
@@ -810,6 +823,16 @@ pub trait Means: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
+    /// Stops what was started for a member here: no letter goes out any more, and no link of it works. What
+    /// they asked for themselves, or was started in another organization, goes on. Where nothing was started
+    /// here lately, nothing is written to the log.
+    fn stop_recovery(
+        &self,
+        by: &Acting,
+        member: MembershipId,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+
     /// Whom a recovery link is for. None when it does not work any more: it was used, its time is over,
     /// the address that it went to is not theirs any more, or it was printed for an owner who is none
     /// now.
@@ -1022,6 +1045,7 @@ mod tests {
             means.taken_by(EmailCode),
             Some((vec![], vec!["A", "B", "C"]))
         );
+        assert!(means.takes(Passkey) && means.takes(Password) && !means.takes(EmailCode));
         let same = own(all, &[("A", &usual), ("B", &usual)]);
         assert_eq!(
             (same.taken_by(Passkey), same.taken_by(Password)),
@@ -1170,6 +1194,20 @@ mod tests {
                 assert_eq!(recovery_needs(&belongs_to, &has, &enough), None);
             }
         }
+    }
+
+    #[test]
+    fn a_recovery_is_told_for_a_week() {
+        let week = Duration::WEEK;
+        for (ago, is_told) in [
+            (Duration::ZERO, true),
+            (week - Duration::SECOND, true),
+            (week, false),
+        ] {
+            let at = Some(NOW - ago);
+            assert_eq!(recovered_lately(at, NOW), at.filter(|_| is_told), "{ago}");
+        }
+        assert_eq!(recovered_lately(None, NOW), None);
     }
 
     #[test]
@@ -1351,6 +1389,27 @@ mod tests {
             ..passkey
         };
         assert_eq!(unsent.next_for(&mailed, &method), None);
+    }
+
+    /// Whoever belongs to two is asked for what the one still wants, and not again for the other, which
+    /// has what it wants already.
+    #[test]
+    fn nobody_is_asked_for_what_an_organization_has_already() {
+        use Method::*;
+        let has = Has {
+            passkeys: 1,
+            ..password()
+        };
+        let one = row(&[Passkey, Password], false);
+        let two = row(&[EmailCode], false);
+        let (typed, mailed) = (
+            Proven::SignIn(SignedInBy::Password),
+            Proven::SignIn(SignedInBy::EmailCode),
+        );
+        let next = |recent: &[Proven]| has.next_of_own(&[one.clone(), two.clone()], recent);
+        assert_eq!(next(&[]), Some(Show::Passkey));
+        assert_eq!(next(&[typed]), Some(Show::EmailCode));
+        assert_eq!(next(&[mailed]), Some(Show::Passkey));
     }
 
     /// Everything that someone could show here at all.
