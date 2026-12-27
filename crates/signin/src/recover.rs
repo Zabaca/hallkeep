@@ -57,17 +57,27 @@ pub async fn ask<S: Storage>(
     State(app): State<App<S>>,
     Extension(here): Extension<Here>,
     asked: Result<Query<Asked>, QueryRejection>,
+    after: Result<Query<After>, QueryRejection>,
 ) -> Result<Response, Problem> {
+    let after = after.ok().and_then(|Query(after)| after.after);
+    // What was typed with a password that did not work, in this browser.
+    let typed = (after.as_deref() == Some("password")).then(|| here.typed_by(&here.browser()));
     show(&AskRecoveryPage {
         frame: Frame::of(&here),
         asked: Asked::of(asked),
-        address: String::new(),
+        address: typed.flatten().unwrap_or_default(),
         sends_mail: app.sends_mail,
         wrong: None,
     })
 }
 
 /// The answer is the same for every address. Whether anybody has it is seen when the letter is written.
+/// Where someone came from, when that says something.
+#[derive(Deserialize)]
+pub struct After {
+    after: Option<String>,
+}
+
 pub async fn asked<S: Storage>(
     State(app): State<App<S>>,
     Posted(here, asked, typed): Posted<Address>,

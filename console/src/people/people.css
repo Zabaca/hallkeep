@@ -1,0 +1,61 @@
+/* The mark of somebody who is only invited is open, not filled. */
+.invited .row-name .icon {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.5px;
+}
+.invited .row-name .icon circle {
+  r: 5.5px;
+}
+/* The one sentence to hold on to. */
+.told-large {
+  font-size: var(--text-ask);
+  line-height: 1.25;
+  font-weight: 700;
+  text-wrap: balance;
+}
+/* A line that holds more than a name and one thing to do. */
+.lines > li.outcome {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+}
+/* A way on under a line stands where the line begins. */
+.lines > li.outcome > .link-button {
+  justify-self: start;
+}
+/* What waits for this person, set apart from the rest of the page. */
+.waiting.ask {
+  display: grid;
+  gap: var(--space-4);
+  padding: 1.625rem 1.875rem 1.75rem;
+  border-radius: var(--radius-l);
+}
+/* Lines part what is on the accent from each other, and none runs along its edge. */
+.waiting.ask .lines {
+  border-block-start: 0;
+}
+.waiting.ask .lines > li {
+  min-height: 0;
+  padding-block: 0 var(--space-4);
+  border-color: color-mix(in oklch, var(--on-accent) 30%, transparent);
+}
+.waiting.ask .lines > li + li {
+  padding-block-start: var(--space-4);
+}
+.waiting.ask .lines > li:last-child {
+  padding-block-end: 0;
+  border-block-end: 0;
+}
+@media (max-width: 53.75rem) {
+  .waiting.ask {
+    padding: var(--space-5) 1.125rem;
+  }
+}
+details.more > summary {
+  cursor: pointer;
+  font-weight: 650;
+  padding-block: var(--space-2);
+}
+details.more[open] > summary {
+  margin-block-end: var(--space-3);
+}

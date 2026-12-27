@@ -11,6 +11,8 @@ import { words } from "./lazily.words.ts";
 type Loads<Props> = () => Promise<{ default: ComponentType<Props> }>;
 
 const LOADED_AGAIN = "hallkeep:loaded-again";
+/** After so long on the way to another page they are taken to have stayed. */
+const STAYED = 10_000;
 
 /**
  * A screen that is loaded when it is opened. After Hallkeep was updated, the files that this page
@@ -20,9 +22,20 @@ const LOADED_AGAIN = "hallkeep:loaded-again";
 const loadOnce =
   <Props,>(load: Loads<Props>): Loads<Props> =>
   async () => {
+    // Firefox and Safari drop what is loading as soon as somebody goes to another page. To load this one
+    // again then would keep them here.
+    let leaves = false;
+    const leaving = () => {
+      leaves = true;
+    };
+    window.addEventListener("beforeunload", leaving);
     try {
       return await load();
     } catch {
+      if (leaves) {
+        await new Promise((resolve) => setTimeout(resolve, STAYED));
+        throw new ProblemError(words.missing);
+      }
       const file = String(load);
       if (navigator.onLine && sessionStorage.getItem(LOADED_AGAIN) !== file) {
         sessionStorage.setItem(LOADED_AGAIN, file);
@@ -30,6 +43,8 @@ const loadOnce =
         return new Promise(() => {});
       }
       throw new ProblemError(words.missing);
+    } finally {
+      window.removeEventListener("beforeunload", leaving);
     }
   };
 

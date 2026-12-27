@@ -40,12 +40,13 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | A membership ended, but reading the person right after it fails: the page asks once more whether to end it, and does not say that it ended | Pressing again says that there is no such person | 23 |
 | A copy kept after such a failure is still shown as the only one when somebody came back, left again and that report was written | An old report in that tab until it is closed; comparing with `report.at` would end it | 23 |
 | Two admins end the same membership: the second reads that there is no such person, without a way to the report | They look it up in the log | 23 |
-| An app is told of one sign-in at a time, so it can miss one and hear of the next | The report says `not_told`, or `told` for what is written down nowhere (ticket 34, "Known"). An idea, not tried: when a membership ends, a logout token with `sub` and no `sid` would close all of these at once, for apps that support it | PR 52 |
-| Nobody can mark an end that an app missed as dealt with by hand | The report goes on saying `not_told` for as long as the log is kept | PR 52 |
+| A link that downloads by the server's answer, pressed in the moment in which a part of the console is lost to an update, counts as leaving | Grey bars for ten seconds, then a message with a button; no such link in the console now | PR 69 |
+| Listening over days tells whether an address is known: a letter for somebody costs a TLS handshake with the mail server, one for nobody none (61.8 of 100 with STARTTLS, 49.6 without TLS) | Way to mend it: the same connection and login for nobody, then the end without a letter; look first at what that lets a stranger do to the mail server | letters-alike |
 | **Tests** | | |
 | No test of the walls notices when `person_groups()` itself is wrong; a second wall holds it | A mistake there would be seen only by the time it takes | PR 63 |
 | No test notices when `forget_departures` finds its rows with `IN` again | It would be slow by an old count | PR 52 |
-| The source test for `IN` does not see `AND id IN (SELECT` or `NOT IN (SELECT` | A slow statement could come in unnoticed | PR 54 |
+| The source test for `IN` does not see one behind a table's short name (`m.person_id IN (`, in `people.rs`) | A slow statement could come in unnoticed | PR 70 |
 | `console.spec.ts:558` and `a_code_that_cannot_be_sent...` failed once each on a busy machine, cause unknown | A red run that says nothing | 12 |
 | Not judged by mutants: what 12 changed since bf4b03e | A line there may have no test | 12 |
 | The container job compiles the image a second time, most likely in the test's own `compose build` | Five minutes more for each pull request; not on the longest path | PR 64 |
+| One sign-in that somebody holds stops the rest of upkeep for that round, since its token fails first and then the sign-in itself | What is over stays an hour longer and is not good by it | PR 70 |

@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
 import { expect, setUp, test } from "./hallkeep.ts";
+import { byKeyboard } from "./keyboard.ts";
 import { tour } from "./tour.ts";
 
 test("from an empty database to signed in, out and in again", async ({
@@ -127,6 +128,26 @@ test("an owner who lost their passkey makes a new one, and then another", async 
   expect(found?.names).toBe("First passkey, Passkey made in recovery, Phone");
 });
 
+test("a name typed for a passkey comes back after the sign-in that it needs", async ({
+  hallkeep,
+  device,
+  page,
+}) => {
+  await setUp(hallkeep, page);
+  await page.goto(`${hallkeep.address}/passkeys/new`);
+  await page.getByLabel("What to call it").fill("Phone");
+  // The sign-in grows old while they are on the page.
+  await hallkeep.database`UPDATE session_proofs SET proven_at = now() - interval '16 minutes'`;
+  await page.getByRole("button", { name: "Make a passkey" }).click();
+  await expect(page).toHaveURL(`${hallkeep.address}/sign-in?then=passkey`);
+  await page.getByRole("button", { name: "Use your passkey" }).click();
+  await expect(page).toHaveURL(`${hallkeep.address}/passkeys/new`);
+  await expect(page.getByLabel("What to call it")).toHaveValue("Phone");
+  await device.forgetAll();
+  await page.getByRole("button", { name: "Make a passkey" }).click();
+  await expect(page).toHaveURL(`${hallkeep.address}/ways-in?said=passkey-added`);
+});
+
 test("at another address than its own, the page says where to go", async ({
   hallkeep,
   device: _,
@@ -146,6 +167,7 @@ async function fits(page: Page, where: string) {
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   );
   expect(over, where).toBe(0);
+  await byKeyboard(page, where);
 }
 
 for (const colorScheme of ["light", "dark"] as const) {

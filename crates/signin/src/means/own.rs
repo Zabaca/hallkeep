@@ -5,7 +5,7 @@ use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
-    Changed, FullySignedIn, MeansChange, MeansVersion, Method, Proven, Session, Show,
+    Changed, FullySignedIn, MeansChange, MeansVersion, Method, Proven, Session, SessionId, Show,
     decide_fully_signed_in, recovered_lately,
 };
 use serde::Deserialize;
@@ -156,10 +156,12 @@ pub enum Said {
     SecondStepSet,
     SecondStepRemoved,
     AddressShown,
+    SignedOutThere,
+    SignedOutElsewhere,
 }
 
 impl Said {
-    const ALL: [(Self, &str, &str); 8] = [
+    const ALL: [(Self, &str, &str); 10] = [
         (
             Self::PasskeyAdded,
             "passkey-added",
@@ -168,7 +170,7 @@ impl Said {
         (
             Self::PasskeyRemoved,
             "passkey-removed",
-            "The passkey is removed. Wherever else you were signed in, you are signed out.",
+            "The passkey is removed. You are signed out of Hallkeep everywhere else. An app you opened there may keep you signed in until you sign out in it too.",
         ),
         (
             Self::PasskeyRenamed,
@@ -183,7 +185,7 @@ impl Said {
         (
             Self::PasswordRemoved,
             "password-removed",
-            "Your password is removed. Wherever else you were signed in, you are signed out.",
+            "Your password is removed. You are signed out of Hallkeep everywhere else. An app you opened there may keep you signed in until you sign out in it too.",
         ),
         (
             Self::SecondStepSet,
@@ -193,12 +195,22 @@ impl Said {
         (
             Self::SecondStepRemoved,
             "second-step-removed",
-            "Your second step and your recovery codes are removed. Wherever else you were signed in, you are signed out.",
+            "Your second step and your recovery codes are removed. You are signed out of Hallkeep everywhere else. An app you opened there may keep you signed in until you sign out in it too.",
         ),
         (
             Self::AddressShown,
             "address-shown",
             "The address is yours. Apps can be told it, and a link to get back in can reach you there.",
+        ),
+        (
+            Self::SignedOutThere,
+            "signed-out-there",
+            "You are signed out of Hallkeep there. An app you opened there may keep you signed in until you sign out in it too.",
+        ),
+        (
+            Self::SignedOutElsewhere,
+            "signed-out-elsewhere",
+            "You are signed out of Hallkeep everywhere else. An app you opened there may keep you signed in until you sign out in it too.",
         ),
     ];
 
@@ -247,6 +259,11 @@ pub async fn page<S: Storage>(
     let means = app.storage.own_means(full.person()).await;
     let means = means.map_err(Problem::stored::<S>)?;
     let now = OffsetDateTime::now_utc();
+    let signed_in = app.storage.own_sessions(full.person(), now).await;
+    let mut signed_in = signed_in.map_err(Problem::stored::<S>)?;
+    // Where they are now comes first, and the rest stay as they were.
+    let current = full.session();
+    signed_in.sessions.sort_by_key(|one| one.id != current);
     let recovered = recovered_lately(means.recovered_at, now);
     let said = saying.ok().and_then(|Query(saying)| saying.said);
     let said = said.and_then(|name| Said::ALL.iter().find(|(_, known, _)| *known == name));
@@ -262,6 +279,8 @@ pub async fn page<S: Storage>(
         takes_step: takes_step || means.has.second_step,
         sends_mail: app.sends_mail,
         means,
+        signed_in,
+        current,
     })
 }
 
@@ -297,6 +316,45 @@ pub async fn remove<S: Storage>(
     let full = fresh_to_change(&app, &here).await?;
     change(&app, &full, &MeansChange::RemovePasskey { id }).await?;
     Ok(Redirect::to(&Said::PasskeyRemoved.page(&here)).into_response())
+}
+
+#[derive(Deserialize)]
+pub struct Which {
+    session: Uuid,
+}
+
+pub async fn end_session<S: Storage>(
+    State(app): State<App<S>>,
+    Posted(here, _, typed): Posted<Which>,
+) -> Result<Response, Problem> {
+    let full = fresh_to_change(&app, &here).await?;
+    let which = SessionId::from_uuid(typed.session);
+    let ended = app
+        .storage
+        .end_own_session(&full, which, OffsetDateTime::now_utc());
+    let ended = ended.await.map_err(Problem::stored::<S>)?;
+    after_ending(&here, ended, Said::SignedOutThere)
+}
+
+pub async fn end_others<S: Storage>(
+    State(app): State<App<S>>,
+    Posted(here, _, Nothing {}): Posted<Nothing>,
+) -> Result<Response, Problem> {
+    let full = fresh_to_change(&app, &here).await?;
+    let now = OffsetDateTime::now_utc();
+    let ended = app.storage.end_other_own_sessions(&full, now).await;
+    let ended = ended.map_err(Problem::stored::<S>)?;
+    after_ending(&here, ended, Said::SignedOutElsewhere)
+}
+
+fn after_ending(here: &Here, ended: Changed, said: Said) -> Result<Response, Problem> {
+    let to = match ended {
+        Changed::Done(_) => said.page(here),
+        // Whatever was named, the page shows what there is.
+        Changed::Gone => here.link(Own::WaysIn.path()),
+        other => return Err(not_changed(other)),
+    };
+    Ok(Redirect::to(&to).into_response())
 }
 
 #[cfg(test)]
