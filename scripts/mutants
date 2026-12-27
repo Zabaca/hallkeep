@@ -37,8 +37,8 @@ if [ "${1:-}" = --left ]; then
     exit 1
   fi
   unjudged="$(for names in "$first"/*.txt; do without_verdict "$names" "${names%.txt}/mutants.out"; done)"
-  missed="$({ cat "$first"/*/mutants.out/missed.txt 2>/dev/null || true; } | LC_ALL=C sort |
-    without_verdict - target/mutants.out)"
+  { cat "$first"/*/mutants.out/missed.txt 2>/dev/null || true; } | LC_ALL=C sort >"$first/missed"
+  missed="$(without_verdict "$first/missed" target/mutants.out)"
   [ -z "$unjudged" ] || printf 'Not judged, %s:\n%s\n' "$(wc -l <<<"$unjudged" | tr -d ' ')" "$unjudged"
   [ -z "$missed" ] || printf 'No test caught these, and those of documentation were still to come:\n%s\n' "$missed"
   [ -z "$unjudged$missed" ] || exit 1

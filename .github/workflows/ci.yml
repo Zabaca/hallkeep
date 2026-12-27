@@ -104,6 +104,7 @@ jobs:
       # By name, so that only those have to be judged again.
       - run: scripts/mutants --left
         if: ${{ !success() }}
+        timeout-minutes: 5
 
   dependencies:
     runs-on: ubuntu-latest
