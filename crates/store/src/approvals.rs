@@ -307,7 +307,7 @@ impl Tx<InOrganization> {
         // It holds the organization, so nobody else answers meanwhile.
         let role = self.still_may(&yes.by, Permission::Read).await?;
         let waits = self.may_answer(&yes.by, role, yes.approval).await?;
-        if by.through() != Through::Key(waits.key) || by.actor() != Actor::Agent(waits.agent.id) {
+        if by.through() != Through::Key(waits.key) {
             return Err(NotAllowed::Permission.into());
         }
         // Whoever cannot be shown what it is can only say no.

@@ -1030,6 +1030,36 @@ async fn whoever_an_agent_works_for_answers_as_anyone_with_their_role() {
     assert_eq!(no.state, ApprovalState::Refused);
 }
 
+/// Refusal: a yes to what one key asked for is used with another one, of the same agent or of another.
+#[tokio::test]
+async fn a_yes_is_for_the_key_that_asked() {
+    let fixture = Fixture::create().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let operator = Acting::operator(a.organization);
+    for (agent, number) in [("one", 1), ("one", 2), ("two", 3)] {
+        let key = key_for(agent, Role::Admin, number);
+        store.add_key(&operator, &key, None, now()).await.unwrap();
+    }
+    let member = a.member.membership;
+    let asks = with(store, 1).await;
+    let asked = waits(store.give_role(&asks, member, Role::Admin).await);
+    let approval = store.ask(&asks, &to_ask(asked.clone()), now()).await;
+    let yes = store.with_yes(Yes {
+        approval: approval.unwrap().id,
+        by: inside(store, a, &a.admin).await,
+        seen: asked.seen,
+    });
+    for (number, expected) in [
+        (2, Err(NotAllowed::Permission.into())),
+        (3, Err(NotAllowed::Permission.into())),
+        (1, Ok(())),
+    ] {
+        let by = with(store, number).await;
+        let made = yes.give_role(&by, member, Role::Admin).await;
+        assert_eq!(made.map(drop), expected, "{number}");
+    }
+}
+
 /// Refusal: a recovery that someone begins for themselves by an agent. It stands in for their second step,
 /// because somebody else says who they are. So neither whoever made the key says so of themselves, nor
 /// whoever says yes.
