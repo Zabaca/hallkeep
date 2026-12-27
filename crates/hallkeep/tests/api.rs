@@ -924,6 +924,9 @@ async fn what_is_sent_wrong_is_refused_in_words_and_changes_nothing() {
         "audit-log?from=2027-01-02T00:00:00Z&until=2027-01-01T00:00:00Z",
         "access?person=robin",
         "access?group=Staff",
+        "access?given_to=agent",
+        "access?given_to=group&person=0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+        "access?given_to=person&group=staff",
     ] {
         let said = api.get(&format!("{query}{wrong}"), &admin).await;
         assert_eq!(said.status, 422, "{wrong}: {}", said.text);
@@ -3001,6 +3004,69 @@ async fn a_group_is_changed_and_has_an_outside_id_of_its_own() {
         .get(&format!("{HERE}/access?group=everyone"), &agent)
         .await;
     assert_eq!(access.good()["items"].as_array().unwrap().len(), 1);
+}
+
+/// For whoever wants to know what each group opens, without reading what thousands of people were given.
+#[tokio::test]
+async fn what_was_given_to_groups_is_a_list_of_its_own() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let agent = api.admin(a).await;
+    let access = format!("{HERE}/access");
+    let body = json!({ "app": "wiki", "person": a.member.membership });
+    assert_eq!(api.post(&access, body, &agent).await.status, 201);
+    let sales = json!({ "name": "sales", "title": "Sales" });
+    let groups = format!("{HERE}/groups");
+    assert_eq!(api.post(&groups, sales, &agent).await.status, 201);
+    let body = json!({ "app": "wiki", "group": "sales" });
+    assert_eq!(api.post(&access, body, &agent).await.status, 201);
+    // To whom, each a person or a group, and whether the app is on. Two pages of one each at least.
+    let list = async |narrowed: &str| {
+        let (mut all, mut after) = (Vec::new(), String::new());
+        loop {
+            let path = format!("{access}?limit=1{narrowed}{after}");
+            let page = api.get(&path, &agent).await.good();
+            for one in page["items"].as_array().unwrap() {
+                let to = if one["group"].is_null() {
+                    "person"
+                } else {
+                    "group"
+                };
+                all.push((to, one["app_enabled"].as_bool().unwrap()));
+            }
+            let Some(next) = page["next"].as_str() else {
+                return all;
+            };
+            after = format!("&after={next}");
+        }
+    };
+    let all = list("").await;
+    for to in ["person", "group"] {
+        let of_them: Vec<_> = all.iter().filter(|one| one.0 == to).copied().collect();
+        assert!(!of_them.is_empty());
+        assert_eq!(list(&format!("&given_to={to}")).await, of_them);
+    }
+    assert!(list("&given_to=group").await.len() > 1);
+    assert_eq!(list("&given_to=group&group=sales").await, [("group", true)]);
+    let person = format!("&given_to=person&person={}", a.member.membership);
+    assert!(!list(&person).await.is_empty());
+    let both = format!("{access}?given_to=person&group=sales");
+    let both = api.get(&both, &agent).await;
+    assert_eq!(both.status, 422, "{}", both.text);
+    assert!(both.text.contains("leaves out all that"), "{}", both.text);
+
+    // What is turned off opens nothing, and what was removed is not there.
+    let off = json!({ "enabled": false });
+    let off = api.patch(&format!("{APPS}/wiki"), off, &agent).await;
+    assert_eq!(off.status, 200, "{}", off.text);
+    assert_eq!(
+        list("&given_to=group&group=sales").await,
+        [("group", false)]
+    );
+    let wiki = format!("{APPS}/wiki");
+    let gone = api.send(api.request(&Method::DELETE, &wiki, &agent)).await;
+    assert_eq!(gone.status, 200, "{}", gone.text);
+    assert_eq!(list("&group=sales").await, []);
 }
 
 /// What the lists say is what the decision says: the store's test holds the two against each other.
