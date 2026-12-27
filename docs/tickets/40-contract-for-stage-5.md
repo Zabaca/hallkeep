@@ -29,20 +29,28 @@ Alone, since it needs nothing of stage 4. **Owns:** `scripts/large` (or a better
 
 ## 40b and 40c: what 40a found (2026-12-27, table in PR 119)
 
-Measured with 40,000 people in one organization, 65,000 organizations and 17,000 openings of apps to others. Deciding who gets in stays under twice the time of a small database; signing in, too.
+Measured with 40,000 people in one organization, 5,000 organizations and 17,000 openings of apps to others. Deciding who gets in stays under twice the time of a small database; signing in, too.
 
 **40b, the wall on apps** (hk-b17, branch `40b-wall`, migration 0043, two reviewers who do not see each other). The `person` policy on `apps` reads every row of `app_organizations` at each look at an app; giving a code does so about ten times (120 ms and 175,000 rows). It is most of what code, refresh, front check, home and own sessions take. No index helps: the policy has to be written differently and let through exactly the same rows. Shown by comparing both on databases made by chance, for reading and writing, for every person.
 
-**40c, the rest.** In this order, since the first ones fail and do not only take long:
+**40c, the rest.** In this order, since the first ones fail and do not only take long.
 
-| What | How it is with 40,000 people |
-|---|---|
-| Whom a second step for all touches | asks for each member on its own, over 40,000 statements, and is stopped at 5 s: **nobody can turn it on in a large organization** |
-| The log's first page and the whole organization for a file, when Postgres has no statistics yet | stopped at 1 s, cause not known |
-| The sweep of the log | goes through every organization by itself: 17 to 31 s with nothing to do |
-| Who cannot open an app | goes through all people in batches: about 1 s |
-| How sign-ins to 50 apps went; first page of keys | 0.7 to 1.2 s; about 0.9 s |
-| Lists of people | the whole organization is read into the program's memory, and each page counts everybody |
-| Somebody in 300 organizations | 16 to 24 ms for each decision, against 3 |
+To measure the same: `scripts/large make` (about four minutes, 5 GB on disk, a container of its own with 4 GB of memory), then `scripts/large measure counted`, or `never`, `old` and `small`, each with a part of a call's name behind it for only those. A line has the call, the first and the middle time in ms, the rows read, the statements, the answer, and the two statements that read most. All numbers: [numbers.md](../numbers.md). A mend lowers its line in `scripts/large.rows`.
+
+| What | How it is with 40,000 people | Why, as far as it is known |
+|---|---|---|
+| ~~Whom a second step for all touches~~ | **Mended** (PR 121): 0.4 to 0.9 s, in one statement. It was stopped at 5 s, and nobody could turn it on | `what_members_have` went through the members in a loop, each in their own scope |
+| The log's first page when Postgres has no statistics yet | stopped at 1 s | it expects 62 entries of the organization, so it collects all 670,000 and sorts them, and does not go along `audit_log_pages` |
+| The whole organization for a file, without statistics | stopped at 1 s | it expects one person, so it puts the roles of all together again for each of them (`PEOPLE` in `plans/setup.rs`, the join with `GROUP BY`) |
+| The sweep of the log | 12 to 60 s with nothing to do, and once it gave up with old statistics | 13 statements in a transaction of its own for each of 5,000 organizations, whether it has something to remove or not |
+| Who cannot open an app | about 1 s, 5.6 million rows | when nobody is left out it goes through all people in batches, and in each batch reads what was given to the groups of each person, and that is the same group for all |
+| How sign-ins to 50 apps went | 0.7 to 1.2 s, 325,000 rows | all open sign-ins of each app are read along `app_sessions_open_of_app` to find a few, twice |
+| Lists of people | 65 to 110 ms for each page | each page counts everybody (`count(*)`), and a search by name looks at every name |
+| The whole organization in the program's memory | 38,000 people at once, 0.25 s | `Setup` is one value with everybody in it, for a file and for each plan |
+| Somebody in 300 organizations | 13 to 24 ms for each decision, against 3 | The statement of `decide_access` collects the roles inside Hallkeep, the groups and the access for all 300 (14,000 rows). Opening an app never reads the roles inside, and groups only for the app's owner. Its running time is 14.2 ms as it is, 7.5 without the roles inside, 9.4 with all three asked for the app's own organization alone, 0.5 with none of them (PR 119's review). Trying a connection does need the roles, so it takes a flag |
+
+The first page of keys (0.9 s) was the same fault as each request with a key, and is mended in 40a.
 
 Not measured: a cold disk, making a plan from a file.
+
+**Result, first row (2026-12-27):** whom a rule touches is one statement for all members. It goes into the scope of each person itself, so no wall was opened and no migration was needed. With 40,000 people, of whom 38,352 are members now, it takes 0.4 s in place of being refused after 5 s, and 4 statements in place of over 50,000; about ten rows are read for each. The old way stays in the database as the function `what_members_have`, which only tests call: `touches::one_statement_says_of_all_what_one_for_each_said` compares both on people made by chance. The next migration may drop it, and that test's comparison with it. `touches::more_people_take_no_more_statements` goes red when the statements grow with the people, or what is read for each does.

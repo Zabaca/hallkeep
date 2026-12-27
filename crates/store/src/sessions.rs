@@ -1443,6 +1443,45 @@ mod tests {
         }
     }
 
+    /// Whoever leaves parts with what the organization proved of them, and nobody else's proofs are read for it.
+    #[tokio::test]
+    async fn whoever_leaves_parts_with_their_proofs_without_reading_those_of_others() {
+        const OTHERS: usize = 2000;
+        for (rows, pages, of_indexes) in [(0, 0, 2), (3, 500, 1), (1000, 5000, 5000)] {
+            let mut fixture = Fixture::create().await;
+            let (organization, person) = (fixture.a.organization, fixture.shared.as_uuid());
+            let others = format!(
+                "SET session_replication_role = replica;
+                INSERT INTO people (id, name)
+                    SELECT md5('person ' || n)::uuid, 'Many' FROM generate_series(1, {OTHERS}) n;
+                INSERT INTO sessions (id, person_id, cookie_hash, expires_at)
+                    SELECT md5('session ' || n)::uuid, md5('person ' || n)::uuid, sha256(n::text::bytea),
+                        now() + interval '1 day' FROM generate_series(1, {OTHERS}) n;
+                INSERT INTO session_proofs (id, session_id, person_id, method, organization_id, proven_at)
+                    SELECT uuidv7(), md5('session ' || n)::uuid, md5('person ' || n)::uuid, 'outside_login',
+                        '{organization}', now() FROM generate_series(1, {OTHERS}) n"
+            );
+            fixture.database.run(others).await;
+            let theirs = format!(
+                "SELECT count(*) FROM session_proofs WHERE person_id = '{person}'
+                    AND organization_id = '{organization}'"
+            );
+            assert_eq!(fixture.database.value(&theirs).await, "1");
+            fixture.count_as(rows, pages, of_indexes).await;
+            let before = fixture.all_read_of("session_proofs").await;
+            let by = hallkeep_core::Acting::operator(organization);
+            let who = fixture.a.shared.membership;
+            let gone = hallkeep_core::Departures::end_membership(&fixture.store, &by, who, now());
+            gone.await.unwrap();
+            let read = fixture.all_read_of("session_proofs").await - before;
+            assert_eq!(fixture.database.value(&theirs).await, "0");
+            assert!(
+                read < 100,
+                "{rows} rows on {pages} pages, {of_indexes} of indexes: {read}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn signing_out_ends_the_session_that_took_this_ones_place() {
         let fixture = Fixture::create().await;

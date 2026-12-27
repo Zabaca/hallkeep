@@ -1506,6 +1506,36 @@ mod tests {
         }
     }
 
+    /// Upkeep comes again and again, and a second step that works is not looked at each time to see that it does.
+    #[tokio::test]
+    async fn upkeep_finds_the_second_steps_that_were_never_shown_to_work_without_the_others() {
+        const OTHERS: usize = 2_000;
+        for (rows, pages, of_indexes) in [(0, 0, 2), (3, 500, 1), (1_000, 5_000, 5_000)] {
+            let mut fixture = Fixture::create().await;
+            let others = format!(
+                "SET session_replication_role = replica;
+                INSERT INTO people (id, name)
+                    SELECT md5('person ' || n)::uuid, 'Many' FROM generate_series(0, {OTHERS}) n;
+                INSERT INTO second_steps (id, person_id, kind, sealed, created_at, confirmed_at)
+                    SELECT uuidv7(), md5('person ' || n)::uuid, 'totp', 'sealed', now() - interval '9 days',
+                        CASE WHEN n > 0 THEN now() END FROM generate_series(0, {OTHERS}) n"
+            );
+            fixture.database.run(others).await;
+            let begun = "SELECT count(*) FROM second_steps WHERE confirmed_at IS NULL
+                AND created_at < now() - interval '1 day'";
+            assert_eq!(fixture.database.value(begun).await, "1");
+            fixture.count_as(rows, pages, of_indexes).await;
+            let before = fixture.all_read_of("second_steps").await;
+            fixture.store.remove_expired().await.unwrap();
+            let read = fixture.all_read_of("second_steps").await - before;
+            assert_eq!(fixture.database.value(begun).await, "0");
+            assert!(
+                read < 100,
+                "{rows} rows on {pages} pages, {of_indexes} of indexes: {read}"
+            );
+        }
+    }
+
     /// On a Monday many sessions are over, and many sign-ins of others are open. Whether one hangs on a
     /// session is looked up for each, and all that are open are not gone through each time.
     #[tokio::test]

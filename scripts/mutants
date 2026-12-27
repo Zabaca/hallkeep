@@ -103,6 +103,13 @@ command -v cargo-mutants >/dev/null || {
 # that build takes three times as long.
 export CARGO_INCREMENTAL=1
 
+# proptest writes an input that failed into the source, which all mutants of a run share, and tries it
+# first from then on. When it is the code itself that fails for it, once in thousands of inputs, every later
+# mutant fails too and counts as caught. So nothing is written, and the inputs are the same each time: those
+# that the code as it is has passed before the first mutant. A test that fails then also fails again when
+# nextest tries it once more.
+export PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 PROPTEST_RNG_SEED=1
+
 code=0
 passes=2
 if ! command -v cargo-nextest >/dev/null; then
