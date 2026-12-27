@@ -6,6 +6,98 @@
 
 **Owns:** `crates/scim`, its modules in `store`, `api` and `console`.
 
+## The shape (2026-12-27, against 32c and `26c-console` as they are on main)
+
+Nothing here is built. The protocol is (33a, below), and its Result says what each step means. `26c-approvals` is not on main yet: where a no can have a reason by then, it has one here too.
+
+**One idea carries it.** No job says what to do. It says of whom to look, and what should be is read when it runs. So a job that is late, doubled or out of order does no harm, and one that was lost is found again by the next look.
+
+### What runs when
+
+| Work | Begun by | Does |
+|---|---|---|
+| **Find** (one for an app) | whatever changes who can open it: access, a group, a membership that ends, the yes to the preview; the address becoming theirs to tell (`say_theirs`); once each hour | holds who can open the app against `app_accounts`, by one statement, and queues **settle** for whoever differs. A group of 5,000 is one job and not 5,000 in the transaction of an admin, as `end_sign_ins_to_app` is |
+| **Settle** (one for a person and an app) | find; a changed name or address of that person | reads how it should be, then `look_up`, `beside`, `take`. A step that `waits_for_a_person` is written down and not taken |
+| **Read** (one for an app) | a person who asks for a preview; each night | reads the whole list, `ask_for`, `preview`, and keeps it. At night nothing is done with it but showing the differences, unless putting them right is switched on |
+
+- **A change while its own job runs must not be lost.** The same work does not wait twice, and a job under way still counts as waiting. So each change adds one to `wanted` in `app_accounts`, and settle ends only when that is still what it read at its start. Otherwise it goes round again.
+- **Closing goes before making** within one app. An app that takes little lets somebody wait for an account, and nobody stay in.
+- **Tried again** as jobs are today, and as long as the app says (`Fault::again`). `StillOpen` and `NotSure` too. After a day it is given up and told on Home, with a button that begins anew.
+- **`TokenRefused` stops the connection and not the person:** one line on Home, no more requests until there is another token, then find.
+- **Reading a list can take longer than the two minutes for which a job is one copy's.** The runner holds on to such a job while it works, for ten minutes at most, and then says that the app is too slow to be connected.
+
+### Tables
+
+All of them belong to the organization that has the app, with the walls that 0033 has.
+
+| Table | One row for | Holds |
+|---|---|---|
+| `provisioning` | an app | address, token (sealed for this row), `Ways`, what closing is, whether it is being set up, on or stopped and why, whether nights put right |
+| `app_accounts` | a member and an app. It outlasts the membership, as `saml_person_ids` does | the app's id, `known_as`, the id from elsewhere that a person said yes to, `wanted`, what was read last and when, the step that waits, whether **a making ended unsure** |
+| `provisioning_previews` | a preview | its print, who asked, when, how many of each kind, what is missing in the list |
+| `provisioning_steps` | a person or an unknown account in a preview | the step, the yes to it, what came of it. By rows, since a list can have 20,000 |
+
+- **`app_accounts` has a unique index on the app and its id. It must never be dropped:** at an app that gives ids out again, it alone keeps a leaver's step off the account of the next one. Whoever takes an account over takes the id from whoever had it, in the same transaction.
+- **A preview shows people whom Hallkeep does not know.** It is removed after a week, and the log has numbers and not names of them.
+
+### What a preview shows
+
+1. **Whether it can be connected at all,** and if not, why in a sentence: the token, the address, an app that is too slow, and the two below.
+2. **Numbers first:** 41 have an account already, 3 are made, 2 are changed, 1 is closed, 6 wait for you one by one, 12 are there and not known here.
+3. **Then each by name,** the ones that wait on top. For each account both sides beside each other: who it is here, who it is there.
+4. **Whoever gets none:** people whose address may not be told yet, and what they do about it. They are never taken for somebody who should have none.
+5. **What is missing:** how many the app counts and does not show, and who is unclear because of it.
+
+The yes is to its print. It is refused when the settings or who can open the app changed since, or after an hour. What changed at the app since is found by each step for itself, which then waits.
+
+| At the app | What it means | What the page says |
+|---|---|---|
+| It answers 400 or 404 past its last page | today `NotScim`, so it could never be connected | nothing, when as many were seen as it says: that error is the end of the list. **The crate has to learn this.** Otherwise: "The app stopped in the middle of its list" and what it answered |
+| It counts one more than it shows | everybody new is `LeftOut` for good, and nobody is made. Safe | "The app says it has 42 accounts and shows 41. Until it shows all, nobody new gets one, since they may have one already" |
+
+### What waits for a person
+
+| What | Who can say yes |
+|---|---|
+| The first preview, as a whole | whoever may manage the app, signed in within 15 minutes. An agent's request waits, always |
+| A match by address after that; an account that no longer says it is theirs | the same, for that account. A list of them at once shows each on both sides |
+| An account with another id: of another login system, or **of somebody who has left here** | the same, by name or by such a list. Then `App::take_over`; where the app never takes our id later, the yes is kept with the id that stands there (Result of 33a) |
+| Closing an account that has the address of somebody who works here | a person who reads both names |
+| Another host for the connection; closing by deleting; nights that put right; how the app keeps ids | a person, when an agent asks. A new token for the same host does not wait |
+| Several accounts, or several people, for one | nobody here: the page says what to put right in the app, and looks again |
+
+An agent never says whose an account is, also not where an organization lets agents do everything at once. That is 32c's rule for ids from elsewhere, and the same reason, `changes_who_is_who`.
+
+### When somebody leaves
+
+The report has one of these for each app, and "closed" only where it was read afterwards: *closed at 14:03*, *being closed*, *waits for a person* (with the link), *could not be made sure of* (`NoLongerFits`, `NotSure`, `StillOpen` after a day), *by hand*, *has none that is known*.
+
+**A making that ended unsure is remembered and told.** At an app that keeps no id of ours the account can be made and the answer lost. When the person leaves before the next try, `look_up` says `Nothing`, and the account stays open. So the mark is written before the request goes out, and taken away only when the account is known or was seen not to be there. Whoever leaves with it is *could not be made sure of*, with the address to look for in the app.
+
+### Decided here
+
+- **At first only for members of the organization that has the app.** For an app that is open to others, the page says that their people get no account by this. It comes with 42.
+- **Turning an app off closes nobody's account.** It can be for an hour. The page offers to close them, as a step of its own.
+- **Removing the connection or the app closes nobody either,** and the answer says how many accounts stay open there. What was known of them goes with it.
+- **The address told is the one that OpenID Connect and SAML tell,** by the one function (below). When it changes, somebody can sign in before the app was told, and an app that makes accounts by itself then has two. The next night shows that; nothing prevents it.
+
+### In parts
+
+Lines are without tests, and guesses by what 32 took. The tables come in one migration, which the lead numbers.
+
+| Part | What | Owns | Lines |
+|---|---|---|---|
+| **33b Kept** | the tables, the connection, the unique index, events with their risk, `Outgoing` as a `Sends`, in the crate the end of a list by an error and the kept yes for an app that never takes our id | `provisioning.rs` in `core` and `store` | 1,400 |
+| **33c Running** | find and settle, `wanted`, the unsure mark, the held job | `provisioning.rs` in `hallkeep` | 900 |
+| **33d Preview** | read, the yes, steps that wait, the night | the same, beside it | 1,000 |
+| **33e Setting up** | API, command, files and plans at once | `provisioning.rs` in `api`, `cli`; `config` | 1,300 |
+| **33f Leaving and Home** | the words in the report, the lines on Home | `departures.rs`, `home.rs` | 400 |
+| **33g Console** | connecting, the preview, what waits | `console/src/apps/provisioning` | 1,200 |
+
+33b first, alone, with two reviewers. 33c and 33d after it, in that order. 33e to 33g side by side. **Nothing can make a connection before 33e**, so what is on main until then reaches no app.
+
+**Shown by:** each job stopped after each request, over two copies; a change in the middle of its own job; 5,000 people in one group; a leaver at each of the six words above, held against what the stand-in really has; an id that was given out again, with the index and, to see the test fail, without it.
+
 ## Build
 
 - **Look up, preview, then act.** The first connection reads what the app has and shows: matched by address, to be made, there but not known here. Nothing is sent before a person or an approved agent says yes. What is not known here is never changed or closed, only listed.
@@ -55,13 +147,16 @@ Built 2026-12-27: `crates/scim`, with nothing that calls it yet. The crate's own
 | **Robin left, and the account under the id that we kept has Kim's address** | Kim works here. Where the account does not say itself whose it is, nothing is closed by itself: `Step::Close` names Kim in `address_of`, and a person reads both names. Somebody who is looked up alone has that only from `App::beside`, so it is asked before every closing. With our id in it the account is Robin's, and is closed |
 | **An app that never takes our id later** (`KeptAsMade`, `NotKept`) | The first yes to an account counts for good, for these apps alone, while the app's id belongs to that one membership and the account still fits the person: it has an address or the user name that it had for them (`Person::known_as`). Keep what `take` gave back, and add what the app is told; nothing else, least of all `person_emails`. When it fits no more, a change waits for a person again, and closing is `Unclear::NoLongerFits`: tell it as "could not be made sure of", never as closed. That also catches most apps that give an id out twice |
 | **Accounts that another login system made** | They have its id, so each is `Unclear::AnotherId`, which says whose id stands there. Whoever moves here from another system meets this with everybody. A person says yes to a named account, or to a list of them at once that shows for each who it is here and there. Only then does `App::take_over` put our id in the place of the other one. It wants the account exactly as they saw it, and nothing in the crate calls it. An `externalId` that is no text (an object, a list, a number of more than 64 bits) is such an id too |
-| **An id of ours whose person has left** | is another id as well, and the yes for each named account covers it: `App::take_over` does it where the app takes our id later. **33 has to add** the same for an app that keeps our id as it was made (`KeptAsMade`), where the old id stays for good and nobody can take it out: the yes is kept with that id beside it, and counts like a first yes while the account still has that id and still fits. Today the crate says `Unclear` to it each time |
+| **An id of ours whose person has left** | is another id as well, and the yes for each named account covers it: `App::take_over` does it where the app takes our id later. **33b has to add** the same for an app that keeps our id as it was made (`KeptAsMade`), where the old id stays for good and nobody can take it out: the yes is kept with that id beside it, and counts like a first yes while the account still has that id and still fits. Today the crate says `Unclear` to it each time |
 | **The app's id** | `take` gives back the account. Keep its id with the membership (`Person::account`): from then on the account is known by it, whatever happens to addresses, and it is the only way for an app that does not keep our id |
 | **Which address** | `Profile::address` is only what `Tx<AsPerson>::profile(owner, Some(through))` gives (`crates/store/src/oidc.rs`), never `person_emails` or `memberships.address` read for it: an admin could write one address after the other and learn from the app which of them the person has shown elsewhere. The branch `written-addresses` adds that the person has to have said that it is theirs |
 | **Nobody without an address is closed for it** | When that gives none, the person is neither `Have` nor `HaveNone`, which would close what they have. Leave them out and say so on the page, since an account that they have then stands among those not known here. When they say later that the address is theirs (`Tx::say_theirs` on that branch, which queues nothing), a job has to begin |
 | Whoever leaves | is closed only by the app's id or ours, never by address. For an app that keeps no id of ours, a membership without the app's id closes nothing, so its preview has to be done first |
 | `look_up` knows one person | Two people here can have one address, and one account can have the addresses of two. The preview says so. For one person alone, ask our tables who else here has their address, or one of `AppAccount::leads_from`, or the account's id, and give those to `App::beside`, before the step is taken or a person is asked for a yes to `Unclear::AnotherId` |
-| **One app id belongs to one membership** | An app that keeps no id of ours, or never takes it later, cannot show that an account went to somebody else. So a unique index on the app and its id, and whoever takes an account over takes the id from the one who had it, in the same transaction. Else whoever had it leaves, and the account of the one who has it is closed |
+| **One app id belongs to one membership** | An app that keeps no id of ours, or never takes it later, cannot show that an account went to somebody else. So a unique index on the app and its id, **which must never be dropped**, and whoever takes an account over takes the id from the one who had it, in the same transaction. Else whoever had it leaves, and the account of the one who has it is closed |
+| **A making that ended unsure** | At an app that keeps no id of ours: the account is made, the answer is lost, and the person leaves before the next try. `look_up` then says `Nothing`, and the account stays open. The crate cannot know it. 33 writes it down before it asks, and the report on a leaver says it |
+| **An app that answers 400 or 404 past its last page** | Its list ends in `NotScim`, so it can never be connected. An error there has to count as the end when as many were seen as the app says |
+| **An app that counts one more than it shows** | Nobody new is made there (`LeftOut`). Safe, and the page says why |
 | Unclear | `take` of such a step is `Fault::Unclear`, or `NotSure` when the list was short. It is never done, and nobody is told that it was |
 | Still different afterwards | An app that writes a name in its own way takes a change and shows the same difference again. `take` gives the account as it is, so a job must not go on until there is none |
 | `NotSure`, `StillOpen` | Worth trying again, since some apps show a change only after a while. That has an end, a day as this ticket says, and then a person is told that the account may still be open |
