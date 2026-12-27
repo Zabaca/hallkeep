@@ -219,6 +219,7 @@ const All = ({ read, app, front }: Parts) => {
           address={address}
           ask={mayAsk}
           watching={watch.watching}
+          unnoted={watch.unnoted}
           onOpen={onOpen}
           onMended={onMended}
           onType={onType}

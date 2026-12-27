@@ -38,7 +38,8 @@ const LOOKED_THROUGH: u32 = 10_000;
 /// How many of those are looked at first, for each app.
 const A_FEW: u32 = 5;
 
-/// How many of the last tries of each app are looked at.
+/// How many of the last tries of each app are looked at that say something of it, and how many of the
+/// others beside them. So nobody pushes the ones out by sending any number of the others.
 const LAST_TRIES: u32 = 30;
 
 /// So many sign-ins, one after the other, that nothing came of are more than closed tabs.
@@ -151,6 +152,11 @@ impl Tried {
         self.kind == "app_opened"
     }
 
+    /// Whether it says something of an app that ever worked.
+    fn counts(&self) -> bool {
+        self.was_let_in() || self.against_the_app() != AgainstTheApp::Nothing
+    }
+
     /// What it says against the app. What came without somebody's code can be a stranger's.
     fn against_the_app(&self) -> AgainstTheApp {
         let why = self.why.as_deref().filter(|_| self.sign_in.is_some());
@@ -180,6 +186,13 @@ struct Known {
 impl Known {
     fn worked_at(&self) -> Option<OffsetDateTime> {
         self.own.max(self.others)
+    }
+
+    /// From when on what says nothing against it is looked for, to tell its reference: nothing older is told,
+    /// so it is not read either. Of an app that nobody ever got into all of it counts, from the beginning.
+    fn others_since(&self) -> Option<OffsetDateTime> {
+        let ever_worked = self.ever_worked || self.worked_at().is_some();
+        ever_worked.then(|| self.own.map_or(self.set_at, |own| own.max(self.set_at)))
     }
 
     /// Since when it fails with the codes that it brings.
@@ -239,8 +252,8 @@ impl Known {
         let came_to_nothing =
             |one: Option<&Fetched>| matches!(one, Some(Fetched::Never | Fetched::NotYet));
         // Of what is not seen it cannot be said that nobody signed in.
-        let is_all_seen =
-            self.set_at >= self.seen_since && since_set().count() < LAST_TRIES as usize;
+        let counted = since_set().filter(|one| one.counts()).count();
+        let is_all_seen = self.set_at >= self.seen_since && counted < LAST_TRIES as usize;
         if !let_in().all(came_to_nothing) {
             Some(NotKnown::LongAgo)
         } else if self.was_changed && is_all_seen {
@@ -744,28 +757,52 @@ impl Tx<InOrganization> {
         Ok(faulty.into_iter().collect())
     }
 
-    /// The newest of what was tried at each of these apps, the newest first.
-    async fn last_tries(&mut self, apps: &[AppId]) -> Result<HashMap<AppId, Vec<Tried>>> {
-        let sql = format!(
-            "SELECT a.app, l.at, l.reference, l.sign_in, l.kind, l.why
-            FROM unnest($2::uuid[]) WITH ORDINALITY a (app, n)
-            CROSS JOIN LATERAL (
-                SELECT l.at, l.reference, l.id, (l.details ->> 'sign_in')::uuid AS sign_in, l.kind,
+    /// The newest of what was tried at each of these apps, the newest first: what says something of the app,
+    /// and what does not since then.
+    async fn last_tries(
+        &mut self,
+        apps: &[(AppId, Option<OffsetDateTime>)],
+    ) -> Result<HashMap<AppId, Vec<Tried>>> {
+        // The time is compared as it is: with any function around it the wall would keep it from the index,
+        // and all that was ever tried at an app would be read.
+        let part = |since: &str, which: &str| {
+            format!(
+                "(SELECT l.at, l.reference, l.id, (l.details ->> 'sign_in')::uuid AS sign_in, l.kind,
                     CASE l.kind WHEN 'app_request_refused' THEN l.details ->> 'why' END AS why
                 FROM (SELECT at, entry_id FROM audit_log_about
-                    WHERE organization_id = $1 AND about = a.app
+                    WHERE organization_id = $1 AND about = a.app {since}
                     ORDER BY at DESC, entry_id DESC LIMIT {LOOKED_AT}) o
                 CROSS JOIN LATERAL (SELECT * FROM audit_log WHERE id = o.entry_id OFFSET 0) l
-                WHERE l.organization_id = $1 AND (l.kind IN ('app_opened', 'app_refused')
-                    OR l.kind = 'app_request_refused'
-                        AND l.details ->> 'asked_at' IN ('sign_in', 'token'))
-                ORDER BY o.at DESC, o.entry_id DESC LIMIT {LAST_TRIES}) l
-            ORDER BY a.n, l.at DESC, l.id DESC"
+                CROSS JOIN LATERAL (SELECT l.kind = 'app_opened' OR l.kind = 'app_request_refused'
+                    AND l.details ->> 'asked_at' = 'token' AND l.details ->> 'sign_in' IS NOT NULL
+                    AND l.details ->> 'why' = ANY ($4) AS counts) c
+                WHERE l.organization_id = $1 AND {which}
+                ORDER BY o.at DESC, o.entry_id DESC LIMIT {LAST_TRIES})"
+            )
+        };
+        let sql = format!(
+            "SELECT a.app, l.at, l.reference, l.sign_in, l.kind, l.why
+            FROM unnest($2::uuid[], $3::timestamptz[]) WITH ORDINALITY a (app, since, n)
+            CROSS JOIN LATERAL ({} UNION ALL {}) l
+            ORDER BY a.n, l.at DESC, l.id DESC",
+            part("", "c.counts"),
+            part(
+                "AND at > a.since",
+                "NOT c.counts AND (l.kind = 'app_refused' OR l.kind = 'app_request_refused'
+                        AND l.details ->> 'asked_at' IN ('sign_in', 'token'))"
+            ),
         );
-        let ids: Vec<_> = apps.iter().map(|app| app.as_uuid()).collect();
+        let (ids, since): (Vec<_>, Vec<_>) = apps
+            .iter()
+            .map(|(app, since)| (app.as_uuid(), since.unwrap_or(OffsetDateTime::UNIX_EPOCH)))
+            .unzip();
+        let faults = RequestFault::ALL.into_iter();
+        let faults = faults.filter(|why| why.against_the_app() != AgainstTheApp::Nothing);
         let rows: Vec<Tried> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(self.organization())
             .bind(ids)
+            .bind(since)
+            .bind(faults.map(RequestFault::code).collect::<Vec<_>>())
             .fetch_all(self.connection())
             .await?;
         let mut tries: HashMap<_, Vec<_>> = HashMap::new();
@@ -784,8 +821,11 @@ impl Tx<InOrganization> {
         now: OffsetDateTime,
     ) -> Result<(Self, HashMap<AppId, AppSignIns>)> {
         let (mut tx, mut known) = self.known_of(apps).await?;
-        let own: Vec<_> = known.keys().copied().collect();
-        let tries = tx.last_tries(&own).await?;
+        let since: Vec<_> = known
+            .iter()
+            .map(|(app, one)| (*app, one.others_since()))
+            .collect();
+        let tries = tx.last_tries(&since).await?;
         let let_in = tries.values().flatten().filter(|one| one.was_let_in());
         let let_in: Vec<_> = let_in
             .filter_map(|one| Some((one.sign_in?, one.at)))
@@ -1648,6 +1688,15 @@ mod tests {
         };
         let (works, others) = (|n| AppStanding::Works(Works::At(at(n))), Works::ForOthers);
         let stopped = |n| AppStanding::Stopped { since: at(n) };
+        for (one, since) in [
+            (new, None),
+            (known, Some(at(1000))),
+            (for_others, Some(at(1000))),
+            (worked(5), Some(at(5))),
+            (worked(2000), Some(at(1000))),
+        ] {
+            assert_eq!(one.others_since(), since, "{one:?}");
+        }
         let row = || vec![let_in(1), let_in(2), let_in(3)];
         let lost = [never(1), never(2), never(3)];
         for (what, one, tries, fetched, standing, reference) in [
@@ -1744,9 +1793,17 @@ mod tests {
                 None,
             ),
             (
-                "as many as are looked at",
+                "however many strangers",
                 known,
                 (1..=LAST_TRIES).map(of_nobody).collect(),
+                vec![],
+                changed,
+                Some(1),
+            ),
+            (
+                "as many that count as are looked at",
+                known,
+                (1..=LAST_TRIES).map(|n| twice(n, 50)).collect(),
                 vec![],
                 long_ago,
                 Some(1),
@@ -1754,7 +1811,7 @@ mod tests {
             (
                 "one less",
                 known,
-                (1..LAST_TRIES).map(of_nobody).collect(),
+                (1..LAST_TRIES).map(|n| twice(n, 50)).collect(),
                 vec![],
                 changed,
                 Some(1),
@@ -2125,6 +2182,99 @@ mod tests {
             };
             assert_eq!(found.unwrap().works, works);
         }
+    }
+
+    /// However much a stranger sends, it takes the place of nothing that counts. What went wrong is cleared
+    /// only by what went well after it, and is told anew after a change.
+    #[tokio::test]
+    async fn what_a_stranger_sends_and_what_was_before_hide_nothing() {
+        let fixture = Fixture::create().await;
+        let (a, store) = (&fixture.a, &fixture.store);
+        let (app, own) = (a.app, a.organization);
+        let by = Acting::operator(own);
+        let run = async |sql: &str| {
+            let sql = sql
+                .replace("$app", &app.to_string())
+                .replace("$own", &own.to_string());
+            fixture.database.run(sql).await;
+        };
+        let stands = async || {
+            let found = store.app_standings(&by, &[app], now()).await;
+            found.unwrap().remove(&app).unwrap()
+        };
+        let strangers = async || {
+            run(
+                "INSERT INTO audit_log (id, organization_id, actor, kind, reference, details)
+                SELECT gen_random_uuid(), '$own', 'person', 'app_request_refused', 'S',
+                    '{\"app\": {\"id\": \"$app\", \"name\": \"x\", \"title\": \"X\"},
+                        \"why\": \"scope\", \"asked_at\": \"sign_in\", \"sign_in\": null}'
+                FROM generate_series(1, 100)",
+            )
+            .await;
+        };
+        run("SET session_replication_role = replica;
+            DELETE FROM audit_log; DELETE FROM auth_codes; DELETE FROM app_sessions;
+            UPDATE apps SET set_at = '2026-01-01', created_at = '2026-01-01';
+            UPDATE oidc_connections SET set_at = '2026-01-01';
+            UPDATE front_checks SET set_at = '2026-01-01';
+            UPDATE app_organizations SET created_at = '2026-01-01'")
+        .await;
+        store.app_worked(app, own, now()).await.unwrap();
+        // The app came for none of these.
+        for _ in 0..3 {
+            run(
+                "INSERT INTO audit_log (id, organization_id, actor, kind, details)
+                SELECT gen_random_uuid(), '$own', 'person', 'app_opened', jsonb_build_object(
+                    'app', '{\"id\": \"$app\", \"name\": \"x\", \"title\": \"X\"}'::jsonb,
+                    'sign_in', gen_random_uuid())",
+            )
+            .await;
+        }
+        strangers().await;
+        let unfinished = stands().await.standing;
+        let AppStanding::NotKnown(Some(NotKnown::Unfinished { times: 3, .. })) = unfinished else {
+            panic!("{unfinished:?}");
+        };
+
+        let failed = async |reference: &str| {
+            let event = Event::AppRequestRefused {
+                app: Some(wiki(app)),
+                why: RequestFault::AppNotProven,
+                sign_in: Some(Uuid::now_v7()),
+                sent: None,
+                allowed: Vec::new(),
+                asked_at: Some(AskedAt::Token),
+                told_app: None,
+            };
+            let noted = store.app_request_refused(Some(own), None, &event, reference, None);
+            noted.await.unwrap();
+            strangers().await;
+            let found = stands().await;
+            assert_eq!(found.reference.as_deref(), Some(reference));
+            match found.standing {
+                AppStanding::Stopped { since } => since,
+                other => panic!("{other:?}"),
+            }
+        };
+        let first = failed("F1").await;
+        assert_eq!(failed("F2").await, first);
+        // Somebody who got in before is written down later: each is noted after the answer.
+        store
+            .app_worked(app, own, first - Duration::SECOND)
+            .await
+            .unwrap();
+        assert_eq!(
+            stands().await.standing,
+            AppStanding::Stopped { since: first }
+        );
+        run("UPDATE apps SET set_at = clock_timestamp()").await;
+        assert!(matches!(stands().await.standing, AppStanding::NotKnown(_)));
+        assert!(failed("F3").await > first);
+        store
+            .app_worked(app, own, now() + Duration::MINUTE)
+            .await
+            .unwrap();
+        assert!(matches!(stands().await.standing, AppStanding::NotKnown(_)));
     }
 
     /// Its own organization knows that it was removed. Another one, to which it was open, knows only that

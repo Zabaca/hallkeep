@@ -3,14 +3,13 @@
 
 use std::net::{IpAddr, Ipv4Addr};
 
-use hallkeep_core::{OWN_PATH, origin_of};
+use hallkeep_core::{OWN_PATH, is_unseen, origin_of};
 use ipnet::IpNet;
 use url::{Host, Url};
 use uuid::Uuid;
 
 const NAME_LENGTH: usize = 63;
 const TITLE_LENGTH: usize = 200;
-const MAIL_LENGTH: usize = 254;
 const ADDRESS_LENGTH: usize = 2000;
 const LONGEST_HOST: usize = 259;
 /// A network that is wider than this is nearly everybody.
@@ -117,18 +116,6 @@ fn turns(letter: char) -> bool {
     matches!(letter, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
-/// What takes room at most and shows nothing: spaces, and what Unicode says a reader may pass over
-/// (`Default_Ignorable_Code_Point`), with the empty braille pattern.
-pub fn is_unseen(letter: char) -> bool {
-    letter.is_whitespace()
-        || matches!(letter,
-            '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}'
-            | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
-            | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}'
-            | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fff8}' | '\u{1bca0}'..='\u{1bca3}'
-            | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
-}
-
 /// What people read.
 pub fn title(sent: &str) -> Read<String> {
     if sent.chars().all(is_unseen) {
@@ -155,35 +142,9 @@ pub fn title(sent: &str) -> Read<String> {
     Ok(sent.to_owned())
 }
 
-/// An email address. Whether there is such a mailbox, and whose it is, only a letter can show.
+/// An email address, as Hallkeep writes it.
 pub fn mail_address(sent: &str) -> Read<String> {
-    const ONE: &str = "Give one address and nothing else, such as robin@example.com.";
-    let host = |host: &str| match Host::parse(host) {
-        Ok(Host::Domain(_)) => !host.starts_with('.') && !host.ends_with('.'),
-        _ => false,
-    };
-    let is_plain = |letter: char| {
-        letter.is_alphanumeric()
-            || letter.is_ascii_punctuation() && !"\"(),:;<>@[\\]".contains(letter)
-    };
-    let fits = sent.split_once('@').is_some_and(|(name, at)| {
-        (1..=64).contains(&name.len())
-            && name.chars().all(is_plain)
-            && !name.starts_with('.')
-            && !name.ends_with('.')
-            && !name.contains("..")
-            && host(at)
-    });
-    if !fits {
-        return wrong("This is not an email address.", ONE);
-    }
-    if sent.len() > MAIL_LENGTH {
-        return wrong(
-            format!("This is longer than {MAIL_LENGTH} characters."),
-            ONE,
-        );
-    }
-    Ok(sent.to_owned())
+    hallkeep_core::mail_address(sent).or_else(|why| wrong(why.to_string(), why.fix()))
 }
 
 /// One address that a browser opens, or that Hallkeep itself asks.
@@ -448,40 +409,6 @@ mod tests {
             assert!(title(seen).is_ok(), "{seen:?}");
         }
         assert!(title(&"ä".repeat(200)).is_ok());
-    }
-
-    #[test]
-    fn a_letter_can_go_to_an_address() {
-        for good in [
-            "robin@example.com",
-            "robin.vega+home@mail.example.com",
-            "o'neil@example.com",
-            "ro_bin@xn--bcher-kva.example",
-            "Robin@Example.com",
-        ] {
-            assert_eq!(mail_address(good), Ok(good.to_owned()));
-        }
-        for bad in [
-            "",
-            "robin",
-            "@example.com",
-            "robin@",
-            "robin@a@b.example",
-            "robin vega@example.com",
-            "Robin <robin@example.com>",
-            "robin@example.com,other@example.com",
-            "robin@example.com\r\nBcc: other@example.com",
-            "robin@example.com\0",
-            ".robin@example.com",
-            "robin..vega@example.com",
-            "robin@127.0.0.1",
-            "robin@[::1]",
-            "robin@example.com.",
-            &format!("{}@example.com", "a".repeat(65)),
-            &format!("robin@{}example.com", "a.".repeat(130)),
-        ] {
-            assert!(mail_address(bad).is_err(), "{bad:?}");
-        }
     }
 
     #[test]
