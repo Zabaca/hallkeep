@@ -2,13 +2,13 @@
 // configuration that docs/front-check gives out. All four go through the same list of attacks.
 // scripts/test-containers runs it, on a copy of those files.
 
-import { execFileSync } from "node:child_process";
 import { createPublicKey, randomBytes, verify } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { connect as connectPlain } from "node:net";
 import { connect } from "node:tls";
 import { type Browser, type BrowserContext, chromium, expect, test } from "@playwright/test";
 import { Device, linkIn, setUpAt } from "./device.ts";
+import { compose as composeIn } from "./network.ts";
 
 const folder = `${process.env.CHECKOUT}/tests/front-check`;
 const hallkeep = `http://localhost:${process.env.HALLKEEP_PORT}`;
@@ -29,9 +29,7 @@ const proxies = {
 type Proxy = keyof typeof proxies;
 const each = Object.keys(proxies) as Proxy[];
 
-function compose(...words: string[]): string {
-  return execFileSync("docker", ["compose", ...words], { cwd: folder, env, encoding: "utf8" });
-}
+const compose = (...words: string[]) => composeIn(folder, words, env);
 let key = "";
 const command = (line: string) =>
   compose("exec", "-T", "-e", `HALLKEEP_KEY=${key}`, "hallkeep", "hallkeep", ...line.split(" "));

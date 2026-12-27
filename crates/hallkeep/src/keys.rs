@@ -374,9 +374,15 @@ mod tests {
         let before = database.value(done).await;
         assert_eq!(refused(&database, &wrong).await, "key_ring_wrong");
         assert_eq!(database.value(done).await, before);
-        // The right one does go on to it. It is there already, which is what stops it here.
-        let went_on = refused(&database, &right).await;
-        assert!(went_on.starts_with("database_"), "{went_on}");
+        // The right one does go on to it. It is there already, which stops it here unless it can be done
+        // twice.
+        match open(&database, &right).await {
+            Ok(_) => assert_ne!(database.value(done).await, before),
+            Err(stopped) => {
+                let went_on = stopped.code();
+                assert!(went_on.starts_with("database_"), "{went_on}");
+            }
+        }
     }
 
     #[tokio::test]

@@ -165,9 +165,12 @@ impl Role {
     }
 
     /// For a transaction, whatever the connection was left with.
+    ///
+    /// Every statement here is short, and to compile one takes most of a second. Postgres does that when it
+    /// counts on a long one, which an old count is enough for.
     pub(crate) fn set_local(self) -> String {
         format!(
-            "SET LOCAL ROLE {}; SET LOCAL search_path = hallkeep, pg_temp",
+            "SET LOCAL ROLE {}; SET LOCAL search_path = hallkeep, pg_temp; SET LOCAL jit = off",
             self.name()
         )
     }
@@ -1849,6 +1852,20 @@ mod tests {
             assert!(error.to_string().contains("this is why"), "{error}");
             assert!(!format!("{error} {error:?}").contains("hunter2"));
         }
+    }
+
+    /// To compile a statement takes most of a second, and an old count is enough to set it off. PgBouncer
+    /// gives each transaction another connection, so each says it for itself.
+    #[tokio::test]
+    async fn no_transaction_compiles_its_statements() {
+        let database = TestDatabase::create().await;
+        let store = open(&database.url()).await.unwrap();
+        let ask = "SHOW jit";
+        let outside = sqlx::query_scalar::<_, String>(ask).fetch_one(&store.pool);
+        assert_eq!(outside.await.unwrap(), "on");
+        let mut tx = store.begin(Settings::default()).await.unwrap();
+        let inside = sqlx::query_scalar::<_, String>(ask).fetch_one(tx.connection());
+        assert_eq!(inside.await.unwrap(), "off");
     }
 
     #[tokio::test]
