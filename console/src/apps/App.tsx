@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Answer } from "../api/client.ts";
 import { useOrganization } from "../api/organization.ts";
 import { type Read, useRead } from "../api/read.ts";
@@ -13,7 +13,7 @@ import { Ends } from "./Ends.tsx";
 import { FrontCheck } from "./FrontCheck.tsx";
 import { words as frontWords } from "./FrontCheck.words.ts";
 import { Lately } from "./Lately.tsx";
-import { useMade } from "./made.ts";
+import { fresh, useMade } from "./made.ts";
 import { Settings } from "./Settings.tsx";
 import { Stopped } from "./Stopped.tsx";
 import { type Again, isIn, stageOf } from "./stage.ts";
@@ -93,6 +93,9 @@ const All = ({ read, app, front }: Parts) => {
   /** Kept as it was on arriving, so that the steps do not change places under somebody's hand. */
   const [nobody] = useState(app.grants === 0);
   const [again, setAgain] = useState<Again>();
+  const [just, setJust] = useState(() => fresh.has(app.id));
+  // Said on this visit, and not on the next.
+  useEffect(() => () => void fresh.delete(app.id), [app.id]);
   const watch = useWatch(app.id);
   const asText = useAsText(app, front);
 
@@ -137,6 +140,8 @@ const All = ({ read, app, front }: Parts) => {
   const stuck = ["stuck", "again", "unfinished"].includes(stage.is);
   const newOrder = nobody ? ["who", "connect", "try"] : ["connect", "try", "who"];
   const order = isNew ? newOrder : stuck ? ["connect", "who"] : ["who", "connect"];
+  // With no connection there is nothing of one to show, and the top says how to get one.
+  const shown = stage.is === "nowhere" ? ["who"] : order;
   const stepOf = (part: string) => (isNew && may ? order.indexOf(part) + 1 : undefined);
   const numbered = (part: string, title: string) => {
     const step = stepOf(part);
@@ -224,9 +229,11 @@ const All = ({ read, app, front }: Parts) => {
           onOpen={onOpen}
           onMended={onMended}
           onType={onType}
+          just={just}
+          onConnect={() => setJust(true)}
         />
       )}
-      {order.map((part) => parts[part])}
+      {shown.map((part) => parts[part])}
       {organization.may("read_audit_log") && (
         <Section title={words.lately}>
           <Lately app={app.id} />

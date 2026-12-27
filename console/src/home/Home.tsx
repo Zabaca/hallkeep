@@ -45,11 +45,17 @@ const Shown = ({ asked }: { asked?: ReadList<AccessRequest> }) => {
   // What stands over the links grows when it is read: a title of two lines on a phone, and who waits.
   // A link that moves under a finger is not pressed, so none is offered before then.
   const settled = load.state !== "loading" && asked?.load.state !== "loading";
+  const { unverified } = organization;
+  const onePasskey = organization.onePasskey && organization.role === "owner";
+  // What is theirs to do stands under the title, which then says so and not what happened.
+  // Said once it stands there, which is when the links may be pressed.
+  const owed = list || !settled ? 0 : Number(unverified) + Number(onePasskey);
   return (
     <Page
       title={words.title}
+      // Below the links on a phone, so it waits as they do.
       other={
-        list ? undefined : (
+        list || !settled ? undefined : (
           <div className="stack-tight">
             <h2>{words.happened}</h2>
             <Happened of={log} />
@@ -58,7 +64,11 @@ const Shown = ({ asked }: { asked?: ReadList<AccessRequest> }) => {
       }
     >
       <ListHeading aria-live="polite">
-        {waits > 0 ? words.waiting(waits, asked?.more !== undefined) : happened}
+        {waits > 0
+          ? words.waiting(waits, asked?.more !== undefined)
+          : owed > 0
+            ? words.toDo(owed)
+            : happened}
       </ListHeading>
       {asked !== undefined && <Asked of={asked} />}
       {list ? (
@@ -67,7 +77,7 @@ const Shown = ({ asked }: { asked?: ReadList<AccessRequest> }) => {
         </div>
       ) : settled ? (
         <>
-          {organization.unverified && (
+          {unverified && (
             <div className="home-owed stack-tight">
               <p>{words.unverified}</p>
               <div className="buttons">
@@ -78,7 +88,7 @@ const Shown = ({ asked }: { asked?: ReadList<AccessRequest> }) => {
               </div>
             </div>
           )}
-          {organization.onePasskey && organization.role === "owner" && (
+          {onePasskey && (
             <div className="home-owed stack-tight">
               <p>{words.onePasskey}</p>
               <p>

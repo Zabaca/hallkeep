@@ -8,7 +8,7 @@ import { Loaded } from "../kit/Loaded.tsx";
 import type { Load } from "../lib/load.ts";
 import { ready } from "../lib/load.ts";
 import { dayOf, words } from "./Audit.words.ts";
-import type { Filters } from "./filters.ts";
+import { andAbout, type Filters } from "./filters.ts";
 import { kinds } from "./kinds.words.ts";
 import { NameOf } from "./names.tsx";
 
@@ -17,12 +17,12 @@ const MOST = 4;
 const APPS = 200;
 const text = words.filters;
 
-type Set = (key: keyof Filters, value: string | undefined) => void;
+type Set = <K extends keyof Filters>(key: K, value: Filters[K]) => void;
 
 interface Found {
   key: string;
-  /** A second thing to look for with it. */
-  also?: { filter: "about"; value: string; name: string };
+  /** A second thing that is to be named, with it. */
+  also?: { value: string; name: string };
   filter: "who" | "about" | "kind";
   value: string;
   /** "by", "about" or nothing before the name. */
@@ -57,15 +57,43 @@ export const Look = ({
   const [nothing, setNothing] = useState(false);
   const [asked, setAsked] = useState("");
   const [open, setOpen] = useState(false);
+  /** The one thing that is on offer, when there is one and no more. */
+  const [only, setOnly] = useState<Found>();
   const rest = useId();
   useEffect(() => {
     const timer = setTimeout(() => setAsked(typed.trim()), 200);
     return () => clearTimeout(timer);
   }, [typed]);
 
+  const choose = (one: Found) => {
+    if (one.also !== undefined) {
+      // Both at once, in the place of what was looked for before.
+      if (one.filter === "about") set("about", [one.value, one.also.value]);
+      else {
+        set("who", one.value);
+        set("about", [one.also.value]);
+      }
+    } else if (one.filter === "about") {
+      set("about", andAbout(filters.about, one.value));
+    } else set(one.filter, one.value);
+    setTyped("");
+    setOnly(undefined);
+  };
+  /** What "Filter" and Enter take: what is offered for what stands in the field now. */
+  const taken = typed.trim() !== "" && asked === typed.trim() ? only : undefined;
+
   return (
     <search className="stack-tight">
-      <div className="look">
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: the keys of the field inside */}
+      <div
+        className="look"
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" || taken === undefined) return;
+          if (!(event.target instanceof HTMLInputElement)) return;
+          event.preventDefault();
+          choose(taken);
+        }}
+      >
         <Field
           name="look"
           label={words.find}
@@ -73,20 +101,16 @@ export const Look = ({
           value={typed}
           onChange={setTyped}
         />
-        <Button aria-expanded={open} aria-controls={rest} onClick={() => setOpen(!open)}>
+        <Button
+          aria-expanded={open}
+          aria-controls={rest}
+          onClick={() => (taken === undefined ? setOpen(!open) : choose(taken))}
+        >
           {words.filter}
         </Button>
       </div>
       {asked !== "" && typed.trim() !== "" && (
-        <Candidates
-          search={asked}
-          onNothing={setNothing}
-          choose={(one) => {
-            set(one.filter, one.value);
-            if (one.also !== undefined) set(one.also.filter, one.also.value);
-            setTyped("");
-          }}
-        />
+        <Candidates search={asked} onNothing={setNothing} onOnly={setOnly} choose={choose} />
       )}
       {open && <Rest id={rest} filters={filters} set={set} />}
       <Chosen filters={filters} set={set} />
@@ -100,10 +124,13 @@ const Candidates = ({
   search,
   choose,
   onNothing,
+  onOnly,
 }: {
   search: string;
   choose: (one: Found) => void;
   onNothing: (nothing: boolean) => void;
+  /** Told the one thing that is on offer, when there is no other. */
+  onOnly: (one: Found | undefined) => void;
 }) => {
   const people = useRead("/people", {}, { search, limit: MOST });
   const groups = useRead("/groups", {}, { search, limit: MOST });
@@ -189,18 +216,17 @@ const Candidates = ({
     both === undefined ? "" : typedWords.filter((one) => !matches(one, both.title)).join(" ");
   const who = useRead("/people", {}, { search: rest, limit: MOST });
   if (both !== undefined && rest !== "" && who.load.state === "ready") {
-    for (const one of who.load.value.items) {
+    const also = { value: `app.${both.id}`, name: both.title };
+    // What names both stands first: it is what two words mean most often.
+    const two = who.load.value.items.flatMap((one): Found[] => {
       const value = `person.${one.id}`;
-      found.push({
-        key: `both ${value}`,
-        filter: "who",
-        value,
-        also: { filter: "about", value: `app.${both.id}`, name: both.title },
-        before: words.by,
-        name: `${one.name}, ${one.address}`,
-        sort: text.person,
-      });
-    }
+      const shared = { value, also, name: `${one.name}, ${one.address}`, sort: text.person };
+      return [
+        { ...shared, key: `both ${value}`, filter: "about", before: words.about },
+        { ...shared, key: `both by ${value}`, filter: "who", before: words.by },
+      ];
+    });
+    found.unshift(...two);
   }
   const load: Load<Found[]> =
     failed?.state === "failed"
@@ -212,6 +238,12 @@ const Candidates = ({
   useEffect(() => {
     onNothing(nothing);
   }, [nothing, onNothing]);
+  const single = load.state === "ready" && found.length === 1 ? found[0] : undefined;
+  const key = single?.key;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: by its key, not by what made it
+  useEffect(() => {
+    onOnly(single);
+  }, [key, onOnly]);
   return (
     <Loaded of={load} what={words.found} rows={1}>
       {(items) => (
@@ -225,7 +257,11 @@ const Candidates = ({
                   <button type="button" className="link-button theirs" onClick={() => choose(one)}>
                     {one.before !== "" && `${one.before} `}
                     <bdi>{one.name}</bdi>
-                    {one.also !== undefined && <bdi>{words.aboutToo(one.also.name)}</bdi>}
+                    {one.also !== undefined && (
+                      <bdi>
+                        {(one.filter === "about" ? words.andToo : words.aboutToo)(one.also.name)}
+                      </bdi>
+                    )}
                   </button>
                   <span className="soft">{one.sort}</span>
                 </li>
@@ -290,28 +326,35 @@ const Rest = ({ id, filters, set }: { id: string; filters: Filters; set: Set }) 
 
 /** Each thing that is looked for, as words that can be taken away. */
 const Chosen = ({ filters, set }: { filters: Filters; set: Set }) => {
-  const { who, about, kind, from, to } = filters;
+  const { who, about = [], kind, from, to } = filters;
   const id = useId();
+  const without = (key: "who" | "kind" | "from" | "to") => () => set(key, undefined);
   const all = [
     who && {
-      key: "who" as const,
+      key: "who",
+      take: without("who"),
       what: (
         <>
           {words.by} <NameOf chosen={who} />
         </>
       ),
     },
-    about && {
-      key: "about" as const,
+    ...about.map((chosen, at) => ({
+      key: `about-${at}`,
+      take: () =>
+        set(
+          "about",
+          about.filter((other) => other !== chosen),
+        ),
       what: (
         <>
-          {words.about} <NameOf chosen={about} />
+          {words.about} <NameOf chosen={chosen} />
         </>
       ),
-    },
-    kind && { key: "kind" as const, what: kinds[kind]?.look?.word ?? kind },
-    from && { key: "from" as const, what: words.since(dayOf(from)) },
-    to && { key: "to" as const, what: words.until(dayOf(to)) },
+    })),
+    kind && { key: "kind", take: without("kind"), what: kinds[kind]?.look?.word ?? kind },
+    from && { key: "from", take: without("from"), what: words.since(dayOf(from)) },
+    to && { key: "to", take: without("to"), what: words.until(dayOf(to)) },
   ].filter((one) => !!one);
   if (all.length === 0) return null;
   return (
@@ -328,7 +371,7 @@ const Chosen = ({ filters, set }: { filters: Filters; set: Set }) => {
             id={`${id}-${one.key}-remove`}
             aria-label={words.remove}
             aria-labelledby={`${id}-${one.key}-remove ${id}-${one.key}`}
-            onClick={() => set(one.key, undefined)}
+            onClick={one.take}
           >
             ×
           </button>

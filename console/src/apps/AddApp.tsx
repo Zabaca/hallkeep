@@ -13,7 +13,7 @@ import { useAdding } from "../save/use-saving.ts";
 import { words } from "./AddApp.words.ts";
 import { hostOf, launchOf, withScheme } from "./address.ts";
 import { Choice } from "./Choice.tsx";
-import { keep, unseen } from "./made.ts";
+import { fresh, keep, unseen } from "./made.ts";
 import { words as top } from "./Top.words.ts";
 import "./apps.css";
 
@@ -44,23 +44,34 @@ export default function AddApp() {
       const at = front ? "host" : "oidc.redirect_addresses";
       if (values.address.trim() === "") throw missing(at, words.noAddress);
       if (values.sso === "") throw missing("sso", words.notChosen);
-      if (values.sso === "unsure") throw missing("sso", words.notSure);
+      // Added with no connection yet. Its page says how to find out which one it takes.
+      const unsure = values.sso === "unsure";
       const address = withScheme(values.address);
       // For commands and files. It can be changed on the app's page.
       const name = shortName(title) || "app";
-      const oidc = front ? { public: true } : { redirect_addresses: [address] };
+      const oidc = front ? { public: true } : unsure ? {} : { redirect_addresses: [address] };
       const launch_address = front ? address : launchOf(address);
       const asked = { name, title, launch_address, oidc };
       const made = await api.post("/apps", {}, asked, { once }).catch((thrown) => {
+        const problem = toProblem(thrown);
+        const { code } = problem;
         // The short name is made of what they typed, so that is where it is said.
-        if (toProblem(thrown).code !== "name_taken") throw thrown;
-        const { code } = toProblem(thrown);
-        throw new ProblemError({ code, title: words.taken, detail: "", field: "title" });
+        if (code === "name_taken") {
+          throw new ProblemError({ code, title: words.taken, detail: "", field: "title" });
+        }
+        // Alone, where it opens is all of the address that was sent, and it is said at its field.
+        if (unsure && problem.field === "launch_address") {
+          throw new ProblemError({ ...problem, field: at, faults: undefined });
+        }
+        throw thrown;
       });
       const app = made.value;
-      // Without it in the answer, one was made all the same, and nobody saw it.
-      if (app.settings.client_secret === null && !app.oidc.public) unseen(app.id, "secret");
-      keep(app.id, "secret", app.settings.client_secret);
+      // Nothing uses a secret yet where nothing is connected: one is made when it is.
+      if (!unsure) {
+        // Without it in the answer, one was made all the same, and nobody saw it.
+        if (app.settings.client_secret === null && !app.oidc.public) unseen(app.id, "secret");
+        keep(app.id, "secret", app.settings.client_secret);
+      }
       if (front) {
         try {
           const check = await api.post(
@@ -89,9 +100,12 @@ export default function AddApp() {
       return made;
     },
     onMade: (app) => {
+      // Behind a front check it keeps no secret; one that signs people in itself has its address.
+      const connected = app.oidc.public || app.oidc.redirect_addresses.length > 0;
+      if (connected) fresh.add(app.id);
       show(thingId("app", app.id));
       // It arrives with the page, already worded, so it is said.
-      say(top.added(app.title));
+      say(connected ? top.added(app.title) : top.kept(app.title));
     },
   });
 
@@ -141,6 +155,7 @@ export default function AddApp() {
               sso.value === "unsure" ? words.sso.unsureNote : front ? words.sso.noNote : undefined
             }
           />
+          {mayGive && groups.load.state === "loading" && <span data-coming hidden />}
           {mayGive && (
             <Checks
               name={who.name}

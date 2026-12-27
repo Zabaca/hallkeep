@@ -53,7 +53,9 @@ for (const { width, scheme } of WAYS) {
     await expect(page.getByText("They differ only in the path.")).toBeVisible();
     await robin.see("explained-address");
     await robin.press(page.getByRole("button", { name: "Allow this address" }));
-    await expect(page.getByText("This is mended now. Open Metrics again.")).toBeVisible();
+    // Lena was given no access either, which would stop her next: its button is there at once.
+    await expect(page.getByText("One more thing stands in the way.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Give Lena Ortiz access" })).toBeVisible();
 
     await lena.page.goto(app.address);
     await expect(lena.page.getByRole("heading", { level: 1 })).toHaveText(
