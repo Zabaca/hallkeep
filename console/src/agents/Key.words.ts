@@ -44,8 +44,8 @@ export const words = {
       : "The keys it has now go on working until you end them. End them once the new one is in place.",
   idle: (n: number) =>
     n === 1
-      ? "The key it has now does nothing. It stays without effect, and can be ended."
-      : "The keys it has now do nothing. They stay without effect, and can be ended.",
+      ? "The key it has now does nothing at the moment. It can work again when whoever made it may do this again, so end it if you do not want that."
+      : "The keys it has now do nothing at the moment. They can work again when whoever made them may do this again, so end them if you do not want that.",
   /** Where the form starts from, said before anything is pressed. */
   from: {
     reads: (date: string) => `Filled in as the key of ${date}, which only reads.`,

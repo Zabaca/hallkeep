@@ -327,7 +327,9 @@ test("a key that does nothing says why, and a new one mends it", async ({
     "Robin Vega made its key and may not do this any more, or has left.",
   );
   await beside(page).getByRole("button", { name: "Make a new key" }).click();
-  await expect(beside(page)).toContainText("The key it has now does nothing.");
+  await expect(beside(page)).toContainText(
+    "The key it has now does nothing at the moment. It can work again when whoever made it may do this again, so end it if you do not want that.",
+  );
   await expect(beside(page)).not.toContainText("goes on working");
 });
 

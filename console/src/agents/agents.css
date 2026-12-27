@@ -7,6 +7,14 @@
   padding-block: var(--space-1);
   overflow-wrap: anywhere;
 }
+/* The mark stays beside the first line of a title that has no place to break. */
+.app-list .name {
+  display: inline-flex;
+  align-items: baseline;
+}
+.app-list .icon {
+  flex: none;
+}
 
 .keys {
   margin: 0;
