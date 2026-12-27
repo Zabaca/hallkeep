@@ -7,15 +7,11 @@
 </head>
 <body>
 <a class="skip" href="#main">Skip to the page</a>
-<header class="head">
-{% include "mark.html" %}
-<form method="post" action="{{ frame.issuer }}/sign-out"><input type="hidden" name="form" value="{{ frame.form }}"><button class="b">Sign out</button></form>
-</header>
+{% let here = "" %}{% include "top.html" %}
 <main id="main" class="leaves">
 <section class="leaf">
 <h1>{{ self.title() }}</h1>
 <p class="lede">An agent is a program that works here with a key. Before anything risky it has to ask a person, and nothing happens until someone says yes.</p>
-<p class="quiet"><a href="{{ frame.issuer }}/apps">Go to my apps</a></p>
 </section>
 <section class="leaf sheet" aria-label="What waits">
 {% if waiting.is_empty() %}

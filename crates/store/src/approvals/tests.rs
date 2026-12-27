@@ -3,10 +3,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use hallkeep_core::{
-    AppChange, At, FrontCheckChange, FrontChecks, GroupChange, GroupId, Holder, Invitations, JobId,
-    Made, Management, Means, Mention, NewApp, NewFrontCheck, NewInvitation, NewJob, NewKey,
-    NewLink, Organizations, Plans, RulesChange, Sessions, SettingsChange, SignedInBy, Spot,
-    StartedBy, Wanted, WantedApp, WantedGroup, Whose, Work, decide_key,
+    AppChange, At, Departures, FrontCheckChange, FrontChecks, GroupChange, GroupId, Holder,
+    Invitations, JobId, Made, Management, Means, Mention, NewApp, NewFrontCheck, NewInvitation,
+    NewJob, NewKey, NewLink, Organizations, Plans, RulesChange, Sessions, SettingsChange,
+    SignedInBy, Spot, StartedBy, Wanted, WantedApp, WantedGroup, Whose, Work, decide_key,
 };
 use tokio::task::JoinSet;
 use tokio::time::timeout;
@@ -1140,6 +1140,94 @@ async fn nobody_says_yes_to_their_own_recovery() {
     assert_eq!(store.may_allow(&other, approval).await, Ok(()));
     assert_eq!(answers(approval, &other).await, Ok(()));
     assert_eq!(database.value(sent).await, "1");
+}
+
+/// Refusal R26. With somebody go the requests of the agents that work for them, also when they come back, and
+/// the report names those agents. What they said yes to was done then, so none of it is open.
+#[tokio::test]
+async fn whoever_leaves_takes_along_what_their_agents_asked_for() {
+    let fixture = Fixture::create().await;
+    let (store, database, a) = (&fixture.store, &fixture.database, &fixture.a);
+    let operator = Acting::operator(a.organization);
+    let whom = a.member.membership;
+    let (_, others) = a_crowd(&fixture, 2).await;
+    store.give_role(&operator, whom, Role::Admin).await.unwrap();
+    let leaves = inside(store, a, &a.member).await;
+    fixture.agents_need_no_approval().await;
+    for (by, name, number) in [(&leaves, "mine", 1), (&operator, "theirs", 2)] {
+        let key = key_for(name, Role::Admin, number);
+        store.add_key(by, &key, None, now()).await.unwrap();
+    }
+    database
+        .run("UPDATE organizations SET agents_need_approval = true")
+        .await;
+    let (mine, theirs) = (with(store, 1).await, with(store, 2).await);
+    let ask = async |agent: &Acting, member: MembershipId| {
+        let asked = waits(store.give_role(agent, member, Role::Admin).await);
+        let approval = store.ask(agent, &to_ask(asked.clone()), now()).await;
+        (approval.unwrap().id, asked.seen)
+    };
+    let says_yes =
+        async |by: &Acting, agent: &Acting, (approval, seen): &(ApprovalId, _), member| {
+            let yes = store.with_yes(Yes {
+                approval: *approval,
+                by: by.clone(),
+                seen: Clone::clone(seen),
+            });
+            yes.give_role(agent, member, Role::Admin).await.map(drop)
+        };
+    let allowed = ask(&theirs, others[0]).await;
+    assert_eq!(
+        says_yes(&leaves, &theirs, &allowed, others[0]).await,
+        Ok(())
+    );
+    let of_mine = ask(&mine, others[1]).await;
+    let of_theirs = ask(&theirs, others[1]).await;
+
+    let report = store.end_membership(&operator, whom, now()).await.unwrap();
+    let agents = report.keys.iter().map(|key| key.agent.name.as_str());
+    assert_eq!(agents.collect::<Vec<_>>(), ["mine"]);
+
+    let admin = inside(store, a, &a.admin).await;
+    let state = async |id| store.approval(&admin, id, now()).await.unwrap().state;
+    let listed = async || {
+        let all = Page {
+            after: None,
+            limit: 100,
+        };
+        let waiting = ApprovalFilter { waiting: true };
+        let found = store.approvals(&admin, waiting, all, now()).await.unwrap();
+        found.items.iter().map(|one| one.id).collect::<Vec<_>>()
+    };
+    let gone = Err(refused(ApprovalFailure::NoLongerWaits(
+        ApprovalState::AgentGone,
+    )));
+    let back = format!(
+        "SET session_replication_role = replica;
+        UPDATE memberships SET ended_at = NULL, back_since = clock_timestamp() WHERE id = '{whom}'"
+    );
+    for came_back in [false, true] {
+        if came_back {
+            database.run(back.clone()).await;
+        }
+        assert_eq!(state(of_mine.0).await, ApprovalState::AgentGone);
+        assert_eq!(says_yes(&admin, &mine, &of_mine, others[1]).await, gone);
+        let listed = listed().await;
+        let which = [&of_mine, &of_theirs].map(|(id, _)| listed.contains(id));
+        assert_eq!(which, [false, true], "back: {came_back}");
+        // What was allowed is done, and stays so.
+        assert_eq!(state(allowed.0).await, ApprovalState::Approved);
+    }
+    let admins = "SELECT count(*) FROM membership_roles h JOIN roles r ON r.id = h.role_id
+        WHERE r.key = 'admin' AND h.membership_id = ";
+    let is_admin = async |id: MembershipId| database.value(format!("{admins}'{id}'")).await;
+    assert_eq!(is_admin(others[0]).await, "1");
+    assert_eq!(is_admin(others[1]).await, "0");
+    // Another agent's request waits on, and somebody else can still say yes to it.
+    assert_eq!(
+        says_yes(&admin, &theirs, &of_theirs, others[1]).await,
+        Ok(())
+    );
 }
 
 /// Where Postgres last counted few, it goes through what it has found once for each person, and through all of
