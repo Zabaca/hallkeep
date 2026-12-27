@@ -1,5 +1,6 @@
 export const words = {
-  what: "the test sign-in",
+  what: "the steps",
+  label: "Step by step",
   none: "No test sign-in has been run",
   state: { ok: "Passed", stopped: "Stopped here", not: "Not reached", running: "Running" },
   notReached: (text: string) => `Not reached: ${text}`,

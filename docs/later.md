@@ -25,15 +25,11 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | "If you were changing something" is shown to whoever pressed Join or Sign out | They may not think of that as a change | PR 54 |
 | In the console, a refused change of the rules stays at its field while the counts below are about what is typed now | Somebody reads two things about two changes | 24a |
 | An hour after a recovery began the console shows none, though a letter that had to wait may still go | No "Stop it" there; the API stops it | 23 |
-| Mail settings in the console: after a new sign-in in the middle the fields are empty, though the page says that what was filled in is kept | It has to be typed again | 24a |
-| Mail settings, two admins: Save is refused, the page goes on showing the old values, and what was typed goes when the window comes back | Load the page again | 24a |
-| Mail settings: a port that is emptied and saved stays as it was, though the help says "Empty: the usual one" | Type 465 or 587 | 24a |
 | The rules page offers codes by mail without a word where the installation has no mail server | Nobody gets a code; the page should say so | 24a |
 | A number of days that was typed can turn into hours when somebody else changes the unit meanwhile | The page shows it before Save | 24a |
 | Two words in the log: "Tried again today at 23:32" is about a time to come; a day in the address that cannot be read is shown, and the list holds everything | Reads wrong, hides nothing | 24a |
 | An address typed into a sign-in page stays in that browser's cookie for 15 minutes, also after signing in or out | At a shared computer the next person can learn whose it was; taking the cookie away at both ends most of it | 25 |
 | An app that outlasts signing out is in no list once the sign-in it was opened from has ended | Whoever lost a device cannot see or end it from their own page; an admin can | 25 |
-| On a narrow phone (360 px) the organization's mark lies over "Home" in the console's bar when it has five places | It looks broken; both can still be pressed | 23 |
 | Before a passkey or a password is removed or changed, and in recovery and its letter, the pages say "you are signed out everywhere else" | Not so for apps that go on; after the press the page says it right. The same sentence belongs in all of them | 25 |
 | Whoever ends their own membership, belongs to another organization too, and got a report that could not be written, loses its only copy when the window is looked at again | Three rare things at once; their groups, access and apps are still in the log | 23 |
 | A membership ended, but reading the person right after it fails: the page asks once more whether to end it, and does not say that it ended | Pressing again says that there is no such person | 23 |
@@ -47,6 +43,12 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Somebody else signs in from another tab, and the first page is not looked at again before Save: what stood there is saved as the newcomer's change | The log names the wrong person; what is saved is what was meant | 24b, older than it |
 | The report on somebody who leaves does not list the requests of their agents that ended with them | They are over, and nobody can say yes to them; only the report is silent | 17, comes with `agents-list` |
 | An app that was removed reads "An admin turned Payroll off" to whoever asks for it | Not so, and nobody acts on it | `who-asks` |
+| An old `hallkeep` command against a newer server prints "A key for the agent , with the role ." for a key that still waits for a yes | It ends as if it had worked, and no key is there | PR 36 |
+| An app that ten people or fewer can open can be removed by an agent and made again under its name with another address, without a yes | It is a new app with a new client ID, so the old one does not open; it can mislead people | PR 36 |
+| The report on somebody who leaves holds the program's clock against the database's: an app told within their difference after it was opened is said not to be told | On the careful side, a sign-out by hand too many; one clock takes a migration | PR 80 |
+| The console shows the reader's own time, letters and the sign-in pages say UTC | Eight hours apart to look at, though each says which it is | 26, first look |
+| Whoever asked for an app gets no letter when the answer is yes | They see it when they look | 26, first look |
+| The API's answers are not compressed | Only lists of 200 names would be felt: 66 KB, about 0.3 s on a slow phone | 26, for stage 6 |
 | **Tests** | | |
 | No test notices when `forget_departures` finds its rows with `IN` again | It would be slow by an old count | PR 52 |
 | The source test for `IN` does not see one behind a table's short name (`m.person_id IN (`, in `people.rs`) | A slow statement could come in unnoticed | PR 70 |

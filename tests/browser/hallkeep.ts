@@ -255,6 +255,30 @@ interface Fixtures {
   complaints: string[];
 }
 
+/** Writes down what `page` complains of. */
+export function listen(page: Page, complaints: string[]) {
+  page.on("pageerror", (error) => {
+    // WebKit tells the page of this, which other browsers keep to themselves: sizes that changed are
+    // told of a frame later, and nothing is lost by it.
+    if (!error.message.startsWith("ResizeObserver loop completed")) complaints.push(error.message);
+  });
+  page.on("console", (message) => {
+    const said = message.text();
+    // An answer that is a refusal is one of these too, and tests ask for some.
+    const refusal = said.startsWith("Failed to load resource");
+    // Firefox says this of every page whose policy takes no picture, such as the sign-in pages: it
+    // asks for a tab's picture by itself.
+    const tabPicture = said.includes("/favicon.ico") && said.includes("img-src");
+    // And this of a font whose page was left before it came: NS_BINDING_ABORTED.
+    const left = said.includes("downloadable font: download failed") && said.includes("status=2152398850");
+    // To take a picture in WebKit, Playwright adds a style sheet, which the page's policy refuses. A
+    // run without pictures still hears of a sheet of the page's own.
+    const picture = process.env.SHOTS !== undefined && said.startsWith("Refused to apply a stylesheet");
+    const fault = !refusal && !tabPicture && !left && !picture;
+    if (message.type() === "error" && fault) complaints.push(said);
+  });
+}
+
 export const test = base.extend<Fixtures>({
   hallkeep: async ({ browser }, use, info) => {
     const hallkeep = await Hallkeep.start();
@@ -274,12 +298,7 @@ export const test = base.extend<Fixtures>({
   complaints: [
     async ({ page }, use) => {
       const complaints: string[] = [];
-      page.on("pageerror", (error) => complaints.push(error.message));
-      page.on("console", (message) => {
-        // An answer that is a refusal is one of these too, and tests ask for some.
-        const refusal = message.text().startsWith("Failed to load resource");
-        if (message.type() === "error" && !refusal) complaints.push(message.text());
-      });
+      listen(page, complaints);
       await use(complaints);
       expect(complaints).toEqual([]);
     },

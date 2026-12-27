@@ -81,7 +81,8 @@ export async function setUpAt(link: string, page: Page) {
   await organization.fill("Northwind Dental");
   await page.getByLabel("Your name").fill("Robin Vega");
   await page.getByLabel("Your email address").fill("robin@example.com");
-  await page.getByRole("button", { name: "Make your passkey" }).click();
+  // By the keyboard: Playwright's mouse lands elsewhere in WebKit.
+  await page.getByRole("button", { name: "Make your passkey" }).press("Enter");
   // Whoever prepares many tests has many minutes, and this is not to use them up.
   await page.waitForURL("**/console/northwind-dental", { timeout: 60_000 });
   await page.goto(new URL("/apps", link).href);

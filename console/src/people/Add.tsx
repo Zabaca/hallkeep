@@ -14,7 +14,7 @@ import { SecretOnce } from "../kit/SecretOnce.tsx";
 import { unlessHeld } from "../lib/holding.ts";
 import { ready } from "../lib/load.ts";
 import { type Problem, ProblemError, toProblem } from "../lib/problem.ts";
-import { forgetOnce, onceFor } from "../save/kept.ts";
+import { forgetOnce, keptDraft, onceFor } from "../save/kept.ts";
 import { SavingForm } from "../save/SavingForm.tsx";
 import { useAdding } from "../save/use-saving.ts";
 import { words } from "./Add.words.ts";
@@ -47,7 +47,13 @@ const IN_A_ROW = 3;
 
 /** After one of these, the addresses that are left would meet the same. */
 const STOPS =
-  /^(unreachable|no_mail_server|too_many_invitations|not_permitted|role_above_own|not_signed_in|sign_in_missing|database_unavailable|database_busy)$/;
+  /^(unreachable|no_mail_server|too_many_invitations|not_permitted|role_above_own|not_signed_in|sign_in_missing|sign_in_again|database_unavailable|database_busy)$/;
+
+/** After one of these they sign in and come back, so what did not go through is kept for then. */
+const SIGN_IN = /^(sign_in_again|not_signed_in|sign_in_missing)$/;
+
+const forSignIn = (outcomes: Outcome[]): Problem | undefined =>
+  outcomes.find((one) => SIGN_IN.test(one.problem?.code ?? ""))?.problem;
 
 /** A wrong address is said as such, and not as a request that cannot be taken. */
 const said = (problem: Problem, address: string): Problem => {
@@ -172,6 +178,12 @@ const AddForm = ({ address, draft }: { address: string; draft: string }) => {
       if (typed.length === 1 && first?.problem !== undefined) {
         throw new ProblemError(atAddresses(first.problem));
       }
+      // None went through, so all of it stays in the form, with the way to sign in.
+      const again = forSignIn(outcomes);
+      if (again !== undefined && outcomes.every((one) => one.made === undefined)) {
+        const { field: _, faults: __, ...problem } = again;
+        throw new ProblemError(problem);
+      }
       return { value: outcomes };
     },
     onMade: setDone,
@@ -185,6 +197,28 @@ const AddForm = ({ address, draft }: { address: string; draft: string }) => {
   const role = adding.field("role");
   const byHand = adding.field("byHand");
   const chosen = adding.field("groups");
+
+  /** With the groups and the role that were chosen for them. */
+  const putBack = (failed: Outcome[]) => {
+    const was = sent.current;
+    addresses.onChange(failed.map(asTyped).join("\n"));
+    if (was === undefined) return;
+    role.onChange(was.role);
+    byHand.onChange(was.byHand);
+    chosen.onChange(was.groups);
+  };
+  // Part of a long list went through and the sign-in ran out: the rest waits for them.
+  const rest = useRef(putBack);
+  rest.current = putBack;
+  useEffect(() => {
+    if (done === undefined || forSignIn(done) === undefined) return;
+    rest.current(done.filter((one) => one.made === undefined));
+  }, [done]);
+  // Folded away, what was filled in there would seem to be gone after signing in.
+  const [open] = useState(() =>
+    ["name", "role", "byHand"].some((field) => field in keptDraft(organization, draft)),
+  );
+
   const count = addressesIn(addresses.value).length;
   const links = noMail || byHand.value;
   const unusual = [name.value !== "", role.value !== "member", !noMail && byHand.value].filter(
@@ -200,14 +234,7 @@ const AddForm = ({ address, draft }: { address: string; draft: string }) => {
             outcomes={done}
             change={setDone}
             again={(failed) => {
-              const was = sent.current;
-              addresses.onChange(failed.map(asTyped).join("\n"));
-              // With the groups and the role that were chosen for them.
-              if (was !== undefined) {
-                role.onChange(was.role);
-                byHand.onChange(was.byHand);
-                chosen.onChange(was.groups);
-              }
+              putBack(failed);
               returned.current = true;
               setDone(undefined);
             }}
@@ -268,7 +295,7 @@ const AddForm = ({ address, draft }: { address: string; draft: string }) => {
                   options={groups.load.value.map((group) => ({ id: group.id, label: group.title }))}
                 />
               )}
-              <Advanced count={noMail ? 2 : 3} unusual={unusual}>
+              <Advanced count={noMail ? 2 : 3} unusual={unusual} open={open}>
                 <Field {...name} label={words.name} help={words.nameHelp} />
                 <Choose
                   label={words.role}
@@ -323,6 +350,7 @@ const Results = ({
   const shownBefore = made.filter((one) => one.made?.letter == null && one.made?.link == null);
   const failed = outcomes.filter((one) => one.made === undefined);
   const refused = failed.filter((one) => one.problem !== undefined);
+  const signIn = forSignIn(outcomes);
   const untried = failed.filter((one) => one.problem === undefined);
   const value =
     byLink.length === 1
@@ -385,6 +413,9 @@ const Results = ({
             ? text.none
             : text.some(made.length, outcomes.length)}
       </h2>
+
+      {/* What was said of the one request, that nothing was changed, is not so of the list. */}
+      {signIn !== undefined && <ProblemView problem={{ ...signIn, detail: "" }} />}
 
       {byLink.length > 0 && (
         <div ref={links} tabIndex={-1} className="stack-tight">
