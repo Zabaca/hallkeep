@@ -21,7 +21,7 @@
         "public": false,
         "pkce_required": true
       },
-      "where": { "text": "A realm of the type openid, under Datacenter > Permissions in the web interface or with `pveum realm add hallkeep --type openid`, whose options have the names below." },
+      "where": { "text": "A realm of the type openid, for instance with `pveum realm add hallkeep --type openid`, whose options have the names below." },
       "settings": [
         { "field": "issuer-url", "value": "{issuer}" },
         { "field": "client-id", "value": "{client_id}" },
