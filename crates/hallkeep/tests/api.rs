@@ -2799,6 +2799,8 @@ async fn who_can_open_an_app_and_what_someone_can_open_say_through_what_and_why_
     let one = who("search=member").await;
     assert_eq!(one.len(), 1);
     assert_eq!(who("search=M%C3%89mber").await, one);
+    // As it is typed in Chinese or Japanese, which is the same address.
+    assert_eq!(who("search=member@example%E3%80%82com").await, one);
     assert_eq!(
         (&one[0]["opens"], &one[0]["roles"], &one[0]["reason"]),
         (&json!(true), &json!(["editor", "viewer"]), &Value::Null)

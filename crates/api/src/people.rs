@@ -11,9 +11,10 @@ use uuid::Uuid;
 use crate::Storage;
 use crate::caller::failed;
 use crate::description::Shape;
-use crate::fields::{text, wrong};
+use crate::fields::wrong;
 use crate::problem::Problem;
 use crate::route::{Answer, Call, Parameter, Route, Takes, a_reference, page_by_name, search};
+use crate::rules;
 use crate::shown::{ActorShown, RoleShown, Short, SortedList};
 
 pub fn routes<S: Storage>() -> Vec<Route<S>> {
@@ -167,16 +168,7 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let mut query = std::mem::take(&mut call.query);
     let page = page_by_name(&mut query);
     let search = search(&mut query);
-    let address = query.may("address", |value| {
-        let address = text(value)?;
-        if address.contains('\0') {
-            return wrong(
-                "This is not an address.",
-                "Give one such as robin@example.com.",
-            );
-        }
-        Ok(address.to_owned())
-    });
+    let address = query.may("address", rules::mail_address);
     let group = query.may("group", |value| a_reference(value, GroupId::from_uuid));
     let ended = query.may("ended", |value| match value.as_str() {
         Some("true") => Ok(true),

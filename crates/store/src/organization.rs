@@ -26,6 +26,7 @@ use crate::error::{Error, Result, Taken};
 use crate::manage::{
     Judged, TakingAway, before, each, group_named, id_and_name, listed, mention, missing, rows_of,
 };
+use crate::people::{Looked, is_called};
 use crate::scope::{InOrganization, Tx};
 use crate::tokens::{Ended, Gives};
 
@@ -1131,20 +1132,20 @@ impl Tx<InOrganization> {
         filter: &OpeningFilter,
         after: Option<MembershipId>,
     ) -> Result<Vec<(Named<MembershipId>, Option<OffsetDateTime>, Vec<Given>)>> {
-        let rows = sqlx::query(
+        let looked = Looked::for_words(filter.search.as_ref());
+        let rows = sqlx::query(concat!(
             "SELECT m.id, m.name::text, m.ended_at FROM memberships m
             WHERE m.organization_id = $1 AND ($2::uuid IS NULL OR m.id > $2)
-                AND ($3 OR m.ended_at IS NULL)
-                AND NOT EXISTS (
-                    SELECT FROM (SELECT m.name_key || ' ' || name_key(m.address::text) AS called OFFSET 0) o,
-                        unnest(ARRAY(SELECT name_key(typed) FROM unnest($4::text[]) typed)) word
-                    WHERE strpos(o.called, word) = 0)
-            ORDER BY m.id LIMIT $5",
-        )
+                AND ($3 OR m.ended_at IS NULL) AND ",
+            is_called!("$4", "$5"),
+            "
+            ORDER BY m.id LIMIT $6"
+        ))
         .bind(self.organization())
         .bind(after.map(MembershipId::as_uuid))
         .bind(filter.ended)
-        .bind(filter.search.as_ref().map(|words| &words.0))
+        .bind(looked.typed)
+        .bind(&looked.plain)
         .bind(LOOKED_AT)
         .fetch_all(self.connection())
         .await?;

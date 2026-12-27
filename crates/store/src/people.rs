@@ -6,7 +6,7 @@ use hallkeep_core::{
     Acting, Actor, ByName, Event, GroupId, Invitation, InvitationId, LINK_LASTS, Member,
     MemberChanged, MemberFilter, MemberKnown, MembershipId, Mention, Named, NewLink,
     OrganizationId, Page, Permission, PersonId, RecoveryUnderWay, Role, Sorted, Thing, Through,
-    Whoami,
+    Whoami, Words, plain_part,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -25,17 +25,50 @@ use crate::scope::{AsPerson, InOrganization, System, Tx};
 use crate::sessions::hold;
 use crate::signin::short_name;
 
+/// Whether somebody is called by each of the words that were typed, as [`Looked`] has them. A name goes by its
+/// key, as the lists do, and an address is in plain letters.
+macro_rules! is_called {
+    ($typed:literal, $plain:literal) => {
+        concat!(
+            "NOT EXISTS (
+                SELECT FROM unnest(ARRAY(SELECT name_key(typed)
+                    FROM unnest(",
+            $typed,
+            "::text[]) WITH ORDINALITY t (typed, n) ORDER BY n), ",
+            $plain,
+            "::text[]) words (word, plain)
+                WHERE strpos(m.name_key || ' ' || m.address_key, word) = 0
+                    AND strpos(m.address_key, lower(plain)) = 0)"
+        )
+    };
+}
+pub(crate) use is_called;
+
+/// What somebody typed to find people, and the same as it stands in an address.
+pub(crate) struct Looked<'a> {
+    pub(crate) typed: Option<&'a [String]>,
+    pub(crate) plain: Option<Vec<String>>,
+}
+
+impl<'a> Looked<'a> {
+    pub(crate) fn for_words(words: Option<&'a Words>) -> Self {
+        let typed = words.map(|words| words.0.as_slice());
+        let plain = typed.map(|all| all.iter().map(|one| plain_part(one)).collect());
+        Self { typed, plain }
+    }
+}
+
 /// Whom a filter lets through. $1 is the organization.
 macro_rules! members_like {
     () => {
-        "($2::text IS NULL OR m.address_key = lower($2 COLLATE \"C\"))
+        concat!(
+            "($2::text IS NULL OR m.address_key = lower($2 COLLATE \"C\"))
         AND ($3::uuid IS NULL OR EXISTS (SELECT FROM group_members i
             WHERE i.organization_id = $1 AND i.group_id = $3 AND i.membership_id = m.id))
         AND ($4 OR m.ended_at IS NULL)
-        AND NOT EXISTS (
-            SELECT FROM (SELECT m.name_key || ' ' || name_key(m.address::text) AS called OFFSET 0) o,
-                unnest(ARRAY(SELECT name_key(typed) FROM unnest($5::text[]) typed)) word
-            WHERE strpos(o.called, word) = 0)"
+        AND ",
+            is_called!("$5", "$6")
+        )
     };
 }
 
@@ -477,7 +510,7 @@ impl Tx<InOrganization> {
         filter: &MemberFilter,
         page: &Page<ByName>,
     ) -> Result<Sorted<Member>> {
-        let words = filter.search.as_ref().map(|words| &words.0);
+        let looked = Looked::for_words(filter.search.as_ref());
         let group = filter.group.map(GroupId::as_uuid);
         let total = sqlx::query_scalar(concat!(
             "SELECT count(*) FROM memberships m WHERE m.organization_id = $1 AND ",
@@ -487,21 +520,23 @@ impl Tx<InOrganization> {
         .bind(&filter.address)
         .bind(group)
         .bind(filter.ended)
-        .bind(words)
+        .bind(looked.typed)
+        .bind(&looked.plain)
         .fetch_one(self.connection())
         .await?;
         let after = page.after.as_ref();
         let rows = sqlx::query(select_members!(
             "AND ",
             members_like!(),
-            " AND ($6::text IS NULL OR (m.name_key, m.address_key, m.id) > ($6, $7, $8))
-            ORDER BY m.name_key, m.address_key, m.id LIMIT $9"
+            " AND ($7::text IS NULL OR (m.name_key, m.address_key, m.id) > ($7, $8, $9))
+            ORDER BY m.name_key, m.address_key, m.id LIMIT $10"
         ))
         .bind(self.organization())
         .bind(&filter.address)
         .bind(group)
         .bind(filter.ended)
-        .bind(words)
+        .bind(looked.typed)
+        .bind(&looked.plain)
         .bind(after.map(|after| &after.name))
         .bind(after.map(|after| &after.address))
         .bind(after.map(|after| after.id))
