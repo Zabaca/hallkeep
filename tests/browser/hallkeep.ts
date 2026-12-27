@@ -4,7 +4,7 @@ import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { writeFile } from "node:fs/promises";
-import { type AddressInfo, connect, createServer, type Socket } from "node:net";
+import { type AddressInfo, connect, createServer, type Server, type Socket } from "node:net";
 import { fileURLToPath } from "node:url";
 import { test as base, expect, type Page } from "@playwright/test";
 import postgres from "postgres";
@@ -20,6 +20,9 @@ export class Hallkeep {
   private log = "";
   /** The port that the program took, which its log names. */
   private port = 0;
+  private stopping = false;
+  /** What to do when the program ends by itself, so that nothing goes on waiting for it. */
+  onEnd = () => {};
 
   private constructor(
     private readonly env: NodeJS.ProcessEnv,
@@ -64,16 +67,27 @@ export class Hallkeep {
     // Only of this start, since it says so again after each.
     let log = "";
     await new Promise<void>((started, failed) => {
+      let serves = false;
       child.stderr.on("data", (text) => {
         log += text;
         this.log += text;
         // The whole line, or the number could be cut short.
         const port = /Hallkeep has started\..* listening=127\.0\.0\.1:(\d+)\n/.exec(log)?.[1];
-        if (port === undefined) return;
+        if (port === undefined || serves) return;
+        serves = true;
         this.port = Number(port);
         started();
       });
-      child.on("exit", () => failed(new Error(log)));
+      // Once all that it had to say is read.
+      child.on("close", (code, signal) => {
+        const said = `the program ended (${signal ?? code}):\n${log.slice(-4000)}`;
+        if (!serves) failed(new Error(said));
+        else if (!this.stopping) {
+          this.onEnd();
+          // Thrown from here, it is told as what failed the test that runs.
+          throw new Error(said);
+        }
+      });
     });
   }
 
@@ -116,6 +130,7 @@ export class Hallkeep {
   }
 
   async stop() {
+    this.stopping = true;
     const child = this.process;
     if (child && child.exitCode === null) {
       child.kill();
@@ -147,7 +162,36 @@ function ringLine(): string {
 class Front {
   private to = 0;
   private readonly open = new Set<Socket>();
-  private readonly server = createServer((from) => {
+  private readonly servers: Server[] = [];
+
+  /**
+   * `localhost` is 127.0.0.1 and ::1, and a browser asks ::1 first. Both are held: else whoever
+   * listens there, or on every address with this port, is asked in place of this.
+   */
+  static async open(): Promise<Front> {
+    for (let tries = 1; ; tries++) {
+      const front = new Front();
+      await front.hold("127.0.0.1", 0);
+      try {
+        await front.hold("::1", front.port);
+        return front;
+      } catch (error) {
+        // A machine without IPv6 has nobody there either.
+        if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE") return front;
+        front.close();
+        if (tries === 20) throw error;
+      }
+    }
+  }
+
+  private async hold(host: string, port: number) {
+    const server = createServer((from) => this.passOn(from));
+    server.listen(port, host);
+    await once(server, "listening");
+    this.servers.push(server);
+  }
+
+  private passOn(from: Socket) {
     const on = connect(this.to, "127.0.0.1");
     for (const [one, other] of [
       [from, on],
@@ -161,17 +205,10 @@ class Front {
       });
       one.pipe(other);
     }
-  });
-
-  static async open(): Promise<Front> {
-    const front = new Front();
-    front.server.listen(0, "127.0.0.1");
-    await once(front.server, "listening");
-    return front;
   }
 
   get port(): number {
-    return (this.server.address() as AddressInfo).port;
+    return (this.servers[0]?.address() as AddressInfo).port;
   }
 
   passTo(port: number) {
@@ -179,7 +216,7 @@ class Front {
   }
 
   close() {
-    this.server.close();
+    for (const server of this.servers) server.close();
     for (const one of this.open) one.destroy();
   }
 }
@@ -192,9 +229,12 @@ interface Fixtures {
 }
 
 export const test = base.extend<Fixtures>({
-  // biome-ignore lint/correctness/noEmptyPattern: Playwright reads what is asked for from here.
-  hallkeep: async ({}, use, info) => {
+  hallkeep: async ({ browser }, use, info) => {
     const hallkeep = await Hallkeep.start();
+    // With its pages closed, a test stops waiting for them.
+    hallkeep.onEnd = () => {
+      for (const context of browser.contexts()) context.close().catch(() => {});
+    };
     await use(hallkeep);
     if (info.status !== info.expectedStatus) {
       await writeFile(info.outputPath("program.txt"), await hallkeep.evidence());
