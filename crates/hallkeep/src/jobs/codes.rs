@@ -7,8 +7,9 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::jobs::{NotDone, With};
+use crate::mail::Trial;
 
-pub async fn send(with: &With, id: Uuid) -> Result<(), NotDone> {
+pub async fn send(with: &With, id: Uuid, trial: Trial) -> Result<(), NotDone> {
     let now = OffsetDateTime::now_utc();
     let code = with.store.code_to_send(id, now).await;
     // It was used, or it has run out.
@@ -19,9 +20,9 @@ pub async fn send(with: &With, id: Uuid) -> Result<(), NotDone> {
     let digits = std::str::from_utf8(digits.expose()).map_err(NotDone::silence)?;
     let letter = letter(&code, digits);
     if !code.has_somebody {
-        return Ok(with.mailer.write_for_nobody(&letter)?);
+        return Ok(with.mailer.write_for_nobody(&letter, trial).await?);
     }
-    Ok(with.mailer.send(&letter).await?)
+    Ok(with.mailer.send_by_clock(&letter, trial).await?)
 }
 
 fn letter(code: &CodeToSend, digits: &str) -> Mail {
