@@ -5,16 +5,17 @@
 import { useEffect, useState } from "react";
 import { useList } from "../api/read.ts";
 import { byName } from "../lib/by-name.ts";
+import { type Problem, toProblem } from "../lib/problem.ts";
 
 export const useOpens = () => {
   const access = useList("/access", {}, { given_to: "group" });
   const { load, more } = access;
-  const [gaveUp, setGaveUp] = useState(false);
+  const [gaveUp, setGaveUp] = useState<Problem>();
   const read = load.state === "ready" ? load.value.length : 0;
   // What a group opens can be spread over pages, so all of them are read.
   // biome-ignore lint/correctness/useExhaustiveDependencies: each page that comes asks for the next
   useEffect(() => {
-    more?.().catch(() => setGaveUp(true));
+    more?.().catch((thrown) => setGaveUp(toProblem(thrown)));
   }, [more, read]);
 
   let apps: Map<string, string[]> | undefined;
@@ -32,7 +33,7 @@ export const useOpens = () => {
   return {
     /** By the group's id; a group that is not in it opens nothing. Nothing until all is read. */
     apps,
-    problem: load.state === "failed" ? load.problem : undefined,
-    coming: load.state === "loading" || (more !== undefined && !gaveUp),
+    problem: load.state === "failed" ? load.problem : gaveUp,
+    coming: load.state === "loading" || (more !== undefined && gaveUp === undefined),
   };
 };
