@@ -75,6 +75,7 @@ mod tests {
             redirect_addresses: registered.iter().map(|one| (*one).to_owned()).collect(),
             logout_addresses: Vec::new(),
             groups_in_id_token: false,
+            profile_in_id_token: false,
             offline_access: false,
         }
     }

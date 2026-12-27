@@ -1230,15 +1230,22 @@ async fn text_of_others_breaks_neither_a_sentence_nor_a_file() {
         );
         api.fixture.database.run(sql).await;
     };
-    // The API takes no such title. One that came there on another way is a value all the same, and is
-    // named with its line when the file is planned.
+    // The API takes no such title. One that is there from before that is read as one line, and is a value in
+    // the file.
     title("Pay\"\n[apps.evil]\ntitle = \"x\u{202e}\u{1b}[2J' # \\").await;
     let text = api.exported(&owner).await;
     assert!(!text.contains(['\u{1b}', '\u{202e}']) && !text.contains("\n[apps.evil]"));
-    let faults = hallkeep_config::read(&text, "a.toml", None).unwrap_err();
-    assert_eq!(
-        (faults.count, &*faults.first[0].at),
-        (1, "groups.staff.title")
+    let read = hallkeep_config::read(&text, "a.toml", None).unwrap();
+    assert!(read.wanted.apps.iter().all(|app| app.name != "evil"));
+    let titles = read
+        .wanted
+        .groups
+        .iter()
+        .map(|group| group.title.as_deref());
+    let one_line = "Pay\" [apps.evil] title = \"x [2J' # \\";
+    assert!(
+        titles.into_iter().any(|title| title == Some(one_line)),
+        "{text}"
     );
     // This one it takes.
     title("Pay\" [apps.evil] \'\'\' \"\"\" = # \\").await;

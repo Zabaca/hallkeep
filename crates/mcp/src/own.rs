@@ -413,6 +413,7 @@ const WORDS: &[&str] = &[
     "plans_busy",
     "port",
     "profile",
+    "profile_in_id_token",
     "profile_unknown",
     "proxy_key",
     "proxy_key_made",

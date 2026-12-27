@@ -14,3 +14,7 @@
 ## Done when
 
 `scripts/check` passes, and each of 32 to 36 can name the files that are its own.
+
+## What is left of it (2026-12-27)
+
+Nobody waits for it any more. The tables of SAML come with 32b and 32c. The one client for what goes out is there since 11 (`crates/hallkeep/src/outgoing.rs`). What stands alone is built ahead: 32a (merged), 33a, 36a. Left for this ticket: the tables of provisioning and of previews, an id that a person had elsewhere for one app, and the words that `account` gets in the report on leaving. One builder makes them after 27, in one migration, before 33 and 36 go into the program.

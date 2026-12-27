@@ -1716,6 +1716,22 @@ impl<'a> Teller<'a> {
         }
     }
 
+    /// Whether the app has its tokens and may still not know who came, for all that can be seen from here: it
+    /// asked for the name or the address, never came to userinfo, and is not set to get them in the ID token.
+    /// It can also have no need of them, which nobody here can know.
+    fn may_miss_the_profile(&self, attempt: &Attempted) -> bool {
+        let (Some(app), Event::AppOpened { scopes, .. }) = (&self.found.app, &attempt.event) else {
+            return false;
+        };
+        let AppState::Own(app) = &app.state else {
+            return false;
+        };
+        let asks = scopes.iter().any(|one| one == "profile" || one == "email");
+        asks && !app.oidc.profile_in_id_token
+            && attempt.fetched == Fetched::Yes
+            && attempt.asked_userinfo == Some(false)
+    }
+
     fn notes(&self, by_reference: bool, attempt: Option<&Attempted>, cause: &Cause) -> Vec<Note> {
         let mut notes = Vec::new();
         let app = self.app();
@@ -1805,6 +1821,23 @@ impl<'a> Teller<'a> {
                 "left_out",
                 "Where the address that was sent has \"...\", something was left out that could be a secret.",
                 format!("The settings of {app} have all of it."),
+            ));
+        }
+        if let Some(attempt) = attempt
+            && *cause == Cause::Opened
+            && self.may_miss_the_profile(attempt)
+        {
+            notes.push(Note::new(
+                "userinfo_not_asked",
+                format!(
+                    "{} got its tokens and has not asked userinfo so far, which is where Hallkeep tells the name and the address.",
+                    self.the_app()
+                ),
+                format!(
+                    "Only if {app} says that it has no name or no address for them: some apps read these in the ID token alone. Then try the setting \"profile_in_id_token\", which \"PATCH {}/apps/{}\" changes, and let them sign in again.",
+                    self.at(),
+                    self.app_name()
+                ),
             ));
         }
         if by_reference {

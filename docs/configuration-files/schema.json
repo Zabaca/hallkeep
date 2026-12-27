@@ -132,6 +132,10 @@
               "description": "Turn it off only for an app that cannot do PKCE.",
               "type": "boolean"
             },
+            "profile_in_id_token": {
+              "description": "Whether the ID token has the person's name and address too, as far as the app asks for them.",
+              "type": "boolean"
+            },
             "public": {
               "description": "Whether it cannot keep a secret, as in a browser or on a phone. It never changes.",
               "type": "boolean"

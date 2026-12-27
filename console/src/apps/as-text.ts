@@ -19,6 +19,7 @@ export interface AsText {
   logout_addresses: readonly string[];
   pkce_required: boolean;
   groups_in_id_token: boolean;
+  profile_in_id_token: boolean;
   offline_access: boolean;
   outlasts_sign_out: boolean;
   tell_sign_out_address: string | null;
@@ -48,6 +49,7 @@ export const commandOf = (app: AsText): string => {
   if (app.public) lines.push("--public");
   if (!app.pkce_required) lines.push("--no-pkce");
   if (app.groups_in_id_token) lines.push("--groups-in-id-token");
+  if (app.profile_in_id_token) lines.push("--profile-in-id-token");
   if (app.offline_access) lines.push("--offline-access");
   if (app.outlasts_sign_out) lines.push("--outlasts-sign-out");
   if (app.tell_sign_out_address !== null) {
@@ -86,6 +88,7 @@ export const fileOf = (app: AsText): string => {
   }
   if (!app.pkce_required) lines.push("pkce_required = false");
   if (app.groups_in_id_token) lines.push("groups_in_id_token = true");
+  if (app.profile_in_id_token) lines.push("profile_in_id_token = true");
   if (app.offline_access) lines.push("offline_access = true");
   if (app.outlasts_sign_out) lines.push("outlasts_sign_out = true");
   if (app.tell_sign_out_address !== null) {

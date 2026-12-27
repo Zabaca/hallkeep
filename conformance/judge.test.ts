@@ -164,9 +164,9 @@ test("a picture of something else, or none, is wrong", () => {
 
 test("expected.json gives a reason for whatever is no plain pass", () => {
   const all = Object.values(real as Expected).flatMap((modules) => Object.values(modules));
-  expect(all).toHaveLength(49);
+  expect(all).toHaveLength(84);
   const reasons = all.filter((one): one is Reason => one !== "PASSED");
-  expect(reasons).toHaveLength(18);
+  expect(reasons).toHaveLength(30);
   for (const { why, result, shows, lines = [] } of reasons) {
     expect(why.length).toBeGreaterThan(20);
     expect(shows !== undefined).toBe(result === "REVIEW");

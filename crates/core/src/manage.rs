@@ -171,6 +171,7 @@ pub struct OidcConnection {
     pub front_check_address: Option<String>,
     pub logout_addresses: Vec<String>,
     pub groups_in_id_token: bool,
+    pub profile_in_id_token: bool,
     /// Whether it gets a refresh token when it asks for one.
     pub offline_access: bool,
     /// Whether that token goes on working when the person signs out of Hallkeep.
@@ -190,6 +191,7 @@ pub struct NewApp {
     pub redirect_addresses: Vec<String>,
     pub logout_addresses: Vec<String>,
     pub groups_in_id_token: bool,
+    pub profile_in_id_token: bool,
     pub launch_address: Option<String>,
     pub offline_access: bool,
     pub outlasts_sign_out: bool,
@@ -206,6 +208,7 @@ pub struct AppChange {
     pub redirect_addresses: Option<Vec<String>>,
     pub logout_addresses: Option<Vec<String>>,
     pub groups_in_id_token: Option<bool>,
+    pub profile_in_id_token: Option<bool>,
     pub launch_address: Option<Option<String>>,
     pub offline_access: Option<bool>,
     pub outlasts_sign_out: Option<bool>,
@@ -236,6 +239,12 @@ impl App {
         set.list("oidc.logout_addresses", addresses, &change.logout_addresses);
         let groups = &mut oidc.groups_in_id_token;
         set.switch("oidc.groups_in_id_token", groups, change.groups_in_id_token);
+        let profile = &mut oidc.profile_in_id_token;
+        set.switch(
+            "oidc.profile_in_id_token",
+            profile,
+            change.profile_in_id_token,
+        );
         let offline = &mut oidc.offline_access;
         set.switch("oidc.offline_access", offline, change.offline_access);
         let outlasts = &mut oidc.outlasts_sign_out;
@@ -755,6 +764,7 @@ mod tests {
                 front_check_address: None,
                 logout_addresses: vec![],
                 groups_in_id_token: false,
+                profile_in_id_token: false,
                 offline_access: false,
                 outlasts_sign_out: false,
                 tell_sign_out_address: Some("https://a.example.com/out".to_owned()),
@@ -774,6 +784,7 @@ mod tests {
             redirect_addresses: Some(app.oidc.redirect_addresses.clone()),
             logout_addresses: Some(vec![]),
             groups_in_id_token: Some(false),
+            profile_in_id_token: Some(false),
             launch_address: Some(None),
             offline_access: Some(false),
             outlasts_sign_out: Some(false),
@@ -790,6 +801,7 @@ mod tests {
             redirect_addresses: Some(two.to_vec()),
             logout_addresses: Some(two.to_vec()),
             groups_in_id_token: Some(true),
+            profile_in_id_token: Some(true),
             launch_address: Some(Some("https://b.example.com/".to_owned())),
             offline_access: Some(true),
             outlasts_sign_out: Some(true),
@@ -805,6 +817,7 @@ mod tests {
                 redirect_addresses: two.to_vec(),
                 logout_addresses: two.to_vec(),
                 groups_in_id_token: true,
+                profile_in_id_token: true,
                 offline_access: true,
                 outlasts_sign_out: true,
                 tell_sign_out_address: None,
@@ -828,6 +841,7 @@ mod tests {
                 "oidc.redirect_addresses: https://a.example.com -> https://b.example.com https://c.example.com",
                 "oidc.logout_addresses:  -> https://b.example.com https://c.example.com",
                 "oidc.groups_in_id_token: false -> true",
+                "oidc.profile_in_id_token: false -> true",
                 "oidc.offline_access: false -> true",
                 "oidc.outlasts_sign_out: false -> true",
                 "oidc.tell_sign_out_address: https://a.example.com/out -> ",

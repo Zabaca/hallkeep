@@ -46,7 +46,7 @@ test("an agent's request and a person's are one list, and the yes is given on th
   await expect(list(page).getByRole("listitem")).toHaveCount(2);
   const one = list(page).getByRole("listitem").filter({ hasText: "The agent “deploy” asks:" });
   // As the API says it.
-  await expect(one).toContainText('Make "Ana Duarte" an admin');
+  await expect(one).toContainText('Make "Ana Duarte" ("ana.duarte@example.com") an admin');
   await expect(one).toContainText("On the word of");
   await expect(one).toContainText("It can be answered until");
   await expect(one.getByRole("button", { name: /Robin Vega/ })).toBeVisible();
@@ -91,7 +91,7 @@ test("what somebody else answers does not stand as waiting for the reader", asyn
   const items = list(page).getByRole("listitem");
   await expect(items).toHaveCount(2);
   const theirs = items.filter({ hasText: "An owner answers this." });
-  await expect(theirs).toContainText('Make "Ana Duarte" an owner');
+  await expect(theirs).toContainText('Make "Ana Duarte" ("ana.duarte@example.com") an owner');
   await expect(theirs).toContainText("Its key was made on the server itself.");
   await expect(theirs.getByRole("link", { name: "Read it" })).toBeVisible();
   await expect(theirs).not.toHaveClass(/waiting/);

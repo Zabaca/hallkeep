@@ -929,7 +929,7 @@ impl<'t> Reader<'t> {
             name: name.to_owned(),
             renamed_from: self.renamed_from(&mut part, name),
             title: self.title(&mut part, "title"),
-            external_id: self.or_none(&mut part, "external_id", values::title),
+            external_id: self.or_none(&mut part, "external_id", values::outside_id),
             members: self.people(&mut part, "members"),
         };
         self.done(part);
@@ -996,6 +996,9 @@ impl<'t> Reader<'t> {
             pkce_required,
             groups_in_id_token: self
                 .flag(&mut part, "groups_in_id_token")
+                .map(|flag| flag.is),
+            profile_in_id_token: self
+                .flag(&mut part, "profile_in_id_token")
                 .map(|flag| flag.is),
             offline_access: self.flag(&mut part, "offline_access").map(|flag| flag.is),
             outlasts_sign_out: self

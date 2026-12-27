@@ -357,8 +357,8 @@ pub struct PersonToChange {
     /// It is what apps are told when somebody comes to them through this organization.
     #[schema(max_length = 200, nullable = false)]
     name: Option<String>,
-    /// Apps are told it once the person has shown that it is theirs. Until then they are told the first
-    /// address that the person has shown, or none. A domain in another alphabet is kept and shown as `xn--`.
+    /// Apps are told it once the person has shown that it is theirs, and until then they are told none.
+    /// A domain in another alphabet is kept and shown as `xn--`.
     #[schema(max_length = 254, nullable = false)]
     address: Option<String>,
 }

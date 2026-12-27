@@ -13,6 +13,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::Store;
+use crate::called::name_in;
 use crate::error::{Error, Result};
 use crate::manage::each;
 use crate::oidc::{code_of, sign_in};
@@ -164,7 +165,7 @@ impl Tokens for Store {
                 let app = Mention {
                     id: AppId::from_uuid(id),
                     name: row.try_get("name")?,
-                    title: row.try_get("title")?,
+                    title: name_in(&row, "title")?,
                 };
                 let sign_in = row.try_get("sid")?;
                 let event = Event::AppSignedOut { app, sign_in };

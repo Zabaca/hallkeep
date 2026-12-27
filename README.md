@@ -114,6 +114,8 @@ These commands take `--json`, and their exit code says what kind of thing went w
 
 That is the one organization in which they were given access to the app. It stays the same for as long as the app keeps them signed in, and no other that they belong to is named. An app that is open to several organizations keeps their people and data apart by the `id`; the `name` is the short name as it is now, which can change. Groups are told only for people who came through the organization that the app belongs to: another could have a group of the same name.
 
+What the scopes bring is told at userinfo, where the standard puts it. An app that reads only the ID token finds it there once you turn on `profile_in_id_token` for the name and the address, or `groups_in_id_token` for groups and roles (`hallkeep app change wiki --profile-in-id-token true`). Leave them off for every other app: an ID token passes through more hands than an answer from userinfo, and some apps write it into their logs. An address says `email_verified` only when the person has shown it to be theirs, and otherwise the app is told none. When somebody signed in and the app never came to userinfo, `hallkeep explain` and the app's page name the setting as something to try.
+
 Two uses share one core:
 
 - **Company login** (first): the people in a company sign in once for all the services they use, over OIDC, SAML, or a check in front of services that have no login of their own. When someone leaves, one action ends their access.

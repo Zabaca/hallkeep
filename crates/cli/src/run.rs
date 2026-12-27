@@ -185,6 +185,7 @@ async fn app(server: &Server, command: &AppCommand) -> Done {
             public,
             no_pkce,
             groups_in_id_token,
+            profile_in_id_token,
             launch_address,
             offline_access,
             outlasts_sign_out,
@@ -198,6 +199,7 @@ async fn app(server: &Server, command: &AppCommand) -> Done {
                     "public": public,
                     "pkce_required": !no_pkce,
                     "groups_in_id_token": groups_in_id_token,
+                    "profile_in_id_token": profile_in_id_token,
                     "offline_access": offline_access,
                     "outlasts_sign_out": outlasts_sign_out,
                 },
@@ -292,6 +294,10 @@ fn changes(change: &AppToChange) -> Result<Value, Problem> {
         (
             "groups_in_id_token",
             change.groups_in_id_token.map(|groups| json!(groups)),
+        ),
+        (
+            "profile_in_id_token",
+            change.profile_in_id_token.map(Value::Bool),
         ),
         ("offline_access", change.offline_access.map(Value::Bool)),
         (
@@ -435,6 +441,7 @@ fn app_shown(app: &Value) -> String {
         ),
         ("PKCE needed", yes("/oidc/pkce_required")),
         ("Groups in ID token", yes("/oidc/groups_in_id_token")),
+        ("Address in ID token", yes("/oidc/profile_in_id_token")),
         ("Refresh tokens", yes("/oidc/offline_access")),
         ("They outlast sign-out", yes("/oidc/outlasts_sign_out")),
         ("Told of sign-out at", or_not("/oidc/tell_sign_out_address")),

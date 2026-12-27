@@ -349,7 +349,7 @@ async fn whoever_signs_in_already_is_told_before_they_make_a_passkey() {
     assert_eq!(made.status, 201, "{}", made.body);
     let until = made.json()["expires_at"].as_str().unwrap().to_owned();
     let until = OffsetDateTime::parse(&until, &Rfc3339).unwrap();
-    let until = format!(" works until {}.", hallkeep_core::day_and_time(until));
+    let until = format!(">{}</time>.", hallkeep_core::day_and_time(until));
     let link = link_in_letter(&mail, 2).await;
     let mut browser = server.browser();
     let page = browser.get(&link).await;
@@ -2573,7 +2573,9 @@ async fn an_admin_hears_of_who_asks_through_the_installations_mail_server() {
     assert_eq!(to, ["robin@example.com"]);
     let text = &letters[0].text;
     assert!(
-        text.contains("Sam Ito asks for access to Wiki at Northwind Dental"),
+        text.contains(&format!(
+            "Sam Ito ({SAM}) asks for access to Wiki at Northwind Dental. Nothing here shows"
+        )),
         "{text}"
     );
     assert!(

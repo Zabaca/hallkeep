@@ -1722,6 +1722,7 @@ async fn an_app_is_set_up_alone_until_somebody_has_it() {
         redirect_addresses: vec!["https://fresh.example.com/back".to_owned()],
         logout_addresses: Vec::new(),
         groups_in_id_token: false,
+        profile_in_id_token: false,
         launch_address: None,
         offline_access: false,
         outlasts_sign_out: false,

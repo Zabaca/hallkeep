@@ -185,6 +185,7 @@
             "public": { "type": "boolean" },
             "pkce_required": { "type": "boolean" },
             "groups_in_id_token": { "type": "boolean" },
+            "profile_in_id_token": { "type": "boolean" },
             "offline_access": { "type": "boolean" },
             "tell_sign_out_address": { "$ref": "#/$defs/text" }
           }

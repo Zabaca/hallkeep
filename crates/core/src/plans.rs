@@ -137,6 +137,7 @@ pub struct WantedApp {
     pub logout_addresses: Option<Vec<String>>,
     pub pkce_required: Option<At<bool>>,
     pub groups_in_id_token: Option<bool>,
+    pub profile_in_id_token: Option<bool>,
     pub offline_access: Option<bool>,
     pub outlasts_sign_out: Option<bool>,
     pub tell_sign_out_address: Option<String>,

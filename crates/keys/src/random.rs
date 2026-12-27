@@ -202,13 +202,23 @@ pub fn new_salt() -> Result<[u8; 32], LibraryFailed> {
 pub fn new_reference() -> Result<String, LibraryFailed> {
     let mut random = [0; 8];
     rand::fill(&mut random)?;
-    let letters = random.iter().filter_map(|byte| {
+    Ok(reference(&random))
+}
+
+/// The same for what somebody can come back to, such as a page that is loaded again: the same number each
+/// time. `what` says what that is, and has something random in it, or two would get the same.
+pub fn reference_of(what: &str) -> String {
+    reference(digest::digest(&digest::SHA256, format!("reference {what}").as_bytes()).as_ref())
+}
+
+fn reference(random: &[u8]) -> String {
+    let letters = random.iter().take(8).filter_map(|byte| {
         let letter = REFERENCE_LETTERS.get(usize::from(byte % 32))?;
         Some(char::from(*letter))
     });
     let mut reference: String = letters.collect();
     reference.insert(4, '-');
-    Ok(reference)
+    reference
 }
 
 impl fmt::Debug for RandomToken {

@@ -21,3 +21,12 @@
 ## Done when
 
 A real authentik in a container with 200 people, nested groups, 12 apps and the awkward cases above is imported; a test asks both servers who can open what for every pair and lists each difference as one that was announced. An app that worked there signs the same person in to the same account.
+
+## 36a, ahead of 31: reading it
+
+**Outcome:** a crate reads an authentik over its API with a token and gives what is there in our words, with a list of what cannot be carried and why. Nothing is written into Hallkeep yet.
+
+- A real authentik in a container (`scripts/test-authentik`, pinned), filled by its own API with 200 people, nested groups, 12 apps and the awkward cases: an app without bindings, one with a policy written as code, two people with one address, somebody disabled, an app with a proxy, one with SAML.
+- What comes out can be shown as the files of 16, whose plan is looked at like any other.
+- Who can open what is asked of authentik itself for every pair and kept beside it, so that 36 can hold Hallkeep's answer against it.
+- Its database is not read here. The token is in no error, log or `Debug`.

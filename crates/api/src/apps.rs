@@ -150,6 +150,11 @@ pub struct Oidc {
     /// there.
     #[schema(example = false)]
     groups_in_id_token: bool,
+    /// Whether the ID token has the person's name and address too, as far as the app asks for them, for
+    /// an app that reads them only there. A change counts from the next sign-in to the app: one that is
+    /// signed in gets what it got before at each refresh, until that sign-in ends.
+    #[schema(example = false)]
+    profile_in_id_token: bool,
     /// Whether the app gets a refresh token when it asks for one (`offline_access`).
     #[schema(example = false)]
     offline_access: bool,
@@ -181,6 +186,7 @@ impl From<App> for AppShown {
                 front_check_address: oidc.front_check_address,
                 logout_addresses: oidc.logout_addresses,
                 groups_in_id_token: oidc.groups_in_id_token,
+                profile_in_id_token: oidc.profile_in_id_token,
                 offline_access: oidc.offline_access,
                 outlasts_sign_out: oidc.outlasts_sign_out,
                 tell_sign_out_address: oidc.tell_sign_out_address,
@@ -492,6 +498,10 @@ pub struct OidcToAdd {
     /// there. Without this, false.
     #[schema(nullable = false)]
     groups_in_id_token: Option<bool>,
+    /// Whether the ID token has the person's name and address too, as far as the app asks for them, for
+    /// an app that reads them only there. Without this, false.
+    #[schema(nullable = false)]
+    profile_in_id_token: Option<bool>,
     /// Whether it gets a refresh token when it asks for one. Without this, false.
     #[schema(nullable = false)]
     offline_access: Option<bool>,
@@ -543,6 +553,10 @@ pub struct OidcToChange {
     pkce_required: Option<bool>,
     #[schema(nullable = false)]
     groups_in_id_token: Option<bool>,
+    /// Counts from the next sign-in to the app: one that is signed in gets what it got before at each
+    /// refresh, until that sign-in ends.
+    #[schema(nullable = false)]
+    profile_in_id_token: Option<bool>,
     #[schema(nullable = false)]
     offline_access: Option<bool>,
     /// For those who sign in to the app from then on. Whoever signed in before keeps what counted then.
@@ -615,6 +629,7 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         let logout = oidc.may("logout_addresses", |value| rules::addresses(value, public));
         let pkce_required = oidc.may("pkce_required", flag).unwrap_or(true);
         let groups_in_id_token = oidc.may("groups_in_id_token", flag).unwrap_or(false);
+        let profile_in_id_token = oidc.may("profile_in_id_token", flag).unwrap_or(false);
         let offline_access = oidc.may("offline_access", flag).unwrap_or(false);
         let outlasts_sign_out = oidc.may("outlasts_sign_out", flag).unwrap_or(false);
         let tell_sign_out_address = oidc.may("tell_sign_out_address", rules::web_address);
@@ -629,6 +644,7 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
             redirect_addresses: redirect.unwrap_or_default(),
             logout_addresses: logout.unwrap_or_default(),
             groups_in_id_token,
+            profile_in_id_token,
             launch_address: None,
             offline_access,
             outlasts_sign_out,
@@ -682,6 +698,7 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
             oidc.may("logout_addresses", |value| rules::addresses(value, public));
         change.pkce_required = oidc.may("pkce_required", flag);
         change.groups_in_id_token = oidc.may("groups_in_id_token", flag);
+        change.profile_in_id_token = oidc.may("profile_in_id_token", flag);
         change.offline_access = oidc.may("offline_access", flag);
         change.outlasts_sign_out = oidc.may("outlasts_sign_out", flag);
         change.tell_sign_out_address = oidc.may_end("tell_sign_out_address", rules::web_address);
