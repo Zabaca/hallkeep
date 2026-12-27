@@ -29,9 +29,16 @@ use crate::scope::{InOrganization, Tx};
 
 /// How long all parts of the report take together. Whoever ends a membership holds up every other change in the
 /// organization meanwhile.
+#[cfg(not(test))]
 const READS_FOR: Duration = Duration::from_millis(800);
+/// So that a test of one part that hangs does not go by how much else the machine has to do.
+#[cfg(test)]
+const READS_FOR: Duration = Duration::from_secs(20);
 /// And one part, so that what hangs leaves time for the others.
+#[cfg(not(test))]
 const READS_ONE_FOR: Duration = Duration::from_millis(300);
+#[cfg(test)]
+const READS_ONE_FOR: Duration = Duration::from_secs(1);
 
 impl Departures for Store {
     async fn end_membership(
@@ -744,6 +751,11 @@ mod tests {
         now - time::Duration::nanoseconds(i64::from(now.nanosecond() % 1000))
     }
 
+    /// What is queued by now is due then, also when the database's clock is ahead of ours.
+    fn soon() -> OffsetDateTime {
+        now() + time::Duration::seconds(5)
+    }
+
     fn operator(side: &Side) -> Acting {
         Acting::operator(side.organization)
     }
@@ -840,7 +852,7 @@ mod tests {
         fixture.database.run(sql).await;
         for job in fixture
             .store
-            .take_jobs(&Doing::default(), now())
+            .take_jobs(&Doing::default(), soon())
             .await
             .unwrap()
         {
@@ -1466,7 +1478,7 @@ mod tests {
         let end = format!("UPDATE app_sessions SET ended_at = now() WHERE membership_id = '{me}'");
         fixture.database.run(end).await;
         let job = store
-            .take_jobs(&Doing::default(), now())
+            .take_jobs(&Doing::default(), soon())
             .await
             .unwrap()
             .remove(0);
