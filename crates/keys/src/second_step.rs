@@ -337,7 +337,8 @@ mod tests {
     fn a_recovery_code_is_read_however_it_is_typed() {
         let code = RecoveryCode::new().unwrap();
         let shown = code.to_write_down().to_string();
-        assert_eq!(shown.len(), CODE_LETTERS + 3);
+        let groups: Vec<_> = shown.split('-').map(str::len).collect();
+        assert_eq!(groups, [4; CODE_LETTERS / 4]);
         assert_ne!(shown, *RecoveryCode::new().unwrap().to_write_down());
         for typed in [
             shown.clone(),

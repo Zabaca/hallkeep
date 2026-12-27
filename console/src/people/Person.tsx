@@ -43,7 +43,7 @@ const Here = ({ it, read }: { it: Shown; read: Read<Shown> }) => {
       {!reach && organization.may("manage_people") && <p>{words.above}</p>}
       <Opens id={it.id} />
       <Belongs person={it} />
-      <Signing id={it.id} name={it.name} roles={it.roles} />
+      <Signing person={it} />
       {organization.may("read_audit_log") && (
         <Section title={words.lately}>
           <HappenedTo id={it.id} />

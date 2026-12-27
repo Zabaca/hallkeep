@@ -4,14 +4,14 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use hallkeep_core::{
-    Accepted, Acting, Actor, Event, Failure, FullySignedIn, GroupId, INVITATION_LASTS, Invitation,
-    InvitationFailure, InvitationFilter, InvitationId, InvitationState, Invitations, Invited,
-    InvitedAs, JobId, Keeps, KeyId, KeyLowered, LETTERS_TO_ONE_IN_A_DAY, Listed, Made, MailRoute,
-    Member, MemberChange, MembershipId, Mention, Named, NewInvitation, NewLink, NewMeans,
-    NewPasskey, NewPerson, NotAllowed, NotSentWhy, OPEN_INVITATIONS, OWN_LOGIN_GONE,
-    OWN_SERVER_GONE, Once, Opens, OrganizationId, Page, Permission, PersonId, Place, ProofRow,
-    Role, SENT_AGAIN_AFTER, Sending, SessionId, Thing, Through, ToJoin, highest, may_invite,
-    still_invites, within_makers,
+    Accepted, Acting, Actor, ByName, Event, FailedLetter, Failure, FullySignedIn, GroupId,
+    INVITATION_LASTS, Invitation, InvitationFailure, InvitationFilter, InvitationId,
+    InvitationState, Invitations, Invited, InvitedAs, JobId, Keeps, KeyId, KeyLowered,
+    LETTERS_TO_ONE_IN_A_DAY, Listed, Made, MailRoute, Member, MemberChange, MembershipId, Mention,
+    Named, NewInvitation, NewLink, NewMeans, NewPasskey, NewPerson, NotAllowed, NotSentWhy,
+    OPEN_INVITATIONS, OWN_LOGIN_GONE, OWN_SERVER_GONE, Once, Opens, OrganizationId, Page,
+    Permission, PersonId, Place, ProofRow, Role, SENT_AGAIN_AFTER, Sending, SessionId, Sorted,
+    Thing, Through, ToJoin, highest, may_invite, still_invites, within_makers,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -23,7 +23,7 @@ use crate::Store;
 use crate::access::role;
 use crate::error::{Error, Result, Taken};
 use crate::keys::made_by;
-use crate::manage::{before, listed, missing, role_in, rows_of};
+use crate::manage::{before, listed, missing, role_in, rows_of, sorted};
 use crate::organization::expected;
 use crate::scope::{AsPerson, InOrganization, Joining, System, Tx};
 use crate::sessions::hold;
@@ -47,12 +47,25 @@ impl Invitations for Store {
         &self,
         by: &Acting,
         filter: &InvitationFilter,
-        page: Page<InvitationId>,
+        page: &Page<ByName>,
         now: OffsetDateTime,
-    ) -> Result<Listed<Invitation>> {
+    ) -> Result<Sorted<Invitation>> {
         self.read(by, |mut tx| async move {
             let invitations = tx.invitations(filter, page, now).await?;
             Ok((tx, invitations))
+        })
+        .await
+    }
+
+    async fn failed_letters(
+        &self,
+        by: &Acting,
+        page: Page<JobId>,
+        now: OffsetDateTime,
+    ) -> Result<Listed<FailedLetter>> {
+        self.read(by, |mut tx| async move {
+            let letters = tx.failed_letters(page, now).await?;
+            Ok((tx, letters))
         })
         .await
     }
@@ -224,7 +237,7 @@ impl Invitations for Store {
                 after: None,
                 limit: 100,
             };
-            for one in tx.invitations(&open, first, now).await?.items {
+            for one in tx.invitations(&open, &first, now).await?.items {
                 tx.end_one(by, &one, now).await?;
             }
             let is = tx.person_here(id).await?;
@@ -460,10 +473,21 @@ impl Stands {
 }
 
 /// $1 is the organization.
+macro_rules! invitations_like {
+    () => {
+        "($2::text IS NULL OR i.address_key = lower($2 COLLATE \"C\"))
+        AND ($3::text IS NULL OR $3 = CASE
+            WHEN i.used_at IS NOT NULL THEN 'accepted'
+            WHEN i.revoked_at IS NOT NULL THEN 'ended'
+            WHEN i.expires_at <= $4 THEN 'expired'
+            ELSE 'open' END)"
+    };
+}
+
 macro_rules! select_invitations {
-    ($rest:literal) => {
+    ($($rest:expr),*) => {
         concat!(
-            "SELECT i.id, i.address::text, i.name::text, r.key::text AS role, i.created_at,
+            "SELECT i.id, i.name_key, i.address_key, i.address::text, i.name::text, r.key::text AS role, i.created_at,
                 i.expires_at, i.used_at, i.revoked_at, i.by_mail, i.counted, i.letter_id,
                 i.made_by_membership, i.made_by_agent, i.made_with,
                 coalesce(m.name::text, a.name::text) AS made_by_name,
@@ -474,6 +498,7 @@ macro_rules! select_invitations {
                     WHERE n.organization_id = i.organization_id AND n.invitation_id = i.id
                 ) AS groups,
                 j.done_at AS letter_done_at, j.last_error AS letter_error,
+                j.created_at AS letter_created_at, j.next_at AS letter_next_at,
                 j.refusals > 0 AS letter_refused, j.unsure > 0 AS letter_unsure
             FROM invitations i
             JOIN roles r ON r.organization_id = i.organization_id AND r.id = i.role_id
@@ -482,7 +507,7 @@ macro_rules! select_invitations {
             LEFT JOIN agents a ON a.organization_id = i.organization_id AND a.id = i.made_by_agent
             LEFT JOIN jobs j ON j.organization_id = i.organization_id AND j.id = i.letter_id
             WHERE i.organization_id = $1 ",
-            $rest
+            $($rest),*
         )
     };
 }
@@ -615,37 +640,82 @@ impl Tx<InOrganization> {
     async fn invitations(
         &mut self,
         filter: &InvitationFilter,
-        page: Page<InvitationId>,
+        page: &Page<ByName>,
         now: OffsetDateTime,
-    ) -> Result<Listed<Invitation>> {
-        let rows = sqlx::query(select_invitations!(
-            "AND ($2::uuid IS NULL OR i.id > $2)
-            AND ($4::text IS NULL OR i.address_key = lower($4 COLLATE \"C\"))
-            AND ($5::text IS NULL OR $5 = CASE
-                WHEN i.used_at IS NOT NULL THEN 'accepted'
-                WHEN i.revoked_at IS NOT NULL THEN 'ended'
-                WHEN i.expires_at <= $6 THEN 'expired'
-                ELSE 'open' END)
-            ORDER BY i.id LIMIT $3"
+    ) -> Result<Sorted<Invitation>> {
+        let state = filter.state.map(|state| state.as_str());
+        let total = sqlx::query_scalar(concat!(
+            "SELECT count(*) FROM invitations i WHERE i.organization_id = $1 AND ",
+            invitations_like!()
         ))
         .bind(self.organization())
-        .bind(page.after.map(InvitationId::as_uuid))
-        .bind(rows_of(page))
         .bind(&filter.address)
-        .bind(filter.state.map(|state| state.as_str()))
+        .bind(state)
         .bind(now)
+        .fetch_one(self.connection())
+        .await?;
+        let after = page.after.as_ref();
+        let rows = sqlx::query(select_invitations!(
+            "AND ",
+            invitations_like!(),
+            " AND ($5::text IS NULL OR (i.name_key, i.address_key, i.id) > ($5, $6, $7))
+            ORDER BY i.name_key, i.address_key, i.id LIMIT $8"
+        ))
+        .bind(self.organization())
+        .bind(&filter.address)
+        .bind(state)
+        .bind(now)
+        .bind(after.map(|after| &after.name))
+        .bind(after.map(|after| &after.address))
+        .bind(after.map(|after| after.id))
+        .bind(rows_of(page))
         .fetch_all(self.connection())
         .await?;
-        let rows = listed(rows, page.limit, |row| Ok((read(row)?, MadeBy::of(row)?)))?;
+        let rows = sorted(rows, page.limit, total, |row| {
+            Ok((read(row)?, MadeBy::of(row)?))
+        })?;
         let mut stands = BTreeMap::new();
         let mut items = Vec::with_capacity(rows.items.len());
         for (one, made_by) in rows.items {
             items.push(self.judged(one, made_by, &mut stands, now).await?);
         }
-        Ok(Listed {
+        Ok(Sorted {
             items,
-            more: rows.more,
+            next: rows.next,
+            total: rows.total,
         })
+    }
+
+    async fn failed_letters(
+        &mut self,
+        page: Page<JobId>,
+        now: OffsetDateTime,
+    ) -> Result<Listed<FailedLetter>> {
+        // The letters are found first, and then the invitation of each. A letter outlives its invitation by
+        // some days, and then nobody can say any more whom it was for.
+        let rows = sqlx::query(select_invitations!(
+            "AND i.letter_id = ANY (ARRAY(
+                SELECT f.id FROM jobs f
+                WHERE f.organization_id = $1 AND f.kind IN ('send_mail', 'send_own_mail')
+                    AND f.last_error IS NOT NULL AND f.last_error <> $4
+                    AND ($2::uuid IS NULL OR f.id < $2)
+                    AND EXISTS (SELECT FROM invitations o
+                        WHERE o.organization_id = $1 AND o.letter_id = f.id)
+                ORDER BY f.id DESC LIMIT $3))
+            ORDER BY i.letter_id DESC"
+        ))
+        .bind(self.organization())
+        .bind(page.after.map(JobId::as_uuid))
+        .bind(rows_of(&page))
+        .bind(NOT_NEEDED)
+        .fetch_all(self.connection())
+        .await?;
+        let mut letters = listed(rows, page.limit, failed_letter)?;
+        for letter in &mut letters.items {
+            // Its turn has come already, and what it goes to does not answer.
+            letter.again_at = letter.again_at.filter(|at| *at > now);
+        }
+        Ok(letters)
     }
 
     pub(crate) async fn invitation(
@@ -1209,6 +1279,21 @@ impl Tx<InOrganization> {
     }
 }
 
+fn failed_letter(row: &PgRow) -> Result<FailedLetter> {
+    let given_up_at: Option<OffsetDateTime> = row.try_get("letter_done_at")?;
+    let next_at: Option<OffsetDateTime> = row.try_get("letter_next_at")?;
+    Ok(FailedLetter {
+        id: JobId::from_uuid(row.try_get("letter_id")?),
+        invitation: InvitationId::from_uuid(row.try_get("id")?),
+        address: row.try_get("address")?,
+        name: row.try_get("name")?,
+        written_at: row.try_get("letter_created_at")?,
+        sending: sending(row)?,
+        again_at: next_at.filter(|_| given_up_at.is_none()),
+        given_up_at,
+    })
+}
+
 fn read(row: &PgRow) -> Result<Invitation> {
     let Json(groups): Json<Vec<(Uuid, String, String)>> = row.try_get("groups")?;
     let group = |(id, name, title)| Mention {
@@ -1547,7 +1632,7 @@ mod tests {
 
     use super::*;
     use crate::manage::tests::{agent, inside};
-    use crate::testing::{Fixture, Member as Person, Side, open, within_a_minute};
+    use crate::testing::{Fixture, Member as Person, Side, open, until, within_a_minute};
     use crate::{NewOrganization, Vouched};
 
     const WITH_LOGIN: &str = "UPDATE mail_settings SET login = 'hallkeep', password = 'sealed'";
@@ -1914,7 +1999,7 @@ mod tests {
                 after: None,
                 limit: 10,
             };
-            let listed = store.invitations(&operator, &of_list, page, now());
+            let listed = store.invitations(&operator, &of_list, &page, now());
             assert_eq!(listed.await.unwrap().items, [shown]);
             if *sql == LEFT && *who != "operator" {
                 // Whoever comes back does not bring back what they gave before.
@@ -2673,6 +2758,127 @@ mod tests {
         assert_eq!(hand.sending, Sending::ByHand);
     }
 
+    #[tokio::test]
+    async fn letters_that_failed_are_told_whatever_became_of_their_invitations() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let by = inside(store, a, &a.admin).await;
+        let mut ids = Vec::new();
+        for number in 1..=8 {
+            let route = match number {
+                2 => MailRoute::Organization,
+                _ => MailRoute::Installation,
+            };
+            let letter = NewInvitation {
+                link: by_mail(hash(number), a.organization, route),
+                ..new(&format!("robin-{number}@example.com"), hash(number))
+            };
+            ids.push(invite(store, &by, &letter).await.id);
+        }
+        let at = time::macros::datetime!(2027-01-01 0:00 UTC);
+        for (index, set) in [
+            // Refused, and asked again at a time that is known.
+            (
+                0,
+                "last_error = 'It said no.', refusals = 1, next_at = '2027-01-01 01:00Z'",
+            ),
+            // The own mail server does not answer, so nobody can say when.
+            (
+                1,
+                "last_error = 'It said nothing.', next_at = '2027-01-01 00:00Z'",
+            ),
+            // Given up, and the invitation has ended since.
+            (
+                2,
+                "last_error = 'No such mailbox.', refusals = 1, done_at = '2027-01-01'",
+            ),
+            // These did not fail.
+            (3, "last_error = NULL, done_at = '2027-01-01'"),
+            (4, "last_error = NULL"),
+        ] {
+            let sql = format!(
+                "UPDATE jobs SET {set} WHERE id = (SELECT letter_id FROM invitations WHERE id = '{}')",
+                ids[index].as_uuid()
+            );
+            fixture.database.run(sql).await;
+        }
+        let ended = format!(
+            "UPDATE invitations SET revoked_at = now() WHERE id = '{}'",
+            ids[2].as_uuid()
+        );
+        fixture.database.run(ended).await;
+        // Nobody needs this one any more, which is no failure. Nor is it one that an app was not told.
+        store.end_invitation(&by, ids[5], now()).await.unwrap();
+        let of_others = format!(
+            "INSERT INTO jobs (id, organization_id, kind, key, last_error)
+            VALUES (gen_random_uuid(), '{}', 'tell_signed_out', 'told', 'It said no.');
+            INSERT INTO jobs (id, kind, key, last_error)
+            VALUES (gen_random_uuid(), 'send_recovery', 'recovery', 'It said no.');
+            INSERT INTO jobs (id, organization_id, kind, key, last_error)
+            VALUES (gen_random_uuid(), '{0}', 'send_mail', 'its invitation went', 'It said no.')",
+            a.organization
+        );
+        fixture.database.run(of_others).await;
+
+        let ask = async |by: &Acting, after, limit| {
+            let found = store.failed_letters(by, Page { after, limit }, at).await;
+            let found = found.unwrap();
+            (found.items, found.more)
+        };
+        let (all, more) = ask(&by, None, 50).await;
+        assert!(!more);
+        let said = |why: &str| Some(NotSentWhy::Said(why.to_owned()));
+        let told: Vec<_> = all
+            .iter()
+            .map(|one| {
+                (
+                    one.invitation,
+                    one.sending.clone(),
+                    one.again_at,
+                    one.given_up_at,
+                )
+            })
+            .collect();
+        let refused = Some(NotSentWhy::InstallationRefused);
+        assert_eq!(
+            told,
+            [
+                (
+                    ids[2],
+                    Sending::NotSent {
+                        why: refused.clone()
+                    },
+                    None,
+                    Some(at)
+                ),
+                (
+                    ids[1],
+                    Sending::Waiting {
+                        why: said("It said nothing.")
+                    },
+                    None,
+                    None
+                ),
+                (
+                    ids[0],
+                    Sending::Waiting { why: refused },
+                    Some(at + Duration::HOUR),
+                    None
+                ),
+            ]
+        );
+        assert_eq!(all[0].address, "robin-3@example.com");
+        // Page by page.
+        let (first, more) = ask(&by, None, 2).await;
+        assert!(more && first == all[..2]);
+        let (rest, more) = ask(&by, Some(first[1].id), 2).await;
+        assert!(!more && rest == all[2..]);
+        assert_eq!(
+            ask(&Acting::operator(b.organization), None, 50).await,
+            (vec![], false)
+        );
+    }
+
     /// Every letter that can go out now, each taken by nobody else.
     async fn letters(store: &Store, at: OffsetDateTime) -> Vec<Job> {
         let taken = store.take_jobs(&Doing::default(), at).await.unwrap();
@@ -2735,6 +2941,11 @@ mod tests {
                 last = sent.unwrap().id;
             }
         }
+        // What was refused is undone after the answer, and holds the letter until then.
+        let free = "SELECT count(*) FROM (SELECT FROM jobs
+            WHERE done_at IS NULL AND line LIKE 'send_mail%' FOR NO KEY UPDATE SKIP LOCKED) free";
+        let is_free = async || fixture.database.value(free).await == "1";
+        until("the letter can be taken", is_free).await;
         // So none of them is sent another time.
         let start = soon();
         let waiting = letters(store, start).await;
@@ -3469,8 +3680,15 @@ mod tests {
     }
 
     /// Between the look at whose an address is and the lock, they join another organization. Then they keep it.
+    /// Or whoever runs the machine takes it back from them, and it is free.
     #[tokio::test]
-    async fn an_address_does_not_go_over_from_somebody_who_joins_at_that_moment() {
+    async fn whose_an_address_is_when_somebody_new_gets_the_lock_is_what_counts() {
+        for joins_elsewhere in [true, false] {
+            an_address_is_looked_at_again(joins_elsewhere).await;
+        }
+    }
+
+    async fn an_address_is_looked_at_again(they_join: bool) {
         let fixture = Fixture::create().await;
         let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
         let by = inside(store, a, &a.admin).await;
@@ -3492,19 +3710,30 @@ mod tests {
         other.execute(AssertSqlSafe(hold)).await.unwrap();
         let new = person();
         let joins = store.join_as_new(hash(2), &new, now());
-        let joins_elsewhere = async {
+        let meanwhile = async {
             fixture.database.until_one_waits().await;
-            let there = format!(
-                "INSERT INTO memberships (id, organization_id, person_id, name, address)
-                    VALUES (uuidv7(), '{}', '{id}', 'Robin Vega', 'work@example.com'); COMMIT",
-                b.organization
-            );
-            other.execute(AssertSqlSafe(there)).await.unwrap();
+            let change = if they_join {
+                format!(
+                    "INSERT INTO memberships (id, organization_id, person_id, name, address)
+                        VALUES (uuidv7(), '{}', '{id}', 'Robin Vega', 'work@example.com')",
+                    b.organization
+                )
+            } else {
+                format!("UPDATE person_emails SET verified_at = NULL WHERE person_id = '{id}'")
+            };
+            let change = format!("{change}; COMMIT");
+            other.execute(AssertSqlSafe(change)).await.unwrap();
         };
-        let (joined, ()) = tokio::join!(joins, joins_elsewhere);
-        assert_eq!(joined, Ok(Accepted::IsKnown));
+        let new_one = new.id;
+        let (joined, ()) = tokio::join!(joins, meanwhile);
+        let (answer, whose) = if they_join {
+            (Accepted::IsKnown, robin)
+        } else {
+            (Accepted::Joined, new_one)
+        };
+        assert_eq!(joined, Ok(answer));
         let is = fixture.person_at("robin@example.com").await;
-        assert_eq!(is, Ok(Some(robin)));
+        assert_eq!(is, Ok(Some(whose)));
     }
 
     /// The operator is told whose it was. Between that look and the lock it goes over to somebody else, who
@@ -3928,6 +4157,18 @@ mod tests {
         let log = "SELECT string_agg(actor || organization_id, ' ' ORDER BY id) FROM audit_log
             WHERE kind = 'address_taken_back'";
         let written = format!("operator{} operator{}", b.organization, a.organization);
+        assert_eq!(fixture.database.value(log).await, written);
+        // Where they belong it is written down, and not where they once did.
+        let was_there = format!(
+            "INSERT INTO memberships (id, organization_id, person_id, name, address, ended_at)
+                SELECT uuidv7(), '{}', person_id, 'Vega', 'vega@example.com', now()
+                FROM memberships WHERE address = 'new@example.com'",
+            a.organization
+        );
+        fixture.database.run(was_there).await;
+        let vega = store.take_back_address("new@example.com", now()).await;
+        assert_eq!(vega.unwrap().unwrap().organizations.len(), 2);
+        let written = format!("{written} operator{}", b.organization);
         assert_eq!(fixture.database.value(log).await, written);
     }
 }

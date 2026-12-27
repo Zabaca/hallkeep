@@ -9,7 +9,7 @@ use futures_util::stream;
 use hallkeep_core::{
     Acting, Actor, AppId, ApprovalId, Change, CodesGone, Entry, EntryFilter, EntryId, Event,
     GroupId, Holder, KeyId, Listed, MembershipId, Mention, Named, NotAllowed, OrganizationId, Page,
-    Permission, PlanId, Proven, RequestFault, SecondStep, SignInRefusal, Through, ToldApp,
+    Permission, PlanId, Proven, RequestFault, SecondStep, SignInRefusal, Thing, Through, ToldApp,
     decide_inside,
 };
 use serde::Serialize;
@@ -43,6 +43,16 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
         .lists(FILTERS),
         Route::inside(
             Method::GET,
+            "/audit-log/{entry}",
+            "get_audit_entry",
+            "Shows one entry of the audit log.",
+            Permission::ReadAuditLog,
+            Shape::of::<EntryShown>(),
+            show,
+        )
+        .more("An entry stays as long as the organization keeps its log, and never changes."),
+        Route::inside(
+            Method::GET,
             "/audit-log/export",
             "export_audit_log",
             "Gives the whole log, or all of it that the filters leave, with one entry on each line.",
@@ -55,6 +65,9 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
         .in_lines(),
     ]
 }
+
+/// What the names in its paths stand for.
+pub const NAMES: &[(&str, &str)] = &[("entry", "The entry's id, from the audit log.")];
 
 /// What the list and the export can be narrowed by.
 const FILTERS: &[Parameter] = &[
@@ -607,6 +620,7 @@ fn did(event: &Event) -> String {
                 .to_owned()
         }
         Event::RecoveryStarted { member } => format!("started a recovery for {}", member.name),
+        Event::RecoveryStopped { member } => format!("stopped the recovery of {}", member.name),
         Event::Recovered => "came back by a recovery".to_owned(),
         // 13
         Event::InvitationMade { address, role, .. } => {
@@ -976,6 +990,12 @@ async fn export<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         }
     });
     Ok(Answer::lines(Body::from_stream(lines)))
+}
+
+async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let id = call.id("entry", EntryId::from_uuid, Thing::Entry)?;
+    let entry = call.storage.entry(&call.by, id).await.map_err(failed)?;
+    Ok(Answer::of(&EntryShown::from(entry)))
 }
 
 async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {

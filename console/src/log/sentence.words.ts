@@ -11,6 +11,8 @@ export const words = {
   operator: "Whoever runs Hallkeep",
   system: "Hallkeep",
   someone: "Someone",
+  yourself: "yourself",
+  themselves: "themselves",
   and: " and ",
   /** Why an app did not open, by the API's word for it. */
   reasons: {

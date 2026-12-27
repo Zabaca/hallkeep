@@ -2,16 +2,11 @@
 //! nothing that tells anybody when it is read.
 
 use askama::Template;
-use hallkeep_core::{Mail, MailServer};
+use hallkeep_core::{Mail, MailServer, mail_address};
 use lettre::message::header::{HeaderName, HeaderValue};
 use lettre::message::{Mailbox, MultiPart};
 use lettre::{Address, Message};
 use uuid::Uuid;
-
-/// Whether a letter can be for it, or from it.
-pub fn is_address(text: &str) -> bool {
-    text.parse::<Address>().is_ok()
-}
 
 #[derive(Template)]
 #[template(path = "letter.html")]
@@ -24,8 +19,8 @@ struct Html<'a> {
 
 /// None when one of its addresses is none.
 pub fn write(server: &MailServer, mail: &Mail) -> Option<Message> {
-    let sender: Address = server.sender.parse().ok()?;
-    let to: Address = mail.to.parse().ok()?;
+    let sender: Address = mail_address(&server.sender).ok()?.parse().ok()?;
+    let to: Address = mail_address(&mail.to).ok()?.parse().ok()?;
     // Names that people chose are in it, and the end of a line would begin something else.
     let one_line = |text: &str| text.replace(char::is_control, " ");
     let subject = one_line(&mail.subject);
@@ -94,6 +89,29 @@ mod tests {
             )),
             good_until: None,
         }
+    }
+
+    /// What is taken where an address comes in is one that a letter can go to.
+    #[test]
+    fn every_address_that_is_kept_can_get_a_letter() {
+        let mut taken = 0;
+        for letter in (0..=127_u8).map(char::from) {
+            for around in [
+                "robin#@example.com",
+                "#@example.com",
+                "robin@a#b.example",
+                "robin@#.example",
+                "robin@#a.example",
+                "robin@a#.example",
+            ] {
+                let typed = around.replace('#', &letter.to_string());
+                if let Ok(kept) = mail_address(&typed) {
+                    assert!(kept.parse::<Address>().is_ok(), "{kept:?}");
+                    taken += 1;
+                }
+            }
+        }
+        assert!(taken > 300, "{taken}");
     }
 
     #[test]

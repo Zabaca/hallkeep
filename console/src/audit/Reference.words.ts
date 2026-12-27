@@ -8,4 +8,5 @@ export const words = {
   entry: "Entry",
   read: "Read the audit log",
   readWords: "who did what when history export",
+  why: "Why it stopped, and how to mend it",
 } as const;

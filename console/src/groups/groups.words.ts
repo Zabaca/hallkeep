@@ -1,4 +1,4 @@
-const people = (n: number) => (n === 1 ? "1 person" : `${n} people`);
+const people = (n: number) => (n === 1 ? "1 person" : `${n.toLocaleString("en-GB")} people`);
 
 export const words = {
   title: "Groups",
@@ -22,8 +22,7 @@ export const words = {
     shortHelp: "For commands and files: small letters, digits and hyphens.",
   },
   members: {
-    title: (n: number | undefined, more: boolean) =>
-      n === undefined ? "Who is in it" : `${more ? "More than " : ""}${people(n)} in it`,
+    title: (n: number | undefined) => (n === undefined ? "Who is in it" : `${people(n)} in it`),
     label: "Who is in it",
     none: "Nobody is in it yet",
     removeSaid: (name: string) => `Take out ${name}`,
@@ -65,16 +64,15 @@ export const words = {
   remove: {
     trigger: "Remove this group",
     title: (group: string) => `Remove ${group}?`,
-    members: (names: readonly string[], n: number, more: boolean) => {
+    members: (names: readonly string[], n: number) => {
       const rest = n - names.length;
       const who =
-        rest > 0 || more
-          ? `${names.join(", ")} and ${more ? "many more" : `${rest} more`}`
+        rest > 0
+          ? `${names.join(", ")} and ${rest.toLocaleString("en-GB")} more`
           : names.length < 2
             ? names.join("")
             : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
-      const count = `${more ? "More than " : ""}${people(n)}`;
-      return `${count} ${n === 1 && !more ? "is" : "are"} no longer in it: ${who}.`;
+      return `${people(n)} ${n === 1 ? "is" : "are"} no longer in it: ${who}.`;
     },
     apps: (apps: string) => `They can no longer open ${apps}, unless they have it some other way.`,
     invitations: (n: number) =>

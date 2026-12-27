@@ -929,6 +929,10 @@ mod tests {
         assert_eq!(sizes(&usual.with_connections(20)), [8, 4, 4, 4]);
         let store = usual.with_connections(8);
         assert_eq!(sizes(&store), [3, 1, 2, 2]);
+        for sends_mail in [true, false] {
+            let store = usual.with_mail(sends_mail).with_connections(8);
+            assert_eq!(store.sends_mail, sends_mail);
+        }
         // Only for what waits in vain.
         let hurried = store.with_patience(Duration::from_millis(500));
         let (person, now) = (fixture.a.admin.person, OffsetDateTime::now_utc());

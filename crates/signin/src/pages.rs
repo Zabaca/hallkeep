@@ -1,5 +1,6 @@
 //! What each page shows. The words are in `templates/`.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use askama::Template;
@@ -83,7 +84,7 @@ pub struct AskRecoveryPage {
     pub asked: Asked,
     pub address: String,
     pub sends_mail: bool,
-    pub wrong: Option<&'static str>,
+    pub wrong: Option<Cow<'static, str>>,
 }
 
 #[derive(Template)]
@@ -192,7 +193,7 @@ pub struct PasswordPage {
     pub frame: Frame,
     pub asked: Asked,
     pub address: String,
-    pub wrong_address: Option<&'static str>,
+    pub wrong_address: Option<Cow<'static, str>>,
     pub wrong: Option<Wrong>,
 }
 
@@ -202,7 +203,7 @@ pub struct AskCodePage {
     pub frame: Frame,
     pub asked: Asked,
     pub address: String,
-    pub wrong: Option<&'static str>,
+    pub wrong: Option<Cow<'static, str>>,
 }
 
 /// Asks for the six digits of a letter.
@@ -342,7 +343,6 @@ impl WaysInPage {
     fn without_second_step(&self) -> Vec<String> {
         self.asked_then(Has {
             second_step: false,
-            recovery_codes: 0,
             ..self.means.has
         })
     }
@@ -495,9 +495,19 @@ fn letter(title: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::{HomeApp, HomePlace, Role};
+    use hallkeep_core::{HomeApp, HomePlace, OrganizationId, OwnPlace, Role, Rules, RulesRow};
 
     use super::*;
+
+    fn frame() -> Frame {
+        Frame {
+            assets: "",
+            issuer: String::new(),
+            place: String::new(),
+            form: String::new(),
+            script_lost: false,
+        }
+    }
 
     fn page(apps: usize, places: &[(&str, Role)]) -> AppsPage {
         let place = |(organization, role): &(&str, Role)| HomePlace {
@@ -509,13 +519,7 @@ mod tests {
             launch_address: None,
         };
         AppsPage {
-            frame: Frame {
-                assets: "",
-                issuer: String::new(),
-                place: String::new(),
-                form: String::new(),
-                script_lost: false,
-            },
+            frame: frame(),
             recovered: None,
             sends_mail: false,
             home: Home {
@@ -557,6 +561,122 @@ mod tests {
             }
         }
         assert_eq!(found, 7);
+    }
+
+    #[test]
+    fn keys_are_told_by_who_has_them_and_where_that_differs() {
+        let key = |(agent, place): &(&str, &str)| OwnKey {
+            agent: (*agent).to_owned(),
+            place: (*place).to_owned(),
+        };
+        let shown = |keys: &[(&str, &str)]| {
+            let keys = KeysShown::of(&keys.iter().map(key).collect::<Vec<_>>());
+            (keys.count, keys.agents.join(", "))
+        };
+        let one = [("deploy", "A")];
+        assert_eq!(shown(&one), (1, "deploy".to_owned()));
+        let of_one_place = [("deploy", "A"), ("backup", "A"), ("deploy", "A")];
+        let said = "backup, deploy (2 keys)".to_owned();
+        assert_eq!(shown(&of_one_place), (3, said));
+        let of_two = [("deploy", "A"), ("deploy", "B"), ("deploy", "B")];
+        let said = "deploy at A, deploy at B (2 keys)".to_owned();
+        assert_eq!(shown(&of_two), (3, said));
+        // Five names are read in one sentence, and six are behind a click.
+        let six = ["a", "b", "c", "d", "e", "f"].map(|agent| key(&(agent, "A")));
+        assert!(KeysShown::of(&six[..5]).are_few());
+        assert!(!KeysShown::of(&six).are_few());
+    }
+
+    fn ways_in(has: Has, places: &[(&str, &Rules)]) -> WaysInPage {
+        let own = |(title, rules): &(&str, &Rules)| OwnPlace {
+            title: (*title).to_owned(),
+            rules: (*rules).clone(),
+        };
+        let row = |(_, rules): &(&str, &Rules)| RulesRow {
+            organization: OrganizationId::new(),
+            rules: (*rules).clone(),
+        };
+        WaysInPage {
+            frame: frame(),
+            asked: Asked::default(),
+            said: None,
+            recovered: None,
+            takes_password: true,
+            takes_step: true,
+            sends_mail: true,
+            means: OwnMeans {
+                name: "Robin".to_owned(),
+                has,
+                passkeys: vec![],
+                addresses: vec![],
+                belongs_to: places.iter().map(row).collect(),
+                places: places.iter().map(own).collect(),
+                codes_made_at: None,
+                recovered_at: None,
+            },
+        }
+    }
+
+    #[test]
+    fn the_ways_to_sign_in_are_counted_in_words() {
+        for (passkeys, has_password, address, title) in [
+            (0, false, true, "How you sign in"),
+            // Without an address there is nothing to type it with.
+            (0, true, false, "How you sign in"),
+            (0, true, true, "You have one way to sign in"),
+            (1, false, false, "You have one way to sign in"),
+            (1, true, true, "You have two ways to sign in"),
+            (2, true, true, "You have three ways to sign in"),
+        ] {
+            let has = Has {
+                passkeys,
+                password_since: has_password.then_some(OffsetDateTime::UNIX_EPOCH),
+                address,
+                ..Has::default()
+            };
+            assert_eq!(ways_in(has, &[]).title(), title, "{has:?}");
+        }
+    }
+
+    /// Before something is removed they read which organization then asks for what.
+    #[test]
+    fn what_is_asked_for_afterwards_is_said_beside_each_button() {
+        let all = Has {
+            passkeys: 1,
+            password_since: Some(OffsetDateTime::UNIX_EPOCH),
+            second_step: true,
+            recovery_codes: 3,
+            address: true,
+            gets_codes: true,
+            to_show: false,
+        };
+        let rules = |methods: &[Method], second_step| {
+            let mut rules = Rules::default();
+            rules.methods = methods.iter().copied().collect();
+            rules.second_step = second_step;
+            rules
+        };
+        let usual = Rules::default();
+        let (keys, words, codes) = (
+            rules(&[Method::Passkey], false),
+            rules(&[Method::Password], false),
+            rules(&[Method::EmailCode], true),
+        );
+        let places = [("A", &usual), ("B", &keys), ("C", &words), ("D", &codes)];
+        let page = ways_in(all, &places);
+        let asks = |title: &str, what: &str| {
+            vec![format!(
+                "{title} then asks you to set up a {what} before it lets you in."
+            )]
+        };
+        assert_eq!(page.without_a_passkey(), asks("B", "passkey"));
+        assert_eq!(page.without_password(), asks("C", "password"));
+        assert_eq!(page.without_second_step(), asks("D", "second step"));
+        let nothing: Vec<String> = Vec::new();
+        let page = ways_in(all, &places[..1]);
+        assert_eq!(page.without_a_passkey(), nothing);
+        assert_eq!(page.without_password(), nothing);
+        assert_eq!(page.without_second_step(), nothing);
     }
 
     #[test]

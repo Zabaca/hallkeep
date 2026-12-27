@@ -7,7 +7,6 @@ import { useOpen } from "../frame/use-open.ts";
 import { Confirm } from "../kit/Confirm.tsx";
 import { Loaded } from "../kit/Loaded.tsx";
 import { byName } from "../lib/by-name.ts";
-import type { Load } from "../lib/load.ts";
 import { HappenedTo, More } from "../log/Happened.tsx";
 import { GroupSettings } from "./GroupSettings.tsx";
 import { words } from "./groups.words.ts";
@@ -15,8 +14,6 @@ import { PutIn } from "./PutIn.tsx";
 
 /** How many names a question lists before it counts the rest. */
 const NAMED = 5;
-
-const countOf = (load: Load<unknown[]>) => (load.state === "ready" ? load.value.length : undefined);
 
 export default function Group({ id }: { id: string }) {
   const api = useApi();
@@ -28,15 +25,14 @@ export default function Group({ id }: { id: string }) {
   const access = useList("/access", {}, { group: id });
   const invitations = useList("/invitations", {}, { state: "open" });
   const may = organization.may("manage_groups");
-  const count = countOf(members.load);
+  const count = members.total;
   const apps = access.load.state === "ready" ? access.load.value.map(({ app }) => app.title) : [];
-  const many = members.more !== undefined;
   const coming =
     invitations.load.state === "ready"
       ? invitations.load.value.filter((one) => one.groups.some((it) => it.id === id))
       : [];
-  const people =
-    members.load.state === "ready" ? byName(members.load.value, (one) => one.name) : [];
+  // In the order of the server, which sorts all of them by name.
+  const people = members.load.state === "ready" ? members.load.value : [];
   // Two of the same name are told apart by their address.
   const named = (person: (typeof people)[number]) =>
     people.filter((one) => one.name === person.name).length > 1
@@ -48,7 +44,7 @@ export default function Group({ id }: { id: string }) {
       {(it) => (
         <>
           {it.set_by_file !== null && <p>{words.byFile(it.set_by_file)}</p>}
-          <Section title={words.members.title(count, many)}>
+          <Section title={words.members.title(count)}>
             <Loaded
               of={members.load}
               what={words.members.label}
@@ -151,7 +147,7 @@ export default function Group({ id }: { id: string }) {
                   words.remove.group,
                   ...(count === 0
                     ? []
-                    : [words.remove.members(people.slice(0, NAMED).map(named), count, many)]),
+                    : [words.remove.members(people.slice(0, NAMED).map(named), count)]),
                   ...(count === 0 || apps.length === 0 ? [] : [words.remove.apps(apps.join(", "))]),
                   ...(coming.length === 0 ? [] : [words.remove.invitations(coming.length)]),
                   ...(invitations.load.state === "failed" ? [words.remove.unread] : []),

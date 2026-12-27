@@ -24,7 +24,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 10 | Contract: schema, types, routes, dependencies for stage 2 | 07 | merged |
 | 10b | Limits on tries: nobody is kept out by a stranger | 10 | merged |
 | 11 | OIDC complete: refresh, revocation, both logouts | 10 | merged |
-| 12 | Passwords with a second step, emailed codes, recovery | 10b | review |
+| 12 | Passwords with a second step, emailed codes, recovery | 10b | merged |
 | 13 | People, invitations and mail | 10b, 11 | merged |
 | 14 | Groups, roles, access and audit log in the API | 10 | merged |
 | 15 | Front check behind nginx, Caddy, Traefik, Envoy | 10 | merged |
@@ -36,16 +36,19 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 20 | Three design directions, one chosen | 00 | merged |
 | 21a | The console's kit: tokens, frame, parts | 20 | merged |
 | 21 | Console ground: generated client, signing in, built into the program | 21a, 05 | merged |
-| 22 | Apps and test sign-in | 21, 18 | doing |
+| 22 | Apps and test sign-in | 21, 18 | merged |
 | 23 | People, groups, offboarding | 21, 12, 13 | doing |
-| 24 | Audit log, settings, agents, approvals | 21, 17 | todo |
-| 25 | Sign-in pages in the chosen look, own page for a person | 20, 12 | todo |
+| 24a | Audit log, settings | 21, 12, 13 | doing |
+| 24b | Agents, approvals, plans | 24a, 17 | todo |
+| 25 | Sign-in pages in the chosen look, own page for a person | 20, 12 | doing |
+| 25b | Asking for access | 13, 14, 22 | doing |
 | 26 | Browser tests: passkey, phone, dark, keyboard, screen reader | 22 to 25 | todo |
 | 27 | Private trial with a real Grafana | 26, 15b | todo |
 | | **4. SAML, provisioning, moving in** | | |
 | 30 | SAML library decision | 00 | merged |
 | 31 | Contract for stage 4 | 27, 30 | todo |
-| 32 | SAML sign-in, checked by outside judges | 31 | todo |
+| 32a | The SAML crate alone, ahead of 31 | 30 | doing |
+| 32 | SAML sign-in, checked by outside judges | 31, 32a | todo |
 | 33 | Jobs, provisioning over SCIM, with a preview | 31 | todo |
 | 34 | Offboarding with its report | 33 | todo |
 | 35 | Templates: 25 apps and two general ones | 32 | todo |

@@ -8,7 +8,6 @@ import { useOpen } from "../frame/use-open.ts";
 import { Button } from "../kit/Button.tsx";
 import { Field } from "../kit/Form.tsx";
 import { type Row, RuledList } from "../kit/RuledList.tsx";
-import { byName } from "../lib/by-name.ts";
 import { ready } from "../lib/load.ts";
 import { dayName } from "../lib/time.ts";
 import { words as time } from "../lib/time.words.ts";
@@ -17,7 +16,7 @@ import { words } from "./People.words.ts";
 import { words as shared } from "./shared.words.ts";
 import "./people.css";
 
-type Person = Answer<"get", "/people/{person}">;
+type Person = Answer<"get", "/people">["items"][number];
 type Invitation = Answer<"get", "/invitations/{invitation}">;
 
 /** How many of the invitations stand above the people before someone asks for all. */
@@ -34,12 +33,30 @@ const useSettled = (value: string, after: number) => {
   return settled;
 };
 
-/** The same words as the server's search: each has to be somewhere in the name or the address. */
-const isCalled = (one: Invitation, search: string) =>
-  search
+/** Without capitals and marks, as the server searches people: "lukasz" finds Łukasz. */
+const plain = (text: string) =>
+  text
     .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[øłđıßæœ]/g, (letter) => WRITTEN[letter] ?? letter);
+const WRITTEN: Record<string, string> = {
+  ø: "o",
+  ł: "l",
+  đ: "d",
+  ı: "i",
+  ß: "ss",
+  æ: "ae",
+  œ: "oe",
+};
+
+/** The same as the server's search: each word has to be somewhere in the name or the address. */
+const isCalled = (one: Invitation, search: string) => {
+  const name = plain(`${one.name ?? ""} ${one.address}`);
+  return plain(search)
     .split(/\s+/)
-    .every((word) => `${one.name ?? ""} ${one.address}`.toLowerCase().includes(word));
+    .every((word) => name.includes(word));
+};
 
 const stateOf = (one: Invitation): Row["state"] => {
   if (one.state === "expired") return { tone: "plain", text: words.invited.expired };
@@ -84,12 +101,12 @@ export default function People() {
     return person.id === organization.caller.id ? { tone: "plain", text: words.you } : undefined;
   };
 
-  const rowsOf = (persons: Person[], complete: boolean): Row[] => {
+  // In the order of the server, which sorts all of them by name.
+  const rowsOf = (persons: Person[]): Row[] => {
     // Two of the same name are told apart by their address, also where the line shows the name alone.
     const names = persons.map((one) => one.name);
     const twice = new Set(names.filter((name, at) => names.indexOf(name) !== at));
-    // Sorted once all of them are here; before that, a name could come after the end of the list.
-    return byName(persons, (one) => (complete ? one.name : "")).map((person) => ({
+    return persons.map((person) => ({
       id: thingId("person", person.id),
       kind: "person",
       name: twice.has(person.name) ? `${person.name}, ${person.address}` : person.name,
@@ -107,9 +124,14 @@ export default function People() {
       ? [...waiting.load.value, ...ranOut.load.value].filter((one) => isCalled(one, search))
       : [];
   const stillOpen = waiting.load.state === "ready" ? waiting.load.value.length : 0;
-  const { load, more } = people;
-  const counted = load.state === "ready" && more === undefined && search === "" && !withLeft;
-  const alone = counted && load.value.length === 1 && invitations.length === 0;
+  const { load, total } = people;
+  const alone = search === "" && !withLeft && total === 1 && invitations.length === 0;
+  // What the list holds now, in words. While it is being read, and when nobody fits, its name.
+  const said = () => {
+    if (total === undefined || total === 0) return words.title;
+    if (search !== "") return words.found(total);
+    return withLeft ? words.countWithLeft(total) : words.count(total);
+  };
   const shown = all ? invitations : invitations.slice(0, FEW);
   const beside = openPerson(open);
   const missing =
@@ -118,9 +140,7 @@ export default function People() {
   const list = (extra: Person[]) => (
     <RuledList
       label={words.title}
-      of={
-        load.state === "ready" ? ready(rowsOf([...load.value, ...extra], more === undefined)) : load
-      }
+      of={load.state === "ready" ? ready(rowsOf([...load.value, ...extra])) : load}
       empty={
         search === "" ? words.empty : { title: words.nobody.title, children: words.nobody.detail }
       }
@@ -132,7 +152,7 @@ export default function People() {
   return (
     <Page title={words.title}>
       <div className="stack-tight">
-        <PageHead title={counted ? words.count(load.value.length) : words.title}>
+        <PageHead title={said()}>
           {organization.may("manage_people") && (
             <Button tone="main" onClick={() => show("new-person")}>
               {words.add}
@@ -140,9 +160,7 @@ export default function People() {
           )}
         </PageHead>
         {alone && organization.may("manage_people") && <p>{words.alone}</p>}
-        {stillOpen > 0 && search === "" && (
-          <p>{words.waiting(stillOpen, waiting.more !== undefined)}</p>
-        )}
+        {stillOpen > 0 && search === "" && <p>{words.waiting(waiting.total ?? stillOpen)}</p>}
         {!alone && <Field name="search" label={words.find} value={typed} onChange={setTyped} />}
         {waiting.load.state === "failed" && (
           <RuledList label={words.invited.title} of={waiting.load} empty={words.empty} />

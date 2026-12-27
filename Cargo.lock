@@ -1359,6 +1359,7 @@ name = "hallkeep-api"
 version = "0.0.0"
 dependencies = [
  "axum",
+ "base64 0.23.1",
  "futures-util",
  "hallkeep-config",
  "hallkeep-core",
@@ -1426,6 +1427,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.24",
  "time",
+ "url",
  "uuid",
 ]
 

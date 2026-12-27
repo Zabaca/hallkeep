@@ -25,6 +25,7 @@ app_organizations | siud | s    |      |      | find_app s
 app_sessions      | su   | siu  | su   |      | find_token s, upkeep sd
 approvals         | siu  |      |      |      |
 apps              | siud | s    |      |      | find_app s
+apps_that_worked  | siu  |      |      |      | find_token s
 audit_log         | si   | i    | i    |      | operator si, upkeep si
 audit_log_about   | si   | i    | i    |      |
 auth_codes        | su   | siu  | su   |      | find_token s
@@ -1327,6 +1328,28 @@ async fn rules_hold_whatever_the_program_does() {
         let error = superuser.execute(sql).await.unwrap_err();
         let state = error.as_database_error().unwrap().code().unwrap();
         assert_eq!(state, TRIGGER, "{sql}: {error}");
+    }
+}
+
+/// Refusal R31. Whatever writes an address here, none can look like another.
+#[tokio::test]
+async fn an_address_is_kept_in_plain_letters_alone() {
+    let fixture = Fixture::create().await;
+    let who = fixture.a.member.person.as_uuid();
+    let mut superuser = fixture.database.superuser().await;
+    for (address, is_kept) in [
+        ("sam@xn--xample-2of.com", true),
+        ("sam@\u{435}xample.com", false),
+        ("s\u{430}m@example.com", false),
+    ] {
+        for table in ["person_emails", "memberships"] {
+            let sql = format!("UPDATE {table} SET address = '{address}' WHERE person_id = '{who}'");
+            let done = superuser.execute(sqlx::AssertSqlSafe(sql)).await;
+            assert_eq!(done.is_ok(), is_kept, "{table} {address}");
+            if let Err(error) = done {
+                assert!(error.to_string().contains("address_is_plain"), "{error}");
+            }
+        }
     }
 }
 

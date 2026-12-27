@@ -38,6 +38,10 @@ export const words = {
     title: "Signing in",
     theirs: "What they have set up to sign in with is theirs. An organization is not told.",
     yours: "What you have set up to sign in with is yours. An organization is not told.",
+    shownTheirs:
+      "Some apps let nobody in whose address was never shown to be theirs. They do that themselves, under How you sign in.",
+    shownYours:
+      "Some apps let nobody in whose address was never shown to be theirs. You show yours under How you sign in.",
     lastOpened: (app: string, when: string) => `The last app they opened was ${app}, ${when}.`,
     lastWith: (app: string, when: string, means: string) =>
       `The last app they opened was ${app}, ${when}, after signing in with ${means}.`,
@@ -60,8 +64,12 @@ export const words = {
     send: (name: string) => `Send ${name} a recovery link`,
     sending: "Starting…",
     started: (when: string, by: string) => `A recovery was started ${when} by ${by}.`,
-    underWay:
-      "A link went out only if they have shown that their address is theirs, and it works once, for an hour. Whether it was used is not told here, and there is no way to stop it from here.",
+    until: (when: string) =>
+      `The link works until ${when}. If the letter could not go at once, it works for an hour from when it goes.`,
+    stop: "Stop it",
+    stopping: "Stopping…",
+    stopped:
+      "Stopped. No letter or link of it works from now on. What was done with it before is not undone.",
     you: "you",
     someone: "someone",
     self: "Nobody starts a recovery for themselves. Change how you sign in on your own page, and if you are locked out, another admin starts one for you, or whoever runs Hallkeep does.",
@@ -72,8 +80,7 @@ export const words = {
   advanced: {
     name: "What they are called",
     address: "Address",
-    addressHelp:
-      "Apps are told an address once they have shown that it is theirs. Some apps let nobody in without one.",
+    addressHelp: "Apps are told an address once it has been shown to be theirs.",
     save: "Save",
     busy: "Saving…",
     form: "Their name and address",

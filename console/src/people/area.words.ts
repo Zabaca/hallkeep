@@ -12,6 +12,7 @@ export const words = {
     role_taken: "took the role {role} from {from}",
     membership_ended: "ended the membership of {member}",
     recovery_started: "started a recovery for {member}",
+    recovery_stopped: "stopped the recovery of {member}",
   },
   fixes: {
     person_not_found: "They may have left meanwhile. Find them again by their name.",

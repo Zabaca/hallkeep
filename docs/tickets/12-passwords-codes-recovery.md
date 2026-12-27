@@ -77,6 +77,7 @@ Browser tests go through each path, wrong turns included. A timing test over 200
 - *Without a mail server* someone who is no owner and lost everything cannot come back, and someone with a password alone can set up a second step only within 15 minutes of setting the password.
 - *Someone who signs in by code alone and joins a strict organization* needs a recovery that an admin starts.
 - *Adding or changing an address* of one's own is not in this ticket.
+- **Open, and to be mended before anybody uses Hallkeep:** *the letters tell whether an address is known* (R13 in `docs/refusals.md`). The answers do not.
 - *Guessing a code by email* is bounded by the letters: five tries each, 40 letters and one more each 14 minutes for a person, over all networks.
 - *A stranger with several networks can use up someone's letters.* That person then waits, or uses a passkey or a password. It is as 10b left it.
 - *Someone whose hash from elsewhere was not looked at in time* is told once that the password is wrong, though it is right. That happens when other such hashes, or other work on all processors, keep it waiting for most of two seconds. Hallkeep goes on looking, so the next try gets in. Hashes that cost more than the limits in `passwords.rs` are not checked at all: those people need a recovery.
@@ -163,6 +164,7 @@ Its own commits begin with 80d7af0, the merge of `13-people` at abe4567 into d97
 
 **Checked**
 
+- *Mutants in CI, at bf4b03e:* 1157 broken lines. 773 were caught, 284 did not compile, and no test noticed 74. CI's limit of 200 minutes cut one share off before it had judged the last 26. Those were broken by hand on a Mac: 8 cannot compile, by their types, and 3 of the other 18 went unnoticed. All 77 are dealt with: most by tests, eight because what they broke did nothing and is gone, and one (`argon2`) is left out in `.cargo/mutants.toml` with the reason. Each new test was seen to fail with its line broken. Mutants did not run again on what changed after that.
 - *500 people with the right password at one moment, with 42,000 addresses,* by a release build in a container, its database on the same processors, on a Mac that had other work. Three rounds each, hashes of ours. With two processors all 500 got in at the first try, the last after 5.7 to 7.3 s. With one it was 383, 445 and 329. The others were told after about ten seconds that too many sign in at once: the hashes alone take that long there. Without the index on addresses it was 500, 500 and 438 with two, and 231, 203 and 274 with one.
 - *A look-up by address* reads 1 to 12 rows of 50,000. Before it read all of them, and all three times when an address was taken back.
 - *The pages at 360 px, walked in a browser,* with all words on the page counted. Before is what the second review counted.
@@ -185,3 +187,10 @@ Its own commits begin with 80d7af0, the merge of `13-people` at abe4567 into d97
 
 - *Grafana 13.4.1 and an address that went over:* it refuses the new person with "User sync failed" until an admin there has removed the old one, and then lets them in. The same run shows it, and `examples/grafana/README.md` says it.
 - Grafana in containers, by `scripts/test-containers grafana.spec.ts` on a Mac: the owner of another organization is invited, joins, shows the address by a code, and Grafana has that address. *Not run on Linux,* where the test finds the machine at the gateway of the network.
+
+**Added for the console (23)**
+
+- *A person shows the recovery that somebody here started for them last* (`recovery`): since when, by whom, and until when its link works if the letter went out at once. It is told from the log and goes by the time alone. That no letter went out, or that the link was used, would say whether the person has shown an address to be theirs, also in another organization. For the same reason it does not say that an admin of another organization is needed beside: that is in the letter, for the person.
+- *`DELETE /people/{person}/recovery` stops it,* for whoever may start one: a letter that waits does not go out, and no link works that this organization started. What the person asked for themselves goes on, and so does another organization's. The answer is the same whether there was anything or not. The log says that one was stopped only when one was started here in the two days before, and never whether there was a letter or a link. A letter is given up when a try fails after a day, the next try can be some hours after the last one before that, and the link in it works for an hour more. In theory a letter can outlast the two days, when several kinds of failure follow each other or Hallkeep was switched off for days: the stop ends its link then too, and the log has no entry of it. Whoever has more to say here is out of reach, as with starting, also for a key that an owner made: it goes by its own role. The person themselves may stop what others began.
+- *A link that is being kept in the moment of the stop* does not work after it: whoever sends the letter holds the job until the link is kept.
+- *Left:* while the mail server is away a letter waits for a day and up to some hours more, and its link works for an hour from then on. After the first hour the person shows no recovery any more. Stopping works all the same. For later: `hallkeep person recovery start` and `stop`, since the command can do neither.

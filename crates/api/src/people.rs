@@ -2,7 +2,7 @@
 //! that has the same person knows them by another one (ADR 0002).
 
 use axum::http::Method;
-use hallkeep_core::{GroupId, Member, MemberFilter, MembershipId, Permission, Thing};
+use hallkeep_core::{GroupId, Member, MemberFilter, MembershipId, Permission, Sorted, Thing};
 use serde::Serialize;
 use time::OffsetDateTime;
 use utoipa::ToSchema;
@@ -11,10 +11,11 @@ use uuid::Uuid;
 use crate::Storage;
 use crate::caller::failed;
 use crate::description::Shape;
-use crate::fields::{text, wrong};
+use crate::fields::wrong;
 use crate::problem::Problem;
-use crate::route::{Answer, Call, Parameter, Route, Takes, a_reference, page, search};
-use crate::shown::{ActorShown, List, RoleShown, Short};
+use crate::route::{Answer, Call, Parameter, Route, Takes, a_reference, page_by_name, search};
+use crate::rules;
+use crate::shown::{ActorShown, RoleShown, Short, SortedList};
 
 pub fn routes<S: Storage>() -> Vec<Route<S>> {
     vec![
@@ -22,9 +23,9 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Method::GET,
             "/people",
             "list_people",
-            "Lists the people of the organization.",
+            "Lists the people of the organization by name.",
             Permission::Read,
-            Shape::list_of::<Person>(),
+            Shape::sorted_list_of::<Person>(),
             list,
         )
         .lists(&[
@@ -59,7 +60,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             "get_person",
             "Shows one person, also after they have left.",
             Permission::Read,
-            Shape::of::<Person>(),
+            Shape::of::<PersonToShow>(),
             show,
         )
         .tells_version(),
@@ -100,6 +101,33 @@ pub struct Person {
     changed: Option<PersonLastChanged>,
 }
 
+/// A person, with what whoever manages them has to know.
+#[derive(Serialize, ToSchema)]
+pub struct PersonToShow {
+    #[serde(flatten)]
+    person: Person,
+    /// The recovery that somebody here started for them last, for as long as its link works. Null when there
+    /// is none, when it was stopped, and for a caller who may not start one.
+    #[schema(required = true, example = json!(null))]
+    recovery: Option<RecoveryShown>,
+}
+
+/// A recovery that is under way. Whether the person got the link or used it is theirs to say.
+#[derive(Serialize, ToSchema)]
+#[schema(as = RecoveryUnderWay)]
+pub struct RecoveryShown {
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime, example = "2027-01-10T09:30:00Z")]
+    started_at: OffsetDateTime,
+    by: ActorShown,
+    /// When the link stops working if the letter went out at once. While the mail server is away the letter
+    /// waits, for a day at most, and the link works for an hour from then on. Stopping the recovery stops
+    /// that too.
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime, example = "2027-01-10T10:30:00Z")]
+    until: OffsetDateTime,
+}
+
 /// When what somebody is called or shown with was changed last, and by whom.
 #[derive(Serialize, ToSchema)]
 pub struct PersonLastChanged {
@@ -132,29 +160,15 @@ impl From<Member> for Person {
     }
 }
 
-pub fn listed(people: hallkeep_core::Listed<Member>) -> Answer {
-    Answer::of(&List::of(people, |one| one.id.as_uuid(), Person::from))
-}
-
-pub fn one(person: Member) -> Answer {
-    let version = person.version;
-    Answer::of(&Person::from(person)).at_version(version)
+pub fn listed(people: Sorted<Member>) -> Answer {
+    Answer::of(&SortedList::of(people, Person::from))
 }
 
 async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let mut query = std::mem::take(&mut call.query);
-    let page = page(&mut query, MembershipId::from_uuid);
+    let page = page_by_name(&mut query);
     let search = search(&mut query);
-    let address = query.may("address", |value| {
-        let address = text(value)?;
-        if address.contains('\0') {
-            return wrong(
-                "This is not an address.",
-                "Give one such as robin@example.com.",
-            );
-        }
-        Ok(address.to_owned())
-    });
+    let address = query.may("address", rules::mail_address);
     let group = query.may("group", |value| a_reference(value, GroupId::from_uuid));
     let ended = query.may("ended", |value| match value.as_str() {
         Some("true") => Ok(true),
@@ -175,12 +189,23 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         group,
         ended: ended.unwrap_or(false),
     };
-    let people = call.storage.people(&call.by, &filter, page).await;
+    let people = call.storage.people(&call.by, &filter, &page).await;
     Ok(listed(people.map_err(failed)?))
 }
 
 async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let id = call.id("person", MembershipId::from_uuid, Thing::Person)?;
     let person = call.storage.person(&call.by, id).await.map_err(failed)?;
-    Ok(one(person))
+    let known = call.storage.person_known(&call.by, id, call.now).await;
+    let known = known.map_err(failed)?;
+    let version = person.version;
+    let shown = PersonToShow {
+        person: person.into(),
+        recovery: known.recovery.map(|recovery| RecoveryShown {
+            started_at: recovery.started_at,
+            by: recovery.by.into(),
+            until: recovery.until,
+        }),
+    };
+    Ok(Answer::of(&shown).at_version(version))
 }

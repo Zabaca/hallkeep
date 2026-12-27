@@ -398,12 +398,12 @@ impl Tx<AsPerson> {
         // Their ids are in the order in which they began. One that is held is being ended, or used, and
         // is left to the next time.
         let oldest: Vec<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM app_sessions WHERE id IN (
+            "SELECT id FROM app_sessions WHERE id = ANY (ARRAY(
                 SELECT s.id FROM app_sessions s
                 WHERE s.person_id = $1 AND s.session_id = $2 AND s.app_id = $3
                     AND s.ended_at IS NULL AND $5 = EXISTS (
                         SELECT FROM auth_codes c WHERE c.app_session_id = s.id AND c.used_at IS NULL)
-                ORDER BY s.id DESC OFFSET $4)
+                ORDER BY s.id DESC OFFSET $4))
             ORDER BY id FOR NO KEY UPDATE SKIP LOCKED",
         )
         .bind(self.person())
@@ -752,10 +752,10 @@ impl Tx<AsPerson> {
     async fn move_app_sessions(&mut self, old: SessionId, new: SessionId) -> Result<()> {
         // In the order in which whoever ends several takes them.
         sqlx::query(
-            "UPDATE app_sessions SET session_id = $3 WHERE id IN (
+            "UPDATE app_sessions SET session_id = $3 WHERE id = ANY (ARRAY(
                 SELECT id FROM app_sessions
                 WHERE person_id = $1 AND session_id = $2 AND ended_at IS NULL
-                ORDER BY app_id, id FOR NO KEY UPDATE)",
+                ORDER BY app_id, id FOR NO KEY UPDATE))",
         )
         .bind(self.person())
         .bind(old.as_uuid())
@@ -1160,6 +1160,60 @@ mod tests {
         for other in ["NULL", "gen_random_uuid()"] {
             let change = format!("UPDATE sessions SET replaces = {other} WHERE replaces = '{one}'");
             assert_eq!(run(change).await, Some(("23001".to_owned(), String::new())));
+        }
+    }
+
+    /// Whoever opens an app, leaves or loses one is looked up among those who have it open, and nobody else
+    /// is read. That goes for a database that counted its rows when they were few or none too.
+    #[tokio::test]
+    async fn who_has_an_app_open_is_found_without_reading_everybody() {
+        const PEOPLE: usize = 1000;
+        const APPS: usize = 20;
+        const TIMES: usize = 12;
+        for (rows, pages, of_indexes) in [(0, 0, 2), (0, 1, 1), (3, 500, 1), (1000, 5000, 5000)] {
+            let mut fixture = Fixture::create().await;
+            fixture.many_open_many(PEOPLE, APPS).await;
+            fixture.count_as(rows, pages, of_indexes).await;
+            let (person, membership) = (fixture.a.member.person, fixture.a.member.membership);
+            let organization = fixture.a.organization;
+            let app = "SELECT app FROM public.opened WHERE n = 1";
+            let app = fixture.database.value(app).await.parse().unwrap();
+            let app = AppId::from_uuid(app);
+            let start = fixture
+                .store
+                .start_session(person, SignedInBy::Passkey, [1; 32], now());
+            let session = start.await.unwrap().unwrap();
+            let case = format!("{rows} rows on {pages} pages, {of_indexes} of indexes");
+
+            let before = fixture.all_read_of("admissions").await;
+            let store = &fixture.store;
+            for _ in 0..TIMES {
+                let decision = decide_access(store, person, app, None, session, now()).await;
+                let Decision::Granted(granted) = decision.unwrap() else {
+                    panic!("{case}: no access");
+                };
+                let granted = &granted;
+                let opens = store.as_person(person, |mut tx| async move {
+                    let id = tx.start_app_session(granted).await?;
+                    Ok((tx, id))
+                });
+                assert!(opens.await.unwrap().is_some(), "{case}");
+                // So that the next is their first there.
+                let ends = store.in_organization(organization, |mut tx| async move {
+                    let ends = format!(
+                        "SELECT end_admissions_of('{}', '{membership}'), queue_ends_to('{app}', NULL)",
+                        person.as_uuid()
+                    );
+                    sqlx::query(sqlx::AssertSqlSafe(ends)).execute(tx.connection()).await?;
+                    let write = "SELECT end_sign_ins_to_app($1, NULL, 100)";
+                    let write = sqlx::query(write).bind(app.as_uuid());
+                    write.execute(tx.connection()).await?;
+                    Ok((tx, ()))
+                });
+                ends.await.unwrap();
+            }
+            let read = fixture.all_read_of("admissions").await - before;
+            assert!(read < 100 * TIMES, "{case}: {read}");
         }
     }
 

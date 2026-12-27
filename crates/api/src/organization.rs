@@ -3,11 +3,11 @@
 
 use axum::http::Method;
 use hallkeep_core::{
-    AUDIT_KEPT_DAYS, AccessId, AgentId, AppId, AppRole, AppRoleChange, GroupId, KeyLowered,
+    AUDIT_KEPT_DAYS, AccessId, AgentId, AppId, AppRole, AppRoleChange, GetIn, GroupId, KeyLowered,
     MOST_APP_ROLES, Made, Member, MembershipId, Method as Way, Missing, NewAppRole, OFFERS_TO_ONE,
     OFFERS_WAITING, Offer, OfferId, OpenedApp, Opening, OpeningFilter, OrganizationFailure,
-    OrganizationId, Page, Permission, Reason, Ref, Role, RoleId, RulesChange, RulesFault, RulesNow,
-    Served, Settings, SettingsChange, Thing,
+    OrganizationId, Page, Permission, Pointed, Reason, Ref, Role, RoleId, RulesChange, RulesFault,
+    RulesNow, Served, Settings, SettingsChange, Thing, Touches,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -105,10 +105,22 @@ fn of_the_organization<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<SignInRules>(),
             change_rules,
         )
-        .more("They count at once, also for those who are signed in: whoever does not meet them has to sign in again. Rules that nobody can meet are refused, and so are rules that would shut out whoever sends this or every owner. The version is that of the organization.")
+        .more("They count at once, also for those who are signed in: whoever does not meet them has to sign in again. Rules that nobody can meet are refused, and so are rules that would shut out whoever sends this or every owner. An owner who joined or came back within the last seven days does not count there, unless they send this themselves, signed in, or are the first owner of an organization that is as new: otherwise the refusal would tell what somebody new has set up. The version is that of the organization.")
         .takes::<RulesToChange>()
         .versioned()
         .tells_version(),
+        Route::inside(
+            Method::POST,
+            "/rules/touches",
+            "weigh_rules",
+            "Says whom a change of the sign-in rules would touch, in counts, and changes nothing.",
+            Permission::ChangeOrganization,
+            Shape::of::<RulesTouches>(),
+            weigh_rules,
+        )
+        .more("Send what you would send to change them. What would be refused then is refused here in the same words. Who it is that a count speaks of is never told: what somebody has set up is theirs. How many are signed in and would have to sign in again is not told either: it would show when somebody did. Ask again just before the change, since people come, go and set things up meanwhile.")
+        .takes::<RulesToChange>()
+        .versioned(),
     ]
 }
 
@@ -341,10 +353,13 @@ pub struct Organization {
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime, example = "2027-01-10T09:30:00Z")]
     created_at: OffsetDateTime,
+    /// The configuration file that sets these. Null when none does.
+    #[schema(required = true, example = "hallkeep.toml")]
+    set_by_file: Option<String>,
 }
 
-impl From<Settings> for Organization {
-    fn from(settings: Settings) -> Self {
+impl Organization {
+    fn of(settings: Settings, set_by_file: Option<String>) -> Self {
         Self {
             id: settings.organization.id.as_uuid(),
             name: settings.organization.name,
@@ -352,6 +367,7 @@ impl From<Settings> for Organization {
             audit_kept_days: settings.audit_kept_days,
             version: settings.version,
             created_at: settings.created_at,
+            set_by_file,
         }
     }
 }
@@ -431,10 +447,13 @@ pub struct SignInRules {
     version: i64,
     /// What is wrong with them, if anything is.
     notes: Vec<Note>,
+    /// The configuration file that sets these. Null when none does.
+    #[schema(required = true, example = "hallkeep.toml")]
+    set_by_file: Option<String>,
 }
 
-impl From<RulesNow> for SignInRules {
-    fn from(now: RulesNow) -> Self {
+impl SignInRules {
+    fn of(now: RulesNow, set_by_file: Option<String>) -> Self {
         let rules = now.rules;
         let mut notes = Vec::new();
         if rules.are_unread() {
@@ -457,6 +476,85 @@ impl From<RulesNow> for SignInRules {
             longest_hours: rules.longest_hours,
             version: now.version,
             notes,
+            set_by_file,
+        }
+    }
+}
+
+/// Whom a change of the sign-in rules would touch.
+#[derive(Serialize, ToSchema)]
+pub struct RulesTouches {
+    /// All who belong to the organization.
+    #[schema(example = 42)]
+    people: u64,
+    /// Of them, who joined or came back within the last seven days. They are in none of the other counts,
+    /// since what somebody new has set up would tell whether they were here before.
+    #[schema(example = 2)]
+    joined_lately: u64,
+    /// By the rules as they are now.
+    now: PeopleByRules,
+    /// By the rules as they would be.
+    then: PeopleByRules,
+    worse: PeopleWorseOff,
+}
+
+/// How many people get in by some rules. Each who did not join lately is in one of these four.
+#[derive(Serialize, ToSchema)]
+pub struct PeopleByRules {
+    /// They have what the rules want.
+    #[schema(example = 32)]
+    ready: u64,
+    /// They get in, and are asked to set up a second step first.
+    #[schema(example = 4)]
+    second_step: u64,
+    /// They get in, and have to set up something else first, such as a passkey.
+    #[schema(example = 1)]
+    another_way: u64,
+    /// Nothing that they have gets them in, so they need a recovery. Without a mail server that includes
+    /// whoever has a password alone and is asked for a second step: they could show nothing else.
+    #[schema(example = 3)]
+    no_way: u64,
+}
+
+/// How many people get in less easily by the new rules than by those of now. Each is in one of these, by
+/// where they would stand then.
+#[derive(Serialize, ToSchema)]
+pub struct PeopleWorseOff {
+    /// They would be asked to set up a second step.
+    #[schema(example = 4)]
+    second_step: u64,
+    /// They would have to set up something else first, such as a passkey.
+    #[schema(example = 0)]
+    another_way: u64,
+    /// They would not get in any more, and need a recovery.
+    #[schema(example = 0)]
+    no_way: u64,
+}
+
+impl From<GetIn> for PeopleByRules {
+    fn from(get_in: GetIn) -> Self {
+        Self {
+            ready: get_in.ready,
+            second_step: get_in.second_step,
+            another_way: get_in.another_way,
+            no_way: get_in.no_way,
+        }
+    }
+}
+
+impl From<Touches> for RulesTouches {
+    fn from(touches: Touches) -> Self {
+        let worse = touches.worse;
+        Self {
+            people: touches.people,
+            joined_lately: touches.joined_lately,
+            now: touches.now.into(),
+            then: touches.then.into(),
+            worse: PeopleWorseOff {
+                second_step: worse.second_step,
+                another_way: worse.another_way,
+                no_way: worse.no_way,
+            },
         }
     }
 }
@@ -873,12 +971,18 @@ fn nothing_more(query: Fields) -> Result<(), Problem> {
 
 async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let settings = call.storage.settings(&call.by).await.map_err(failed)?;
-    Ok(settings_shown(settings))
+    settings_shown(settings, &call).await
 }
 
-fn settings_shown(settings: Settings) -> Answer {
+/// Which file sets something of the organization's own.
+async fn file_of<S: Storage>(what: Pointed, call: &Call<S>) -> Result<Option<String>, Problem> {
+    call.storage.set_by(&call.by, &what).await.map_err(failed)
+}
+
+async fn settings_shown<S: Storage>(settings: Settings, call: &Call<S>) -> Result<Answer, Problem> {
     let version = settings.version;
-    Answer::of(&Organization::from(settings)).at_version(version)
+    let set_by_file = file_of(Pointed::Organization, call).await?;
+    Ok(Answer::of(&Organization::of(settings, set_by_file)).at_version(version))
 }
 
 async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
@@ -900,20 +1004,21 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         .storage
         .change_settings(&call.by, call.version, &change)
         .await;
-    Ok(settings_shown(settings.map_err(failed)?))
+    settings_shown(settings.map_err(failed)?, &call).await
 }
 
 async fn show_rules<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let rules = call.storage.sign_in_rules(&call.by).await;
-    Ok(rules_shown(rules.map_err(failed)?))
+    rules_shown(rules.map_err(failed)?, &call).await
 }
 
-fn rules_shown(rules: RulesNow) -> Answer {
+async fn rules_shown<S: Storage>(rules: RulesNow, call: &Call<S>) -> Result<Answer, Problem> {
     let version = rules.version;
-    Answer::of(&SignInRules::from(rules)).at_version(version)
+    let set_by_file = file_of(Pointed::Rules, call).await?;
+    Ok(Answer::of(&SignInRules::of(rules, set_by_file)).at_version(version))
 }
 
-async fn change_rules<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+fn rules_change<S>(call: &mut Call<S>) -> Result<RulesChange, Problem> {
     let mut body = std::mem::take(&mut call.body);
     let change = RulesChange {
         methods: body.may("methods", |value| {
@@ -924,12 +1029,25 @@ async fn change_rules<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> 
         idle_minutes: body.may("idle_minutes", |value| count(value, 0, 44640, "minutes")),
         longest_hours: body.may("longest_hours", |value| count(value, 0, 8760, "hours")),
     };
-    body.done(Some(()))?;
+    body.done(Some(change))
+}
+
+async fn weigh_rules<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let change = rules_change(&mut call)?;
+    let touches = call
+        .storage
+        .weigh_rules(&call.by, call.version, &change, call.now)
+        .await;
+    Ok(Answer::of(&RulesTouches::from(touches.map_err(failed)?)))
+}
+
+async fn change_rules<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let change = rules_change(&mut call)?;
     let rules = call
         .storage
         .change_rules(&call.by, call.version, &change, call.now)
         .await;
-    Ok(rules_shown(rules.map_err(failed)?))
+    rules_shown(rules.map_err(failed)?, &call).await
 }
 
 async fn give_role<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
@@ -1283,8 +1401,8 @@ impl From<OrganizationFailure> for Problem {
             }
             OrganizationFailure::RulesShutOutOwners => Self::new(
                 Code::RulesShutOutOwners,
-                "No owner has set up what these rules want, so none of them could sign in any more. Nothing was changed.",
-                "Have an owner set up a passkey, or a second step beside their password, whichever these rules want. A code by mail counts only while Hallkeep has a mail server, and an outside login does not count yet. Then save again.",
+                "No owner who counts here has set up what these rules want. One who joined or came back within the last seven days does not count yet, unless they send this themselves, signed in, or are the first owner of an organization that is as new. Nothing was changed.",
+                "Have an owner set up a passkey, or a second step beside their password, whichever these rules want. A code by mail counts only while Hallkeep has a mail server, and an outside login does not count yet. Then send this again.",
             ),
             OrganizationFailure::LogShortenedByOwner => Self::new(
                 Code::LogShortenedByOwner,

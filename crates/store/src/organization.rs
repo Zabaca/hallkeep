@@ -6,12 +6,12 @@ use std::collections::{BTreeSet, HashMap};
 
 use hallkeep_core::{
     AccessId, Acting, Actor, AppId, AppRole, AppRoleChange, AppRow, Event, Failure, Given, Group,
-    GroupChange, GroupId, Has, KeyLowered, Listed, MOST_APP_ROLES, Made, Member, MembershipId,
-    MembershipRow, Mention, Method, Named, NewAppRole, OFFERS_TO_ONE, OFFERS_WAITING, Offer,
-    OfferId, Once, OpenedApp, Opening, OpeningFilter, OrganizationFailure, OrganizationId,
+    GroupChange, GroupId, Has, JOINED_LATELY, KeyLowered, Listed, MOST_APP_ROLES, Made, Member,
+    MembershipId, MembershipRow, Mention, Method, Named, NewAppRole, OFFERS_TO_ONE, OFFERS_WAITING,
+    Offer, OfferId, Once, OpenedApp, Opening, OpeningFilter, OrganizationFailure, OrganizationId,
     OrganizationRow, Organizations, Page, Permission, PersonId, Proven, REFUSED_FOR, Ref, Role,
     RoleId, Rules, RulesChange, RulesNow, Served, Settings, SettingsChange, SignedInBy, Thing,
-    Through, judge_opening, would_let_in,
+    Through, Touches, judge_opening, would_let_in,
 };
 use serde_json::Value;
 use sqlx::Row;
@@ -26,6 +26,7 @@ use crate::error::{Error, Result, Taken};
 use crate::manage::{
     Judged, TakingAway, before, each, group_named, id_and_name, listed, mention, missing, rows_of,
 };
+use crate::people::{Looked, is_called};
 use crate::scope::{InOrganization, Tx};
 use crate::tokens::{Ended, Gives};
 
@@ -109,6 +110,16 @@ impl Organizations for Store {
             Ok((tx, rules, Ended::no_access()))
         })
         .await
+    }
+
+    async fn weigh_rules(
+        &self,
+        by: &Acting,
+        version: Option<i64>,
+        change: &RulesChange,
+        now: OffsetDateTime,
+    ) -> Result<Touches> {
+        self.touched_by_rules(by, version, change, now).await
     }
 
     async fn change_group(
@@ -763,15 +774,26 @@ impl Tx<InOrganization> {
 
     /// Refuses rules that would shut out the person who makes them, or every owner. What someone has
     /// to sign in with is theirs and shows in nothing but this. `role` is the one that whoever makes them
-    /// has now.
-    async fn leaves_someone_in(
+    /// has now, and `was` the rules until now: where the ways to sign in stay as they are, no owner loses
+    /// one, so none is looked at.
+    ///
+    /// Nor is an owner who joined or came back within [`JOINED_LATELY`]: by the refusal it would show
+    /// whether they were here before, and so belong to another organization. Two are all the same. One is
+    /// whoever is here longest, while the organization itself is as new, or it could not change its rules.
+    /// Later that would tell: an owner can give the role up for a moment, so that a newcomer is the one. The
+    /// other is whoever is signed in and makes them, who learns only of themselves. A key speaks for nobody
+    /// in that.
+    pub(crate) async fn leaves_someone_in(
         mut self,
         by: &Acting,
         role: Role,
+        was: &Rules,
         rules: &Rules,
         now: OffsetDateTime,
     ) -> Result<Self> {
+        let mut maker = None;
         if let Through::Session { person, session } = by.through() {
+            maker = Some(person);
             let mut own = self.as_person(person).await?;
             let row = own.session_row(session).await?;
             self = own.in_organization(by.organization()).await?;
@@ -787,9 +809,22 @@ impl Tx<InOrganization> {
                 return Ok(self);
             }
         }
-        let owners = self.owners(None).await?;
-        for owner in &owners {
-            if self.has_means(*owner, rules).await? {
+        let ways = |rules: &Rules| (rules.methods.clone(), rules.second_step);
+        // What cannot be read shows other ways than those that are stored.
+        if !was.are_unread() && ways(was) == ways(rules) {
+            return Ok(self);
+        }
+        let begun = sqlx::query_scalar("SELECT created_at FROM organizations WHERE id = $1")
+            .bind(self.organization())
+            .fetch_one(self.connection())
+            .await?;
+        let owners = self.owners_since(None).await?;
+        let is_new = |since: OffsetDateTime| since > now - JOINED_LATELY;
+        let first = owners.first().map(|(owner, _)| *owner);
+        let first = first.filter(|_| is_new(begun));
+        for (owner, since) in &owners {
+            let counts = !is_new(*since) || [first, maker].contains(&Some(*owner));
+            if counts && self.has_means(*owner, rules).await? {
                 return Ok(self);
             }
         }
@@ -892,7 +927,9 @@ impl Tx<InOrganization> {
         if changes.is_empty() {
             return Ok((self, was));
         }
-        let mut tx = self.leaves_someone_in(by, own.role(), &rules, now).await?;
+        let mut tx = self
+            .leaves_someone_in(by, own.role(), &was.rules, &rules, now)
+            .await?;
         tx.save_rules(&rules).await?;
         tx.record(by.actor(), &Event::SignInRulesChanged { changes })
             .await?;
@@ -1013,7 +1050,7 @@ impl Tx<InOrganization> {
         .bind(self.organization())
         .bind(app.as_uuid())
         .bind(page.after.map(RoleId::as_uuid))
-        .bind(rows_of(page))
+        .bind(rows_of(&page))
         .fetch_all(self.connection())
         .await?;
         listed(rows, page.limit, read_role)
@@ -1131,18 +1168,20 @@ impl Tx<InOrganization> {
         filter: &OpeningFilter,
         after: Option<MembershipId>,
     ) -> Result<Vec<(Named<MembershipId>, Option<OffsetDateTime>, Vec<Given>)>> {
-        let rows = sqlx::query(
+        let looked = Looked::for_words(filter.search.as_ref());
+        let rows = sqlx::query(concat!(
             "SELECT m.id, m.name::text, m.ended_at FROM memberships m
             WHERE m.organization_id = $1 AND ($2::uuid IS NULL OR m.id > $2)
-                AND ($3 OR m.ended_at IS NULL)
-                AND NOT EXISTS (SELECT FROM unnest($4::text[]) word
-                    WHERE strpos(lower(m.name || ' ' || m.address), lower(word)) = 0)
-            ORDER BY m.id LIMIT $5",
-        )
+                AND ($3 OR m.ended_at IS NULL) AND ",
+            is_called!("$4", "$5"),
+            "
+            ORDER BY m.id LIMIT $6"
+        ))
         .bind(self.organization())
         .bind(after.map(MembershipId::as_uuid))
         .bind(filter.ended)
-        .bind(filter.search.as_ref().map(|words| &words.0))
+        .bind(looked.typed)
+        .bind(&looked.plain)
         .bind(LOOKED_AT)
         .fetch_all(self.connection())
         .await?;
@@ -1260,7 +1299,7 @@ impl Tx<InOrganization> {
         .bind(self.organization())
         .bind(app.as_uuid())
         .bind(page.after.map(OrganizationId::as_uuid))
-        .bind(rows_of(page))
+        .bind(rows_of(&page))
         .fetch_all(self.connection())
         .await?;
         listed(rows, page.limit, read_served)
@@ -1444,7 +1483,7 @@ impl Tx<InOrganization> {
         ))
         .bind(self.organization())
         .bind(page.after.map(OfferId::as_uuid))
-        .bind(rows_of(page))
+        .bind(rows_of(&page))
         .fetch_all(self.connection())
         .await?;
         listed(rows, page.limit, read_offer)
@@ -1571,7 +1610,7 @@ impl Tx<InOrganization> {
         ))
         .bind(self.organization())
         .bind(page.after.map(AppId::as_uuid))
-        .bind(rows_of(page))
+        .bind(rows_of(&page))
         .fetch_all(self.connection())
         .await?;
         listed(rows, page.limit, read_opened)
@@ -1596,7 +1635,7 @@ pub(crate) mod tests {
 
     use hallkeep_core::{
         AppChange, Decision, EntryFilter, GrantFilter, Holder, JobId, Management, Means, Missing,
-        NewKey, NewMeans, NewPasskey, NotAllowed, Reason, RecoverWith, decide_access,
+        NewKey, NewMeans, NewPasskey, NotAllowed, Reason, RecoverWith, Sessions, decide_access,
         decide_inside,
     };
     use time::Duration;
@@ -2058,6 +2097,45 @@ pub(crate) mod tests {
         let entries = store.entries(&operator, &kinds, page()).await.unwrap();
         assert_eq!(entries.items.len(), 2, "what was refused is not in the log");
         assert!(entries.items[1].details.contains("passkey, password"));
+    }
+
+    /// Refusal R19: an owner who came by the organization's own outside login can have it take nothing else.
+    /// For anybody else that would shut the owners out, as far as is known.
+    #[tokio::test]
+    async fn an_owner_who_came_by_the_outside_login_may_leave_it_as_the_only_way() {
+        use Method::{OutsideLogin, Passkey};
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        break_rules(&fixture, a, r#"{"methods": ["passkey", "outside_login"]}"#).await;
+        let outside = SignedInBy::OutsideLogin(a.organization);
+        let only_outside = methods(&[OutsideLogin]);
+        for (role, by, may) in [
+            (Role::Admin, outside, false),
+            (Role::Owner, SignedInBy::Passkey, false),
+            (Role::Owner, outside, true),
+        ] {
+            set_roles(&fixture, a, &a.admin, &[role]).await;
+            if role == Role::Admin {
+                set_roles(&fixture, a, &a.member, &[Role::Owner]).await;
+            } else {
+                set_roles(&fixture, a, &a.member, &[]).await;
+            }
+            let person = a.admin.person;
+            let cookie = [80 + u8::from(may); 32];
+            fixture.database.run("DELETE FROM sessions").await;
+            let session = store.start_session(person, by, cookie, now()).await;
+            let session = session.unwrap().unwrap();
+            let inside = decide_inside(store, person, a.organization, session, now()).await;
+            let inside = inside.unwrap().unwrap();
+            let changed = store
+                .change_rules(&inside, None, &only_outside, now())
+                .await;
+            let what = format!("{role:?} {by:?}");
+            assert_eq!(changed.is_ok(), may, "{what} {changed:?}");
+        }
+        let rules = store.sign_in_rules(&Acting::operator(a.organization)).await;
+        let rules = rules.unwrap().rules;
+        assert!(!rules.methods.contains(&Passkey) && rules.methods.contains(&OutsideLogin));
     }
 
     /// Refusal R19: a code that nobody sends lets no owner in, and neither does a password that there is no
