@@ -491,12 +491,24 @@ pub struct NoAccessPage {
     pub name: String,
     pub app: String,
     pub why: NoAccess,
+    /// Whether they asked for it and were given access, so that it is something else that is missing.
+    pub said_yes: bool,
     /// What the app will not be told, once it opens.
     pub to_show: Option<ToShow>,
     /// None or one: their asking for this app.
     pub asks: Vec<Ask>,
     pub request: String,
     pub reference: String,
+}
+
+/// The answer yes, where they asked.
+#[derive(Template)]
+#[template(path = "yes.html")]
+pub struct YesPage {
+    pub frame: Frame,
+    pub name: String,
+    pub app: String,
+    pub opens_at: String,
 }
 
 impl NoAccessPage {
@@ -611,6 +623,7 @@ mod tests {
             role: *role,
         };
         let app = HomeApp {
+            id: hallkeep_core::AppId::new(),
             title: "Wiki".to_owned(),
             launch_address: None,
         };

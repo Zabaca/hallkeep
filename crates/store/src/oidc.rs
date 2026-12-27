@@ -5,9 +5,9 @@ use std::collections::HashMap;
 
 use hallkeep_core::{
     AgainstTheApp, AppId, AppSessionId, AppSignIn, AskedAt, CameAs, CameFrom, ClaimsAsked,
-    CodeIssued, CodeOf, CodeRow, CodeTaken, ConnectedApp, Connections, EndedBy, Event, Granted,
-    KnownSignIn, Mention, NewCode, OrganizationId, PersonId, Profile, RequestId, SessionId,
-    back_address, is_back_address,
+    CodeIssued, CodeOf, CodeRow, CodeTaken, ConnectedApp, Connections, EmailTold, EndedBy, Event,
+    Granted, KnownSignIn, Mention, NewCode, OrganizationId, PersonId, Profile, RequestId,
+    SessionId, back_address, is_back_address,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -15,7 +15,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::Store;
-use crate::called::name_in;
+use crate::called::{as_they_joined, name_in};
 use crate::error::{Error, Result};
 use crate::scope::{AsPerson, InOrganization, System, Tx};
 use crate::tries::ToNote;
@@ -199,18 +199,15 @@ impl Connections for Store {
             tx.create_subject(granted.app_owner()).await?;
             tx.create_code(granted, session, code).await?;
             let mut claims = code.claims.id_token.iter().chain(&code.claims.userinfo);
-            let without = match claims.find(|claim| *claim == "email") {
-                Some(email) => {
-                    let through = Some(granted.place().organization);
-                    let told = tx.profile(granted.app_owner(), through).await?.address;
-                    told.map_or_else(|| vec![email.clone()], |_| Vec::new())
-                }
-                None => Vec::new(),
+            let email = if claims.any(|claim| claim == "email") {
+                tx.email_told(granted.place().organization).await?
+            } else {
+                None
             };
             let event = Event::AppOpened {
                 app: granted.app().clone(),
                 scopes: code.scopes.clone(),
-                without,
+                email,
                 sign_in: Some(sid),
                 with: granted.proofs().iter().map(|proof| proof.proven).collect(),
             };
@@ -618,6 +615,26 @@ impl Tx<AsPerson> {
             name: name_in(&row, "name")?,
             address: row.try_get("address")?,
         })
+    }
+
+    /// What the log of an organization says of the address that [`Tx::profile`] tells an app through it.
+    async fn email_told(&mut self, through: OrganizationId) -> Result<Option<EmailTold>> {
+        let told: Option<(bool, bool)> = sqlx::query_as(concat!(
+            "SELECT ",
+            as_they_joined!(),
+            ", EXISTS (SELECT FROM person_emails e WHERE e.person_id = m.person_id
+                AND e.verified_at IS NOT NULL AND e.address_key = m.address_key)
+            FROM memberships m WHERE m.organization_id = $1 AND m.person_id = $2"
+        ))
+        .bind(through.as_uuid())
+        .bind(self.person())
+        .fetch_optional(self.connection())
+        .await?;
+        Ok(told.map(|told| match told {
+            (false, _) => EmailTold::NotSaid,
+            (true, true) => EmailTold::Told,
+            (true, false) => EmailTold::NotShown,
+        }))
     }
 
     /// The id that the owner of an app has for the person, which is made once.

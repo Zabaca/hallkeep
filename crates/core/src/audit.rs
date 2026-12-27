@@ -124,9 +124,10 @@ pub enum Event {
         app: Mention<AppId>,
         /// What the app asked to be told, of what there is.
         scopes: Vec<String>,
-        /// The claims among it that there is nothing to tell for: `email`, when the person has
-        /// shown no address to be theirs.
-        without: Vec<String>,
+        /// What the app was told of their address, when it asked for that. An older entry has none and says in
+        /// `without` whether it was told: that is read by nobody any more, see [`EmailTold::NotSaid`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        email: Option<EmailTold>,
         /// As in [`Event::AppRequestRefused`]. What went wrong later is found by it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sign_in: Option<Uuid>,
@@ -490,6 +491,19 @@ pub enum Event {
         member: Named<MembershipId>,
         app: Mention<AppId>,
     },
+}
+
+/// What an app was told of somebody's address, as far as the log says it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EmailTold {
+    Told,
+    /// None, since they have not shown that the address which the organization has for them is theirs.
+    NotShown,
+    /// The organization shows another address than the one they joined with. Whether the app was told that one
+    /// says whether they have shown it, and so of any address that an admin writes whether they have it
+    /// elsewhere (ADR 0002). Also of every entry that was written before there was this.
+    NotSaid,
 }
 
 /// Why somebody's recovery codes stopped working.
@@ -896,22 +910,22 @@ mod tests {
                 Event::AppOpened {
                     app: app.clone(),
                     scopes: vec!["openid".to_owned()],
-                    without: vec!["email".to_owned()],
+                    email: Some(EmailTold::NotShown),
                     sign_in: None,
                     with: Vec::new(),
                 },
                 json!({ "kind": "app_opened", "app": wiki, "scopes": ["openid"],
-                    "without": ["email"] }),
+                    "email": "not_shown" }),
             ),
             (
                 Event::AppOpened {
                     app: app.clone(),
                     scopes: Vec::new(),
-                    without: Vec::new(),
+                    email: None,
                     sign_in: Some(id),
                     with: vec![totp],
                 },
-                json!({ "kind": "app_opened", "app": wiki, "scopes": [], "without": [],
+                json!({ "kind": "app_opened", "app": wiki, "scopes": [],
                     "sign_in": id, "with": [{ "second_step": "totp" }] }),
             ),
             (

@@ -17,7 +17,7 @@ use time::OffsetDateTime;
 use webauthn_rs::prelude::RegisterPublicKeyCredential;
 
 use crate::means::{Said, fresh, fresh_to_change, next_shown, page_for};
-use crate::pages::{AppsPage, Frame, NoAccess, NoAccessPage, PasskeyPage, day, show};
+use crate::pages::{AppsPage, Frame, NoAccess, NoAccessPage, PasskeyPage, YesPage, day, show};
 use crate::problem::{Problem, WrongField};
 use crate::setup::typed_title;
 use crate::sign_in::{Asked, Own, onward};
@@ -275,7 +275,7 @@ pub async fn apps<S: Storage>(
     // Not for someone who came through an outside login, which the recovery is none of.
     let recovered = home.recovered_at.filter(|_| session.has_own_sign_in());
     let recovered = recovered_lately(recovered, now);
-    let asks = app.own_asks(&session, now).await?;
+    let asks = app.own_asks(&session, &home.apps, now).await?;
     show(&AppsPage {
         frame: Frame::of(&here),
         asks,
@@ -315,9 +315,26 @@ pub async fn no_access<S: Storage>(
     };
     let (person, now) = (session.person, OffsetDateTime::now_utc());
     let decided = decide_access(&app.storage, person, wanted.id, through, session.id, now).await;
-    let refused = match decided.map_err(Problem::stored::<S>)? {
+    let decided = decided.map_err(Problem::stored::<S>)?;
+    let all = app.asked_by(&session).await?;
+    let said_yes = all
+        .iter()
+        .any(|one| one.app == wanted.id && one.yes.is_some());
+    let refused = match decided {
         Decision::Granted(_) | Decision::Choose(_) => {
-            return to(&onward(&request.continue_at, id, through));
+            let onward = onward(&request.continue_at, id, through);
+            if !said_yes {
+                return to(&onward);
+            }
+            // This page promised the answer.
+            let home = app.storage.home(&session).await;
+            let home = home.map_err(Problem::stored::<S>)?;
+            return show(&YesPage {
+                frame: Frame::of(&here),
+                name: home.name,
+                app: wanted.title,
+                opens_at: here.link(&onward),
+            });
         }
         Decision::Refused(refused) => refused,
     };
@@ -335,11 +352,8 @@ pub async fn no_access<S: Storage>(
             NoAccess::NotGiven
         }
     };
-    let ask = if why == NoAccess::NotGiven {
-        app.ask_for(&session, &wanted, &asked, now).await?
-    } else {
-        None
-    };
+    let is_not_given = why == NoAccess::NotGiven;
+    let ask = is_not_given.then(|| App::<S>::ask_for(&session, &all, &wanted, &asked, now));
     let reference = new_reference().map_err(Problem::failed)?;
     let noted = app
         .storage
@@ -357,9 +371,10 @@ pub async fn no_access<S: Storage>(
         frame: Frame::of(&here),
         name: home.name,
         app: wanted.title,
+        said_yes: said_yes && !is_not_given,
         why,
         to_show: to_show.next().filter(|_| is_next),
-        asks: ask.into_iter().collect(),
+        asks: ask.flatten().into_iter().collect(),
         request: id.to_string(),
         reference,
     })

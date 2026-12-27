@@ -3,10 +3,10 @@
 
 use hallkeep_core::{
     ADMINS_TOLD, ASKED_AGAIN_FROM, ASKING_LASTS, AccessId, AccessRequest, AccessRequestFilter,
-    AccessRequestId, Acting, Actor, Answer, Answers, AppId, AskedFor, AskedId, Asker,
-    AskingFailure, Asks, Event, Failure, Grant, Holder, JobId, Listed, MembershipId, NewJob, No,
-    OrganizationId, Page, PassesOn, Permission, PersonId, Ref, Role, Thing, ToTell, Whose, Work,
-    may_ask,
+    AccessRequestId, Acting, Actor, Answer, AnswerToTell, Answers, AppId, AskedFor, AskedId,
+    AskedState, Asker, AskingFailure, Asks, Event, Failure, Grant, Holder, JobId, Listed,
+    MembershipId, NewJob, No, OrganizationId, Page, PassesOn, Permission, PersonId, Ref, Role,
+    Said, Thing, ToTell, Whose, Work, YES_STANDS, may_ask,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -14,7 +14,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::Store;
-use crate::called::{as_they_joined, name_in};
+use crate::called::{Called, as_they_joined, name_in};
 use crate::error::{Error, Result};
 use crate::manage::{listed, mention, missing, rows_of};
 use crate::scope::{AsPerson, InOrganization, System, Tx};
@@ -56,13 +56,14 @@ impl Asks for Store {
 }
 
 impl Tx<AsPerson> {
-    /// Without what is open to them by now, which their list of apps has. Nothing is open to somebody who is
-    /// disabled, so that what was given to them does not show here.
+    /// What is open to them by now is only here when they waited for it and have not been told for long: their
+    /// list of apps has it. What was given and does not open any more is not here either. Nothing is open to
+    /// somebody who is disabled.
     async fn asked_for(&mut self) -> Result<Vec<AskedFor>> {
         let rows = sqlx::query(
-            "SELECT q.id, q.app_id, q.app_title::text, q.created_at, q.answered_at, q.reason
+            "SELECT q.id, q.app_id, q.app_title::text, q.created_at, q.answered_at, q.reason, q.yes_at
             FROM asked_access q
-            WHERE q.person_id = $1 AND q.expires_at - now() > '0' AND NOT EXISTS (
+            CROSS JOIN LATERAL (SELECT EXISTS (
                 SELECT FROM memberships m
                 JOIN people p ON p.id = m.person_id AND p.disabled_at IS NULL
                 JOIN access x ON x.organization_id = m.organization_id AND x.app_id = q.app_id
@@ -70,9 +71,14 @@ impl Tx<AsPerson> {
                 WHERE m.person_id = $1 AND m.ended_at IS NULL AND (x.membership_id = m.id
                     OR x.group_id IN (SELECT i.group_id FROM group_members i
                         WHERE i.organization_id = m.organization_id AND i.membership_id = m.id)))
+                AS it_is OFFSET 0) opens
+            WHERE q.person_id = $1 AND q.expires_at - now() > '0' AND CASE WHEN opens.it_is
+                THEN coalesce(now() - q.yes_at < make_interval(secs => $2), false)
+                ELSE q.yes_at IS NULL END
             ORDER BY q.created_at DESC, q.id DESC",
         )
         .bind(self.person())
+        .bind(YES_STANDS.as_seconds_f64())
         .fetch_all(self.connection())
         .await?;
         let read = |row: &PgRow| {
@@ -84,6 +90,7 @@ impl Tx<AsPerson> {
                 title: name_in(row, "app_title")?,
                 asked_at: row.try_get("created_at")?,
                 no: answered_at.map(|at| No { at, reason }),
+                yes: row.try_get("yes_at")?,
             })
         };
         rows.iter().map(read).collect()
@@ -153,7 +160,8 @@ impl Tx<AsPerson> {
         let is_enabled = not_disabled(person)
             .fetch_optional(self.connection())
             .await?;
-        let still_wanted = self.asked_for().await?.iter().any(|one| one.id == asked);
+        let all = self.asked_for().await?;
+        let still_wanted = all.iter().any(|one| one.id == asked && one.yes.is_none());
         let asked = Asked {
             app: AppId::from_uuid(app),
             why,
@@ -164,34 +172,73 @@ impl Tx<AsPerson> {
         Ok(goes_on.then_some(asked))
     }
 
-    /// An organization has said no. They see that once no other can say yes any more: until then they wait.
+    /// An organization has said no. They see that once no other can say yes any more: until then they wait. Then
+    /// it is what is answered here, and None before that.
     async fn told_no(
         &mut self,
         app: AppId,
         reason: Option<&str>,
         now: OffsetDateTime,
-    ) -> Result<()> {
+    ) -> Result<Option<AskedId>> {
         // Of two organizations that say no at once, the second sees that the first has.
         sqlx::query("SELECT FROM asked_access WHERE person_id = $1 AND app_id = $2 FOR UPDATE")
             .bind(self.person())
             .bind(app.as_uuid())
             .execute(self.connection())
             .await?;
-        sqlx::query(
+        let told = sqlx::query_scalar(
             "UPDATE asked_access SET answered_at = $3, reason = $4
-            WHERE person_id = $1 AND app_id = $2 AND answered_at IS NULL AND NOT EXISTS (
+            WHERE person_id = $1 AND app_id = $2 AND num_nonnulls(answered_at, yes_at) = 0 AND NOT EXISTS (
                 SELECT FROM access_requests r
-                WHERE r.person_id = $1 AND r.app_id = $2 AND r.expires_at - $3::timestamptz > '0')",
+                WHERE r.person_id = $1 AND r.app_id = $2 AND r.expires_at - $3::timestamptz > '0')
+            RETURNING id",
         )
         .bind(self.person())
         .bind(app.as_uuid())
         .bind(now)
         .bind(reason)
-        .execute(self.connection())
+        .fetch_optional(self.connection())
         .await?;
-        Ok(())
+        Ok(told.map(AskedId::from_uuid))
+    }
+
+    /// The answer as their pages have it, and none of anybody who is disabled.
+    async fn answer_to_tell(
+        &mut self,
+        asked: AskedId,
+        (name, to): (String, String),
+        now: OffsetDateTime,
+    ) -> Result<Option<AnswerToTell>> {
+        let all = self.asked_for().await?;
+        let Some(one) = all.into_iter().find(|one| one.id == asked) else {
+            return Ok(None);
+        };
+        let said = match one.state(now) {
+            AskedState::Yes => Said::Yes,
+            AskedState::No { .. } => Said::No {
+                with_a_reason: one.no.is_some_and(|no| no.reason.is_some()),
+            },
+            AskedState::Never | AskedState::Waits | AskedState::Unanswered => return Ok(None),
+        };
+        let is_theirs: bool = sqlx::query_scalar(IS_THEIRS)
+            .bind(self.person())
+            .bind(&to)
+            .fetch_one(self.connection())
+            .await?;
+        Ok(is_theirs.then_some(AnswerToTell {
+            to,
+            name,
+            app: one.title,
+            said,
+        }))
     }
 }
+
+/// Whether $1 is not disabled and has shown the address $2 to be theirs, in their own scope.
+const IS_THEIRS: &str =
+    "SELECT EXISTS (SELECT FROM person_emails e JOIN people p ON p.id = e.person_id
+        WHERE e.person_id = $1 AND e.address_key = lower($2 COLLATE \"C\")
+            AND e.verified_at IS NOT NULL AND p.disabled_at IS NULL)";
 
 /// What somebody asked for, on its way to their organizations.
 struct Asked {
@@ -236,6 +283,32 @@ impl PassesOn for Store {
             organization,
             |tx| async move { tx.who_waits(admin, now).await },
         )
+        .await
+    }
+
+    async fn answer_to_tell(
+        &self,
+        organization: OrganizationId,
+        member: MembershipId,
+        asked: AskedId,
+        now: OffsetDateTime,
+    ) -> Result<Option<AnswerToTell>> {
+        self.in_organization(organization, |mut tx| async move {
+            let found: Option<(Uuid, Called, String)> = sqlx::query_as(
+                "SELECT person_id, name::text, address::text FROM memberships
+                WHERE organization_id = $1 AND id = $2 AND ended_at IS NULL",
+            )
+            .bind(tx.organization())
+            .bind(member.as_uuid())
+            .fetch_optional(tx.connection())
+            .await?;
+            let Some((person, Called(name), to)) = found else {
+                return Ok((tx.anywhere(), None));
+            };
+            let mut own = tx.as_person(PersonId::from_uuid(person)).await?;
+            let answer = own.answer_to_tell(asked, (name, to), now).await?;
+            Ok((own.anywhere(), answer))
+        })
         .await
     }
 }
@@ -491,13 +564,9 @@ impl Tx<InOrganization> {
         .bind(admin.id.as_uuid())
         .fetch_one(self.connection())
         .await?;
-        let is_theirs = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT FROM person_emails e JOIN people p ON p.id = e.person_id
-                WHERE e.person_id = $1 AND e.address_key = lower($2 COLLATE \"C\")
-                    AND e.verified_at IS NOT NULL AND p.disabled_at IS NULL)",
-        )
-        .bind(person)
-        .bind(admin.address.clone());
+        let is_theirs = sqlx::query_scalar(IS_THEIRS)
+            .bind(person)
+            .bind(admin.address.clone());
         if !self.ask_as(PersonId::from_uuid(person), is_theirs).await? {
             return Ok((self, None));
         }
@@ -568,8 +637,20 @@ impl Tx<InOrganization> {
         self.record(by.actor(), &event).await?;
         let here = OrganizationId::from_uuid(self.organization());
         let mut own = self.as_person(person).await?;
-        own.told_no(request.app.id, reason, now).await?;
-        let tx = own.in_organization(here).await?;
+        let told = own.told_no(request.app.id, reason, now).await?;
+        let mut tx = own.in_organization(here).await?;
+        if let Some(asked) = told {
+            let member = request.person.id;
+            tx.queue(&NewJob {
+                id: JobId::new(),
+                whose: Whose::Organization(here),
+                app: None,
+                key: format!("answer to {asked}"),
+                work: Work::TellAnswer { asked, member },
+                sealed: None,
+            })
+            .await?;
+        }
         Ok((tx, (request, None)))
     }
 
@@ -783,6 +864,21 @@ mod tests {
 
     const WAITS: Option<(AskedState, Option<String>)> = Some((AskedState::Waits, None));
 
+    const SAID_YES: Option<(AskedState, Option<String>)> = Some((AskedState::Yes, None));
+
+    /// Whom there is a letter for with an answer, by their names in the organization that answered.
+    async fn answers(fixture: &Fixture) -> String {
+        let sql = "SELECT coalesce(string_agg(m.name, ' ' ORDER BY m.name), '') FROM jobs j
+            JOIN memberships m ON m.organization_id = j.organization_id AND m.id::text = j.data ->> 'member'
+            JOIN asked_access q ON q.person_id = m.person_id AND q.id::text = j.data ->> 'asked'
+            WHERE j.kind = 'tell_answer'";
+        let all = "SELECT count(*) FROM jobs WHERE kind = 'tell_answer'";
+        let names = fixture.database.value(sql).await;
+        let all = fixture.database.value(all).await;
+        assert_eq!(all, names.split_whitespace().count().to_string());
+        names
+    }
+
     /// The kinds of the log's newest entries about asking and access, with who did it and to whom.
     async fn noted(fixture: &Fixture, side: &Side) -> String {
         let sql = format!(
@@ -932,7 +1028,8 @@ mod tests {
         assert_eq!(noted(&fixture, b).await, "");
     }
 
-    /// Nothing that changes at the organization changes what they see, but an admin's no.
+    /// Nothing that changes at the organization changes what they see, but the answer. Once there was a yes and it
+    /// does not open any more, nothing is left of it, and they can ask anew.
     #[tokio::test]
     async fn what_someone_sees_says_nothing_of_their_organization() {
         let fixture = Fixture::create().await;
@@ -965,18 +1062,18 @@ mod tests {
             a.member.membership
         );
         database.run(given).await;
-        assert_eq!(state(&fixture, &a.member).await, WAITS);
+        assert_eq!(state(&fixture, &a.member).await, None);
         let enabled = "UPDATE people SET disabled_at = NULL";
         database
             .run(format!("SET session_replication_role = replica; {enabled}"))
             .await;
-        assert_eq!(state(&fixture, &a.member).await, None);
+        assert_eq!(state(&fixture, &a.member).await, SAID_YES);
         // The app itself is gone, also for whoever still has a page that names it.
         let gone = format!(
             "DELETE FROM access WHERE app_id = '{app}'; DELETE FROM apps WHERE id = '{app}'"
         );
         database.run(gone).await;
-        assert_eq!(state(&fixture, &a.member).await, WAITS);
+        assert_eq!(state(&fixture, &a.member).await, None);
         ask(&fixture, &a.shared, app, now()).await;
         pass_on(&fixture, now()).await;
         assert_eq!(state(&fixture, &a.shared).await, WAITS);
@@ -1100,14 +1197,18 @@ mod tests {
         assert_eq!(database.value(there).await, "0 0");
     }
 
-    /// Whoever gives access by hand has said yes too, and what they see says so only once it opens.
+    /// Whoever gives access by hand has said yes too, also in an organization that did not use the app when they
+    /// asked, and so did not know of it. They are told once, and as long as it is open to them.
     #[tokio::test]
-    async fn getting_in_any_way_is_a_yes_and_shows_when_it_opens() {
-        for way in [
-            "to them",
-            "to their group",
-            "into a group with access",
-            "by a yes",
+    async fn getting_in_any_way_is_a_yes_and_is_told_once() {
+        for (way, is_known) in [
+            ("to them", true),
+            ("to their group", true),
+            ("into a group with access", true),
+            ("by a yes", true),
+            ("to them", false),
+            ("to their group", false),
+            ("into a group with access", false),
         ] {
             let fixture = Fixture::create().await;
             let (store, database, a) = (&fixture.store, &fixture.database, &fixture.a);
@@ -1134,6 +1235,10 @@ mod tests {
             let mut all = waiting(&fixture, a).await;
             assert_eq!(all.len(), 2, "{way}");
             let theirs = all.pop().unwrap();
+            if !is_known {
+                database.run("DELETE FROM access_requests").await;
+            }
+            assert_eq!(answers(&fixture).await, "", "{way}");
             let (app_ref, member) = (Ref::Id(app), a.member.membership);
             let to = |to: Holder<_, _>| (app_ref.clone(), to);
             match way {
@@ -1165,16 +1270,32 @@ mod tests {
                     assert_eq!((request.id, grant.unwrap().app.id), (theirs.id, app));
                 }
             }
-            let left = one(&fixture, a).await;
-            assert_eq!(left.person.id, a.shared.membership, "{way}");
-            // It opens, so it is with their apps.
-            assert_eq!(state(&fixture, &a.member).await, None, "{way}");
-            // Before they looked it is taken again: nobody tells them that there was a yes.
+            if is_known {
+                let left = one(&fixture, a).await;
+                assert_eq!(left.person.id, a.shared.membership, "{way}");
+            }
+            assert_eq!(state(&fixture, &a.member).await, SAID_YES, "{way}");
+            assert_eq!(answers(&fixture).await, "member", "{way}");
+            // To give it in another way as well is not another answer.
+            let again = format!(
+                "INSERT INTO access (id, organization_id, app_id, membership_id, role_id)
+                SELECT gen_random_uuid(), '{0}', '{app}', '{member}', NULL
+                WHERE NOT EXISTS (SELECT FROM access WHERE app_id = '{app}' AND membership_id = '{member}');
+                INSERT INTO access (id, organization_id, app_id, group_id)
+                SELECT gen_random_uuid(), '{0}', '{app}', '{1}'
+                WHERE NOT EXISTS (SELECT FROM access WHERE app_id = '{app}' AND group_id = '{1}')",
+                a.organization, a.group
+            );
+            database.run(again).await;
+            assert_eq!(answers(&fixture).await, "member", "{way}");
+            // It is taken again. It does not say that it is open, nor that they wait: nobody sees them wait.
             let taken = format!(
                 "DELETE FROM access WHERE app_id = '{app}' AND organization_id = '{}'",
                 a.organization
             );
             database.run(taken).await;
+            assert_eq!(state(&fixture, &a.member).await, None, "{way}");
+            ask(&fixture, &a.member, app, now()).await;
             assert_eq!(state(&fixture, &a.member).await, WAITS, "{way}");
             // Once they were in, there is nothing left that they wait for.
             let given = format!(
@@ -1191,6 +1312,207 @@ mod tests {
             database.run(given).await;
             assert_eq!(state(&fixture, &a.member).await, None, "{way}");
             assert_eq!(state(&fixture, &a.shared).await, WAITS, "{way}");
+        }
+    }
+
+    /// A yes stands for a week, and only for whoever still waited for it.
+    #[tokio::test]
+    async fn a_yes_stands_for_seven_days() {
+        let fixture = Fixture::create().await;
+        let (database, a) = (&fixture.database, &fixture.a);
+        let app = payroll(&fixture).await;
+        let give = format!(
+            "INSERT INTO access (id, organization_id, app_id, membership_id)
+            VALUES (gen_random_uuid(), '{}', '{app}', '{}')",
+            a.organization, a.member.membership
+        );
+        let earlier = |interval: &str| {
+            format!(
+                "SET session_replication_role = replica;
+                UPDATE asked_access SET created_at = created_at - interval '{interval}',
+                    expires_at = expires_at - interval '{interval}', yes_at = yes_at - interval '{interval}'"
+            )
+        };
+        ask(&fixture, &a.member, app, now()).await;
+        // On the last day that they wait.
+        database.run(earlier("29 days 23 hours")).await;
+        database.run(give.clone()).await;
+        assert_eq!(state(&fixture, &a.member).await, SAID_YES);
+        database.run(earlier("6 days 23 hours")).await;
+        assert_eq!(state(&fixture, &a.member).await, SAID_YES);
+        fixture.store.remove_expired().await.unwrap();
+        assert_eq!(state(&fixture, &a.member).await, SAID_YES);
+        database.run(earlier("2 hours")).await;
+        assert_eq!(state(&fixture, &a.member).await, None);
+
+        // After a no, or when nobody answered in time, it is no answer any more.
+        for (over, was) in [
+            ("answered_at = now()", "a no"),
+            (
+                "created_at = now() - interval '30 days', expires_at = now() + interval '7 days'",
+                "unanswered",
+            ),
+        ] {
+            let again =
+                "DELETE FROM asked_access; DELETE FROM jobs; DELETE FROM access WHERE app_id =";
+            database.run(format!("{again} '{app}'")).await;
+            ask(&fixture, &a.member, app, now()).await;
+            let over = format!("UPDATE asked_access SET {over}");
+            database
+                .run(format!("SET session_replication_role = replica; {over}"))
+                .await;
+            assert!(state(&fixture, &a.member).await.is_some(), "{was}");
+            database.run(give.clone()).await;
+            assert_eq!(state(&fixture, &a.member).await, None, "{was}");
+            assert_eq!(answers(&fixture).await, "", "{was}");
+        }
+    }
+
+    /// The letter says what the page says at that moment, and goes only to an address that is theirs.
+    #[tokio::test]
+    async fn the_letter_with_the_answer_says_what_the_page_does() {
+        let fixture = Fixture::create().await;
+        let (store, database, a) = (&fixture.store, &fixture.database, &fixture.a);
+        let app = payroll(&fixture).await;
+        let (person, member) = (a.member.person.as_uuid(), a.member.membership);
+        let tell = async || {
+            let asked = "SELECT coalesce(min(id::text), '') FROM asked_access";
+            let asked = database.value(asked).await;
+            let asked = asked.parse().unwrap_or_else(|_| AskedId::new());
+            let told = store.answer_to_tell(a.organization, member, asked, now());
+            told.await.unwrap()
+        };
+        let run = async |sql: String| {
+            let sql = format!("SET session_replication_role = replica; {sql}");
+            database.run(sql).await;
+        };
+        let has = |address: &str| {
+            format!(
+                "UPDATE memberships SET address = '{address}', changed_at = now() WHERE id = '{member}'"
+            )
+        };
+        run(has("member-a@example.com")).await;
+        ask(&fixture, &a.member, app, now()).await;
+        pass_on(&fixture, now()).await;
+        assert_eq!(tell().await, None);
+        let by = Acting::operator(a.organization);
+        let request = one(&fixture, a).await.id;
+        let done = store.answer_access_request(&by, request, &YES, now());
+        done.await.unwrap();
+        // What it is called now is nothing that they were told.
+        run("UPDATE apps SET title = 'Wages' WHERE name = 'payroll'".to_owned()).await;
+        let yes = AnswerToTell {
+            to: "member-a@example.com".to_owned(),
+            name: "member".to_owned(),
+            app: "Payroll".to_owned(),
+            said: Said::Yes,
+        };
+        assert_eq!(tell().await, Some(yes.clone()));
+
+        // One that somebody typed for them may be a stranger's, and so may another person's.
+        for address in ["typed@example.com", "admin-a@example.com"] {
+            run(has(address)).await;
+            assert_eq!(tell().await, None, "{address}");
+        }
+        run(has("member-a@example.com")).await;
+        let disabled =
+            |at: &str| format!("UPDATE people SET disabled_at = {at} WHERE id = '{person}'");
+        let ended =
+            |at: &str| format!("UPDATE memberships SET ended_at = {at} WHERE id = '{member}'");
+        let off = |at: &str| format!("UPDATE apps SET disabled_at = {at} WHERE id = '{app}'");
+        for change in [&disabled as &dyn Fn(&str) -> String, &ended, &off] {
+            run(change("now()")).await;
+            assert_eq!(tell().await, None, "{}", change("now()"));
+            run(change("NULL")).await;
+            assert_eq!(tell().await, Some(yes.clone()), "{}", change("NULL"));
+        }
+        run(format!("DELETE FROM access WHERE app_id = '{app}'")).await;
+        assert_eq!(tell().await, None);
+
+        for (reason, with_a_reason) in [(None, false), (Some("Not now."), true)] {
+            database
+                .run("DELETE FROM asked_access; DELETE FROM jobs")
+                .await;
+            ask(&fixture, &a.member, app, now()).await;
+            pass_on(&fixture, now()).await;
+            let request = one(&fixture, a).await.id;
+            let answer = Answer::No {
+                reason: reason.map(str::to_owned),
+            };
+            let done = store.answer_access_request(&by, request, &answer, now());
+            done.await.unwrap();
+            assert_eq!(answers(&fixture).await, "member");
+            let said = Said::No { with_a_reason };
+            assert_eq!(
+                tell().await,
+                Some(AnswerToTell {
+                    said,
+                    ..yes.clone()
+                })
+            );
+        }
+    }
+
+    /// Only the functions of migration 0037 go by this name, and it opens nothing more than they need.
+    #[tokio::test]
+    async fn the_scope_that_notes_a_yes_may_do_no_more_than_that() {
+        let fixture = Fixture::create().await;
+        assert!(
+            System::ALL
+                .iter()
+                .all(|purpose| purpose.name() != "answering")
+        );
+        let policies =
+            "SELECT string_agg(concat_ws(' ', tablename, cmd), ', ' ORDER BY tablename, cmd)
+            FROM pg_policies WHERE schemaname = 'hallkeep'
+                AND coalesce(qual, '') || coalesce(with_check, '') LIKE '%answering%'";
+        assert_eq!(
+            fixture.database.value(policies).await,
+            "asked_access SELECT, asked_access UPDATE"
+        );
+        // Nor is it left on after them: whoever gave access goes on as their organization.
+        let app = payroll(&fixture).await;
+        ask(&fixture, &fixture.a.member, app, now()).await;
+        let (own, member) = (fixture.a.organization, fixture.a.member.membership);
+        let mut tx = fixture
+            .store
+            .begin(InOrganization::from(own))
+            .await
+            .unwrap();
+        for (what, noted) in [
+            (
+                format!(
+                    "INSERT INTO access (id, organization_id, app_id, membership_id)
+                    VALUES (gen_random_uuid(), '{own}', '{app}', '{member}')"
+                ),
+                1,
+            ),
+            (
+                format!(
+                    "INSERT INTO access (id, organization_id, app_id, group_id)
+                    VALUES (gen_random_uuid(), '{own}', '{app}', '{}')",
+                    fixture.a.group
+                ),
+                1,
+            ),
+            (
+                format!(
+                    "INSERT INTO group_members (organization_id, group_id, membership_id)
+                    VALUES ('{own}', '{}', '{}')",
+                    fixture.a.group, fixture.a.admin.membership
+                ),
+                1,
+            ),
+        ] {
+            let what = sqlx::AssertSqlSafe(what);
+            tx.connection().execute(what).await.unwrap();
+            let count = "SELECT (SELECT count(*) FROM jobs WHERE kind = 'tell_answer'),
+                (SELECT count(*) FROM asked_access)";
+            let seen: (i64, i64) = sqlx::query_as(count)
+                .fetch_one(tx.connection())
+                .await
+                .unwrap();
+            assert_eq!(seen, (noted, 0));
         }
     }
 
@@ -1265,7 +1587,38 @@ mod tests {
             } else {
                 reason == "Nor here."
             });
+            // One letter, from the one that said the last no.
+            let letter = "SELECT string_agg(organization_id::text, ' ') FROM jobs WHERE kind = 'tell_answer'";
+            let from = database.value(letter).await;
+            let last = b.organization.to_string();
+            assert!(
+                from == last || at_once && from == a.organization.to_string(),
+                "{from}"
+            );
+            database.run("DELETE FROM jobs").await;
         }
+    }
+
+    /// One yes is enough. What another organization says after it changes nothing.
+    #[tokio::test]
+    async fn a_no_after_a_yes_elsewhere_is_no_answer() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let app = payroll(&fixture).await;
+        fixture.open_app(app, a.organization, b.organization).await;
+        ask(&fixture, &a.shared, app, now()).await;
+        pass_on(&fixture, now()).await;
+        let (here, there) = (one(&fixture, a).await.id, one(&fixture, b).await.id);
+        let at_a = Acting::operator(a.organization);
+        let done = store.answer_access_request(&at_a, here, &YES, now());
+        done.await.unwrap();
+        assert_eq!(state(&fixture, &a.shared).await, SAID_YES);
+        let at_b = Acting::operator(b.organization);
+        let answer = no("Not here.");
+        let done = store.answer_access_request(&at_b, there, &answer, now());
+        done.await.unwrap();
+        assert_eq!(state(&fixture, &a.shared).await, SAID_YES);
+        assert_eq!(answers(&fixture).await, "shared");
     }
 
     #[tokio::test]
@@ -1485,6 +1838,11 @@ mod tests {
             let rows = "SELECT count(*) FROM access_requests";
             let rows = fixture.database.value(rows).await;
             assert_eq!(rows, left.to_string(), "{what}");
+            // And whoever was let in meanwhile hears that.
+            if what.starts_with("to") {
+                assert_eq!(state(&fixture, &a.member).await, SAID_YES, "{what}");
+                assert_eq!(answers(&fixture).await, "member", "{what}");
+            }
         }
     }
 
@@ -1520,7 +1878,7 @@ mod tests {
         let done = store.answer_access_request(&by, id, &answer, now()).await;
         let grant = done.unwrap().1.unwrap();
         assert!(matches!(grant.to, Holder::Group(group) if group.id == a.group));
-        assert_eq!(state(&fixture, &a.member).await, None);
+        assert_eq!(state(&fixture, &a.member).await, SAID_YES);
     }
 
     /// Thousands wait in other organizations. Nothing that is done here goes through those, whatever Postgres
@@ -1560,6 +1918,8 @@ mod tests {
                 "the list",
                 "a no",
                 "a grant",
+                "a group",
+                "the letter",
             ] {
                 // A grant answers another one, who asked too.
                 let who = if what == "a grant" {
@@ -1596,6 +1956,15 @@ mod tests {
                     "a no" => {
                         let done = store.answer_access_request(&by, id, &answer, now());
                         done.await.unwrap();
+                    }
+                    "a group" => {
+                        // It has access to another app.
+                        let (group, admin) = (Ref::Id(a.group), a.admin.membership);
+                        drop(store.add_to_group(&by, &group, admin).await.unwrap());
+                    }
+                    "the letter" => {
+                        let told = store.answer_to_tell(own, who, AskedId::new(), now());
+                        assert_eq!(told.await.unwrap(), None);
                     }
                     _ => {
                         let to = Holder::Person(who);
@@ -1680,23 +2049,38 @@ mod tests {
                 INSERT INTO access_requests (id, organization_id, app_id, membership_id, person_id,
                     created_at, expires_at)
                 SELECT uuidv7(), '{own}', '{app}', id, id, now(), now() + interval '30 days' FROM one;
+                INSERT INTO asked_access (person_id, app_id, id, app_title, created_at, expires_at)
+                SELECT id, '{app}', uuidv7(), 'Payroll', now(), now() + interval '37 days' FROM one;
+                INSERT INTO memberships (id, organization_id, person_id, name, address)
+                SELECT id, '{own}', id, 'Kim ' || n, 'kim' || n || '@example.com' FROM one;
                 INSERT INTO group_members (organization_id, group_id, membership_id)
                 SELECT '{own}', '{group}', id FROM one WHERE n % 2 = 0"
             );
             fixture.database.run(many).await;
             fixture.count_as(0, pages, of_indexes).await;
-            let before = fixture.all_read_of("group_members").await;
+            const TABLES: [&str; 3] = ["group_members", "memberships", "asked_access"];
+            let mut before = Vec::new();
+            for table in TABLES {
+                before.push(fixture.all_read_of(table).await);
+            }
             let (by, app) = (Acting::operator(own), Ref::Id(app));
             let to = Holder::Group(Ref::Id(group));
             let given = fixture.store.grant(&by, &app, &to, None, None, now());
             drop(given.await.unwrap());
-            let read = fixture.all_read_of("group_members").await - before;
-            assert!(
-                read < MANY * 10,
-                "it reads {read}, where Postgres counted {pages} pages"
-            );
-            let left = "SELECT count(*) FROM access_requests";
-            assert_eq!(fixture.database.value(left).await, (MANY / 2).to_string());
+            for (table, before) in TABLES.into_iter().zip(before) {
+                let read = fixture.all_read_of(table).await - before;
+                assert!(
+                    read < MANY * 10,
+                    "it reads {read} of {table}, where Postgres counted {pages} pages"
+                );
+            }
+            for left in [
+                "SELECT count(*) FROM access_requests",
+                "SELECT count(*) FROM asked_access WHERE yes_at IS NULL",
+                "SELECT count(*) FROM jobs WHERE kind = 'tell_answer'",
+            ] {
+                assert_eq!(fixture.database.value(left).await, (MANY / 2).to_string());
+            }
         }
     }
 

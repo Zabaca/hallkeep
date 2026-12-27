@@ -21,15 +21,18 @@ pub const MOST_ASKED_FOR: usize = 10;
 pub const ASKING_LASTS: Duration = Duration::days(30);
 /// How long after a no they can ask for the same app again.
 pub const ASKED_AGAIN_FROM: Duration = Duration::days(7);
+/// For how long a yes stands on their pages when they do not open the app. Migration 0037 rests on it that this is
+/// not longer than [`ASKED_AGAIN_FROM`].
+pub const YES_STANDS: Duration = Duration::days(7);
 /// How many letters the few words can have, those of whoever asks and those of a no.
 pub const FEW_WORDS: usize = 300;
 /// How many admins get the letter that somebody waits. The others see it in the console.
 pub const ADMINS_TOLD: i64 = 20;
 
-/// Something that a person asked for, as they see it. It is made of what they did and of an admin's no, and of
-/// nothing else. That nobody can say yes, that they left, that the app was removed, was closed to their
-/// organization or is called something else now, and that somebody gave them access and took it again: none of
-/// it shows here.
+/// Something that a person asked for, as they see it. It is made of what they did and of the answer, and of
+/// nothing else. That nobody can say yes, that they left, and that the app was removed, was closed to their
+/// organization or is called something else now: none of it shows here. A yes is only here while the app is open
+/// to them, and when it was taken again nothing is left, so that they can ask anew.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AskedFor {
     pub id: AskedId,
@@ -38,6 +41,8 @@ pub struct AskedFor {
     pub title: String,
     pub asked_at: OffsetDateTime,
     pub no: Option<No>,
+    /// When they were given access while they waited, by whoever gave it and whichever way.
+    pub yes: Option<OffsetDateTime>,
 }
 
 /// The answer no. When several organizations could have said yes, it is there once each of them has not.
@@ -59,10 +64,15 @@ pub enum AskedState {
         /// From when they can ask again. None when they can.
         again_from: Option<OffsetDateTime>,
     },
+    /// It is open to them, and they have not opened it since.
+    Yes,
 }
 
 impl AskedFor {
     pub fn state(&self, now: OffsetDateTime) -> AskedState {
+        if self.yes.is_some() {
+            return AskedState::Yes;
+        }
         if let Some(no) = &self.no {
             let again_from = no.at + ASKED_AGAIN_FROM;
             return AskedState::No {
@@ -81,7 +91,9 @@ impl AskedState {
     /// Whether this app can be asked for, if there are not too many already.
     pub fn is_open(&self) -> bool {
         match self {
-            Self::Never | Self::Unanswered => true,
+            // Whoever is turned away nevertheless came through another organization than the one that it is
+            // open to.
+            Self::Never | Self::Unanswered | Self::Yes => true,
             Self::Waits => false,
             Self::No { again_from } => again_from.is_none(),
         }
@@ -188,9 +200,30 @@ pub struct ToTell {
     pub waiting: u64,
 }
 
+/// Who gets the letter with the answer, and what it says. It says no more than their pages do: which organization
+/// answered is not in it, nor is that there were others.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AnswerToTell {
+    /// The address that the organization has for them, which they have shown to be theirs.
+    pub to: String,
+    pub name: String,
+    /// What the app was called when they asked.
+    pub app: String,
+    pub said: Said,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Said {
+    Yes,
+    /// The reason is on their page: it is in the words of an admin, and a letter of Hallkeep's is believed.
+    No {
+        with_a_reason: bool,
+    },
+}
+
 /// What the sign-in pages need of the database for it.
 pub trait Asks: Storage {
-    /// What this person asked for and has not got, the newest first.
+    /// What this person asked for and has not opened, the newest first.
     fn asked_for(
         &self,
         person: PersonId,
@@ -257,6 +290,16 @@ pub trait PassesOn: Storage {
         admin: MembershipId,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Option<ToTell>, Self::Error>> + Send;
+
+    /// None when their page does not have this answer any more, since they opened the app or it was taken
+    /// again; and when nothing shows that the address which the organization has for them is theirs.
+    fn answer_to_tell(
+        &self,
+        organization: OrganizationId,
+        member: MembershipId,
+        asked: AskedId,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Option<AnswerToTell>, Self::Error>> + Send;
 }
 
 #[cfg(test)]
@@ -270,6 +313,7 @@ mod tests {
             title: "Payroll".to_owned(),
             asked_at,
             no: no.map(|at| No { at, reason: None }),
+            yes: None,
         }
     }
 

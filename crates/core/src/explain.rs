@@ -1167,7 +1167,7 @@ mod tests {
         let opened = Event::AppOpened {
             app: app(),
             scopes: Vec::new(),
-            without: Vec::new(),
+            email: None,
             sign_in: None,
             with: Vec::new(),
         };
