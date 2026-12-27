@@ -5,8 +5,8 @@ use std::collections::HashMap;
 
 use hallkeep_core::{
     Actor, AppId, Event, FullySignedIn, Home, Installation, IssuerId, LINK_LASTS, MembershipId,
-    Mention, Named, NewInstallation, NewPasskey, OrganizationId, PersonId, Refused, Role, RoleId,
-    Session, SignInRefusal, SignIns,
+    Mention, Named, NewInstallation, NewPasskey, OrganizationId, Outage, PersonId, Refused, Role,
+    RoleId, Session, SignInRefusal, SignIns, Storage,
 };
 use sqlx::Row;
 use time::OffsetDateTime;
@@ -314,7 +314,10 @@ impl SignIns for Store {
 /// What goes when its time is over, a thousand at a time where there can be many. What hangs on others
 /// is before them.
 ///
-/// What is found first is an array and no `IN`, for the reason that `remove` in `waiting` has.
+/// What is found first is an array and no `IN`, for the reason that `remove` in `waiting` has. And what
+/// is asked of each row says after `WHERE` only by what it is found, and all else in `bool_or`. By an old
+/// count any other index would seem as good, such as that of when something is over, and a join of all
+/// with all as good as a question for each.
 const EXPIRED: [&str; 21] = [
     "DELETE FROM setup_links WHERE expires_at < now()",
     "DELETE FROM recovery_links WHERE expires_at < now()",
@@ -358,12 +361,11 @@ const EXPIRED: [&str; 21] = [
     "DELETE FROM app_sessions WHERE id = ANY (ARRAY(
         SELECT s.id FROM app_sessions s
         WHERE s.ended_at IS NULL AND s.created_at < now() - interval '30 days'
-            AND (s.session_id IS NULL OR EXISTS (
-                SELECT FROM sessions o WHERE o.id = s.session_id AND o.expires_at < now()))
-            AND NOT EXISTS (
-                SELECT FROM refresh_tokens t WHERE t.app_session_id = s.id
-                    AND t.used_at IS NULL AND t.revoked_at IS NULL AND t.expires_at > now())
-            AND NOT EXISTS (SELECT FROM front_sessions f WHERE f.app_session_id = s.id)
+            AND (s.session_id IS NULL OR (
+                SELECT bool_or(o.expires_at < now()) FROM sessions o WHERE o.id = s.session_id))
+            AND (SELECT bool_or(t.used_at IS NULL AND t.revoked_at IS NULL AND t.expires_at > now())
+                FROM refresh_tokens t WHERE t.app_session_id = s.id) IS NOT TRUE
+            AND (SELECT count(*) FROM front_sessions f WHERE f.app_session_id = s.id) = 0
         ORDER BY s.created_at LIMIT 1000))",
     // Its policy says when nothing that came of one can still be in use. One that was never used goes
     // with its sign-in, because it is how that is known.
@@ -372,8 +374,8 @@ const EXPIRED: [&str; 21] = [
         ORDER BY expires_at LIMIT 1000))",
     // Its policy keeps those that a sign-in still hangs on.
     "DELETE FROM sessions WHERE id = ANY (ARRAY(
-        SELECT o.id FROM sessions o WHERE o.expires_at < now() AND NOT EXISTS (
-            SELECT FROM app_sessions s WHERE s.session_id = o.id AND s.ended_at IS NULL)
+        SELECT o.id FROM sessions o WHERE o.expires_at < now() AND (
+            SELECT bool_or(s.ended_at IS NULL) FROM app_sessions s WHERE s.session_id = o.id) IS NOT TRUE
         ORDER BY o.expires_at LIMIT 1000))",
 ];
 
@@ -447,28 +449,56 @@ impl Store {
     }
 
     /// Removes links, passkey steps, requests, codes, sessions, sign-ins to apps and what was created
-    /// once, when their time is over, and says how many.
+    /// once, when their time is over, and says how many. What cannot be removed keeps the rest from
+    /// nothing, and what was wrong first is said at the end.
     pub async fn remove_expired(&self) -> Result<u64> {
         // 10b. What is over goes also when this fails.
-        let noted = self.note_refused().await;
+        let mut failed = self.note_refused().await.err();
         let mut removed = 0;
         for sql in EXPIRED {
-            // Each time in a transaction of its own, so that nobody waits for long behind it. What is
-            // more than a hundred of them goes the next time.
-            for _ in 0..100 {
-                let portion = self.system(System::Upkeep, |mut tx| async move {
-                    let gone = sqlx::query(sql).execute(tx.connection()).await?;
-                    Ok((tx, gone.rows_affected()))
-                });
-                let portion = portion.await?;
-                removed += portion;
-                if portion != 1000 {
-                    break;
+            match self.remove_all(sql, &mut removed).await {
+                Ok(()) => {}
+                // Without a database each of the others would only wait as well.
+                Err(error) if matches!(Self::outage(&error), Some(Outage::Away)) => {
+                    return Err(failed.unwrap_or(error));
+                }
+                Err(error) => {
+                    let what = sql.split_whitespace().nth(2);
+                    tracing::warn!(
+                        code = error.code(),
+                        what,
+                        "Not all that is over was removed."
+                    );
+                    failed.get_or_insert(error);
                 }
             }
         }
-        removed += self.remove_kept_hosts().await?;
-        noted.map(|()| removed)
+        match self.remove_kept_hosts().await {
+            Ok(hosts) => removed += hosts,
+            Err(error) => _ = failed.get_or_insert(error),
+        }
+        failed.map_or(Ok(removed), Err)
+    }
+
+    /// Each time in a transaction of its own, so that nobody waits for long behind it. What is more than
+    /// a hundred of them goes the next time.
+    async fn remove_all(&self, sql: &'static str, removed: &mut u64) -> Result<()> {
+        for _ in 0..100 {
+            let portion = self.system(System::Upkeep, |mut tx| async move {
+                // Where Postgres expects much, it compiles a statement first, which takes longer than doing it.
+                sqlx::query("SELECT set_config('jit', 'off', true)")
+                    .execute(tx.connection())
+                    .await?;
+                let gone = sqlx::query(sql).execute(tx.connection()).await?;
+                Ok((tx, gone.rows_affected()))
+            });
+            let portion = portion.await?;
+            *removed += portion;
+            if portion != 1000 {
+                break;
+            }
+        }
+        Ok(())
     }
 
     /// 15b. Whoever runs the installation kept these for somebody, and has to hear that nobody took them.
@@ -1351,10 +1381,6 @@ mod tests {
 
     /// Postgres can have counted when there was nothing. Upkeep then reads what is over a few times, and
     /// not once more for each row.
-    ///
-    /// Sessions go on here. The policy for removing one asks whether a sign-in still hangs on it, and with
-    /// an old count Postgres can look that up in a wrong index, once for each. That is over when it has
-    /// counted anew, and no stranger causes it.
     #[tokio::test]
     async fn upkeep_reads_no_table_again_and_again_whatever_postgres_counted() {
         const MANY: u32 = 1_500;
@@ -1375,6 +1401,7 @@ mod tests {
                 "removed_apps SET removed_at",
                 "refresh_tokens SET expires_at",
                 "auth_codes SET expires_at",
+                "sessions SET expires_at",
                 "app_sessions SET ended_at",
             ] {
                 let over = format!("UPDATE {one} = now() - interval '60 days'");
@@ -1389,5 +1416,101 @@ mod tests {
             let most = 200 * MANY as usize;
             assert!(read < most, "counted on {pages} pages: {read}");
         }
+    }
+
+    /// On a Monday many sessions are over, and many sign-ins of others are open. Whether one hangs on a
+    /// session is looked up for each, and all that are open are not gone through each time.
+    #[tokio::test]
+    async fn upkeep_does_not_go_through_all_open_sign_ins_for_each_session() {
+        const MANY: usize = 600;
+        for (pages, of_indexes, people) in [(0, 2, 0), (500, 200, 0), (500, 2, 100_000)] {
+            let mut fixture = Fixture::create().await;
+            fixture
+                .database
+                .run(format!(
+                    "SET session_replication_role = replica;
+                    INSERT INTO sessions (id, person_id, cookie_hash, expires_at)
+                    SELECT uuidv7(), person_id, sha256(n::text::bytea),
+                        now() + CASE WHEN n > {MANY} THEN interval '1 day' ELSE '-1 hour' END
+                    FROM (SELECT * FROM sessions LIMIT 1) one, generate_series(1, 2 * {MANY}) n;
+                    INSERT INTO app_sessions (id, organization_id, app_id, membership_id, person_id,
+                        session_id, issuer_id, auth_time, methods)
+                    SELECT uuidv7(), a.organization_id, a.app_id, a.membership_id, a.person_id, s.id,
+                        a.issuer_id, a.auth_time, a.methods
+                    FROM (SELECT * FROM app_sessions LIMIT 1) a, sessions s
+                    WHERE s.expires_at > now()"
+                ))
+                .await;
+            fixture.count_as(0, pages, of_indexes).await;
+            let more = format!(
+                "SELECT pg_restore_relation_stats('schemaname', 'hallkeep', 'relname', 'people',
+                    'relpages', 1, 'reltuples', {people}::real)"
+            );
+            fixture.database.run(more).await;
+            let before = fixture.all_read().await;
+            assert_eq!(fixture.store.remove_expired().await, Ok(MANY as u64));
+            let read = fixture.all_read().await - before;
+            assert!(read < 50 * MANY, "counted on {pages} pages: {read}");
+        }
+    }
+
+    /// Nobody ended these sign-ins, and what each hangs on is looked up by itself, whatever was counted.
+    #[tokio::test]
+    async fn upkeep_looks_once_for_each_sign_in_that_nobody_ended() {
+        const MANY: usize = 1_200;
+        for (pages, of_indexes) in [(0, 2), (500, 200)] {
+            let mut fixture = Fixture::create().await;
+            fixture
+                .database
+                .run(format!(
+                    "SET session_replication_role = replica;
+                    UPDATE refresh_tokens SET used_at = NULL, revoked_at = NULL;
+                    CREATE TABLE public.token AS SELECT * FROM refresh_tokens LIMIT 1;
+                    INSERT INTO sessions (id, person_id, cookie_hash, expires_at)
+                    SELECT md5('s' || n)::uuid, person_id, sha256(n::text::bytea),
+                        now() + CASE WHEN n % 2 = 0 THEN interval '1 day' ELSE '-1 hour' END
+                    FROM (SELECT * FROM sessions LIMIT 1) one, generate_series(1, {MANY}) n;
+                    INSERT INTO app_sessions (id, organization_id, app_id, membership_id, person_id,
+                        session_id, issuer_id, auth_time, methods, created_at)
+                    SELECT md5('a' || n)::uuid, organization_id, app_id, membership_id, person_id,
+                        md5('s' || n)::uuid, issuer_id, auth_time, methods, now() - interval '40 days'
+                    FROM (SELECT * FROM app_sessions LIMIT 1) one, generate_series(1, {MANY}) n;
+                    INSERT INTO refresh_tokens
+                    SELECT (jsonb_populate_record(t, jsonb_build_object(
+                        'hash', sha256(n::text::bytea), 'app_session_id', md5('a' || n)::uuid,
+                        'expires_at', now() + CASE WHEN n % 3 = 0 THEN interval '1 day' ELSE '-1 hour' END
+                    ))).* FROM public.token t, generate_series(1, {MANY}) n"
+                ))
+                .await;
+            fixture.count_as(0, pages, of_indexes).await;
+            let before = fixture.all_read().await;
+            fixture.store.remove_expired().await.unwrap();
+            let read = fixture.all_read().await - before;
+            assert!(read < 100 * MANY, "counted on {pages} pages: {read}");
+            // Those stay whose session goes on, and those with a token that works.
+            let left = "SELECT count(*) FROM app_sessions a, generate_series(1, 1200) n
+                WHERE a.id = md5('a' || n)::uuid AND n % 2 <> 0 AND n % 3 <> 0";
+            assert_eq!(fixture.database.value(left).await, "0");
+            let kept = "SELECT count(*) FROM app_sessions a, generate_series(1, 1200) n
+                WHERE a.id = md5('a' || n)::uuid";
+            assert_eq!(fixture.database.value(kept).await, "800");
+        }
+    }
+
+    /// Each has little to do with the others, and there are twenty.
+    #[tokio::test]
+    async fn what_cannot_be_removed_keeps_nothing_else_from_being_removed() {
+        let fixture = Fixture::create().await;
+        let over = "UPDATE setup_links SET expires_at = now() - interval '1 hour';
+            UPDATE pending_requests SET expires_at = now() - interval '1 hour';
+            CREATE FUNCTION public.refuses() RETURNS trigger LANGUAGE plpgsql AS
+                $$ BEGIN RAISE EXCEPTION 'no'; END $$;
+            CREATE TRIGGER refuses BEFORE DELETE ON setup_links
+                FOR EACH ROW EXECUTE FUNCTION public.refuses()";
+        fixture.database.run(over).await;
+        let removed = fixture.store.remove_expired().await;
+        assert!(matches!(removed, Err(Error::Refused { .. })), "{removed:?}");
+        let left = "SELECT (SELECT count(*) FROM setup_links) || ' ' || (SELECT count(*) FROM pending_requests)";
+        assert_eq!(fixture.database.value(left).await, "1 0");
     }
 }

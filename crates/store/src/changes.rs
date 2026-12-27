@@ -448,3 +448,38 @@ async fn every_change_there_is_is_among_them() {
     made.dedup();
     assert_eq!(made, there);
 }
+
+/// What a change finds first is an array, `WHERE id = ANY (ARRAY(SELECT ...))`. With `WHERE id IN (SELECT`
+/// Postgres can ask that again for each row, when it counted few of them last. That took 15 seconds, and
+/// where it finds only so many it changed more: each time it asks, those that it has are passed over.
+#[test]
+fn no_change_finds_its_rows_with_in() {
+    let finds = |code: &str| {
+        let mut after = code.split("WHERE ").skip(1);
+        after.any(|rest| {
+            let mut words = rest.split(' ');
+            let is_name = |word: &str| word.chars().all(|c| c.is_ascii_lowercase() || c == '_');
+            words.next().is_some_and(is_name)
+                && words.next() == Some("IN")
+                && words.next().is_some_and(|word| word.starts_with('('))
+        })
+    };
+    let text = "
+fn one() {
+    \"DELETE FROM jobs WHERE id IN (
+        SELECT\"
+}
+fn two() {
+    \"WHERE id = ANY (ARRAY(SELECT id FROM jobs WHERE (id, a) IN (SELECT\"
+}
+";
+    assert_eq!(functions_with(text, finds), ["one"]);
+    let there = in_all_files(
+        &["changes.rs", "walls.rs", "plans/tests.rs"],
+        |file, text| {
+            let names = functions_with(text, finds).into_iter();
+            names.map(|name| format!("{file}::{name}")).collect()
+        },
+    );
+    assert_eq!(there, [""; 0]);
+}

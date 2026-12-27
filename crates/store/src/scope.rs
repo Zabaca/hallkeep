@@ -726,6 +726,10 @@ impl Store {
         W: Fn(Tx<S>) -> F,
         F: Future<Output = Result<(Tx<E>, T)>>,
     {
+        // Somebody unknown has little time for a statement, and a slow moment takes that up as well. So
+        // it is tried once more. What always takes too long does so twice, and no more often.
+        let settings: Settings = scope.into();
+        let mut may_take_long_once = self.limits_for(&settings) == Limits::STRANGER;
         loop {
             let attempt = async {
                 let tx = self.begin_by(deadline, mode, scope).await?;
@@ -735,7 +739,12 @@ impl Store {
             };
             let result = attempt.await;
             let over = Instant::now() >= deadline || !goes_on();
-            if !matches!(result, Err(Error::Unavailable)) || over {
+            let again = match result {
+                Err(Error::Unavailable) => true,
+                Err(Error::TooLong) => std::mem::take(&mut may_take_long_once),
+                _ => false,
+            };
+            if !again || over {
                 return result;
             }
             sleep(Duration::from_millis(100)).await;
@@ -748,6 +757,14 @@ impl Store {
         self.begin_by(deadline, Mode::Changes, scope).await
     }
 
+    fn limits_for(&self, settings: &Settings) -> Limits {
+        let is_unknown = settings.system.is_some_and(System::is_for_strangers);
+        match self.limits {
+            Limits::USUAL if is_unknown => Limits::STRANGER,
+            limits => limits,
+        }
+    }
+
     async fn begin_by<S: Copy + Into<Settings>>(
         &self,
         deadline: Instant,
@@ -757,11 +774,7 @@ impl Store {
         #[cfg(any(test, feature = "testing"))]
         self.begun.fetch_add(1, Ordering::Relaxed);
         let settings: Settings = scope.into();
-        let is_unknown = settings.system.is_some_and(System::is_for_strangers);
-        let limits = match self.limits {
-            Limits::USUAL if is_unknown => Limits::STRANGER,
-            limits => limits,
-        };
+        let limits = self.limits_for(&settings);
         let left = deadline.saturating_duration_since(Instant::now());
         // Nothing would mean no limit.
         let lock_wait = left.clamp(Duration::from_millis(100), limits.lock);
@@ -1369,6 +1382,24 @@ mod tests {
             })
             .await;
         assert_eq!((result, runs.load(SeqCst)), (Err(Error::TooLong), 1));
+    }
+
+    /// A slow moment does not turn a visitor away, and a slow question does not hold a connection for
+    /// long either.
+    #[tokio::test]
+    async fn what_a_stranger_can_cause_is_tried_once_more_when_it_took_too_long() {
+        let fixture = Fixture::create().await;
+        for (slow, came, tries) in [(1, Ok(()), 2), (9, Err(Error::TooLong), 2)] {
+            let runs = &AtomicU32::new(0);
+            let result = fixture.store.system(System::FindApp, |mut tx| async move {
+                if runs.fetch_add(1, SeqCst) < slow {
+                    let slow = "SET LOCAL statement_timeout = 50; SELECT pg_sleep(600)";
+                    tx.connection().execute(slow).await?;
+                }
+                Ok((tx, ()))
+            });
+            assert_eq!((result.await, runs.load(SeqCst)), (came, tries));
+        }
     }
 
     /// Something else holds the name for longer than the caller is to wait.
