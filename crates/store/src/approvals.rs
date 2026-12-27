@@ -1684,4 +1684,4 @@ impl Approvals for Store {
 pub(crate) use tests::every_change;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

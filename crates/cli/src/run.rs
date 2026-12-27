@@ -15,7 +15,7 @@ use crate::problem::{Exit, Problem, with_commands};
 use crate::profiles::{Profile, Profiles};
 use crate::server::{Ask, Server};
 use crate::shown::{flag, items, joined, pairs, table, text, time};
-use crate::{approvals, config_files, explain, front_check, organization, people};
+use crate::{approvals, asking, config_files, explain, front_check, organization, people};
 
 pub(crate) const ALL: usize = usize::MAX;
 
@@ -90,6 +90,7 @@ async fn ask<M: Args>(server: &Server, command: &Command<M>) -> Done {
         Command::Organization(command) => organization::run(server, command).await,
         Command::FrontCheck(command) => front_check::run(server, command).await,
         Command::Approvals(command) => approvals::run(server, command).await,
+        Command::Asking(command) => asking::run(server, command).await,
         Command::Explain(command) => explain::run(server, command).await,
     }
 }

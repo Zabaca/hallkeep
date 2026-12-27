@@ -238,6 +238,9 @@ impl Event {
             | Self::AppRoleRemoved { .. }
             | Self::AppClosedTo { .. }
             | Self::PlanApplied { .. }
+            // Whoever asks is a person, and a no leaves everything as it is.
+            | Self::AccessAsked { .. }
+            | Self::AccessDeclined { .. }
             | Self::ApprovalAsked { .. }
             | Self::ApprovalAnswered { .. }
             | Self::AgentEnded { .. } => None,
@@ -305,6 +308,8 @@ impl Event {
             | Self::InvitationAccepted { member, .. }
             | Self::RecoveryStarted { member }
             | Self::RecoveryStopped { member }
+            | Self::AccessAsked { member, .. }
+            | Self::AccessDeclined { member, .. }
             | Self::RecoveryLinkMade { owner: member } => names.push(person(member)),
             Self::GroupAdded { group: one }
             | Self::GroupChanged { group: one, .. }
@@ -379,6 +384,8 @@ impl Event {
             | Self::FrontCheckChanged { app, .. }
             | Self::ProxyKeyMade { app }
             | Self::HostFreed { app, .. }
+            | Self::AccessAsked { app, .. }
+            | Self::AccessDeclined { app, .. }
             | Self::FrontCheckEnded { app } => Some(app),
             _ => None,
         }
@@ -1339,6 +1346,13 @@ mod tests {
         assert!(secret(&mine).is_within(&apps));
         assert!(!secret(&other).is_within(&apps));
         assert!(!secret(&mine).is_within(&BTreeSet::new()));
+        // Whoever may say yes to somebody who asks for an app may say no as well.
+        let declined = |app: &Mention<AppId>| Event::AccessDeclined {
+            member: who(MembershipId::new()),
+            app: app.clone(),
+        };
+        assert!(declined(&mine).is_within(&apps));
+        assert!(!declined(&other).is_within(&apps));
         let plan = Event::PlanApplied {
             plan: PlanId::new(),
             file: "main".to_owned(),

@@ -123,6 +123,14 @@ id!(
     FirstStepId
 );
 shown_id!(InvitationId);
+shown_id!(
+    /// What a person asked for, as they see it themselves. No organization is shown it.
+    AskedId
+);
+shown_id!(
+    /// Somebody who waits for an app, in one organization.
+    AccessRequestId
+);
 shown_id!(PlanId);
 shown_id!(ApprovalId);
 

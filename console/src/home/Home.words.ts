@@ -10,6 +10,20 @@ export const words = {
     if (n === 0) return "Nothing has happened today";
     return `${numbers[n] ?? n} ${n === 1 ? "thing" : "things"} happened today`;
   },
+  /** Said before what happened, since somebody waits for it. */
+  waiting: (n: number, more: boolean) => {
+    if (more) return `More than ${n} requests wait`;
+    return `${numbers[n] ?? n} ${n === 1 ? "request waits" : "requests wait"}`;
+  },
+  told: {
+    access_asked: "asked for access to {app}",
+    access_declined: "said no to {member}, who asked for access to {app}",
+  },
+  fixes: {
+    access_request_not_found:
+      "Someone else may have answered it, or it is over. Load the page again to see who waits.",
+    own_request: "Ask another admin to answer it.",
+  },
   jobs: "What you can do",
   unverified:
     "No app is told your address yet, because nothing has shown that it is yours. Some apps, Grafana among them, let nobody in without one.",

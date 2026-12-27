@@ -60,7 +60,7 @@ pub(crate) async fn every_change(walk: &mut Walk<'_>) {
     walk.did("end_keys", ended).await;
 }
 
-fn asked_for(risk: Risk) -> Asked {
+pub(crate) fn asked_for(risk: Risk) -> Asked {
     Asked {
         risks: [risk].into(),
         plan: None,
@@ -79,7 +79,7 @@ fn asked_for(risk: Risk) -> Asked {
     }
 }
 
-fn to_ask(asked: Asked) -> ToAsk {
+pub(crate) fn to_ask(asked: Asked) -> ToAsk {
     let mut request_hash = [0; 32];
     request_hash[..16].copy_from_slice(Uuid::now_v7().as_bytes());
     ToAsk {

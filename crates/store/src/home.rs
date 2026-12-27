@@ -42,14 +42,26 @@ impl Tx<AsPerson> {
             });
         }
         let apps: Vec<(String, Option<String>)> = sqlx::query_as(
-            "SELECT a.title::text, a.launch_address FROM apps a
-            WHERE a.disabled_at IS NULL AND EXISTS (
-                SELECT FROM memberships m JOIN access x ON x.organization_id = m.organization_id
-                WHERE m.person_id = $1 AND m.ended_at IS NULL AND x.app_id = a.id
-                    AND m.organization_id = ANY($2)
-                    AND (x.membership_id = m.id OR x.group_id IN (
-                        SELECT i.group_id FROM group_members i
-                        WHERE i.organization_id = m.organization_id AND i.membership_id = m.id)))
+            // From the person to the apps, each looked up for the one before, as in the decision.
+            "SELECT a.title::text, a.launch_address FROM (
+                SELECT DISTINCT way.app_id FROM (
+                    SELECT id, organization_id FROM memberships
+                    WHERE person_id = $1 AND ended_at IS NULL AND organization_id = ANY($2) OFFSET 0) m
+                CROSS JOIN LATERAL (
+                    SELECT app_id FROM access
+                    WHERE organization_id = m.organization_id AND membership_id = m.id
+                    UNION ALL
+                    SELECT x.app_id FROM (
+                        SELECT group_id FROM group_members
+                        WHERE organization_id = m.organization_id AND membership_id = m.id OFFSET 0) i
+                    CROSS JOIN LATERAL (
+                        SELECT app_id FROM access
+                        WHERE organization_id = m.organization_id AND group_id = i.group_id OFFSET 0) x
+                    OFFSET 0) way
+                OFFSET 0) opens
+            CROSS JOIN LATERAL (
+                SELECT id, title, launch_address FROM apps
+                WHERE id = opens.app_id AND disabled_at IS NULL OFFSET 0) a
             ORDER BY lower(a.title), a.id",
         )
         .bind(self.person())

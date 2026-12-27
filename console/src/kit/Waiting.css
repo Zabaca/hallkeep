@@ -5,6 +5,7 @@
 
 /* On the accent, everything is written in the accent's ink. */
 .waiting .name,
+.waiting .help,
 .waiting .soft {
   color: var(--on-accent);
 }
@@ -41,6 +42,10 @@
 .waiting .copy-as[aria-expanded="true"] {
   background: var(--accent-hover);
   color: var(--on-accent);
+}
+.waiting .input {
+  border-color: var(--on-accent);
+  color: var(--ink);
 }
 .waiting :focus-visible {
   outline-color: var(--on-accent);

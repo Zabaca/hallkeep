@@ -30,7 +30,7 @@ const PORTION: i32 = 500;
 const COUNTED_FOR: Duration = Duration::hours(1);
 
 /// The names of [`Work`]. What a later version queued is left to it.
-const KINDS: [&str; 7] = [
+const KINDS: [&str; 9] = [
     "tell_signed_out",
     "end_sign_ins_to_app",
     "end_sign_ins_of_session",
@@ -38,6 +38,8 @@ const KINDS: [&str; 7] = [
     "send_code",
     "send_mail",
     "send_own_mail",
+    "pass_on_asking",
+    "tell_who_waits",
 ];
 
 impl<S> Tx<S> {
@@ -654,7 +656,7 @@ fn job(row: &PgRow, id: JobId, work: Work, line: Line) -> Result<Job, sqlx::Erro
 #[cfg(test)]
 mod tests {
 
-    use hallkeep_core::{ASKED_AGAIN_AFTER, SignedOut};
+    use hallkeep_core::{ASKED_AGAIN_AFTER, AskedId, MembershipId, SignedOut};
 
     use super::*;
     use hallkeep_core::{Acting, Management, Ref};
@@ -1631,6 +1633,12 @@ mod tests {
             Work::SendCode { code: Uuid::nil() },
             Work::SendMail,
             Work::SendOwnMail,
+            Work::PassOnAsking {
+                asked: AskedId::new(),
+            },
+            Work::TellWhoWaits {
+                admin: MembershipId::new(),
+            },
         ] {
             // So that a new one is added here as well.
             match work {
@@ -1640,7 +1648,9 @@ mod tests {
                 | Work::SendRecovery { .. }
                 | Work::SendCode { .. }
                 | Work::SendMail
-                | Work::SendOwnMail => {}
+                | Work::SendOwnMail
+                | Work::PassOnAsking { .. }
+                | Work::TellWhoWaits { .. } => {}
             }
             let stored = serde_json::to_value(&work).unwrap();
             assert!(KINDS.contains(&stored["kind"].as_str().unwrap()));

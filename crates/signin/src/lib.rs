@@ -17,13 +17,14 @@ use axum::extract::DefaultBodyLimit;
 use axum::middleware::{from_fn, from_fn_with_state};
 use axum::routing::{get, post};
 use hallkeep_core::{
-    AccessStorage, Approvals, Approves, Invitations, Means, Sessions, SignIns, Tries, Waiting,
+    AccessStorage, Approvals, Approves, Asks, Invitations, Means, Sessions, SignIns, Tries, Waiting,
 };
 use hallkeep_keys::{KeyRing, KeysNow};
 use tokio::sync::Notify;
 
 mod address;
 mod approvals;
+mod asking;
 mod assets;
 mod hashing;
 mod home;
@@ -62,6 +63,7 @@ pub trait Storage:
     + Means
     + Invitations
     + Approvals
+    + Asks
     + Clone
     + 'static
 {
@@ -76,6 +78,7 @@ impl<S> Storage for S where
         + Means
         + Invitations
         + Approvals
+        + Asks
         + Clone
         + 'static
 {
@@ -119,6 +122,8 @@ pub fn routes<S: Storage>(
         .route("/", get(home::front::<S>))
         .route("/apps", get(home::apps::<S>))
         .route("/no-access", get(home::no_access::<S>))
+        .route("/no-access/ask", post(asking::ask::<S>))
+        .route("/apps/ask", post(asking::ask_again::<S>))
         .route(
             "/sign-in",
             get(sign_in::page::<S>).post(sign_in::page_again::<S>),

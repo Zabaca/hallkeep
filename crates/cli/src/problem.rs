@@ -420,6 +420,8 @@ fn command_for(request: &str) -> Option<String> {
             format!("hallkeep audit --kind {}", asked.split_once('=')?.1)
         }
         ("GET", ["access"]) => "hallkeep access list".to_owned(),
+        ("GET", ["access-requests"]) => "hallkeep access-request list".to_owned(),
+        ("GET", ["audit-log"]) => "hallkeep audit".to_owned(),
         ("GET", ["people", person]) => format!("hallkeep person show {person}"),
         ("GET", ["people", person, "departure?before=true"]) => {
             format!("hallkeep person departure {person} --before")

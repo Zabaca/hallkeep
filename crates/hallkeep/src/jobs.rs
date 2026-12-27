@@ -13,7 +13,7 @@ use std::fmt::Display;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use hallkeep_core::{Doing, Job, Jobs, Met, SessionId, Whose, Work};
+use hallkeep_core::{Doing, Job, Jobs, Met, PassesOn, SessionId, Whose, Work};
 use hallkeep_keys::{KeyRing, Keys, KeysNow};
 use hallkeep_store::Store;
 use time::OffsetDateTime;
@@ -24,6 +24,7 @@ use tokio::time::{sleep, timeout};
 use crate::mail::{Mailer, NotSent};
 use crate::outgoing::Outgoing;
 
+mod asking;
 mod codes;
 pub mod letters;
 mod recovery;
@@ -249,6 +250,18 @@ async fn do_one(with: &With, job: &Job) -> Result<(), NotDone> {
             (Work::EndSignInsToApp { .. } | Work::EndSignInsOfSession { .. }, _) => {
                 Err(NotDone::silence("It does not say whose sign-ins ended."))
             }
+            (Work::PassOnAsking { asked }, Whose::Person(person)) => {
+                let now = OffsetDateTime::now_utc();
+                let passed_on = with.store.pass_on_asking(person, *asked, now);
+                passed_on.await.map_err(NotDone::silence)
+            }
+            (Work::PassOnAsking { .. }, _) => Err(NotDone::silence("It does not say who asked.")),
+            (Work::TellWhoWaits { admin }, Whose::Organization(id)) => {
+                asking::tell(with, id, *admin).await
+            }
+            (Work::TellWhoWaits { .. }, _) => {
+                Err(NotDone::silence("It does not say where somebody waits."))
+            }
             (Work::SendRecovery { started }, _) => recovery::send(with, job, *started).await,
             (Work::SendCode { code }, _) => codes::send(with, *code).await,
             (Work::SendMail, _) => letters::send(with, job).await,
@@ -317,6 +330,11 @@ fn what(work: &Work) -> (&'static str, Option<&str>) {
         ),
         Work::SendRecovery { .. } => ("A recovery link could not be sent", None),
         Work::SendCode { .. } => ("A code could not be sent", None),
+        Work::PassOnAsking { .. } => ("What somebody asked for could not be passed on", None),
+        Work::TellWhoWaits { .. } => (
+            "An admin could not be told that somebody waits for access",
+            None,
+        ),
         Work::SendMail | Work::SendOwnMail => ("A letter could not be sent", None),
     }
 }
