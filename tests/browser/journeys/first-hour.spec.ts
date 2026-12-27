@@ -23,7 +23,7 @@ for (const { width, scheme } of WAYS) {
     await robin.type(page.getByLabel("Your email address"), "robin@example.com");
     await robin.press(button("Make your passkey"));
     await expect(page).toHaveURL(`${hallkeep.address}/console/northwind-dental`);
-    await expect(title(page)).toHaveText(/happened today$/);
+    await expect(title(page)).toHaveText("Two things to do");
     await robin.see("home");
 
     // What Home says is owed first.

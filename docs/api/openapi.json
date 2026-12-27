@@ -47,6 +47,11 @@
           "app": {
             "$ref": "#/components/schemas/Short"
           },
+          "app_enabled": {
+            "description": "Whether the app is turned on. While it is not, this access opens nothing.",
+            "example": true,
+            "type": "boolean"
+          },
           "created_at": {
             "example": "2027-01-10T09:30:00Z",
             "format": "date-time",
@@ -91,6 +96,7 @@
         "required": [
           "id",
           "app",
+          "app_enabled",
           "person",
           "group",
           "role",
@@ -5861,6 +5867,20 @@
             }
           },
           {
+            "description": "Only what was given to groups, whichever they are, or only what was given to people directly.",
+            "example": "group",
+            "in": "query",
+            "name": "given_to",
+            "required": false,
+            "schema": {
+              "enum": [
+                "person",
+                "group"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "description": "How many to give, from 1 to 200. Without it, 50.",
             "example": 50,
             "in": "query",
@@ -5895,6 +5915,7 @@
                         "name": "staff",
                         "title": "Staff"
                       },
+                      "app_enabled": true,
                       "created_at": "2027-01-10T09:30:00Z",
                       "group": {
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -5973,6 +5994,7 @@
                     "name": "staff",
                     "title": "Staff"
                   },
+                  "app_enabled": true,
                   "created_at": "2027-01-10T09:30:00Z",
                   "group": {
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -6015,6 +6037,7 @@
                     "name": "staff",
                     "title": "Staff"
                   },
+                  "app_enabled": true,
                   "created_at": "2027-01-10T09:30:00Z",
                   "group": {
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -6290,6 +6313,7 @@
                     "name": "staff",
                     "title": "Staff"
                   },
+                  "app_enabled": true,
                   "created_at": "2027-01-10T09:30:00Z",
                   "group": {
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -6513,6 +6537,7 @@
                     "name": "staff",
                     "title": "Staff"
                   },
+                  "app_enabled": true,
                   "created_at": "2027-01-10T09:30:00Z",
                   "group": {
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",

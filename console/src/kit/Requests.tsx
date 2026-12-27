@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import type { Load } from "../lib/load.ts";
 import { useAction } from "../lib/use-action.ts";
-import { type Act, Button } from "./Button.tsx";
+import { type Act, Button, buttonClass } from "./Button.tsx";
 import { type Copies, CopyAs } from "./CopyAs.tsx";
 import { Loaded } from "./Loaded.tsx";
 import { ProblemView } from "./ProblemView.tsx";
@@ -27,8 +27,15 @@ export interface Ask {
   consequence?: string | undefined;
   /** The reason the agent gave, in its own words. */
   reason?: string | undefined;
-  /** Answered here, or a longer thing to read before answering. */
-  choice: { yes: Act; no: Act } | { read: string; onRead: () => void };
+  /** Under a longer thing: who it is for, until when, and how much more there is to read. */
+  note?: ReactNode;
+  /** Somebody else answers it, so it does not stand in the accent. */
+  quiet?: boolean | undefined;
+  /** Answered here, or a longer thing to read before answering: here, or on a page of its own. */
+  choice:
+    | { yes: Act; no: Act }
+    | { read: string; onRead: () => void }
+    | { read: string; href: string };
   /** In the place of the buttons, such as a form with why it is a no. */
   instead?: ReactNode;
   copy?: Copies | undefined;
@@ -49,8 +56,22 @@ const Waiting = ({
   if ("read" in choice) {
     return (
       <div className="ask-brief">
-        <p className="ask-sentence">{ask.sentence}</p>
-        <Button onClick={choice.onRead}>{choice.read}</Button>
+        <div className="ask-text" id={id}>
+          <p className="ask-sentence">{ask.sentence}</p>
+          {ask.consequence !== undefined && <p>{ask.consequence}</p>}
+          {ask.note !== undefined && <p className="soft">{ask.note}</p>}
+        </div>
+        {"href" in choice ? (
+          <a
+            className={buttonClass(ask.quiet === true ? "plain" : "main")}
+            href={choice.href}
+            aria-describedby={id}
+          >
+            {choice.read}
+          </a>
+        ) : (
+          <Button onClick={choice.onRead}>{choice.read}</Button>
+        )}
       </div>
     );
   }
@@ -132,7 +153,12 @@ export const Request = ({ ask, now }: { ask: Ask; now?: Date | undefined }) => {
   const undo = answer?.undo;
 
   return (
-    <li ref={item} className={answer === undefined ? "ask waiting" : "ask answered"}>
+    <li
+      ref={item}
+      className={
+        answer !== undefined ? "ask answered" : ask.quiet === true ? "ask others" : "ask waiting"
+      }
+    >
       {answer === undefined ? (
         <Waiting ask={ask} run={act} running={running} />
       ) : (

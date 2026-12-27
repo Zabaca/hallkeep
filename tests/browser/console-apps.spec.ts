@@ -184,10 +184,7 @@ test("an app is added with three things, and nobody need know what a redirect is
   await expect(unsaid).toContainText("Say whether it has a setting for single sign-on.");
   await expect(page.getByLabel("Yes", { exact: true })).toBeFocused();
   await page.getByLabel("I am not sure").check();
-  await expect(page.getByText("often under Authentication or Security")).toBeVisible();
-  await page.getByLabel("Its address").fill("wiki.example.com");
-  await page.getByRole("button", { name: "Add the app" }).click();
-  await expect(page.getByText("Choose Yes or No first.")).toBeVisible();
+  await expect(page.getByText("Add it all the same")).toBeVisible();
   await page.getByLabel("Yes", { exact: true }).check();
   await add(page, "Wiki", "wiki.example.com");
   const app = await ask<Made>(page, hallkeep, "GET", "/apps/wiki");
@@ -206,6 +203,77 @@ test("an app is added with three things, and nobody need know what a redirect is
   await expect(page.getByText("Another app is called this already.")).toBeVisible();
   await page.getByRole("button", { name: "Cancel" }).click();
   await expect(page.getByLabel("What is it called?")).toHaveCount(0);
+});
+
+test("an app whose setting nobody knows yet is added, and its page says how to go on", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  const app = await App.listen("/login/generic_oauth");
+  await page.goto(`${home}/apps`);
+  await page.getByRole("button", { name: "Add an app" }).click();
+  await page.getByLabel("What is it called?").fill("Stock room");
+  await page.getByLabel("I am not sure").check();
+  await page.getByLabel("Its address").fill("no address at all");
+  await page.getByRole("button", { name: "Add the app" }).click();
+  // What is wrong with the address is said at the address, though no other was made of it.
+  await expect(page.getByLabel("Its address")).toBeFocused();
+  await page.getByLabel("Its address").fill(app.address);
+  await page.getByRole("button", { name: "Add the app" }).click();
+
+  const top = page.locator(".top");
+  await expect(top).toContainText("Nobody can sign in to Stock room yet");
+  await expect(top).toContainText("often under Authentication or Security");
+  await expect(top).toContainText(
+    `Does Stock room (${app.address}) have a setting for single sign-on`,
+  );
+  expect(await copy(page, "the question")).toContain("who may come in?");
+  await expect(page.getByText("Client ID")).toHaveCount(0);
+  await expect(page.getByText("Now connect it")).toHaveCount(0);
+  const before = await ask<Made>(page, hallkeep, "GET", "/apps/stock-room");
+  expect(before.oidc).toMatchObject({ redirect_addresses: [], public: false });
+
+  // Later they know: it is connected from here, with a secret that they see.
+  await page.reload();
+  await page.getByRole("button", { name: "It has that setting" }).click();
+  await expect(top).toContainText("Stock room is added. Now connect it.");
+  const client_id = await copy(page, "Client ID");
+  const client_secret = await copy(page, "client secret");
+  const issuer = await copy(page, "Issuer address");
+  app.use({ issuer, client_id, client_secret });
+  await page.getByRole("button", { name: "I have saved it" }).click();
+  const first = await open(page, /^Open Stock room/);
+  await expect(first.getByRole("heading", { level: 1 })).toBeVisible();
+  await first.close();
+  await page.getByRole("button", { name: "Allow it" }).click();
+  const second = await open(page, /^Open Stock room/);
+  await expect(second.getByText("Hello Robin Vega")).toBeVisible();
+  await second.close();
+  await expect(page.getByText("You signed in to Stock room just now.")).toBeVisible();
+  app.stop();
+
+  // One with no such setting gets a front check, with the same one press.
+  await page.getByRole("button", { name: "Add an app" }).click();
+  await page.getByLabel("What is it called?").fill("Rota");
+  await page.getByLabel("Its address").fill("rota.example.com");
+  await page.getByLabel("I am not sure").check();
+  await page.getByRole("button", { name: "Add the app" }).click();
+  await page.getByRole("button", { name: "It has none" }).click();
+  await expect(page.getByRole("heading", { name: "Copy the proxy key now" })).toBeVisible();
+  const made = await ask<{ oidc: { front_check_address: string | null } }>(
+    page,
+    hallkeep,
+    "GET",
+    "/apps/rota",
+  );
+  expect(made.oidc.front_check_address).toContain("rota.example.com");
+  // Gone to and come back, it is not said to be just added.
+  await page.reload();
+  await expect(page.getByText("Nobody has signed in to Rota yet.")).toBeVisible();
+  await expect(page.getByText("Is your proxy set up?")).toBeVisible();
+  await expect(page.getByText("Now connect it")).toHaveCount(0);
 });
 
 /** The id of the reader's own place in the organization. */
@@ -250,7 +318,9 @@ test("a wrong address and a missing grant are each mended from their number", as
   await look(page, home, wrong);
   await expect(page.getByText("They differ only in the path.")).toBeVisible();
   await page.getByRole("button", { name: "Allow this address" }).click();
-  await expect(page.getByText("This is mended now. Open Metrics again.")).toBeVisible();
+  // Nobody was given access, which would stop the next try: its mend is offered at once.
+  await expect(page.getByText("One more thing stands in the way.")).toBeVisible();
+  await expect(page.getByText("would stop at something else")).toHaveCount(0);
   // What was asked for is not left beside what was there before.
   await expect(page.getByText(`It may use: ${app.address}/callback`)).toBeAttached();
   const mended = await ask<Made>(page, hallkeep, "GET", "/apps/metrics");
@@ -260,10 +330,9 @@ test("a wrong address and a missing grant are each mended from their number", as
     `${app.address}/callback`,
   ]);
 
-  const missing = await reference(page, app);
-  await look(page, home, missing);
-  await expect(beside(page).getByText("was given access to Metrics")).toBeVisible();
+  await expect(beside(page).getByText("given access to Metrics")).toBeVisible();
   await page.getByRole("button", { name: "Give yourself access" }).click();
+  await expect(page.getByText("This is mended now. Open Metrics again.")).toBeFocused();
   await expect.poll(async () => (await ask<Made>(page, hallkeep, "GET", "/apps/metrics")).grants).toBe(1);
   const tab = await page.context().newPage();
   await tab.goto(app.address);
@@ -477,7 +546,9 @@ test("turning off, removing and a new secret say first who loses what", async ({
   await dialog.getByRole("button", { name: "Yes, turn Handbook off" }).click();
   await expect(page.getByText("Handbook is turned off. Nobody can sign in to it.")).toBeVisible();
   await page.getByRole("button", { name: "Turn Handbook on" }).click();
-  await expect(beside(page).getByText("Handbook is added. Now connect it.")).toBeVisible();
+  // Nobody ever signed in to it, and it was not added a moment ago.
+  await expect(beside(page).getByText("Nobody has signed in to Handbook yet.")).toBeVisible();
+  await expect(beside(page).getByText("Handbook is added")).toHaveCount(0);
 
   await page.getByRole("button", { name: "Remove Handbook" }).click();
   await expect(dialog).toContainText("All access to it that was given.");
@@ -1021,7 +1092,10 @@ test("an app that has no way in says so first", async ({ hallkeep, device: _, pa
     oidc: { public: true },
   });
   await page.goto(`${home}/apps?open=app.${made.id}`);
-  await expect(page.getByText("Nobody can sign in to Status page: it has no front check")).toBeVisible();
+  await expect(page.getByText("Nobody can sign in to Status page yet")).toBeVisible();
+  // It was not told where it is opened, so there is nothing to connect it to with a press.
+  await expect(page.getByText("Then add an address under Advanced")).toBeVisible();
+  await expect(page.getByRole("button", { name: "It has that setting" })).toHaveCount(0);
 });
 
 test("somebody else changed the same setting, and both are shown", async ({
@@ -1381,8 +1455,9 @@ test("that the rules allow it is not said to mean that the app is connected", as
   const { home, apps } = await northwind(hallkeep, page);
   await page.goto(`${home}/apps?open=app.${apps.get("wiki")}`);
   await page.getByText("Check it for somebody else").click();
+  // Before anything is asked, where it is asked.
+  await expect(beside(page)).toContainText("shows only at the first sign-in.");
   await page.getByLabel("Who", { exact: true }).fill("Ana");
   await page.getByRole("button", { name: "Check", exact: true }).first().click();
   await expect(beside(page)).toContainText("Ana Duarte can open Wiki.");
-  await expect(beside(page)).toContainText("Nobody has signed in to Wiki yet");
 });

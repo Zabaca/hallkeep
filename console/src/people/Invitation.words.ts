@@ -6,7 +6,7 @@ export const words = {
   notSent: "The letter was not sent.",
   byHand: "No letter was sent. The link is passed on by hand.",
   byAgent: (agent: string) =>
-    `${agent} invited them, and no agent is handed a link. Make one and pass it on.`,
+    `The agent ${agent} invited them, and no agent is handed a link. Make one and pass it on.`,
   works: (until: string) => `The link works once, until ${until}.`,
   expired: (when: string) => `The link ran out ${when}.`,
   ended: (when: string) => `It was ended ${when}. Its link does not work.`,

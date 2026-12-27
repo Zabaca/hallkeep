@@ -33,6 +33,7 @@ export default function Settings() {
             const counts = notUsual({
               rules: rules.load.value,
               audit_kept_days: settings.load.value.audit_kept_days,
+              agents_need_approval: settings.load.value.agents_need_approval,
               through: mail.load.value.through,
             });
             const host = mail.load.value.server?.host;
@@ -53,6 +54,13 @@ export default function Settings() {
                 now: lastingNow(rules.load.value),
                 unusual: counts.lasting > 0,
                 setBy: byRules,
+              },
+              {
+                id: "setting.agents",
+                title: words.groups.agents,
+                now: words.agentsNow(settings.load.value.agents_need_approval),
+                unusual: counts.agents > 0,
+                setBy: bySettings,
               },
               {
                 id: "setting.mail",
@@ -82,7 +90,7 @@ export default function Settings() {
                 setBy: bySettings,
               },
             ];
-            const count = counts.signIn + counts.lasting + counts.mail + counts.log;
+            const count = Object.values(counts).reduce((sum, one) => sum + one, 0);
             return { lines, count };
           })(),
         )

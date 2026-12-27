@@ -397,6 +397,9 @@ pub enum AccessCommand {
         /// or id
         #[arg(long)]
         person: Option<String>,
+        /// Only what was given to groups, whichever they are, or to people directly
+        #[arg(long, value_parser = ["person", "group"])]
+        given_to: Option<String>,
     },
     /// Take access away. Whoever also has it in another way, such as through a group, keeps that.
     Remove(AccessToRemove),

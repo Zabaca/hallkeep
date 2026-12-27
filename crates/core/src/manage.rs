@@ -330,6 +330,8 @@ pub enum Holder<P, G> {
 pub struct Grant {
     pub id: AccessId,
     pub app: Mention<AppId>,
+    /// While an app is turned off, access to it opens nothing.
+    pub app_enabled: bool,
     pub to: Holder<Named<MembershipId>, Mention<GroupId>>,
     /// The role in the app that came with it.
     pub role: Option<String>,
@@ -342,6 +344,8 @@ pub struct GrantFilter {
     /// What was given to this person directly. What they have through a group is the group's.
     pub person: Option<MembershipId>,
     pub group: Option<GroupId>,
+    /// Only what groups were given, whichever they are, or only what people were.
+    pub given_to: Option<Holder<(), ()>>,
 }
 
 /// An agent's key, without the secret itself, which nobody can read again.

@@ -69,7 +69,8 @@ test("somebody asks with one press, and an admin lets them in with one", async (
   await expect(said).toBeFocused();
   // What else is asked of whoever was let in.
   await expect(page.getByText("A second step is asked for here")).toBeVisible();
-  await expect(title(page)).toHaveText(/happened today$/);
+  // Nobody waits any more, and the title says what is under it now.
+  await expect(title(page)).toHaveText("One thing to do");
 
   await sams.goto(asked);
   await expect(sams.getByText("Hello Sam Ito")).toBeVisible();

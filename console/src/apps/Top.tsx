@@ -3,12 +3,15 @@ import type { Answer } from "../api/client.ts";
 import { useApi, useOrganization } from "../api/organization.ts";
 import { type Read, readAgain, useRead } from "../api/read.ts";
 import { ActionButton } from "../kit/Button.tsx";
+import { CopyButton } from "../kit/CopyButton.tsx";
 import { Icon } from "../kit/Icon.tsx";
 import { Loaded } from "../kit/Loaded.tsx";
 import { Steps } from "../kit/Steps.tsx";
 import { ready } from "../lib/load.ts";
+import { hostOf } from "./address.ts";
 import { Explained, type Explanation, MayMiss, offers } from "./Explained.tsx";
 import { heldTo } from "./held-to.ts";
+import { fresh, keep, unseen } from "./made.ts";
 import { Open } from "./Open.tsx";
 import { Stopped } from "./Stopped.tsx";
 import type { Stage } from "./stage.ts";
@@ -33,6 +36,10 @@ interface Parts {
   onMended: (address?: string) => void;
   /** Goes to where an address is typed. */
   onType: () => void;
+  /** Whether it was added, or given its connection, on this very visit. */
+  just: boolean;
+  /** When an app that had no connection is given one here. */
+  onConnect: () => void;
 }
 
 const Says = ({ mark, children }: { mark?: "ok" | "bad" | undefined; children: string }) => (
@@ -95,9 +102,20 @@ export const Top = ({
           </div>
         );
       case "nowhere":
-        return <Says mark="bad">{words.nowhere(app.title)}</Says>;
+        return <Nowhere read={read} app={app} onConnect={parts.onConnect} />;
       case "new":
-        return <Says>{stage.tried ? words.untried(app.title) : words.added(app.title)}</Says>;
+        return parts.just && !stage.tried ? (
+          <Says>{words.added(app.title)}</Says>
+        ) : (
+          <div className="stack-tight">
+            <Says>{words.untried(app.title)}</Says>
+            <p>
+              {app.oidc.front_check_address === null
+                ? words.either(app.title)
+                : words.eitherFront(app.title)}
+            </p>
+          </div>
+        );
       case "stuck":
         return "seen" in stage ? (
           <Stuck of={stage.seen} {...parts} />
@@ -179,6 +197,85 @@ export const Top = ({
   return (
     <div ref={box} tabIndex={-1} className="top" aria-live="polite">
       {content()}
+    </div>
+  );
+};
+
+/**
+ * An app with no connection: how to find out which one it takes, what to ask whoever runs it, and a
+ * press for each answer.
+ */
+const Nowhere = ({
+  read,
+  app,
+  onConnect,
+}: {
+  read: Read<AppInFull>;
+  app: AppInFull;
+  onConnect: () => void;
+}) => {
+  const api = useApi();
+  const organization = useOrganization();
+  const address = app.launch_address;
+  const question = words.question(app.title, address);
+  const params = { app: app.id };
+
+  /** It signs people in itself: they come back to where it is, until it asks for another path. */
+  const signsIn = (at: string) =>
+    heldTo(read, async (version) => {
+      const oidc = { redirect_addresses: [at] };
+      const changed = await api.patch("/apps/{app}", params, { oidc }, { version });
+      onConnect();
+      try {
+        // One that nobody ever saw would have to be pasted, so another is made to be shown.
+        if (!app.oidc.public && app.sign_ins?.ever_worked === false) {
+          const path = "/apps/{app}/secret";
+          const made = await api.post(path, params, undefined, { version: changed.version });
+          keep(app.id, "secret", made.value.settings.client_secret);
+        }
+      } finally {
+        readAgain();
+      }
+    });
+
+  const fronted = (at: string) =>
+    heldTo(read, async (version) => {
+      const body = { host: hostOf(at) };
+      const check = await api.post("/apps/{app}/front-check", params, body, { version });
+      if (check.value.proxy_key === null) unseen(app.id, "key");
+      keep(app.id, "key", check.value.proxy_key);
+      fresh.add(app.id);
+      onConnect();
+      readAgain();
+    });
+
+  return (
+    <div className="stack-tight">
+      <Says>{words.nowhere(app.title)}</Says>
+      <p>{words.findOut(app.title)}</p>
+      <p>{words.askThem}</p>
+      <blockquote className="to-ask">
+        <p>{question}</p>
+        <CopyButton text={question} what={words.theQuestion} />
+      </blockquote>
+      {organization.may("manage_apps") &&
+        (address === null ? (
+          <p>{words.noAddress}</p>
+        ) : (
+          <div className="buttons">
+            <ActionButton
+              tone="main"
+              label={words.has}
+              busyLabel={words.connecting}
+              action={() => signsIn(address)}
+            />
+            <ActionButton
+              label={words.hasNone}
+              busyLabel={words.connecting}
+              action={() => fronted(address)}
+            />
+          </div>
+        ))}
     </div>
   );
 };

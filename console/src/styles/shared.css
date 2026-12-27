@@ -40,6 +40,18 @@
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
 }
+/*
+ * What comes after something that is still on its way waits with it: it is not shown, and a finger
+ * cannot press it, until nothing above can move it. Read aloud or by keyboard it is there all along.
+ * `data-coming` marks what is waited for that has no skeleton.
+ */
+:is(.stack, .stack-tight, .form)
+  > :is(.skeleton, [data-coming], :has(.skeleton, [data-coming]))
+  ~ *,
+.chosen:has([data-coming]) {
+  opacity: 0;
+  pointer-events: none;
+}
 .section-head {
   display: flex;
   flex-wrap: wrap;
@@ -102,6 +114,15 @@
   .check .soft {
     grid-column: 2;
   }
+}
+.check.under {
+  grid-template-columns: 1.5rem minmax(0, 1fr);
+  row-gap: 0;
+}
+.check.under .soft {
+  grid-column: 2;
+  /* It can name what others wrote. */
+  overflow-wrap: anywhere;
 }
 .check + .check {
   border-block-start: 1px solid var(--rule);
