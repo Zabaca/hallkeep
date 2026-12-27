@@ -42,6 +42,8 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Two admins end the same membership: the second reads that there is no such person, without a way to the report | They look it up in the log | 23 |
 | A link that downloads by the server's answer, pressed in the moment in which a part of the console is lost to an update, counts as leaving | Grey bars for ten seconds, then a message with a button; no such link in the console now | PR 69 |
 | Listening over days tells whether an address is known: a letter for somebody costs a TLS handshake with the mail server, one for nobody none (61.8 of 100 with STARTTLS, 49.6 without TLS) | Way to mend it: the same connection and login for nobody, then the end without a letter; look first at what that lets a stranger do to the mail server | letters-alike |
+| Hallkeep ends sign-ins at an app one by one, so an app can miss one | A logout token with `sub` and no `sid` when a membership ends would close all at once, for apps that support it; an idea, not tried | PR 71 |
+| Nobody can mark a missed end at an app as dealt with by hand | The report says "NOT told" for as long as the log is kept | PR 71 |
 | **Tests** | | |
 | No test of the walls notices when `person_groups()` itself is wrong; a second wall holds it | A mistake there would be seen only by the time it takes | PR 63 |
 | No test notices when `forget_departures` finds its rows with `IN` again | It would be slow by an old count | PR 52 |
