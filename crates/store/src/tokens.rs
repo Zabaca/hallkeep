@@ -119,9 +119,9 @@ impl Tokens for Store {
     async fn forget_salts(&self, now: OffsetDateTime) -> Result<u64> {
         self.system(System::Upkeep, |mut tx| async move {
             let forgotten = sqlx::query(
-                "UPDATE refresh_tokens SET salt = NULL WHERE hash IN (
+                "UPDATE refresh_tokens SET salt = NULL WHERE hash = ANY (ARRAY(
                     SELECT hash FROM refresh_tokens WHERE salt IS NOT NULL AND used_at <= $1
-                    ORDER BY used_at LIMIT 10000 FOR NO KEY UPDATE SKIP LOCKED)",
+                    ORDER BY used_at LIMIT 10000 FOR NO KEY UPDATE SKIP LOCKED))",
             )
             .bind(now - SALT_KEPT_FOR)
             .execute(tx.connection())

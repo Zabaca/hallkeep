@@ -313,6 +313,8 @@ impl SignIns for Store {
 
 /// What goes when its time is over, a thousand at a time where there can be many. What hangs on others
 /// is before them.
+///
+/// What is found first is an array and no `IN`, for the reason that `remove` in `waiting` has.
 const EXPIRED: [&str; 21] = [
     "DELETE FROM setup_links WHERE expires_at < now()",
     "DELETE FROM recovery_links WHERE expires_at < now()",
@@ -336,24 +338,24 @@ const EXPIRED: [&str; 21] = [
     // 17
     "DELETE FROM approvals WHERE expires_at < now()",
     // 11
-    "DELETE FROM jobs WHERE id IN (
-        SELECT id FROM jobs WHERE done_at < now() - interval '30 days' LIMIT 1000)",
+    "DELETE FROM jobs WHERE id = ANY (ARRAY(
+        SELECT id FROM jobs WHERE done_at < now() - interval '30 days' LIMIT 1000))",
     // What waited for the app was told or given up long ago.
     "DELETE FROM removed_apps WHERE removed_at < now() - interval '30 days'",
-    "DELETE FROM refresh_tokens WHERE hash IN (
-        SELECT hash FROM refresh_tokens WHERE expires_at < now() ORDER BY expires_at LIMIT 1000)",
+    "DELETE FROM refresh_tokens WHERE hash = ANY (ARRAY(
+        SELECT hash FROM refresh_tokens WHERE expires_at < now() ORDER BY expires_at LIMIT 1000))",
     // Sign-ins to apps, with all that hangs on them. A day after the end nobody asks about one.
-    "DELETE FROM app_sessions WHERE id IN (
+    "DELETE FROM app_sessions WHERE id = ANY (ARRAY(
         SELECT id FROM app_sessions WHERE ended_at < now() - interval '1 day'
-        ORDER BY ended_at LIMIT 1000)",
+        ORDER BY ended_at LIMIT 1000))",
     // The app never fetched what the code was for, so it knows of no sign-in.
-    "DELETE FROM app_sessions WHERE id IN (
+    "DELETE FROM app_sessions WHERE id = ANY (ARRAY(
         SELECT app_session_id FROM auth_codes
         WHERE used_at IS NULL AND expires_at < now() - interval '1 hour'
-        ORDER BY expires_at LIMIT 1000)",
+        ORDER BY expires_at LIMIT 1000))",
     // Nobody ended these. Without the session no sign-out reaches them, and without a token the app
     // has nothing of us that works.
-    "DELETE FROM app_sessions WHERE id IN (
+    "DELETE FROM app_sessions WHERE id = ANY (ARRAY(
         SELECT s.id FROM app_sessions s
         WHERE s.ended_at IS NULL AND s.created_at < now() - interval '30 days'
             AND (s.session_id IS NULL OR EXISTS (
@@ -362,17 +364,17 @@ const EXPIRED: [&str; 21] = [
                 SELECT FROM refresh_tokens t WHERE t.app_session_id = s.id
                     AND t.used_at IS NULL AND t.revoked_at IS NULL AND t.expires_at > now())
             AND NOT EXISTS (SELECT FROM front_sessions f WHERE f.app_session_id = s.id)
-        ORDER BY s.created_at LIMIT 1000)",
+        ORDER BY s.created_at LIMIT 1000))",
     // Its policy says when nothing that came of one can still be in use. One that was never used goes
     // with its sign-in, because it is how that is known.
-    "DELETE FROM auth_codes WHERE hash IN (
+    "DELETE FROM auth_codes WHERE hash = ANY (ARRAY(
         SELECT hash FROM auth_codes WHERE used_at IS NOT NULL AND expires_at < now()
-        ORDER BY expires_at LIMIT 1000)",
+        ORDER BY expires_at LIMIT 1000))",
     // Its policy keeps those that a sign-in still hangs on.
-    "DELETE FROM sessions WHERE id IN (
+    "DELETE FROM sessions WHERE id = ANY (ARRAY(
         SELECT o.id FROM sessions o WHERE o.expires_at < now() AND NOT EXISTS (
             SELECT FROM app_sessions s WHERE s.session_id = o.id AND s.ended_at IS NULL)
-        ORDER BY o.expires_at LIMIT 1000)",
+        ORDER BY o.expires_at LIMIT 1000))",
 ];
 
 /// What is done at the machine itself, and by the program on its own.
@@ -1345,5 +1347,47 @@ mod tests {
         assert_eq!(store.is_set_up().await, Ok(true));
         fixture.database.run("TRUNCATE issuers CASCADE").await;
         assert_eq!(store.is_set_up().await, Ok(false));
+    }
+
+    /// Postgres can have counted when there was nothing. Upkeep then reads what is over a few times, and
+    /// not once more for each row.
+    ///
+    /// Sessions go on here. The policy for removing one asks whether a sign-in still hangs on it, and with
+    /// an old count Postgres can look that up in a wrong index, once for each. That is over when it has
+    /// counted anew, and no stranger causes it.
+    #[tokio::test]
+    async fn upkeep_reads_no_table_again_and_again_whatever_postgres_counted() {
+        const MANY: u32 = 1_500;
+        for (pages, of_indexes) in [(0, 2), (500, 200)] {
+            let mut fixture = Fixture::create().await;
+            fixture.fill_all(MANY).await;
+            // All of it was over long ago.
+            for one in [
+                "setup_links SET expires_at",
+                "recovery_links SET expires_at",
+                "passkey_steps SET expires_at",
+                "pending_requests SET expires_at",
+                "tries SET kept_until",
+                "front_sessions SET expires_at",
+                "plans SET expires_at",
+                "approvals SET expires_at",
+                "jobs SET done_at",
+                "removed_apps SET removed_at",
+                "refresh_tokens SET expires_at",
+                "auth_codes SET expires_at",
+                "app_sessions SET ended_at",
+            ] {
+                let over = format!("UPDATE {one} = now() - interval '60 days'");
+                let over = format!("SET session_replication_role = replica; {over}");
+                fixture.database.run(over).await;
+            }
+            fixture.count_as(0, pages, of_indexes).await;
+            let before = fixture.all_read().await;
+            let removed = fixture.store.remove_expired().await.unwrap();
+            let read = fixture.all_read().await - before;
+            assert!(removed > u64::from(MANY) * 5, "{removed}");
+            let most = 200 * MANY as usize;
+            assert!(read < most, "counted on {pages} pages: {read}");
+        }
     }
 }

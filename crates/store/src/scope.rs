@@ -44,6 +44,13 @@ impl Limits {
         lock: Duration::from_secs(4),
         statement: Duration::from_secs(15),
     };
+    /// Where it is not known yet who asks. There are few connections for signing in, and a statement that
+    /// goes wrong holds one for as long as this. Waiting for a lock counts in a statement's time, and
+    /// only a lock that is given up is asked for again, so that comes first.
+    const STRANGER: Self = Self {
+        lock: Duration::from_secs(1),
+        statement: Duration::from_secs(2),
+    };
     /// A change that hangs lets go of its organization after this, in every copy of the program, so
     /// that what takes something away is waited for no longer than that for each copy.
     const CHANGE: Self = Self {
@@ -135,6 +142,23 @@ impl System {
         Self::Tries,
         Self::Upkeep,
     ];
+
+    /// Whether somebody can cause it who has not shown who they are. The rest is for the machine itself
+    /// and for the program.
+    fn is_for_strangers(self) -> bool {
+        match self {
+            Self::Setup
+            | Self::FindApp
+            | Self::FindPerson
+            | Self::FindSession
+            | Self::FindToken
+            | Self::FindKey
+            | Self::FindInvitation
+            | Self::SignIn
+            | Self::Tries => true,
+            Self::Operator | Self::Signing | Self::Jobs | Self::Upkeep => false,
+        }
+    }
 
     pub(crate) fn name(self) -> &'static str {
         match self {
@@ -733,15 +757,20 @@ impl Store {
         #[cfg(any(test, feature = "testing"))]
         self.begun.fetch_add(1, Ordering::Relaxed);
         let settings: Settings = scope.into();
+        let is_unknown = settings.system.is_some_and(System::is_for_strangers);
+        let limits = match self.limits {
+            Limits::USUAL if is_unknown => Limits::STRANGER,
+            limits => limits,
+        };
         let left = deadline.saturating_duration_since(Instant::now());
         // Nothing would mean no limit.
-        let lock_wait = left.clamp(Duration::from_millis(100), self.limits.lock);
+        let lock_wait = left.clamp(Duration::from_millis(100), limits.lock);
         let statement = format!(
             "{}; {}; {}; SET LOCAL statement_timeout = {}; {}",
             mode.begin(),
             self.role.set_local(),
-            limits(lock_wait, IDLE),
-            self.limits.statement.as_millis(),
+            self::limits(lock_wait, IDLE),
+            limits.statement.as_millis(),
             settings.sql()
         );
         let begun = timeout_at(deadline, self.pool.begin_with(AssertSqlSafe(statement))).await;
@@ -1301,6 +1330,25 @@ mod tests {
             found.push(limits.await.unwrap());
         }
         assert_eq!(found, ["2s 4s", "4s 15s"]);
+    }
+
+    /// There are eight connections for signing in, and with 15 seconds for each a stranger who finds a
+    /// slow question would hold them all.
+    #[tokio::test]
+    async fn what_a_stranger_can_cause_is_given_up_sooner() {
+        let fixture = Fixture::create().await;
+        for system in System::ALL {
+            let limits = fixture.store.system(*system, |mut tx| async move {
+                let sql = "SELECT current_setting('lock_timeout') || ' ' || current_setting('statement_timeout')";
+                let limits: String = sqlx::query_scalar(sql).fetch_one(tx.connection()).await?;
+                Ok((tx, limits))
+            });
+            let expected = match system {
+                System::Operator | System::Signing | System::Jobs | System::Upkeep => "4s 15s",
+                _ => "1s 2s",
+            };
+            assert_eq!(limits.await.as_deref(), Ok(expected), "{system:?}");
+        }
     }
 
     #[tokio::test]
