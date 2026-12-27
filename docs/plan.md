@@ -40,7 +40,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 23 | People, groups, offboarding | 21, 12, 13 | merged |
 | 24a | Audit log, settings | 21, 12, 13 | doing |
 | 24b | Agents, approvals, plans | 24a, 17 | todo |
-| 25 | Sign-in pages in the chosen look, own page for a person | 20, 12 | doing |
+| 25 | Sign-in pages in the chosen look, own page for a person | 20, 12 | merged |
 | 25b | Asking for access | 13, 14, 22 | doing |
 | 26 | Browser tests: passkey, phone, dark, keyboard, screen reader | 22 to 25 | todo |
 | 27 | Private trial with a real Grafana | 26, 15b | todo |
