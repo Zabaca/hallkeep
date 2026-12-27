@@ -34,6 +34,9 @@ test("someone reads what an agent asks for, and says yes or no with the keyboard
   await expect(page.getByText("Robin Vega said no just now.")).toBeVisible();
   await page.getByRole("link", { name: "See what else waits" }).click();
   await expect(heading(page)).toHaveText("Nothing waits for you");
+  await page.goBack();
+  await page.getByRole("link", { name: "Back to the console" }).click();
+  await expect(page).toHaveURL(/\/console\/[a-z0-9-]+$/);
 });
 
 test("a yes long after signing in takes a new sign-in, which leads back", async ({
