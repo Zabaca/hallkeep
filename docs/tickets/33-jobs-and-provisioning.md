@@ -86,13 +86,14 @@ The report has one of these for each app, and "closed" only where it was read af
 ### Decided here
 
 - **At first only for members of the organization that has the app.** For an app that is open to others, the page says that their people get no account by this. It comes with 42.
-- **Turning an app off closes nobody's account.** It can be for an hour. The page offers to close them, as a step of its own.
-- **Removing the connection or the app closes nobody either,** and the answer says how many accounts stay open there. What was known of them goes with it.
-- **The address told is the one that OpenID Connect and SAML tell,** by the one function (below). When it changes, somebody can sign in before the app was told, and an app that makes accounts by itself then has two. The next night shows that; nothing prevents it.
+- **Turning an app off closes nobody's account.** It can be for an hour. The page and the answer say how many accounts stay open there, and offer to close them first, as a step of its own.
+- **Whoever leaves while an app is turned off** is closed there all the same, or told as *by hand*. An app that is off is never passed over in silence.
+- **Removing the connection or the app closes nobody either.** The page and the answer say how many accounts stay open there, and offer to close them first. What was known of them goes with it, and nothing here can close them after that, so removing asks for that once in words.
+- **The address told is the one that OpenID Connect and SAML tell,** by the one function (below). When it changes, somebody can sign in before the app was told, and an app that makes accounts by itself then has two. The next night shows that; nothing prevents it. For the first version, that it is shown is enough.
 
 ### In parts
 
-Lines are without tests, and guesses by what 32 took. The tables come in one migration, which the lead numbers.
+Lines are without tests, and guesses by what 32 took. The tables come in one migration, 0045.
 
 | Part | What | Owns | Lines |
 |---|---|---|---|
