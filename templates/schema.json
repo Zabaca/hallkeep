@@ -1,0 +1,275 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "A template",
+  "description": "What Hallkeep knows about connecting one product, in the order in which somebody needs it. README.md beside this says more.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["$schema", "name", "title", "plan", "blanks", "connections", "provisioning", "unknown", "sources", "checked"],
+  "properties": {
+    "$schema": { "const": "../schema.json" },
+    "name": {
+      "description": "The file's name, and the short name offered for the app.",
+      "$ref": "#/$defs/short_name"
+    },
+    "title": { "description": "What people call the product.", "$ref": "#/$defs/text" },
+    "plan": {
+      "description": "Whether the product must be paid for before single sign-on works. It is told first.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["single_sign_on"],
+      "properties": {
+        "single_sign_on": { "enum": ["free", "paid", "unknown"] },
+        "needs": { "description": "The plans that have it, or what else it takes.", "$ref": "#/$defs/text" },
+        "from": { "$ref": "#/$defs/from" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "single_sign_on": { "const": "paid" } } },
+          "then": { "required": ["needs"] }
+        },
+        {
+          "if": { "properties": { "single_sign_on": { "enum": ["free", "paid"] } } },
+          "then": { "required": ["from"] }
+        }
+      ]
+    },
+    "blanks": {
+      "description": "What the admin fills in. Written as {name} wherever it goes.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "title", "find", "example"],
+        "properties": {
+          "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+          "title": { "$ref": "#/$defs/text" },
+          "find": { "description": "One sentence that says where to find it.", "$ref": "#/$defs/text" },
+          "example": { "$ref": "#/$defs/text" }
+        }
+      }
+    },
+    "connections": {
+      "description": "The ways in which the product can be connected, the one to take first.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["type"],
+        "properties": { "type": { "enum": ["oidc", "saml", "front_check"] } },
+        "allOf": [
+          { "if": { "properties": { "type": { "const": "oidc" } } }, "then": { "$ref": "#/$defs/oidc" } },
+          { "if": { "properties": { "type": { "const": "saml" } } }, "then": { "$ref": "#/$defs/saml" } },
+          { "if": { "properties": { "type": { "const": "front_check" } } }, "then": { "$ref": "#/$defs/front_check" } }
+        ]
+      }
+    },
+    "provisioning": {
+      "description": "Whether the product can have its accounts made and closed from outside, by SCIM. Hallkeep cannot do that yet.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scim"],
+      "properties": {
+        "scim": { "enum": ["yes", "no", "unknown"] },
+        "needs": { "$ref": "#/$defs/text" },
+        "habits": { "description": "How it differs from the standard, or what surprises.", "type": "array", "items": { "$ref": "#/$defs/text" } },
+        "from": { "$ref": "#/$defs/from" }
+      },
+      "if": { "properties": { "scim": { "enum": ["yes", "no"] } } },
+      "then": { "required": ["from"] }
+    },
+    "notes": {
+      "description": "What costs somebody an hour if nobody says it.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["text", "from"],
+        "properties": { "text": { "$ref": "#/$defs/text" }, "from": { "$ref": "#/$defs/from" } }
+      }
+    },
+    "unknown": {
+      "description": "What was looked for and not found, so that nobody takes its absence for an answer.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["what", "looked"],
+        "properties": {
+          "what": { "$ref": "#/$defs/text" },
+          "looked": { "description": "Where: ids of sources.", "$ref": "#/$defs/from" }
+        }
+      }
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "url", "read"],
+        "properties": {
+          "id": { "$ref": "#/$defs/short_name" },
+          "url": { "type": "string", "pattern": "^https://[^\\s]+$" },
+          "read": { "$ref": "#/$defs/date" }
+        }
+      }
+    },
+    "checked": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "date", "version"],
+      "properties": {
+        "kind": {
+          "description": "read: from its documentation or source. tried: somebody signed in with it.",
+          "enum": ["read", "tried"]
+        },
+        "date": { "$ref": "#/$defs/date" },
+        "version": {
+          "description": "Of the product. Null for a hosted service, or when no version was read.",
+          "type": ["string", "null"]
+        }
+      }
+    }
+  },
+  "$defs": {
+    "short_name": { "type": "string", "maxLength": 63, "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$" },
+    "text": { "type": "string", "minLength": 1 },
+    "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+    "from": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/short_name" } },
+    "addresses": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/text" } },
+    "where": {
+      "description": "Where the product's own settings for this are.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text"],
+      "properties": { "text": { "$ref": "#/$defs/text" }, "address": { "$ref": "#/$defs/text" } }
+    },
+    "settings": {
+      "description": "What to put where, in the order of doing it. A value holds blanks, and Hallkeep's own values such as {client_id}.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["field", "value"],
+        "properties": {
+          "field": { "description": "As the product calls it: the label on its page, or the name in its file.", "$ref": "#/$defs/text" },
+          "value": { "$ref": "#/$defs/text" },
+          "optional": { "type": "boolean" },
+          "note": { "$ref": "#/$defs/text" }
+        }
+      }
+    },
+    "hallkeep": {
+      "description": "ready: by what was read, Hallkeep has all that this needs. not_yet: it waits for something that is planned. no: it does not work with Hallkeep as it is.",
+      "enum": ["ready", "not_yet", "no"]
+    },
+    "oidc": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "hallkeep", "pkce", "add", "where", "settings", "scopes", "reads", "from"],
+      "properties": {
+        "type": { "const": "oidc" },
+        "hallkeep": { "$ref": "#/$defs/hallkeep" },
+        "why": { "$ref": "#/$defs/text" },
+        "add": {
+          "description": "The app as Hallkeep is told of it: the fields of \"oidc\" when the API adds an app.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["redirect_addresses", "public", "pkce_required"],
+          "properties": {
+            "redirect_addresses": { "$ref": "#/$defs/addresses" },
+            "logout_addresses": { "$ref": "#/$defs/addresses" },
+            "public": { "type": "boolean" },
+            "pkce_required": { "type": "boolean" },
+            "groups_in_id_token": { "type": "boolean" },
+            "offline_access": { "type": "boolean" },
+            "tell_sign_out_address": { "$ref": "#/$defs/text" }
+          }
+        },
+        "pkce": {
+          "description": "Whether the product sends PKCE: always, when a setting says so (then the settings turn it on), never, or not found.",
+          "enum": ["always", "setting", "never", "unknown"]
+        },
+        "where": { "$ref": "#/$defs/where" },
+        "settings": { "$ref": "#/$defs/settings" },
+        "scopes": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/text" } },
+        "reads": {
+          "description": "The claims that the product reads.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["claim", "for", "required"],
+            "properties": {
+              "claim": { "$ref": "#/$defs/text" },
+              "for": { "$ref": "#/$defs/text" },
+              "required": { "type": "boolean" }
+            }
+          }
+        },
+        "roles": { "description": "How somebody gets a role there.", "$ref": "#/$defs/text" },
+        "from": { "$ref": "#/$defs/from" }
+      },
+      "if": { "properties": { "hallkeep": { "enum": ["not_yet", "no"] } } },
+      "then": { "required": ["why"] }
+    },
+    "saml": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "hallkeep", "why", "app", "where", "settings", "attributes", "from"],
+      "properties": {
+        "type": { "const": "saml" },
+        "hallkeep": { "enum": ["not_yet", "no"] },
+        "why": { "$ref": "#/$defs/text" },
+        "app": {
+          "description": "The product as a login server is told of it.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "acs_address": { "description": "Where the answer is sent (ACS URL, reply URL).", "$ref": "#/$defs/text" },
+            "entity_id": { "description": "What it calls itself (audience).", "$ref": "#/$defs/text" },
+            "metadata_address": { "$ref": "#/$defs/text" },
+            "start_address": { "description": "Where signing in is begun at the product.", "$ref": "#/$defs/text" },
+            "sign_out_address": { "$ref": "#/$defs/text" }
+          }
+        },
+        "name_id": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["value"],
+          "properties": {
+            "format": { "$ref": "#/$defs/text" },
+            "value": { "description": "What it should say of the person.", "$ref": "#/$defs/text" }
+          }
+        },
+        "attributes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "value", "required"],
+            "properties": {
+              "name": { "description": "As the product wants it. It may look like an address and is only a name.", "$ref": "#/$defs/text" },
+              "value": { "description": "What it says of the person.", "$ref": "#/$defs/text" },
+              "required": { "type": "boolean" }
+            }
+          }
+        },
+        "where": { "$ref": "#/$defs/where" },
+        "settings": { "$ref": "#/$defs/settings" },
+        "roles": { "$ref": "#/$defs/text" },
+        "from": { "$ref": "#/$defs/from" }
+      }
+    },
+    "front_check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "hallkeep", "host", "from"],
+      "properties": {
+        "type": { "const": "front_check" },
+        "hallkeep": { "$ref": "#/$defs/hallkeep" },
+        "why": { "$ref": "#/$defs/text" },
+        "host": { "$ref": "#/$defs/text" },
+        "from": { "$ref": "#/$defs/from" }
+      }
+    }
+  }
+}

@@ -1,0 +1,89 @@
+{
+  "$schema": "../schema.json",
+  "name": "grafana",
+  "title": "Grafana",
+  "plan": { "single_sign_on": "free", "from": ["generic-oauth"] },
+  "blanks": [
+    {
+      "name": "app_url",
+      "title": "Grafana's address",
+      "find": "The address at which you open Grafana in your browser, which Grafana's own setting root_url has to say too.",
+      "example": "https://grafana.example.com"
+    }
+  ],
+  "connections": [
+    {
+      "type": "oidc",
+      "hallkeep": "ready",
+      "pkce": "setting",
+      "add": {
+        "redirect_addresses": ["{app_url}/login/generic_oauth"],
+        "public": false,
+        "pkce_required": true,
+        "groups_in_id_token": true,
+        "offline_access": true
+      },
+      "where": {
+        "text": "Administration > Authentication > Generic OAuth in Grafana, or the section [auth.generic_oauth] of its configuration file. As a variable of the environment, a name is GF_AUTH_GENERIC_OAUTH_ and the name in capitals. root_url is in the section [server], as GF_SERVER_ROOT_URL."
+      },
+      "settings": [
+        { "field": "root_url", "value": "{app_url}", "note": "Grafana makes its redirect address from this." },
+        { "field": "enabled", "value": "true" },
+        { "field": "name", "value": "Hallkeep", "optional": true, "note": "What the sign-in button says." },
+        { "field": "client_id", "value": "{client_id}" },
+        { "field": "client_secret", "value": "{client_secret}" },
+        { "field": "auth_url", "value": "{authorization_address}" },
+        { "field": "token_url", "value": "{token_address}" },
+        { "field": "api_url", "value": "{userinfo_address}" },
+        { "field": "scopes", "value": "openid profile email groups offline_access" },
+        { "field": "use_pkce", "value": "true" },
+        { "field": "use_refresh_token", "value": "true", "note": "Grafana then asks Hallkeep again when its token has run out." },
+        { "field": "login_attribute_path", "value": "sub", "note": "The one thing about a person that never changes. Without it Grafana takes the address as the login." },
+        { "field": "role_attribute_path", "value": "contains(groups[*], 'grafana-admins') && 'Admin' || 'Viewer'", "optional": true, "note": "Who is an admin in Grafana. Use the short name of a group of yours." },
+        { "field": "validate_id_token", "value": "true", "optional": true },
+        { "field": "jwk_set_url", "value": "{keys_address}", "optional": true, "note": "Needed when validate_id_token is true." },
+        { "field": "signout_redirect_url", "value": "{sign_out_address}", "optional": true, "note": "Where the browser goes after somebody signs out of Grafana." }
+      ],
+      "scopes": ["openid", "profile", "email", "groups", "offline_access"],
+      "reads": [
+        { "claim": "email", "for": "The person's address. Grafana takes nobody without one.", "required": true },
+        { "claim": "name", "for": "The name that Grafana shows.", "required": false },
+        { "claim": "sub", "for": "The login, when login_attribute_path says so.", "required": false },
+        { "claim": "groups", "for": "Read by the expression in role_attribute_path, in the ID token before userinfo.", "required": false }
+      ],
+      "roles": "An expression in role_attribute_path gives None, Viewer, Editor, Admin or GrafanaAdmin from the claims, such as groups or roles.",
+      "from": ["generic-oauth", "configuration"]
+    }
+  ],
+  "provisioning": {
+    "scim": "yes",
+    "needs": "Grafana Enterprise or Grafana Cloud",
+    "habits": ["It works only when people sign in by SAML, not by OpenID Connect."],
+    "from": ["scim"]
+  },
+  "notes": [
+    {
+      "text": "Hallkeep tells an app an address only when it is verified, so somebody without a verified address cannot sign in to Grafana.",
+      "from": ["generic-oauth"]
+    }
+  ],
+  "unknown": [],
+  "sources": [
+    {
+      "id": "generic-oauth",
+      "url": "https://github.com/grafana/grafana/blob/v13.4.1/docs/sources/setup-grafana/configure-access/configure-authentication/generic-oauth/index.md",
+      "read": "2026-12-27"
+    },
+    {
+      "id": "configuration",
+      "url": "https://github.com/grafana/grafana/blob/v13.4.1/docs/sources/setup-grafana/configure-grafana/_index.md",
+      "read": "2026-12-27"
+    },
+    {
+      "id": "scim",
+      "url": "https://github.com/grafana/grafana/blob/v13.4.1/docs/sources/setup-grafana/configure-access/configure-scim-provisioning/_index.md",
+      "read": "2026-12-27"
+    }
+  ],
+  "checked": { "kind": "read", "date": "2026-12-27", "version": "13.4.1" }
+}

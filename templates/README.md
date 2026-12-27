@@ -1,0 +1,26 @@
+# App templates
+
+What Hallkeep knows about connecting one well-known product: one JSON file for each in [`apps/`](apps), in the shape of [`schema.json`](schema.json). Nothing reads them yet: the picker, `hallkeep app add --template` and the docs pages are the rest of [ticket 35](../docs/tickets/35-app-templates.md).
+
+A file says, in the order in which somebody needs it:
+
+| Field | What it says |
+|---|---|
+| `plan` | Whether single sign-on has to be paid for, and by which plan |
+| `blanks` | What the admin fills in, such as `{app_url}`, each with one sentence that says where to find it |
+| `connections` | The ways to connect, the one to take first. `add` is what Hallkeep is told, `settings` what to put where in the product, `reads` the claims that it reads |
+| `provisioning` | SCIM, as the product has it |
+| `notes`, `unknown` | What costs an hour if nobody says it, and what was looked for and not found |
+| `sources`, `checked` | Where each thing was read and on which day, and whether anybody signed in with it |
+
+In a value, `{name}` is a blank of the file or one of Hallkeep's own: `{issuer}`, `{client_id}`, `{client_secret}`, `{discovery_address}`, `{authorization_address}`, `{token_address}`, `{userinfo_address}`, `{keys_address}`, `{sign_out_address}`, and for SAML, which is still to come, `{saml_sso_address}`, `{saml_issuer}`, `{saml_certificate}`, `{saml_metadata_address}`.
+
+`hallkeep` in a connection is `ready`, `not_yet` (it waits for something planned, such as SAML) or `no` (it does not work with Hallkeep as it is, and `why` says so). `ready` means that by what was read nothing is missing. It does not mean that somebody tried it: `checked.kind` says `tried` only for a template that somebody signed in with.
+
+## Writing one
+
+- **Invent nothing.** Every path, name and label comes from the product's own documentation or source, with its address in `sources`. What you did not find goes into `unknown`, with where you looked. A wrong redirect address costs somebody an hour, a missing one a minute.
+- **Nothing is taken from another login server's** documentation or code, and there are no logos or pictures.
+- Write settings in the product's words, and the rest in ours ([`CONTEXT.md`](../CONTEXT.md)).
+
+`scripts/test-templates` checks every file, without the network, and is part of `scripts/check`. `scripts/template-links` asks whether the sources are still there; it runs every week, and by hand.
