@@ -29,6 +29,8 @@ export interface Ask {
   reason?: string | undefined;
   /** Answered here, or a longer thing to read before answering. */
   choice: { yes: Act; no: Act } | { read: string; onRead: () => void };
+  /** In the place of the buttons, such as a form with why it is a no. */
+  instead?: ReactNode;
   copy?: Copies | undefined;
   answer?: Answer | undefined;
 }
@@ -59,32 +61,34 @@ const Waiting = ({
       </p>
       {ask.consequence !== undefined && <p>{ask.consequence}</p>}
       {ask.reason !== undefined && <p>{words.reason(ask.reason)}</p>}
-      <div className="buttons ask-buttons">
-        <Button
-          tone="main"
-          busy={running === "yes"}
-          busyLabel={choice.yes.busyLabel}
-          aria-disabled={running === "no"}
-          aria-describedby={id}
-          onClick={() => run(choice.yes, "yes")}
-        >
-          {choice.yes.label}
-        </Button>
-        <Button
-          busy={running === "no"}
-          busyLabel={choice.no.busyLabel}
-          aria-disabled={running === "yes"}
-          aria-describedby={id}
-          onClick={() => run(choice.no, "no")}
-        >
-          {choice.no.label}
-        </Button>
-        {ask.copy !== undefined && (
-          <span className="ask-copy">
-            <CopyAs {...ask.copy} />
-          </span>
-        )}
-      </div>
+      {ask.instead ?? (
+        <div className="buttons ask-buttons">
+          <Button
+            tone="main"
+            busy={running === "yes"}
+            busyLabel={choice.yes.busyLabel}
+            aria-disabled={running === "no"}
+            aria-describedby={id}
+            onClick={() => run(choice.yes, "yes")}
+          >
+            {choice.yes.label}
+          </Button>
+          <Button
+            busy={running === "no"}
+            busyLabel={choice.no.busyLabel}
+            aria-disabled={running === "yes"}
+            aria-describedby={id}
+            onClick={() => run(choice.no, "no")}
+          >
+            {choice.no.label}
+          </Button>
+          {ask.copy !== undefined && (
+            <span className="ask-copy">
+              <CopyAs {...ask.copy} />
+            </span>
+          )}
+        </div>
+      )}
     </>
   );
 };

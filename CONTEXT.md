@@ -102,6 +102,10 @@ _Avoid_: Trace id, correlation id
 Whether a member may sign in to an app, granted to them directly or through a group.
 _Avoid_: Assignment, binding, policy
 
+**Request for access**:
+What a member sends who was turned away from an app and asks to be let in, with a few words why. An admin says yes, which gives them access, or no. It is over after 30 days. What the person sees of it says only that they asked, and what the answer was.
+_Avoid_: Access request ticket, approval (which is a person's yes to what an agent wants to do)
+
 **Admission**:
 That a member was let in to an app and has not lost access since. Their sign-ins to the app rest on it and are over when it has ended; access given back makes another.
 _Avoid_: Access (which is what they may do, whether or not they ever came)

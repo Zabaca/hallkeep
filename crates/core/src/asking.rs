@@ -1,0 +1,311 @@
+//! Asking for access to an app, and the answer (ticket 25b).
+//!
+//! Whoever is turned away may ask, and hears the same whichever of the four reasons it was: that they have
+//! no access, that their organization does not use the app, that they belong to none that does any more, or
+//! that they are disabled. Which one it is, they are not told, so nothing that they see may depend on it: see
+//! [`AskedFor`]. Only the job that looks afterwards ([`crate::Work::PassOnAsking`]) knows whether an admin
+//! can say yes, and makes an [`AccessRequest`] in each organization where one can.
+
+use std::future::Future;
+
+use time::{Duration, OffsetDateTime};
+
+use crate::{
+    AccessRequestId, Acting, AppId, AskedId, Grant, GroupId, Listed, Member, MembershipId, Mention,
+    Named, OrganizationId, Page, PersonId, Ref, RoleId, Storage,
+};
+
+/// For how many apps one person can wait at once.
+pub const MOST_ASKED_FOR: usize = 10;
+/// How long an answer is waited for.
+pub const ASKING_LASTS: Duration = Duration::days(30);
+/// How long after a no they can ask for the same app again.
+pub const ASKED_AGAIN_FROM: Duration = Duration::days(7);
+/// How many letters the few words can have, those of whoever asks and those of a no.
+pub const FEW_WORDS: usize = 300;
+/// How many admins get the letter that somebody waits. The others see it in the console.
+pub const ADMINS_TOLD: i64 = 20;
+
+/// Something that a person asked for, as they see it. It is made of what they did and of an admin's no, and of
+/// nothing else. That nobody can say yes, that they left, that the app was removed, was closed to their
+/// organization or is called something else now, and that somebody gave them access and took it again: none of
+/// it shows here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AskedFor {
+    pub id: AskedId,
+    pub app: AppId,
+    /// What the app was called when they asked.
+    pub title: String,
+    pub asked_at: OffsetDateTime,
+    pub no: Option<No>,
+}
+
+/// The answer no. When several organizations could have said yes, it is there once each of them has not.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct No {
+    pub at: OffsetDateTime,
+    pub reason: Option<String>,
+}
+
+/// Where someone stands who may want an app.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AskedState {
+    /// They can ask, for the first time or because nothing is left of the last.
+    Never,
+    Waits,
+    /// Nobody has answered in [`ASKING_LASTS`], so they can ask again.
+    Unanswered,
+    No {
+        /// From when they can ask again. None when they can.
+        again_from: Option<OffsetDateTime>,
+    },
+}
+
+impl AskedFor {
+    pub fn state(&self, now: OffsetDateTime) -> AskedState {
+        if let Some(no) = &self.no {
+            let again_from = no.at + ASKED_AGAIN_FROM;
+            return AskedState::No {
+                again_from: (now < again_from).then_some(again_from),
+            };
+        }
+        if now < self.asked_at + ASKING_LASTS {
+            AskedState::Waits
+        } else {
+            AskedState::Unanswered
+        }
+    }
+}
+
+impl AskedState {
+    /// Whether this app can be asked for, if there are not too many already.
+    pub fn is_open(&self) -> bool {
+        match self {
+            Self::Never | Self::Unanswered => true,
+            Self::Waits => false,
+            Self::No { again_from } => again_from.is_none(),
+        }
+    }
+}
+
+/// Whether someone who asked for all of these waits for as many as one can.
+pub fn waits_for_most(all: &[AskedFor], now: OffsetDateTime) -> bool {
+    let waiting = all.iter().filter(|one| one.state(now) == AskedState::Waits);
+    waiting.count() >= MOST_ASKED_FOR
+}
+
+/// Whether someone can ask for the app now, who asked for all of these.
+pub fn may_ask(all: &[AskedFor], app: AppId, now: OffsetDateTime) -> bool {
+    let before = all.iter().find(|one| one.app == app);
+    before.is_none_or(|one| one.state(now).is_open()) && !waits_for_most(all, now)
+}
+
+/// The few words as they are kept: one line of what can be seen, and no longer than [`FEW_WORDS`]. A mark
+/// that turns the direction of writing goes, with which a line can look like another. None when nothing is
+/// left.
+pub fn few_words(sent: &str) -> Option<String> {
+    let turns = |letter: &char| matches!(letter, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    let seen = |letter: char| if letter.is_control() { ' ' } else { letter };
+    let line: String = sent.chars().filter(|one| !turns(one)).map(seen).collect();
+    let short: String = line.trim().chars().take(FEW_WORDS).collect();
+    let short = short.trim_end();
+    (!short.is_empty()).then(|| short.to_owned())
+}
+
+/// Somebody who waits for an app, as their organization sees it. It names no other organization, also when the
+/// app is open to several of theirs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccessRequest {
+    pub id: AccessRequestId,
+    pub person: Named<MembershipId>,
+    pub app: Mention<AppId>,
+    /// In their own words.
+    pub why: Option<String>,
+    pub created_at: OffsetDateTime,
+    pub expires_at: OffsetDateTime,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AccessRequestFilter {
+    pub app: Option<AppId>,
+    pub person: Option<MembershipId>,
+}
+
+/// What an admin answers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// Gives access, as it is given by hand.
+    Yes {
+        /// To a group that they are in. None gives it to them alone.
+        group: Option<Ref<GroupId>>,
+        /// What it makes them in the app.
+        role: Option<Ref<RoleId>>,
+    },
+    No {
+        /// They read it as it is written here.
+        reason: Option<String>,
+    },
+}
+
+/// Why something of it was not done. Its words are in `api`'s module of the same name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AskingFailure {
+    /// Nobody answers what they asked for themselves, nor with a key that goes back to them.
+    Own,
+}
+
+/// Who gets a letter that somebody waits, and what it says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToTell {
+    pub admin: Member,
+    pub organization: Mention<OrganizationId>,
+    /// The one that has waited longest.
+    pub first: AccessRequest,
+    pub waiting: u64,
+}
+
+/// What the sign-in pages need of the database for it.
+pub trait Asks: Storage {
+    /// What this person asked for and has not got, the newest first.
+    fn asked_for(
+        &self,
+        person: PersonId,
+    ) -> impl Future<Output = Result<Vec<AskedFor>, Self::Error>> + Send;
+
+    /// Notes that they ask, unless they wait already, may not yet, or wait for too many. It looks at nothing
+    /// else and says nothing of it, so whoever asks learns nothing from the answer, nor from how long it
+    /// takes. `title` is what they were shown.
+    fn ask_for_access(
+        &self,
+        person: PersonId,
+        app: AppId,
+        title: &str,
+        why: Option<&str>,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+}
+
+/// What the API needs of it.
+pub trait Answers: Storage {
+    /// What waits for an answer, the oldest first.
+    fn access_requests(
+        &self,
+        by: &Acting,
+        filter: &AccessRequestFilter,
+        page: Page<AccessRequestId>,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Listed<AccessRequest>, Self::Error>> + Send;
+
+    fn access_request(
+        &self,
+        by: &Acting,
+        id: AccessRequestId,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<AccessRequest, Self::Error>> + Send;
+
+    /// Answers one, which is then gone. With yes it gives what was given. Of two who answer at once, one does:
+    /// the other hears that it is not there.
+    fn answer_access_request(
+        &self,
+        by: &Acting,
+        id: AccessRequestId,
+        answer: &Answer,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<(AccessRequest, Option<Grant>), Self::Error>> + Send;
+}
+
+/// What the jobs need of it.
+pub trait PassesOn: Storage {
+    /// Makes a request in each organization of theirs where an admin could say yes, which can be none. Done
+    /// again it does nothing.
+    fn pass_on_asking(
+        &self,
+        person: PersonId,
+        asked: AskedId,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+
+    /// None when nothing waits by now, or this one cannot answer it any more, or has not shown that the
+    /// address is theirs: it is one that somebody in the organization typed.
+    fn who_waits(
+        &self,
+        organization: OrganizationId,
+        admin: MembershipId,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Option<ToTell>, Self::Error>> + Send;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn asked(app: AppId, asked_at: OffsetDateTime, no: Option<OffsetDateTime>) -> AskedFor {
+        AskedFor {
+            id: AskedId::new(),
+            app,
+            title: "Payroll".to_owned(),
+            asked_at,
+            no: no.map(|at| No { at, reason: None }),
+        }
+    }
+
+    #[test]
+    fn one_waits_for_30_days_and_asks_again_a_week_after_a_no() {
+        let (app, start) = (AppId::new(), OffsetDateTime::UNIX_EPOCH);
+        let day = |days| start + Duration::days(days);
+        let second = Duration::SECOND;
+        let waits = [asked(app, start, None)];
+        for (at, may) in [(start, false), (day(30) - second, false), (day(30), true)] {
+            assert_eq!(may_ask(&waits, app, at), may, "{at}");
+            let state = if may {
+                AskedState::Unanswered
+            } else {
+                AskedState::Waits
+            };
+            assert_eq!(waits[0].state(at), state);
+        }
+        // Also when the no comes on the last day.
+        for no in [day(2), day(30) - second] {
+            let refused = [asked(app, start, Some(no))];
+            let again = no + Duration::days(7);
+            for (at, from) in [
+                (no, Some(again)),
+                (again - second, Some(again)),
+                (again, None),
+            ] {
+                assert_eq!(may_ask(&refused, app, at), from.is_none(), "{at}");
+                let state = AskedState::No { again_from: from };
+                assert_eq!(refused[0].state(at), state);
+            }
+        }
+        assert!(may_ask(&[], app, start));
+    }
+
+    #[test]
+    fn a_few_words_are_one_short_line() {
+        for (sent, kept) in [
+            ("  For the month's end. ", Some("For the month's end.")),
+            ("one\r\ntwo\0", Some("one  two")),
+            ("a\u{202e}b", Some("ab")),
+            (" \n\u{2066}", None),
+            ("", None),
+        ] {
+            assert_eq!(few_words(sent).as_deref(), kept, "{sent:?}");
+        }
+        let long = "\u{e9}".repeat(FEW_WORDS + 1);
+        assert_eq!(few_words(&long).unwrap().chars().count(), FEW_WORDS);
+    }
+
+    #[test]
+    fn one_waits_for_ten_apps_at_most() {
+        let (now, app) = (OffsetDateTime::UNIX_EPOCH, AppId::new());
+        let mut all: Vec<_> = (0..9).map(|_| asked(AppId::new(), now, None)).collect();
+        // What was answered, and what nobody answered in time, is not waited for.
+        all.push(asked(AppId::new(), now, Some(now)));
+        all.push(asked(AppId::new(), now - ASKING_LASTS, None));
+        assert!(may_ask(&all, app, now));
+        all.push(asked(AppId::new(), now, None));
+        assert!(!may_ask(&all, app, now) && waits_for_most(&all, now));
+        assert!(may_ask(&all, app, now + ASKING_LASTS));
+    }
+}
