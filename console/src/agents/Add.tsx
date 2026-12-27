@@ -12,10 +12,11 @@ import { say } from "../lib/say.ts";
 import { knownFree, markFree } from "../save/kept.ts";
 import { SavingForm } from "../save/SavingForm.tsx";
 import { useAdding } from "../save/use-saving.ts";
-import { Given } from "./Given.tsx";
+import { firstOf, Given } from "./Given.tsx";
 import { words } from "./Key.words.ts";
 import { anotherKey, type KeyToAdd, type Made, makeKey } from "./keys.ts";
 import { Narrow, USUAL_DAYS } from "./Narrow.tsx";
+import { Until } from "./Until.tsx";
 
 type May = "auditor" | "admin" | "owner";
 
@@ -71,6 +72,7 @@ const Form = () => {
       label: words.label,
       of: ({ key }) => key.secret,
       another: (lost) => anotherKey(api, lost),
+      first: ({ key }) => firstOf(key),
       beside: ({ key }) => <Given of={key} />,
     },
   });
@@ -98,13 +100,7 @@ const Form = () => {
         adding.undo();
         close();
       }}
-      advanced={
-        <Narrow
-          apps={adding.field("apps")}
-          days={adding.field("days")}
-          changes={may.value !== "auditor"}
-        />
-      }
+      advanced={<Narrow apps={adding.field("apps")} changes={may.value !== "auditor"} />}
     >
       <Field
         {...name}
@@ -119,6 +115,11 @@ const Form = () => {
         value={may.value}
         onChange={may.onChange}
         note={note()}
+      />
+      <Until
+        days={adding.field("days")}
+        apps={adding.field("apps").value}
+        changes={may.value !== "auditor"}
       />
     </SavingForm>
   );

@@ -13,11 +13,12 @@ import { SavingForm } from "../save/SavingForm.tsx";
 import { useAdding } from "../save/use-saving.ts";
 import { AppList } from "./AppList.tsx";
 import type { Key } from "./does.ts";
-import { Given } from "./Given.tsx";
+import { firstOf, Given } from "./Given.tsx";
 import { words } from "./Key.words.ts";
-import { anotherKey, type Made, makeKey } from "./keys.ts";
-import { appsGone, askedFor, madeFor, type Start, startsAs } from "./like.ts";
-import { Narrow, USUAL_DAYS } from "./Narrow.tsx";
+import { anotherKey, endAll, type Made, madeInPlace, makeKey } from "./keys.ts";
+import { appsGone, askedFor, type Start, startsAs } from "./like.ts";
+import { Narrow } from "./Narrow.tsx";
+import { Until } from "./Until.tsx";
 
 type Agent = Answer<"get", "/agents/{agent}">;
 
@@ -43,6 +44,8 @@ const Form = ({ agent }: { agent: Agent }) => {
   const { show } = useOpen();
   const own = agent.keys.filter((key) => key.agent.id === agent.id);
   const working = own.filter((key) => key.does !== null).length;
+  // Also those that do nothing at the moment: they could again.
+  const old = own.filter((key) => key.state !== "ended" && key.state !== "expired");
   const reads = agent.role === "auditor";
   // The key that the new one starts as: the one that does the most now, else the newest, also when it
   // no longer works. It stays that one for as long as the form is there.
@@ -50,10 +53,15 @@ const Form = ({ agent }: { agent: Agent }) => {
   const [start] = useState<Start>(() => startsAs(from));
   const adding = useAdding({
     name: `new-key.${agent.id}`,
-    empty: { may: start.may, apps: start.apps, days: start.days },
-    send: async (values, once) => ({
-      value: await makeKey(api, askedFor(agent, from, values), once),
-    }),
+    empty: { may: start.may, apps: start.apps, days: start.days, end: false as boolean },
+    send: async (values, once) => {
+      const made = await makeKey(api, askedFor(agent, from, values), once);
+      madeInPlace.add(made.key.id);
+      if (!values.end) return { value: made };
+      // Not the one that was just made, should the agent have been read again meanwhile.
+      const ids = old.map((key) => key.id).filter((id) => id !== made.key.id);
+      return { value: { ...made, old: await endAll(api, ids) } };
+    },
     onMade: ({ key }: Made) => {
       show(thingId("agent", key.agent.id));
       say(words.made(key.agent.name));
@@ -61,13 +69,20 @@ const Form = ({ agent }: { agent: Agent }) => {
     secret: {
       label: words.label,
       of: ({ key }) => key.secret,
-      another: (lost) => anotherKey(api, lost),
-      beside: ({ key }) => <Given of={key} />,
+      another: async (lost) => {
+        const made = await anotherKey(api, lost);
+        madeInPlace.add(made.key.id);
+        return { ...made, old: lost.old };
+      },
+      first: ({ key }) => firstOf(key),
+      beside: ({ key, old: ended }) => <Given of={key} old={ended} count={old.length} />,
     },
   });
   const may = adding.field("may");
   const apps = adding.field("apps");
   const days = adding.field("days");
+  const end = adding.field("end");
+  const ends = end.value && old.length > 0;
   const changes = !reads && may.value === "agent";
 
   const [asked, setAsked] = useState(false);
@@ -77,13 +92,13 @@ const Form = ({ agent }: { agent: Agent }) => {
     requestAnimationFrame(() => below.current?.querySelector("input")?.focus());
   };
   // Open once it was asked for, or when something in it was chosen and not saved.
-  const touched = days.value !== start.days || apps.value.join() !== start.apps.join();
+  const touched = apps.value.join() !== start.apps.join();
 
   return (
     <SavingForm
       saving={adding}
       label={words.newForm}
-      submit={words.newSubmit}
+      submit={ends ? words.submitAndEnd(old.length) : words.newSubmit}
       busy={words.newBusy}
       labels={words.labels}
       cancel={() => {
@@ -92,7 +107,7 @@ const Form = ({ agent }: { agent: Agent }) => {
       }}
       advanced={
         <div ref={below}>
-          <Narrow apps={apps} days={days} changes={changes} open={asked || touched} />
+          <Narrow apps={apps} changes={changes} open={asked || touched} />
         </div>
       }
     >
@@ -114,8 +129,27 @@ const Form = ({ agent }: { agent: Agent }) => {
           onChange={may.onChange}
         />
       )}
-      {working > 0 && <p>{words.old(working)}</p>}
-      {working === 0 && own.length > 0 && <p>{words.idle(own.length)}</p>}
+      <Until days={days} apps={apps.value} changes={changes} />
+      {old.length > 0 && (
+        <div className="stack-tight">
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={end.value}
+              onChange={(e) => end.onChange(e.target.checked)}
+            />
+            <span>{words.end(old.length)}</span>
+          </label>
+          {ends ? (
+            <>
+              <p>{words.stops(agent.name)}</p>
+              {agent.keys.length > own.length && <p>{words.others}</p>}
+            </>
+          ) : (
+            <p>{working > 0 ? words.old(working) : words.idle(old.length)}</p>
+          )}
+        </div>
+      )}
     </SavingForm>
   );
 };
@@ -125,8 +159,6 @@ const From = ({ of, change }: { of: Key; change: () => void }) => {
   const date = theDate(of.created_at);
   const reads = of.role === "auditor" || of.read_only;
   const named = !reads && of.apps !== null && of.apps.length > 0;
-  const days = madeFor(of);
-  const other = days !== Number(USUAL_DAYS);
   const said = () => {
     if (!reads && appsGone(of)) return words.from.gone(date);
     if (reads) return words.from.reads(date);
@@ -137,11 +169,10 @@ const From = ({ of, change }: { of: Key; change: () => void }) => {
     <div className="stack-tight">
       <p>{said()}</p>
       {named && <AppList of={of.apps ?? []} />}
-      {other && <p>{words.from.days(days)}</p>}
-      {(named || other) && (
+      {named && (
         <p>
           <button type="button" className="link-button" onClick={change}>
-            {named ? words.from.change : words.from.changeDays}
+            {words.from.change}
           </button>
         </p>
       )}
