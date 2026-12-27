@@ -1414,7 +1414,7 @@ mod tests {
         };
         let refused = async |turned_away: &TurnedAway, times| {
             for _ in 0..times {
-                let noted = store.app_refused(fixture.shared, &app, turned_away, None, "off");
+                let noted = store.app_refused(fixture.shared, &app, turned_away, None, None, "off");
                 assert_eq!(noted.await, Ok(()));
             }
         };

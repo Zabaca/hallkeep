@@ -11,6 +11,7 @@ const wiki: AsText = {
   logout_addresses: [],
   pkce_required: true,
   groups_in_id_token: true,
+  profile_in_id_token: true,
   offline_access: false,
   outlasts_sign_out: false,
   tell_sign_out_address: null,
@@ -29,7 +30,8 @@ describe("an app as text", () => {
         "hallkeep app add wiki --title 'Robin'\\''s $(wiki)' \\",
         "  --redirect 'https://wiki.example.com/back?a=1&b=2' \\",
         "  --launch https://wiki.example.com/ \\",
-        "  --groups-in-id-token",
+        "  --groups-in-id-token \\",
+        "  --profile-in-id-token",
         "hallkeep app-role add wiki editor --title Editor",
         "hallkeep access grant --app wiki --group front-desk --role editor",
         "hallkeep access grant --app wiki --person 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -43,6 +45,7 @@ describe("an app as text", () => {
     expect(file).toContain(
       'access = [{ to = "front-desk", role = "editor" }, "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"]',
     );
+    expect(file).toContain("groups_in_id_token = true\nprofile_in_id_token = true");
     expect(file).toContain('[apps.wiki.roles]\neditor = "Editor"');
   });
 

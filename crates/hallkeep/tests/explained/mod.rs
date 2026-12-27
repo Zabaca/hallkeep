@@ -2695,3 +2695,54 @@ async fn an_app_is_tried_by_those_who_look_after_it() {
         assert_eq!(page.body.contains("Wiki opens for you"), status == 200);
     }
 }
+
+/// An app that has its tokens and never asks userinfo can be one that reads the ID token alone. That cannot
+/// be known here, so it is what to try and no fault.
+#[tokio::test]
+async fn an_app_that_never_asks_userinfo_is_told_what_to_try() {
+    const NOTE: &str = "userinfo_not_asked";
+    let mut world = World::new().await;
+    let asked = "--person robin@example.com --app wiki";
+    let note = |told: &Told| {
+        assert_eq!(told.code(), "opened");
+        let notes = told.json["notes"].as_array().unwrap();
+        notes.iter().find(|note| note["code"] == NOTE).cloned()
+    };
+    // The app has not come for its tokens yet.
+    let code = world.code().await;
+    assert_eq!(note(&world.helper.explain(asked)), None);
+    let tokens = world.exchange(&code, &[]).await.json();
+    let told = world.helper.explain(asked);
+    let said = note(&told).unwrap();
+    assert!(
+        said["fix"].as_str().unwrap().starts_with("Only if"),
+        "{said}"
+    );
+    told.has(&["--profile-in-id-token", "hallkeep app change wiki"]);
+
+    // Once it asked there is nothing to try, also when that was only once.
+    let answer = userinfo(&world.server, &tokens["access_token"]).await;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    assert_eq!(note(&world.helper.explain(asked)), None);
+
+    // One that asks for neither a name nor an address misses none.
+    for (scope, is_told) in [("openid groups", false), ("openid email", true)] {
+        let page = world.asks(&[("scope", scope)]).await;
+        let code = world.wiki.code(&page);
+        world.exchange(&code, &[]).await;
+        let told = world.helper.explain(asked);
+        assert_eq!(note(&told).is_some(), is_told, "{scope}");
+    }
+    // Nobody looked, as with a sign-in from before this was written down.
+    let before = "SET session_replication_role = replica;
+        UPDATE app_sessions SET asked_userinfo = NULL";
+    world.server.database.run(before).await;
+    assert_eq!(note(&world.helper.explain(asked)), None);
+    let code = world.code().await;
+    world.exchange(&code, &[]).await;
+    assert!(note(&world.helper.explain(asked)).is_some());
+    // What it says to type does it.
+    let set = "hallkeep app change wiki --profile-in-id-token true";
+    world.helper.good(set);
+    assert_eq!(note(&world.helper.explain(asked)), None);
+}

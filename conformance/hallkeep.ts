@@ -77,6 +77,13 @@ export function tellSignOut(address: string) {
   run("app", "change", "first", "--tell-sign-out", address);
 }
 
+/** Whether both apps get in the ID token too what the scopes `profile` and `email` ask for. */
+export function putProfileInIdToken(on: boolean) {
+  for (const name of ["first", "second"]) {
+    run("app", "change", name, "--profile-in-id-token", String(on));
+  }
+}
+
 /** What Hallkeep showed the person last. */
 export interface Shown {
   heading: string;

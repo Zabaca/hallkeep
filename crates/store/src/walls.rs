@@ -67,7 +67,7 @@ organizations     | su   | s    |      |      | setup si, operator si, upkeep s
 passkey_steps     |      |      |      |      | sign_in sid
 passkeys          |      | siud | siud |      | find_person s
 passwords         |      | siud | siud |      |
-pending_requests  |      |      |      |      | sign_in sid
+pending_requests  |      |      |      |      | sign_in siud
 people            |      | siu  | siu  |      | operator su
 person_emails     |      | siud | siud |      | operator su, find_person s
 plans             | siud |      |      |      |
@@ -1438,6 +1438,7 @@ async fn rules_hold_whatever_the_program_does() {
         ("rules by which no sign-in lasts", org, r#"UPDATE organizations SET rules = '{"longest_hours": 0}'"#.into(), CHECK),
         ("a name with a slash", org, format!("UPDATE groups SET name = 'a/b' WHERE id = '{group}'"), CHECK),
         ("an address already verified, in other letters", me, format!("INSERT INTO person_emails (id, person_id, address, verified_at) VALUES ({new}, '{myself}', 'ADMIN-A@example.com', now())"), UNIQUE),
+        ("a sign-in of which nobody looked whether userinfo was asked", me, "UPDATE app_sessions SET asked_userinfo = true".into(), TRIGGER),
         ("a disabled person enabling themself", me, "UPDATE people SET disabled_at = NULL WHERE disabled_at IS NOT NULL".into(), TRIGGER),
         ("a proof from an outside login that names no organization", me, "INSERT INTO session_proofs (id, session_id, person_id, method, proven_at) SELECT gen_random_uuid(), id, person_id, 'outside_login', now() FROM sessions".into(), CHECK),
         ("another id for a person in an app", me, "INSERT INTO subjects (organization_id, person_id) SELECT organization_id, person_id FROM subjects".into(), UNIQUE),

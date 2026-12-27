@@ -12,6 +12,7 @@ use uuid::Uuid;
 use crate::{
     Acting, AppId, Change, Granted, Listed, MembershipId, Mention, Named, NewSamlKey, Once,
     OrganizationId, Page, Profile, REQUEST_LASTS, Ref, RequestId, Storage, manage::Setter,
+    shown_fingerprint,
 };
 
 /// How long the id of a request is remembered once it was answered. Somebody can have sent the same request
@@ -203,7 +204,10 @@ impl SamlConnection {
             &mut becomes.certificates,
             certificates.as_ref(),
             |all| {
-                let all: Vec<_> = all.iter().map(SamlCertificate::shown).collect();
+                let all: Vec<_> = all
+                    .iter()
+                    .map(|one| shown_fingerprint(&one.fingerprint))
+                    .collect();
                 all.join(" ")
             },
         );
@@ -268,15 +272,6 @@ fn both_of(addresses: &[SamlAddress]) -> [String; 2] {
         text.collect::<Vec<_>>().join(" "),
         numbers.collect::<Vec<_>>().join(" "),
     ]
-}
-
-impl SamlCertificate {
-    /// The fingerprint as most programs show it.
-    pub fn shown(&self) -> String {
-        let two = |byte: &u8| format!("{byte:02X}");
-        let two: Vec<_> = self.fingerprint.iter().map(two).collect();
-        two.join(":")
-    }
 }
 
 impl SamlAttribute {

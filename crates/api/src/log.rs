@@ -205,7 +205,7 @@ pub struct Details {
     /// The id of the key.
     #[schema(nullable = false)]
     key: Option<Uuid>,
-    /// Until when the key was made to work.
+    /// Until when the key was made to work, or the certificate counts.
     #[schema(value_type = Option<String>, format = DateTime, nullable = false)]
     expires_at: Option<OffsetDateTime>,
     /// Who was given the role or the access.
@@ -299,6 +299,16 @@ pub struct Details {
     approval: Option<Uuid>,
     #[schema(nullable = false)]
     approved: Option<bool>,
+    // 32b
+    /// The certificate that an organization signs with for SAML from then on: SHA-256 over it.
+    #[schema(nullable = false, example = "3F:0A:99")]
+    fingerprint: Option<String>,
+    /// Whether its key signed before, so that this was the way back.
+    #[schema(nullable = false)]
+    back: Option<bool>,
+    /// Since when that key had stood beside the one that signed.
+    #[schema(value_type = Option<String>, format = DateTime, nullable = false)]
+    since: Option<OffsetDateTime>,
 }
 
 /// What the app was answered.
@@ -593,6 +603,9 @@ pub fn did(event: &Event) -> String {
         Event::SigningKeyRemoved { .. } => "removed a signing key".to_owned(),
         // 32b
         Event::SamlKeyAdded { .. } => "added a key for SAML".to_owned(),
+        Event::SamlKeyActivated { back: true, .. } => {
+            "went back to the key for SAML that signed before".to_owned()
+        }
         Event::SamlKeyActivated { .. } => "began to sign with another key for SAML".to_owned(),
         Event::SamlKeyEnded { .. } => "ended a key for SAML".to_owned(),
         // 32c

@@ -116,6 +116,7 @@ mod saml;
 mod saml_keys;
 mod session;
 mod signin;
+mod title;
 mod tokens;
 mod touches;
 mod tries;
@@ -172,6 +173,9 @@ pub use organization::*;
 pub use plans::*;
 pub use saml::*;
 pub use saml_keys::*;
+pub use title::{
+    NAMELESS, NoTitle, TITLE_LENGTH, as_seen, has_marks, one_line, title, title_shown,
+};
 pub use tokens::*;
 pub use touches::{GetIn, JOINED_LATELY, Touches, Weighing, Worse};
 pub use tries::*;

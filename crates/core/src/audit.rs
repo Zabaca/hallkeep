@@ -498,8 +498,21 @@ pub enum Event {
         key: SamlKeyId,
     },
     /// From then on it signed every answer, and the one before did no more.
+    ///
+    /// It says which certificate, since a yes is for that one alone: there can be another next key by the time
+    /// somebody answers, and the one that was next can be the one before.
     SamlKeyActivated {
         key: SamlKeyId,
+        /// SHA-256 over the certificate, as most programs show it.
+        fingerprint: String,
+        /// The last second that the certificate counts.
+        #[serde(with = "time::serde::rfc3339")]
+        expires_at: OffsetDateTime,
+        /// It signed before, so this is the way back.
+        back: bool,
+        /// Until then it stood beside the one that signed, since this moment.
+        #[serde(with = "time::serde::rfc3339")]
+        since: OffsetDateTime,
     },
     SamlKeyEnded {
         key: SamlKeyId,
@@ -1434,8 +1447,18 @@ mod tests {
                 json!({ "kind": "saml_key_added", "key": id }),
             ),
             (
-                Event::SamlKeyActivated { key: saml },
-                json!({ "kind": "saml_key_activated", "key": id }),
+                Event::SamlKeyActivated {
+                    key: saml,
+                    fingerprint: "AB:CD".to_owned(),
+                    expires_at: datetime!(2032-01-09 12:00 UTC),
+                    back: true,
+                    since: datetime!(2027-01-10 12:00 UTC),
+                },
+                json!({
+                    "kind": "saml_key_activated", "key": id, "fingerprint": "AB:CD",
+                    "expires_at": "2032-01-09T12:00:00Z", "back": true,
+                    "since": "2027-01-10T12:00:00Z",
+                }),
             ),
             (
                 Event::SamlKeyEnded { key: saml },
@@ -1590,7 +1613,11 @@ mod tests {
                 json!({ "approval": id, "approved": false }),
             ),
             ("agent_ended", json!({ "agent": named })),
-            ("saml_key_activated", json!({ "key": id })),
+            (
+                "saml_key_activated",
+                json!({ "key": id, "fingerprint": "AB:CD", "expires_at": "2032-01-09T12:00:00Z",
+                    "back": false, "since": "2027-01-10T12:00:00Z" }),
+            ),
             ("saml_key_ended", json!({ "key": id })),
         ] {
             assert!(ends(kind, told), "{kind}");

@@ -9,9 +9,10 @@ use std::sync::Arc;
 
 use axum::http::{Method, StatusCode};
 use hallkeep_core::{
-    APPROVAL_LASTS, Acting, Actor, Agent, AgentId, Approval, ApprovalFailure, ApprovalFilter,
-    ApprovalId, ApprovalState, Approves, Failure, MOST_WAIT, MOST_WAIT_OF_AGENT, MembershipId,
-    NotDone, Once, Permission, PlanId, Risk, Thing, Through, ToAsk, Told, Yes,
+    APPROVAL_LASTS, Acting, Actor, Agent, AgentFilter, AgentId, AgentListed, Approval,
+    ApprovalFailure, ApprovalFilter, ApprovalId, ApprovalState, Approves, Failure, MOST_WAIT,
+    MOST_WAIT_OF_AGENT, MembershipId, NotDone, Once, Permission, PlanId, Risk, Thing, Through,
+    ToAsk, Told, Yes,
 };
 use hallkeep_keys::{Place, Purpose, Sealed};
 use serde::{Deserialize, Serialize};
@@ -25,9 +26,9 @@ use crate::description::Shape;
 use crate::fields::wrong;
 use crate::keys::KeyShown;
 use crate::problem::{Code, Problem};
-use crate::route::{Answer, Call, Parameter, Takes, page};
+use crate::route::{Answer, Call, Parameter, Takes, page, page_by_name, search};
 use crate::secrets::Secrets;
-use crate::shown::{List, RoleShown, Who};
+use crate::shown::{ActorShown, List, RoleShown, SortedList, Who};
 use crate::{App, Route, Storage, plans};
 
 mod words;
@@ -70,6 +71,30 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<ApprovalShown>(),
             show,
         ),
+        Route::inside(
+            Method::GET,
+            "/agents",
+            "list_agents",
+            "Lists the agents by name, each with what it can do now.",
+            Permission::Read,
+            Shape::sorted_list_of::<AgentInList>(),
+            list_agents,
+        )
+        .more("What an agent did is in the audit log, by its id as `actor`.")
+        .lists(&[
+            Parameter {
+                name: "search",
+                what: "Only those whose name has each of these words somewhere in it, in capitals or not.",
+                example: "deploy",
+                takes: Takes::Text,
+            },
+            Parameter {
+                name: "ended",
+                what: "Send true to also see those that have ended.",
+                example: "true",
+                takes: Takes::Flag,
+            },
+        ]),
         Route::inside(
             Method::GET,
             "/agents/{agent}",
@@ -302,6 +327,9 @@ pub struct AgentShown {
     /// Its own keys that work, and those of other agents that were made with one of its keys, or with one
     /// that was made so, and so on.
     keys: Vec<KeyShown>,
+    /// Of its own keys the one that does the most now, and of several such the newest. When none does anything, as
+    /// when it has ended, the newest of all. In the answer to `DELETE` it is as it was before that.
+    key: KeyShown,
 }
 
 impl AgentShown {
@@ -317,8 +345,74 @@ impl AgentShown {
                 .into_iter()
                 .map(|key| KeyShown::of(key, now))
                 .collect(),
+            key: KeyShown::of(agent.key, now),
         }
     }
+}
+
+/// An agent as it stands in the list of them.
+#[derive(Serialize, ToSchema)]
+pub struct AgentInList {
+    #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
+    id: Uuid,
+    #[schema(example = "deploy-agent")]
+    name: String,
+    /// The most that a key can give it. What it does now is in `key`, as `does`.
+    role: RoleShown,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime, example = "2027-01-10T09:30:00Z")]
+    created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, required = true, format = DateTime, example = json!(null))]
+    ended_at: Option<OffsetDateTime>,
+    /// Who made it, with its first key. Its keys now can be somebody else's: see `made_by` in `key`.
+    made_by: ActorShown,
+    /// With any of its keys, to within a few minutes. Null when none was ever used.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, required = true, format = DateTime, example = json!(null))]
+    last_used_at: Option<OffsetDateTime>,
+    /// Without those that do nothing, such as one of somebody who is disabled.
+    #[schema(example = 1)]
+    keys_that_work: usize,
+    /// Of the keys that work the one that does the most now, and of several such the newest. When none
+    /// does anything, the newest of all.
+    key: KeyShown,
+}
+
+impl AgentInList {
+    fn of(listed: AgentListed, now: OffsetDateTime) -> Self {
+        Self {
+            id: listed.agent.id.as_uuid(),
+            name: listed.agent.name,
+            role: listed.role.into(),
+            created_at: listed.created_at,
+            ended_at: listed.ended_at,
+            made_by: listed.made_by.into(),
+            last_used_at: listed.last_used_at,
+            keys_that_work: listed.keys_that_work,
+            key: KeyShown::of(listed.key, now),
+        }
+    }
+}
+
+async fn list_agents<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let mut query = std::mem::take(&mut call.query);
+    let page = page_by_name(&mut query);
+    let search = search(&mut query);
+    let ended = query.may("ended", |value| match value.as_str() {
+        Some("true") => Ok(true),
+        Some("false") => Ok(false),
+        _ => wrong("This is neither true nor false.", "Give true or false."),
+    });
+    query.done(Some(()))?;
+    let filter = AgentFilter {
+        search,
+        ended: ended.unwrap_or(false),
+    };
+    let found = call.storage.agents(&call.by, &filter, &page, call.now);
+    let found = found.await.map_err(failed)?;
+    let shown = |one| AgentInList::of(one, call.now);
+    Ok(Answer::of(&SortedList::of(found, shown)))
 }
 
 async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {

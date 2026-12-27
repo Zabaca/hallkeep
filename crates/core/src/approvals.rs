@@ -10,9 +10,9 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::{
-    Acting, AgentId, AppId, ApprovalId, Change, Event, GroupId, Holder, Key, KeyId, Listed,
-    Management, MembershipId, Mention, Named, OrganizationId, Page, PlanId, Ref, Role, Rules,
-    SessionRow, origin_of,
+    Acting, AgentId, AppId, ApprovalId, ByName, Change, Event, GroupId, Holder, Key, KeyId, Listed,
+    Maker, Management, MembershipId, Mention, Named, OrganizationId, Page, PlanId, Ref, Role,
+    Rules, SessionRow, Sorted, Words, origin_of,
     saml::{decides_otherwise, field as saml},
 };
 
@@ -829,6 +829,33 @@ pub struct Agent {
     /// Its own keys that work, and those of other agents that were made with one of its keys, or with
     /// one that was made so, however many lie between.
     pub keys: Vec<Key>,
+    /// The one that says what it can do, as in [`AgentListed`]. Also of one that has ended.
+    pub key: Key,
+}
+
+/// An agent as it stands in the list of them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentListed {
+    pub agent: Named<AgentId>,
+    pub role: Role,
+    pub created_at: OffsetDateTime,
+    pub ended_at: Option<OffsetDateTime>,
+    /// Who made its first key, and the agent with it.
+    pub made_by: Maker,
+    /// With any of its keys.
+    pub last_used_at: Option<OffsetDateTime>,
+    /// Without those that do nothing, such as one of somebody who is disabled.
+    pub keys_that_work: usize,
+    /// Of those the one that does the most now, and of several the newest. When none works, the newest of all.
+    pub key: Key,
+}
+
+/// Which agents to list.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AgentFilter {
+    pub search: Option<Words>,
+    /// Also those that have ended.
+    pub ended: bool,
 }
 
 /// What the API needs of the database for it, and for ending an agent.
@@ -842,6 +869,14 @@ pub trait Approvals: Management {
         whose: KeysOf,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Vec<KeyId>, Self::Error>> + Send;
+
+    fn agents(
+        &self,
+        by: &Acting,
+        filter: &AgentFilter,
+        page: &Page<ByName>,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Sorted<AgentListed>, Self::Error>> + Send;
 
     fn agent(
         &self,
@@ -1250,7 +1285,13 @@ mod tests {
             (Event::MailSettingsRemoved, Some(Risk::ChangesMail), admin),
             (Event::SamlKeyAdded { key: saml }, None, admin),
             (
-                Event::SamlKeyActivated { key: saml },
+                Event::SamlKeyActivated {
+                    key: saml,
+                    fingerprint: "AB:CD".to_owned(),
+                    expires_at: OffsetDateTime::UNIX_EPOCH,
+                    back: false,
+                    since: OffsetDateTime::UNIX_EPOCH,
+                },
                 Some(Risk::StopsSignIn),
                 admin,
             ),
@@ -1457,6 +1498,10 @@ mod tests {
 
         let over = Event::SamlKeyActivated {
             key: crate::SamlKeyId::new(),
+            fingerprint: "AB:CD".to_owned(),
+            expires_at: OffsetDateTime::UNIX_EPOCH,
+            back: false,
+            since: OffsetDateTime::UNIX_EPOCH,
         };
         for (saml_given, risk) in [(None, stops), (Some(true), stops), (Some(false), None)] {
             let did = Did {

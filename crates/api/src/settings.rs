@@ -79,6 +79,9 @@ fn one(change: &Change) -> (String, Option<String>) {
         "enabled" => return alone("It is turned off, so nobody can open it."),
         "pkce_required" => "It has to prove that it began the sign-in itself (PKCE)",
         "groups_in_id_token" => "It is told the groups of whoever signs in with the sign-in itself",
+        "profile_in_id_token" => {
+            "It is told the name and address of whoever signs in with the sign-in itself"
+        }
         "offline_access" => "It may stay signed in while nobody uses it",
         "outlasts_sign_out" => "Its access outlasts a sign-out",
         "refuse_sent_headers" => "A request that brings one of Hallkeep's own headers is refused",
@@ -206,6 +209,7 @@ mod tests {
         for name in [
             "pkce_required",
             "groups_in_id_token",
+            "profile_in_id_token",
             "offline_access",
             "outlasts_sign_out",
             "redirect_addresses",

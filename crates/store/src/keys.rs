@@ -4,9 +4,9 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use hallkeep_core::{
-    Acting, Actor, AgentId, AppId, Key, KeyId, KeyRow, KeyStorage, Listed, Maker, MembershipId,
-    Mention, Named, NewKey, OrganizationId, Page, PersonId, Role, Thing, Through, highest,
-    within_key,
+    Acting, Actor, AgentFilter, AgentId, AgentListed, AppId, ByName, Key, KeyId, KeyRow,
+    KeyStorage, Listed, Maker, MembershipId, Mention, Named, NewKey, OrganizationId, Page,
+    PersonId, Role, Sorted, Thing, Through, highest, within_key,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -16,12 +16,14 @@ use uuid::Uuid;
 
 use crate::Store;
 use crate::access::role;
+use crate::called::name_in;
 use crate::error::Result;
-use crate::manage::{each, listed, missing, role_in, rows_of};
+use crate::manage::{each, listed, missing, role_in, rows_of, sorted};
 use crate::scope::{InOrganization, Mode, System, Tx};
 use crate::turns::Caller;
 
-/// $1 is the organization.
+/// $1 is the organization. What belongs to a key is looked up for each: by an old count Postgres would go
+/// through all keys once for each agent.
 macro_rules! select_keys {
     ($rest:literal) => {
         concat!(
@@ -34,11 +36,14 @@ macro_rules! select_keys {
                     WHERE o.organization_id = k.organization_id AND o.key_id = k.id
                     ORDER BY p.name) AS apps
             FROM keys k
-            JOIN agents a ON a.organization_id = k.organization_id AND a.id = k.agent_id
-            JOIN roles r ON r.organization_id = a.organization_id AND r.id = a.role_id
-            LEFT JOIN memberships m
-                ON m.organization_id = k.organization_id AND m.id = k.made_by_membership
-            LEFT JOIN agents b ON b.organization_id = k.organization_id AND b.id = k.made_by_agent
+            CROSS JOIN LATERAL (SELECT * FROM agents
+                WHERE id = k.agent_id AND organization_id = k.organization_id OFFSET 0) a
+            CROSS JOIN LATERAL (SELECT * FROM roles
+                WHERE id = a.role_id AND organization_id = a.organization_id OFFSET 0) r
+            LEFT JOIN LATERAL (SELECT * FROM memberships
+                WHERE id = k.made_by_membership AND organization_id = k.organization_id OFFSET 0) m ON true
+            LEFT JOIN LATERAL (SELECT * FROM agents
+                WHERE id = k.made_by_agent AND organization_id = k.organization_id OFFSET 0) b ON true
             WHERE k.organization_id = $1 ",
             $rest
         )
@@ -50,7 +55,7 @@ pub(crate) fn made_by(row: &PgRow) -> Result<Maker> {
         row.try_get("made_by_membership")?,
         row.try_get("made_by_agent")?,
     );
-    let name = || row.try_get("made_by_name");
+    let name = || name_in(row, "made_by_name");
     Ok(match (person, agent) {
         (Some(id), _) => Maker::Person(Named {
             id: MembershipId::from_uuid(id),
@@ -86,6 +91,74 @@ fn read(row: &PgRow) -> Result<Key> {
     })
 }
 
+/// Which agents a filter lets through. $1 is the organization.
+macro_rules! agents_like {
+    () => {
+        "($2 OR a.ended_at IS NULL) AND NOT EXISTS (
+            SELECT FROM unnest($3::text[]) word WHERE strpos(a.name, name_key(word)) = 0)"
+    };
+}
+
+/// Of an agent's keys the one that says what it can do now, unless none does anything.
+fn does_most<'a>(keys: impl Iterator<Item = &'a Key>) -> Option<&'a Key> {
+    keys.filter(|key| key.does.is_some())
+        .max_by_key(|key| (key.does, key.apps.is_none(), key.id))
+}
+
+/// An agent of the list, and which of its keys there is something to say of.
+struct AgentRow {
+    agent: Named<AgentId>,
+    role: Role,
+    created_at: OffsetDateTime,
+    ended_at: Option<OffsetDateTime>,
+    last_used_at: Option<OffsetDateTime>,
+    /// It is made with one, and none is ever removed.
+    first: KeyId,
+    last: KeyId,
+    work: Vec<KeyId>,
+}
+
+impl AgentRow {
+    fn read(row: &PgRow) -> Result<Self> {
+        let work: Vec<Uuid> = row.try_get("work")?;
+        Ok(Self {
+            agent: Named {
+                id: AgentId::from_uuid(row.try_get("id")?),
+                name: row.try_get("name_key")?,
+            },
+            role: role_in(row, "role")?,
+            created_at: row.try_get("created_at")?,
+            ended_at: row.try_get("ended_at")?,
+            last_used_at: row.try_get("last_used_at")?,
+            first: KeyId::from_uuid(row.try_get("first")?),
+            last: KeyId::from_uuid(row.try_get("last")?),
+            work: work.into_iter().map(KeyId::from_uuid).collect(),
+        })
+    }
+
+    fn keys(&self) -> impl Iterator<Item = KeyId> {
+        let ends = [self.first, self.last].into_iter();
+        ends.chain(self.work.iter().copied())
+    }
+
+    fn with(self, keys: &HashMap<KeyId, Key>) -> Result<AgentListed> {
+        let work = self.work.iter().filter_map(|id| keys.get(id));
+        let work: Vec<_> = work.filter(|key| key.does.is_some()).collect();
+        let key = does_most(work.iter().copied()).or_else(|| keys.get(&self.last));
+        let first = keys.get(&self.first);
+        Ok(AgentListed {
+            made_by: first.ok_or(missing(Thing::Key))?.made_by.clone(),
+            key: key.ok_or(missing(Thing::Key))?.clone(),
+            keys_that_work: work.len(),
+            agent: self.agent,
+            role: self.role,
+            created_at: self.created_at,
+            ended_at: self.ended_at,
+            last_used_at: self.last_used_at,
+        })
+    }
+}
+
 /// A key with all that says whether it works, and the person it goes back to while it lasts. $1 is the
 /// organization.
 macro_rules! select_key_rows {
@@ -102,13 +175,18 @@ macro_rules! select_key_rows {
                     JOIN roles o ON o.organization_id = h.organization_id AND o.id = h.role_id
                     WHERE h.organization_id = m.organization_id AND h.membership_id = m.id) AS held
             FROM keys k
-            JOIN agents a ON a.organization_id = k.organization_id AND a.id = k.agent_id
-            JOIN roles r ON r.organization_id = a.organization_id AND r.id = a.role_id
-            LEFT JOIN agents b ON b.organization_id = k.organization_id AND b.id = k.made_by_agent
-                AND b.ended_at IS NULL
-            LEFT JOIN roles s ON s.organization_id = b.organization_id AND s.id = b.role_id
-            LEFT JOIN memberships m ON m.organization_id = k.organization_id
-                AND m.id = coalesce(k.made_by_membership, k.goes_back_to)
+            CROSS JOIN LATERAL (SELECT * FROM agents
+                WHERE id = k.agent_id AND organization_id = k.organization_id OFFSET 0) a
+            CROSS JOIN LATERAL (SELECT * FROM roles
+                WHERE id = a.role_id AND organization_id = a.organization_id OFFSET 0) r
+            LEFT JOIN LATERAL (SELECT * FROM agents
+                WHERE id = k.made_by_agent AND organization_id = k.organization_id
+                    AND ended_at IS NULL OFFSET 0) b ON true
+            LEFT JOIN LATERAL (SELECT * FROM roles
+                WHERE id = b.role_id AND organization_id = b.organization_id OFFSET 0) s ON true
+            LEFT JOIN LATERAL (SELECT * FROM memberships
+                WHERE id = coalesce(k.made_by_membership, k.goes_back_to)
+                    AND organization_id = k.organization_id OFFSET 0) m ON true
             WHERE k.organization_id = $1 ",
             $rest
         )
@@ -384,6 +462,22 @@ impl Tx<InOrganization> {
         key.ok_or(missing(Thing::Key))
     }
 
+    /// The one of an agent's keys that says what it can do, as in the list. `keys` has all of its own that work.
+    pub(crate) async fn key_of_agent(&mut self, agent: AgentId, keys: &[Key]) -> Result<Key> {
+        if let Some(most) = does_most(keys.iter().filter(|key| key.agent.id == agent)) {
+            return Ok(most.clone());
+        }
+        // It is made with one, and none is ever removed.
+        let last = sqlx::query_scalar(
+            "SELECT id FROM keys WHERE organization_id = $1 AND agent_id = $2 ORDER BY id DESC LIMIT 1",
+        )
+        .bind(self.organization())
+        .bind(agent.as_uuid())
+        .fetch_one(self.connection())
+        .await?;
+        self.key(KeyId::from_uuid(last)).await
+    }
+
     /// The agent that has this name now.
     pub(crate) async fn agent_named(&mut self, name: &str) -> Result<Option<(AgentId, Role)>> {
         let row = sqlx::query(
@@ -398,6 +492,70 @@ impl Tx<InOrganization> {
         let Some(row) = row else { return Ok(None) };
         let id = AgentId::from_uuid(row.try_get("id")?);
         Ok(Some((id, role_in(&row, "role")?)))
+    }
+
+    /// Agents by name, each with the key that says what it can do.
+    pub(crate) async fn agents(
+        &mut self,
+        filter: &AgentFilter,
+        page: &Page<ByName>,
+        now: OffsetDateTime,
+    ) -> Result<Sorted<AgentListed>> {
+        let words = filter.search.as_ref().map(|words| words.0.as_slice());
+        let total = sqlx::query_scalar(concat!(
+            "SELECT count(*) FROM agents a WHERE a.organization_id = $1 AND ",
+            agents_like!()
+        ))
+        .bind(self.organization())
+        .bind(filter.ended)
+        .bind(words)
+        .fetch_one(self.connection())
+        .await?;
+        let after = page.after.as_ref();
+        // Whatever Postgres takes the tables to be, it goes through the keys once and not for each agent.
+        let rows = sqlx::query(concat!(
+            "WITH page AS MATERIALIZED (
+                SELECT a.id, a.name::text COLLATE \"C\" AS name_key, a.role_id, a.created_at, a.ended_at
+                FROM agents a WHERE a.organization_id = $1 AND ",
+            agents_like!(),
+            " AND ($4::text IS NULL OR (a.name::text COLLATE \"C\", a.id) > ($4, $5))
+                ORDER BY name_key, a.id LIMIT $6),
+            own AS MATERIALIZED (
+                SELECT k.agent_id, (array_agg(k.id ORDER BY k.id))[1] AS first,
+                    (array_agg(k.id ORDER BY k.id DESC))[1] AS last,
+                    array_agg(k.id) FILTER (WHERE k.ended_at IS NULL AND k.expires_at > $7) AS work,
+                    max(k.last_used_at) AS last_used_at
+                FROM keys k WHERE k.organization_id = $1 AND k.agent_id = ANY (ARRAY(SELECT id FROM page))
+                GROUP BY k.agent_id)
+            SELECT p.id, p.name_key, '' AS address_key, p.created_at, p.ended_at, r.key::text AS role,
+                k.first, k.last, k.last_used_at,
+                CASE WHEN p.ended_at IS NULL THEN coalesce(k.work, '{}') ELSE '{}' END AS work
+            FROM page p JOIN own k ON k.agent_id = p.id
+            CROSS JOIN LATERAL (SELECT * FROM roles
+                WHERE id = p.role_id AND organization_id = $1 OFFSET 0) r
+            ORDER BY p.name_key, p.id"
+        ))
+        .bind(self.organization())
+        .bind(filter.ended)
+        .bind(words)
+        .bind(after.map(|after| &after.name))
+        .bind(after.map(|after| after.id))
+        .bind(rows_of(page))
+        .bind(now)
+        .fetch_all(self.connection())
+        .await?;
+        let found = sorted(rows, page.limit, total, AgentRow::read)?;
+        let ids = found.items.iter().flat_map(AgentRow::keys);
+        let ids: BTreeSet<KeyId> = ids.collect();
+        let ids: Vec<_> = ids.into_iter().collect();
+        let keys = self.keys_by_id(&ids).await?;
+        let keys: HashMap<_, _> = keys.into_iter().map(|key| (key.id, key)).collect();
+        let items = found.items.into_iter();
+        Ok(Sorted {
+            items: items.map(|row| row.with(&keys)).collect::<Result<_>>()?,
+            next: found.next,
+            total: found.total,
+        })
     }
 
     pub(crate) async fn create_agent(&mut self, agent: &Named<AgentId>, role: Role) -> Result<()> {

@@ -6,13 +6,16 @@ use std::collections::HashMap;
 use hallkeep_core::{
     Actor, AppId, Event, FullySignedIn, Home, Installation, IssuerId, LINK_LASTS, MeansVersion,
     MembershipId, Mention, Named, NewInstallation, NewPasskey, OrganizationId, Outage, PersonId,
-    Refused, Role, RoleId, Session, SignInRefusal, SignIns, Storage, Takes,
+    Refused, RequestId, Role, RoleId, Session, SignInRefusal, SignIns, Storage, Takes,
 };
+use serde_json::{Value, json};
 use sqlx::Row;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::Store;
+use crate::audit::stored;
+use crate::called::{Called, name_in};
 use crate::error::Result;
 use crate::scope::{AsPerson, InOrganization, Joining, System, Tx};
 use crate::sessions::still_open;
@@ -235,6 +238,7 @@ impl SignIns for Store {
         app: &Mention<AppId>,
         refused: &Refused,
         sign_in: Option<Uuid>,
+        visit: Option<RequestId>,
         reference: &str,
     ) -> Result<()> {
         let place = refused.places.first().map(|place| place.organization);
@@ -246,29 +250,99 @@ impl SignIns for Store {
             from: None,
         };
         // Someone can open an app that is off as often as they like.
-        if !self.memory.is_noted(one, OffsetDateTime::now_utc()) {
-            return Ok(());
-        }
+        let is_noted = || self.memory.is_noted(one, OffsetDateTime::now_utc());
         let event = &Event::AppRefused {
             app: app.clone(),
             reason: refused.reason.clone(),
             sign_in,
         };
-        self.as_person(person, |mut tx| async move {
-            for place in &refused.places {
-                tx.record(Some(*place), Some(reference), event).await?;
+        let Some(visit) = visit else {
+            if !is_noted() {
+                return Ok(());
             }
-            if refused.places.is_empty() {
-                tx.record(None, Some(reference), event).await?;
-            }
-            if let Some(owner) = refused.app_owner {
-                let mut there = tx.in_organization(owner).await?;
-                there.record_for(None, reference, event).await?;
-                tx = there.as_person(person).await?;
+            return self
+                .as_person(person, |tx| async move {
+                    let tx = tx.turned_away(refused, event, reference).await?;
+                    Ok((tx, ()))
+                })
+                .await;
+        };
+        let said = &said_of(person, refused, event)?;
+        self.system(System::SignIn, |mut tx| async move {
+            // Together with the entry, so that neither is there without the other.
+            let is_new = tx.is_turned_away_anew(visit, said).await?;
+            let mut tx = tx.as_person(person).await?;
+            if is_new && is_noted() {
+                tx = tx.turned_away(refused, event, reference).await?;
             }
             Ok((tx, ()))
         })
         .await
+    }
+
+    async fn app_opens(&self, visit: RequestId) -> Result<()> {
+        self.system(System::SignIn, |mut tx| async move {
+            sqlx::query(
+                "UPDATE pending_requests SET last_refused = NULL
+                WHERE id = $1 AND last_refused IS NOT NULL",
+            )
+            .bind(visit.as_uuid())
+            .execute(tx.connection())
+            .await?;
+            Ok((tx, ()))
+        })
+        .await
+    }
+}
+
+/// All that the entries of a refusal say, and in whose logs they are.
+fn said_of(person: PersonId, refused: &Refused, event: &Event) -> Result<Value> {
+    let (_, event) = stored(event)?;
+    let places = refused.places.iter();
+    let places: Vec<_> = places.map(|place| place.membership.as_uuid()).collect();
+    let owner = refused.app_owner.map(OrganizationId::as_uuid);
+    Ok(json!([person.as_uuid(), event, places, owner]))
+}
+
+impl Tx<System> {
+    /// Whether this is something else than what was last written of the visit, which it is from now on. Of
+    /// two at once the second waits for the first. A visit that is over by now can say nothing of it.
+    async fn is_turned_away_anew(&mut self, visit: RequestId, said: &Value) -> Result<bool> {
+        let is_new = sqlx::query_scalar(
+            "WITH changed AS (
+                UPDATE pending_requests SET last_refused = $2
+                WHERE id = $1 AND last_refused IS DISTINCT FROM $2 RETURNING id)
+            SELECT EXISTS (SELECT FROM changed)
+                OR NOT EXISTS (SELECT FROM pending_requests WHERE id = $1)",
+        )
+        .bind(visit.as_uuid())
+        .bind(said)
+        .fetch_one(self.connection())
+        .await?;
+        Ok(is_new)
+    }
+}
+
+impl Tx<AsPerson> {
+    async fn turned_away(
+        mut self,
+        refused: &Refused,
+        event: &Event,
+        reference: &str,
+    ) -> Result<Self> {
+        for place in &refused.places {
+            self.record(Some(*place), Some(reference), event).await?;
+        }
+        if refused.places.is_empty() {
+            self.record(None, Some(reference), event).await?;
+        }
+        let Some(owner) = refused.app_owner else {
+            return Ok(self);
+        };
+        let person = self.person();
+        let mut there = self.in_organization(owner).await?;
+        there.record_for(None, reference, event).await?;
+        there.as_person(PersonId::from_uuid(person)).await
     }
 }
 
@@ -524,7 +598,7 @@ struct FoundOwner {
 impl Tx<System> {
     async fn installation(&mut self) -> Result<Option<Installation>> {
         // An organization that says nothing of its methods takes the usual ones (`Rules`).
-        let row: Option<(String, String, Option<String>, bool, bool)> = sqlx::query_as(
+        let row: Option<(String, String, Option<Called>, bool, bool)> = sqlx::query_as(
             "SELECT origin, passkey_domain, (
                     SELECT min(title::text) FROM organizations HAVING count(*) = 1),
                 EXISTS (SELECT FROM organizations
@@ -538,7 +612,7 @@ impl Tx<System> {
             |(issuer, passkey_domain, organization, password, email_code)| Installation {
                 issuer,
                 passkey_domain,
-                organization,
+                organization: organization.map(|Called(title)| title),
                 takes: Takes {
                     password,
                     email_code,
@@ -602,9 +676,9 @@ impl Tx<System> {
                 organization: OrganizationId::from_uuid(row.try_get("organization_id")?),
                 membership: MembershipId::from_uuid(row.try_get("id")?),
                 shown: Owner {
-                    name: row.try_get("name")?,
+                    name: name_in(row, "name")?,
                     address: row.try_get("address")?,
-                    organization: row.try_get("title")?,
+                    organization: name_in(row, "title")?,
                     organization_name: row.try_get("organization_name")?,
                 },
             })
@@ -720,7 +794,7 @@ impl Tx<AsPerson> {
 
     /// The person's name, if they are an owner now and not disabled.
     pub(crate) async fn name_of_owner(&mut self) -> Result<Option<String>> {
-        let name = sqlx::query_scalar(
+        let name: Option<Called> = sqlx::query_scalar(
             "SELECT p.name::text FROM people p
             WHERE p.id = $1 AND p.disabled_at IS NULL AND EXISTS (
                 SELECT FROM memberships m
@@ -733,7 +807,7 @@ impl Tx<AsPerson> {
         .bind(self.person())
         .fetch_optional(self.connection())
         .await?;
-        Ok(name)
+        Ok(name.map(|Called(name)| name))
     }
 
     /// Uses a link up, and with it every other one of the person's. Of two used at once, the second
@@ -1353,10 +1427,12 @@ mod tests {
         let failed = SignInRefusal::PasskeyFailed;
         store.sign_in_refused(Some(me), failed, "R2").await.unwrap();
         let there = refused(vec![place]);
-        let noted = store.app_refused(me, &app, &there, None, "R3").await;
+        let noted = store.app_refused(me, &app, &there, None, None, "R3").await;
         noted.unwrap();
         let nowhere = refused(vec![]);
-        let noted = store.app_refused(me, &app, &nowhere, None, "R4").await;
+        let noted = store
+            .app_refused(me, &app, &nowhere, None, None, "R4")
+            .await;
         noted.unwrap();
         // The owner of the app reads that someone was turned away, and not who.
         let off = Refused {
@@ -1365,7 +1441,7 @@ mod tests {
             app_owner: Some(fixture.b.organization),
         };
         let sid = Some(Uuid::now_v7());
-        let noted = store.app_refused(me, &app, &off, sid, "R5").await;
+        let noted = store.app_refused(me, &app, &off, sid, None, "R5").await;
         noted.unwrap();
         let owners = format!(
             "SELECT concat_ws(' ', reference, actor, actor_id, actor_name, person_id,

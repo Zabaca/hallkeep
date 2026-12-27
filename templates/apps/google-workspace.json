@@ -15,12 +15,13 @@
     {
       "type": "oidc",
       "hallkeep": "ready",
-      "why": "Signing in may fail: Google's pages do not say whether it reads the address from userinfo or only from the ID token, where Hallkeep puts none until ticket 35b. They do not say that it sends PKCE either, so the app is added without requiring it.",
+      "why": "Google's pages do not say whether it reads the address from userinfo or only from the ID token, so the app is added with profile_in_id_token and gets it in both. They do not say that it sends PKCE either, so the app is added without requiring it.",
       "pkce": "unknown",
       "add": {
         "redirect_addresses": ["{redirect_uri}"],
         "public": false,
-        "pkce_required": false
+        "pkce_required": false,
+        "profile_in_id_token": true
       },
       "where": {
         "text": "Admin console, Security, Authentication, SSO with third party IdP, Add OIDC profile. Save it and give Hallkeep the redirect URI it shows. Assigning the profile to organizational units or groups comes last, since those people then sign in through Hallkeep: try it on one unit or group with one person first. To go back, a super admin turns SSO off for that unit or group: Google's page gives single sign-on for super admins with its legacy profile only.",
@@ -74,7 +75,7 @@
     { "what": "Which scopes Google asks for. Its page names none. openid and email are what OpenID Connect itself has for signing in with an address.", "looked": ["setup"] },
     { "what": "Whether Google sends PKCE, so it is left off.", "looked": ["setup"] },
     {
-      "what": "Whether Google reads the address from userinfo. Hallkeep puts none in the ID token unless an app asks for it by name, so if it reads only the ID token, signing in fails.",
+      "what": "Whether Google reads the address from userinfo. If it does, profile_in_id_token can be off.",
       "looked": ["setup"]
     },
     { "what": "Which editions have single sign-on with another provider.", "looked": ["setup"] },

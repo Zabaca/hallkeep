@@ -10,6 +10,7 @@
 
 - **Look up, preview, then act.** The first connection reads what the app has and shows: matched by address, to be made, there but not known here. Nothing is sent before a person or an approved agent says yes. What is not known here is never changed or closed, only listed.
 - **After that** each change of access, name, address or group is a job; one person's jobs run in order; tried again with growing delays and as long as the app says to wait; after a day it is given up, shown on Home, and can be run again.
+- **A match by address alone, after the first yes, waits for a person** (from the shape of 33a): one that came into the app after the preview, or that another system looks after, would else be taken over by a job that nobody looked at. Everything known by the app's id or by ours goes on by itself.
 - **Closing** is `active: false`. Nothing is ever deleted unless the app's settings say so, by name and with a warning.
 - **How apps differ is data,** not branches in the code: `externalId` needed, PUT erases what is left out, no groups, one filter for each request, no deletion.
 - **Every night** the app's list is compared with ours and differences are shown; they are not put right by themselves unless that is switched on.

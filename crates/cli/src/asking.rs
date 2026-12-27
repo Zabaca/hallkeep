@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use crate::place::Place;
 use crate::run::{ALL, Done, Said, named, person_id};
 use crate::server::{Ask, Server};
-use crate::shown::{items, table, text, time};
+use crate::shown::{flag, items, table, text, time};
 
 #[derive(Subcommand)]
 pub enum Asking {
@@ -22,7 +22,8 @@ pub enum Asking {
 
 #[derive(Subcommand)]
 pub enum AccessRequestCommand {
-    /// List who waits, the first who asked first, with why in their own words.
+    /// List who waits, the first who asked first, with why in their own words. Go by the address: whoever joins
+    /// types their own name.
     List {
         /// Only for this app: its short name or id
         #[arg(long)]
@@ -99,7 +100,7 @@ pub async fn run(server: &Server, command: &Asking) -> Done {
             Ok(Said::new(server.ask(ask).await?, |request| {
                 format!(
                     "{} is told that the answer for {} is no, and not by whom.",
-                    text(request, "/person/name"),
+                    who(request),
                     text(request, "/app/title")
                 )
             }))
@@ -107,12 +108,34 @@ pub async fn run(server: &Server, command: &Asking) -> Done {
     }
 }
 
+/// By name and address, since two can have the same name.
+fn who(request: &Value) -> String {
+    let (name, address) = (
+        text(request, "/person/name"),
+        text(request, "/person/address"),
+    );
+    format!("{name} ({address})")
+}
+
 fn waiting(list: &Value) -> String {
     let rows: Vec<_> = items(list, "/items")
         .iter()
         .map(|request| {
+            let mut notes = Vec::new();
+            if !flag(request, "/person/address_is_verified") {
+                notes.push("address not shown to be theirs");
+            }
+            if flag(request, "/person/name_is_shared") {
+                notes.push("somebody else has this name");
+            }
             [
                 text(request, "/person/name"),
+                text(request, "/person/address"),
+                if notes.is_empty() {
+                    "-".to_owned()
+                } else {
+                    notes.join(", ")
+                },
                 text(request, "/app/title"),
                 time(request, "/created_at"),
                 text(request, "/id"),
@@ -123,5 +146,8 @@ fn waiting(list: &Value) -> String {
     if rows.is_empty() {
         return "Nobody waits for access.".to_owned();
     }
-    table(["PERSON", "APP", "ASKED", "ID", "WHY"], rows)
+    table(
+        ["PERSON", "ADDRESS", "NOTE", "APP", "ASKED", "ID", "WHY"],
+        rows,
+    )
 }

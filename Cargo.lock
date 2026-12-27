@@ -1449,6 +1449,7 @@ dependencies = [
 name = "hallkeep-core"
 version = "0.0.0"
 dependencies = [
+ "icu_properties",
  "proptest",
  "serde",
  "serde_json",
