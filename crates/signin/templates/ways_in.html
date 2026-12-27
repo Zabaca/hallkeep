@@ -60,7 +60,7 @@
 {% if self.is_signed_in_elsewhere() %}<form method="post" action="{{ frame.issuer }}/ways-in/sessions/end-others"><input type="hidden" name="form" value="{{ frame.form }}"><p>This signs you out of Hallkeep everywhere else, and ends links to get back in and second steps that were begun. An app you opened there may keep you signed in until you sign out in it too.</p><button class="b">Sign out everywhere else</button></form>
 {% endif %}<ul>
 {% for session in &signed_in.sessions %}<li><strong>{% if session.id == current %}This browser{% else %}Another sign-in{% endif %}</strong>
-<p class="soft small">Signed in with {{ Self::signed_in_with(session) }} on {{ self::moment(session.signed_in_at) }}.{% if session.id != current %} Last here on {{ self::moment(session.last_seen_at) }}.{% endif %}</p>
+<p class="soft small">Signed in{% if let Some(with) = Self::signed_in_with(session) %} with {{ with }}{% endif %} on {{ self::moment(session.signed_in_at) }}.{% if session.id != current %} Last here on {{ self::moment(session.last_seen_at) }}.{% endif %}</p>
 {% if !session.is_open %}<p class="soft small">It has to sign in here again. Apps opened from it may still have you signed in.</p>
 {% endif %}{% if let Some(apps) = Self::opened(session, false) %}<p class="soft small">Opened from it: {{ apps }}.</p>
 {% endif %}{% if session.id != current %}{% if let Some(left) = Self::left_after(session) %}<p class="soft small">{{ left }}</p>

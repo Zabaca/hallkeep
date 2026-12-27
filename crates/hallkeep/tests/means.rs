@@ -2020,25 +2020,15 @@ async fn the_page_says_what_somebody_signed_in_with_and_not_what_they_set_up_sin
     let mut there = place.server.browser();
     there.sign_in("/sign-in", &mut place.passkey).await;
     says(&mut there, "a passkey").await;
-    // Once, once more, and then it is removed.
     for typed in ["seven red kites", "eight green boats"] {
         let typed = [("password", typed)];
         let done = there.fill_in("/ways-in/password", &typed).await;
         assert_eq!(done.onward(), "/ways-in?said=password-set");
         says(&mut there, "a passkey").await;
     }
-    let mut other = place.server.browser();
-    other.sign_in("/sign-in", &mut place.passkey).await;
-    let set = [("password", "eight green boats")];
-    other.fill_in("/ways-in/password", &set).await.onward();
-    let form = other.get("/ways-in").await.form_token();
-    let gone = other.submit("/ways-in/password/remove", format!("form={form}"));
-    assert_eq!(gone.await.status, 303);
-    says(&mut other, "a passkey").await;
-    let set = other.fill_in("/ways-in/password", &set).await;
-    assert_eq!(set.onward(), "/ways-in?said=password-set");
 
-    // The other way around, and then with what they had made.
+    // The other way around. Then the password is another one, so what they came in with is gone from what
+    // was proven, and the oldest that is left is the passkey they made.
     place.rules(ONE_STEP).await;
     let mut there = place.server.browser();
     let typed = password(&mut there, ROBIN, "eight green boats").await;
@@ -2048,17 +2038,34 @@ async fn the_page_says_what_somebody_signed_in_with_and_not_what_they_set_up_sin
     let made = json!({ "name": "Phone" });
     there.make("/passkeys/new", made, &mut phone).await;
     says(&mut there, "your password").await;
-    let id = "SELECT id FROM passkeys WHERE name = 'Phone'";
-    let remove = format!("/ways-in/passkeys/{}/remove", place.value(id).await);
-    let form = there.get("/ways-in").await.form_token();
-    let gone = there.submit(&remove, format!("form={form}")).await;
-    assert_eq!(gone.status, 303);
+    let set = [("password", "nine blue herons")];
+    let done = there.fill_in("/ways-in/password", &set).await;
+    assert_eq!(done.onward(), "/ways-in?said=password-set");
     says(&mut there, "your password").await;
-    // One that an earlier version began has nothing written down.
+
+    // One that an earlier version began has nothing written down, so it says only when: by the oldest there
+    // is, the session itself or what was proven.
+    let forgets = "UPDATE sessions SET opened_by = NULL, opened_at = NULL,
+        created_at = created_at - interval '5 minutes'";
+    place.run(forgets).await;
+    let of = "FROM sessions ORDER BY id DESC LIMIT 1";
+    let form = "'YYYY-MM-DD\"T\"HH24:MI\"Z\"'";
+    let began = format!("SELECT to_char(created_at AT TIME ZONE 'UTC', {form}) {of}");
+    let says_when = async |browser: &mut Browser, at: String| {
+        let page = browser.get("/ways-in").await;
+        assert!(!page.body.contains("Signed in with"), "{}", page.body);
+        let said = between(&page.body, ">Signed in on <time datetime=\"", "\"");
+        assert_eq!(said, at, "{}", page.body);
+    };
+    says_when(&mut there, place.value(&began).await).await;
     place
-        .run("UPDATE sessions SET opened_by = NULL, opened_at = NULL")
+        .run("UPDATE session_proofs SET proven_at = proven_at - interval '9 minutes'")
         .await;
-    says(&mut there, "your password").await;
+    let proven = format!(
+        "SELECT to_char(min(proven_at) AT TIME ZONE 'UTC', {form}) FROM session_proofs
+        WHERE session_id = (SELECT id {of})"
+    );
+    says_when(&mut there, place.value(&proven).await).await;
     there
         .sign_in("/sign-in?then=ways-in", &mut place.passkey)
         .await;
