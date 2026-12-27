@@ -76,7 +76,7 @@ const Shown = ({ asked }: { asked?: ReadList<AccessRequest> }) => {
             </div>
           )}
           {organization.onePasskey && organization.role === "owner" && (
-            <div className="stack-tight">
+            <div className="home-owed stack-tight">
               <p>{words.onePasskey}</p>
               <p>
                 <a href="/ways-in">{words.addWay}</a>
