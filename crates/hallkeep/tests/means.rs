@@ -1671,34 +1671,59 @@ fn a_millisecond_among_two_that_are_scattered_would_be_seen() {
     assert!(differ(&took(0.0), &took(0.001)) > 4.0);
 }
 
-/// Refusal R13, by the clock: over 200 tries, nobody can tell an address that is known from another.
-/// Passwords have a test of their own below.
+/// Known, and twice not. Were the two that nobody has as far apart as the first from them, the machine
+/// was measured and not the program.
+const WHO: [&str; 3] = ["known", "nobody", "other"];
+
+/// These three in an order drawn anew. With a fixed one, each would always come after the same one, and
+/// what the program still does for the one before would count for the next.
+fn drawn(seed: &mut u64) -> [usize; 3] {
+    let mut order = [0, 1, 2];
+    for at in [2, 1] {
+        *seed ^= *seed << 13;
+        *seed ^= *seed >> 7;
+        *seed ^= *seed << 17;
+        order.swap(at, usize::try_from(*seed % (at as u64 + 1)).unwrap());
+    }
+    order
+}
+
+/// Refusal R13, by the clock: over 300 tries, nobody can tell an address that is known from another by
+/// how long its answer takes. Passwords have a test of their own below.
+///
+/// This does not see what the letter does afterwards to other answers: it is written on the same machine,
+/// and takes longer for somebody who is known.
 #[tokio::test]
 async fn no_clock_tells_a_known_address_from_an_unknown_one() {
     const EACH: usize = 100;
     let place = Place::alone().await;
     place.rules(ONE_STEP).await;
-    // People enough that nobody is tried twice, which would be counted.
+    // People enough that nobody is tried twice, which would be counted. They belong here, or they would
+    // get the short letter that says that they need an invitation.
     place
         .run(&format!(
             "INSERT INTO people (id, name) SELECT md5('p' || n)::uuid, 'Person' FROM generate_series(1, {EACH}) n;
             INSERT INTO person_emails (id, person_id, address, verified_at)
                 SELECT gen_random_uuid(), md5('p' || n)::uuid, 'known' || n || '@example.com', now()
-                FROM generate_series(1, {EACH}) n"
+                FROM generate_series(1, {EACH}) n;
+            INSERT INTO memberships (id, organization_id, person_id, name, address)
+                SELECT gen_random_uuid(), id, md5('p' || n)::uuid, 'Person', 'known' || n || '@example.com'
+                FROM organizations, generate_series(1, {EACH}) n"
         ))
         .await;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let mut seed = u64::try_from(now.unwrap().as_nanos()).unwrap() | 1;
+    println!("the order is drawn with {seed}");
+    let mut letters = 0;
     for path in ["/sign-in/code", "/recover"] {
-        let mut took = [Vec::new(), Vec::new()];
+        let mut took = [const { Vec::new() }; 3];
         for n in 1..=EACH {
             // What was asked before is counted by network, and is not what is measured.
             place.run("DELETE FROM tries").await;
-            for turn in 0..2 {
-                // They take turns in going first.
-                let at = (n + turn) % 2;
-                let who = ["known", "nobody"][at];
+            for at in drawn(&mut seed) {
                 let mut browser = place.server.browser();
                 let form = browser.get(path).await.form_token();
-                let address = format!("{who}{n}@example.com");
+                let address = format!("{}{n}@example.com", WHO[at]);
                 let began = Instant::now();
                 let page = browser
                     .send_in(path, &form, &[("address", address.as_str())])
@@ -1707,12 +1732,30 @@ async fn no_clock_tells_a_known_address_from_an_unknown_one() {
                 assert_eq!(page.status, 303, "{}", page.body);
             }
         }
-        let sure = differ(&took[0], &took[1]);
-        println!(
-            "{path}: {sure:.2} standard deviations apart over {} tries",
-            2 * EACH
+        // Or the longer way was not measured.
+        place.all_sent().await;
+        letters += EACH;
+        let sent = place.mail.letters();
+        assert_eq!(sent.len(), letters);
+        assert!(
+            sent.iter()
+                .all(|letter| !letter.text.contains("You need an invitation"))
         );
-        assert!(sure < 4.0, "{path}: {sure}");
+
+        let [known, nobody, other] = &took;
+        let control = differ(nobody, other);
+        let sure = [differ(known, nobody), differ(known, other)];
+        println!(
+            "{path}: {sure:.2?} standard deviations apart, and {control:.2} where nobody is known"
+        );
+        assert!(
+            control < 4.0,
+            "{path}: two that nobody has differ, so this measured the machine: {control}"
+        );
+        assert!(
+            sure.iter().all(|sure| *sure < 4.0),
+            "{path}: {sure:?}, with {control} beside it"
+        );
     }
 }
 
