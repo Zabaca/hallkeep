@@ -148,6 +148,7 @@ fn no_signature_is_left_empty() {
         answer.signed = signed;
         let posted = sign(&answer).unwrap();
         assert_eq!(signatures(posted.document()), over.len());
+        assert!(!posted.document().contains("&#"));
         assert_eq!(values(posted.document(), "URI"), over);
     }
 }

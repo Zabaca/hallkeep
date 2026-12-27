@@ -192,7 +192,8 @@ impl Key {
     fn place(&self, id: &str) -> Signature {
         Signature::template_with_encoded_cert(
             id,
-            self.0.credentials().certificate_mime_base64().to_owned(),
+            // The library's own has line breaks, which would be in the document as `&#xD;`.
+            self.0.certificate().to_base64(),
             SignatureAlgorithm::RsaSha256,
             DigestAlgorithm::Sha256,
         )
