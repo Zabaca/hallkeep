@@ -2138,6 +2138,25 @@ async fn what_only_the_app_can_have_sent_is_told_as_its_own() {
     told.has(&["(app_not_proven)", ANYONE]);
 }
 
+/// A code that nobody was given is wrong with one request and with nothing else: it says of no person that
+/// they came, and stands beside nobody who is asked about.
+#[tokio::test]
+async fn a_made_up_code_says_nothing_of_anybody() {
+    let mut world = World::new().await;
+    let made_up = world.does(RequestFault::CodeUnknown).await;
+    let told = world.helper.explain(ROBIN);
+    assert!(!told.said.contains("turned away"), "{}", told.said);
+    let told = world.helper.explain(&reference_in(&made_up).unwrap());
+    let steps = told.json["steps"].as_array().unwrap();
+    assert_eq!(steps[0]["step"], "request");
+    assert_eq!(steps[0]["state"], "unknown", "{}", told.said);
+    assert!(
+        !told.said.contains("sent them to Hallkeep"),
+        "{}",
+        told.said
+    );
+}
+
 /// When neither of the organizations that somebody could come through is the app's own, nobody is told
 /// who it was, and least of all the app's own.
 #[tokio::test]
@@ -2148,8 +2167,8 @@ async fn whoever_could_come_through_two_others_is_told_to_nobody() {
         .run(
             "INSERT INTO organizations (id, name, title)
             VALUES (gen_random_uuid(), 'eastwind', 'Eastwind');
-            INSERT INTO memberships (id, organization_id, person_id, name, address)
-            SELECT gen_random_uuid(), o.id, p.id, p.name, 'robin@example.com'
+            INSERT INTO memberships (id, organization_id, person_id, name, address, address_said)
+            SELECT gen_random_uuid(), o.id, p.id, p.name, 'robin@example.com', true
             FROM organizations o, people p WHERE o.name = 'eastwind' AND p.name = 'Robin Vega';
             INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
             SELECT a.organization_id, a.id, o.id FROM apps a, organizations o
@@ -2217,8 +2236,9 @@ async fn the_owner_is_not_told_who_could_only_come_through_another_organization(
     let sql = sql.replace("{session}", session.expose());
     world
         .run(&format!(
-            "{sql}; INSERT INTO memberships (id, organization_id, person_id, name, address)
-            SELECT gen_random_uuid(), o.id, m.person_id, m.name, m.address
+            "{sql}; INSERT INTO memberships
+                (id, organization_id, person_id, name, address, address_said)
+            SELECT gen_random_uuid(), o.id, m.person_id, m.name, m.address, true
             FROM organizations o, memberships m
             WHERE o.name = 'southwind' AND m.name = 'Robin Vega';
             DELETE FROM app_organizations WHERE app_id = (SELECT id FROM apps WHERE name = 'wiki');
@@ -2428,7 +2448,7 @@ async fn a_test_sign_in_shows_what_the_app_would_be_told_and_makes_nothing() {
         "<code>https://wiki.example.com/callback</code>",
         "Whoever was given access gets in",
         "is made when you first sign in",
-        "you have not shown yet that one is yours",
+        "an address that nothing has shown to be yours yet",
     ] {
         assert!(page.body.contains(part), "{part}: {}", page.body);
     }

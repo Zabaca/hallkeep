@@ -90,6 +90,8 @@ pub enum Problem {
     },
     /// What someone was on the way to was finished, is too old, or was begun in another browser.
     RequestOver,
+    /// The same for a program that wanted to be let in: it was answered, or is over.
+    ProgramAnswered,
     /// Too much was tried from one place, or about one thing.
     TooManyTries {
         wait: Duration,
@@ -173,7 +175,7 @@ impl Problem {
             | Self::AppAddress { .. }
             | Self::AppRequest { .. }
             | Self::AppSignOut { .. } => StatusCode::BAD_REQUEST,
-            Self::RequestOver => StatusCode::GONE,
+            Self::RequestOver | Self::ProgramAnswered => StatusCode::GONE,
             Self::TooLong => StatusCode::PAYLOAD_TOO_LARGE,
             Self::TooManyTries { .. } => StatusCode::TOO_MANY_REQUESTS,
             Self::Told { told, .. } => told.status,
@@ -291,6 +293,11 @@ impl Problem {
                 "request_over",
                 "This sign-in is over",
                 "It was finished already, took longer than an hour, or was begun in another browser. Open the app again to begin a new one.",
+            ),
+            Self::ProgramAnswered => (
+                "program_answered",
+                "This was answered already",
+                "If you pressed twice, your first answer counts: look in the program whether it was let in. It is also over an hour after it began, and in another browser. Then begin again in the program.",
             ),
             Self::TooManyTries { .. } => (
                 "too_many_tries",

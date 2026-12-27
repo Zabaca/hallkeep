@@ -69,12 +69,14 @@ impl Tx<AsPerson> {
         .bind(&shown)
         .fetch_all(self.connection())
         .await?;
-        let to_show: Vec<(Uuid, String, Called)> = sqlx::query_as(
-            "SELECT coalesce(e.id, m.id), m.address::text, o.title::text FROM memberships m
+        let to_show: Vec<(Uuid, String, Uuid, Called, bool)> = sqlx::query_as(
+            "SELECT coalesce(e.id, m.id), m.address::text, o.id, o.title::text, m.address_said
+            FROM memberships m
             JOIN organizations o ON o.id = m.organization_id
             LEFT JOIN person_emails e ON e.person_id = m.person_id
                 AND e.address_key = m.address_key
-            WHERE m.person_id = $1 AND m.ended_at IS NULL AND e.verified_at IS NULL
+            WHERE m.person_id = $1 AND m.ended_at IS NULL
+                AND (e.verified_at IS NULL OR NOT m.address_said)
                 AND m.organization_id = ANY($2)
             ORDER BY o.title, m.id",
         )
@@ -83,10 +85,12 @@ impl Tx<AsPerson> {
         .fetch_all(self.connection())
         .await?;
         let to_show = to_show.into_iter();
-        let to_show = to_show.map(|(id, address, Called(shown_by))| ToShow {
+        let to_show = to_show.map(|(id, address, of, Called(shown_by), is_said)| ToShow {
             id,
             address,
+            organization: OrganizationId::from_uuid(of),
             shown_by,
+            is_said,
         });
         let app = |(id, Called(title), launch_address)| HomeApp {
             id: AppId::from_uuid(id),

@@ -38,6 +38,7 @@ bcrypt = "0.19.3"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 icu_properties = "2.4.0"
 jsonwebtoken = { version = "12.0.0", default-features = false, features = ["aws_lc_rs", "use_pem"] }
+http-body-util = "0.1.5"
 hyper = { version = "1.13.1", features = ["client", "http1", "server"] }
 hyper-util = { version = "0.1.22", features = [
     "client-legacy",

@@ -1177,7 +1177,7 @@ impl Tx<InOrganization> {
         let rows = sqlx::query(concat!(
             "SELECT m.id, m.name::text, m.ended_at FROM memberships m
             WHERE m.organization_id = $1 AND ($2::uuid IS NULL OR m.id > $2)
-                AND ($3 OR m.ended_at IS NULL) AND ",
+                AND ($3 OR m.ended_at IS NULL) AND ($7::uuid IS NULL OR m.id = $7) AND ",
             is_called!("$4", "$5"),
             "
             ORDER BY m.id LIMIT $6"
@@ -1188,6 +1188,7 @@ impl Tx<InOrganization> {
         .bind(looked.typed)
         .bind(&looked.plain)
         .bind(LOOKED_AT)
+        .bind(filter.person.map(MembershipId::as_uuid))
         .fetch_all(self.connection())
         .await?;
         let ids: Vec<Uuid> = rows
@@ -3555,6 +3556,7 @@ pub(crate) mod tests {
         fixture.database.run(sql).await;
         let by = Acting::operator(a.organization);
         let filter = |opens: Option<bool>, search: Option<&str>| OpeningFilter {
+            person: None,
             opens,
             search: search.map(|word| hallkeep_core::Words(vec![word.to_owned()])),
             ended: false,

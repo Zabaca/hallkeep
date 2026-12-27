@@ -3,7 +3,7 @@
 
 use hallkeep_core::{Change, Does, Kind, Outlasting, PlanEntry};
 
-use super::words::{NAMED, called, first_of, listed, quoted};
+use super::words::{NAMED, called, first_of, listed, named, quoted};
 use crate::shown::Note;
 
 struct Warning {
@@ -163,24 +163,28 @@ fn of_app(entry: &PlanEntry) -> String {
 }
 
 fn renamed(_: &PlanEntry, change: &Change) -> Option<String> {
-    Some(format!("{} becomes {}", change.from, change.to))
+    Some(format!(
+        "{} becomes {}",
+        named(&change.from),
+        named(&change.to)
+    ))
 }
 
 /// What signing out of Hallkeep leaves in these apps, which takes two settings.
 pub fn outlasting(apps: &[Outlasting]) -> Vec<Note> {
-    let named = |from_now_on: bool| {
+    let some_of = |from_now_on: bool| {
         let some = apps.iter().filter(|app| app.from_now_on == from_now_on);
         let some: Vec<_> = some.map(|app| called(&app.title, &app.name)).collect();
         (!some.is_empty()).then(|| first_of(&some))
     };
-    let begins = named(true).map(|apps| {
+    let begins = some_of(true).map(|apps| {
         Note::new(
             "sign_out_outlasted",
             format!("The refresh tokens of these apps go on working when someone signs out of Hallkeep: {apps}. This counts for those who sign in to the app from then on."),
             "Do this only for an app that works for people while they are away.",
         )
     });
-    let ceases = named(false).map(|apps| {
+    let ceases = some_of(false).map(|apps| {
         Note::new(
             "sign_out_outlasted_before",
             format!("The refresh tokens of these apps stop again when someone signs out of Hallkeep: {apps}. This counts for those who sign in to the app from then on. Whoever signed in before keeps one that goes on working."),

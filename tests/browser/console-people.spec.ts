@@ -326,6 +326,7 @@ test("a helper starts a recovery and changes nothing else; it is told while it i
   await expect(beside(kim)).toContainText(
     /by you\. The link works until (today at|\d{1,2} [A-Z][a-z]+ at) /,
   );
+  await expect(beside(kim)).toContainText("If no letter comes, whoever runs Hallkeep has to help");
   await shown(kim, "recovery");
   const link = await hallkeep.mailbox.link("lena@example.com");
 
@@ -402,8 +403,8 @@ test("a changed address says that they confirm it themselves", async ({
   await page.getByText("Advanced").click();
   await page.getByLabel("Address", { exact: true }).fill("ana@example.com");
   await page.getByRole("button", { name: "Save" }).click();
-  await expect(beside(page)).toContainText("Apps are told ana@example.com once they have shown");
-  await expect(beside(page)).toContainText("at /ways-in");
+  await expect(beside(page)).toContainText("Apps are told ana@example.com once they have said");
+  await expect(beside(page)).toContainText("They are asked when they next open an app that uses it");
 });
 
 test("someone who left meanwhile is said to have, and the line finds who is leaving", async ({
@@ -913,14 +914,14 @@ test("a person's page does not tell which addresses they have elsewhere", async 
     await page.goto(`${home}/people?open=person.${id}`);
     await page.reload();
     await expect(beside(page)).toContainText("The last app they opened was Wiki");
-    return (await beside(page).innerText()).match(/^.*(told no address|not said here).*$/m)?.[0];
+    return (await beside(page).innerText()).match(/^.*(told no address|not said yet).*$/m)?.[0];
   };
   expect(await opened({ email: "told" })).toBeUndefined();
   expect(await opened({ email: "not_shown" })).toContain(
     "they had not shown that the one here is theirs",
   );
   const notSaid = await opened({ email: "not_said" });
-  expect(notSaid).toContain("Whether Wiki was told an address for them is not said here.");
+  expect(notSaid).toContain("they have not said yet that the address here is theirs");
   // What an older version wrote says whether it was told, and is not shown either way.
   expect(await opened({ without: [] })).toBe(notSaid);
   expect(await opened({ without: ["email"] })).toBe(notSaid);

@@ -185,7 +185,7 @@ _Avoid_: Invite (as a noun), sign-up link
 An email address in plain letters, the only way Hallkeep keeps, compares and shows one. A domain in another alphabet is written as `xn--`, however it was typed, and before the `@` no letter of another alphabet is taken. So no address looks like somebody else's.
 
 **Verified address**:
-An address that is known to be a person's: a link or a code that Hallkeep itself sent there came back, or the operator **vouched** for it. Only such an address is told to apps, and only the one that the organization shows through which the person came. The address that an organization shows of a member proves nothing by itself.
+An address that is known to be a person's: a link or a code that Hallkeep itself sent there came back, or the operator **vouched** for it. Only such an address is told to apps, and only the one that the organization shows through which the person came, once they have **said** to that organization that it is theirs: by joining with it, or on the page that asks. Whoever writes another address ends that. "Not now" on that page is no word either way: the app is told no address, and does not have them asked again while they stay signed in. The address that an organization shows of a member proves nothing by itself.
 _Avoid_: Confirmed email
 
 **Vouch**:
@@ -257,6 +257,14 @@ _Avoid_: Diff, dry run
 **Approval**:
 A person's yes to a risky change an agent has asked for. Without it the change does not happen. Until then the change **waits**, for a day at most.
 _Avoid_: Request (which is an app's), review, permission
+
+**Agent let in**:
+An agent that came to be when a person said yes to a program on a page of Hallkeep. Its key is seen by nobody: the program gets tokens that stand for it at the address for agents, and nowhere else. It does no more than that person may.
+_Avoid_: Connected app, integration, authorized client
+
+**Text by others**:
+What a person or an app wrote, such as a name or a title, on its way to an agent. It is marked, and is data.
+_Avoid_: User content, untrusted input
 
 **Audit log**:
 The record of what changed and who signed in or was refused, with who did it and when.

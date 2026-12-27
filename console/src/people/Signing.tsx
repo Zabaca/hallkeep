@@ -77,6 +77,7 @@ const Recovery = ({ person }: { person: Person }) => {
             {words.recovery.started(moment(under.started_at), by(under.by))}{" "}
             {words.recovery.until(until(under.until))}
           </p>
+          {may && <p>{words.recovery.noLetter}</p>}
           {(may || self) && (
             <div className="buttons">
               <ActionButton

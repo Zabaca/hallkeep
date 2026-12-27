@@ -209,6 +209,11 @@ impl Doing {
         }
     }
 
+    /// For when the mail server takes fewer, or more again.
+    pub fn set_letters(&mut self, most: usize) {
+        self.most_letters = most;
+    }
+
     pub fn begins(&mut self, line: &Line, now: OffsetDateTime) {
         self.turn = self.turn.saturating_add(1);
         self.turns.insert(line.share.clone(), self.turn);
