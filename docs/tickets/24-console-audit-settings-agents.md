@@ -73,7 +73,7 @@ Not there, since the API does not say it: the network address that somebody did 
 
 A change that takes a fresh sign-in is refused with `sign_in_again`, and the refusal has the button that leads there and back. What was filled in is there afterwards in the forms that change something.
 
-- Most forms kept a draft already. The mail server form did not: it keeps all but the password, says so at the field, and sends nothing until the password is typed again. A password goes only to the server that it was typed beside: when the settings were changed meanwhile it is asked for once more.
+- Most forms kept a draft already. The mail server form did not: it keeps all but the password, says so at the field, and sends nothing until the password is typed again. A password goes only to the server and the login that it was typed beside: another host or login chosen by hand empties it, and so does anything that somebody else changed meanwhile.
 - The test address, a role chosen on a person's page and the part of a long list of invitations that did not go are kept too.
 - What is folded away is open when something in it was filled in, or it would seem to be gone.
 - At the mail server form an emptied port is the usual one, and two admins both keep what they changed or are shown both.
