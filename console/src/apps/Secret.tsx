@@ -12,13 +12,31 @@ import { words } from "./Secret.words.ts";
 type AppInFull = Answer<"get", "/apps/{app}">;
 type Check = Answer<"get", "/apps/{app}/front-check">;
 
-export interface Users {
-  /** Of this organization. */
-  n: number;
-  more: boolean;
-  /** How many other organizations the app is open to. */
-  others: number;
-}
+export type Users =
+  | {
+      /** Of this organization. */
+      n: number;
+      more: boolean;
+      /** How many other organizations the app is open to. */
+      others: number;
+    }
+  /** Not known yet, or it could not be read: whoever says yes is told so. */
+  | "reading"
+  | "unread";
+
+/** What is said of who a change takes something from: theirs here, then other organizations'. */
+export const whoLoses = (
+  users: Users,
+  title: string,
+  here: ((n: number, more: boolean) => string) | undefined,
+): string[] => {
+  if (users === "reading") return [words.reading(title)];
+  if (users === "unread") return [words.unread(title)];
+  return [
+    ...(here === undefined || users.n === 0 ? [] : [here(users.n, users.more)]),
+    ...(users.others === 0 ? [] : [words.others(users.others)]),
+  ];
+};
 
 /** A request whose answer is lost may have made a new one that nobody will see, or none. */
 const orLost = async <T,>(app: string, what: "secret" | "key", made: Promise<T>): Promise<T> => {
@@ -38,7 +56,7 @@ export const NewSecret = ({
 }: {
   read: Read<AppInFull>;
   app: AppInFull;
-  users: Users | undefined;
+  users: Users;
 }) => {
   const api = useApi();
   const organization = useOrganization();
@@ -52,9 +70,9 @@ export const NewSecret = ({
       lost={[
         text.old,
         text.stops(app.title),
-        ...(users === undefined || users.n === 0 ? [] : [text.who(users.n, users.more, app.title)]),
-        ...(users === undefined || users.others === 0 ? [] : [words.others(users.others)]),
+        ...whoLoses(users, app.title, (n, more) => text.who(n, more, app.title)),
       ]}
+      waits={users === "reading"}
       yes={{
         label: text.yes,
         busyLabel: text.busy,
@@ -81,7 +99,7 @@ const NewKey = ({
   read: Read<Check>;
   app: string;
   title: string;
-  users: Users | undefined;
+  users: Users;
 }) => {
   const api = useApi();
   const organization = useOrganization();
@@ -92,11 +110,8 @@ const NewKey = ({
       trigger={words.renew}
       tone="plain"
       title={text.title(title)}
-      lost={[
-        text.old,
-        text.closed(title),
-        ...(users === undefined || users.others === 0 ? [] : [words.others(users.others)]),
-      ]}
+      lost={[text.old, text.closed(title), ...whoLoses(users, title, undefined)]}
+      waits={users === "reading"}
       yes={{
         label: text.yes,
         busyLabel: text.busy,
@@ -165,15 +180,13 @@ const Place = ({
   );
 };
 
-export const ClientSecret = (props: {
-  read: Read<AppInFull>;
-  app: AppInFull;
-  users: Users | undefined;
-}) => <Place app={props.app.id} what="secret" renew={<NewSecret {...props} />} />;
+export const ClientSecret = (props: { read: Read<AppInFull>; app: AppInFull; users: Users }) => (
+  <Place app={props.app.id} what="secret" renew={<NewSecret {...props} />} />
+);
 
 export const ProxyKeyPlace = (props: {
   read: Read<Check>;
   app: string;
   title: string;
-  users: Users | undefined;
+  users: Users;
 }) => <Place app={props.app} what="key" renew={<NewKey {...props} />} />;

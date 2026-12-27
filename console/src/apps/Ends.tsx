@@ -5,8 +5,7 @@ import { useOpen } from "../frame/use-open.ts";
 import { Confirm } from "../kit/Confirm.tsx";
 import { words } from "./App.words.ts";
 import { heldTo } from "./held-to.ts";
-import type { Users } from "./Secret.tsx";
-import { words as secretWords } from "./Secret.words.ts";
+import { type Users, whoLoses } from "./Secret.tsx";
 
 type AppInFull = Answer<"get", "/apps/{app}">;
 
@@ -18,16 +17,14 @@ export const Ends = ({
 }: {
   read: Read<AppInFull>;
   app: AppInFull;
-  users: Users | undefined;
+  users: Users;
 }) => {
   const api = useApi();
   const inLists = useInLists();
   const { close } = useOpen();
   const { title } = app;
-  const ours = users === undefined || users.n === 0 ? [] : [words.who(users.n, users.more, title)];
-  const theirs =
-    users === undefined || users.others === 0 ? [] : [secretWords.others(users.others)];
-  const who = [...ours, ...theirs];
+  const who = whoLoses(users, title, (n, more) => words.who(n, more, title));
+  const waits = users === "reading";
   const front = app.oidc.front_check_address === null ? [] : [words.remove.front];
   return (
     <div className="buttons">
@@ -37,6 +34,7 @@ export const Ends = ({
           tone="plain"
           title={words.off.title(title)}
           lost={[...who, words.off.ends(title), words.off.kept]}
+          waits={waits}
           yes={{
             label: words.off.yes(title),
             busyLabel: words.off.busy,
@@ -60,6 +58,7 @@ export const Ends = ({
         trigger={words.remove.trigger(title)}
         title={words.remove.title(title)}
         lost={[...who, words.remove.access, words.remove.secrets, ...front]}
+        waits={waits}
         yes={{
           label: words.remove.yes(title),
           busyLabel: words.remove.busy,
