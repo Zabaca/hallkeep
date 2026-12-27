@@ -39,7 +39,7 @@ for (const { width, scheme } of WAYS) {
     /** Robin types it into the one line, and is shown what stopped her. */
     const lookUp = async (number: string) => {
       await page.goto(home);
-      await page.getByRole("combobox").fill(number);
+      await robin.type(page.getByRole("combobox"), number);
       await robin.choose(page.getByRole("option", { name: /was not/ }));
       await robin.press(page.getByRole("button", { name: "Why it stopped, and how to mend it" }));
     };
