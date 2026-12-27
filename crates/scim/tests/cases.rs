@@ -7,8 +7,7 @@ mod common;
 
 use common::*;
 use hallkeep_scim::{
-    By, Changes, Closing, ExternalIds, Fault, Field, FindsByAddress, Person, Should, Step, Unclear,
-    Ways,
+    By, Changes, Closing, ExternalIds, Fault, Field, FindsByAddress, Person, Step, Unclear, Ways,
 };
 use serde_json::{Value, json};
 
