@@ -12,7 +12,6 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Upkeep stops its round at one lock that it does not get within 10 s | What comes after that part stays until the next round | PR 54 |
 | A whole group is taken away in one statement: 5,000 people with 40 apps take 3.4 of the 4 s | Larger ones are refused, and the advice ("leave the others in the file") does not help with one group | PR 61 |
 | A plan that ran into its limit is told to take a part, also when the database only stood still for a moment | Somebody cuts a plan that would have gone through | PR 61 |
-| Deciding who gets in reads the roles of all members | 14 of 17 ms at 50,000 people, and it grows with them | PR 63 |
 | By some old counts the list of 5,000 people passes 15 s, and that of 50,000 grants takes 4 to 7 s | The page fails until Postgres has counted anew | PR 63 |
 | 1,000,000 entries that Postgres never counted take 52 s to read after an update | Until then the report on somebody who leaves says since when the log is known | PR 52 |
 | Under full load an update can run out of its minute, since sign-ins take `people` and `sessions` in both orders | It changes nothing and is started again; once in about 30 starts, 138 s. One order in all sign-ins would end it | PR 52 |
@@ -37,7 +36,6 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | On a narrow phone (360 px) the organization's mark lies over "Home" in the console's bar when it has five places | It looks broken; both can still be pressed | 23 |
 | Before a passkey or a password is removed or changed, and in recovery and its letter, the pages say "you are signed out everywhere else" | Not so for apps that go on; after the press the page says it right. The same sentence belongs in all of them | 25 |
 | **Tests** | | |
-| No test of the walls notices when `person_groups()` itself is wrong; a second wall holds it | A mistake there would be seen only by the time it takes | PR 63 |
 | No test notices when `forget_departures` finds its rows with `IN` again | It would be slow by an old count | PR 52 |
 | The source test for `IN` does not see `AND id IN (SELECT` or `NOT IN (SELECT` | A slow statement could come in unnoticed | PR 54 |
 | `console.spec.ts:558` and `a_code_that_cannot_be_sent...` failed once each on a busy machine, cause unknown | A red run that says nothing | 12 |
