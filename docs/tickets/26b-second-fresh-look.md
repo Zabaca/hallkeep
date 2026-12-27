@@ -58,3 +58,12 @@ Found on 2026-12-27 and tried: an admin who changes a member's address reads fro
 - It is noted on the membership and falls with the next change. Whoever joined with the address or proved it here is not asked.
 - An admin sees the same words whether or not it is shown elsewhere.
 - All other ways were looked for from every read of `person_emails`, and most of them tried. Closed by the same rule: the front check's headers, the letter to admins through an organization's own mail server, the answer's letter, and the entries `address_given_up`, `address_vouched` and `address_taken_back`, which an organization reads only of an address that it shows and that the person said here is theirs. Recovery that an admin starts takes the address by the same choice as when the person starts it. Not a way: the count when sign-in rules are weighed (480 pairs, none differ), approvals, the log of sign-ins. Left: whoever is invited again with another address accepts on a page that names it.
+
+Built on 2026-12-27 (hk-b18), refusal R41:
+
+- `memberships.address_said` holds the word. Another address takes it away; a new name, or the same address in other letters, does not. A trigger lets only a scope that names the organization and the person set it, so it is false for whatever an import or provisioning makes. Who was given another address before the migration is asked once.
+- The word is for one organization. A code that is asked for on "How you sign in", which names each organization that shows the address, is a word to each of them.
+- "Not now" is not remembered: they are asked at the next opening. Nobody is asked where there is nothing to press: when the address is not shown to be theirs and no mail is sent. "My apps" says it then.
+- Whoever came through an outside login is not asked until they sign in with something of their own, and `whoami` told such a session whether the address is shown. It does not any more.
+- A word of the operator that an organization may not read stands in the operator's log alone.
+- Found on the way: the connection test said of every app that asks for the address that it gets none, since it did not name the organization. And a mail login with a character that nobody sees was shown without it to whoever had to say yes to it, and kept with it: it is refused now.

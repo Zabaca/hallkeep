@@ -559,6 +559,8 @@ async fn whoever_opens_an_app_is_asked_whether_a_changed_address_is_theirs() {
         "{}",
         page.body
     );
+    let apps = browser.get("/apps").await.body;
+    assert!(apps.contains("Is it yours?"), "{apps}");
     let (_, on) = to.split_once('?').unwrap();
     let form = format!("form={}&", page.form_token());
     let another = browser
