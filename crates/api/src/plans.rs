@@ -907,6 +907,62 @@ impl From<PlanFailure> for Problem {
                 "The plan would hold up everyone else in the organization for too long. Nothing of it was done.",
                 PART_FIRST,
             ),
+            PlanFailure::TakesTooLong { ways, lose } => {
+                let ways = match ways {
+                    0 => String::new(),
+                    _ => format!(": {ways} grants, places in groups, groups and roles in apps"),
+                };
+                let lose = match lose {
+                    0 => String::new(),
+                    1 => ", and somebody loses an app by it".to_owned(),
+                    _ => format!(", and at least {lose} people lose an app by it"),
+                };
+                Self::new(
+                    Code::PlanTooLong,
+                    format!(
+                        "The plan takes away too much at once{ways}{lose}. It would hold up everyone else in the organization for too long. Nothing of it was done."
+                    ),
+                    "Take away a part of it first: leave the others in the file, plan and apply it, and then the next part. The more apps the people have opened, the fewer of them go at once.",
+                )
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whoever only takes something away has no part to do first without `allow_remove`.
+    #[test]
+    fn a_plan_that_only_takes_away_too_much_is_told_what_helps() {
+        let told = |why: PlanFailure| {
+            let problem = Problem::from(why);
+            assert_eq!(problem.code, Code::PlanTooLong);
+            (problem.detail, problem.fix)
+        };
+        let (_, fix) = told(PlanFailure::TooLong);
+        assert_eq!(fix, PART_FIRST);
+        for (ways, lose, says) in [
+            (
+                950,
+                940,
+                "at once: 950 grants, places in groups, groups and roles in apps, and at least 940 people lose an app by it. It",
+            ),
+            (
+                3,
+                1,
+                "at once: 3 grants, places in groups, groups and roles in apps, and somebody loses an app by it. It",
+            ),
+            (0, 0, "at once. It"),
+        ] {
+            let (detail, fix) = told(PlanFailure::TakesTooLong { ways, lose });
+            assert!(detail.contains(says), "{detail}");
+            assert!(
+                fix.starts_with("Take away a part of it first: leave the others in the file"),
+                "{fix}"
+            );
+            assert!(!fix.contains("allow_remove"), "{fix}");
         }
     }
 }

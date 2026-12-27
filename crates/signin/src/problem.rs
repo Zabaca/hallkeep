@@ -301,7 +301,7 @@ impl Problem {
             Self::TookTooLong => (
                 "took_too_long",
                 "Hallkeep could not answer in time",
-                "Try again in a moment. Look first whether what you did was done.",
+                "Try again in a moment. If you were changing something, look first whether it was done.",
             ),
             Self::Outage {
                 outage: Outage::Away,
@@ -309,7 +309,7 @@ impl Problem {
             } => (
                 "database_unavailable",
                 "Hallkeep cannot reach its database",
-                "Try again in a moment. Look first whether what you did was done. If this goes on, tell whoever runs Hallkeep.",
+                "Try again in a moment. If you were changing something, look first whether it was done. If this goes on, tell whoever runs Hallkeep.",
             ),
             Self::Outage {
                 outage: Outage::Busy,
@@ -317,7 +317,7 @@ impl Problem {
             } => (
                 "database_busy",
                 "Hallkeep is doing as much as it can",
-                "Try again in a moment. Look first whether what you did was done.",
+                "Try again in a moment. If you were changing something, look first whether it was done.",
             ),
             Self::Outage {
                 outage: Outage::Starting,

@@ -1608,7 +1608,7 @@ mod tests {
 
     use super::*;
     use crate::manage::tests::{agent, inside};
-    use crate::testing::{Fixture, Member as Person, Side, open, within_a_minute};
+    use crate::testing::{Fixture, Member as Person, Side, open, until, within_a_minute};
     use crate::{NewOrganization, Vouched};
 
     const WITH_LOGIN: &str = "UPDATE mail_settings SET login = 'hallkeep', password = 'sealed'";
@@ -2917,6 +2917,11 @@ mod tests {
                 last = sent.unwrap().id;
             }
         }
+        // What was refused is undone after the answer, and holds the letter until then.
+        let free = "SELECT count(*) FROM (SELECT FROM jobs
+            WHERE done_at IS NULL AND line LIKE 'send_mail%' FOR NO KEY UPDATE SKIP LOCKED) free";
+        let is_free = async || fixture.database.value(free).await == "1";
+        until("the letter can be taken", is_free).await;
         // So none of them is sent another time.
         let start = soon();
         let waiting = letters(store, start).await;
