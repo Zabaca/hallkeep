@@ -1,6 +1,5 @@
 // Asking for access to an app where it did not open, and the answer in the console.
 
-import AxeBuilder from "@axe-core/playwright";
 import type { Browser, Page } from "@playwright/test";
 import { App } from "./app.ts";
 import { ask, held, northwind, title } from "./console.ts";
@@ -20,9 +19,12 @@ async function sam(hallkeep: Hallkeep, browser: Browser): Promise<Page> {
   return page;
 }
 
-async function plainToRead(page: Page) {
-  const { violations } = await new AxeBuilder({ page }).analyze();
-  expect(violations).toEqual([]);
+/** The page of whoever asks, on a phone and on a desk. */
+async function plainToRead(page: Page, name: string) {
+  for (const width of [360, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await held(page, name, `${width}`, true);
+  }
 }
 
 test("somebody asks with one press, and an admin lets them in with one", async ({
@@ -38,14 +40,14 @@ test("somebody asks with one press, and an admin lets them in with one", async (
   const sams = await sam(hallkeep, browser);
   await sams.goto(app.address);
   await expect(sams).toHaveURL(/\/no-access\?request=/);
-  await plainToRead(sams);
+  await plainToRead(sams, "ask");
   // With the keyboard alone.
   await sams.getByLabel("Why do you need it? (optional)").focus();
   await sams.keyboard.type("For <b>June</b>");
   await sams.keyboard.press("Enter");
   await expect(sams.getByText("You asked for Wiki on")).toBeVisible();
   await expect(sams.getByRole("button", { name: "Ask for access" })).toHaveCount(0);
-  await plainToRead(sams);
+  await plainToRead(sams, "asked");
   const asked = sams.url();
 
   await page.goto(await hallkeep.mailbox.console("robin@example.com"));
@@ -100,7 +102,7 @@ test("a no is written with its reason, and read by whoever asked", async ({
   await expect(sams.getByText("You can ask again from")).toBeVisible();
   await expect(sams.getByText("Robin")).toHaveCount(0);
   await expect(sams.getByRole("button", { name: /^Ask for/ })).toHaveCount(0);
-  await plainToRead(sams);
+  await plainToRead(sams, "no");
   app.stop();
 });
 

@@ -22,7 +22,7 @@
 <ul class="mine">
 {% for app in &home.apps %}<li><span class="tile" aria-hidden="true">{{ self::letter(&app.title) }}</span><strong>{% if let Some(address) = &app.launch_address %}<a href="{{ address }}">{{ app.title }}</a>{% else %}{{ app.title }}{% endif %}</strong>{% if app.launch_address.is_some() %}<span class="open" aria-hidden="true">Open</span>{% else %}<span class="soft small">Open it where you always do</span>{% endif %}</li>
 {% endfor %}</ul>
-{% endif %}{% include "asking.html" %}{% if can_ask %}<p class="quiet">Looking for another app? Open it as you always do, and ask on the page that comes.</p>
+{% endif %}{% include "asking.html" %}{% if can_ask %}<p class="soft">Looking for another app? Open it as you always do, and ask on the page that comes.</p>
 {% endif %}{% if !home.to_show.is_empty() %}<div class="addresses">
 {% if sends_mail %}<p>Some apps need your address. Show that it is yours:</p>
 {% for own in self.to_show() %}<form method="post" action="{{ frame.issuer }}/ways-in/addresses/{{ own.id }}"><input type="hidden" name="form" value="{{ frame.form }}"><button class="b address">Send a code to {{ own.address }}</button></form>
