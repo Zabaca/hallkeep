@@ -2305,35 +2305,16 @@ async fn ones_own_letter_tells_nothing_of_anothers() {
     let place = Place::alone().await;
     place.rules(ONE_STEP).await;
     known_people(&place, 3000).await;
-    let others = std::env::var("HK_OTHERS").map_or(12, |n| n.parse().unwrap());
-    let takes = std::env::var("HK_TAKES").map_or(300, |n| n.parse().unwrap());
-    {
-        let [known, nobody, other] = &waits_for_ones_own(&place, others, takes).await;
-        let middle = |one: &[f64]| {
-            let mut one = one.to_vec();
-            one.sort_by(f64::total_cmp);
-            one[one.len() / 2] * 1000.0
-        };
-        println!(
-            "HK middle: known {:.0}, nobody {:.0}, other {:.0} ms",
-            middle(known),
-            middle(nobody),
-            middle(other)
-        );
-        let control = differ(nobody, other);
-        let sure = [differ(known, nobody), differ(known, other)];
-        println!(
-            "{others} others, {takes} ms: {sure:.2?} standard deviations apart, and {control:.2} where nobody is known"
-        );
-        assert!(
-            control < 4.0,
-            "{others}: this measured the machine: {control}"
-        );
-        assert!(
-            sure.iter().all(|sure| *sure < 4.0),
-            "{others}: {sure:?}, with {control} beside it"
-        );
-    }
+    // More than were under way at once before, of a mail server that takes longer than all else.
+    let [known, nobody, other] = &waits_for_ones_own(&place, 12, 300).await;
+    let control = differ(nobody, other);
+    let sure = [differ(known, nobody), differ(known, other)];
+    println!("{sure:.2?} standard deviations apart, and {control:.2} where nobody is known");
+    assert!(control < 4.0, "this measured the machine: {control}");
+    assert!(
+        sure.iter().all(|sure| *sure < 4.0),
+        "{sure:?}, with {control} beside it"
+    );
 }
 
 /// What came of a letter is written down two seconds later. Whoever stops the program before then has
