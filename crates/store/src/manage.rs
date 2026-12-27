@@ -1824,6 +1824,12 @@ mod lacking {
         );
         fixture.database.run(end).await;
         assert_eq!(lacking(&by_a).await, None);
+        // Whoever has it through a group counts as well, and of another organization's group nobody does.
+        let to = Holder::Group(Ref::Id(a.group));
+        let given = store.grant(&by_a, &crm, &to, None, None, now);
+        given.await.unwrap();
+        assert_eq!(lacking(&by_a).await, Some((1, vec![a.shared.membership])));
+        assert_eq!(lacking(&by_b).await, Some((1, vec![b.member.membership])));
         // An app that needs neither names nobody.
         fixture
             .database

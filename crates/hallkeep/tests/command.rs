@@ -1974,7 +1974,13 @@ async fn first_and_last_names_are_set_and_taken_away_with_the_command() {
     let change = format!("person change {id}");
     owner
         .types_words(&[
-            "person", "change", &id, "--given-name", "Robin", "--family-name", "de la Cruz",
+            "person",
+            "change",
+            &id,
+            "--given-name",
+            "Robin",
+            "--family-name",
+            "de la Cruz",
         ])
         .good();
     let shown = owner.types(&format!("person show {id}")).good();
