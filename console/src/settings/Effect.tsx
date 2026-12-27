@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Body } from "../api/client.ts";
 import { useApi } from "../api/organization.ts";
 import { readAgain } from "../api/read.ts";
+import { Button } from "../kit/Button.tsx";
 import { type Problem, toProblem } from "../lib/problem.ts";
 import { words as text } from "./Effect.words.ts";
 import { type Touches, worse } from "./touches.ts";
@@ -12,20 +13,23 @@ const PAUSE = 400;
 /** What Save would be refused with too, which is worth saying before it is pressed. */
 const refusal = /^(rules_|value_)/;
 
-/** The last answer, and the change that it is about. Neither of the two: nobody could count. */
+/** The last answer, and what it was asked about. Neither of the two: nobody could count. */
 interface Said {
   key: string;
+  version: string | undefined;
+  tried: number;
   touches?: Touches;
   problem?: Problem;
 }
 
 /**
- * Asks about the change after a short pause, one question at a time, and keeps the last answer until
- * the next is there.
+ * Asks about the change after a short pause, one question at a time. Gives the answer about what
+ * would be saved now, never one about something else, and how to ask once more.
  */
-const useTouches = (key: string | undefined, version: string | undefined): Said | undefined => {
+const useTouches = (key: string | undefined, version: string | undefined) => {
   const api = useApi();
   const [said, setSaid] = useState<Said>();
+  const [tried, setTried] = useState(0);
   const before = useRef<Promise<void>>(Promise.resolve());
   useEffect(() => {
     if (key === undefined) {
@@ -34,18 +38,19 @@ const useTouches = (key: string | undefined, version: string | undefined): Said 
     }
     // Asked about something else meanwhile: what comes for this is not shown.
     let past = false;
+    const asked = { key, version, tried };
     const ask = async () => {
       if (past) return;
       try {
         const change = JSON.parse(key) as Body<"post", "/rules/touches">;
         const got = await api.post("/rules/touches", {}, change, { version });
-        if (!past) setSaid({ key, touches: got.value });
+        if (!past) setSaid({ ...asked, touches: got.value });
       } catch (thrown) {
         if (past) return;
         const problem = toProblem(thrown);
         // Somebody else changed the rules: they are read again, and then asked about again.
         if (problem.code === "version_old") void readAgain();
-        else setSaid({ key, ...(refusal.test(problem.code) ? { problem } : {}) });
+        else setSaid({ ...asked, ...(refusal.test(problem.code) ? { problem } : {}) });
       }
     };
     const timer = setTimeout(() => {
@@ -55,8 +60,9 @@ const useTouches = (key: string | undefined, version: string | undefined): Said 
       past = true;
       clearTimeout(timer);
     };
-  }, [api, key, version]);
-  return said;
+  }, [api, key, version, tried]);
+  const now = said?.key === key && said?.version === version && said?.tried === tried;
+  return { said: now ? said : undefined, again: () => setTried((times) => times + 1) };
 };
 
 /** What a change of the rules does to people, before it is saved. */
@@ -78,7 +84,8 @@ export const Effect = <C extends object>({
   sentences: (change: C) => { stricter: string[]; signedIn: string[]; looser: string[] };
 }) => {
   const key = change === undefined ? undefined : JSON.stringify(change);
-  const said = useTouches(key, version);
+  const { said, again } = useTouches(key, version);
+  const block = useRef<HTMLDivElement>(null);
   if (key === undefined) return null;
   if (said?.problem !== undefined && said.key === refused) return null;
 
@@ -88,7 +95,7 @@ export const Effect = <C extends object>({
       const { title, detail, fix } = said.problem;
       return [title, detail, fix ?? ""].filter((line) => line !== "");
     }
-    const { stricter, signedIn, looser } = sentences(JSON.parse(said.key) as C);
+    const { stricter, signedIn, looser } = sentences(JSON.parse(key) as C);
     const { touches } = said;
     if (touches === undefined) {
       const unsaid = stricter.length > 0 ? [text.notCounted] : [];
@@ -107,12 +114,23 @@ export const Effect = <C extends object>({
       ...looser,
     ];
   };
+  const shown = lines();
+  const countAgain = () => {
+    // The button goes, and the focus would go with it.
+    block.current?.focus();
+    again();
+  };
   return (
-    <div className="effect" role="status">
+    <div className="effect" role="status" ref={block} tabIndex={-1}>
       <h3>{words.does}</h3>
-      {lines().map((line) => (
+      {shown.map((line) => (
         <p key={line}>{line}</p>
       ))}
+      {shown.includes(text.notCounted) && (
+        <div className="buttons">
+          <Button onClick={countAgain}>{text.again}</Button>
+        </div>
+      )}
     </div>
   );
 };

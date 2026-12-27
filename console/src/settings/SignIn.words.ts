@@ -17,10 +17,10 @@ export const words = {
     atOnce:
       "It counts at once, also for those who are signed in: whoever does not meet it has to sign in again.",
     removed: (ways: string) =>
-      `Signing in with ${ways} no longer counts. Whoever has only that has to set up another way when they next sign in.`,
+      `Signing in with ${ways} no longer counts. Whoever has only that may not get in any more and would then need a recovery.`,
     added: (ways: string) => `People can also sign in with ${ways}.`,
     secondOn:
-      "Whoever has a password and no second step is asked to set one up when they next sign in.",
+      "Whoever has a password and no second step may not get in any more and would then need a recovery.",
     secondWithoutMail:
       "There is no mail server, so whoever has a password and no second step cannot set one up: they would need a recovery.",
     secondOff: "A password or a code alone lets people in.",

@@ -4,6 +4,7 @@ const persons = (n: number, one: string, many: string) =>
 export const words = {
   counting: "Counting whom this touches…",
   notCounted: "How many people this touches could not be counted.",
+  again: "Count again",
   nothing: "Nobody has to set anything up because of this.",
   nothingCounted: "Of those counted, nobody has to set anything up because of this.",
   joined: (n: number) =>

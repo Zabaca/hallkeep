@@ -171,7 +171,7 @@ test("what a change does to people is said with how many, the gravest first", as
   expect(asked.at(-1)?.version).toBeTruthy();
   await held(page, "walk-touches", "wide");
 
-  // While the next one is counted, the last words stay.
+  // While the next one is counted, nothing is said of the one before.
   let release = () => {};
   const counted = new Promise<void>((resolve) => {
     release = resolve;
@@ -183,7 +183,7 @@ test("what a change does to people is said with how many, the gravest first", as
   const before = asked.length;
   await page.getByRole("checkbox", { name: /A code by mail/ }).check();
   await expect.poll(() => asked.length).toBe(before + 1);
-  await expect(said).toContainText("2 people could not get in any more");
+  await expect(said.locator("p")).toHaveText(["Counting whom this touches…"]);
   release();
   await expect(said.locator("p")).toHaveText([
     "Nobody has to set anything up because of this.",
@@ -195,10 +195,7 @@ test("what a change does to people is said with how many, the gravest first", as
   await page.getByRole("button", { name: "Put it back as it was" }).click();
   await expect(said).toHaveCount(0);
 
-  // Where nobody counted and there is no mail server, nobody is said to be asked for a second step.
-  await page.route("**/api/v1/organizations/*/mail", async (route) => {
-    await route.fulfill({ json: { through: "nothing", notes: [] } });
-  });
+  // Where nobody counted, the worst is said of a second step, with a mail server and without one.
   answer = async () => ({ status: 404, json: { code: "not_found", title: "Not found" } });
   await page.route("**/api/v1/organizations/*/rules", async (route) => {
     const read = await route.fetch();
@@ -211,12 +208,57 @@ test("what a change does to people is said with how many, the gravest first", as
     "hallkeep.toml sets this",
   );
   await page.getByRole("checkbox", { name: "Ask for a second step" }).check();
+  await expect(said).toContainText("no second step may not get in any more");
+  await page.getByRole("button", { name: "Put it back as it was" }).click();
+  await page.route("**/api/v1/organizations/*/mail", async (route) => {
+    await route.fulfill({ json: { through: "nothing", notes: [] } });
+  });
+  await page.reload();
+  await page.getByRole("checkbox", { name: "Ask for a second step" }).check();
   await expect(said).toContainText("There is no mail server");
   await expect(said).toContainText("could not be counted");
   await expect(said).not.toContainText("is asked to set one up");
-  await page.getByRole("button", { name: "Put it back as it was" }).click();
-
 });
+
+for (const lost of [true, false]) {
+  test(`passwords go, and the count is ${lost ? "lost" : "on its way"}`, async ({
+    hallkeep,
+    device: _,
+    page,
+  }) => {
+    const { home } = await northwind(hallkeep, page);
+    await page.goto(`${home}/settings?open=setting.signin`);
+    const said = beside(page).getByRole("status").filter({ hasText: "What this does to people" });
+    await page.getByRole("checkbox", { name: /A code by mail/ }).check();
+    await expect(said).toContainText("People can also sign in with a code by mail.");
+    let release = () => {};
+    const later = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let asked = 0;
+    await page.route("**/rules/touches", async (route) => {
+      asked += 1;
+      if (lost && asked === 1) return route.abort();
+      if (!lost) await later;
+      return route.continue();
+    });
+    await page.getByRole("checkbox", { name: /A password/ }).uncheck();
+    await expect.poll(() => asked).toBe(1);
+    await expect(said).toContainText(lost ? "could not be counted" : "Counting");
+    await expect(said).not.toContainText("has to set up another way when they next sign in");
+    // Nothing is said of the change before, such as that nobody has to set anything up.
+    if (!lost) await expect(said.locator("p")).toHaveText(["Counting whom this touches…"]);
+    if (lost) {
+      await expect(said).toContainText("may not get in any more and would then need a recovery.");
+      await held(page, "walk-uncounted", "wide", true);
+      await page.getByRole("button", { name: "Count again" }).click();
+      await expect(said).toBeFocused();
+    }
+    release();
+    await expect(said).toContainText("who joined in the last seven days are not counted here.");
+    await expect(said).not.toContainText("may not get in");
+  });
+}
 
 test("a test letter that goes is said to have been taken", async ({ page, context }) => {
   // A mail server of the organization's own on this machine, which the operator allows.
