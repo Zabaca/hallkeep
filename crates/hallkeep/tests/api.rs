@@ -3449,7 +3449,8 @@ async fn somebody_who_leaves_is_reported_on_before_and_after() {
     assert_eq!(wrong.problem(), "request_wrong");
 
     // The program has read the log from before.
-    api.fixture.database.run("DELETE FROM log_to_read").await;
+    let read = "DELETE FROM log_to_read; DELETE FROM told_to_read";
+    api.fixture.database.run(read).await;
 
     // A file names them, as whoever has the address.
     let text = "[groups.readers]\nmembers = [\"member@example.com\"]\n";
@@ -3469,7 +3470,7 @@ async fn somebody_who_leaves_is_reported_on_before_and_after() {
         (&Value::Null, &Value::Null, &Value::Null)
     );
     assert_eq!(would["apps"][0]["sign_ins"]["state"], "open");
-    assert_eq!(would["files"], json!(["main", "readers.toml"]));
+    assert_eq!(would["files"], in_effect(&["main", "readers.toml"]));
     let person = &would["person"];
     assert_eq!(
         (&person["is_here"], &person["back_since"]),
@@ -3515,14 +3516,14 @@ async fn somebody_who_leaves_is_reported_on_before_and_after() {
 
     assert_eq!(left["person"]["is_here"], false);
 
-    // The next plan of the file is refused. Once one names them no more the report does not say so, also when
-    // nobody applies it.
+    // The next plan of the file is refused. Once one that names them no more is applied, the report does not say
+    // so.
     let refused = api.post(&plans, file, &agent).await;
     assert_eq!(refused.json()["faults"][0]["code"], "person_not_found");
     let without = json!({ "file": "readers.toml", "text": "[groups.readers]\nmembers = []\n" });
-    api.post(&plans, without, &agent).await.good();
+    apply(&without).await;
     let later = api.get(&after, &agent).await.good();
-    assert_eq!(later["files"], json!(["main"]));
+    assert_eq!(later["files"], in_effect(&["main"]));
     assert_eq!(
         (&later["files_unknown"], &later["unread"]),
         (&json!([]), &json!([]))
@@ -3536,7 +3537,20 @@ async fn somebody_who_leaves_is_reported_on_before_and_after() {
         (&json!(["main"]), &json!(["files"]))
     );
 
-    // One that was not written, or that nobody wrote yet.
+    // One that was not written, or that nobody wrote yet. What it says to ask instead has the app that they
+    // opened, and what was taken from them.
+    let sign_in = format!(
+        "INSERT INTO audit_log (id, organization_id, kind, actor, actor_id, details)
+            VALUES (gen_random_uuid(), '{org}', 'app_opened', 'person', '{who}',
+                '{{\"app\": {{\"id\": \"{app}\", \"name\": \"crm\", \"title\": \"Crm\"}}}}'),
+            (gen_random_uuid(), '{org}', 'access_taken', 'operator', NULL,
+                '{{\"app\": {{\"id\": \"{app}\", \"name\": \"crm\", \"title\": \"Crm\"}},
+                    \"from\": {{\"person\": {{\"id\": \"{who}\", \"name\": \"ended\"}}}}}}')",
+        org = a.organization,
+        who = a.ended.membership,
+        app = a.app,
+    );
+    api.fixture.database.run(sign_in).await;
     let none = format!(
         "DELETE FROM departures WHERE membership_id = '{}'",
         a.ended.membership
@@ -3553,6 +3567,131 @@ async fn somebody_who_leaves_is_reported_on_before_and_after() {
     );
     let detail = said.json()["detail"].as_str().unwrap().to_owned();
     assert!(detail.contains("before Hallkeep wrote any"), "{detail}");
+    let fix = said.json()["fix"].as_str().unwrap().to_owned();
+    let asks: Vec<_> = fix
+        .split('"')
+        .filter_map(|part| part.strip_prefix("GET "))
+        .collect();
+    let kinds = ["app_opened", "access_taken"];
+    assert_eq!(asks.len(), kinds.len(), "{fix}");
+    for (ask, kind) in asks.iter().zip(kinds) {
+        let ask = ask
+            .replace("{organization}", "org-a")
+            .replace("{person}", &a.ended.membership.to_string());
+        let log = api.get(&ask, &auditor).await.good();
+        let mut items = log["items"].as_array().unwrap().iter();
+        assert!(
+            items.any(|one| one["kind"] == kind && one["details"]["app"]["name"] == "crm"),
+            "{ask}: {log}"
+        );
+    }
+}
+
+/// Files that name somebody by what was applied last.
+fn in_effect(files: &[&str]) -> Value {
+    let one = |file: &&str| json!({ "file": file, "in_effect": true, "planned_at": null });
+    files.iter().map(one).collect()
+}
+
+/// Whoever may read can plan, so only what was applied says whom a file names. A text that was only planned is
+/// told apart from it.
+#[tokio::test]
+async fn a_plan_that_nobody_applied_takes_no_name_out_of_a_file() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let agent = api.admin(a).await;
+    let (_, auditor) = api.key(a.organization, Role::Auditor).await;
+    // Nothing but what this test applies.
+    let nothing = "DELETE FROM named_in_plans; DELETE FROM known_files; DELETE FROM managed";
+    api.fixture.database.run(nothing).await;
+    let departure =
+        |who: hallkeep_core::MembershipId| format!("{HERE}/people/{who}/departure?before=true");
+    let named = async |who: hallkeep_core::MembershipId| {
+        let would = api.get(&departure(who), &agent).await.good();
+        (would["files"].clone(), would["files_unknown"].clone())
+    };
+    let (member, other) = (a.member.membership, a.shared.membership);
+    let plans = format!("{HERE}/plans");
+    let plan = async |file: &str, text: &str, by: &As| {
+        let new = json!({ "file": file, "text": text });
+        api.post(&plans, new, by).await.good()
+    };
+    let apply = async |plan: &Value| {
+        let id = plan["id"].as_str().unwrap();
+        let apply = format!("{plans}/{id}/apply");
+        api.post(&apply, json!({}), &agent).await.good();
+    };
+    // The one that offers to apply a plan that changes nothing.
+    let offers = |plan: &Value| -> Option<String> {
+        assert_eq!(plan["changes"], json!([]), "{plan}");
+        let mut notes = plan["notes"].as_array().unwrap().iter();
+        let note = notes.find(|note| note["code"] == "file_names_not_kept")?;
+        Some(note["detail"].as_str().unwrap().to_owned())
+    };
+    let group = |more: &str| format!("[groups.readers]\ntitle = \"Readers\"\n{more}");
+    let both = group("members = [\"member@example.com\", \"shared@example.com\"]\n");
+    let one = group("members = [\"shared@example.com\"]\n");
+    let none = group("");
+
+    let first = plan("main.toml", &both, &agent).await;
+    assert_eq!(
+        named(member).await,
+        (json!([]), json!([])),
+        "it sets nothing yet"
+    );
+    apply(&first).await;
+    let applied = (in_effect(&["main.toml"]), json!([]));
+    assert_eq!(named(member).await, applied);
+    assert_eq!(offers(&plan("main.toml", &both, &agent).await), None);
+    // The member stays in the group with each of these, so there is nothing to change.
+    for by in [&agent, &auditor] {
+        for text in [&one, &none] {
+            let offered = offers(&plan("main.toml", text, by).await).unwrap();
+            assert!(offered.contains("names other people"), "{offered}");
+            assert_eq!(named(member).await, applied);
+        }
+    }
+    // One that names somebody new.
+    let more = plan("main.toml", &none, &agent).await;
+    let new = [&none, "[roles]\nauditor = [\"admin@example.com\"]\n"].concat();
+    let then = OffsetDateTime::now_utc() - time::Duration::minutes(5);
+    plan("main.toml", &new, &auditor).await;
+    let (files, _) = named(a.admin.membership).await;
+    assert_eq!(
+        (&files[0]["file"], &files[0]["in_effect"], &files[1]),
+        (&json!("main.toml"), &json!(false), &Value::Null)
+    );
+    let planned_at = files[0]["planned_at"].as_str().unwrap();
+    let well_known = &time::format_description::well_known::Rfc3339;
+    assert!(OffsetDateTime::parse(planned_at, well_known).unwrap() > then);
+    // Another plan takes that out no more than what is in effect. What is applied does both.
+    plan("main.toml", &one, &agent).await;
+    assert_eq!(named(a.admin.membership).await.0, files);
+    apply(&more).await;
+    for who in [member, other, a.admin.membership] {
+        assert_eq!(named(who).await, (json!([]), json!([])));
+    }
+
+    // A file that sets nothing and never was applied leaves nothing behind.
+    let elsewhere = both.replace("readers", "others");
+    plan("never.toml", &elsewhere, &auditor).await;
+    let kept = "SELECT (SELECT count(*) FROM known_files WHERE file = 'never.toml')
+        + (SELECT count(*) FROM named_in_plans WHERE file = 'never.toml')";
+    assert_eq!(api.fixture.database.value(kept).await, "0");
+
+    // As the update finds it: nobody knows whom it names until it is applied, also when that changes nothing.
+    api.fixture.database.run("DELETE FROM known_files").await;
+    let same = plan("main.toml", &both, &agent).await;
+    let offered = offers(&same).unwrap();
+    assert!(offered.contains("does not know yet whom"), "{offered}");
+    let (files, unknown) = named(member).await;
+    assert_eq!(
+        (&files[0]["in_effect"], unknown),
+        (&json!(false), json!(["main.toml"]))
+    );
+    apply(&same).await;
+    assert_eq!(named(member).await, applied);
+    assert_eq!(offers(&plan("main.toml", &both, &agent).await), None);
 }
 
 /// The file whose place another has taken names nobody any more.
@@ -3577,14 +3716,16 @@ async fn a_file_that_another_took_over_names_nobody() {
         api.post(&apply, json!({}), &agent).await.good();
         named.push(api.get(&before, &agent).await.good()["files"].clone());
     }
-    let (one, both) = (
-        json!(["first.toml", "main"]),
-        json!(["first.toml", "main", "second.toml"]),
-    );
     // Planned alone, it has not taken anything over yet.
+    let one = in_effect(&["first.toml", "main"]);
     assert_eq!(
         named,
-        [one.clone(), one, both, json!(["main", "second.toml"])]
+        [
+            in_effect(&["main"]),
+            one.clone(),
+            one,
+            in_effect(&["main", "second.toml"])
+        ]
     );
 }
 

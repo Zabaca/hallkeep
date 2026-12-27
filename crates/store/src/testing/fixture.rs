@@ -620,6 +620,8 @@ async fn side(
         "INSERT INTO key_apps (organization_id, key_id, app_id) VALUES ($1, $4, $2)",
         "INSERT INTO known_files (organization_id, file) VALUES ($1, 'main')",
         "INSERT INTO named_in_files (organization_id, file, membership_id) VALUES ($1, 'main', $7)",
+        "INSERT INTO named_in_plans (organization_id, file, membership_id, planned_at) VALUES ($1, 'main', $7, '2026-01-01')",
+        "INSERT INTO told_to_read (organization_id) VALUES ($1)",
         "INSERT INTO last_told (organization_id, membership_id, app_id, told_at) VALUES ($1, $7, $2, now())",
         "INSERT INTO log_to_read (organization_id, known_since) VALUES ($1, '2026-01-01')",
         "INSERT INTO last_opened (organization_id, membership_id, app_id, at, name, title) VALUES ($1, $7, $2, now(), 'wiki', 'Wiki')",

@@ -55,6 +55,7 @@ managed           | siud |      |      |      |
 membership_roles  | siud | s    |      |      | operator s
 memberships       | su   | s    | s    | i    | operator s
 named_in_files    | siud |      |      |      |
+named_in_plans    | siud |      |      |      |
 not_told          | siud |      |      |      | jobs s
 oidc_connections  | siud |      |      |      | find_app s
 organizations     | su   | s    |      |      | setup si, operator si, upkeep s
@@ -77,6 +78,7 @@ setup_links       |      |      |      |      | setup siu
 signing_keys      |      |      |      |      | signing siud
 silent_lines      |      |      |      |      | jobs siud
 subjects          | s    | si   | s    |      |
+told_to_read      | sd   |      |      |      | upkeep s
 tries             |      |      |      |      | tries siud
 ";
 

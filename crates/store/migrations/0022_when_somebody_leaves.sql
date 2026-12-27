@@ -1,8 +1,9 @@
 -- The report on somebody who left: what they had, what ended with it, and what is left to do. It is made
 -- once, in the change that ends the membership, because nobody can put it together afterwards.
 --
--- While this runs nobody signs in, so it reads nothing that can be large. What the audit log has already is
--- read by the program after it has started (`read_log_further`).
+-- While this runs nobody signs in, so it reads nothing that can be large. What the audit log has already, and
+-- what came of telling apps, is read by the program after it has started (`read_log_further`,
+-- `note_told_before`).
 
 -- `report` is `Departure` in `core`, with everything as it was called then. It is never changed. What an app
 -- was told since is beside it, and which files still name the person is looked up.
@@ -71,8 +72,14 @@ CREATE TABLE log_to_read (
     before_id uuid NOT NULL DEFAULT 'ffffffff-ffff-ffff-ffff-ffffffffffff'
 );
 
--- The files of which Hallkeep has seen a plan, and whom the newest one named. The next plan of a file is
--- refused when one of them has left.
+-- The organizations of which it is not read yet what came of telling apps before this. That is known from the
+-- jobs, which are kept for 30 days.
+CREATE TABLE told_to_read (
+    organization_id uuid PRIMARY KEY REFERENCES organizations
+);
+
+-- The files of which a plan was applied, and whom that named. The next plan of a file is refused when one of
+-- them has left.
 CREATE TABLE known_files (
     organization_id uuid NOT NULL REFERENCES organizations,
     file text NOT NULL CHECK (length(file) BETWEEN 1 AND 200),
@@ -88,6 +95,18 @@ CREATE TABLE named_in_files (
 );
 CREATE INDEX named_in_files_of_membership ON named_in_files (organization_id, membership_id);
 
+-- Whom a text of a file named that was planned since, and not applied. Whoever may read can plan, so it says
+-- nothing against what was applied, and only a file that sets something or was applied has any.
+CREATE TABLE named_in_plans (
+    organization_id uuid NOT NULL REFERENCES organizations,
+    file text NOT NULL CHECK (length(file) BETWEEN 1 AND 200),
+    membership_id uuid NOT NULL,
+    planned_at timestamptz NOT NULL,
+    PRIMARY KEY (organization_id, file, membership_id),
+    FOREIGN KEY (organization_id, membership_id) REFERENCES memberships (organization_id, id)
+);
+CREATE INDEX named_in_plans_of_membership ON named_in_plans (organization_id, membership_id);
+
 -- When somebody who had left came back.
 ALTER TABLE memberships ADD COLUMN back_since timestamptz;
 
@@ -96,7 +115,7 @@ DECLARE
     name text;
 BEGIN
     FOREACH name IN ARRAY ARRAY['departures', 'departure_apps', 'last_told', 'last_opened', 'log_to_read',
-        'known_files', 'named_in_files']
+        'told_to_read', 'known_files', 'named_in_files', 'named_in_plans']
     LOOP
         EXECUTE format('ALTER TABLE hallkeep.%I ENABLE ROW LEVEL SECURITY', name);
         EXECUTE format('ALTER TABLE hallkeep.%I FORCE ROW LEVEL SECURITY', name);
@@ -104,7 +123,8 @@ BEGIN
         EXECUTE format('CREATE TRIGGER one_way BEFORE UPDATE ON hallkeep.%I
             FOR EACH ROW EXECUTE FUNCTION hallkeep.one_way()', name);
     END LOOP;
-    FOREACH name IN ARRAY ARRAY['departures', 'departure_apps', 'last_told', 'last_opened', 'log_to_read']
+    FOREACH name IN ARRAY ARRAY['departures', 'departure_apps', 'last_told', 'last_opened', 'log_to_read',
+        'told_to_read']
     LOOP
         EXECUTE format('CREATE POLICY organization_reads ON hallkeep.%I FOR SELECT
             USING (organization_id = scope_organization())', name);
@@ -118,7 +138,7 @@ BEGIN
         EXECUTE format('CREATE POLICY organization_removes ON hallkeep.%I FOR DELETE
             USING (organization_id = scope_organization() AND at < audit_kept_since(organization_id))', name);
     END LOOP;
-    FOREACH name IN ARRAY ARRAY['known_files', 'named_in_files'] LOOP
+    FOREACH name IN ARRAY ARRAY['known_files', 'named_in_files', 'named_in_plans'] LOOP
         EXECUTE format('CREATE POLICY organization ON hallkeep.%I
             USING (organization_id = scope_organization())', name);
     END LOOP;
@@ -145,6 +165,8 @@ CREATE POLICY organization_removes ON last_told FOR DELETE USING (organization_i
     AND greatest(told_at, not_told_at) < audit_kept_since(organization_id));
 CREATE POLICY ending_removes ON log_to_read FOR DELETE USING (scope_purpose() = 'ending');
 CREATE POLICY upkeep_reads ON log_to_read FOR SELECT USING (scope_purpose() = 'upkeep');
+CREATE POLICY organization_removes ON told_to_read FOR DELETE USING (organization_id = scope_organization());
+CREATE POLICY upkeep_reads ON told_to_read FOR SELECT USING (scope_purpose() = 'upkeep');
 
 -- What somebody opened ------------------------------------------------------------------------------
 
@@ -171,7 +193,10 @@ CREATE TRIGGER last_opened AFTER INSERT ON audit_log FOR EACH ROW
 
 ALTER TABLE organizations NO FORCE ROW LEVEL SECURITY;
 ALTER TABLE log_to_read NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE told_to_read NO FORCE ROW LEVEL SECURITY;
 INSERT INTO log_to_read (organization_id) SELECT id FROM organizations;
+INSERT INTO told_to_read (organization_id) SELECT id FROM organizations;
+ALTER TABLE told_to_read FORCE ROW LEVEL SECURITY;
 ALTER TABLE log_to_read FORCE ROW LEVEL SECURITY;
 ALTER TABLE organizations FORCE ROW LEVEL SECURITY;
 
@@ -307,10 +332,60 @@ CREATE TRIGGER told AFTER UPDATE ON jobs FOR EACH ROW
         AND NEW.app_id IS NOT NULL AND NEW.organization_id IS NOT NULL)
     EXECUTE FUNCTION note_told();
 
+-- The same for what was done before this: each app of this organization, the sign-in it was told of, when that
+-- was done, and why it was given up, if it was. A sign-in is removed a day after its end, and then the log says
+-- whose it was. An app that does not want to be told now may not have been told then either.
+CREATE FUNCTION note_told_before(apps uuid[], sign_ins uuid[], done timestamptz[], whys text[]) RETURNS void
+LANGUAGE plpgsql SET enable_seqscan = off SET jit = off AS $$
+DECLARE
+    purpose text := current_setting('hallkeep.system', true);
+    own uuid := hallkeep.scope_organization();
+BEGIN
+    PERFORM set_config('hallkeep.system', 'ending', true);
+    WITH ended AS MATERIALIZED (
+        SELECT * FROM unnest(apps, sign_ins, done, whys) AS e (app, sign_in, at, why)
+    ), listens AS MATERIALIZED (
+        SELECT one.app, hallkeep.told_now(one.app, NULL) IS NOT NULL AS is_told
+        FROM (SELECT DISTINCT app FROM ended) one
+    ), whose AS MATERIALIZED (
+        SELECT e.app, e.at, e.why, coalesce(
+            (SELECT s.membership_id FROM hallkeep.app_sessions s
+                WHERE s.sid = e.sign_in AND s.organization_id = own),
+            (SELECT l.actor_id FROM hallkeep.audit_log_about o
+                CROSS JOIN LATERAL (
+                    SELECT * FROM hallkeep.audit_log WHERE id = o.entry_id OFFSET 0) l
+                WHERE o.organization_id = own AND o.about = e.sign_in
+                    AND l.kind = 'app_opened' AND l.actor = 'person' LIMIT 1)) AS member
+        FROM ended e
+    ), came_of_it AS (
+        SELECT w.member, w.app, max(w.at) FILTER (WHERE w.why IS NULL AND n.is_told) AS told_at,
+            max(w.at) FILTER (WHERE w.why IS NOT NULL) AS not_told_at,
+            (array_agg(w.why ORDER BY w.at DESC) FILTER (WHERE w.why IS NOT NULL))[1] AS why
+        FROM whose w JOIN listens n ON n.app = w.app
+        JOIN hallkeep.memberships m ON m.organization_id = own AND m.id = w.member
+        GROUP BY w.member, w.app
+    )
+    INSERT INTO hallkeep.last_told AS l
+        (organization_id, membership_id, app_id, told_at, not_told_at, why)
+    SELECT own, c.member, c.app, c.told_at, c.not_told_at, c.why FROM came_of_it c
+    WHERE num_nonnulls(c.told_at, c.not_told_at) > 0
+    -- In one order, for two copies that are at it.
+    ORDER BY c.member, c.app
+    ON CONFLICT (organization_id, membership_id, app_id) DO UPDATE SET
+        told_at = greatest(l.told_at, excluded.told_at),
+        not_told_at = greatest(l.not_told_at, excluded.not_told_at),
+        why = CASE WHEN l.not_told_at >= excluded.not_told_at THEN l.why
+            ELSE coalesce(excluded.why, l.why) END;
+    PERFORM set_config('hallkeep.system', coalesce(purpose, ''), true);
+END
+$$;
+
 -- Which apps are still to be told of this member's sign-ins that began by then, with what went wrong the last
 -- time: with this one, or with the app when it has been silent since before. A sign-in whose end is not
--- written down yet counts, and so does one that is not over.
-CREATE FUNCTION still_to_tell(member uuid, began_by timestamptz) RETURNS TABLE (app uuid, why text)
+-- written down yet counts, and so does one that is not over. `called` is the app as it is told: its id, its
+-- name and its title.
+CREATE FUNCTION still_to_tell(member uuid, began_by timestamptz)
+RETURNS TABLE (app uuid, why text, called jsonb)
 LANGUAGE plpgsql AS $$
 DECLARE
     purpose text := current_setting('hallkeep.system', true);
@@ -319,11 +394,11 @@ BEGIN
     PERFORM set_config('hallkeep.system', 'ending', true);
     RETURN QUERY
     WITH waiting AS MATERIALIZED (
-        SELECT j.app_id, j.last_error FROM hallkeep.jobs j
+        SELECT j.app_id, j.last_error, j.data -> 'app' AS called FROM hallkeep.jobs j
         WHERE j.membership_id = member AND j.organization_id = own AND j.done_at IS NULL
             AND j.kind = 'tell_signed_out' AND j.began_at <= began_by
         UNION ALL
-        SELECT j.app_id, j.last_error FROM hallkeep.jobs j
+        SELECT j.app_id, j.last_error, j.data -> 'app' FROM hallkeep.jobs j
         CROSS JOIN LATERAL (
             SELECT s.membership_id, s.created_at FROM hallkeep.app_sessions s
             WHERE s.sid = (j.data ->> 'sign_in')::uuid OFFSET 0) s
@@ -342,13 +417,16 @@ BEGIN
             LIMIT 1) s
         WHERE a.created_at <= began_by
     ), all_of_them AS (
-        SELECT w.app_id, max(w.last_error) AS last_error FROM (
+        SELECT w.app_id, max(w.last_error) AS last_error,
+            (array_agg(w.called) FILTER (WHERE w.called IS NOT NULL))[1] AS called
+        FROM (
             SELECT * FROM waiting
-            UNION ALL SELECT u.app_id, NULL FROM unwritten u
-                WHERE hallkeep.told_now(u.app_id, NULL) IS NOT NULL) w
+            UNION ALL SELECT u.app_id, NULL, t.told -> 'app' FROM unwritten u
+                CROSS JOIN LATERAL (SELECT hallkeep.told_now(u.app_id, NULL) AS told OFFSET 0) t
+                WHERE t.told IS NOT NULL) w
         GROUP BY w.app_id
     )
-    SELECT a.app_id, coalesce(a.last_error, l.why) FROM all_of_them a
+    SELECT a.app_id, coalesce(a.last_error, l.why), a.called FROM all_of_them a
     LEFT JOIN hallkeep.silent_lines l ON l.line = 'tell_signed_out ' || a.app_id;
     PERFORM set_config('hallkeep.system', coalesce(purpose, ''), true);
 END

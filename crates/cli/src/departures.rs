@@ -68,7 +68,7 @@ pub fn departure(report: &Value) -> String {
     let unread: Vec<_> = unread.map(|part| said(&text(part, ""))).collect();
     if !unread.is_empty() {
         parts.push(format!(
-            "This is not complete. Hallkeep could not read {}.",
+            "This is not complete. Hallkeep does not know {}.",
             unread.join(", nor ")
         ));
     }
@@ -80,7 +80,7 @@ fn said(part: &str) -> String {
     match part {
         "apps_opened" => "every app that they opened",
         "access" => "what they had access to, nor their groups",
-        "sign_ins" => "what came of their sign-ins",
+        "sign_ins" => "what became of each sign-in of theirs",
         "keys" => "which keys they made",
         "invitations" => "which invitations they sent",
         "files" => "whom every configuration file names",
@@ -120,6 +120,7 @@ fn first(report: &Value) -> String {
 }
 
 fn apps(report: &Value) -> String {
+    // Nothing when the log could not be read at all, and not only so far.
     let since = time(report, "/log_since");
     let (opened, access) = (lacks(report, "apps_opened"), lacks(report, "access"));
     let apps = items(report, "/apps");
@@ -132,7 +133,7 @@ fn apps(report: &Value) -> String {
                 "The log has no sign-in of theirs since {since}. Which apps they could open is not known."
             ),
             (true, false) => {
-                "They could open no app. Which ones they opened before is not known.".to_owned()
+                format!("They could open no app. {}", what_they_opened(&since))
             }
             (true, true) => {
                 "Which apps they could open, or opened, is not known. Look in each app for an account of theirs."
@@ -160,17 +161,27 @@ fn apps(report: &Value) -> String {
             sign_ins(app, is_before),
         ]
     });
-    let more = if opened {
-        "There can be others that they opened before."
+    let known = if opened {
+        what_they_opened(&since)
     } else {
-        "That is as far as the log goes back."
+        format!("Sign-ins are known since {since}. That is as far as the log goes back.")
     };
     format!(
-        "Hallkeep sees no account inside an app. Look in each of these for theirs, and remove it there. Sign-ins are known since {since}. {more}\n\n{}",
+        "Hallkeep sees no account inside an app. Look in each of these for theirs, and remove it there. {known}\n\n{}",
         table(
             ["APP", "NAME", "LAST SIGNED IN", "ACCESS", "SIGN-INS"],
             rows.collect()
         )
+    )
+}
+
+/// When not all of it is known.
+fn what_they_opened(since: &str) -> String {
+    if since.is_empty() {
+        return "Which apps they opened could not be read, so there can be others.".to_owned();
+    }
+    format!(
+        "Sign-ins are known since {since}. Hallkeep is still reading the log from before that, so there can be others that they opened."
     )
 }
 
@@ -215,10 +226,21 @@ fn sign_ins(app: &Value, is_before: bool) -> String {
 
 fn files(report: &Value) -> Option<String> {
     let mut said = Vec::new();
-    let files = joined(report, "/files", "");
-    if !files.is_empty() {
+    let (applied, planned): (Vec<_>, Vec<_>) = items(report, "/files")
+        .iter()
+        .partition(|one| flag(one, "/in_effect"));
+    let applied: Vec<_> = applied.iter().map(|one| text(one, "/file")).collect();
+    if !applied.is_empty() {
         said.push(format!(
-            "These configuration files name them, and the next plan of each is refused until they are out of it: {files}."
+            "These configuration files name them, and the next plan of each is refused until they are out of it: {}.",
+            applied.join(", ")
+        ));
+    }
+    for one in planned {
+        said.push(format!(
+            "A text of {} that was planned on {} and not applied names them. Take them out of it before it is planned again.",
+            text(one, "/file"),
+            time(one, "/planned_at")
         ));
     }
     let unknown = joined(report, "/files_unknown", "");
@@ -297,7 +319,10 @@ mod tests {
             "tokens_until": "2027-01-10T14:08:11Z",
             "keys": [{ "id": "a-key", "agent": { "name": "deploy" } }],
             "invitations": [{ "id": "an-invitation", "address": "sam@example.com" }],
-            "files": ["hallkeep.toml"],
+            "files": [
+                { "file": "hallkeep.toml", "in_effect": true, "planned_at": null },
+                { "file": "next.toml", "in_effect": false, "planned_at": "2027-01-09T10:00:00Z" },
+            ],
             "files_unknown": ["old.toml"],
             "log_since": "2026-01-10T00:00:00Z",
             "unread": ["keys", "files"],
@@ -319,6 +344,8 @@ Wiki    wiki    2027-01-08 09:30 UTC  own, group staff        ended, app NOT tol
 
 These configuration files name them, and the next plan of each is refused until they are out of it: hallkeep.toml.
 
+A text of next.toml that was planned on 2027-01-09 10:00 UTC and not applied names them. Take them out of it before it is planned again.
+
 Hallkeep does not know whom these configuration files name. Look there: old.toml.
 
 Invitations that they sent do nothing until somebody sends them again, with \"hallkeep invitation send-again\".
@@ -339,7 +366,7 @@ An app that checks tokens by itself may accept theirs until 2027-01-10 14:08 UTC
 
 This report can be read until 2028-01-10 14:03 UTC, with \"hallkeep person departure an-id\".
 
-This is not complete. Hallkeep could not read which keys they made, nor whom every configuration file names.";
+This is not complete. Hallkeep does not know which keys they made, nor whom every configuration file names.";
         assert_eq!(departure(&report), expected);
 
         // They are back, and the report was not kept.
@@ -384,8 +411,16 @@ This is not complete. Hallkeep could not read which keys they made, nor whom eve
             "{little}"
         );
         assert!(
-            little.contains("There can be others that they opened before."),
+            little.contains("Sign-ins are known since 2026-01-10 00:00 UTC. Hallkeep is still reading the log from before that"),
             "{little}"
+        );
+        // Read not at all is not read so far.
+        report["log_since"] = Value::Null;
+        let less = departure(&report);
+        assert!(
+            less.contains("Which apps they opened could not be read")
+                && !less.contains("known since"),
+            "{less}"
         );
         // Nothing at all is claimed of apps when nothing could be read.
         report["apps"] = json!([]);
@@ -400,7 +435,7 @@ This is not complete. Hallkeep could not read which keys they made, nor whom eve
             ),
             (
                 json!(["apps_opened"]),
-                "They could open no app. Which ones they opened before is not known.",
+                "They could open no app. Which apps they opened could not be read, so there can be others.",
             ),
             (
                 json!(["access", "apps_opened"]),

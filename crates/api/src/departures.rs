@@ -2,8 +2,9 @@
 
 use axum::http::Method;
 use hallkeep_core::{
-    Acting, Actor, AgentId, AppId, AppLeft, Departure, GroupId, KeyLowered, MembershipId, Part,
-    Permission, Reported, SignInsLeft, TOKEN_LASTS, Thing, Through, day_and_time,
+    Acting, Actor, AgentId, AppId, AppLeft, Departure, FileNames, GroupId, KeyLowered,
+    MembershipId, Part, Permission, Reported, SignInsLeft, TOKEN_LASTS, Thing, Through,
+    day_and_time,
 };
 use serde::Serialize;
 use time::OffsetDateTime;
@@ -79,20 +80,19 @@ pub struct DepartureShown {
     /// The open invitations that they sent, themselves or with a key of theirs. They do nothing until somebody
     /// sends them again.
     invitations: Vec<InvitationLeftShown>,
-    /// The configuration files whose newest plan names them. The next plan of each is refused as a whole until
-    /// they are out of it.
-    #[schema(example = json!(["hallkeep.toml"]))]
-    files: Vec<String>,
-    /// The files that set something here and of which Hallkeep has seen no plan since it writes down whom they
-    /// name. Look in each. While there is one, `unread` has `files`.
+    /// The configuration files that name them.
+    files: Vec<FileNamesShown>,
+    /// The files that set something here and of which no plan was applied since Hallkeep keeps whom they name.
+    /// Look in each. While there is one, `unread` has `files`.
     #[schema(example = json!([]))]
     files_unknown: Vec<String>,
-    /// From when on every sign-in is known here: since the audit log begins, or as far as it has been read. What
-    /// they opened before that does not show.
-    #[serde(with = "time::serde::rfc3339")]
-    #[schema(value_type = String, format = DateTime, example = "2026-01-10T00:00:00Z")]
-    log_since: OffsetDateTime,
-    /// What could not be read in time, and is missing here. Empty when the report is complete.
+    /// From when on every sign-in to an app is known here. What they opened before that does not show. It is
+    /// when the audit log begins. While `unread` has `apps_opened`, it is how far back the log has been read by
+    /// now, and null when it could not be read at all.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, required = true, format = DateTime, example = "2026-01-10T00:00:00Z")]
+    log_since: Option<OffsetDateTime>,
+    /// What is not known, and is missing here. Empty when the report is complete.
     unread: Vec<PartShown>,
     /// How long the report can be read: as long as the audit log is kept. Null before they left. Null as well
     /// when it could not be written down as they left: then this answer is the only one, so keep it.
@@ -116,7 +116,7 @@ pub struct PersonLeft {
     /// Whether they belong here now. Of somebody who came back, the rest is about the time before.
     #[schema(example = false)]
     is_here: bool,
-    /// When they came back. Null when they did not, and before they left for the first time.
+    /// When they came back, if they had left before and belong here now. Null otherwise.
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, required = true, format = DateTime, example = json!(null))]
     back_since: Option<OffsetDateTime>,
@@ -167,13 +167,14 @@ pub struct SignInsShown {
 #[serde(rename_all = "snake_case")]
 #[schema(example = "told")]
 pub enum SignInsState {
-    /// Not read in time: `unread` has `sign_ins`.
+    /// Not read, or not yet: `unread` has `sign_ins`.
     Unknown,
-    /// They were not signed in to it, and it is not still to be told of an earlier end.
+    /// They never signed in to it since `log_since`, or it has been told of every end.
     None,
     /// They are signed in to it. Only before they leave.
     Open,
-    /// Hallkeep ended them. The app does not want to be told, so its own session goes on until it ends it.
+    /// For Hallkeep they are over, now or since before, and the app was not told, because it does not want to
+    /// be. So its own session goes on until it ends it.
     Ended,
     /// Hallkeep ended them, now or before, and is telling the app.
     Telling,
@@ -208,6 +209,32 @@ pub enum AccountLeft {
     ByHand,
 }
 
+/// A configuration file that names them.
+#[derive(Serialize, ToSchema)]
+#[schema(as = FileNames)]
+pub struct FileNamesShown {
+    #[schema(example = "hallkeep.toml")]
+    file: String,
+    /// Whether the plan of it that was applied last names them. Then the next plan is refused as a whole until
+    /// they are out of it. If not, a text of it names them that was planned since and not applied.
+    #[schema(example = true)]
+    in_effect: bool,
+    /// When a text that names them was last planned, if none is in effect. Null if one is.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, required = true, format = DateTime, example = json!(null))]
+    planned_at: Option<OffsetDateTime>,
+}
+
+impl From<FileNames> for FileNamesShown {
+    fn from(names: FileNames) -> Self {
+        Self {
+            file: names.file,
+            in_effect: names.only_planned_at.is_none(),
+            planned_at: names.only_planned_at,
+        }
+    }
+}
+
 /// A key that works no more.
 #[derive(Serialize, ToSchema)]
 pub struct KeyLeft {
@@ -234,10 +261,12 @@ pub struct InvitationLeftShown {
 #[serde(rename_all = "snake_case")]
 #[schema(as = DeparturePart, example = "apps_opened")]
 pub enum PartShown {
-    /// Which apps they opened before `log_since`. `apps` can lack some that they have no access to any more.
+    /// Which apps they opened: before `log_since`, or at all when that is null. `apps` can lack some that they
+    /// have no access to any more.
     AppsOpened,
     /// Their groups and their access. `apps` has only those that they opened.
     Access,
+    /// What became of their sign-ins to each app whose state is `unknown`, or in the time since.
     SignIns,
     Keys,
     Invitations,
@@ -316,7 +345,7 @@ impl DepartureShown {
                     address: one.address,
                 })
                 .collect(),
-            files: departure.files,
+            files: departure.files.into_iter().map(Into::into).collect(),
             files_unknown: departure.files_unknown,
             log_since: departure.log_since,
             unread: departure.unread.into_iter().map(PartShown::from).collect(),
@@ -369,7 +398,7 @@ async fn departure<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
                 "They left on {}, and there is no report on it. Either it could not be written down at that moment, or they left before Hallkeep wrote any.",
                 day_and_time(at)
             ),
-            "Look at \"GET /api/v1/organizations/{organization}/audit-log?about={person}\": it has which apps they opened, and what was taken from them.",
+            "\"GET /api/v1/organizations/{organization}/audit-log?actor={person}&kind=app_opened\" has which apps they opened, and \"GET /api/v1/organizations/{organization}/audit-log?about={person}\" what they were given and what was taken from them.",
         ),
     };
     Err(Problem::new(code, detail, fix))

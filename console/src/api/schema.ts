@@ -1734,17 +1734,11 @@ export interface components {
              */
             at: string | null;
             by: components["schemas"]["Actor"] | null;
+            /** @description The configuration files that name them. */
+            files: components["schemas"]["FileNames"][];
             /**
-             * @description The configuration files whose newest plan names them. The next plan of each is refused as a whole until
-             *     they are out of it.
-             * @example [
-             *       "hallkeep.toml"
-             *     ]
-             */
-            files: string[];
-            /**
-             * @description The files that set something here and of which Hallkeep has seen no plan since it writes down whom they
-             *     name. Look in each. While there is one, `unread` has `files`.
+             * @description The files that set something here and of which no plan was applied since Hallkeep keeps whom they name.
+             *     Look in each. While there is one, `unread` has `files`.
              * @example []
              */
             files_unknown: string[];
@@ -1765,11 +1759,12 @@ export interface components {
             keys: components["schemas"]["KeyLeft"][];
             /**
              * Format: date-time
-             * @description From when on every sign-in is known here: since the audit log begins, or as far as it has been read. What
-             *     they opened before that does not show.
+             * @description From when on every sign-in to an app is known here. What they opened before that does not show. It is
+             *     when the audit log begins. While `unread` has `apps_opened`, it is how far back the log has been read by
+             *     now, and null when it could not be read at all.
              * @example 2026-01-10T00:00:00Z
              */
-            log_since: string;
+            log_since: string | null;
             person: components["schemas"]["PersonLeft"];
             /** @description What they were inside Hallkeep. Empty for a member. */
             roles: components["schemas"]["Role"][];
@@ -1784,7 +1779,7 @@ export interface components {
              * @example 2027-01-10T14:08:11Z
              */
             tokens_until: string | null;
-            /** @description What could not be read in time, and is missing here. Empty when the report is complete. */
+            /** @description What is not known, and is missing here. Empty when the report is complete. */
             unread: components["schemas"]["DeparturePart"][];
         };
         /**
@@ -1900,6 +1895,23 @@ export interface components {
              * @description In a configuration file, the line where it stands, counted from 1.
              */
             line?: number;
+        };
+        /** @description A configuration file that names them. */
+        FileNames: {
+            /** @example hallkeep.toml */
+            file: string;
+            /**
+             * @description Whether the plan of it that was applied last names them. Then the next plan is refused as a whole until
+             *     they are out of it. If not, a text of it names them that was planned since and not applied.
+             * @example true
+             */
+            in_effect: boolean;
+            /**
+             * Format: date-time
+             * @description When a text that names them was last planned, if none is in effect. Null if one is.
+             * @example null
+             */
+            planned_at: string | null;
         };
         FillIn: {
             /**
@@ -2771,7 +2783,7 @@ export interface components {
             address: string;
             /**
              * Format: date-time
-             * @description When they came back. Null when they did not, and before they left for the first time.
+             * @description When they came back, if they had left before and belong here now. Null otherwise.
              * @example null
              */
             back_since: string | null;
@@ -7469,7 +7481,11 @@ export interface operations {
                      *         "name": "deploy-agent"
                      *       },
                      *       "files": [
-                     *         "hallkeep.toml"
+                     *         {
+                     *           "file": "hallkeep.toml",
+                     *           "in_effect": true,
+                     *           "planned_at": null
+                     *         }
                      *       ],
                      *       "files_unknown": [],
                      *       "groups": [
@@ -7747,7 +7763,11 @@ export interface operations {
                      *         "name": "deploy-agent"
                      *       },
                      *       "files": [
-                     *         "hallkeep.toml"
+                     *         {
+                     *           "file": "hallkeep.toml",
+                     *           "in_effect": true,
+                     *           "planned_at": null
+                     *         }
                      *       ],
                      *       "files_unknown": [],
                      *       "groups": [

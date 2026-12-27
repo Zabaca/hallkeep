@@ -1609,17 +1609,14 @@
             ]
           },
           "files": {
-            "description": "The configuration files whose newest plan names them. The next plan of each is refused as a whole until\nthey are out of it.",
-            "example": [
-              "hallkeep.toml"
-            ],
+            "description": "The configuration files that name them.",
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/FileNames"
             },
             "type": "array"
           },
           "files_unknown": {
-            "description": "The files that set something here and of which Hallkeep has seen no plan since it writes down whom they\nname. Look in each. While there is one, `unread` has `files`.",
+            "description": "The files that set something here and of which no plan was applied since Hallkeep keeps whom they name.\nLook in each. While there is one, `unread` has `files`.",
             "example": [],
             "items": {
               "type": "string"
@@ -1656,10 +1653,13 @@
             "type": "array"
           },
           "log_since": {
-            "description": "From when on every sign-in is known here: since the audit log begins, or as far as it has been read. What\nthey opened before that does not show.",
+            "description": "From when on every sign-in to an app is known here. What they opened before that does not show. It is\nwhen the audit log begins. While `unread` has `apps_opened`, it is how far back the log has been read by\nnow, and null when it could not be read at all.",
             "example": "2026-01-10T00:00:00Z",
             "format": "date-time",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "person": {
             "$ref": "#/components/schemas/PersonLeft"
@@ -1686,7 +1686,7 @@
             ]
           },
           "unread": {
-            "description": "What could not be read in time, and is missing here. Empty when the report is complete.",
+            "description": "What is not known, and is missing here. Empty when the report is complete.",
             "items": {
               "$ref": "#/components/schemas/DeparturePart"
             },
@@ -1982,6 +1982,35 @@
           "code",
           "detail",
           "fix"
+        ],
+        "type": "object"
+      },
+      "FileNames": {
+        "description": "A configuration file that names them.",
+        "properties": {
+          "file": {
+            "example": "hallkeep.toml",
+            "type": "string"
+          },
+          "in_effect": {
+            "description": "Whether the plan of it that was applied last names them. Then the next plan is refused as a whole until\nthey are out of it. If not, a text of it names them that was planned since and not applied.",
+            "example": true,
+            "type": "boolean"
+          },
+          "planned_at": {
+            "description": "When a text that names them was last planned, if none is in effect. Null if one is.",
+            "example": null,
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "file",
+          "in_effect",
+          "planned_at"
         ],
         "type": "object"
       },
@@ -3672,7 +3701,7 @@
             "type": "string"
           },
           "back_since": {
-            "description": "When they came back. Null when they did not, and before they left for the first time.",
+            "description": "When they came back, if they had left before and belong here now. Null otherwise.",
             "example": null,
             "format": "date-time",
             "type": [
@@ -10087,7 +10116,11 @@
                     "name": "deploy-agent"
                   },
                   "files": [
-                    "hallkeep.toml"
+                    {
+                      "file": "hallkeep.toml",
+                      "in_effect": true,
+                      "planned_at": null
+                    }
                   ],
                   "files_unknown": [],
                   "groups": [
@@ -10522,7 +10555,11 @@
                     "name": "deploy-agent"
                   },
                   "files": [
-                    "hallkeep.toml"
+                    {
+                      "file": "hallkeep.toml",
+                      "in_effect": true,
+                      "planned_at": null
+                    }
                   ],
                   "files_unknown": [],
                   "groups": [

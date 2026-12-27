@@ -9,9 +9,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Duration;
 
 use hallkeep_core::{
-    Acting, Actor, AppId, AppLeft, Departure, Departures, GroupId, InvitationFilter, InvitationId,
-    InvitationKind, InvitationLeft, Left, Maker, MembershipId, Mention, Named, Page, Part,
-    Permission, Reported, RoleChange, SignInsLeft, Through,
+    Acting, Actor, AppId, AppLeft, Departure, Departures, FileNames, GroupId, InvitationFilter,
+    InvitationId, InvitationKind, InvitationLeft, Left, Maker, MembershipId, Mention, Named, Page,
+    Part, Permission, Reported, RoleChange, SignInsLeft, Through,
 };
 use sqlx::postgres::PgRow;
 use sqlx::types::Json;
@@ -189,12 +189,29 @@ impl Tx<InOrganization> {
             keys = self.ends(on, Part::Keys, read).await?;
         }
         let mut apps: BTreeMap<AppId, AppLeft> = BTreeMap::new();
-        let mut known_since = None;
+        let mut opened = None;
         if self.begins(on, Part::AppsOpened).await? {
-            let read = self.opened_by(id).await;
-            (apps, known_since) = self.ends(on, Part::AppsOpened, read).await?;
-            if known_since.is_some() {
-                on.unread.insert(Part::AppsOpened);
+            let read = self.opened_by(id).await.map(Some);
+            opened = self.ends(on, Part::AppsOpened, read).await?;
+        }
+        let known_since = opened.as_ref().map(|opened| opened.known_since);
+        if let Some(opened) = opened {
+            apps = opened.apps;
+        }
+        // What the log has is all there is to know, and all of it is read.
+        let is_all_opened = known_since == Some(None);
+        if !is_all_opened {
+            on.unread.insert(Part::AppsOpened);
+        }
+        let mut owed = None;
+        if self.begins(on, Part::SignIns).await? {
+            let read = self.owed_of(id, done).await.map(Some);
+            owed = self.ends(on, Part::SignIns, read).await?;
+        }
+        // They opened each of these, also where that is not read.
+        for owed in owed.iter().flat_map(HashMap::values) {
+            if let Some(app) = &owed.app {
+                apps.entry(app.id).or_insert_with(|| unknown(app.clone()));
             }
         }
         let mut groups = Vec::new();
@@ -216,8 +233,10 @@ impl Tx<InOrganization> {
             }
         }
         let mut telling = BTreeMap::new();
-        if self.begins(on, Part::SignIns).await? {
-            let read = self.sign_ins_of(id, &apps, done).await;
+        if let Some(owed) = owed
+            && self.begins(on, Part::SignIns).await?
+        {
+            let read = self.sign_ins_of(id, &apps, owed, is_all_opened).await;
             for (id, now) in self.ends(on, Part::SignIns, read).await? {
                 let Some(app) = apps.get_mut(&id) else {
                     continue;
@@ -230,6 +249,10 @@ impl Tx<InOrganization> {
                 }
             }
         }
+        let is_unknown = |app: &AppLeft| app.sign_ins == SignInsLeft::Unknown;
+        if apps.values().any(is_unknown) {
+            on.unread.insert(Part::SignIns);
+        }
         let mut invitations = Vec::new();
         if self.begins(on, Part::Invitations).await? {
             let read = self.invitations_from(id).await;
@@ -240,7 +263,16 @@ impl Tx<InOrganization> {
             Through::Key(key) => self.goes_back_to(key).await? == Some(id),
             Through::Session { .. } | Through::Machine => false,
         };
-        let log_since = self.log_since().await?;
+        let log_since = match known_since {
+            Some(None) => Some(self.log_since().await?),
+            Some(Some(known)) => Some(self.log_since().await?.max(known)),
+            None => None,
+        };
+        let back_since: Option<OffsetDateTime> =
+            sqlx::query_scalar("SELECT back_since FROM memberships WHERE id = $1")
+                .bind(id.as_uuid())
+                .fetch_one(self.connection())
+                .await?;
         let mut apps: Vec<_> = apps.into_values().collect();
         apps.sort_by(|one, other| {
             let by = |app: &AppLeft| (app.app.title.to_lowercase(), app.app.id);
@@ -251,7 +283,7 @@ impl Tx<InOrganization> {
             address: self.person_here(id).await?.address,
             left: None,
             is_here: true,
-            back_since: None,
+            back_since,
             stops_asking_key,
             roles: whom.held.clone(),
             groups,
@@ -260,7 +292,7 @@ impl Tx<InOrganization> {
             invitations,
             files,
             files_unknown,
-            log_since: known_since.map_or(log_since, |known| log_since.max(known)),
+            log_since,
             unread: reading.unread,
         };
         Ok(Has { departure, telling })
@@ -271,7 +303,7 @@ impl Tx<InOrganization> {
         &mut self,
         on: &mut Reading,
         id: MembershipId,
-    ) -> Result<(Vec<String>, Vec<String>)> {
+    ) -> Result<(Vec<FileNames>, Vec<String>)> {
         if !self.begins(on, Part::Files).await? {
             return Ok(Default::default());
         }
@@ -335,15 +367,11 @@ impl Tx<InOrganization> {
         Ok(Access { groups, apps })
     }
 
-    /// Every app that they opened, as far as the audit log is kept, as it was called then. And since when that is
-    /// known, as long as the log from before is not read yet.
-    async fn opened_by(
-        &mut self,
-        id: MembershipId,
-    ) -> Result<(BTreeMap<AppId, AppLeft>, Option<OffsetDateTime>)> {
+    /// Every app that they opened, as far as the audit log is kept, as it was called then.
+    async fn opened_by(&mut self, id: MembershipId) -> Result<Opened> {
         let known = "SELECT known_since FROM log_to_read WHERE organization_id = $1";
         let known = sqlx::query_scalar(known).bind(self.organization());
-        let known = known.fetch_optional(self.connection()).await?;
+        let known_since = known.fetch_optional(self.connection()).await?;
         let rows = sqlx::query(
             "SELECT app_id, name, title, at FROM last_opened
             WHERE organization_id = $1 AND membership_id = $2 AND at >= audit_kept_since($1)",
@@ -362,16 +390,11 @@ impl Tx<InOrganization> {
             Ok((id, left))
         };
         let apps = rows.iter().map(read).collect::<Result<_>>()?;
-        Ok((apps, known))
+        Ok(Opened { apps, known_since })
     }
 
-    /// What there is of their sign-ins to each of these apps, and what the apps know of it.
-    async fn sign_ins_of(
-        &mut self,
-        id: MembershipId,
-        apps: &BTreeMap<AppId, AppLeft>,
-        done: Done,
-    ) -> Result<Vec<(AppId, SignInsNow)>> {
+    /// The apps that are still to be told of a sign-in of theirs.
+    async fn owed_of(&mut self, id: MembershipId, done: Done) -> Result<HashMap<AppId, Owed>> {
         if done == Done::Ends {
             // From here on nothing that is told is missed: see `note_told`.
             sqlx::query("SELECT pg_advisory_xact_lock(lock_of_telling($1))")
@@ -379,6 +402,17 @@ impl Tx<InOrganization> {
                 .execute(self.connection())
                 .await?;
         }
+        self.still_to_tell(id, None).await
+    }
+
+    /// What there is of their sign-ins to each of these apps, and what the apps know of it.
+    async fn sign_ins_of(
+        &mut self,
+        id: MembershipId,
+        apps: &BTreeMap<AppId, AppLeft>,
+        mut owed: HashMap<AppId, Owed>,
+        is_all_opened: bool,
+    ) -> Result<Vec<(AppId, SignInsNow)>> {
         let among: Vec<_> = apps.keys().map(|app| app.as_uuid()).collect();
         let rows: Vec<(Uuid, bool, bool, bool, bool)> = sqlx::query_as(
             "SELECT app, is_here, is_open, is_told, is_asked_about FROM signed_in_to($1, $2)",
@@ -387,7 +421,12 @@ impl Tx<InOrganization> {
         .bind(among)
         .fetch_all(self.connection())
         .await?;
-        let mut owed = self.still_to_tell(id, None).await?;
+        let is_all_told: bool = sqlx::query_scalar(
+            "SELECT NOT EXISTS (SELECT FROM told_to_read WHERE organization_id = $1)",
+        )
+        .bind(self.organization())
+        .fetch_one(self.connection())
+        .await?;
         let before = sqlx::query(
             "SELECT app_id, told_at, not_told_at, why FROM last_told
             WHERE organization_id = $1 AND membership_id = $2",
@@ -399,12 +438,20 @@ impl Tx<InOrganization> {
         let mut before = became(&before)?;
         let read = |(app, is_here, is_open, is_told, is_asked_about): (_, _, _, bool, _)| {
             let id = AppId::from_uuid(app);
-            let owed = owed.remove(&id);
-            let (sign_ins, telling) = match (is_open, owed, before.remove(&id)) {
-                (true, owed, _) => (SignInsLeft::Open, owed.or(is_told.then_some(None))),
-                (false, Some(why), _) => (SignInsLeft::Telling { why: why.clone() }, Some(why)),
-                (false, None, Some(not_told @ SignInsLeft::NotTold { .. })) => (not_told, None),
-                (false, None, _) => (SignInsLeft::None, None),
+            let owed = owed.remove(&id).map(|owed| owed.why);
+            let (sign_ins, telling) = match (is_open, owed) {
+                (true, owed) => (SignInsLeft::Open, owed.or(is_told.then_some(None))),
+                (false, Some(why)) => (SignInsLeft::Telling { why: why.clone() }, Some(why)),
+                (false, None) => {
+                    let opened = apps.get(&id).and_then(|app| app.last_opened_at);
+                    let over = OverBefore {
+                        opened,
+                        is_all_opened,
+                        became: before.remove(&id),
+                        is_all_told,
+                    };
+                    (over.left(), None)
+                }
             };
             let now = SignInsNow {
                 is_here,
@@ -422,15 +469,22 @@ impl Tx<InOrganization> {
         &mut self,
         id: MembershipId,
         began_by: Option<OffsetDateTime>,
-    ) -> Result<HashMap<AppId, Option<String>>> {
-        let rows: Vec<(Uuid, Option<String>)> =
-            sqlx::query_as("SELECT app, why FROM still_to_tell($1, coalesce($2, 'infinity'))")
+    ) -> Result<HashMap<AppId, Owed>> {
+        let rows =
+            sqlx::query("SELECT app, why, called FROM still_to_tell($1, coalesce($2, 'infinity'))")
                 .bind(id.as_uuid())
                 .bind(began_by)
                 .fetch_all(self.connection())
                 .await?;
-        let read = |(app, why)| (AppId::from_uuid(app), why);
-        Ok(rows.into_iter().map(read).collect())
+        let read = |row: &PgRow| {
+            let called: Option<Json<Mention<AppId>>> = row.try_get("called")?;
+            let owed = Owed {
+                why: row.try_get("why")?,
+                app: called.map(|called| called.0),
+            };
+            Ok((AppId::from_uuid(row.try_get("app")?), owed))
+        };
+        rows.iter().map(read).collect()
     }
 
     /// The open ones that they sent since they last came, themselves or with a key that goes back to them. Also
@@ -457,13 +511,25 @@ impl Tx<InOrganization> {
         Ok(rows.into_iter().map(read).collect())
     }
 
-    async fn files_that_name(&mut self, id: MembershipId) -> Result<(Vec<String>, Vec<String>)> {
-        let files = sqlx::query_scalar(
-            "SELECT file FROM named_in_files WHERE organization_id = $1 AND membership_id = $2
+    async fn files_that_name(&mut self, id: MembershipId) -> Result<(Vec<FileNames>, Vec<String>)> {
+        let files: Vec<(String, Option<OffsetDateTime>)> = sqlx::query_as(
+            "SELECT file, NULL::timestamptz AS planned_at FROM named_in_files
+                WHERE organization_id = $1 AND membership_id = $2
+            UNION ALL SELECT file, planned_at FROM named_in_plans p
+                WHERE organization_id = $1 AND membership_id = $2 AND NOT EXISTS (
+                    SELECT FROM named_in_files n WHERE n.organization_id = $1
+                        AND n.membership_id = $2 AND n.file = p.file)
             ORDER BY file",
-        );
-        let files = files.bind(self.organization()).bind(id.as_uuid());
-        let files = files.fetch_all(self.connection()).await?;
+        )
+        .bind(self.organization())
+        .bind(id.as_uuid())
+        .fetch_all(self.connection())
+        .await?;
+        let files = files.into_iter().map(|(file, only_planned_at)| FileNames {
+            file,
+            only_planned_at,
+        });
+        let files = files.collect();
         let unknown = sqlx::query_scalar(
             "SELECT DISTINCT m.file FROM managed m WHERE m.organization_id = $1 AND NOT EXISTS (
                 SELECT FROM known_files k WHERE k.organization_id = $1 AND k.file = m.file)
@@ -503,6 +569,7 @@ impl Tx<InOrganization> {
                 kept_until: Some(now + self.log_is_kept_for().await?),
             }),
             is_here: false,
+            back_since: None,
             ..departure
         };
         for app in &mut departure.apps {
@@ -616,7 +683,9 @@ impl Tx<InOrganization> {
             left.kept_until = Some(left.at + self.log_is_kept_for().await?);
         }
         report.is_here = row.try_get("is_here")?;
-        report.back_since = row.try_get("back_since")?;
+        if report.is_here {
+            report.back_since = row.try_get("back_since")?;
+        }
         let mut reading = self.begin_reading().await?;
         let on = &mut reading;
         (report.files, report.files_unknown) = self.read_files(on, id).await?;
@@ -635,10 +704,10 @@ impl Tx<InOrganization> {
             if !matches!(app.sign_ins, SignInsLeft::Telling { .. }) {
                 continue;
             }
-            let why = owed.as_mut().and_then(|owed| owed.remove(&app.app.id));
+            let still = owed.as_mut().and_then(|owed| owed.remove(&app.app.id));
             let became = kept.as_mut().and_then(|kept| kept.remove(&app.app.id));
-            app.sign_ins = match (why, became) {
-                (Some(why), _) => SignInsLeft::Telling { why },
+            app.sign_ins = match (still, became) {
+                (Some(still), _) => SignInsLeft::Telling { why: still.why },
                 (None, Some(became)) => became,
                 // It never fetched what the sign-in was for, or wants to be told no more.
                 (None, None) if kept.is_some() && owed.is_some() => SignInsLeft::Ended,
@@ -715,6 +784,49 @@ struct Access {
     apps: Vec<AppLeft>,
 }
 
+struct Opened {
+    apps: BTreeMap<AppId, AppLeft>,
+    /// Since when that is all, as long as the log from before is not read yet.
+    known_since: Option<OffsetDateTime>,
+}
+
+/// What an app is still to be told.
+struct Owed {
+    /// Why it could not be told so far.
+    why: Option<String>,
+    app: Option<Mention<AppId>>,
+}
+
+/// Of an app that they are not signed in to and that is not to be told of anything: what is known of the time
+/// before.
+struct OverBefore {
+    opened: Option<OffsetDateTime>,
+    /// Whether the whole log was read for that.
+    is_all_opened: bool,
+    /// The last that came of telling it.
+    became: Option<SignInsLeft>,
+    /// Whether that is known also from before Hallkeep wrote it down by itself.
+    is_all_told: bool,
+}
+
+impl OverBefore {
+    /// That Hallkeep ended a sign-in says nothing of the app's own session, unless the app has heard of it.
+    fn left(self) -> SignInsLeft {
+        let told_at = match self.became {
+            Some(not_told @ SignInsLeft::NotTold { .. }) => return not_told,
+            Some(SignInsLeft::Told { at }) => Some(at),
+            _ => None,
+        };
+        match (self.opened, told_at) {
+            (Some(opened), Some(told)) if opened > told => SignInsLeft::Ended,
+            (Some(_), None) if self.is_all_told => SignInsLeft::Ended,
+            (Some(_), None) => SignInsLeft::Unknown,
+            _ if self.is_all_opened => SignInsLeft::None,
+            _ => SignInsLeft::Unknown,
+        }
+    }
+}
+
 /// Of an app that somebody uses.
 struct SignInsNow {
     is_here: bool,
@@ -756,13 +868,21 @@ mod tests {
         now() + time::Duration::seconds(5)
     }
 
+    /// Those that name them by what was applied last.
+    fn files(report: &Departure) -> Vec<&str> {
+        let applied = report.files.iter();
+        let applied = applied.filter(|one| one.only_planned_at.is_none());
+        applied.map(|one| one.file.as_str()).collect()
+    }
+
     fn operator(side: &Side) -> Acting {
         Acting::operator(side.organization)
     }
 
     /// As it is once the program has read all of the log.
     async fn read_log(fixture: &Fixture) {
-        fixture.database.run("DELETE FROM log_to_read").await;
+        let read = "DELETE FROM log_to_read; DELETE FROM told_to_read";
+        fixture.database.run(read).await;
     }
 
     /// Has an app told of ends, at an address that says which app it is.
@@ -941,7 +1061,7 @@ mod tests {
         assert_eq!(groups.collect::<Vec<_>>(), ["Staff"]);
         let sent = report.invitations.iter().map(|one| one.address.as_str());
         assert_eq!(sent.collect::<Vec<_>>(), ["sent@example.com"]);
-        assert_eq!(report.files, ["main"]);
+        assert_eq!(files(&report), ["main"]);
         assert_eq!(
             (report.person.id, &*report.address),
             (me, "member@example.com")
@@ -952,7 +1072,7 @@ mod tests {
 
         // The log is kept for a year, and has an entry that is older and not removed yet. The database has a
         // clock of its own.
-        let since = at - report.log_since - time::Duration::days(365);
+        let since = at - report.log_since.unwrap() - time::Duration::days(365);
         assert!(since.abs() < time::Duration::minutes(5), "{since}");
 
         // What it said beforehand is what came, but for how it is said of the sign-in that was open.
@@ -990,6 +1110,7 @@ mod tests {
             app(&fixture, a, "Quiet", Some(me)).await,
             app(&fixture, a, "Idle", Some(me)).await,
         ];
+        read_log(&fixture).await;
         for app in [silent, refuses, quiet] {
             signs_in(&fixture, a, app).await;
         }
@@ -1194,6 +1315,8 @@ mod tests {
             begun.elapsed()
         );
         assert_eq!(report.unread, [Part::AppsOpened, Part::Files].into());
+        // Read not at all is another thing than read so far.
+        assert_eq!(report.log_since, None);
         // The rest is there.
         assert_eq!(titles(&report), ["Wiki"]);
         assert_eq!(report.groups.len(), 1);
@@ -1206,7 +1329,8 @@ mod tests {
         // Files are looked up each time, and what was missing then stays missing.
         let later = later(store, &by, me).await;
         assert_eq!(later.unread, [Part::AppsOpened].into());
-        assert_eq!(later.files, ["main"]);
+        assert_eq!(later.log_since, None);
+        assert_eq!(files(&later), ["main"]);
     }
 
     /// What could not be read is not told as if it were known.
@@ -1253,7 +1377,7 @@ mod tests {
         let would = store.before_leaving(&by, me, now()).await.unwrap();
         let first = "SELECT now() - min(at) < interval '1 hour' FROM audit_log";
         assert_eq!(fixture.database.value(first).await, "true");
-        assert!(now() - would.log_since < time::Duration::HOUR);
+        assert!(now() - would.log_since.unwrap() < time::Duration::HOUR);
         listens(&fixture, a.app).await;
         let long_ago = now() - time::Duration::days(100);
         store.end_membership(&by, me, long_ago).await.unwrap();
@@ -1390,6 +1514,7 @@ mod tests {
         let given_up = app(&fixture, a, "Given", Some(me)).await;
         let told_since = app(&fixture, a, "Since", Some(me)).await;
         let gone = app(&fixture, a, "Gone", Some(me)).await;
+        read_log(&fixture).await;
         for app in [taken, given_up, told_since, gone] {
             opens(&fixture, a, me, app, 1).await;
             signs_in(&fixture, a, app).await;
@@ -1619,8 +1744,11 @@ mod tests {
             UPDATE memberships SET ended_at = NULL, back_since = now() WHERE id = '{me}'"
         );
         fixture.database.run(back).await;
+        // They belong here again, in the report on the time before and in what would end now.
         let report = later(store, &by, me).await;
         assert!(report.is_here && report.back_since.is_some());
+        let would = store.before_leaving(&by, me, now()).await.unwrap();
+        assert_eq!((would.is_here, would.back_since), (true, report.back_since));
         let old_copy = format!("UPDATE memberships SET ended_at = now() WHERE id = '{me}'");
         fixture.database.run(old_copy).await;
         let said = store.departure(&by, me, now()).await.unwrap();
@@ -1688,6 +1816,241 @@ mod tests {
         assert_eq!(keys, ["second", "works"]);
     }
 
+    /// Whoever came back and left again is here no more, whatever they were in between.
+    #[tokio::test]
+    async fn since_when_somebody_is_back_is_said_only_while_they_are() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let (by, me) = (operator(a), a.member.membership);
+        store.end_membership(&by, me, now()).await.unwrap();
+        let back = format!(
+            "SET session_replication_role = replica;
+            UPDATE memberships SET ended_at = NULL, back_since = now() WHERE id = '{me}'"
+        );
+        fixture.database.run(back).await;
+        let ended = store.end_membership(&by, me, now()).await.unwrap();
+        assert_eq!((ended.is_here, ended.back_since), (false, None));
+        assert_eq!(later(store, &by, me).await, ended);
+    }
+
+    /// That Hallkeep ended a sign-in does not end what the app made of it.
+    #[test]
+    fn an_app_that_somebody_was_in_is_done_with_only_when_it_has_heard_so() {
+        let at = |day: i64| Some(OffsetDateTime::UNIX_EPOCH + time::Duration::days(day));
+        let told = |day| {
+            Some(SignInsLeft::Told {
+                at: at(day).unwrap(),
+            })
+        };
+        let not_told = SignInsLeft::NotTold {
+            at: at(3).unwrap(),
+            why: "It said 500.".to_owned(),
+        };
+        let (none, ended, unknown) = (SignInsLeft::None, SignInsLeft::Ended, SignInsLeft::Unknown);
+        for (opened, is_all_opened, became, is_all_told, left) in [
+            (None, true, None, true, &none),
+            (at(1), true, None, true, &ended),
+            (at(1), true, told(2), true, &none),
+            (at(2), true, told(2), true, &none),
+            (at(3), true, told(2), true, &ended),
+            (at(1), true, Some(not_told.clone()), true, &not_told),
+            // Of an app that they never opened it does not matter what is not known of telling it.
+            (None, true, None, false, &none),
+            (at(1), true, None, false, &unknown),
+            (at(1), true, told(2), false, &none),
+            // They can have opened it in the part of the log that is not read.
+            (None, false, None, true, &unknown),
+            (None, false, told(2), true, &unknown),
+            (at(1), false, told(2), true, &unknown),
+            (at(1), false, None, true, &ended),
+            (at(3), false, told(2), true, &ended),
+            (None, false, Some(not_told.clone()), false, &not_told),
+        ] {
+            let case = format!("{opened:?} {is_all_opened} {became:?} {is_all_told}");
+            let over = OverBefore {
+                opened,
+                is_all_opened,
+                became,
+                is_all_told,
+            };
+            assert_eq!(&over.left(), left, "{case}");
+        }
+    }
+
+    /// The access was taken first, and the app is one that is not told. They may be in it still.
+    #[tokio::test]
+    async fn an_app_that_was_taken_from_them_before_is_not_said_to_be_without_them() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let (by, me) = (operator(a), a.member.membership);
+        let taken = app(&fixture, a, "Taken", Some(me)).await;
+        app(&fixture, a, "Never", Some(me)).await;
+        read_log(&fixture).await;
+        opens(&fixture, a, me, taken, 1).await;
+        signs_in(&fixture, a, taken).await;
+        let access = format!("SELECT id FROM access WHERE app_id = '{taken}'");
+        let access = fixture.database.value(access).await.parse().unwrap();
+        store.remove_grant(&by, access).await.unwrap();
+        let would = store.before_leaving(&by, me, now()).await.unwrap();
+        let report = store.end_membership(&by, me, now()).await.unwrap();
+        for report in [&would, &report, &later(store, &by, me).await] {
+            assert_eq!(of(report, "Taken").sign_ins, SignInsLeft::Ended);
+            assert_eq!(of(report, "Never").sign_ins, SignInsLeft::None);
+            assert_eq!(report.unread, BTreeSet::new());
+        }
+    }
+
+    /// An app that is still to be told is named, also when the log does not say yet that they opened it.
+    #[tokio::test]
+    async fn an_app_that_is_still_to_be_told_is_named_while_the_log_is_read() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let (by, me) = (operator(a), a.member.membership);
+        let [taken, gone] = [
+            app(&fixture, a, "Taken", Some(me)).await,
+            app(&fixture, a, "Gone", Some(me)).await,
+        ];
+        for app in [taken, gone] {
+            signs_in(&fixture, a, app).await;
+            listens(&fixture, app).await;
+        }
+        let access = format!("SELECT id FROM access WHERE app_id = '{taken}'");
+        let access = fixture.database.value(access).await.parse().unwrap();
+        store.remove_grant(&by, access).await.unwrap();
+        store.remove_app(&by, &Ref::Id(gone), None).await.unwrap();
+        // Once before their end is written down, and once after.
+        for is_written in [false, true] {
+            if is_written {
+                fixture.write_ends().await;
+            }
+            let would = store.before_leaving(&by, me, now()).await.unwrap();
+            assert_eq!(titles(&would), ["Gone", "Taken", "Wiki"]);
+            let about = |title: &str| {
+                let app = of(&would, title);
+                (
+                    app.is_here,
+                    app.launch_address.clone(),
+                    app.sign_ins.clone(),
+                )
+            };
+            let telling = SignInsLeft::Telling { why: None };
+            let place = Some("https://taken.example.com".to_owned());
+            assert_eq!(about("Taken"), (Some(true), place, telling.clone()));
+            assert_eq!(about("Gone"), (Some(false), None, telling));
+        }
+    }
+
+    /// Before 0022 the work that tells an app did not leave behind what came of it, nor say whose sign-in it was,
+    /// and that one is removed soon. The work itself is there, and the log says whose it was.
+    #[tokio::test]
+    async fn what_came_of_telling_before_the_update_is_read_from_the_work_that_is_kept() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let (by, me) = (operator(a), a.member.membership);
+        let mut apps = Vec::new();
+        for name in ["Told", "Given", "Silent", "Newer", "Quiet"] {
+            let id = app(&fixture, a, name, None).await;
+            if name != "Quiet" {
+                listens(&fixture, id).await;
+            }
+            apps.push(id);
+        }
+        let [told, given, silent, newer, quiet] = apps.try_into().unwrap();
+        // Each work that is done: the app, whose sign-in it was, and why it was given up how many days ago.
+        let done = |app: AppId, side: &Side, who: MembershipId, why: &str, days: i32| {
+            let (org, sid) = (side.organization, Uuid::now_v7());
+            format!(
+                "INSERT INTO audit_log (id, organization_id, at, kind, actor, actor_id, details)
+                    SELECT gen_random_uuid(), '{org}', now() - interval '20 days', 'app_opened', 'person', '{who}',
+                        jsonb_build_object('sign_in', '{sid}', 'app',
+                            jsonb_build_object('id', '{app}', 'name', 'app', 'title', 'App'));
+                INSERT INTO jobs (id, organization_id, kind, app_id, key, last_error, created_at, done_at)
+                    VALUES (gen_random_uuid(), '{org}', 'tell_signed_out', '{app}', 'signed_out {sid}', {why},
+                        now() - interval '21 days', now() - interval '{days} days');"
+            )
+        };
+        let sql = [
+            done(told, a, me, "NULL", 10),
+            done(told, a, me, "'It said 400.'", 12),
+            done(given, a, me, "'It said 500.'", 9),
+            done(given, a, me, "'It said 404.'", 8),
+            done(given, a, me, "NULL", 11),
+            done(silent, a, me, "'It is silent.'", 7),
+            done(newer, a, me, "'It said 500.'", 6),
+            // It wants to be told of nothing now, so nobody knows whether it was then.
+            done(quiet, a, me, "NULL", 5),
+            // Somebody else's.
+            done(told, a, a.shared.membership, "'It said 500.'", 1),
+            done(b.app, b, b.member.membership, "'It said 500.'", 1),
+            format!(
+                "INSERT INTO last_told (organization_id, membership_id, app_id, told_at)
+                    VALUES ('{}', '{me}', '{newer}', now());
+                INSERT INTO jobs (id, organization_id, kind, app_id, key, done_at)
+                    VALUES (gen_random_uuid(), '{}', 'tell_signed_out', '{told}', 'signed_out {}', now()),
+                        (gen_random_uuid(), '{}', 'tell_signed_out', '{told}', 'signed_out', now()),
+                        (gen_random_uuid(), NULL, 'send_code', NULL, 'code', now());
+                DELETE FROM log_to_read;
+                INSERT INTO told_to_read SELECT id FROM organizations ON CONFLICT DO NOTHING",
+                a.organization,
+                a.organization,
+                Uuid::now_v7(),
+                a.organization
+            ),
+        ];
+        fixture.database.run(sql.concat()).await;
+        let states = async || {
+            let would = store.before_leaving(&by, me, now()).await.unwrap();
+            let state = |app: AppId| {
+                let mut all = would.apps.iter();
+                let state = &all.find(|one| one.app.id == app).unwrap().sign_ins;
+                match state {
+                    SignInsLeft::NotTold { at, why } => {
+                        format!(
+                            "{} {why}",
+                            (now() - *at + time::Duration::HOUR).whole_days()
+                        )
+                    }
+                    other => format!("{other:?}"),
+                }
+            };
+            let states = [told, given, silent, newer, quiet].map(state);
+            (states, would.unread)
+        };
+        let (before, unread) = states().await;
+        assert_eq!(before[..3], ["Unknown"; 3]);
+        assert_eq!(unread, [Part::SignIns].into());
+        // The organization that something goes wrong in is told of, and the other has its turn.
+        let breaks = format!(
+            "ALTER TABLE last_told ADD CONSTRAINT breaks CHECK (organization_id <> '{}') NOT VALID",
+            b.organization
+        );
+        fixture.database.run(breaks).await;
+        assert!(store.read_logs_further().await.is_err());
+        let left = "SELECT string_agg(organization_id::text, ' ') FROM told_to_read";
+        assert_eq!(
+            fixture.database.value(left).await,
+            b.organization.to_string()
+        );
+        let is = ["None", "8 It said 404.", "7 It is silent.", "None", "Ended"];
+        assert_eq!(states().await, (is.map(str::to_owned), BTreeSet::new()));
+        fixture
+            .database
+            .run("ALTER TABLE last_told DROP CONSTRAINT breaks")
+            .await;
+        // Read again it says the same.
+        let again = "INSERT INTO told_to_read SELECT id FROM organizations ON CONFLICT DO NOTHING";
+        fixture.database.run(again).await;
+        store.read_logs_further().await.unwrap();
+        let none = "SELECT count(*) FROM told_to_read";
+        assert_eq!(fixture.database.value(none).await, "0");
+        assert_eq!(states().await, (is.map(str::to_owned), BTreeSet::new()));
+        let theirs = format!(
+            "SELECT string_agg(why, ' ') FROM last_told WHERE organization_id = '{}' AND why IS NOT NULL",
+            b.organization
+        );
+        assert_eq!(fixture.database.value(theirs).await, "It said 500.");
+    }
+
     /// As long as the log from before is not read, it is said since when all is known.
     #[tokio::test]
     async fn a_log_that_is_not_read_yet_is_no_complete_one() {
@@ -1697,10 +2060,11 @@ mod tests {
         opens(&fixture, a, a.admin.membership, a.app, 300).await;
         let known = "UPDATE log_to_read SET known_since = now() - interval '30 days'";
         fixture.database.run(known).await;
+        fixture.database.run("DELETE FROM told_to_read").await;
         let would = store.before_leaving(&by, me, now()).await.unwrap();
         assert_eq!(would.unread, [Part::AppsOpened].into());
         assert_eq!(
-            (now() - would.log_since + time::Duration::HOUR).whole_days(),
+            (now() - would.log_since.unwrap() + time::Duration::HOUR).whole_days(),
             30
         );
         // What is known is there.
@@ -1709,7 +2073,7 @@ mod tests {
         let would = store.before_leaving(&by, me, now()).await.unwrap();
         assert_eq!(would.unread, BTreeSet::new());
         assert_eq!(
-            (now() - would.log_since + time::Duration::HOUR).whole_days(),
+            (now() - would.log_since.unwrap() + time::Duration::HOUR).whole_days(),
             300
         );
     }

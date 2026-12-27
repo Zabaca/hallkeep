@@ -23,8 +23,8 @@ pub struct Departure {
     pub address: String,
     /// None in what would end.
     pub left: Option<Left>,
-    /// Whether they belong here at this moment, and since when if they came back. Like all that is not kept
-    /// with the report, it is looked up each time.
+    /// Whether they belong here at this moment, and if they came back and do, since when. Like all that is not
+    /// kept with the report, it is looked up each time.
     #[serde(skip)]
     pub is_here: bool,
     #[serde(skip)]
@@ -39,17 +39,27 @@ pub struct Departure {
     pub keys: Vec<KeyLowered>,
     /// Open ones that they sent. They do nothing until somebody sends them again.
     pub invitations: Vec<InvitationLeft>,
-    /// Files whose newest plan named them. The next one is refused.
+    /// Files that name them, in what was applied last or in a text that was only planned.
     #[serde(skip)]
-    pub files: Vec<String>,
-    /// Files that set something here and of which Hallkeep has seen no plan, so whom they name is not known.
+    pub files: Vec<FileNames>,
+    /// Files that set something here and of which no plan was applied since Hallkeep keeps whom they name.
     #[serde(skip)]
     pub files_unknown: Vec<String>,
-    /// From when on the audit log has every sign-in.
-    #[serde(with = "time::serde::rfc3339")]
-    pub log_since: OffsetDateTime,
-    /// What could not be read in time. With nothing here the report is complete.
+    /// From when on every sign-in to an app is known: since the audit log begins, or as far back as it has been
+    /// read. None when which apps they opened could not be read at all.
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub log_since: Option<OffsetDateTime>,
+    /// What is not known. With nothing here the report is complete.
     pub unread: BTreeSet<Part>,
+}
+
+/// A configuration file that names somebody.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileNames {
+    pub file: String,
+    /// None when the plan of it that was applied last names them, so that the next one is refused. Otherwise
+    /// when a text of it that does was last planned.
+    pub only_planned_at: Option<OffsetDateTime>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,13 +94,14 @@ pub struct AppLeft {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SignInsLeft {
-    /// It could not be read in time.
+    /// It could not be read, or not yet.
     Unknown,
-    /// There was none, and nothing that the app is still to be told of an earlier one.
+    /// They never opened it as far as the log goes, or it has heard of every end.
     None,
     /// There is one, which would end.
     Open,
-    /// Hallkeep ended them, and the app does not want to be told.
+    /// For Hallkeep they are over, now or since before, and it has not told the app, which does not want to be.
+    /// Whoever was in it may be so still, until the app ends that itself.
     Ended,
     /// The app is being told of this end or of an earlier one. With what went wrong the last time.
     Telling { why: Option<String> },
