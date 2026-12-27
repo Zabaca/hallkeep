@@ -11,7 +11,7 @@ BEGIN
     LOOP
         SELECT string_agg(quote_ident(a.attname), ', '), string_agg(
             -- Whose a row is stays as it is, unless nothing else tells it from the others.
-            CASE WHEN a.attname = 'kind' OR a.attname IN ('organization_id', 'person_id')
+            CASE WHEN a.attname IN ('kind', 'tried') OR a.attname IN ('organization_id', 'person_id')
                     AND t NOT IN ('memberships', 'person_emails', 'subjects')
                     AND NOT i.alone
                     OR a.attname = 'organization_id' AND t = 'memberships' OR NOT i.is_unique

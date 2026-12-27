@@ -539,6 +539,117 @@ async fn a_person_is_told_why_an_app_does_not_open() {
     assert_eq!(browser.get(&path).await.onward(), "/apps");
 }
 
+/// The page and its headers, without what is another one each time.
+fn seen(page: &Page, request: &str) -> String {
+    let mut body = page.body.replace(request, "REQUEST");
+    if page.body.contains("name=\"form\"") {
+        body = body.replace(&page.form_token(), "FORM");
+    }
+    if let Some((before, after)) = body.split_once("give them this number: ") {
+        body = format!("{before}{}", &after[9..]);
+    }
+    let mut headers: Vec<_> = page
+        .headers
+        .iter()
+        .filter(|(name, _)| *name != "date")
+        .map(|(name, value)| format!("{name}: {value:?}").replace(request, "REQUEST"))
+        .collect();
+    headers.sort();
+    format!("{} {headers:?} {body}", page.status)
+}
+
+/// Refusal R33: whoever is turned away can ask, and nothing on the way tells them whether anybody could say
+/// yes. Here each stands before the same app for another reason. Whoever is disabled is signed out, so they see
+/// the page only when that happens while it is made: what is kept for them is compared in the store's test
+/// `asking::asking_leaves_the_same_whatever_the_reason_was`.
+#[tokio::test]
+async fn whoever_asks_for_access_learns_nothing_of_why_they_were_turned_away() {
+    let another = "INSERT INTO organizations (id, name, title)
+        VALUES ('0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d09', 'southwind', 'Southwind')";
+    let elsewhere = "SET session_replication_role = replica;
+        UPDATE apps SET organization_id = '0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d09';
+        DELETE FROM app_organizations";
+    let mut all = Vec::new();
+    for (why, change, waits) in [
+        ("no_access", "SELECT 1", "1"),
+        // The organization that has it is not theirs, and it is not open to theirs.
+        ("not_a_member", elsewhere, "0"),
+        // They have left the only one that they were in.
+        ("ended", "UPDATE memberships SET ended_at = now()", "0"),
+    ] {
+        let server = Server::start().await;
+        let (mut browser, _) = server.set_up().await;
+        let payroll = app(&server, "Payroll").await;
+        server.database.run(another).await;
+        server.database.run(change).await;
+        let id = pending(&server, &mut browser, Some(payroll)).await;
+        let path = format!("/no-access?request={id}");
+        let mut told = Vec::new();
+        let page = browser.get(&path).await;
+        assert!(page.body.contains("Ask for access"), "{why}: {}", page.body);
+        let form = page.form_token();
+        told.push(seen(&page, &id));
+        let fields = format!("form={form}&request={id}&why=For+the+month%27s+end.");
+        let asked = browser.submit("/no-access/ask", fields.clone()).await;
+        assert_eq!((asked.status, asked.onward()), (303, path.clone()), "{why}");
+        told.push(seen(&asked, &id));
+        // What is kept and queued, but for whose it is and when.
+        let queued = "SELECT q.app_title || ' ' || q.why || ' ' || (q.expires_at - q.created_at)
+                || (SELECT string_agg(j.kind || ' ' || (j.data ->> 'asked' = q.id::text), ', ')
+                    FROM jobs j WHERE j.kind IN ('pass_on_asking', 'tell_who_waits'))
+            FROM asked_access q";
+        told.push(server.database.value(queued).await);
+        // While it is not passed on, and afterwards, when it was or was not.
+        told.push(seen(&browser.get(&path).await, &id));
+        let passed_on = "SELECT count(passed_on_at) FROM asked_access";
+        let mut tries = 0;
+        while server.database.value(passed_on).await == "0" {
+            tries += 1;
+            assert!(tries < 300, "{why}: it is not passed on");
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        let waiting = "SELECT count(*) FROM access_requests";
+        assert_eq!(server.database.value(waiting).await, waits, "{why}");
+        // Another press changes nothing.
+        told.push(seen(&browser.submit("/no-access/ask", fields).await, &id));
+        let page = browser.get(&path).await;
+        assert!(page.body.contains("You asked for <b>Payroll</b> on "));
+        assert!(!page.body.contains("Ask for access"));
+        told.push(seen(&page, &id));
+        let reason = "SELECT string_agg(DISTINCT details ->> 'reason', ' ') FROM audit_log
+            WHERE kind = 'app_refused'";
+        assert_eq!(server.database.value(reason).await, why);
+        // On the page of their apps, which has their organizations as well.
+        let apps = browser.get("/apps").await.body;
+        let (_, asks) = apps.split_once("<div class=\"stack\">").unwrap();
+        told.push(asks.split_once("</div>").unwrap().0.to_owned());
+        // Their line goes on with the name that they saw, also when a no lets them ask again.
+        let later = "SET session_replication_role = replica;
+            UPDATE apps SET title = 'Wages';
+            DELETE FROM access_requests;
+            UPDATE asked_access SET answered_at = now() - interval '8 days', reason = '<b>Not now</b>'";
+        server.database.run(later).await;
+        let apps = browser.get("/apps").await;
+        assert!(apps.body.contains("Ask for Payroll again") && !apps.body.contains("Wages"));
+        assert!(apps.body.contains("&#60;b&#62;Not now&#60;/b&#62;"));
+        let (_, line) = apps.body.split_once("name=\"asked\" value=\"").unwrap();
+        let asked = &line[..36];
+        let fields = format!("form={}&asked={asked}", apps.form_token());
+        let again = browser.submit("/apps/ask", fields).await;
+        assert_eq!((again.status, again.onward()), (303, "/apps".to_owned()));
+        told.push(seen(&again, &id));
+        let apps = browser.get("/apps").await.body;
+        assert!(apps.contains("You asked for <b>Payroll</b> on ") && !apps.contains("Wages"));
+        all.push((why, told));
+    }
+    let (_, first) = &all[0];
+    for (why, told) in &all {
+        for (one, other) in told.iter().zip(first) {
+            assert_eq!(one, other, "{why}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn the_page_about_no_access_decides_again() {
     let server = Server::start().await;

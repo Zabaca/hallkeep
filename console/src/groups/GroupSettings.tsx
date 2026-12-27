@@ -7,6 +7,7 @@ import { Field } from "../kit/Form.tsx";
 import { Values } from "../kit/Values.tsx";
 import { ready } from "../lib/load.ts";
 import { SavingForm } from "../save/SavingForm.tsx";
+import { useWasKept } from "../save/use-kept.ts";
 import { useSaving } from "../save/use-saving.ts";
 import { words } from "./groups.words.ts";
 
@@ -17,8 +18,9 @@ const text = words.settings;
 /** Its names, held to the version. An outside id that was set through the API is shown and kept. */
 export const GroupSettings = ({ group, read }: { group: Group; read: Read<Group> }) => {
   const may = useOrganization().may("manage_groups");
+  const open = useWasKept(`group.${group.id}`);
   return (
-    <Advanced count={3} unusual={group.external_id === null ? 0 : 1}>
+    <Advanced count={3} unusual={group.external_id === null ? 0 : 1} open={open}>
       {may ? (
         <Naming group={group} read={read} />
       ) : (

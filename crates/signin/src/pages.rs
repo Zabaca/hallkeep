@@ -7,11 +7,12 @@ use askama::Template;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use hallkeep_core::{
-    Has, Home, Method, Next, OwnKey, OwnMeans, OwnSession, OwnSessions, RecoveryNeeds, SessionId,
-    SetUp, SignedInBy, ToShow, day_and_time,
+    AskedState, Has, Home, Method, Next, OwnKey, OwnMeans, OwnSession, OwnSessions, RecoveryNeeds,
+    SessionId, SetUp, SignedInBy, ToShow, day_and_time,
 };
 use time::{OffsetDateTime, UtcOffset};
 
+use crate::asking::Ask;
 use crate::assets;
 use crate::means::in_form;
 use crate::problem::{Problem, protect};
@@ -427,6 +428,10 @@ pub struct AppsPage {
     pub recovered: Option<String>,
     pub sends_mail: bool,
     pub home: Home,
+    /// What they asked for and has not opened.
+    pub asks: Vec<Ask>,
+    /// Whether the page of an app that does not open has a button to ask.
+    pub can_ask: bool,
 }
 
 /// Such as "25 December 2026", by the clock of Greenwich.
@@ -463,8 +468,17 @@ pub struct NoAccessPage {
     pub why: NoAccess,
     /// What the app will not be told, once it opens.
     pub to_show: Option<ToShow>,
+    /// None or one: their asking for this app.
+    pub asks: Vec<Ask>,
     pub request: String,
     pub reference: String,
+}
+
+impl NoAccessPage {
+    /// Whether the button to ask is here, which then is the one that leads on.
+    fn can_ask(&self) -> bool {
+        self.asks.iter().any(|ask| ask.may)
+    }
 }
 
 /// Asks through which of their organizations someone opens an app. Whoever sends people to apps has
@@ -575,6 +589,8 @@ mod tests {
         AppsPage {
             frame: frame(),
             recovered: None,
+            asks: vec![],
+            can_ask: true,
             sends_mail: false,
             home: Home {
                 recovered_at: None,

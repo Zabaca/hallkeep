@@ -223,7 +223,7 @@ const KEEP_CODE: Ask = |store, _| {
         };
         let job = job(Work::SendCode { code: id });
         let now = OffsetDateTime::now_utc();
-        store.keep_code(&code, &job, now).await.unwrap();
+        store.keep_code(&code, &job, None, now).await.unwrap();
     })
 };
 const TRY_CODE: Ask = |store, _| {
@@ -237,7 +237,7 @@ const TRY_CODE: Ask = |store, _| {
 const ASK_RECOVERY: Ask = |store, _| {
     Box::pin(async move {
         let job = job(Work::SendRecovery { started: None });
-        store.ask_recovery(&job).await.unwrap();
+        store.ask_recovery(&job, None).await.unwrap();
     })
 };
 const REFUSED: Ask = |store, _| {
@@ -328,6 +328,8 @@ const HELD: &[(&str, Held)] = &[
         Not("someone whose passkey was good"),
     ),
     ("jobs::take_jobs", Not("the program itself")),
+    ("jobs::take_letters", Not("the program itself")),
+    ("jobs::letters_done", Not("the program itself")),
     ("jobs::told_now", Not("the program itself")),
     ("jobs::job_done", Not("the program itself")),
     ("jobs::job_failed", Not("the program itself")),
@@ -427,6 +429,7 @@ const HELD: &[(&str, Held)] = &[
         Not("someone who may start one, in turn"),
     ),
     ("means::add_link_to_send", Not("the program itself")),
+    ("means::add_no_link", Not("the program itself")),
     ("signin::add_setup_link", Not("the machine itself")),
     ("signin::add_recovery_link", Not("the machine itself")),
     ("signin::remove_all", Not("the program itself")),

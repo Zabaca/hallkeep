@@ -84,6 +84,8 @@ codes! {
     ApprovalNotFound "approval_not_found" NOT_FOUND "There is no such approval here",
     // 18
     SignInNotFound "sign_in_not_found" NOT_FOUND "There is no such sign-in here",
+    // 25b
+    AccessRequestNotFound "access_request_not_found" NOT_FOUND "There is no such request for access here",
     // 34
     DepartureNotFound "departure_not_found" NOT_FOUND "There is no report on them",
     DepartureNotWritten "departure_not_written" NOT_FOUND "The report on them was not written",
@@ -186,6 +188,9 @@ codes! {
     // 17
 
     // 18
+
+    // 25b
+    OwnRequest "own_request" FORBIDDEN "Nobody answers what they asked for themselves",
 
     // The end.
 }
@@ -377,6 +382,13 @@ impl Problem {
                 "Make it again from the file, with \"POST /api/v1/organizations/{organization}/plans\", and apply that.",
             );
         }
+        if thing == Thing::AccessRequest {
+            return Self::new(
+                Code::AccessRequestNotFound,
+                "Nobody waits for an answer with this id. It may have been answered a moment ago, or they got in another way, or it is over 30 days old.",
+                "\"GET /api/v1/organizations/{organization}/access-requests\" lists who waits, and \"GET /api/v1/organizations/{organization}/audit-log\" says who answered.",
+            );
+        }
         let (code, what, list) = match thing {
             Thing::Person => (Code::PersonNotFound, "person", "people"),
             Thing::Group => (Code::GroupNotFound, "group", "groups"),
@@ -395,6 +407,12 @@ impl Problem {
             Thing::Approval => (Code::ApprovalNotFound, "approval", "approvals"),
             // 18
             Thing::SignIn => (Code::SignInNotFound, "sign-in", "sign-ins"),
+            // 25b
+            Thing::AccessRequest => (
+                Code::AccessRequestNotFound,
+                "request for access",
+                "access-requests",
+            ),
             // 24
             Thing::Entry => (Code::EntryNotFound, "entry in its audit log", "audit-log"),
         };
@@ -408,6 +426,7 @@ impl Problem {
             | Thing::Plan
             | Thing::Approval
             | Thing::SignIn
+            | Thing::AccessRequest
             | Thing::Entry => "id",
         };
         Self::new(
@@ -730,6 +749,7 @@ impl From<Failure> for Problem {
             Failure::Plan(why) => why.into(),
             Failure::Approval(why) => why.into(),
             Failure::Explain(why) => why.into(),
+            Failure::Asking(why) => why.into(),
         }
     }
 }

@@ -331,8 +331,9 @@ mod tests {
         ] {
             assert!(set.contains(part), "{set}");
         }
-        // Neither who it is nor what they typed is there to be read at a glance.
-        assert!(!set.contains("Zo") && !set.contains(&robin.to_string()));
+        // Neither who it is nor what they typed is there to be read at a glance. A long word, since two
+        // letters are in what is drawn by lot now and then.
+        assert!(!set.contains("phone") && !set.contains(&robin.to_string()));
         let sent = set.split(';').next().unwrap();
         let kept = cookies.typed([sent]).unwrap();
         assert_eq!(kept.by(mine).as_deref(), Some(typed));

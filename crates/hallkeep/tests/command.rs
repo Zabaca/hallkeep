@@ -1204,6 +1204,79 @@ async fn an_app_is_opened_to_another_organization_with_the_command_alone() {
     has(&said, "It can be offered from ");
 }
 
+/// Ticket 25b.
+#[tokio::test]
+async fn whoever_asked_for_access_is_answered_with_the_command() {
+    let server = Server::start().await;
+    server.set_up().await;
+    let owner = Someone::with(&server.base, &owner_key(&server));
+    let said = owner.types("access-request list").good();
+    assert!(said.contains("Nobody waits for access."), "{said}");
+    for name in ["wiki", "notes"] {
+        let add =
+            format!("app add {name} --title {name} --redirect https://{name}.example.com/callback");
+        owner.types(&add).good();
+    }
+    owner.types("group add staff").good();
+    let sam = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e";
+    for sql in [
+        format!("INSERT INTO people (id, name) VALUES ('{sam}', 'Sam Whitlock')"),
+        format!(
+            "INSERT INTO memberships (id, organization_id, person_id, name, address)
+            SELECT '{sam}', id, '{sam}', 'Sam Whitlock', 'sam@example.com' FROM organizations"
+        ),
+        format!(
+            "INSERT INTO access_requests (id, organization_id, app_id, membership_id, person_id, why,
+                created_at, expires_at)
+            SELECT uuidv7(), organization_id, id, '{sam}', '{sam}', 'For the ' || name, now(),
+                now() + interval '30 days' FROM apps"
+        ),
+    ] {
+        server.database.run(sql).await;
+    }
+    let list = owner
+        .types("access-request list --person sam@example.com")
+        .good();
+    assert!(
+        list.contains("For the wiki") && list.contains("For the notes"),
+        "{list}"
+    );
+    let id = async |app: &str| {
+        let sql = format!(
+            "SELECT r.id FROM access_requests r JOIN apps p ON p.id = r.app_id WHERE p.name = '{app}'"
+        );
+        server.database.value(sql).await
+    };
+    let (wiki, notes) = (id("wiki").await, id("notes").await);
+    let list = owner.types("access-request list --app wiki").good();
+    assert!(list.contains(&wiki) && !list.contains(&notes), "{list}");
+    let accept = format!("access-request accept {wiki}");
+    owner
+        .types(&format!("{accept} --group staff"))
+        .bad(5, "not_in_group");
+    owner
+        .types("group add-member staff --person sam@example.com")
+        .good();
+    let said = owner.types(&format!("{accept} --group staff")).good();
+    assert!(
+        said.contains("Everyone in staff can open wiki now."),
+        "{said}"
+    );
+    let said = owner.types(&accept).bad(5, "access_request_not_found");
+    assert!(said.contains("hallkeep access-request list"), "{said}");
+    let decline = format!("access-request decline {notes}");
+    let said = owner
+        .types_words(&["access-request", "decline", &notes, "--reason", "a\nb"])
+        .bad(7, "request_wrong");
+    assert!(said.contains("one line"), "{said}");
+    let said = owner.types(&decline).good();
+    assert!(
+        said.contains("Sam Whitlock is told that the answer for notes is no"),
+        "{said}"
+    );
+    owner.types(&decline).bad(5, "access_request_not_found");
+}
+
 /// Whoever takes a role is told which keys rest on it, and the key says why it is refused.
 #[tokio::test]
 async fn a_key_follows_its_maker_and_the_command_says_so() {

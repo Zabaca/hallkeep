@@ -4,6 +4,7 @@
 //! `store`, so it can do nothing the API does not allow.
 
 mod approvals;
+mod asking;
 mod commands;
 mod config_files;
 mod departures;

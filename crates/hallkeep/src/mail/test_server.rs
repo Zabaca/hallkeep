@@ -7,10 +7,11 @@ use std::time::Duration;
 
 use rcgen::{CertifiedKey, generate_simple_self_signed};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::rustls::crypto::aws_lc_rs;
 use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer};
-use tokio_rustls::rustls::{ClientConfig, RootCertStore, ServerConfig};
+use tokio_rustls::rustls::{ClientConfig, HandshakeKind, RootCertStore, ServerConfig};
+use tokio_rustls::server::TlsStream;
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 
 #[allow(dead_code, reason = "each program that takes this in uses some of it")]
@@ -41,6 +42,7 @@ pub const UNKNOWN: &str = "@unknown.example.com";
 pub struct Answers {
     /// Nothing is said when it is empty.
     pub greeting: &'static str,
+    pub starttls: &'static str,
     pub login: &'static str,
     pub sender: &'static str,
     pub recipient: &'static str,
@@ -56,6 +58,7 @@ impl Default for Answers {
     fn default() -> Self {
         Self {
             greeting: "220 mail.example.com",
+            starttls: "220 go on",
             login: "235 yes",
             sender: "250 ok",
             recipient: "250 ok",
@@ -85,6 +88,15 @@ struct Seen {
     given: AtomicUsize,
     connections: AtomicUsize,
     logins: AtomicUsize,
+    resumed: AtomicUsize,
+}
+
+impl Seen {
+    fn note(&self, stream: &TlsStream<TcpStream>) {
+        if stream.get_ref().1.handshake_kind() == Some(HandshakeKind::Resumed) {
+            self.resumed.fetch_add(1, Ordering::SeqCst);
+        }
+    }
 }
 
 #[allow(dead_code, reason = "each program that takes this in uses some of it")]
@@ -118,10 +130,12 @@ impl TestServer {
                 let (seen, acceptor) = (all.clone(), acceptor.clone());
                 let answers = *now.lock().unwrap();
                 tokio::spawn(async move {
+                    let all = seen.clone();
                     let mut talk = Talk::new(seen, answers);
                     match (security, acceptor) {
                         (Security::Tls, Some(acceptor)) => {
                             if let Ok(stream) = acceptor.accept(stream).await {
+                                all.note(&stream);
                                 talk.under_tls = true;
                                 talk.all(stream, true).await;
                             }
@@ -132,6 +146,7 @@ impl TestServer {
                                 return;
                             };
                             if let Ok(stream) = acceptor.accept(stream).await {
+                                all.note(&stream);
                                 (talk.offers_tls, talk.under_tls) = (false, true);
                                 talk.all(stream, false).await;
                             }
@@ -166,6 +181,11 @@ impl TestServer {
 
     pub fn connections(&self) -> usize {
         self.seen.connections.load(Ordering::SeqCst)
+    }
+
+    /// How many times TLS was begun with what was kept of an earlier connection.
+    pub fn resumed(&self) -> usize {
+        self.seen.resumed.load(Ordering::SeqCst)
     }
 
     /// How many times a password was sent.
@@ -229,8 +249,11 @@ impl Talk {
                     }
                 }
                 "STARTTLS" if self.offers_tls => {
-                    say(&mut stream, "220 go on").await?;
-                    return Some(stream.into_inner());
+                    say(&mut stream, self.answers.starttls).await?;
+                    if self.answers.starttls.starts_with('2') {
+                        return Some(stream.into_inner());
+                    }
+                    continue;
                 }
                 "AUTH" => {
                     self.seen.logins.fetch_add(1, Ordering::SeqCst);

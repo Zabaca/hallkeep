@@ -11,7 +11,7 @@ mod test_server;
 use std::sync::Arc;
 use std::time::Duration;
 
-use hallkeep_core::{PersonId, Sessions, SignedInBy};
+use hallkeep_core::{AppId, Mention, PersonId, Sessions, SignedInBy};
 use hallkeep_keys::{RandomToken, TokenKind, Totp};
 use serde_json::json;
 use support::{Browser, ISSUER, Page, Passkey, SESSION, Server, altered, link_in, pending, run};
@@ -1137,7 +1137,9 @@ async fn the_page_has_what_somebody_has_or_can_use() {
     }
     // What was just done is said, and a name in the address that is none of these says nothing.
     let said = place.browser.get("/ways-in?said=password-set").await;
-    let works = "<p class=\"lede\" role=\"status\">Your password works from now on.</p>";
+    // It takes the focus, so that a screen reader speaks it on a page that has just come.
+    let works = "<p class=\"lede\" role=\"status\" tabindex=\"-1\" autofocus>\
+        Your password works from now on.</p>";
     assert!(said.body.contains(works), "{}", said.body);
     let said = place.browser.get("/ways-in?said=anything").await;
     assert!(!said.body.contains("role=\"status\""), "{}", said.body);
@@ -2380,4 +2382,248 @@ async fn an_owner_with_a_mailed_code_makes_no_rules_that_nobody_meets() {
     robin.base = place.server.base.clone();
     let done = robin.patch(rules, &only).await;
     assert_eq!(done.status, 200, "{}", done.body);
+}
+
+/// People enough that nobody is asked about twice, which would be counted. They belong here.
+async fn known_people(place: &Place, count: usize) {
+    place
+        .run(&format!(
+            "INSERT INTO people (id, name) SELECT md5('p' || n)::uuid, 'Person' FROM generate_series(1, {count}) n;
+            INSERT INTO person_emails (id, person_id, address, verified_at)
+                SELECT gen_random_uuid(), md5('p' || n)::uuid, 'known' || n || '@example.com', now()
+                FROM generate_series(1, {count}) n;
+            INSERT INTO memberships (id, organization_id, person_id, name, address)
+                SELECT gen_random_uuid(), id, md5('p' || n)::uuid, 'Person', 'known' || n || '@example.com'
+                FROM organizations, generate_series(1, {count}) n"
+        ))
+        .await;
+}
+
+/// Refusal R13, by one's own letters: somebody who has an address of their own here asks about others, and
+/// sees when their own letter comes. They ask for so many others, and for a code of their own just after
+/// those were taken, while a letter to somebody is still on its way.
+async fn waits_for_ones_own(place: &Place, others: usize, takes: u64) -> [Vec<f64>; 3] {
+    const EACH: usize = 16;
+    place.mail.answer(Answers {
+        takes: Duration::from_millis(takes),
+        ..Answers::default()
+    });
+    let own = || {
+        let letters = place.mail.letters().into_iter();
+        letters.filter(|letter| letter.to == ROBIN).count()
+    };
+    let mut seed = u64::from(std::process::id()) | 1;
+    let mut took = [const { Vec::new() }; 3];
+    let mut asked = 0;
+    for _ in 0..EACH {
+        for at in drawn(&mut seed) {
+            place.run("DELETE FROM tries").await;
+            let mut all = JoinSet::new();
+            for _ in 0..others {
+                asked += 1;
+                let mut browser = place.server.browser();
+                let address = format!("{}{asked}@example.com", WHO[at]);
+                all.spawn(async move {
+                    let page = browser.fill_in("/recover", &[("address", &address)]).await;
+                    assert_eq!(page.status, 303, "{}", page.body);
+                });
+            }
+            all.join_all().await;
+            let taken = "SELECT count(*) FROM jobs WHERE kind = 'send_recovery' AND attempts > 0";
+            while place.value(taken).await != asked.to_string() {
+                sleep(Duration::from_millis(5)).await;
+            }
+            sleep(Duration::from_millis(takes / 3)).await;
+            let before = own();
+            let mut browser = place.server.browser();
+            let began = Instant::now();
+            let page = browser
+                .fill_in("/sign-in/code", &[("address", ROBIN)])
+                .await;
+            assert_eq!(page.status, 303, "{}", page.body);
+            while own() == before {
+                assert!(
+                    began.elapsed().as_secs() < 60,
+                    "their own letter never came"
+                );
+                sleep(Duration::from_millis(1)).await;
+            }
+            took[at].push(began.elapsed().as_secs_f64());
+        }
+    }
+    took
+}
+
+#[tokio::test]
+async fn ones_own_letter_tells_nothing_of_anothers() {
+    let place = Place::alone().await;
+    place.rules(ONE_STEP).await;
+    known_people(&place, 3000).await;
+    // More than were under way at once before, of a mail server that takes longer than all else.
+    let [known, nobody, other] = &waits_for_ones_own(&place, 12, 300).await;
+    let control = differ(nobody, other);
+    let sure = [differ(known, nobody), differ(known, other)];
+    println!("{sure:.2?} standard deviations apart, and {control:.2} where nobody is known");
+    assert!(control < 4.0, "this measured the machine: {control}");
+    assert!(
+        sure.iter().all(|sure| *sure < 4.0),
+        "{sure:?}, with {control} beside it"
+    );
+}
+
+/// Refusal R33: somebody asks for access to an app, and for a code of their own as soon as that was passed on.
+/// When the code comes says nothing of whether an admin was written to, who is only where one could say yes.
+#[tokio::test]
+async fn ones_own_letter_tells_nothing_of_whoever_could_say_yes() {
+    const EACH: usize = 12;
+    const ADMINS_KNOW: &str = "SELECT NOT EXISTS (SELECT FROM jobs
+        WHERE done_at IS NULL AND kind IN ('pass_on_asking', 'tell_who_waits'))";
+    let mut place = Place::alone().await;
+    place.rules(ONE_STEP).await;
+    known_people(&place, 3).await;
+    // Robin can say yes nowhere, and three others can in Robin's organization. Of the three apps the first
+    // is open there, and the others where nobody can.
+    let south = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d09";
+    place
+        .run(&format!(
+            "SET session_replication_role = replica;
+            DELETE FROM membership_roles;
+            INSERT INTO membership_roles (organization_id, membership_id, role_id)
+                SELECT m.organization_id, m.id, r.id FROM memberships m
+                JOIN roles r ON r.organization_id = m.organization_id AND r.key = 'admin'
+                    AND r.app_id IS NULL
+                WHERE m.name = 'Person';
+            INSERT INTO organizations (id, name, title) VALUES ('{south}', 'southwind', 'Southwind')"
+        ))
+        .await;
+    let mut waiting = Vec::new();
+    for owner in [
+        "name <> 'southwind'",
+        "name = 'southwind'",
+        "name = 'southwind'",
+    ] {
+        let app = Mention {
+            id: AppId::new(),
+            name: format!("payroll-{}", waiting.len()),
+            title: "Payroll".to_owned(),
+        };
+        place
+            .run(&format!(
+                "INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                    SELECT '{0}', o.id, i.id, '{1}', '{2}' FROM issuers i, organizations o WHERE o.{owner};
+                INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                    SELECT id, '{0}', id FROM organizations WHERE {owner}",
+                app.id, app.name, app.title
+            ))
+            .await;
+        waiting.push(pending(&place.server, &mut place.browser, Some(app)).await);
+    }
+    let page = format!("/no-access?request={}", waiting[0]);
+    let form = place.browser.get(&page).await.form_token();
+    place.mail.answer(Answers {
+        takes: Duration::from_millis(300),
+        ..Answers::default()
+    });
+    let count = |of: &str| {
+        let letters = place.mail.letters().into_iter();
+        letters.filter(|letter| letter.to.starts_with(of)).count()
+    };
+    let until = async |sql: &str| {
+        let began = Instant::now();
+        while place.value(sql).await != "true" {
+            assert!(began.elapsed().as_secs() < 60, "it never came to {sql}");
+            sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let mut seed = u64::from(std::process::id()) | 1;
+    let mut took = [const { Vec::new() }; 3];
+    for _ in 0..EACH {
+        for at in drawn(&mut seed) {
+            until(ADMINS_KNOW).await;
+            place
+                .run("DELETE FROM tries; DELETE FROM access_requests; DELETE FROM asked_access; DELETE FROM jobs")
+                .await;
+            let press = format!("form={form}&request={}&why=For+work.", waiting[at]);
+            let mut browser = place.browser.clone();
+            let asked = browser.submit("/no-access/ask", press).await;
+            assert_eq!(asked.status, 303, "{}", asked.body);
+            until("SELECT EXISTS (SELECT FROM jobs WHERE kind = 'pass_on_asking' AND done_at IS NOT NULL)").await;
+            let before = count(ROBIN);
+            let began = Instant::now();
+            let mut guest = place.server.browser();
+            let page = guest.fill_in("/sign-in/code", &[("address", ROBIN)]).await;
+            assert_eq!(page.status, 303, "{}", page.body);
+            while count(ROBIN) == before {
+                assert!(
+                    began.elapsed().as_secs() < 60,
+                    "their own letter never came"
+                );
+                sleep(Duration::from_millis(1)).await;
+            }
+            took[at].push(began.elapsed().as_secs_f64());
+        }
+    }
+    until(ADMINS_KNOW).await;
+    // Otherwise there was nothing to hear.
+    assert_eq!(count("known"), 3 * EACH);
+    let [here, elsewhere, other] = &took;
+    let control = differ(elsewhere, other);
+    let sure = [differ(here, elsewhere), differ(here, other)];
+    println!("{sure:.2?} standard deviations apart, and {control:.2} where nobody could say yes");
+    assert!(control < 4.0, "this measured the machine: {control}");
+    assert!(
+        sure.iter().all(|sure| *sure < 4.0),
+        "{sure:?}, with {control} beside it"
+    );
+}
+
+/// What came of a letter is written down two seconds later. Whoever stops the program before then has
+/// nobody sent a second one.
+// Whoever waits for the program to stop holds a thread, and the mail server of the test needs one too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_was_sent_is_written_down_when_the_program_stops() {
+    let mut place = Place::with_a_password().await;
+    place.rules(ONE_STEP).await;
+    let mut browser = place.server.browser();
+    for path in ["/sign-in/code", "/recover"] {
+        let page = browser.fill_in(path, &[("address", ROBIN)]).await;
+        assert_eq!(page.status, 303, "{}", page.body);
+    }
+    place.letter(ROBIN, 1).await;
+    place.server.stop();
+    let left = "SELECT count(*) FROM jobs WHERE done_at IS NULL";
+    assert_eq!(place.value(left).await, "0");
+    let link = "SELECT count(*) FROM recovery_links WHERE sent_at IS NOT NULL";
+    assert_eq!(place.value(link).await, "1");
+}
+
+/// Refusal R13: what came of the letters that were taken at one moment is written down at one moment, or
+/// whoever listens would hear those that went out by their ends.
+#[tokio::test]
+async fn letters_that_were_taken_together_end_together() {
+    let place = Place::with_a_password().await;
+    place.rules(ONE_STEP).await;
+    place.mail.answer(Answers {
+        takes: Duration::from_millis(300),
+        ..Answers::default()
+    });
+    known_people(&place, 10).await;
+    for n in 1..=10 {
+        for who in ["known", "nobody"] {
+            let mut browser = place.server.browser();
+            let address = format!("{who}{n}@example.com");
+            let page = browser.fill_in("/recover", &[("address", &address)]).await;
+            assert_eq!(page.status, 303, "{}", page.body);
+        }
+    }
+    place.all_sent().await;
+    // Taking one sets when it would be taken again.
+    let apart = "SELECT count(*) FROM (SELECT FROM jobs WHERE kind = 'send_recovery'
+        GROUP BY next_at HAVING count(DISTINCT done_at) > 1) moments";
+    assert_eq!(place.value(apart).await, "0");
+    let sooner = "SELECT count(*) FROM jobs WHERE kind = 'send_recovery'
+        AND done_at < next_at - interval '2 minutes' + interval '1.5 seconds'";
+    assert_eq!(place.value(sooner).await, "0");
+    let known = place.mail.letters().into_iter();
+    assert_eq!(known.filter(|one| one.to.starts_with("known")).count(), 10);
 }
