@@ -15,6 +15,8 @@
 - The person's other organizations are not touched, and the report does not say that there are any.
 - As a page to print and as JSON.
 
+- **Somebody asks for their data to be gone** (from `leaving`): the log and the report keep name and address as long as the log is kept. Decide what can go sooner without the log losing what it is for, for instance the name and address in entries about somebody who left, in place of which stands "somebody who left".
+
 ## Done when
 
 Someone with a Grafana session, a SAML app, a front-checked app and a provisioned account is offboarded, and a test looks in each app itself and holds what it finds against the report, also when one app does not answer.

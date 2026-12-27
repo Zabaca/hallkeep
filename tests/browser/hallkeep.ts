@@ -4,7 +4,7 @@ import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { writeFile } from "node:fs/promises";
-import { createServer } from "node:net";
+import { type AddressInfo, connect, createServer, type Socket } from "node:net";
 import { fileURLToPath } from "node:url";
 import { test as base, expect, type Page } from "@playwright/test";
 import postgres from "postgres";
@@ -19,12 +19,15 @@ export class Hallkeep {
   private process: ChildProcess | undefined;
   private printed = "";
   private log = "";
+  /** The port that the program took, which its log names. */
+  private port = 0;
 
   private constructor(
     private readonly env: NodeJS.ProcessEnv,
     readonly address: string,
     readonly database: postgres.Sql,
     readonly mailbox: Mailbox,
+    private readonly front: Front,
   ) {}
 
   static async start(): Promise<Hallkeep> {
@@ -36,8 +39,8 @@ export class Hallkeep {
     await admin.end();
     const url = new URL(server as string);
     url.pathname = `/${name}`;
-    const port = await freePort();
-    const address = `http://localhost:${port}`;
+    const front = await Front.open();
+    const address = `http://localhost:${front.port}`;
     const mailbox = await Mailbox.open();
     const env = {
       ...process.env,
@@ -47,12 +50,13 @@ export class Hallkeep {
       HALLKEEP_MAIL_SENDER: "login@example.com",
       HALLKEEP_DATABASE_URL: url.href,
       HALLKEEP_KEY_RING: ringLine(),
-      HALLKEEP_LISTEN: `127.0.0.1:${port}`,
+      HALLKEEP_LISTEN: "127.0.0.1:0",
       HALLKEEP_PUBLIC_ADDRESS: address,
     };
     const database = postgres(url.href, { max: 1, connection: { search_path: "hallkeep" } });
-    const hallkeep = new Hallkeep(env, address, database, mailbox);
+    const hallkeep = new Hallkeep(env, address, database, mailbox, front);
     await hallkeep.serve();
+    front.passTo(hallkeep.port);
     return hallkeep;
   }
 
@@ -68,7 +72,11 @@ export class Hallkeep {
       child.stderr.on("data", (text) => {
         log += text;
         this.log += text;
-        if (log.includes("Hallkeep has started.")) started();
+        // The whole line, or the number could be cut short.
+        const port = /Hallkeep has started\..* listening=127\.0\.0\.1:(\d+)\n/.exec(log)?.[1];
+        if (port === undefined) return;
+        this.port = Number(port);
+        started();
       });
       child.on("exit", () => failed(new Error(log)));
     });
@@ -85,12 +93,13 @@ export class Hallkeep {
   }
 
   /** Makes a key, so that the commands after this one can change what is in the organization, which
-   * has to be named when there are several. */
+   * has to be named when there are several. They ask the program itself: while one runs, nothing
+   * else here does, so nothing would be passed on. */
   manage(...organization: string[]) {
     const which = organization.flatMap((name) => ["--organization", name]);
     const made = this.run("key", "create", "--owner", "--json", ...which);
     this.env.HALLKEEP_KEY = JSON.parse(made).secret;
-    this.env.HALLKEEP_SERVER = this.address;
+    this.env.HALLKEEP_SERVER = `http://127.0.0.1:${this.port}`;
   }
 
   recoveryLink(): string {
@@ -118,6 +127,7 @@ export class Hallkeep {
       await once(child, "exit");
     }
     this.mailbox.close();
+    this.front.close();
     const name = new URL(this.env.HALLKEEP_DATABASE_URL as string).pathname.slice(1);
     await this.database.end();
     const admin = postgres(server as string, { max: 1 });
@@ -134,14 +144,50 @@ function ringLine(): string {
   return line;
 }
 
-async function freePort(): Promise<number> {
-  const probe = createServer().listen(0, "127.0.0.1");
-  await once(probe, "listening");
-  const address = probe.address();
-  probe.close();
-  await once(probe, "close");
-  if (address === null || typeof address === "string") throw new Error("no port");
-  return address.port;
+/**
+ * The address that a test knows Hallkeep by. The program takes a port of its own, which only its
+ * log names, and has to be told its public address before that. So this holds a port from the
+ * first and passes every connection on, as a proxy in front of it does. A port that is looked for
+ * and let go can be taken by another before the program has it.
+ */
+class Front {
+  private to = 0;
+  private readonly open = new Set<Socket>();
+  private readonly server = createServer((from) => {
+    const on = connect(this.to, "127.0.0.1");
+    for (const [one, other] of [
+      [from, on],
+      [on, from],
+    ] as const) {
+      this.open.add(one);
+      one.on("error", () => other.destroy());
+      one.on("close", () => {
+        this.open.delete(one);
+        other.end();
+      });
+      one.pipe(other);
+    }
+  });
+
+  static async open(): Promise<Front> {
+    const front = new Front();
+    front.server.listen(0, "127.0.0.1");
+    await once(front.server, "listening");
+    return front;
+  }
+
+  get port(): number {
+    return (this.server.address() as AddressInfo).port;
+  }
+
+  passTo(port: number) {
+    this.to = port;
+  }
+
+  close() {
+    this.server.close();
+    for (const one of this.open) one.destroy();
+  }
 }
 
 interface Fixtures {
