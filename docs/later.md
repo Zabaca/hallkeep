@@ -50,7 +50,11 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | A copy of the program that stands still while it gives turns holds up the letters of all copies for 5 s | Rare, and it ends by itself | PR 62 |
 | Behind one address (an office, a proxy that is not named) somebody who asks for 450 codes holds up their neighbours' for 18 s, after 500 the answer is 429 for them too | Others are not touched; name the proxy | PR 62 |
 | A key made at the machine asks for the recovery of the only owner: it is told that it waits, and nobody may say yes | It is over after a day; `hallkeep recover-owner` is the way out, and the answer should say so at once | PR 36 |
+| When an admin says yes to a request for access, the page says that a second step is asked for here, not whether this person has one | The API tells no admin what somebody has set up; it would be told in the answer to the yes | 26, PR 84 |
+| Two words in the log's box, a person and an app, find what that person did at the app, not what others did to their access to it | The log takes one `about`; looking for the person alone finds both | 26, PR 84 |
+| A group's page does not say which apps the group opens (point 13 of the first fresh look) | The page does not read them; each app's page says it | 26, PR 84 |
 | **Tests** | | |
+| The browser test "turning off, removing and a new secret" was red once in a full local run, and green 16 times of 16 alone | Cause not found; read the trace if CI shows it | PR 84 |
 | No test notices when `forget_departures` finds its rows with `IN` again | It would be slow by an old count | PR 52 |
 | The source test for `IN` does not see one behind a table's short name (`m.person_id IN (`, in `people.rs`) | A slow statement could come in unnoticed | PR 70 |
 | `console.spec.ts:558` and `a_code_that_cannot_be_sent...` failed once each on a busy machine, cause unknown | A red run that says nothing | 12 |
