@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { Answer } from "../api/client.ts";
 import { useApi } from "../api/organization.ts";
 import { type Read, readAgain } from "../api/read.ts";
@@ -24,6 +24,9 @@ export const GiveBack = ({
   // A new host takes a sign-in from the last minutes, and what was pasted is there after it.
   const [typed, setTyped] = useKept(`app.${app.id}.address`);
   const [added, setAdded] = useState<string>();
+  /** What stands in the field now, also once an answer has come. */
+  const field = useRef(typed);
+  field.current = typed;
   const add = async () => {
     const address = typed.trim();
     if (address === "") {
@@ -39,7 +42,8 @@ export const GiveBack = ({
       readAgain();
     }
     setAdded(address);
-    setTyped("");
+    // The next one that they typed meanwhile stays.
+    if (field.current.trim() === address) setTyped("");
   };
   return (
     <div className="stack-tight">
