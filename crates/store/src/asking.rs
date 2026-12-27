@@ -586,34 +586,8 @@ impl Answers for Store {
     }
 }
 
-/// This part's share of the changes that [`crate::changes`] makes.
 #[cfg(test)]
-pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
-    let now = OffsetDateTime::now_utc();
-    let first = Page {
-        after: None,
-        limit: 100,
-    };
-    let operator = Acting::operator(walk.side.organization);
-    let filter = AccessRequestFilter::default();
-    let all = walk.store.access_requests(&operator, &filter, first, now);
-    let all = all.await.unwrap().items;
-    let of = |member: MembershipId| all.iter().find(|one| one.person.id == member).unwrap().id;
-    let yes = Answer::Yes {
-        group: None,
-        role: None,
-    };
-    let (member, shared) = (walk.side.member.membership, walk.side.shared.membership);
-    let done = walk
-        .store
-        .answer_access_request(walk.by, of(member), &yes, now);
-    walk.did("answer_access_request yes", done.await).await;
-    let no = Answer::No { reason: None };
-    let done = walk
-        .store
-        .answer_access_request(walk.by, of(shared), &no, now);
-    walk.did("answer_access_request no", done.await).await;
-}
+pub(crate) use tests::every_change;
 
 #[cfg(test)]
 mod tests {
@@ -628,6 +602,34 @@ mod tests {
     use super::*;
     use crate::manage::tests::{agent, inside, key_by};
     use crate::testing::{Fixture, Member, Side, end_membership, patient};
+
+    /// This part's share of the changes that [`crate::changes`] makes.
+    pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
+        let now = OffsetDateTime::now_utc();
+        let first = Page {
+            after: None,
+            limit: 100,
+        };
+        let operator = Acting::operator(walk.side.organization);
+        let filter = AccessRequestFilter::default();
+        let all = walk.store.access_requests(&operator, &filter, first, now);
+        let all = all.await.unwrap().items;
+        let of = |member: MembershipId| all.iter().find(|one| one.person.id == member).unwrap().id;
+        let yes = Answer::Yes {
+            group: None,
+            role: None,
+        };
+        let (member, shared) = (walk.side.member.membership, walk.side.shared.membership);
+        let done = walk
+            .store
+            .answer_access_request(walk.by, of(member), &yes, now);
+        walk.did("answer_access_request yes", done.await).await;
+        let no = Answer::No { reason: None };
+        let done = walk
+            .store
+            .answer_access_request(walk.by, of(shared), &no, now);
+        walk.did("answer_access_request no", done.await).await;
+    }
 
     fn now() -> OffsetDateTime {
         OffsetDateTime::now_utc()
