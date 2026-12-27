@@ -14,7 +14,8 @@
 - **An app with no bindings there is open to everyone:** it arrives as a grant to a group made for it, and is marked for a look.
 - **The id an app knows a person by is kept,** so that nobody gets a second account in the app.
 - An address there is not a verified address here unless the operator says that it was. Two people with one address stop the plan.
-- Passwords are carried as they are and replaced at the next sign-in. Passkeys only when the hostname stays the same, which it says beforehand.
+- Passwords are carried as they are, with the moment at which each was set there, and replaced at the next sign-in. The moment is for people to read, and nothing is judged by it. A move that replaces a password somebody has here goes through `set_password` and raises their number (`people.means_version`, ticket 12) in the same change: only so does a sign-in with the one before end, and none that is under way gets in. Passkeys only when the hostname stays the same, which it says beforehand.
+- The plan says what the first morning is like: each such password is checked once more slowly than one of ours, so in a rush some who are right are told no at first and get in at the next try. It names the numbers (ticket 12, Left), says to let people sign in over a day or two, and that passkeys do not wait.
 - Running it again brings what is new and changes nothing made here.
 
 ## Done when

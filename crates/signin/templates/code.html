@@ -1,0 +1,15 @@
+{% extends "door.html" %}
+{% block script %}{% endblock %}
+{% block title %}Type the six digits{% endblock %}
+{% block question %}Look at your email{% endblock %}
+{% block more %}<p class="lede">{% if again.is_some() %}If the address is known here, a letter with six digits is on its way to it. It can take a minute.{% else %}A letter with six digits is on its way. It can take a minute.</p>
+<p class="lede">Is the mailbox yours alone? Whoever reads its mail can get in as you once you type them.{% endif %}</p>{% endblock %}
+{% block note %}{% if let Some(again) = again %}No letter? Look in the spam folder, or <a href="{{ frame.issuer }}{{ again }}">ask for another code</a>.{% else %}No letter? Look in the spam folder, or <a href="{{ frame.issuer }}{{ asked.at("/ways-in") }}">have another sent</a>.{% endif %}{% endblock %}
+{% block answer %}
+<form method="post" action="{{ frame.issuer }}{{ send_to }}">
+<input type="hidden" name="form" value="{{ frame.form }}">{% include "going.html" %}
+{% include "wrong.html" %}
+<div class="f"><label for="code">The six digits</label><input class="in digits" id="code" name="code" inputmode="numeric" autocomplete="one-time-code" aria-describedby="code-hint" autofocus required><p class="hint" id="code-hint">They work for ten minutes, in this browser. Nobody from here ever asks you for them.</p></div>
+<button class="b yes">{% if again.is_some() %}Sign in{% else %}This address is mine{% endif %}</button>
+</form>
+{% endblock %}

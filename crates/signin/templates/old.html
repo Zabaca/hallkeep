@@ -1,0 +1,7 @@
+<fieldset class="f choice"{% if wrong_old.is_some() %} aria-describedby="old-wrong"{% endif %}>
+<legend>What should happen with how you signed in before?</legend>
+{% if keys.count > 0 %}{% if keys.are_few() %}<p class="hint">{{ keys.said() }}: {{ keys.agents|join(", ") }}.</p>{% else %}<details><summary>{{ keys.said() }}</summary><p class="hint">{{ keys.agents|join(", ") }}</p></details>{% endif %}{% endif %}
+<label><input type="radio" id="old" name="old" value="remove"{% if old == Some(false) %} checked{% endif %} required><span>Remove it<small>If a device was lost or stolen, or you are not sure. You are signed out everywhere else, and so are apps that stay signed in without you.{% if keys.count > 0 %} Those keys stop working.{% endif %}</small></span></label>
+<label><input type="radio" name="old" value="keep"{% if old == Some(true) %} checked{% endif %}><span>Keep it<small>If you still have it and nobody else does. Apps that stay signed in without you go on{% if keys.count > 0 %}, and so do those keys{% endif %}.</small></span></label>
+{% if let Some(wrong) = wrong_old %}<p class="wrong" id="old-wrong">{{ wrong }}</p>{% endif %}
+</fieldset>
