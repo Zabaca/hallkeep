@@ -1081,12 +1081,20 @@ async fn whom_it_is_about_is_told_by_their_address() {
     let says = asked.body["approval"]["says"].to_string();
     assert!(says.contains(theirs), "{says}");
     // When an agent asks for another address, what is said is of the one from before, and not of the new one.
-    for address in ["someone@example.net", "elsewhere@example.org"] {
-        put("address = 'kim.park@example.com', changed_at = NULL").await;
-        let changed = json!({ "address": address });
-        let asked = place.ask(Method::PATCH, &path, Some(changed), &agent).await;
-        let says = asked.body["approval"]["says"].to_string();
-        assert!(says.contains(address) && !says.contains(theirs), "{says}");
+    // It is the same for one that they have elsewhere, and whoever never showed the one they joined with is
+    // still doubted.
+    for (before, doubted) in [("kim.park@example.com", false), ("never@example.com", true)] {
+        let mut told = Vec::new();
+        for address in ["someone@example.net", "elsewhere@example.org"] {
+            put(&format!("address = '{before}', changed_at = NULL")).await;
+            let changed = json!({ "address": address });
+            let asked = place.ask(Method::PATCH, &path, Some(changed), &agent).await;
+            let says = asked.body["approval"]["says"].to_string();
+            assert!(says.contains(address) && says.contains(before), "{says}");
+            assert_eq!(says.contains(theirs), doubted, "{says}");
+            told.push(says.replace(address, "the new one"));
+        }
+        assert_eq!(told[0], told[1]);
     }
     put("address = 'elsewhere@example.org', back_since = changed_at").await;
     let says = ask().await.body["approval"]["says"].to_string();

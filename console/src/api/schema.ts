@@ -3457,8 +3457,8 @@ export interface components {
          */
         PersonToChange: {
             /**
-             * @description Apps are told it once the person has shown that it is theirs. Until then they are told the first
-             *     address that the person has shown, or none. A domain in another alphabet is kept and shown as `xn--`.
+             * @description Apps are told it once the person has shown that it is theirs, and until then they are told none.
+             *     A domain in another alphabet is kept and shown as `xn--`.
              */
             address?: string;
             /** @description It is what apps are told when somebody comes to them through this organization. */
