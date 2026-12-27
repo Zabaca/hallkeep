@@ -1,21 +1,26 @@
 {% extends "door.html" %}
+{% block script %}{% if self.main().is_none() %}<script src="/assets/{{ frame.assets }}/scripts/passkey.js" defer></script>{% endif %}{% endblock %}
 {% block title %}Sign in to {% if let Some(app) = app %}{{ app }}{% else %}{{ frame.place }}{% endif %}{% endblock %}
 {% block question %}Sign in{% if let Some(app) = app %} to open {{ app }}{% endif %}{% endblock %}
-{% block more %}{% if signed_out %}<p class="lede" role="status" tabindex="-1" autofocus>You are signed out of Hallkeep. An app you opened may keep you signed in until you sign out there too.</p>{% else if is_in %}<p class="lede">You are signed in already. To go on, show once more that it is you.</p>{% endif %}{% endblock %}
+{% block more %}{% if signed_out %}<p class="lede" role="status" tabindex="-1" autofocus>You are signed out of Hallkeep. An app you opened may keep you signed in until you sign out there too.</p>{% else if let Some(name) = name %}<p class="lede">You are signed in as <b>{{ name }}</b>{% if let Some((next, _)) = instead %}, and your password is not enough here. {% if asked.own().is_some() %}To change how you sign in, Hallkeep{% else if let Some(app) = app %}{{ app }}{% else %}What you are opening{% endif %} asks for {{ NoAccess::words(next).0 }}.{% else %}. To go on, show once more that it is you.{% endif %}</p>{% endif %}{% endblock %}
 {% block note %}Not expecting this page? Close it.{% if let Some(app) = app %} Nothing has been sent to {{ app }}.{% endif %}{% endblock %}
 {% block answer %}
-<form method="post" action="{{ frame.issuer }}/sign-in" data-passkey="use" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/sign-in" data-form="{{ frame.form }}">
+{% if let Some((words, address)) = self.main() %}<div class="stack"><a class="b yes" href="{{ address }}">{{ words }}</a></div>
+{% else %}<form method="post" action="{{ frame.issuer }}/sign-in" data-passkey="use" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/sign-in" data-form="{{ frame.form }}">
 <input type="hidden" name="form" value="{{ frame.form }}">{% include "going.html" %}
 {% include "trouble.html" %}
 <button class="b yes key">{% include "key.html" %}<span>Use your passkey<small>Your fingerprint, face or screen lock</small></span></button>
 </form>
-<details class="other">
+{% endif %}{% if self.is_for_a_passkey() %}<p class="other">Lost your passkey? <a href="{{ frame.issuer }}{{ asked.at("/recover") }}">I cannot get in</a></p>
+{% endif %}<details class="other">
 <summary>Another way</summary>
-<p>A passkey on your phone works here too. Press the button and choose the phone in the window that opens.</p>
-<div class="stack">
-{% if takes_password %}<a class="b" href="{{ frame.issuer }}{{ asked.at("/sign-in/password") }}">Use your password</a>
-{% endif %}{% if takes_code %}<a class="b" href="{{ frame.issuer }}{{ asked.at("/sign-in/code") }}">Get a code by email</a>
-{% endif %}<a class="b" href="{{ frame.issuer }}{{ asked.at("/recover") }}">I cannot get in</a>
-</div>
+{% if self.main().is_none() %}<p>A passkey on your phone works here too. Press the button and choose the phone in the window that opens.</p>
+{% endif %}<div class="stack">
+{% if let Some(address) = new_passkey %}<a class="b" href="{{ address }}">{{ NoAccess::words(&Next::SetUp(SetUp::Passkey)).1 }}</a>
+{% endif %}{% if takes_password %}<a class="b" href="{{ frame.issuer }}{{ asked.at("/sign-in/password") }}">Use your password</a>
+{% endif %}{% if self.also_takes_code() %}<a class="b" href="{{ frame.issuer }}{{ asked.at("/sign-in/code") }}">Get a code by email</a>
+{% endif %}{% if !self.is_for_a_passkey() %}<a class="b" href="{{ frame.issuer }}{{ asked.at("/recover") }}">I cannot get in</a>
+{% endif %}</div>
 </details>
-{% endblock %}
+{% if name.is_some() %}<form class="stack" method="post" action="{{ frame.issuer }}/sign-out"><input type="hidden" name="form" value="{{ frame.form }}">{% if let Some(request) = asked.request %}<input type="hidden" name="request" value="{{ request }}">{% endif %}<button class="b">Sign in as someone else</button></form>
+{% endif %}{% endblock %}

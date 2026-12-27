@@ -128,8 +128,42 @@ pub struct With {
     pub outgoing: Outgoing,
 }
 
+/// How many letters go through the mail server of the installation at once, and what for. It is said
+/// beforehand and does not change. If one had to wait until others end, whoever has an address here would
+/// hear from when their own code comes whether others were written to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Places {
+    /// For the letters that go by the clock: codes and recovery links.
+    by_clock: usize,
+    /// For all others: invitations, and letters to admins.
+    others: usize,
+}
+
+/// One in so many places of a moment is for letters that failed before.
+const ONE_IN: usize = 10;
+
+impl Places {
+    pub fn of(at_once: usize) -> Self {
+        let others = (at_once / 5).max(1);
+        Self {
+            by_clock: at_once.saturating_sub(others).max(1),
+            others,
+        }
+    }
+
+    /// How many letters go at this moment that were never tried, and how many that failed before. A letter
+    /// can take two seconds, so half of the places are used at each. Where that is less than ten, the second
+    /// kind has its place not at every moment.
+    fn at(self, beat: u64) -> (usize, usize) {
+        let all = (self.by_clock / 2).max(1);
+        let until = |beat: usize| all.saturating_mul(beat) / ONE_IN;
+        let beat = usize::try_from(beat).unwrap_or_default() % ONE_IN;
+        let again = until(beat + 1) - until(beat);
+        (all - again, again)
+    }
+}
+
 /// What this copy has begun and not finished.
-#[derive(Default)]
 struct UnderWay {
     /// Each with when it was begun.
     jobs: HashMap<Id, (Job, OffsetDateTime)>,
@@ -203,9 +237,12 @@ async fn note(store: &Store, told: &mut Told) {
     }
 }
 
-pub async fn keep_doing(with: Arc<With>) {
+pub async fn keep_doing(with: Arc<With>, places: Places) {
     let mut tasks = JoinSet::new();
-    let mut under_way = UnderWay::default();
+    let mut under_way = UnderWay {
+        jobs: HashMap::new(),
+        doing: Doing::with_letters(places.others),
+    };
     let mut told = Told::default();
     let mut noted: Option<Instant> = None;
     loop {
@@ -401,8 +438,37 @@ mod tests {
                 kind: "send_mail".to_owned(),
                 share: place.to_owned(),
                 is_failing: false,
+                is_our_mail: false,
             },
         }
+    }
+
+    #[test]
+    fn letters_have_no_more_places_than_the_mail_server_gives() {
+        for at_once in 2..=1000 {
+            let places = Places::of(at_once);
+            let mut again_in_ten = 0;
+            for beat in 1..=10 {
+                let (new, again) = places.at(beat);
+                again_in_ten += again;
+                // What goes at one moment, and with that of the one before where there are enough.
+                assert!(new + again + places.others <= at_once, "{at_once}");
+                assert!(at_once < 3 || 2 * (new + again) + places.others <= at_once + 1);
+            }
+            assert!(again_in_ten >= 1 && places.others >= 1, "{at_once}");
+        }
+        assert_eq!(
+            Places::of(50),
+            Places {
+                by_clock: 40,
+                others: 10
+            }
+        );
+        assert_eq!(Places::of(50).at(7), (18, 2));
+        // With one place each second, every tenth is for a letter that failed before.
+        let places = Places::of(2);
+        let again = (0..20).filter(|beat| places.at(*beat) == (0, 1)).count();
+        assert_eq!(again, 2);
     }
 
     #[test]

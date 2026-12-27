@@ -87,8 +87,27 @@ struct Seen {
     letters: Mutex<Vec<Letter>>,
     given: AtomicUsize,
     connections: AtomicUsize,
+    open: AtomicUsize,
+    most_open: AtomicUsize,
     logins: AtomicUsize,
     resumed: AtomicUsize,
+}
+
+/// A connection, for as long as it is open.
+struct Open(Arc<Seen>);
+
+impl Open {
+    fn one_more(seen: &Arc<Seen>) -> Self {
+        let open = seen.open.fetch_add(1, Ordering::SeqCst) + 1;
+        seen.most_open.fetch_max(open, Ordering::SeqCst);
+        Self(seen.clone())
+    }
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        self.0.open.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl Seen {
@@ -130,6 +149,7 @@ impl TestServer {
                 let (seen, acceptor) = (all.clone(), acceptor.clone());
                 let answers = *now.lock().unwrap();
                 tokio::spawn(async move {
+                    let _open = Open::one_more(&seen);
                     let all = seen.clone();
                     let mut talk = Talk::new(seen, answers);
                     match (security, acceptor) {
@@ -181,6 +201,11 @@ impl TestServer {
 
     pub fn connections(&self) -> usize {
         self.seen.connections.load(Ordering::SeqCst)
+    }
+
+    /// The most connections that it ever had at once.
+    pub fn most_open(&self) -> usize {
+        self.seen.most_open.load(Ordering::SeqCst)
     }
 
     /// How many times TLS was begun with what was kept of an earlier connection.

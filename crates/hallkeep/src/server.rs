@@ -105,7 +105,7 @@ pub fn router(
     );
     let apps = hallkeep_oidc::routes(store.with_patience(PAGE_PATIENCE), Drawn, keys.clone());
     let front_check = hallkeep_front_check::routes(store.with_patience(PAGE_PATIENCE), keys, Drawn);
-    let console = hallkeep_console::routes(store.with_patience(PAGE_PATIENCE));
+    let console = hallkeep_console::routes(store.with_patience(PAGE_PATIENCE), Drawn);
     let all = health
         .merge(pages)
         .merge(apps)

@@ -72,6 +72,8 @@ pub struct Server {
     pub proxies: Option<&'static str>,
     /// How many threads answer requests, in place of one for each processor.
     pub threads: Option<u8>,
+    /// How many letters may be on their way at once, in place of the usual number.
+    pub letters_at_once: Option<u16>,
     process: Option<Child>,
     log: Arc<Mutex<String>>,
 }
@@ -152,6 +154,7 @@ impl Server {
             mail,
             proxies: None,
             threads: None,
+            letters_at_once: None,
             process: None,
             log: Arc::default(),
         };
@@ -174,6 +177,9 @@ impl Server {
         }
         if let Some(proxies) = self.proxies {
             command.env("HALLKEEP_PROXIES", proxies);
+        }
+        if let Some(letters) = self.letters_at_once {
+            command.env("HALLKEEP_LETTERS_AT_ONCE", letters.to_string());
         }
         if let Some(threads) = self.threads {
             command.env("TOKIO_WORKER_THREADS", threads.to_string());
