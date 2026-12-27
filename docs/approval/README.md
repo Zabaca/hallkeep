@@ -40,9 +40,9 @@ The last one counts all agents of the organization together, over a day. Ten peo
 
 An app that nobody was ever given can be set up without a yes.
 
-Somebody else has to say yes to a recovery than the person whom it lets back in: it says that you know them, and nobody can say that of themselves.
+Nobody says yes to a recovery of their own, also when nobody else is there to: a yes says that you know them, and nobody can say that of themselves.
 
-It is the same whether the agent uses the command, the API or a configuration file. A plan waits as a whole when one line of it does.
+It is the same whether the agent uses the command, the API, a configuration file or [MCP](../mcp/README.md). A plan waits as a whole when one line of it does.
 
 Everything else is done at once, and `hallkeep audit` names the agent and the person its key goes back to.
 
@@ -52,7 +52,7 @@ The command ends with exit code 9 and prints a link. Nothing was done yet, and n
 
 **Invitations.** An agent invites people at once, also without a mail server. It is not handed the link then: the answer says that nobody has it yet. It asks for the link with `--hand-me-the-link`, which waits until a person allows it, and passes it on then. With a mail server the link goes out by itself.
 
-A configuration file waits once. When the agent plans and applies the same file again, the new plan takes the place of the one that waits.
+A configuration file waits once. When the agent plans and applies the same file again, the new plan takes the place of the one that waits. Plans of an AI model are for once and wait beside each other, and the same one again asks nobody twice. A plan says beforehand that it will wait, or that it may.
 
 A new key is printed right away, and works once a person has allowed it.
 
@@ -62,7 +62,8 @@ The link opens a page that says in plain words who asks, for whom, and what woul
 
 - Say yes only to what you expect. The agent may have read something that talked it into this. Names on the page were written by others, and stand in quotes. An agent may rename things, so the page also says where an app leads, how many people have it, and what it was called in the last 30 days. Of a person it says since when they belong here, who invited them, whether they have shown that the address is theirs, and whether somebody else with that name is here or has just left. Whoever gets a role is told by themselves, however many they are.
 - When something has changed since the page was opened, nothing is done, and the page shows what would happen now.
-- Whoever the agent works for may say yes too, when their role is high enough: they could make the change themselves. They can always say no.
+- Whoever the agent works for may say yes too, when their role is high enough: they could make the change themselves. They can always say no, unless it is about them.
+- Nobody answers what is about themselves, neither with a yes nor with a no: that they leave, a role that they get or lose, access that is taken from them or a group that they are taken out of, their address, a recovery for them. Where many lose something at once, as when an app is turned off, any of them may answer. Somebody else does. When there is nobody else who can, they do, as they could by hand. A recovery of their own is the one thing that they never say yes to. An admin can still end any agent, and what it asked for ends with it. When that was about themselves, the page says so to whoever opens it and leads to doing it by hand.
 - When it can no longer be done, because somebody left or did it already, your yes says so, and it waits no longer.
 - What another version of Hallkeep wrote down and this one cannot show can only be refused.
 

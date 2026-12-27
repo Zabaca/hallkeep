@@ -6,6 +6,7 @@ use std::path::Path;
 use clap::Args;
 use serde_json::{Map, Value, json};
 
+use crate::approvals::Approvals;
 use crate::commands::{
     AccessCommand, AccessToRemove, AppCommand, AppToChange, AuditFilter, Command, GroupCommand,
     KeyCommand, KeyToCreate, PersonCommand, ProfileCommand,
@@ -15,7 +16,7 @@ use crate::problem::{Exit, Problem, with_commands};
 use crate::profiles::{Profile, Profiles};
 use crate::server::{Ask, Server};
 use crate::shown::{flag, items, joined, pairs, table, text, time};
-use crate::{approvals, asking, config_files, explain, front_check, organization, people};
+use crate::{approvals, asking, config_files, explain, front_check, mcp, organization, people};
 
 pub(crate) const ALL: usize = usize::MAX;
 
@@ -47,6 +48,9 @@ pub async fn run<M: Args>(
         profile(place, command, variable, &profiles).await?
     } else if let Command::ConfigFiles(command) = command {
         config_files::run(command, variable, &profiles).await?
+    } else if let Command::Approvals(Approvals::Mcp { .. }) = command {
+        let server = Server::meet(&place.find(variable, &profiles)?).await?;
+        return mcp::run(server).await.map(|()| String::new());
     } else {
         let server = Server::meet(&place.find(variable, &profiles)?).await?;
         let mut said = ask(&server, command).await;
@@ -1047,6 +1051,7 @@ async fn key<M: Args>(server: &Server, command: &KeyCommand<M>) -> Done {
                         text(key, "/role"),
                         does(key),
                         text(key, "/state"),
+                        time(key, "/created_at"),
                         time(key, "/expires_at"),
                         used.filter(|used| !used.is_empty())
                             .unwrap_or_else(|| "never".to_owned()),
@@ -1059,6 +1064,7 @@ async fn key<M: Args>(server: &Server, command: &KeyCommand<M>) -> Done {
                     "ROLE",
                     "DOES",
                     "STATE",
+                    "SINCE",
                     "UNTIL",
                     "LAST USED",
                     "MADE BY",

@@ -5,10 +5,10 @@ use std::mem::discriminant;
 use std::time::Duration;
 
 use hallkeep_core::{
-    AccessId, Acting, Actor, AppId, Effort, Event, GrantThere, GroupId, Holder, KeyId, MOST_PLANS,
-    Mark, MembershipId, Mention, Named, NamesThen, NotAllowed, PLAN_LASTS, Permission, Plan,
-    PlanFailure, PlanId, Planned, Plans, Pointed, Ref, RoleId, SettingsChange, Setup, Step, Tells,
-    Thing, Through, Wanted, work_out,
+    AccessId, Acting, Actor, AppId, ApprovalFailure, Effort, Event, Failure, GrantThere, GroupId,
+    Holder, KeyId, MOST_PLANS, Mark, MembershipId, Mention, Named, NamesThen, NotAllowed,
+    PLAN_LASTS, Permission, Plan, PlanFailure, PlanId, Planned, Plans, Pointed, Ref, Role, RoleId,
+    SettingsChange, Setup, Step, Tells, Thing, Through, Wanted, work_out,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -46,10 +46,10 @@ impl Plans for Store {
             Ok((tx, (rows, names)))
         });
         let (rows, names) = read.await?;
-        let wanted = wanted.clone();
+        let asked = wanted.clone();
         let (mut effort, _waits) = Effort::within(WORKS_LONGEST);
         let made = apart(move || {
-            let mut planned = work_out(&rows.read()?, &wanted, now, &mut effort)?;
+            let mut planned = work_out(&rows.read()?, &asked, now, &mut effort)?;
             planned.tells.names = match &names {
                 None => NamesThen::New,
                 Some(names) if *names == planned.named => NamesThen::Same,
@@ -60,21 +60,26 @@ impl Plans for Store {
             named.retain(|one| !names.as_ref().is_some_and(|names| names.contains(one)));
             let plan = Plan {
                 id: PlanId::new(),
-                file: wanted.file.clone(),
+                file: asked.file.clone(),
+                once: asked.once,
                 tells: planned.tells,
                 created_at: now,
                 expires_at: now + PLAN_LASTS,
                 applied_at: None,
             };
-            let (wanted, tells) = (json(&wanted)?, json(&plan.tells)?);
-            Ok((plan, planned.seen, named, wanted, tells))
+            let (asked, tells) = (json(&asked)?, json(&plan.tells)?);
+            Ok((plan, planned.seen, named, asked, tells))
         });
-        let (plan, seen, named, wanted, tells) = &made.await?;
+        let (plan, seen, named, saved, tells) = &made.await?;
+        let is_a_files = !wanted.once;
         self.read(by, |mut tx| async move {
-            tx.save_plan(by, plan, wanted, tells, seen).await?;
-            tx.save_planned(&plan.file, named, now).await?;
+            tx.save_plan(by, plan, saved, tells, seen).await?;
+            if is_a_files {
+                tx.save_planned(&plan.file, named, now).await?;
+            }
             // The file says nothing any more that is not so, and neither does what waits of it.
-            if plan.tells.changes.is_empty() && matches!(by.actor(), Actor::Agent(_)) {
+            if is_a_files && plan.tells.changes.is_empty() && matches!(by.actor(), Actor::Agent(_))
+            {
                 tx.drop_older_plans(plan.id).await?;
             }
             Ok((tx, ()))
@@ -94,6 +99,81 @@ impl Plans for Store {
     }
 
     async fn apply_plan(&self, by: &Acting, id: PlanId, now: OffsetDateTime) -> Result<Plan> {
+        self.apply_or_try(by, id, now, false).await
+    }
+
+    async fn would_wait(
+        &self,
+        by: &Acting,
+        id: PlanId,
+        now: OffsetDateTime,
+    ) -> Result<Option<Role>> {
+        match self.apply_or_try(by, id, now, true).await {
+            Err(Error::Management(Failure::Approval(ApprovalFailure::Waits(asked)))) => {
+                Ok(Some(asked.needs))
+            }
+            Err(Error::Refused { state }) if state == UNDONE => Ok(None),
+            Err(Error::NotAllowed(_) | Error::Management(_)) => Ok(None),
+            Err(error) => Err(error),
+            Ok(_) => Ok(None),
+        }
+    }
+
+    async fn set_by(&self, by: &Acting, what: &Pointed) -> Result<Option<String>> {
+        // Asked before each change, also before one that keeps somebody out, so no list is waited for.
+        self.about_caller(by, |mut tx| async move {
+            let file = tx.set_by(what).await?;
+            Ok((tx, file))
+        })
+        .await
+    }
+}
+
+/// What a plan that is only tried ends with once it was done and judged, so that nothing of it is saved.
+const UNDONE: &str = "undone";
+
+impl Store {
+    /// Whether nothing of the file is left to do as things are now, whoever did it and whatever was undone since.
+    /// It is worked out again, as when it is applied. Not so either when the file fits no more, or is not kept.
+    pub(crate) async fn leaves_nothing(&self, by: &Acting, plan: PlanId) -> Result<bool> {
+        let read = self.read_one_moment(by, |mut tx| async move {
+            let wanted = tx.wanted(plan).await?;
+            let rows = match wanted {
+                Some(_) => Some(tx.setup_rows().await?),
+                None => None,
+            };
+            Ok((tx, wanted.zip(rows)))
+        });
+        let Some((wanted, rows)) = read.await? else {
+            return Ok(false);
+        };
+        let (mut effort, _waits) = Effort::within(WORKS_LONGEST);
+        let work = move || {
+            let wanted = read_json(&wanted)?;
+            match work_out(
+                &rows.read()?,
+                &wanted,
+                OffsetDateTime::now_utc(),
+                &mut effort,
+            ) {
+                Ok(planned) => Ok(planned.tells.is_nothing()),
+                // Then nobody knows, and it can be tried again.
+                Err(why @ (PlanFailure::TooLong | PlanFailure::TakesTooLong { .. })) => {
+                    Err(why.into())
+                }
+                Err(_) => Ok(false),
+            }
+        };
+        apart(work).await
+    }
+
+    async fn apply_or_try(
+        &self,
+        by: &Acting,
+        id: PlanId,
+        now: OffsetDateTime,
+        only_tried: bool,
+    ) -> Result<Plan> {
         let now = now.truncate_to_microsecond();
         let plan = self.plan(by, id, now).await?;
         let permission = Permission::ChangeOrganization;
@@ -124,6 +204,9 @@ impl Plans for Store {
             let differs = |at: &&String| seen.get(*at) != is.get(*at);
             let names: BTreeSet<_> = seen.keys().chain(is.keys()).filter(differs).collect();
             if !names.is_empty() || planned.tells != tells {
+                if tx.is_allowed() && planned.tells.is_nothing() {
+                    return Err(ApprovalFailure::DoneAlready.into());
+                }
                 let names = names.into_iter().cloned().collect();
                 return Err(PlanFailure::Changed(names).into());
             }
@@ -142,16 +225,22 @@ impl Plans for Store {
                     tx = work.run(tx, run).await?;
                 }
             }
-            tx.save_marks(&wanted, &marks).await?;
-            tx.save_named(&wanted.file, &named).await?;
-            if let Some(file) = &wanted.takes_over {
-                tx.forget_file(file).await?;
-            }
-            let event = Event::PlanApplied {
-                plan: id,
-                file: wanted.file,
+            let file = if wanted.once {
+                String::new()
+            } else {
+                tx.save_marks(&wanted, &marks).await?;
+                tx.save_named(&wanted.file, &named).await?;
+                if let Some(file) = &wanted.takes_over {
+                    tx.forget_file(file).await?;
+                }
+                wanted.file
             };
+            let event = Event::PlanApplied { plan: id, file };
             tx.record(by.actor(), &event).await?;
+            if only_tried {
+                tx.weigh().await?;
+                return Err(broken(UNDONE));
+            }
             let tells = Tells { made, ..tells };
             tx.plan_applied(id, &tells, now).await?;
             Ok((tx, tells, Ended::all(work.ended)))
@@ -172,15 +261,6 @@ impl Plans for Store {
             applied_at: Some(now),
             ..plan
         })
-    }
-
-    async fn set_by(&self, by: &Acting, what: &Pointed) -> Result<Option<String>> {
-        // Asked before each change, also before one that keeps somebody out, so no list is waited for.
-        self.about_caller(by, |mut tx| async move {
-            let file = tx.set_by(what).await?;
-            Ok((tx, file))
-        })
-        .await
     }
 }
 
@@ -743,8 +823,8 @@ impl Tx<InOrganization> {
         .await?;
         sqlx::query(
             "INSERT INTO plans (organization_id, actor_id, id, file, wanted, seen, changes,
-                created_at, expires_at)
-            VALUES ($1, $2, $3, $4, $5::text::jsonb, $6, $7::text::jsonb, $8, $9)",
+                created_at, expires_at, once)
+            VALUES ($1, $2, $3, $4, $5::text::jsonb, $6, $7::text::jsonb, $8, $9, $10)",
         )
         .bind(self.organization())
         .bind(actor)
@@ -755,6 +835,7 @@ impl Tx<InOrganization> {
         .bind(tells)
         .bind(plan.created_at)
         .bind(plan.expires_at)
+        .bind(plan.once)
         .execute(self.connection())
         .await?;
         Ok(())
@@ -764,7 +845,7 @@ impl Tx<InOrganization> {
     /// when it is another organization's.
     async fn plan(&mut self, id: PlanId, now: OffsetDateTime) -> Result<(Plan, String)> {
         let row = sqlx::query(
-            "SELECT file, changes::text, created_at, used_at,
+            "SELECT file, once, changes::text, created_at, used_at,
                 greatest(expires_at, waits_until) AS expires_at FROM plans
             WHERE organization_id = $1 AND id = $2 AND greatest(expires_at, waits_until) > $3",
         )
@@ -777,6 +858,7 @@ impl Tx<InOrganization> {
         let plan = Plan {
             id,
             file: row.try_get("file")?,
+            once: row.try_get("once")?,
             tells: Tells::default(),
             created_at: row.try_get("created_at")?,
             expires_at: row.try_get("expires_at")?,
@@ -809,10 +891,32 @@ impl Tx<InOrganization> {
         })
     }
 
-    /// What is new in what it tells is what was made.
+    async fn wanted(&mut self, plan: PlanId) -> Result<Option<String>> {
+        let wanted = sqlx::query_scalar(
+            "SELECT wanted::text FROM plans WHERE organization_id = $1 AND id = $2 AND wanted IS NOT NULL",
+        );
+        let wanted = wanted.bind(self.organization()).bind(plan.as_uuid());
+        Ok(wanted.fetch_optional(self.connection()).await?)
+    }
+
+    /// Nobody asks any more whether something of it is left to do.
+    pub(crate) async fn forget_applied(&mut self, plan: PlanId) -> Result<()> {
+        sqlx::query(
+            "UPDATE plans SET wanted = NULL
+            WHERE organization_id = $1 AND id = $2 AND used_at IS NOT NULL",
+        )
+        .bind(self.organization())
+        .bind(plan.as_uuid())
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
+    /// What is new in what it tells is what was made. What was asked for is kept only while somebody is still
+    /// asked for a yes to it, who has to be told whether anything of it is left to do.
     async fn plan_applied(&mut self, id: PlanId, tells: &Tells, now: OffsetDateTime) -> Result<()> {
         sqlx::query(
-            "UPDATE plans SET used_at = $3, wanted = NULL,
+            "UPDATE plans SET used_at = $3, wanted = CASE WHEN waits_until > $3 AND NOT $5 THEN wanted END,
                 changes = changes || jsonb_build_object('made', $4::jsonb)
             WHERE organization_id = $1 AND id = $2",
         )
@@ -820,6 +924,7 @@ impl Tx<InOrganization> {
         .bind(id.as_uuid())
         .bind(now)
         .bind(Json(&tells.made))
+        .bind(self.is_allowed())
         .execute(self.connection())
         .await?;
         Ok(())

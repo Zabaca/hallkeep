@@ -74,6 +74,8 @@ pub(crate) fn asked_for(risk: Risk) -> Asked {
         known: Vec::new(),
         unchanged: 0,
         not_known: 0,
+        alone_at: Vec::new(),
+        about: BTreeSet::new(),
         file: None,
         all: 1,
         seen: "seen".to_owned(),
@@ -1035,6 +1037,124 @@ async fn whoever_an_agent_works_for_answers_as_anyone_with_their_role() {
     assert_eq!(no.state, ApprovalState::Refused);
 }
 
+/// Refusal R26. Whoever a change is about answers it neither with a yes nor with a no, also when the agent
+/// works for them, as long as somebody else can. Otherwise they do what they could do by hand.
+#[tokio::test]
+async fn whoever_a_change_is_about_does_not_answer_it() {
+    let fixture = Fixture::create().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let boss = owner(&fixture).await;
+    let kim = a.admin.membership;
+    let admin = inside(store, a, &a.admin).await;
+    let theirs = key_for("theirs", Role::Admin, 5);
+    store.add_key(&admin, &theirs, None, now()).await.unwrap();
+    let agents = [owners_agent(&fixture, "ops", 1).await, with(store, 5).await];
+    let another = hallkeep_core::MemberChange {
+        address: Some("kim-now@example.com".to_owned()),
+        ..hallkeep_core::MemberChange::default()
+    };
+    for agent in &agents {
+        for asked in [
+            waits(store.end_membership(agent, kim, now()).await),
+            waits(store.take_role(agent, kim, Role::Admin).await),
+            waits(store.change_person(agent, kim, None, &another).await),
+        ] {
+            assert_eq!(asked.about(), [kim].into());
+            let new = to_ask(asked.clone());
+            let approval = store.ask(agent, &new, now()).await.unwrap();
+            let is_theirs = approval
+                .on_word_of
+                .as_ref()
+                .is_some_and(|word| word.id == kim);
+            let may = if is_theirs {
+                MayAllow::AboutThemselves
+            } else {
+                MayAllow::Nobody
+            };
+            assert_eq!(approval.may_allow, may);
+            let about = || refused(ApprovalFailure::AboutThemselves);
+            let id = approval.id;
+            assert_eq!(store.may_allow(&admin, id).await, Err(about()));
+            let no = store.refuse(&admin, id, now()).await;
+            assert_eq!(no.map(drop), Err(about()));
+            let yes = store.with_yes(Yes {
+                approval: id,
+                by: admin.clone(),
+                seen: asked.seen,
+            });
+            let yes = yes.end_membership(agent, kim, now()).await;
+            assert_eq!(yes.map(drop), Err(about()));
+            assert_eq!(store.may_allow(&boss, id).await, Ok(()));
+            store.refuse(&boss, id, now()).await.unwrap();
+        }
+    }
+    // With nobody else who could, they may. Somebody who is disabled is nobody else.
+    let asked = waits(store.change_person(&agents[1], kim, None, &another).await);
+    let new = to_ask(asked);
+    let id = store.ask(&agents[1], &new, now()).await.unwrap().id;
+    let alone = format!(
+        "UPDATE people SET disabled_at = now() WHERE id <> '{}'",
+        a.admin.person.as_uuid()
+    );
+    fixture.database.run(alone).await;
+    assert_eq!(store.may_allow(&admin, id).await, Ok(()));
+    store.refuse(&admin, id, now()).await.unwrap();
+}
+
+/// The same for access and a place in a group that they lose, which wait once agents took something from ten
+/// that day. In a plan that is not among what is shown, and holds all the same. Who loses something with a
+/// crowd may answer, or nobody could where an app is everybody's.
+#[tokio::test]
+async fn whoever_loses_something_by_name_does_not_answer_it() {
+    let fixture = Fixture::create().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    fixture.database.run("TRUNCATE managed").await;
+    let boss = owner(&fixture).await;
+    let kim = a.admin.membership;
+    let admin = inside(store, a, &a.admin).await;
+    let agent = owners_agent(&fixture, "ops", 1).await;
+    let (crowd, members) = a_crowd(&fixture, 10).await;
+    let operator = Acting::operator(a.organization);
+    let crowd = Ref::Id(crowd);
+    store.add_to_group(&operator, &crowd, kim).await.unwrap();
+    fixture
+        .database
+        .run(format!(
+            "DELETE FROM access WHERE membership_id = '{kim}';
+            DELETE FROM group_members WHERE membership_id = '{kim}' AND group_id = '{}'",
+            a.group
+        ))
+        .await;
+    for member in &members {
+        let gone = store.remove_from_group(&agent, &crowd, *member).await;
+        gone.unwrap();
+    }
+    let out = waits(store.remove_from_group(&agent, &crowd, kim).await);
+    let file = hallkeep_core::Wanted {
+        file: "small.toml".to_owned(),
+        allow_remove: true,
+        groups: vec![hallkeep_core::WantedGroup {
+            name: "crowd".to_owned(),
+            members: Some(Vec::new()),
+            ..hallkeep_core::WantedGroup::default()
+        }],
+        ..hallkeep_core::Wanted::default()
+    };
+    let plan = store.make_plan(&agent, &file, now()).await.unwrap();
+    let plan = waits(store.apply_plan(&agent, plan.id, now()).await);
+    assert!(plan.events.is_empty(), "{:?}", plan.events);
+    let app = waits(store.remove_group(&agent, &crowd).await);
+    for (asked, is_about) in [(out, true), (plan, true), (app, false)] {
+        assert_eq!(asked.about().contains(&kim), is_about);
+        let approval = store.ask(&agent, &to_ask(asked), now()).await.unwrap().id;
+        let may = store.may_allow(&admin, approval).await;
+        let about = refused(ApprovalFailure::AboutThemselves);
+        assert_eq!(may, if is_about { Err(about) } else { Ok(()) });
+        assert_eq!(store.may_allow(&boss, approval).await, Ok(()));
+        store.refuse(&boss, approval, now()).await.unwrap();
+    }
+}
+
 /// Refusal: a yes to what one key asked for is used with another one, of the same agent or of another.
 #[tokio::test]
 async fn a_yes_is_for_the_key_that_asked() {
@@ -1569,7 +1689,10 @@ async fn an_agent_that_asks_again_waits_once_and_no_agent_floods_the_page() {
     let request = store.request_that_waits(&person, another.id, now()).await;
     assert_eq!(request.unwrap().0, b"anew");
     // What is outdated waits no more, and nobody can answer it.
-    store.outdate(&person, another.id).await.unwrap();
+    store
+        .outdate(&person, another.id, Over::Changed)
+        .await
+        .unwrap();
     let found = store.approval(&person, another.id, now()).await.unwrap();
     assert_eq!(found.state, ApprovalState::Outdated);
     let no = store.refuse(&person, another.id, now()).await;
@@ -2646,15 +2769,17 @@ async fn a_page_of_agents_goes_through_the_keys_once() {
             SELECT md5('agent' || n)::uuid, organization_id, 'many-' || n, role_id
             FROM agents, generate_series(1, {AGENTS}) n
             WHERE organization_id = '{own}' AND name = 'ops-agent';
-        INSERT INTO keys (id, organization_id, agent_id, hash, expires_at)
+        INSERT INTO keys (id, organization_id, agent_id, hash, expires_at, made_by_agent)
             SELECT gen_random_uuid(), '{own}', md5('agent' || n)::uuid,
-                sha256((n || ' ' || k)::bytea), now() + interval '1 day'
+                sha256((n || ' ' || k)::bytea), now() + interval '1 day',
+                CASE WHEN k > 1 THEN md5('agent' || n)::uuid END
             FROM generate_series(1, {AGENTS}) n, generate_series(1, {KEYS}) k"
     );
     fixture.database.run(many).await;
     for (rows, pages, of_indexes) in [(0, 0, 2), (0, 1, 1), (3, 500, 1), (1000, 5000, 5000)] {
         fixture.count_as(rows, pages, of_indexes).await;
         let before = fixture.all_read_of("keys").await;
+        let makers = fixture.all_read_of("agents").await;
         let page = Page {
             after: None,
             limit: 20,
@@ -2664,7 +2789,10 @@ async fn a_page_of_agents_goes_through_the_keys_once() {
         assert_eq!(found.unwrap().items.len(), 20);
         let read = fixture.all_read_of("keys").await - before;
         let case = format!("{rows} rows on {pages} pages, {of_indexes} of indexes");
-        eprintln!("{case}: {read}");
+        // Each key has its agent and the one that made it, which can have ended.
+        let makers = fixture.all_read_of("agents").await - makers;
+        eprintln!("{case}: {read}, and {makers} of agents");
         assert!(read < 5 * AGENTS * KEYS, "{case}: {read}");
+        assert!(makers < 5 * AGENTS * KEYS, "{case}: {makers} of agents");
     }
 }

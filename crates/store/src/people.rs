@@ -67,6 +67,7 @@ macro_rules! members_like {
         AND ($3::uuid IS NULL OR EXISTS (SELECT FROM group_members i
             WHERE i.organization_id = $1 AND i.group_id = $3 AND i.membership_id = m.id))
         AND ($4 OR m.ended_at IS NULL)
+        AND ($7::text IS NULL OR m.name_here = name_here($1, $7))
         AND ",
             is_called!("$5", "$6")
         )
@@ -537,14 +538,15 @@ impl Tx<InOrganization> {
         .bind(filter.ended)
         .bind(looked.typed)
         .bind(&looked.plain)
+        .bind(&filter.called)
         .fetch_one(self.connection())
         .await?;
         let after = page.after.as_ref();
         let rows = sqlx::query(select_members!(
             "AND ",
             members_like!(),
-            " AND ($7::text IS NULL OR (m.name_key, m.address_key, m.id) > ($7, $8, $9))
-            ORDER BY m.name_key, m.address_key, m.id LIMIT $10"
+            " AND ($8::text IS NULL OR (m.name_key, m.address_key, m.id) > ($8, $9, $10))
+            ORDER BY m.name_key, m.address_key, m.id LIMIT $11"
         ))
         .bind(self.organization())
         .bind(&filter.address)
@@ -552,6 +554,7 @@ impl Tx<InOrganization> {
         .bind(filter.ended)
         .bind(looked.typed)
         .bind(&looked.plain)
+        .bind(&filter.called)
         .bind(after.map(|after| &after.name))
         .bind(after.map(|after| &after.address))
         .bind(after.map(|after| after.id))
@@ -718,6 +721,7 @@ impl Tx<InOrganization> {
             organization,
             name,
             address_is_verified,
+            apps: None,
         })
     }
 }
@@ -741,7 +745,9 @@ impl Tx<AsPerson> {
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::{InvitationFilter, InvitationKind, Invitations, Management, Words};
+    use hallkeep_core::{
+        InvitationFilter, InvitationKind, Invitations, Management, Words, looks_like,
+    };
 
     use super::*;
     use crate::testing::Fixture;
@@ -769,6 +775,92 @@ mod tests {
         ] {
             let sql = format!("SELECT name_key('{}')", name.replace('\'', "''"));
             assert_eq!(fixture.database.value(sql).await, key, "{name}");
+        }
+    }
+
+    /// Every letter that `core` knows to be drawn like a plain one is that one here too.
+    #[tokio::test]
+    async fn a_name_is_read_with_the_plain_letters_that_its_own_look_like() {
+        let fixture = Fixture::create().await;
+        // As small letters two of them are drawn like others, and the third is written for an s.
+        let others = ['\u{39d}', '\u{3a5}', '\u{17f}'];
+        let alike = (char::MIN..=char::MAX)
+            .filter(|letter| !letter.is_ascii() && !others.contains(letter))
+            .filter_map(|letter| Some((letter, looks_like(letter)?)));
+        let (letters, plain): (Vec<_>, Vec<_>) = alike
+            .map(|(letter, plain)| (letter.to_string(), plain.to_string()))
+            .unzip();
+        assert!(letters.len() > 150, "{}", letters.len());
+        let as_read = "SELECT letter FROM unnest($1::text[], $2::text[]) AS a (letter, plain)
+            WHERE hallkeep.as_read(letter) <> hallkeep.as_read(plain)";
+        let not: Vec<String> = sqlx::query_scalar(as_read)
+            .bind(letters)
+            .bind(plain)
+            .fetch_all(fixture.database.pool())
+            .await
+            .unwrap();
+        assert_eq!(not, Vec::<String>::new());
+    }
+
+    /// What `core` leaves out of a name because nobody sees it is not in the way here, and every space is one.
+    #[tokio::test]
+    async fn a_name_is_read_without_what_nobody_sees() {
+        let fixture = Fixture::create().await;
+        let read = |name: String| format!("a{name}b");
+        let unseen = ('\u{1}'..=char::MAX)
+            .filter(|one| hallkeep_core::is_unseen(*one) || one.is_control())
+            .chain([
+                '\u{e000}',
+                '\u{f8ff}',
+                '\u{fff9}',
+                '\u{f0000}',
+                '\u{10ffff}',
+            ]);
+        let (names, shown): (Vec<_>, Vec<_>) = unseen
+            .map(|one| {
+                // A joiner can do something between two letters, and does nothing between these.
+                let name = read(one.to_string());
+                let shown = hallkeep_core::title_shown(&name);
+                (name, shown)
+            })
+            .unzip();
+        assert!(names.len() > 4000, "{}", names.len());
+        let sql = "SELECT name FROM unnest($1::text[], $2::text[]) AS a (name, shown)
+            WHERE hallkeep.as_read(name) <> shown";
+        let not: Vec<String> = sqlx::query_scalar(sql)
+            .bind(names)
+            .bind(shown)
+            .fetch_all(fixture.database.pool())
+            .await
+            .unwrap();
+        assert_eq!(not, Vec::<String>::new());
+    }
+
+    /// There is one way to compare two names, and it is the stricter one: marks, capitals, letters of another
+    /// alphabet and what nobody sees make no other name of it, wherever it is asked.
+    #[tokio::test]
+    async fn two_names_that_read_the_same_are_the_same_everywhere() {
+        let fixture = Fixture::create().await;
+        let (a, store) = (&fixture.a, &fixture.store);
+        let by = Acting::operator(a.organization);
+        for name in [
+            "Eva Lind",
+            "ÉVA  LIND",
+            "Еva Lind",
+            "E\u{200b}va\u{a0}Lind",
+            "Ｅｖａ Lind",
+        ] {
+            let sql = format!(
+                "UPDATE memberships SET name = '{name}' WHERE id = '{}'",
+                a.member.membership
+            );
+            fixture.database.run(sql).await;
+            let filter = MemberFilter {
+                called: Some("Eva Lind".to_owned()),
+                ..MemberFilter::default()
+            };
+            let found = store.people(&by, &filter, &page(None, 10)).await.unwrap();
+            assert_eq!(found.items.len(), 1, "{name:?}");
         }
     }
 

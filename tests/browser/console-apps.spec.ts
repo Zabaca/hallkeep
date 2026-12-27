@@ -51,6 +51,17 @@ const offered = (page: Page, name: string) =>
     .filter({ hasText: name })
     .getByRole("button", { name: "Let in" });
 
+/** Holds back the answer to what is sent there, until what comes back is called. */
+async function holdBack(page: Page, url: RegExp, method: string): Promise<() => void> {
+  let go = () => {};
+  const gate = new Promise<void>((resolve) => (go = resolve));
+  await page.route(url, async (route) => {
+    if (route.request().method() === method) await gate;
+    await route.fallback();
+  });
+  return go;
+}
+
 /**
  * The first five minutes: add, copy, try, mend the address that was not known, try again. `see`
  * looks at each stage.
@@ -1342,6 +1353,7 @@ test("an app that shows its own address is given it, and the first try goes thro
   await expect(page.getByRole("status").filter({ hasText: "Added." })).toContainText(
     `${app.address}/login/generic_oauth`,
   );
+  await expect(field).toHaveValue("");
   const now = await ask<Made>(page, hallkeep, "GET", "/apps/metrics");
   expect(now.oidc.redirect_addresses).toEqual([
     app.address,
@@ -1445,6 +1457,44 @@ test("whoever can use an app already is not said to be nobody", async ({
   await offered(page, "Robin Vega").click();
   await page.getByRole("button", { name: "Take access away from Robin Vega" }).click();
   await expect(beside(page)).toContainText(/You gave up your own access to .*Grafana/);
+});
+
+test("the next name, typed before somebody is let in, stays when the answer comes", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, apps } = await northwind(hallkeep, page);
+  await page.goto(`${home}/apps?open=app.${apps.get("grafana")}`);
+  const find = page.getByLabel("Let someone in");
+  await find.fill("Priya");
+  const answer = await holdBack(page, /\/access$/, "POST");
+  await offered(page, "Priya Natarajan").click();
+  await find.fill("Jonas");
+  answer();
+  const who = page.getByRole("list", { name: "Who can use it", exact: true });
+  await expect(who).toContainText("Priya Natarajan");
+  await expect(find).toHaveValue("Jonas");
+});
+
+test("the next address, typed before one is added, stays when the answer comes", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  await setUp(hallkeep, page);
+  await page.goto(`${hallkeep.address}/console/northwind-dental/apps?open=new-app`);
+  const app = await App.listen("/login/generic_oauth");
+  await add(page, "Metrics", app.address);
+  const field = page.getByLabel("Does Metrics show you an address to give back");
+  await field.fill(`${app.address}/first`);
+  const answer = await holdBack(page, /\/apps\/[^/]+$/, "PATCH");
+  await page.getByRole("button", { name: "Add the address" }).click();
+  await field.fill(`${app.address}/second`);
+  answer();
+  await expect(page.getByRole("status").filter({ hasText: "Added." })).toContainText("/first");
+  await expect(field).toHaveValue(`${app.address}/second`);
+  app.stop();
 });
 
 test("that the rules allow it is not said to mean that the app is connected", async ({

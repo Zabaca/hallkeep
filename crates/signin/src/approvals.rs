@@ -11,9 +11,9 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
 use axum::{Extension, Form, Router};
 use hallkeep_core::{
-    Acting, Approval, ApprovalFailure, ApprovalFilter, ApprovalId, ApprovalState, Approves,
-    Failure, Mention, NotAllowed, NotDone, OrganizationId, Page, Permission, Role, Session, Told,
-    decide_inside,
+    Acting, Actor, Approval, ApprovalFilter, ApprovalId, ApprovalState, Approves, CanAnswer,
+    Failure, MembershipId, Mention, Named, NotAllowed, NotDone, OrganizationId, Page, Permission,
+    Role, Session, Told, decide_inside,
 };
 use serde::Deserialize;
 use time::{Duration, OffsetDateTime};
@@ -48,8 +48,8 @@ impl<S: Storage> App<S> {
         Ok(Redirect::to(&here.link(&onward("/sign-in", id, None))).into_response())
     }
 
-    /// The person in one of their organizations, when they may see there what waits.
-    async fn inside(
+    /// The person in one of their organizations, when they may read there.
+    pub async fn inside(
         &self,
         session: &Session,
         organization: OrganizationId,
@@ -61,7 +61,7 @@ impl<S: Storage> App<S> {
         Ok(by.filter(|by| by.may(Permission::Read)))
     }
 
-    async fn organizations(
+    pub async fn organizations(
         &self,
         session: &Session,
     ) -> Result<Vec<Mention<OrganizationId>>, Problem> {
@@ -143,6 +143,10 @@ async fn list<S: Storage, A: Approves>(
         let found = found.map_err(Problem::stored::<S>)?.items.into_iter();
         // One whose agent works for somebody who is disabled is listed as over.
         for approval in found.filter(|one| one.state == ApprovalState::Waits) {
+            // What is about them is not theirs to answer, unless there is nobody else.
+            if approval.can == CanAnswer::IsAboutThem {
+                continue;
+            }
             let told = approver.told(&by, &approval).await;
             waiting.push(Waiting {
                 organization: organization.title.clone(),
@@ -161,24 +165,6 @@ async fn list<S: Storage, A: Approves>(
     })
 }
 
-/// What whoever looks can do about it.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Can {
-    Answer,
-    /// Once they have signed in again.
-    SignInAgain,
-    /// The agent works for them, and their role does not reach so far.
-    OnlyRefuse,
-    /// It is a recovery of theirs, and somebody else says who they are.
-    IsAboutThem,
-    /// It cannot be shown here, so nobody can say yes to it.
-    Unreadable,
-    /// Their role does not reach that far.
-    Look,
-    /// It is over.
-    Nothing,
-}
-
 #[derive(Template)]
 #[template(path = "approval.html")]
 struct ApprovalPage {
@@ -190,8 +176,10 @@ struct ApprovalPage {
     organization: String,
     approval: Approval,
     told: Told,
-    can: Can,
+    can: CanAnswer,
     own: bool,
+    /// It is about them, and still theirs to answer: nobody else can.
+    about_them: bool,
     /// What became of the answer that was just given.
     trouble: Option<(String, String)>,
     now: OffsetDateTime,
@@ -229,6 +217,15 @@ impl ApprovalPage {
         }
     }
 
+    /// Where the console shows this person.
+    fn by_hand(&self, who: &Named<MembershipId>) -> String {
+        let organization = self.here.rsplit('/').nth(1).unwrap_or_default();
+        format!(
+            "{}/console/{organization}?open=person.{}",
+            self.frame.issuer, who.id
+        )
+    }
+
     fn asked(&self) -> String {
         ago(self.now - self.approval.created_at)
     }
@@ -240,6 +237,19 @@ impl ApprovalPage {
     fn answered(&self) -> String {
         let at = self.approval.answered_at;
         at.map_or_else(String::new, |at| ago(self.now - at))
+    }
+
+    /// Who did what was asked for before anybody answered.
+    fn done_by(&self) -> String {
+        let Some(by) = &self.approval.done_by else {
+            return "somebody".to_owned();
+        };
+        match (by.kind.as_str(), &by.name) {
+            ("agent", Some(name)) => format!("the agent \"{name}\""),
+            ("operator", _) => "whoever runs Hallkeep".to_owned(),
+            (_, Some(name)) => format!("\"{name}\""),
+            _ => "somebody".to_owned(),
+        }
     }
 
     fn answered_by(&self) -> &str {
@@ -355,25 +365,12 @@ impl<S: Storage> App<S> {
         let now = OffsetDateTime::now_utc();
         let approval = self.storage.approval(&seen.by, seen.approval, now).await;
         let approval = approval.map_err(|error| stored_or_missing::<S>(error))?;
+        let is_them = |who: &MembershipId| seen.by.actor() == Actor::Person(*who);
         let own = approval
             .on_word_of
             .as_ref()
-            .is_some_and(|word| seen.by.actor() == hallkeep_core::Actor::Person(word.id));
-        let may = self.storage.may_allow(&seen.by, seen.approval).await;
-        let can = match may.map_err(Into::into) {
-            Ok(()) | Err(Failure::Approval(ApprovalFailure::SignInAgain))
-                if !approval.asked.is_readable() =>
-            {
-                Can::Unreadable
-            }
-            Ok(()) => Can::Answer,
-            Err(Failure::Approval(ApprovalFailure::SignInAgain)) => Can::SignInAgain,
-            Err(Failure::Approval(ApprovalFailure::NoLongerWaits(_))) => Can::Nothing,
-            Err(Failure::NotAllowed(NotAllowed::OwnRecovery)) => Can::IsAboutThem,
-            Err(Failure::NotAllowed(_)) if own => Can::OnlyRefuse,
-            Err(Failure::NotAllowed(_)) => Can::Look,
-            Err(error) => return Err(failed(error)),
-        };
+            .is_some_and(|word| is_them(&word.id));
+        let about_them = approval.asked.about().iter().any(is_them);
         let told = approver.told(&seen.by, &approval).await;
         let told = told.unwrap_or_else(|not| Told {
             title: "Change something".to_owned(),
@@ -388,10 +385,11 @@ impl<S: Storage> App<S> {
             here: here.link(&path),
             console: here.link(&format!("/console/{}", seen.organization.name)),
             organization: seen.organization.title,
+            can: approval.can,
             approval,
             told,
-            can,
             own,
+            about_them,
             trouble,
             now,
         })

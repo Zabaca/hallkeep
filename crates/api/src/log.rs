@@ -8,9 +8,9 @@ use axum::http::Method;
 use futures_util::stream;
 use hallkeep_core::{
     Actor, AppId, ApprovalId, Change, CodesGone, EmailTold, Entry, EntryFilter, EntryId, Event,
-    GroupId, Holder, KeyId, Listed, MembershipId, Mention, Named, NotAllowed, OrganizationId, Page,
-    Permission, PlanId, Proven, RequestFault, SecondStep, SignInRefusal, Thing, Through, ToldApp,
-    decide_inside,
+    Gravest, GroupId, Holder, KeyId, Listed, MembershipId, Mention, Named, NotAllowed,
+    OrganizationId, Page, Permission, PlanId, Proven, RequestFault, SecondStep, SignInRefusal,
+    Thing, Through, ToldApp, decide_inside,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -21,9 +21,11 @@ use utoipa::openapi::schema::{Object, Schema, Type};
 use uuid::Uuid;
 
 use crate::Storage;
+use crate::approvals::words;
 use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::{Fields, Read, each, text, wrong};
+use crate::plans::words::count;
 use crate::problem::{Code, Problem};
 use crate::route::{Answer, Call, Parameter, Route, Takes, an_id, page};
 use crate::shown::{ActorKind, ActorShown, List, RoleShown, Short, Who};
@@ -297,11 +299,17 @@ pub struct Details {
     #[schema(nullable = false)]
     file: Option<String>,
     // 17
+    /// The address by which a program is known that a person let in as an agent.
+    #[schema(nullable = false, example = "https://agent.example.com/client.json")]
+    client_id: Option<String>,
     /// The id of the approval, and what was answered.
     #[schema(nullable = false)]
     approval: Option<Uuid>,
     #[schema(nullable = false)]
     approved: Option<bool>,
+    /// How many more things an agent asked for at once than the one that is told of here.
+    #[schema(nullable = false)]
+    more: Option<usize>,
     // 32b
     /// The certificate that an organization signs with for SAML from then on: SHA-256 over it.
     #[schema(nullable = false, example = "3F:0A:99")]
@@ -378,17 +386,12 @@ pub struct Changed {
 impl From<Entry> for EntryShown {
     fn from(entry: Entry) -> Self {
         let mut details = serde_json::from_str(&entry.details).unwrap_or_else(|_| json!({}));
-        let kind = match entry.actor.kind.as_str() {
-            "agent" => ActorKind::Agent,
-            "operator" => ActorKind::Operator,
-            "system" => ActorKind::System,
-            _ => ActorKind::Person,
-        };
         if entry.kind == "app_opened" {
             tell_no_more_of_the_address(&mut details);
         }
+        let actor = ActorShown::from(entry.actor);
         let event = event(&entry.kind, &details);
-        let who = entry.actor.name.as_deref().unwrap_or(match kind {
+        let who = actor.name.as_deref().unwrap_or(match actor.kind {
             // Who it was there is not for this one to know.
             ActorKind::System
                 if matches!(
@@ -433,11 +436,7 @@ impl From<Entry> for EntryShown {
             id: entry.id.as_uuid(),
             at: entry.at,
             kind: entry.kind,
-            actor: ActorShown {
-                kind,
-                id: entry.actor.id,
-                name: entry.actor.name,
-            },
+            actor,
             details,
             reference: entry.reference,
             key: entry.word.key.map(KeyId::as_uuid),
@@ -500,6 +499,76 @@ fn fields(changes: &[Change]) -> String {
 fn with(role: &Option<String>) -> String {
     let role = role.as_ref();
     role.map_or_else(String::new, |role| format!(" with the role {role}"))
+}
+
+/// What an agent asked for, with whom or what it is about.
+fn asked_for(what: &str, about: &Gravest) -> String {
+    let Gravest {
+        member,
+        app,
+        agent,
+        address,
+        role,
+        ..
+    } = about;
+    let member = member.as_ref().map(|one| one.name.as_str());
+    let app = app.as_ref().map(|one| format!("the app {}", one.title));
+    let asked = match (what, member, address, app) {
+        ("makes_owner" | "makes_admin", Some(member), ..) => {
+            let role = role.map_or("an admin", words::a);
+            Some(format!("make {member} {role}"))
+        }
+        ("makes_owner" | "makes_admin", None, Some(address), _) => {
+            let role = role.map_or("an admin", words::a);
+            Some(format!("invite {address} as {role}"))
+        }
+        ("takes_high_role", Some(member), ..) => Some(match role {
+            Some(role) => format!("make {member} no longer {}", words::a(*role)),
+            None => format!("end the membership of {member}"),
+        }),
+        ("hands_link", _, Some(address), _) => {
+            Some(format!("be handed a link to join as {address}"))
+        }
+        ("makes_key", ..) => {
+            let agent = agent.as_ref();
+            agent.map(|agent| format!("give the agent {} a key", agent.name))
+        }
+        ("changes_sign_in_rules", ..) => Some("change how everyone signs in".to_owned()),
+        ("opens_to_others", _, _, app) => {
+            let app = app.unwrap_or_else(|| "an app".to_owned());
+            Some(format!("open {app} to another organization"))
+        }
+        ("takes_in_app", _, _, Some(app)) => {
+            Some(format!("take in {app} from another organization"))
+        }
+        ("shortens_log", ..) => Some("remove old entries of the audit log".to_owned()),
+        ("takes_from_many", ..) => about.count.map(|people| {
+            let who = count(people, "person", "people");
+            format!("take access from {who}")
+        }),
+        ("takes_from_others", ..) => Some("take access from another organization".to_owned()),
+        ("stops_sign_in", _, _, Some(app)) => Some(format!(
+            "change {app} so that nobody can sign in to it until something is changed there too"
+        )),
+        ("sends_elsewhere", _, _, Some(app)) => {
+            Some(format!("send people who open {app} elsewhere"))
+        }
+        ("changes_way_in", Some(member), Some(address), _) => {
+            Some(format!("give {member} the address {address}"))
+        }
+        ("changes_way_in", Some(member), None, _) => Some(format!("start a recovery for {member}")),
+        ("changes_mail", ..) => Some("change how letters are sent".to_owned()),
+        // From before it was written down, or by a later version.
+        _ => None,
+    };
+    let Some(asked) = asked else {
+        return format!("asked for an approval ({})", what.replace('_', " "));
+    };
+    let more = about.more.map(|more| {
+        let more = count(more, "more thing", "more things");
+        format!(", and {more}")
+    });
+    format!("asked to {asked}{}", more.unwrap_or_default())
 }
 
 /// What someone did, after their name.
@@ -631,12 +700,20 @@ pub fn did(event: &Event) -> String {
                 holder(from)
             )
         }
-        Event::AgentAdded { agent, role } => {
-            format!(
-                "added the agent {} with the role {}",
-                agent.name,
-                role.as_str()
-            )
+        Event::AgentAdded {
+            agent,
+            role,
+            client_id,
+        } => {
+            let (name, role) = (&agent.name, role.as_str());
+            match client_id {
+                Some(program) => {
+                    format!(
+                        "let in the program at {program} as the agent {name} with the role {role}"
+                    )
+                }
+                None => format!("added the agent {name} with the role {role}"),
+            }
         }
         Event::KeyMade { agent, .. } => format!("made a key for the agent {}", agent.name),
         Event::KeyEnded { agent, .. } => format!("ended a key of the agent {}", agent.name),
@@ -821,11 +898,10 @@ pub fn did(event: &Event) -> String {
             )
         }
         // 16
+        Event::PlanApplied { file, .. } if file.is_empty() => "applied a plan".to_owned(),
         Event::PlanApplied { file, .. } => format!("applied a plan from the file {file}"),
         // 17
-        Event::ApprovalAsked { what, .. } => {
-            format!("asked for an approval ({})", what.replace('_', " "))
-        }
+        Event::ApprovalAsked { what, about, .. } => asked_for(what, about),
         Event::ApprovalAnswered { approved, .. } => if *approved {
             "approved what an agent asked for"
         } else {
@@ -1148,6 +1224,46 @@ mod tests {
     use hallkeep_core::AgentId;
 
     use super::*;
+
+    /// What was written down before the log had whom it is about, or by a later version, is still told.
+    #[test]
+    fn what_an_agent_asked_for_is_told_with_what_there_is_to_tell() {
+        let told = |details: Value| did(&event("approval_asked", &details).unwrap());
+        let id = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e";
+        let ana = json!({ "id": id, "name": "Ana Duarte" });
+        for (details, says) in [
+            (
+                json!({ "approval": id, "what": "makes_admin" }),
+                "asked for an approval (makes admin)",
+            ),
+            (
+                json!({ "approval": id, "what": "of_tomorrow", "member": ana, "more": 2 }),
+                "asked for an approval (of tomorrow)",
+            ),
+            (
+                json!({ "approval": id, "what": "makes_admin", "member": ana, "role": "admin", "more": 1 }),
+                "asked to make Ana Duarte an admin, and 1 more thing",
+            ),
+            (
+                json!({ "approval": id, "what": "takes_high_role", "member": ana, "role": "owner" }),
+                "asked to make Ana Duarte no longer an owner",
+            ),
+            (
+                json!({ "approval": id, "what": "changes_way_in", "member": ana }),
+                "asked to start a recovery for Ana Duarte",
+            ),
+            (
+                json!({ "approval": id, "what": "hands_link", "address": "ana@example.com", "role": "member" }),
+                "asked to be handed a link to join as ana@example.com",
+            ),
+            (
+                json!({ "approval": id, "what": "makes_key", "agent": { "id": id, "name": "deploy" } }),
+                "asked to give the agent deploy a key",
+            ),
+        ] {
+            assert_eq!(told(details), says);
+        }
+    }
 
     /// Whether it was told or not cannot be read from what an older version wrote.
     #[test]

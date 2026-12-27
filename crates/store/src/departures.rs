@@ -2045,6 +2045,12 @@ mod tests {
             key("other", "made_by_membership", ""),
             format!("now() + interval '1 day', '{}';", a.shared.membership),
             invited("other"),
+            // The one that made it has ended, and with that it does nothing.
+            key("gone", "made_by_membership", ""),
+            format!("now() + interval '1 day', '{me}';"),
+            key("of-gone", "made_by_agent", ", goes_back_to"),
+            format!("now() + interval '1 day', md5('gone')::uuid, '{me}';"),
+            "UPDATE agents SET ended_at = now() WHERE name = 'gone';".to_owned(),
         ]
         .concat();
         fixture.database.run(sql).await;

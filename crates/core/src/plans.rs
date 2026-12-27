@@ -78,6 +78,10 @@ pub struct Wanted {
     /// on.
     #[serde(default)]
     pub let_go: bool,
+    /// Whether this is a change for once and no file's. Then nothing is written beside what it sets, a later
+    /// change by hand stays, and what a file sets is left to that file.
+    #[serde(default)]
+    pub once: bool,
     pub organization: Option<WantedOrganization>,
     pub rules: Option<WantedRules>,
     /// Who is to have which role inside Hallkeep.
@@ -688,6 +692,11 @@ impl Tells {
         self.changes.is_empty()
     }
 
+    /// Whether nothing is left to do of it, for other organizations neither.
+    pub fn is_nothing(&self) -> bool {
+        self.changes.is_empty() && self.elsewhere.is_empty()
+    }
+
     /// Why it was not done when it took too long. A plan that only takes away has no part to do first
     /// without that, so whoever has one needs to hear something else.
     pub fn took_too_long(&self) -> PlanFailure {
@@ -712,6 +721,8 @@ impl Tells {
 pub struct Plan {
     pub id: PlanId,
     pub file: String,
+    /// See [`Wanted::once`].
+    pub once: bool,
     pub tells: Tells,
     pub created_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
@@ -764,6 +775,8 @@ pub enum Misfit {
     SetByFile(String),
     /// The file says the names of this person before, by the same or another way of naming them.
     PersonTwice(String),
+    /// It would be changed for once, and the next plan of the file that sets it would change it back.
+    KeptByFile(String),
     /// There is nothing with the name before.
     NothingToRename,
     /// Both the name before and the new one are in use.
@@ -835,6 +848,16 @@ pub trait Plans: Storage {
         plan: PlanId,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Plan, Self::Error>> + Send;
+
+    /// Whether the plan would wait for a person if it were applied now, and then the least role of whoever may
+    /// allow it. It is applied for that and taken back, so nothing else can say otherwise. Nobody when
+    /// applying it would be refused, which is told then.
+    fn would_wait(
+        &self,
+        by: &Acting,
+        plan: PlanId,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Option<Role>, Self::Error>> + Send;
 
     /// Which file sets something here, if one does. An app and a group can be named by their short
     /// names.

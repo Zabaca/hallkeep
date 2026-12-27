@@ -11,7 +11,7 @@ use uuid::Uuid;
 use crate::Storage;
 use crate::caller::failed;
 use crate::description::Shape;
-use crate::fields::wrong;
+use crate::fields::{text, wrong};
 use crate::problem::Problem;
 use crate::route::{Answer, Call, Parameter, Route, Takes, a_reference, page_by_name, search};
 use crate::rules;
@@ -33,6 +33,12 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
                 name: "search",
                 what: "Only who is called something like this. Every word has to be somewhere in their name or their address, in capitals or not.",
                 example: "robin",
+                takes: Takes::Text,
+            },
+            Parameter {
+                name: "called",
+                what: "Only who has exactly this name, in capitals or not. Several people can have one name.",
+                example: "Robin Vega",
                 takes: Takes::Text,
             },
             Parameter {
@@ -177,6 +183,13 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let mut query = std::mem::take(&mut call.query);
     let page = page_by_name(&mut query);
     let search = search(&mut query);
+    let called = query.may("called", |value| {
+        let name = text(value)?;
+        if name.contains('\0') {
+            return wrong("This is not a name.", "Give one such as Robin Vega.");
+        }
+        Ok(name.to_owned())
+    });
     let address = query.may("address", rules::mail_address);
     let group = query.may("group", |value| a_reference(value, GroupId::from_uuid));
     let ended = query.may("ended", |value| match value.as_str() {
@@ -194,6 +207,7 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     };
     let filter = MemberFilter {
         search,
+        called,
         address,
         group,
         ended: ended.unwrap_or(false),

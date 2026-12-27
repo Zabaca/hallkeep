@@ -225,6 +225,12 @@ fn of_opening<S: Storage>() -> Vec<Route<S>> {
                 example: "robin",
                 ..SEARCH
             },
+            Parameter {
+                name: "person",
+                what: "Only this person, by their id. Someone who has left is shown with `ended`.",
+                example: "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                takes: Takes::Text,
+            },
             OPENS,
             Parameter {
                 name: "ended",
@@ -1181,10 +1187,22 @@ async fn who_can_open<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> 
     let page: Page<MembershipId> = page(&mut query, MembershipId::from_uuid);
     let filter = OpeningFilter {
         search: search(&mut query),
+        person: query.may("person", |value| {
+            an_id(
+                value,
+                MembershipId::from_uuid,
+                "\"GET /api/v1/organizations/{organization}/people\"",
+            )
+        }),
         opens: query.may("opens", switch),
         ended: query.may("ended", switch).unwrap_or(false),
     };
     nothing_more(query)?;
+    if let Some(person) = filter.person {
+        // Somebody of another organization is not there, as everywhere.
+        let found = call.storage.person(&call.by, person).await;
+        found.map_err(|error| failed(error).at("person"))?;
+    }
     let who = call
         .storage
         .who_can_open(&call.by, &app(&call)?, &filter, page, call.now)
@@ -1209,6 +1227,7 @@ async fn what_opens<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let page: Page<AppId> = page(&mut query, AppId::from_uuid);
     let filter = OpeningFilter {
         search: search(&mut query),
+        person: None,
         opens: query.may("opens", switch),
         ended: false,
     };
