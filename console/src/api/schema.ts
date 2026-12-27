@@ -1249,6 +1249,11 @@ export interface components {
         Access: {
             app: components["schemas"]["Short"];
             /**
+             * @description Whether the app is turned on. While it is not, this access opens nothing.
+             * @example true
+             */
+            app_enabled: boolean;
+            /**
              * Format: date-time
              * @example 2027-01-10T09:30:00Z
              */
@@ -4412,6 +4417,11 @@ export interface operations {
                  */
                 group?: string;
                 /**
+                 * @description Only what was given to groups, whichever they are, or only what was given to people directly.
+                 * @example group
+                 */
+                given_to?: "person" | "group";
+                /**
                  * @description How many to give, from 1 to 200. Without it, 50.
                  * @example 50
                  */
@@ -4446,6 +4456,7 @@ export interface operations {
                      *             "name": "staff",
                      *             "title": "Staff"
                      *           },
+                     *           "app_enabled": true,
                      *           "created_at": "2027-01-10T09:30:00Z",
                      *           "group": {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -4515,6 +4526,7 @@ export interface operations {
                      *         "name": "staff",
                      *         "title": "Staff"
                      *       },
+                     *       "app_enabled": true,
                      *       "created_at": "2027-01-10T09:30:00Z",
                      *       "group": {
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -4545,6 +4557,7 @@ export interface operations {
                      *         "name": "staff",
                      *         "title": "Staff"
                      *       },
+                     *       "app_enabled": true,
                      *       "created_at": "2027-01-10T09:30:00Z",
                      *       "group": {
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -4757,6 +4770,7 @@ export interface operations {
                      *         "name": "staff",
                      *         "title": "Staff"
                      *       },
+                     *       "app_enabled": true,
                      *       "created_at": "2027-01-10T09:30:00Z",
                      *       "group": {
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -4948,6 +4962,7 @@ export interface operations {
                      *         "name": "staff",
                      *         "title": "Staff"
                      *       },
+                     *       "app_enabled": true,
                      *       "created_at": "2027-01-10T09:30:00Z",
                      *       "group": {
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",

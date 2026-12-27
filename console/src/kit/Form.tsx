@@ -208,10 +208,13 @@ export const Checks = ({
   options,
   value,
   onChange,
+  under = false,
 }: {
   name: string;
   legend: string;
   help?: string | undefined;
+  /** Each note stands under its label also where there is room beside it. */
+  under?: boolean;
   options: Option[];
   value: readonly string[];
   onChange: (value: string[]) => void;
@@ -236,10 +239,15 @@ export const Checks = ({
       {problem !== undefined && <ProblemView problem={problem} id={`${id}-error`} />}
       <div className="checks">
         {options.map((option) => (
-          <label key={option.id} className="check">
+          <label key={option.id} className={under ? "check under" : "check"}>
             <input
               type="checkbox"
               name={name}
+              // Where the note stands under it, the note says more of it and is no part of its name.
+              aria-labelledby={under ? `${id}-${option.id}` : undefined}
+              aria-describedby={
+                under && option.note !== undefined ? `${id}-${option.id}-note` : undefined
+              }
               checked={value.includes(option.id)}
               aria-invalid={problem !== undefined || undefined}
               onChange={(event) =>
@@ -250,8 +258,12 @@ export const Checks = ({
                 )
               }
             />
-            <b>{option.label}</b>
-            {option.note !== undefined && <span className="soft">{option.note}</span>}
+            <b id={under ? `${id}-${option.id}` : undefined}>{option.label}</b>
+            {option.note !== undefined && (
+              <span className="soft" id={under ? `${id}-${option.id}-note` : undefined}>
+                {option.note}
+              </span>
+            )}
           </label>
         ))}
       </div>

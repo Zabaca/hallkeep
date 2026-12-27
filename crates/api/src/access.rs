@@ -13,6 +13,7 @@ use uuid::Uuid;
 use crate::Storage;
 use crate::caller::failed;
 use crate::description::Shape;
+use crate::fields::{text, wrong};
 use crate::groups::PEOPLE;
 use crate::problem::{Code, Problem};
 use crate::route::{Answer, Call, Parameter, Route, Takes, a_reference, an_id, page};
@@ -49,6 +50,12 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
                 example: "staff",
                 takes: Takes::Text,
             },
+            Parameter {
+                name: "given_to",
+                what: "Only what was given to groups, whichever they are, or only what was given to people directly.",
+                example: "group",
+                takes: Takes::OneOf(&["person", "group"]),
+            },
         ]),
         Route::inside(
             Method::POST,
@@ -81,6 +88,9 @@ pub struct Access {
     #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
     id: Uuid,
     app: Short,
+    /// Whether the app is turned on. While it is not, this access opens nothing.
+    #[schema(example = true)]
+    app_enabled: bool,
     /// Whom it was given to. Null when that is a group.
     #[schema(required = true)]
     person: Option<Who>,
@@ -104,6 +114,7 @@ impl From<Grant> for Access {
         Self {
             id: grant.id.as_uuid(),
             app: Short::of(grant.app, AppId::as_uuid),
+            app_enabled: grant.app_enabled,
             person,
             group,
             role: grant.role,
@@ -150,6 +161,26 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         an_id(value, MembershipId::from_uuid, PEOPLE)
     });
     let group = query.may("group", |value| a_reference(value, GroupId::from_uuid));
+    let given_to = query.may("given_to", |value| match text(value)? {
+        "person" => Ok(Holder::Person(())),
+        "group" => Ok(Holder::Group(())),
+        _ => wrong(
+            "Access is given to people and to groups, and to nothing else.",
+            "Give person or group.",
+        ),
+    });
+    let other = match given_to {
+        Some(Holder::Person(())) if group.is_some() => Some("group"),
+        Some(Holder::Group(())) if person.is_some() => Some("person"),
+        _ => None,
+    };
+    if let Some(other) = other {
+        query.fault(
+            "given_to",
+            &format!("This leaves out all that \"{other}\" asks for, so nothing could fit both."),
+            &format!("Leave out this or \"{other}\"."),
+        );
+    }
     query.done(Some(()))?;
     let (storage, by) = (&call.storage, &call.by);
     let not_there = |error: S::Error| at_its_field(failed(error));
@@ -166,7 +197,12 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         Some(group) => Some(storage.group(by, &group).await.map_err(not_there)?.id),
         None => None,
     };
-    let filter = GrantFilter { app, person, group };
+    let filter = GrantFilter {
+        app,
+        person,
+        group,
+        given_to,
+    };
     let grants = storage.grants(by, &filter, page).await.map_err(failed)?;
     let grants = List::of(grants, |one| one.id.as_uuid(), Access::from);
     Ok(Answer::of(&grants))
