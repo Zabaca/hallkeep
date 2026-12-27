@@ -1,0 +1,59 @@
+{
+  "$schema": "../schema.json",
+  "name": "portainer",
+  "title": "Portainer",
+  "plan": { "single_sign_on": "free", "from": ["docs", "login"] },
+  "blanks": [
+    {
+      "name": "app_url",
+      "title": "Portainer's address",
+      "find": "The address at which you open Portainer in your browser, with its port when it has one.",
+      "example": "https://portainer.example.com:9443"
+    }
+  ],
+  "connections": [
+    {
+      "type": "oidc",
+      "hallkeep": "ready",
+      "pkce": "never",
+      "add": {
+        "redirect_addresses": ["{app_url}"],
+        "public": false,
+        "pkce_required": false
+      },
+      "where": { "text": "Settings > Authentication, the method OAuth, then the provider Custom." },
+      "settings": [
+        { "field": "Client ID", "value": "{client_id}" },
+        { "field": "Client secret", "value": "{client_secret}" },
+        { "field": "Authorization URL", "value": "{authorization_address}" },
+        { "field": "Access token URL", "value": "{token_address}" },
+        { "field": "Resource URL", "value": "{userinfo_address}" },
+        { "field": "Redirect URL", "value": "{app_url}", "note": "Exactly as Hallkeep has it, with or without a slash at the end." },
+        { "field": "Logout URL", "value": "{sign_out_address}", "optional": true },
+        { "field": "User identifier", "value": "email", "note": "The claim that names the account in Portainer." },
+        { "field": "Scopes", "value": "openid profile email" },
+        { "field": "Use SSO", "value": "On", "optional": true, "note": "Off, Portainer asks Hallkeep to have the person sign in again each time." },
+        { "field": "Automatic user provisioning", "value": "On", "optional": true, "note": "Off, each person has to be made in Portainer first, under the same identifier." }
+      ],
+      "scopes": ["openid", "profile", "email"],
+      "reads": [{ "claim": "email", "for": "The account, when User identifier says email.", "required": true }],
+      "roles": "A new account is a plain user, in the default team if one is set. Giving teams or admin rights by a claim is in the documentation, and not in the Community Edition's sign-in code.",
+      "from": ["docs", "exchange", "login", "login-address"]
+    }
+  ],
+  "provisioning": { "scim": "unknown" },
+  "notes": [
+    {
+      "text": "Once sign-in by OAuth is on, only the first admin can still sign in with a password of Portainer's own.",
+      "from": ["docs"]
+    }
+  ],
+  "unknown": [{ "what": "Whether Portainer has SCIM.", "looked": ["docs"] }],
+  "sources": [
+    { "id": "docs", "url": "https://github.com/portainer/portainer-docs/blob/2.45/admin/settings/authentication/oauth.md", "read": "2026-12-27" },
+    { "id": "exchange", "url": "https://github.com/portainer/portainer/blob/2.45.6/api/oauth/oauth.go", "read": "2026-12-27" },
+    { "id": "login", "url": "https://github.com/portainer/portainer/blob/2.45.6/api/http/handler/auth/authenticate_oauth.go", "read": "2026-12-27" },
+    { "id": "login-address", "url": "https://github.com/portainer/portainer/blob/2.45.6/api/http/handler/settings/settings_public.go", "read": "2026-12-27" }
+  ],
+  "checked": { "kind": "read", "date": "2026-12-27", "version": "2.45.6" }
+}
