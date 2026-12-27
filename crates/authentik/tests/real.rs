@@ -45,6 +45,8 @@ async fn a_real_one_is_read_and_nobody_gets_in_who_could_not() {
     each_app_knows_them_by_what_it_did(&authentik, &moving, &ids).await;
     the_plan_reads_the_file(&moving);
     tokens(&authentik, &moving).await;
+    // Last, since it closes nearly everything.
+    a_condition_on_signing_in(&authentik, &reader).await;
 }
 
 async fn access(
@@ -221,4 +223,39 @@ async fn tokens(authentik: &Authentik, moving: &Moving) {
     authentik.give(&role, one).await;
     let refused = as_reader(authentik, &token).read(&[]).await.unwrap_err();
     assert_eq!(refused, NotRead::TooFewRights(vec![right.to_owned()]));
+}
+
+/// Whoever is not in this group is not signed in any more, so no app behind it is as it was.
+async fn a_condition_on_signing_in(authentik: &Authentik, reader: &hallkeep_authentik::Authentik) {
+    let stages = authentik.get("flows/bindings/?page_size=100").await;
+    let login = stages["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|stage| stage["stage_obj"]["name"] == "default-authentication-login");
+    let group = authentik.get("core/groups/?name=Staff").await["results"][0]["pk"].clone();
+    let bound = json!({ "target": login.unwrap()["policybindingmodel_ptr_id"], "order": 0, "group": group });
+    authentik.make("policies/bindings/", bound).await;
+    let moving = reader.read(&[]).await.unwrap();
+    let flow = "default-authentication-flow";
+    let gate = moving.gates.iter().find(|gate| gate.flow == flow).unwrap();
+    assert!(
+        gate.turns_away[0]
+            .to_string()
+            .contains("the group \"Staff\""),
+        "{gate:?}"
+    );
+    for app in &APPS {
+        // A link asks nobody to sign in.
+        if app.name != "lounge" {
+            assert!(who(&moving, app.name).is_empty(), "{}", app.name);
+            assert!(
+                gate.apps.contains(&TheirApp(app.name.to_owned())),
+                "{}",
+                app.name
+            );
+        }
+    }
+    let moving = reader.read(&[flow.to_owned()]).await.unwrap();
+    assert!(!who(&moving, "wiki").is_empty() && who(&moving, "vault").is_empty());
 }

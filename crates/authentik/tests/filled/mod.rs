@@ -269,7 +269,7 @@ impl Authentik {
     }
 
     /// What was made.
-    async fn make(&self, path: &str, body: Value) -> Value {
+    pub async fn make(&self, path: &str, body: Value) -> Value {
         let request = self.request(Method::POST, path).json(&body);
         let answer = request.send().await.unwrap();
         let status = answer.status();

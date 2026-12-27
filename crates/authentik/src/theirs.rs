@@ -122,7 +122,7 @@ pub struct Group {
 #[derive(Debug, Deserialize)]
 pub struct Application {
     pub pk: Uuid,
-    /// What bindings call it.
+    /// Its other id, by which bindings are listed.
     pub pbm_uuid: Uuid,
     pub name: String,
     pub slug: String,
@@ -209,12 +209,14 @@ pub struct Proxy {
 #[derive(Debug, Deserialize)]
 pub struct Flow {
     pub pk: Uuid,
-    /// What bindings call it.
+    /// Its other id, which a binding takes too.
     pub policybindingmodel_ptr_id: Uuid,
     pub name: String,
     pub slug: String,
     pub designation: String,
     pub authentication: String,
+    /// Those that are bound to it.
+    pub policies: Vec<Uuid>,
     #[serde(flatten)]
     pub rest: Rest,
 }
@@ -223,7 +225,7 @@ pub struct Flow {
 #[derive(Debug, Deserialize)]
 pub struct StageBinding {
     pub pk: Uuid,
-    /// What bindings call it.
+    /// Its other id, which a binding takes too.
     pub policybindingmodel_ptr_id: Uuid,
     pub target: Uuid,
     pub stage: Uuid,
@@ -336,7 +338,6 @@ const FLOW: &[&str] = &[
     "denied_action",
     "export_url",
     "layout",
-    "policies",
     "policy_engine_mode",
     "stages",
     "title",

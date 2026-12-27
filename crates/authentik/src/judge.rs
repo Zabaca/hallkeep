@@ -2,7 +2,7 @@
 //! is not understood is for nobody, and what stands in a list only once it is understood is let in.
 
 use std::cell::Cell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
 
 use hallkeep_config::values;
@@ -212,8 +212,15 @@ impl<'a> Judge<'a> {
 
     fn moving(mut self, yes: &[String]) -> Result<Moving, NotRead> {
         let mut gates: BTreeMap<Uuid, Gate> = BTreeMap::new();
+        let targets = self.theirs.bindings.iter().map(|binding| binding.target);
+        let targets: HashSet<_> = targets.collect();
         for flow in &self.theirs.flows {
             is_slug(&flow.slug, "flows/instances")?;
+            // It says that it has some, so they were not found, and nobody can say whom it turns away.
+            let ids = [flow.pk, flow.policybindingmodel_ptr_id];
+            if !flow.policies.is_empty() && !ids.iter().any(|id| targets.contains(id)) {
+                return Err(NotRead::Unreadable("policies/bindings".to_owned()));
+            }
             let turns_away = self.turns_away(flow);
             if !turns_away.is_empty() {
                 let gate = Gate {
@@ -333,13 +340,13 @@ impl<'a> Judge<'a> {
         if !asked_of_all {
             turns.push(Turns::Only(seen(&flow.authentication)));
         }
-        for binding in self.bound_to(flow.policybindingmodel_ptr_id) {
+        for binding in self.bound_to([flow.pk, flow.policybindingmodel_ptr_id]) {
             turns.push(Turns::Bound(self.called(binding)));
         }
         let mut has_login = false;
         for stage in self.stages.get(&flow.pk).into_iter().flatten() {
             turns.extend(stage.unknown().map(|field| Turns::Unknown(seen(field))));
-            let conditions = self.bound_to(stage.policybindingmodel_ptr_id);
+            let conditions = self.bound_to([stage.pk, stage.policybindingmodel_ptr_id]);
             let kind = stage.stage_obj.meta_model_name.as_str();
             let asks_only = match kind {
                 "authentik_stages_consent.consentstage" => true,
@@ -386,8 +393,13 @@ impl<'a> Judge<'a> {
         !matches!(does, Some("skip" | "configure"))
     }
 
-    fn bound_to(&self, target: Uuid) -> &[&'a Binding] {
-        self.bound.get(&target).map_or(&[], Vec::as_slice)
+    /// What counts for something that has two ids. authentik takes either for a binding, and lists it by one
+    /// of them: an app by the second, a flow and a stage by the first. A binding that is overlooked opens
+    /// what it was to close, so both are looked for.
+    fn bound_to(&self, ids: [Uuid; 2]) -> Vec<&'a Binding> {
+        let ids = BTreeSet::from(ids);
+        let bound = ids.iter().filter_map(|id| self.bound.get(id));
+        bound.flatten().copied().collect()
     }
 
     /// What a binding holds somebody against, for whoever reads it.
@@ -414,7 +426,7 @@ impl<'a> Judge<'a> {
     /// Who can open an app. `closed_by` is what is known by now to be in the way.
     fn access(&mut self, app: &Application, closed_by: Vec<Condition>) -> Result<Access, NotRead> {
         let id = TheirApp(app.slug.clone());
-        let bound = self.bound_to(app.pbm_uuid).to_vec();
+        let bound = self.bound_to([app.pk, app.pbm_uuid]);
         let mut not_understood: Vec<Condition> = app
             .unknown()
             .map(|field| Condition::Unknown(seen(field)))

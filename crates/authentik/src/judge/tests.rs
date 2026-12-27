@@ -77,7 +77,7 @@ fn stage(number: u128, flow: u128, kind: &str) -> StageBinding {
 fn flow(number: u128, slug: &str, designation: &str, authentication: &str) -> Flow {
     read(json!({
         "pk": id(number), "policybindingmodel_ptr_id": id(number + 50), "name": slug, "slug": slug,
-        "designation": designation, "authentication": authentication, "title": "",
+        "designation": designation, "authentication": authentication, "title": "", "policies": [],
     }))
 }
 
@@ -309,10 +309,27 @@ fn flows_as_every_authentik_has_them_close_nothing() {
     let mut theirs = behind_flows();
     // Whether a password and a second step are asked for is worked out by code from the beginning.
     let by_code = json!({ "policy": id(1) });
-    theirs.bindings = vec![binding(1, 7002, &by_code), binding(2, 7003, &by_code)];
+    theirs.bindings = vec![binding(1, 6002, &by_code), binding(2, 6003, &by_code)];
     let moving = judged(&theirs);
     assert_eq!(moving.gates, []);
     assert_eq!(who(&moving, "app0"), [1, 2, 3, 4]);
+}
+
+/// authentik lists a binding of a flow by one of its two ids, and one of an app by the other. The first
+/// version of this knew only one of them, and an app whose flow let nobody through was open.
+#[test]
+fn a_binding_counts_by_either_id_of_what_it_is_bound_to() {
+    let by_code = json!({ "policy": id(1) });
+    // The app, its flow, and the stage that signs in: each by both.
+    for target in [0, APP, CONSENT, CONSENT + 50, 6004, 7004] {
+        let mut theirs = behind_flows();
+        theirs.bindings = vec![binding(1, target, &by_code)];
+        assert!(who(&judged(&theirs), "app0").is_empty(), "{target}");
+    }
+    // It has one, and no binding says so.
+    let mut theirs = behind_flows();
+    theirs.flows[1].policies.push(Uuid::from_u128(1));
+    assert!(matches!(judge(&theirs, &[]), Err(NotRead::Unreadable(_))));
 }
 
 type Change<'a> = Box<dyn Fn(&mut Theirs) + 'a>;
@@ -326,12 +343,12 @@ fn a_flow_that_can_turn_people_away_closes_the_apps_behind_it() {
             "consent",
             Box::new(|t| {
                 t.bindings
-                    .push(binding(1, CONSENT + 50, &json!({ "group": id(1) })))
+                    .push(binding(1, CONSENT, &json!({ "group": id(1) })))
             }),
         ),
         (
             "sign-in",
-            Box::new(|t| t.bindings.push(binding(1, SIGN_IN + 50, &by_code))),
+            Box::new(|t| t.bindings.push(binding(1, SIGN_IN, &by_code))),
         ),
         (
             "consent",
@@ -344,11 +361,11 @@ fn a_flow_that_can_turn_people_away_closes_the_apps_behind_it() {
         // Whom these are not shown to, nobody signs in.
         (
             "sign-in",
-            Box::new(|t| t.bindings.push(binding(1, 7004, &by_code))),
+            Box::new(|t| t.bindings.push(binding(1, 6004, &by_code))),
         ),
         (
             "sign-in",
-            Box::new(|t| t.bindings.push(binding(1, 7001, &by_code))),
+            Box::new(|t| t.bindings.push(binding(1, 6001, &by_code))),
         ),
         (
             "sign-in",
@@ -432,8 +449,8 @@ fn a_flow_that_can_turn_people_away_closes_the_apps_behind_it() {
 fn a_yes_is_for_one_flow_and_for_nothing_else() {
     let mut theirs = behind_flows();
     theirs.bindings = vec![
-        binding(1, SIGN_IN + 50, &json!({ "policy": id(1) })),
-        binding(2, CONSENT + 50, &json!({ "policy": id(1) })),
+        binding(1, SIGN_IN, &json!({ "policy": id(1) })),
+        binding(2, CONSENT, &json!({ "policy": id(1) })),
         binding(3, APP + 1, &json!({ "policy": id(1) })),
     ];
     theirs.applications.push(signed_in_to(1));
