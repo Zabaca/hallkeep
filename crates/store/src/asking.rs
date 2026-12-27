@@ -592,7 +592,8 @@ pub(crate) use tests::every_change;
 #[cfg(test)]
 mod tests {
     use hallkeep_core::{
-        AskedState, Decision, GrantFilter, GroupId, Management, NotAllowed, Role, decide_access,
+        AskedState, Decision, Departures, GrantFilter, GroupId, Management, NotAllowed, Role,
+        decide_access,
     };
     use sqlx::Executor;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -831,12 +832,9 @@ mod tests {
         pass_on(&fixture, now()).await;
         assert_eq!(waiting(&fixture, a).await.len(), 1);
         let by = Acting::operator(a.organization);
-        let left = hallkeep_core::Invitations::end_membership(
-            &fixture.store,
-            &by,
-            a.member.membership,
-            now(),
-        );
+        let left = fixture
+            .store
+            .end_membership(&by, a.member.membership, now());
         left.await.unwrap();
         assert_eq!(waiting(&fixture, a).await, []);
         assert_eq!(state(&fixture, &a.member).await, WAITS);

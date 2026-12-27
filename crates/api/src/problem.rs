@@ -86,6 +86,9 @@ codes! {
     SignInNotFound "sign_in_not_found" NOT_FOUND "There is no such sign-in here",
     // 25b
     AccessRequestNotFound "access_request_not_found" NOT_FOUND "There is no such request for access here",
+    // 34
+    DepartureNotFound "departure_not_found" NOT_FOUND "There is no report on them",
+    DepartureNotWritten "departure_not_written" NOT_FOUND "The report on them was not written",
 
     // What was sent.
     ContentTypeWrong "content_type_wrong" UNSUPPORTED_MEDIA_TYPE "The body has to be JSON",

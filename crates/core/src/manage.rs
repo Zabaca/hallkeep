@@ -360,7 +360,7 @@ pub struct KeyLowered {
 }
 
 /// Who made something, as the organization calls them now.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Maker {
     Person(Named<MembershipId>),
     Agent(Named<AgentId>),

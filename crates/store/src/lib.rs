@@ -24,6 +24,7 @@ mod audit;
 #[cfg(test)]
 mod changes;
 mod codes;
+mod departures;
 mod error;
 mod explain;
 mod front_check;

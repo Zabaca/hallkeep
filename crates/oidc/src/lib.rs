@@ -79,8 +79,6 @@ const TRIED: &str = "/oauth/tried";
 /// Where a person comes back to from the page that asks whether to sign out.
 const SIGNED_OUT: &str = "/oauth/signed-out";
 
-/// How long an ID token and an access token are good for (ADR 0007).
-const TOKEN_LASTS: Duration = Duration::minutes(5);
 /// How long an app has to exchange a code.
 const CODE_LASTS: Duration = Duration::seconds(60);
 
