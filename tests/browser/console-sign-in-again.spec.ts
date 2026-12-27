@@ -535,3 +535,37 @@ test("the rules that were ticked are there after signing in again", async ({
   await save(page);
   await expect(beside(page).getByText("Saved", { exact: true })).toBeVisible();
 });
+
+test("an answer that comes after somebody chose to look first does not ask them again", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(home);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  // One of the answers that the next page waits for is slow to come.
+  let come = () => {};
+  const slow = new Promise<void>((resolve) => (come = resolve));
+  await page.route(/\/invitations\?state=expired/, async (route) => {
+    const response = await route.fetch();
+    await slow;
+    await route.fulfill({ response });
+  });
+  // Their sign-in is over, as the program finds with what that page reads.
+  await page.context().clearCookies();
+  await page.getByRole("link", { name: "People", exact: true }).click();
+  const over = page.getByRole("alertdialog", { name: "You are no longer signed in" });
+  await page.getByRole("button", { name: "Look at this page first" }).click();
+  await expect(over).toHaveCount(0);
+
+  const came = page.waitForEvent("requestfinished", (one) => one.url().includes("state=expired"));
+  come();
+  await came;
+  await page.waitForTimeout(500);
+  await expect(over).toHaveCount(0);
+
+  // What they ask for from here on is another question, and is answered as before.
+  await page.getByRole("link", { name: "Apps", exact: true }).click();
+  await expect(over).toBeVisible();
+});
