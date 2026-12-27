@@ -21,7 +21,7 @@
         "public": false,
         "pkce_required": true
       },
-      "where": { "text": "An entry of gitlab_rails['omniauth_providers'] in /etc/gitlab/gitlab.rb (config/gitlab.yml when built from source), then reconfigure GitLab." },
+      "where": { "text": "An entry of gitlab_rails['omniauth_providers'] in /etc/gitlab/gitlab.rb (config/gitlab.yml when built from source), then reconfigure GitLab. The settings that begin with omniauth_ stand outside the entry, as gitlab_rails['omniauth_...']." },
       "settings": [
         { "field": "name", "value": "openid_connect", "note": "Do not change it: it stands in the redirect address." },
         { "field": "label", "value": "Hallkeep", "optional": true },
@@ -86,12 +86,28 @@
     ],
     "from": ["scim"]
   },
+  "notes": [
+    {
+      "text": "If Hallkeep is down, GitLab's own accounts, root among them, still sign in with their password. Leave password sign-in on.",
+      "from": ["tried"]
+    },
+    {
+      "text": "A certificate of an authority of your own goes into /etc/gitlab/trusted-certs/. GitLab rewrites that folder, so copy the file there; a file mounted read-only stops GitLab from starting.",
+      "from": ["tried"]
+    },
+    {
+      "text": "Hallkeep tells an app an address only when it is shown to be the person's, by a letter or a code that was sent there, or by the command hallkeep vouch.",
+      "from": ["claims"]
+    }
+  ],
   "unknown": [],
   "sources": [
     { "id": "oidc", "url": "https://docs.gitlab.com/administration/auth/oidc/", "read": "2026-12-27" },
     { "id": "omniauth", "url": "https://docs.gitlab.com/integration/omniauth/", "read": "2026-12-27" },
     { "id": "saml", "url": "https://docs.gitlab.com/integration/saml/", "read": "2026-12-27" },
-    { "id": "scim", "url": "https://docs.gitlab.com/administration/settings/scim_setup/", "read": "2026-12-27" }
+    { "id": "scim", "url": "https://docs.gitlab.com/administration/settings/scim_setup/", "read": "2026-12-27" },
+    { "id": "claims", "url": "https://github.com/Zabaca/hallkeep/blob/main/crates/oidc/src/claims.rs", "read": "2026-12-27" },
+    { "id": "tried", "url": "https://github.com/Zabaca/hallkeep/blob/main/tests/browser/apps/gitlab.spec.ts", "read": "2026-12-27" }
   ],
-  "checked": { "kind": "read", "date": "2026-12-27", "version": null }
+  "checked": { "kind": "tried", "date": "2026-12-27", "version": "19.7.0" }
 }

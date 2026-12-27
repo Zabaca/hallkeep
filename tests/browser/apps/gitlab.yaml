@@ -1,0 +1,23 @@
+# GitLab for scripts/try-app: the whole of it in one container, without the parts that signing in does
+# not need. It takes some minutes to start.
+services:
+  proxy:
+    environment: { APP_UPSTREAM: "app:80" }
+
+  app:
+    image: gitlab/gitlab-ce:19.7.0-ce.0
+    mem_limit: 8g
+    shm_size: 256m
+    environment:
+      # gitlab.rb, which the test writes.
+      GITLAB_OMNIBUS_CONFIG: ${GITLAB_RB:-}
+    volumes:
+      - app-config:/etc/gitlab
+      - app-logs:/var/log/gitlab
+      - app:/var/opt/gitlab
+      - ${TRIES}/certs/ca.crt:/certs/ca.crt:ro
+
+volumes:
+  app:
+  app-config:
+  app-logs:
