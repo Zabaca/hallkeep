@@ -26,8 +26,6 @@ export const words = {
     audit_kept_days: "how long the log is kept",
   },
   fixes: {
-    rules_shut_out_owners:
-      "Have an owner set up what these rules ask for first: a passkey, or a second step beside their password.",
     version_old: "Somebody else changed this meanwhile. Look at what it is now, and save again.",
   },
 } as const;

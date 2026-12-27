@@ -1,7 +1,6 @@
 export const words = {
   kind: "Entry",
   title: "What happened",
-  gone: "This entry is not in the log any more.",
   when: "When",
   who: "Who",
   whoKind: {

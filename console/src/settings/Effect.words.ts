@@ -9,8 +9,8 @@ export const words = {
   joined: (n: number) =>
     persons(
       n,
-      "who joined in the last week is not counted here.",
-      "who joined in the last week are not counted here.",
+      "who joined in the last seven days is not counted here.",
+      "who joined in the last seven days are not counted here.",
     ),
   no_way: (n: number) =>
     persons(

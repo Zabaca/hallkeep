@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { Path } from "../api/client.ts";
+import type { Body } from "../api/client.ts";
 import { useApi } from "../api/organization.ts";
 import { readAgain } from "../api/read.ts";
 import { type Problem, toProblem } from "../lib/problem.ts";
@@ -9,7 +9,6 @@ import { words } from "./words.ts";
 
 /** How long after a tick or a letter it is asked. */
 const PAUSE = 400;
-const PATH = "/rules/touches" as Path<"post">;
 /** What Save would be refused with too, which is worth saying before it is pressed. */
 const refusal = /^(rules_|value_)/;
 
@@ -38,8 +37,9 @@ const useTouches = (key: string | undefined, version: string | undefined): Said 
     const ask = async () => {
       if (past) return;
       try {
-        const got = await api.post(PATH, {} as never, JSON.parse(key) as never, { version });
-        if (!past) setSaid({ key, touches: got.value as unknown as Touches });
+        const change = JSON.parse(key) as Body<"post", "/rules/touches">;
+        const got = await api.post("/rules/touches", {}, change, { version });
+        if (!past) setSaid({ key, touches: got.value });
       } catch (thrown) {
         if (past) return;
         const problem = toProblem(thrown);
@@ -85,8 +85,8 @@ export const Effect = <C extends object>({
   const lines = (): string[] => {
     if (said === undefined) return [text.counting];
     if (said.problem !== undefined) {
-      const { detail, fix } = said.problem;
-      return fix === undefined ? [detail] : [detail, fix];
+      const { title, detail, fix } = said.problem;
+      return [title, detail, fix ?? ""].filter((line) => line !== "");
     }
     const { stricter, signedIn, looser } = sentences(JSON.parse(said.key) as C);
     const { touches } = said;

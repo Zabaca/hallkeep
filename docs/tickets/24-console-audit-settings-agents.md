@@ -44,18 +44,18 @@ Built 2026-12-26 (`for-the-console-3`), for the log and the settings.
 
 The log and the settings.
 
-- **Settings** (`console/src/settings`): five lines, each with how it is now, and a title that says how many are not the usual. Sign-in rules, how long a sign-in counts, the mail server with its test letter, how long the log is kept, and the name. Before Save, what the change does to people: for the ways to sign in, what gets worse with how many people it is, the gravest first. A rule that would shut out whoever saves it is refused at its field. The mail password is typed, sent once, and never kept in the browser.
-- **The log** (`console/src/audit`): a title that says what is shown, one field that finds a name, an app or a kind of entry, the rest behind Filter, what is looked for as words that can be taken away, all of it in the address. The time of a line opens its entry beside the list, under a title that says what happened. The download follows what is shown.
+- **Settings** (`console/src/settings`): five lines, each with how it is now, and a title that says how many are not the usual. Sign-in rules, how long a sign-in counts, the mail server with its test letter, how long the log is kept, and the name. Before Save, what the change does to people: for the ways to sign in, what gets worse with how many people it is, the gravest first, counted by `POST /rules/touches`, and how many who joined in the last seven days are not counted. What Save would be refused with is said before it is pressed. A line that a configuration file sets says which, and so does its panel. Letters of invitations that failed are listed with why and what becomes of them. The mail password is typed, sent once, and never kept in the browser.
+- **The log** (`console/src/audit`): a title that says what is shown, one field that finds a name, an app or a kind of entry, the rest behind Filter, what is looked for as words that can be taken away, all of it in the address. The time of a line opens its entry, read by its id, beside the list, under a title that says what happened. The download follows what is shown.
 
 Measured on a laptop with 300,000 entries: a page of the log is answered in under 50 ms for every filter tried but one, and drawn in under a second. The one is an app or a group together with a kind that it never has: 0.8 s, since everything about it is read. The whole log downloads as 113 MB in 9 s.
 
 Changed outside these folders:
 
-- The words of the refused sign-in rules, in `crates/api/src/organization.rs`: a way to sign in is called what people call it, and "save again" stands where "send this again" did.
+- The words of the refused sign-in rules, in `crates/api/src/organization.rs`: a way to sign in is called what people call it. The refusal about owners says what main says, "Then send this again." with it.
 - A link in the More menu or the account menu loaded the whole console again. `App.tsx` now gives React Aria a router (`goTo` in `lib/address-bar.ts`).
 - Groups stands under More once that menu has more than one place, so the walk in `console.spec.ts` goes there through it.
 - The API client keeps `Hallkeep-Warning`, and the browser tests can start Hallkeep with more in its environment.
 
-The counts come from `POST /rules/touches` of ticket "for-the-console-3", which the program does not have yet: the tests make its answers up, and until it is there the page says what a change does without numbers, and that nobody could count. It is spoken by `worse`, how many stand lower than now, and says how many joined too lately to be counted. Nothing counts who is signed in, so what a change does to them is said without a number.
+Nothing counts who is signed in, so what a change does to them is said without a number. The made-up counts in one browser test are for the orders that are hard to bring about; the walk asks the program.
 
-Left out, since the API does not say it yet, with places for it in the pages: which settings a file sets, one entry by its id, and letters that failed lately. The log holds no address that somebody came from, so an entry shows none. There is no setting for how long an invitation lasts. What needs approval comes with 24b.
+Not there, since the API does not say it: the network address that somebody did something from, and how long an invitation lasts. Which file sets something is said for the sign-in rules and for the organization, not for the mail server. A refusal stays at its field until Save is pressed again or the change is put back, as with every form of the console. What needs approval comes with 24b.

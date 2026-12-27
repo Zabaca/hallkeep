@@ -67,6 +67,7 @@ const Days = ({ settings, read }: { settings: Organization; read: Read<Organizat
   const less = saving.unsaved && number > 0 && number < settings.audit_kept_days;
   return (
     <>
+      {settings.set_by_file !== null && <p>{words.byFile(settings.set_by_file)}</p>}
       <SavingForm
         saving={saving}
         label={text.form}

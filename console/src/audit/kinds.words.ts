@@ -154,6 +154,7 @@ export const kinds: Record<string, Kind> = {
   recovery_codes_made: told("Recovery codes were made"),
   recovery_codes_removed: told("Recovery codes stopped working"),
   signed_out_elsewhere: told("Other sessions were ended"),
+  recovery_stopped: told("A recovery was stopped"),
   recovered: told("Someone got back in"),
   invitation_ended: told("An invitation was ended"),
   address_vouched: told("An address was vouched for"),

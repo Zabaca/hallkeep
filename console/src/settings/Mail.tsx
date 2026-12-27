@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { Answer, Body } from "../api/client.ts";
 import { useApi, useOrganization } from "../api/organization.ts";
 import { type Read, readAgain, useList, useRead } from "../api/read.ts";
+import type { components } from "../api/schema.ts";
 import { thingId } from "../app/areas.ts";
 import { Lines } from "../app/Lines.tsx";
 import { Section, Thing } from "../app/Page.tsx";
@@ -10,6 +11,8 @@ import { Advanced } from "../kit/Advanced.tsx";
 import { Confirm } from "../kit/Confirm.tsx";
 import { Field, Form } from "../kit/Form.tsx";
 import { ProblemView } from "../kit/ProblemView.tsx";
+import { More } from "../log/Happened.tsx";
+import { moment } from "../people/moment.ts";
 import { words as text } from "./Mail.words.ts";
 import { words } from "./words.ts";
 
@@ -71,16 +74,13 @@ const Inside = ({ settings, read }: { settings: Settings; read: Read<Settings> }
   );
 };
 
-/** The open invitations whose letter did not go, with what the mail server said. */
+/** The letters of invitations that did not go, with what the mail server said. */
 const Failed = () => {
   const { show } = useOpen();
-  const invitations = useList("/invitations", {}, { state: "open" });
-  if (invitations.load.state === "failed")
-    return <ProblemView problem={invitations.load.problem} />;
-  if (invitations.load.state !== "ready") return null;
-  const failed = invitations.load.value.filter(
-    (one) => one.letter?.state === "not_sent" || (one.letter?.why ?? null) !== null,
-  );
+  const letters = useList("/mail/failed-letters", {});
+  if (letters.load.state === "failed") return <ProblemView problem={letters.load.problem} />;
+  if (letters.load.state !== "ready") return null;
+  const failed = letters.load.value;
   return (
     <Section title={text.failed.title}>
       {failed.length === 0 ? (
@@ -90,14 +90,17 @@ const Failed = () => {
           <Lines label={text.failed.title}>
             {failed.map((one) => (
               <li key={one.id}>
-                <span>
-                  {text.failed.to(one.address)}
-                  {one.letter?.why != null && <span className="soft"> {one.letter.why}</span>}
+                <span className="theirs">
+                  <bdi>{text.failed.to(one.address)}</bdi>{" "}
+                  <span className="soft">
+                    {text.failed.written(moment(one.written_at))} {one.why} {next(one)}
+                  </span>
                 </span>
                 <button
                   type="button"
                   className="link-button"
-                  onClick={() => show(thingId("invitation", one.id))}
+                  aria-label={text.failed.openTo(one.address)}
+                  onClick={() => show(thingId("invitation", one.invitation))}
                 >
                   {text.failed.open}
                 </button>
@@ -106,8 +109,16 @@ const Failed = () => {
           </Lines>
         </div>
       )}
+      <More of={letters} />
     </Section>
   );
+};
+
+/** What becomes of a letter that failed. */
+const next = (one: components["schemas"]["FailedLetter"]): string => {
+  if (one.given_up_at !== null) return text.failed.givenUp(moment(one.given_up_at));
+  if (!one.is_tried_again) return "";
+  return one.again_at === null ? text.failed.waits : text.failed.again(moment(one.again_at));
 };
 
 const Test = () => {

@@ -33,14 +33,12 @@ export const words = {
     nothing: "No letters can be sent",
   },
   logNow: (days: number) => `Entries are kept ${days} days`,
-  /** Which file sets a line, once the API says it. */
+  /** Which file sets a line. */
   setBy: (file: string) => `${file} sets this`,
-  file: (files: string, many: boolean) =>
-    `${files} ${many ? "set" : "sets"} some of this organization. A change made here may be changed back the next time the file is applied.`,
+  byFile: (file: string) =>
+    `The configuration file ${file} sets this. Applying it again may undo a change made here.`,
   or: (all: readonly string[]) =>
     all.length < 2 ? all.join("") : `${all.slice(0, -1).join(", ")} or ${all.at(-1)}`,
-  and: (all: readonly string[]) =>
-    all.length < 2 ? all.join("") : `${all.slice(0, -1).join(", ")} and ${all.at(-1)}`,
   does: "What this does to people",
   save: "Save",
   busy: "Saving…",

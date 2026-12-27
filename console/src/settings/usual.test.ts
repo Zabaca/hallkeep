@@ -8,6 +8,7 @@ const rules = (more: Partial<Rules> = {}): Rules => ({
   longest_hours: USUAL.longest_hours,
   version: 1,
   notes: [],
+  set_by_file: null,
   ...more,
 });
 

@@ -34,6 +34,10 @@
 .letters > li {
   overflow-wrap: anywhere;
 }
+.letters bdi,
+.letters .soft {
+  display: block;
+}
 .what-is-wrong {
   display: grid;
   gap: var(--space-2);

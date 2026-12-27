@@ -51,6 +51,7 @@ const Names = ({ settings, read }: { settings: Organization; read: Read<Organiza
   const name = saving.field("name");
   return (
     <>
+      {settings.set_by_file !== null && <p>{words.byFile(settings.set_by_file)}</p>}
       <SavingForm
         saving={saving}
         label={text.form}

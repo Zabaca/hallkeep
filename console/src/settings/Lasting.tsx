@@ -67,6 +67,7 @@ export const Lasting = ({ rules, read }: { rules: Rules; read: Read<Rules> }) =>
   const was = rules.longest_hours * 60;
   return (
     <>
+      {rules.set_by_file !== null && <p>{words.byFile(rules.set_by_file)}</p>}
       <SavingForm
         saving={saving}
         label={text.form}

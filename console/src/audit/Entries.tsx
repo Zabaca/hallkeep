@@ -5,7 +5,7 @@ import { type AuditEntry, Sentence } from "../log/Sentence.tsx";
 import { words } from "./Audit.words.ts";
 
 /** The address part that opens an entry: the API finds one only by its moment. */
-export const entryThing = (entry: AuditEntry) => `entry.${entry.id}@${entry.at}`;
+export const entryThing = (entry: AuditEntry) => `entry.${entry.id}`;
 
 /**
  * The log under its days. The time of a line opens its entry, and is the line's own stop for a

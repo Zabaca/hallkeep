@@ -89,6 +89,7 @@ export const SignIn = ({ rules, read }: { rules: Rules; read: Read<Rules> }) => 
   ];
   return (
     <>
+      {rules.set_by_file !== null && <p>{words.byFile(rules.set_by_file)}</p>}
       <SavingForm
         saving={saving}
         label={text.form}

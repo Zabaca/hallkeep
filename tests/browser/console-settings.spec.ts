@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { beside, held, northwind, pictures, title } from "./console.ts";
+import { ask, beside, held, northwind, pictures, title } from "./console.ts";
 import { Device } from "./device.ts";
 import { expect, Hallkeep, setUp, test } from "./hallkeep.ts";
 import { Mailbox } from "./post.ts";
@@ -38,14 +38,22 @@ test("the settings say what is not the usual, and what a change does", async ({
   // Nobody shuts themselves out: whoever signed in with a passkey cannot take passkeys away.
   await list.getByRole("button", { name: /How people sign in/ }).click();
   await page.getByRole("checkbox", { name: /A passkey/ }).uncheck();
-  await expect(beside(page)).toContainText("Signing in with a passkey no longer counts.");
-  await expect(beside(page)).toContainText("It counts at once");
+  // The program says what Save would be refused with, before it is pressed.
+  await expect(beside(page)).toContainText("You would shut yourself out. Nothing was changed.");
   await page.getByRole("button", { name: "Save" }).click();
   await expect(beside(page)).toContainText("These rules ask for a password");
   await expect(beside(page)).toContainText("then save again");
   await expect(beside(page)).toContainText("You would shut yourself out. Nothing was changed.");
   await shown(page, "walk-refused");
   await page.getByRole("checkbox", { name: /A passkey/ }).check();
+  // Counted by the program: all but the owner joined only now.
+  await page.getByRole("checkbox", { name: /A password/ }).uncheck();
+  await expect(beside(page)).toContainText("Of those counted, nobody has to set anything up");
+  await expect(beside(page)).toContainText(
+    /\d people who joined in the last seven days are not counted here\./,
+  );
+  await shown(page, "walk-counted");
+  await page.getByRole("checkbox", { name: /A password/ }).check();
   await page.getByRole("checkbox", { name: /A code by mail/ }).check();
   await expect(beside(page)).toContainText("People can also sign in with a code by mail.");
   await page.getByRole("button", { name: "Save" }).click();
@@ -75,6 +83,14 @@ test("the settings say what is not the usual, and what a change does", async ({
   await page.getByLabel("Send it to").fill("robin@example.com");
   await page.getByRole("button", { name: "Send a test letter" }).click();
   await expect(beside(page)).toContainText("The letter was not sent.");
+  // An invitation whose letter cannot go is listed, with why, and leads to the invitation.
+  await ask(page, hallkeep, "POST", "/invitations", { address: "noor@example.com" });
+  const failed = page.getByRole("list", { name: "Letters of invitations that did not go" });
+  await expect(async () => {
+    await page.reload();
+    await expect(failed).toContainText("To noor@example.com", { timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
+  await expect(failed).toContainText("Written today at");
   await shown(page, "walk-mail");
 
   await list.getByRole("button", { name: /The audit log/ }).click();
@@ -93,7 +109,7 @@ test("the settings say what is not the usual, and what a change does", async ({
   await expect(list).toContainText("Northwind Dental Care · northwind-dental");
 });
 
-// The route that counts is not in the program yet, so its answers are made up here.
+// The counts that tell the orders apart are hard to bring about in a browser, so they are made up.
 test("what a change does to people is said with how many, the gravest first", async ({
   hallkeep,
   device: _,
@@ -148,7 +164,7 @@ test("what a change does to people is said with how many, the gravest first", as
     "2 people could not get in any more and would need a recovery.",
     "1 person has to set up something else first, such as a passkey.",
     "1 person has no second step and will be asked for one.",
-    "2 people who joined in the last week are not counted here.",
+    "2 people who joined in the last seven days are not counted here.",
     "It counts at once, also for those who are signed in: whoever does not meet it has to sign in again.",
   ]);
   expect(asked.at(-1)?.body).toEqual({ methods: ["password"] });
@@ -186,9 +202,14 @@ test("what a change does to people is said with how many, the gravest first", as
   answer = async () => ({ status: 404, json: { code: "not_found", title: "Not found" } });
   await page.route("**/api/v1/organizations/*/rules", async (route) => {
     const read = await route.fetch();
-    await route.fulfill({ response: read, json: { ...(await read.json()), second_step: false } });
+    const made = { second_step: false, set_by_file: "hallkeep.toml" };
+    await route.fulfill({ response: read, json: { ...(await read.json()), ...made } });
   });
   await page.goto(`${home}/settings?open=setting.signin`);
+  await expect(beside(page)).toContainText("The configuration file hallkeep.toml sets this.");
+  await expect(page.getByRole("list", { name: "Settings" })).toContainText(
+    "hallkeep.toml sets this",
+  );
   await page.getByRole("checkbox", { name: "Ask for a second step" }).check();
   await expect(said).toContainText("There is no mail server");
   await expect(said).toContainText("could not be counted");

@@ -1,4 +1,4 @@
-import { useList } from "../api/read.ts";
+import { useList, useRead } from "../api/read.ts";
 import { fromAreas } from "../app/areas.ts";
 import { Lines } from "../app/Lines.tsx";
 import { Section, Thing } from "../app/Page.tsx";
@@ -6,8 +6,6 @@ import { useOpen } from "../frame/use-open.ts";
 import { Button } from "../kit/Button.tsx";
 import { CopyAs } from "../kit/CopyAs.tsx";
 import { Becomes, Was } from "../kit/Plan.tsx";
-import type { Load } from "../lib/load.ts";
-import { ready } from "../lib/load.ts";
 import { exactTime } from "../lib/time.ts";
 import { type AuditEntry, Sentence } from "../log/Sentence.tsx";
 import { words } from "./Entry.words.ts";
@@ -30,24 +28,12 @@ const said = (field: string, value: string): string => {
 /** Where the log stopped somebody, which Hallkeep can explain by the number that they were shown. */
 const STOPPED = /^(app_refused|app_request_refused|sign_in_refused)$/;
 
-/**
- * One entry of the log, beside it. The API gives none by its id, so it is found among those of
- * its moment, which the address names.
- */
+/** One entry of the log, beside it. */
 export default function Entry({ id }: { id: string }) {
-  const [entry = "", at = ""] = id.split("@");
-  const moment = Date.parse(at);
-  const until = Number.isNaN(moment) ? at : new Date(moment + 1000).toISOString();
-  const log = useList("/audit-log", {}, { from: at, until });
-  const found: Load<AuditEntry | undefined> =
-    log.load.state === "ready" ? ready(log.load.value.find((one) => one.id === entry)) : log.load;
+  const entry = useRead("/audit-log/{entry}", { entry: id });
   return (
-    <Thing
-      of={found}
-      kind={words.kind}
-      title={(it) => (it === undefined ? words.title : (kinds[it.kind]?.title ?? words.title))}
-    >
-      {(it) => (it === undefined ? <p>{words.gone}</p> : <Inside entry={it} />)}
+    <Thing of={entry.load} kind={words.kind} title={(it) => kinds[it.kind]?.title ?? words.title}>
+      {(it) => <Inside entry={it} />}
     </Thing>
   );
 }

@@ -30,9 +30,14 @@ export const words = {
   },
   failed: {
     title: "Letters of invitations that did not go",
-    none: "None of the open invitations has a letter that failed.",
+    none: "No letter of an invitation has failed lately.",
     to: (address: string) => `To ${address}`,
+    written: (when: string) => `Written ${when}.`,
+    again: (when: string) => `Tried again ${when}.`,
+    waits: "Waiting for the mail server, which is asked again every quarter of an hour at least.",
+    givenUp: (when: string) => `Given up ${when}.`,
     open: "Open the invitation",
+    openTo: (address: string) => `Open the invitation to ${address}`,
   },
   remove: {
     trigger: "Remove your mail server",
