@@ -724,11 +724,6 @@ async fn a_token_is_of_now() {
             Fault::WrongTime,
         ),
         (
-            "16: from before it began",
-            |fake| fake.claims["iat"] = json!(ago(1) - 2),
-            Fault::WrongTime,
-        ),
-        (
             "16: not yet",
             |fake| fake.claims["nbf"] = json!(seconds(NOW) + 61),
             Fault::WrongTime,
@@ -772,7 +767,12 @@ async fn a_token_is_of_now() {
         ("a minute ahead", |fake| {
             fake.claims["iat"] = json!(seconds(NOW) + 60)
         }),
-        ("a minute behind", |fake| fake.claims["iat"] = json!(ago(1))),
+        // The published tokens of Microsoft are, by all three.
+        ("dated back by five minutes", |fake| {
+            fake.claims["iat"] = json!(ago(5));
+            fake.claims["nbf"] = json!(ago(5));
+            fake.claims["auth_time"] = json!(seconds(NOW));
+        }),
         ("a minute ahead, from then on", |fake| {
             fake.claims["nbf"] = json!(seconds(NOW) + 60)
         }),
@@ -870,6 +870,21 @@ async fn somebody_has_one_id_that_can_be_kept() {
         (
             "18: a letter nobody sees",
             |fake| fake.claims["sub"] = json!("Robin-0042\u{0}"),
+            Fault::Nobody,
+        ),
+        (
+            "18: a mark that turns what follows",
+            |fake| fake.claims["sub"] = json!("Robin\u{202e}-0042"),
+            Fault::Nobody,
+        ),
+        (
+            "18: a space without width",
+            |fake| fake.claims["sub"] = json!("Robin\u{200b}-0042"),
+            Fault::Nobody,
+        ),
+        (
+            "18: the end of a line",
+            |fake| fake.claims["sub"] = json!("Robin\u{2028}-0042"),
             Fault::Nobody,
         ),
         (
@@ -1007,6 +1022,17 @@ async fn more_is_asked_only_for_what_the_token_has_not() {
         let went = fake.was_asked();
         let more = went.iter().filter(|path| *path == "/userinfo").count();
         assert_eq!(more, asked, "{missing:?}");
+    }
+    // What nobody sees is left out, and what turns the direction of writing is no name.
+    for (sent, shown) in [
+        ("Robin\u{200b} Vega", "Robin Vega"),
+        ("Robin \u{202e}ageV", "Robin of userinfo"),
+    ] {
+        let mut fake = Fake::honest();
+        fake.claims["name"] = json!(sent);
+        let said = fake.signs_in(&Fake::login(), nothing()).await.unwrap();
+        let name = said.claims().unwrap().name.as_ref().unwrap();
+        assert_eq!(name.as_they_say(), shown);
     }
     // What is no name to show is none.
     let mut fake = Fake::honest();

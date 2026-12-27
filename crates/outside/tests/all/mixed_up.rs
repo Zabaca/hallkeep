@@ -227,20 +227,37 @@ async fn keys_are_asked_for_again_when_they_are_old_or_not_known() {
         assert_eq!(keys(&fake), asked, "{later}");
     }
 
-    // The document was kept for an hour, and its keys with it: the old one is gone by then.
-    let mut fake = Fake::honest();
+    // They were sent off just before the hour was over, and are back after it: the old key is gone by then,
+    // and one that nobody knows is not asked for a second time.
+    let nearly = SERVER_COUNTS_FOR - Duration::SECOND;
+    for kid in ["first", "made up"] {
+        let mut fake = Fake::honest();
+        let server = login.look_up(&fake, NOW - nearly).await.unwrap();
+        let mut trip = fake.goes(&login, server, nothing()).unwrap();
+        fake.keys["keys"] = json!([shown(&A_STRANGERS, "first")]);
+        fake.header["kid"] = json!(kid);
+        let returned = Returned::read(&trip.query()).unwrap();
+        let back = trip
+            .begun
+            .back(returned, &login, &trip.server, BROWSER, NOW)
+            .unwrap();
+        let later = NOW + Duration::SECOND;
+        let said = back.finish(&fake, &mut trip.server, later).await;
+        assert_eq!(said.err(), Some(Fault::NotSigned));
+        assert_eq!(keys(&fake), 2, "{kid}");
+    }
+}
+
+/// Where a server is asked may have changed since.
+#[tokio::test]
+async fn nobody_is_sent_off_by_what_was_known_an_hour_ago() {
+    let fake = Fake::honest();
+    let login = Fake::login();
     let server = login.look_up(&fake, NOW - SERVER_COUNTS_FOR).await.unwrap();
     assert!(server.is_stale(NOW) && !server.is_stale(NOW - Duration::SECOND));
     assert!(server.is_stale(NOW - SERVER_COUNTS_FOR - Duration::SECOND));
-    let mut trip = fake.goes(&login, server, nothing()).unwrap();
-    fake.keys["keys"] = json!([shown(&A_STRANGERS, "first")]);
-    let returned = Returned::read(&trip.query()).unwrap();
-    let back = trip
-        .begun
-        .back(returned, &login, &trip.server, BROWSER, NOW)
-        .unwrap();
-    let said = back.finish(&fake, &mut trip.server, NOW).await;
-    assert_eq!(said.err(), Some(Fault::NotSigned));
+    let trip = fake.goes(&login, server, nothing());
+    assert_eq!(trip.err(), Some(Fault::OldServer));
 }
 
 /// Refusal R12: what somebody is known by, and what is only claimed.
@@ -336,6 +353,8 @@ fn a_fault_says_whose_it_is_to_mend() {
         (Fault::NotSigned, Whose::Theirs),
         (Fault::AnotherBrowser, Whose::Person),
         (Fault::NotForThisAccount, Whose::Person),
+        (Fault::KnownByName, Whose::Admin),
+        (Fault::OldServer, Whose::Ours),
         (Fault::Library, Whose::Ours),
     ] {
         assert_eq!(fault.whose(), whose, "{fault:?}");

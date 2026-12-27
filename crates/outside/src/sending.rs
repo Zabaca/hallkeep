@@ -139,7 +139,8 @@ pub enum NotSent {
 ///
 /// Whoever does it follows no redirect, since the secret would go along, tries nothing a second time, since
 /// a code counts once, reads no more than [`LONGEST_ANSWER`], and ends by itself when no answer comes. A
-/// server has to show a certificate for its name.
+/// server has to show a certificate for its name. Every request says who asks (`User-Agent`): GitHub's API
+/// answers none that does not.
 pub trait Sends: Sync {
     fn send(&self, request: Request) -> impl Future<Output = Result<Answer, NotSent>> + Send;
 }

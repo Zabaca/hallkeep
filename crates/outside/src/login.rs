@@ -114,6 +114,10 @@ impl Login {
                 if !fits || issuer.ends_with(['?', '#']) {
                     return Err(Fault::UnfitIssuer);
                 }
+                // Theirs are other steps, and who somebody is there would be known in two ways.
+                if [GOOGLE, GITHUB].contains(&issuer.trim_end_matches('/')) {
+                    return Err(Fault::KnownByName);
+                }
                 only.clone()
             }
             Kind::Google { only_domain } => only_domain.as_ref().map(|domain| OnlyWith {
@@ -365,6 +369,7 @@ impl Server {
     ) -> Result<Object, Fault> {
         if !counts(self.keys_read_at, SERVER_COUNTS_FOR, now) {
             self.read_keys(sends, now).await?;
+            self.asked_again_at = Some(now);
         }
         let mut claims = signature::claims(token, &self.keys);
         let is_unknown = matches!(claims, Err(NotSigned::UnknownKey));
@@ -386,7 +391,8 @@ impl Server {
         is_it.then_some(()).ok_or(Fault::AnotherIssuer)
     }
 
-    /// Whether to ask again with [`Login::look_up`] before somebody is sent there.
+    /// Whether to ask again with [`Login::look_up`] before somebody is sent there, which [`Login::begin`]
+    /// insists on.
     pub fn is_stale(&self, now: OffsetDateTime) -> bool {
         !counts(self.read_at, SERVER_COUNTS_FOR, now)
     }

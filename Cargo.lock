@@ -1542,6 +1542,7 @@ version = "0.0.0"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
+ "hallkeep-core",
  "hallkeep-keys",
  "jsonwebtoken",
  "proptest",

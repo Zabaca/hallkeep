@@ -51,6 +51,7 @@ Built 2026-12-27: `crates/outside`, with nothing that calls it yet. Its page (`s
 | Keeping | `Server` is kept per login for an hour (`is_stale`), and the one that `finish` changed is kept in place of the old one, or a made-up key is asked for each time. `Begun::text` is sealed and kept under `Begun::by` |
 | Saying | `Fault` says what is wrong and `whose` it is to mend. A fault is safe to show and to log. Nothing that the other server wrote is in it |
 | No name or address | `Said::claims` is a `Fault` when they could not be read, which is not the same as there being none |
+| Who can come | Anybody has an account at GitHub, at Google without a domain, and at Microsoft for personal accounts (tenant `9188040d-6c67-4c5b-b112-36a304b66dad`). The page for setting up has to say so. Being known there lets nobody in who is not a member here |
 | Trying a login | `Server::told` is for the admin's page. `names_itself` is false at GitHub and at many small servers |
 
 **Decided here**
@@ -60,7 +61,9 @@ Built 2026-12-27: `crates/outside`, with nothing that calls it yet. Its page (`s
 - **An ID token of another `typ` than `JWT` is refused**, so that no access token or word about signing out passes for one.
 - **Any one claim can be made a condition** (`OnlyWith`), of which `hd` at Google is one. It counts only in the signed token, as text.
 - **A key that nobody knows is asked for at once, and then at most once a minute.** Keycloak makes a key when it first signs with it, which is just after the login was looked up, so the first sign-in of an admin who tries it would have failed.
-- **The clocks may be a minute apart.** So `auth_time` may be a minute older than was asked for.
+- **The clocks may be a minute apart.** So `auth_time` may be a minute older than was asked for. How long before the sign-in a token says it was made is not looked at: Microsoft's published tokens are dated five minutes back, and the nonce ties a token to its sign-in.
+- **Google and GitHub are taken by name alone** (`KnownByName`), not as just another issuer: who somebody is there would otherwise be known in two ways.
+- **What nobody sees** is left out of a name or an address, by `core`'s rule for names, and refuses a subject.
 
 **Checked with:** a server that tells each of the twenty lies in several ways, and signs somebody in once the lie is taken out (`tests/all/lies.rs`); a second Hallkeep (`crates/hallkeep/tests/outside`); Keycloak 26.8.4 (`scripts/test-outside`, in CI), with each of the three algorithms. Every mutant of the crate is caught but one that changes nothing. The fuzzers `outside_coming_back`, `outside_told` and `outside_id_token` ran 100 seconds each, over 6 million inputs, with no crash.
 

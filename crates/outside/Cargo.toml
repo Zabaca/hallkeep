@@ -14,6 +14,7 @@ fuzz = []
 [dependencies]
 aws-lc-rs.workspace = true
 base64.workspace = true
+hallkeep-core.workspace = true
 hallkeep-keys.workspace = true
 jsonwebtoken.workspace = true
 serde.workspace = true

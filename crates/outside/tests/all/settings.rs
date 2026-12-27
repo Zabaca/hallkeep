@@ -47,6 +47,14 @@ fn what_an_admin_types_is_looked_at_before_anybody_is_asked() {
         let fault = set_up(at(unfit, None), US, OUR_SECRET).err();
         assert_eq!(fault, Some(Fault::UnfitIssuer), "{unfit}");
     }
+    for known in [
+        "https://accounts.google.com",
+        "https://github.com/login/oauth",
+        "https://github.com/login/oauth/",
+    ] {
+        let fault = set_up(at(known, None), US, OUR_SECRET).err();
+        assert_eq!(fault, Some(Fault::KnownByName), "{known}");
+    }
     let long = "a".repeat(2049);
     for (client_id, secret) in [
         ("", OUR_SECRET),

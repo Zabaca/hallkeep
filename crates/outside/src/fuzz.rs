@@ -135,7 +135,7 @@ pub fn id_token(sent: &str) {
     let claims = Claims::of(&says);
     assert!(claims.addresses.len() <= MOST_ADDRESSES);
     let name = claims.name.as_ref().map(|name| name.as_they_say());
-    assert!(name.is_none_or(|name| (1..=LONGEST_CLAIM).contains(&name.len())));
+    assert!(name.is_none_or(|name| (1..=LONGEST_CLAIM).contains(&name.chars().count())));
     let judged = token::judge(&says, &began.login, &began.begun, ACCESS_TOKEN, now());
     if let Ok((who, how, _)) = judged {
         assert!(sent.contains("NONCE"));

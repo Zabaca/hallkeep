@@ -22,6 +22,10 @@ pub enum Fault {
     )]
     SharedAddress,
     #[error(
+        "This is the address of Google or GitHub, which Hallkeep knows already. Choose it by name in place of another server."
+    )]
+    KnownByName,
+    #[error(
         "The other server does not take the client id or the secret. Make a new secret there and save it here."
     )]
     ClientRefused,
@@ -36,7 +40,7 @@ pub enum Fault {
     #[error("Nothing at the issuer's address speaks OpenID Connect. Check the issuer.")]
     NotOpenId,
     #[error(
-        "The server at this address says that it is another issuer. Enter the one that it names, if it is the one you mean."
+        "The server at this address says that it is another issuer. Copy the issuer from its settings, letter for letter, also a slash at its end."
     )]
     AnotherIssuer,
     #[error(
@@ -93,6 +97,11 @@ pub enum Fault {
         "This login is not for the account that you signed in with there. Choose another account."
     )]
     NotForThisAccount,
+    /// Whoever calls did not ask the server again when [`crate::Server::is_stale`] said so.
+    #[error(
+        "What Hallkeep knows of the other server is too old. Try again, and tell whoever runs Hallkeep if it stays so."
+    )]
+    OldServer,
     #[error(
         "The cryptography library failed. Try again, and look at the machine that Hallkeep runs on if it stays so."
     )]
@@ -119,6 +128,7 @@ impl Fault {
             | Self::UnfitClient
             | Self::UnfitClaim
             | Self::SharedAddress
+            | Self::KnownByName
             | Self::ClientRefused
             | Self::ReturnAddressRefused
             | Self::AddressNotAllowed
@@ -143,7 +153,7 @@ impl Fault {
             | Self::TheyRefused
             | Self::NotAsAsked
             | Self::NotForThisAccount => Whose::Person,
-            Self::Library => Whose::Ours,
+            Self::OldServer | Self::Library => Whose::Ours,
         }
     }
 }

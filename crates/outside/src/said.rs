@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use hallkeep_core::one_line;
 use time::OffsetDateTime;
 
 use crate::Fault;
@@ -10,7 +11,7 @@ use crate::json::Object;
 /// The longest subject (OpenID Connect Core, 2).
 pub const LONGEST_SUBJECT: usize = 255;
 
-/// The longest that is kept of any other claim, as long as an address can be.
+/// The most characters that are kept of any other claim, as many as an address can have.
 pub const LONGEST_CLAIM: usize = 320;
 
 /// The most addresses that are kept of somebody.
@@ -68,18 +69,18 @@ impl<T> fmt::Debug for Claimed<T> {
     }
 }
 
-/// What they say, if it is something to show. What is longer than anything of its kind, or has letters in it
-/// that steer a screen, is as good as not said.
+/// What they say, if it is something to show, by the rule for every name (`title` in `core`): without what
+/// nobody sees. What is longer than anything of its kind, or has something in it that steers a screen or turns
+/// the direction of writing, is as good as not said.
 pub(crate) fn claimed(text: &str) -> Option<Claimed<String>> {
-    let fits = (1..=LONGEST_CLAIM).contains(&text.len()) && !text.chars().any(char::is_control);
-    fits.then(|| Claimed(text.to_owned()))
+    one_line(text, LONGEST_CLAIM).ok().map(Claimed)
 }
 
 /// An email address that they have for somebody. **It is no verified address,** also when they call it that:
 /// whoever runs that server can write any address here, and it links nobody to anybody.
 #[derive(Clone)]
 pub struct TheirAddress {
-    /// As it came, which need not even be an address.
+    /// What they gave, which need not even be an address.
     pub address: String,
     pub they_call_it_verified: bool,
     pub is_main: bool,

@@ -23,7 +23,8 @@ pub const CLOCKS_APART: Duration = Duration::minutes(1);
 /// The longest that is read of what a browser brings back.
 pub const LONGEST_RETURN: usize = 8 * 1024;
 
-/// Which browser it is: the SHA-256 of a cookie that only it has.
+/// Which browser it is: the SHA-256 of a cookie that only it has, as `hallkeep_keys::KeptFor::browser` gives it.
+/// One that shows no cookie gets one first: a hash of nothing would be that of every other browser without.
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Browser(pub [u8; 32]);
 
@@ -152,6 +153,9 @@ impl Login {
         now: OffsetDateTime,
     ) -> Result<(Url, Begun), Fault> {
         server.is_of(self)?;
+        if server.is_stale(now) {
+            return Err(Fault::OldServer);
+        }
         if !asked.can_be_answered(&self.kind) {
             return Err(Fault::CannotSay);
         }

@@ -1,8 +1,9 @@
 //! What an ID token has to say before it says who somebody is (OpenID Connect Core, 3.1.3.7).
 
+use hallkeep_core::has_marks;
 use hallkeep_keys::token_half_hash;
 use serde_json::Value;
-use time::{Duration, OffsetDateTime};
+use time::OffsetDateTime;
 
 use crate::json::Object;
 use crate::said::{How, LONGEST_SUBJECT, Outsider, claimed};
@@ -28,7 +29,7 @@ pub(crate) fn judge(
     if half.is_some_and(|half| half != Some(&token_half_hash(access_token))) {
         return Err(Fault::AnotherSignIn);
     }
-    in_time(claims, begun.at, now)?;
+    in_time(claims, now)?;
 
     let signed_in_at = second(claims, "auth_time")?;
     if signed_in_at.is_some_and(|at| at > now + CLOCKS_APART) {
@@ -65,11 +66,14 @@ pub(crate) fn judge(
     Ok((who, how, signed_in_at))
 }
 
-/// Their id for somebody, as it came: nothing is trimmed and no letter made small.
+/// Their id for somebody, as it came: nothing is trimmed and no letter made small. One with something in it
+/// that nobody sees would look like another's to an admin, and the standard has plain letters alone.
 pub(crate) fn subject(claims: &Object) -> Result<String, Fault> {
     let subject = claims.text("sub").ok_or(Fault::Nobody)?;
-    let fits =
-        (1..=LONGEST_SUBJECT).contains(&subject.len()) && !subject.chars().any(char::is_control);
+    let breaks = |one: char| one.is_control() || matches!(one, '\u{2028}' | '\u{2029}');
+    let fits = (1..=LONGEST_SUBJECT).contains(&subject.len())
+        && !has_marks(subject)
+        && !subject.chars().any(breaks);
     fits.then(|| subject.to_owned()).ok_or(Fault::Nobody)
 }
 
@@ -89,14 +93,13 @@ fn is_for(claims: &Object, us: &str) -> Result<(), Fault> {
     is_ours.then_some(()).ok_or(Fault::ForAnother)
 }
 
-fn in_time(claims: &Object, begun: OffsetDateTime, now: OffsetDateTime) -> Result<(), Fault> {
+/// It may say that it is from before the sign-in began: Microsoft dates its tokens five minutes back. That it
+/// was made for this sign-in is what the nonce shows.
+fn in_time(claims: &Object, now: OffsetDateTime) -> Result<(), Fault> {
     let needed = |name| second(claims, name)?.ok_or(Fault::Unreadable);
     let (issued, ends) = (needed("iat")?, needed("exp")?);
     let from = second(claims, "nbf")?;
-    // The second in which the sign-in began has passed in part.
-    let earliest = begun - CLOCKS_APART - Duration::SECOND;
-    let is_now = issued >= earliest
-        && issued <= now + CLOCKS_APART
+    let is_now = issued <= now + CLOCKS_APART
         && ends > now - CLOCKS_APART
         && from.is_none_or(|from| from <= now + CLOCKS_APART);
     is_now.then_some(()).ok_or(Fault::WrongTime)
