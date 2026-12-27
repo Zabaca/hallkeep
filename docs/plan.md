@@ -43,6 +43,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 25 | Sign-in pages in the chosen look, own page for a person | 20, 12 | merged |
 | 25b | Asking for access | 13, 14, 22 | merged |
 | 26 | Browser tests: passkey, phone, dark, keyboard, screen reader | 22 to 25 | doing |
+| 26b | What the second fresh look found | 26 | doing |
 | 27 | Private trial with a real Grafana | 26, 15b | todo |
 | | **4. SAML, provisioning, moving in** | | |
 | 30 | SAML library decision | 00 | merged |
