@@ -13,7 +13,14 @@ import { Name } from "../kit/Name.tsx";
 import "../kit/Waiting.css";
 import { byName } from "../lib/by-name.ts";
 import { clockTime, dayName } from "../lib/time.ts";
-import { agentsOf, type Departure, type LeftApp, onlyOf, useDeparture } from "./departure.ts";
+import {
+  agentsOf,
+  askersOf,
+  type Departure,
+  type LeftApp,
+  onlyOf,
+  useDeparture,
+} from "./departure.ts";
 import { unreadOf, words } from "./Left.words.ts";
 import { until as afterUntil, moment } from "./moment.ts";
 import { words as shared } from "./shared.words.ts";
@@ -375,6 +382,7 @@ const endedOf = (report: Departure, organization: string): string[] => {
   );
   const roles = report.roles.filter((role) => role !== "member").map((role) => shared.roles[role]);
   const agents = agentsOf(report);
+  const asked = report.requests;
   return [
     words.what.membership(organization),
     ...(groups.length === 0 ? [] : [words.what.groups(shared.list(groups))]),
@@ -384,5 +392,8 @@ const endedOf = (report: Departure, organization: string): string[] => {
     words.what.signIns,
     ...(roles.length === 0 ? [] : [words.what.roles(shared.list(roles))]),
     ...(agents.length === 0 ? [] : [words.what.keys(shared.list(agents))]),
+    ...(asked.length === 0
+      ? []
+      : [words.what.requests(asked.length, shared.list(askersOf(report)))]),
   ];
 };

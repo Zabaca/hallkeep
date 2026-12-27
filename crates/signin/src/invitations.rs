@@ -28,7 +28,7 @@ use crate::hashing::Sets;
 use crate::means::{New, NotFresh, fresh_to_change, new_password, who_is_fresh};
 use crate::pages::{Frame, show, show_as};
 use crate::problem::{Problem, Told, WrongField};
-use crate::setup::wrong_title;
+use crate::setup::typed_title;
 use crate::sign_in::{Asked, onward, with_cookie};
 use crate::site::{Here, Part};
 use crate::steps::{Answer, Posted, Sent, Step, go};
@@ -666,14 +666,10 @@ async fn start<S: Storage>(
         }
         None if invited.is_known => return Err(IS_KNOWN),
         None => {
-            let name = fields.name.trim().to_owned();
-            if let Some(message) = wrong_title(&name) {
-                let name = "name";
-                return Err(Problem::Fields(vec![WrongField {
-                    name,
-                    message: message.into(),
-                }]));
-            }
+            let name = typed_title(&fields.name).map_err(|message| {
+                let (name, message) = ("name", message.into());
+                Problem::Fields(vec![WrongField { name, message }])
+            })?;
             (PersonId::new(), name.clone(), Some(name), Vec::new())
         }
     };
@@ -786,12 +782,12 @@ async fn password<S: Storage>(
     Posted(here, _, typed): Posted<NewNamed>,
 ) -> Result<Response, Problem> {
     let (hash, invited) = with_password(&app, &here, &link).await?;
-    let name = typed.name.trim().to_owned();
+    let name = typed_title(&typed.name);
     let again = |wrong_name, wrong| {
         let page = JoinPasswordPage {
             frame: Frame::of(&here),
             link: link.clone(),
-            name: name.clone(),
+            name: typed.name.trim().to_owned(),
             address: invited.address.clone(),
             invited: invited.clone(),
             wrong_name,
@@ -799,9 +795,10 @@ async fn password<S: Storage>(
         };
         show_as(StatusCode::UNPROCESSABLE_ENTITY, &page)
     };
-    if let Some(message) = wrong_title(&name) {
-        return again(Some(message), None);
-    }
+    let name = match &name {
+        Ok(name) => name.clone(),
+        Err(message) => return again(Some(*message), None),
+    };
     let about = [&*name, &*invited.address, &*invited.to];
     let new = new_password(&app, &here, Sets::Link(hash), typed.password, &about).await?;
     let means = match new {

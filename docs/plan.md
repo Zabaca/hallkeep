@@ -58,7 +58,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 35b | [An app can get the address in its ID token](tickets/35b-address-in-the-id-token.md) | 17, 35a | doing |
 | 35c | First and last name, beside the name (`given_name`, `family_name`, SAML) | 32c | todo |
 | 35 | Templates: 25 apps and two general ones, picked and tried | 32, 35a | todo |
-| 36a | Reading an authentik, ahead of 31 | 16 | todo |
+| 36a | Reading an authentik, ahead of 31 | 16 | doing |
 | 36 | Importer from authentik | 31, 36a | todo |
 | | **5. App login** | | |
 | 40 | Contract for stage 5 | 34 | todo |

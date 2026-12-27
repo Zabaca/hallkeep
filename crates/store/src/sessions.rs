@@ -10,6 +10,7 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::Store;
+use crate::called::Called;
 use crate::error::{Error, Result};
 use crate::scope::{AsPerson, InOrganization, Question, System, Tx};
 use crate::turns::Caller;
@@ -510,8 +511,8 @@ impl Tx<AsPerson> {
         let id = AppSessionId::new();
         let sid = sqlx::query_scalar(
             "INSERT INTO app_sessions (id, organization_id, app_id, membership_id, person_id,
-                session_id, issuer_id, auth_time, methods)
-            SELECT $1, $2, id, $4, $5, $6, issuer_id, $7, $8 FROM apps WHERE id = $3
+                session_id, issuer_id, auth_time, methods, asked_userinfo)
+            SELECT $1, $2, id, $4, $5, $6, issuer_id, $7, $8, false FROM apps WHERE id = $3
             RETURNING sid",
         )
         .bind(id.as_uuid())
@@ -704,7 +705,7 @@ impl Tx<AsPerson> {
     async fn add_opened_apps(&mut self, sessions: &mut [OwnSession]) -> Result<()> {
         let ids: Vec<Uuid> = sessions.iter().map(|one| one.id.as_uuid()).collect();
         // An app that never exchanged its code does not know of the sign-in.
-        let opened: Vec<(Uuid, String, bool)> = sqlx::query_as(
+        let opened: Vec<(Uuid, Called, bool)> = sqlx::query_as(
             "SELECT s.session_id, a.title::text, bool_or(outlasts(s))
             FROM app_sessions s JOIN apps a ON a.id = s.app_id
             WHERE s.person_id = $1 AND s.session_id = ANY ($2) AND s.ended_at IS NULL
@@ -716,7 +717,7 @@ impl Tx<AsPerson> {
         .bind(ids)
         .fetch_all(self.connection())
         .await?;
-        for (session, title, stays) in opened {
+        for (session, Called(title), stays) in opened {
             let mut all = sessions.iter_mut();
             if let Some(one) = all.find(|one| one.id.as_uuid() == session) {
                 one.apps.push(SignedInApp { title, stays });

@@ -67,15 +67,17 @@ for (const then of ["answer", "lose"] as const) {
     await give.press("Enter");
     letGo();
 
-    const before =
-      then === "answer" ? `${SECOND}: whoever` : "could not read whether a second step is asked";
+    const unread = "could not read whether a second step is asked";
+    const before = then === "answer" ? "With no second step yet, they set one up first." : unread;
     await expect(card).toContainText(before);
     // Heard at the button too.
     await expect(give).toHaveAccessibleDescription(new RegExp(before));
     expect(accepted).toBe(0);
     await give.click();
-    await expect(page.getByText("Jonas Weber can open Grafana.")).toBeVisible();
-    await expect(page.locator(".ask-answer")).toContainText(before);
+    await expect(page.getByText(/Jonas Weber \(.*\) can open Grafana\./)).toBeVisible();
+    await expect(page.locator(".ask-answer")).toContainText(
+      then === "answer" ? `${SECOND}: whoever` : unread,
+    );
     expect(accepted).toBe(1);
   });
 }

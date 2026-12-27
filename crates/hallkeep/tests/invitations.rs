@@ -2573,7 +2573,9 @@ async fn an_admin_hears_of_who_asks_through_the_installations_mail_server() {
     assert_eq!(to, ["robin@example.com"]);
     let text = &letters[0].text;
     assert!(
-        text.contains("Sam Ito asks for access to Wiki at Northwind Dental"),
+        text.contains(&format!(
+            "Sam Ito ({SAM}) asks for access to Wiki at Northwind Dental. Nothing here shows"
+        )),
         "{text}"
     );
     assert!(

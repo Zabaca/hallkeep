@@ -44,7 +44,7 @@ describe("what a page of an app leads with", () => {
     const stopped = { ...page, signIns: said("works"), seen: seen("stopped", "not_reached") };
     expect(stageOf(stopped).is).toBe("stuck");
     const through = { ...page, signIns: said("stopped"), seen: seen("opened", "done") };
-    expect(stageOf(through)).toEqual({ is: "works", just: true, at: AT });
+    expect(stageOf(through)).toEqual({ is: "works", just: true, at: AT, seen: through.seen });
     // Sent back, and the app has not come yet.
     expect(stageOf({ ...page, seen: seen("opened", "not_reached") }).is).toBe("new");
   });

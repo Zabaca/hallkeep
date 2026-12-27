@@ -6,6 +6,7 @@ const parts: Record<string, string> = {
   access: "what they could open",
   sign_ins: "which sign-ins ended",
   keys: "which keys stop",
+  requests: "what their agents still waited for",
   invitations: "which invitations they sent",
   files: "which files name them",
 };
@@ -94,6 +95,8 @@ export const words = {
     apps: (n: number, apps: string) => `Their access to ${n === 1 ? apps : `${n} apps: ${apps}`}.`,
     roles: (roles: string) => `Their role ${roles} in Hallkeep.`,
     keys: (agents: string) => `Keys that they made, of ${agents}.`,
+    requests: (n: number, agents: string) =>
+      `${n === 1 ? "1 request" : `${n} requests`} of ${agents} that still waited for a yes. Nothing of that was done.`,
   },
   open: "An invitation to them is open.",
   again: "Invite them again",
