@@ -314,6 +314,9 @@ async fn a_setting_closes_what_is_given_to_nobody(
             assert_eq!(who(&moving, app.name), who(before, app.name));
         }
     }
+    // A process of authentik that nobody asked for a while gives its first answers by the setting that it
+    // had then, however long ago, and only then reads it anew. So all of them are asked once before.
+    reader.says(&moving).await.unwrap();
     let said = reader.says(&moving).await.unwrap();
     for app in open {
         assert!(said.opens[&TheirApp(app.to_owned())].is_empty());
