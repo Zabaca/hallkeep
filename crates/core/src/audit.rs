@@ -450,6 +450,19 @@ pub enum Event {
     AgentEnded {
         agent: Named<AgentId>,
     },
+
+    // 25b
+    /// They asked for it on the page that turned them away. A yes is [`Self::AccessGiven`]. Neither what they
+    /// wrote nor what they were told stands in the log, which is kept for longer than either is of use.
+    AccessAsked {
+        member: Named<MembershipId>,
+        app: Mention<AppId>,
+    },
+    /// Somebody said no to that.
+    AccessDeclined {
+        member: Named<MembershipId>,
+        app: Mention<AppId>,
+    },
 }
 
 /// Why somebody's recovery codes stopped working.
@@ -626,7 +639,10 @@ impl Event {
             // 16. What it takes away has an entry of its own.
             | Self::PlanApplied { .. }
             // 17
-            | Self::ApprovalAsked { .. } => false,
+            | Self::ApprovalAsked { .. }
+            // 25b. Nobody had anything yet.
+            | Self::AccessAsked { .. }
+            | Self::AccessDeclined { .. } => false,
         }
     }
 
@@ -713,6 +729,9 @@ impl Event {
         "approval_asked",
         "approval_answered",
         "agent_ended",
+        // 25b
+        "access_asked",
+        "access_declined",
     ];
 }
 

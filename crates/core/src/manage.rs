@@ -11,8 +11,8 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::{
-    AccessId, Acting, AgentId, AppId, ApprovalFailure, Change, Entry, EntryFilter, EntryId,
-    ExplainFailure, FrontCheckFailure, GroupId, InvitationFailure, KeyId, MailFailure,
+    AccessId, Acting, AgentId, AppId, ApprovalFailure, AskingFailure, Change, Entry, EntryFilter,
+    EntryId, ExplainFailure, FrontCheckFailure, GroupId, InvitationFailure, KeyId, MailFailure,
     MembershipId, Method, Named, NewGroup, NotAllowed, OrganizationFailure, OrganizationId,
     PlanFailure, Role, RoleId, Session, Storage,
 };
@@ -437,6 +437,10 @@ pub enum Thing {
 
     // 18
     SignIn,
+
+    // 25b
+    /// Somebody who waits for access to an app.
+    AccessRequest,
 }
 
 /// How many keys of one organization work at once. Each can ask for as much as any other, so whoever
@@ -500,6 +504,7 @@ pub enum Failure {
     Plan(PlanFailure),
     Approval(ApprovalFailure),
     Explain(ExplainFailure),
+    Asking(AskingFailure),
 }
 
 /// What the API needs of the database.

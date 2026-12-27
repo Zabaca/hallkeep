@@ -95,6 +95,7 @@
 mod access;
 mod address;
 mod approvals;
+mod asking;
 mod audit;
 mod explain;
 mod front_check;
@@ -154,6 +155,7 @@ pub use signin::{
 
 pub use address::*;
 pub use approvals::*;
+pub use asking::*;
 pub use explain::*;
 pub use front_check::*;
 pub use invitations::*;

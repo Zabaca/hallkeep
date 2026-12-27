@@ -787,30 +787,7 @@ impl Management for Store {
                 let grant = tx.grant(AccessId::from_uuid(id)).await;
                 return Ok((tx, before(grant)?));
             }
-            let app = tx.app_here(app).await?;
-            if app.serves.is_empty() {
-                return Err(OrganizationFailure::NotOpenHere.into());
-            }
-            let role = match role {
-                Some(role) => Some(tx.app_role(app.name.id, role).await?),
-                None => None,
-            };
-            let to = match to {
-                Holder::Person(person) => {
-                    tx.person_now(*person).await?;
-                    Holder::Person(*person)
-                }
-                Holder::Group(group) => Holder::Group(tx.group(group).await?.id),
-            };
-            tx.create_grant(id, app.name.id, &to, role.as_ref().map(|role| role.id))
-                .await?;
-            let grant = tx.grant(id).await?;
-            let event = Event::AccessGiven {
-                app: app.name,
-                to: grant.to.clone(),
-                role: role.map(|role| role.name),
-            };
-            tx.record(by.actor(), &event).await?;
+            let grant = tx.give(by, id, app, to, role).await?;
             Ok((tx, Made::Now(grant)))
         })
         .await
