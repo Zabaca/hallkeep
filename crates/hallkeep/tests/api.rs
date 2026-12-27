@@ -4271,6 +4271,12 @@ async fn the_password_of_a_mail_server_is_never_shown_or_sent_elsewhere() {
             "security",
         ),
         (json!({ "login": "other" }), "request_wrong", "login"),
+        // Whoever answers an agent would read it without the mark, and it would be kept with it.
+        (
+            json!({ "login": "hall\u{200b}keep", "password": "b" }),
+            "request_wrong",
+            "login",
+        ),
         (
             json!({ "login": null, "password": "b" }),
             "request_wrong",
