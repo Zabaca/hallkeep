@@ -5,6 +5,7 @@
 
 /* On the accent, everything is written in the accent's ink. */
 .waiting .name,
+.waiting .help,
 .waiting .soft {
   color: var(--on-accent);
 }

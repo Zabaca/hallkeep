@@ -1,0 +1,151 @@
+// Asking for access to an app where it did not open, and the answer in the console.
+
+import AxeBuilder from "@axe-core/playwright";
+import type { Browser, Page } from "@playwright/test";
+import { App } from "./app.ts";
+import { ask, held, northwind, title } from "./console.ts";
+import { Device, linkIn } from "./device.ts";
+import { expect, type Hallkeep, setUp, test } from "./hallkeep.ts";
+
+/** A member who belongs to no group, at a device of their own. */
+async function sam(hallkeep: Hallkeep, browser: Browser): Promise<Page> {
+  const link = linkIn(hallkeep.run("person", "invite", "sam@example.com", "--by-hand"));
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await Device.in(context, page);
+  await page.goto(link);
+  await page.getByLabel("Your name").fill("Sam Ito");
+  await page.getByRole("button", { name: "Make your passkey" }).click();
+  await expect(page).toHaveURL(`${hallkeep.address}/apps`);
+  return page;
+}
+
+async function plainToRead(page: Page) {
+  const { violations } = await new AxeBuilder({ page }).analyze();
+  expect(violations).toEqual([]);
+}
+
+test("somebody asks with one press, and an admin lets them in with one", async ({
+  hallkeep,
+  device: _,
+  page,
+  browser,
+}) => {
+  await setUp(hallkeep, page);
+  hallkeep.run("vouch", "robin@example.com", "--yes");
+  hallkeep.manage();
+  const app = await App.add(hallkeep, "wiki");
+  const sams = await sam(hallkeep, browser);
+  await sams.goto(app.address);
+  await expect(sams).toHaveURL(/\/no-access\?request=/);
+  await plainToRead(sams);
+  // With the keyboard alone.
+  await sams.getByLabel("Why do you need it? (optional)").focus();
+  await sams.keyboard.type("For <b>June</b>");
+  await sams.keyboard.press("Enter");
+  await expect(sams.getByText("You asked for Wiki on")).toBeVisible();
+  await expect(sams.getByRole("button", { name: "Ask for access" })).toHaveCount(0);
+  await plainToRead(sams);
+  const asked = sams.url();
+
+  await page.goto(await hallkeep.mailbox.console("robin@example.com"));
+  await expect(title(page)).toHaveText("One request waits");
+  await expect(page.getByText("They wrote: “For <b>June</b>”")).toBeVisible();
+  await page.getByRole("button", { name: "Give access" }).focus();
+  await page.keyboard.press("Enter");
+  const said = page.getByText("You said yes. Sam Ito can open Wiki.");
+  await expect(said).toBeVisible();
+  await expect(said).toBeFocused();
+  await expect(title(page)).toHaveText(/happened today$/);
+
+  await sams.goto(asked);
+  await expect(sams.getByText("Hello Sam Ito")).toBeVisible();
+  await sams.goto(`${hallkeep.address}/apps`);
+  await expect(sams.getByText("You asked for")).toHaveCount(0);
+  app.stop();
+});
+
+test("a no is written with its reason, and read by whoever asked", async ({
+  hallkeep,
+  device: _,
+  page,
+  browser,
+}) => {
+  await setUp(hallkeep, page);
+  hallkeep.manage();
+  const app = await App.add(hallkeep, "wiki");
+  const sams = await sam(hallkeep, browser);
+  await sams.goto(app.address);
+  await sams.getByRole("button", { name: "Ask for access" }).click();
+  await expect(sams.getByText("You asked for Wiki on")).toBeVisible();
+
+  await expect(async () => {
+    await page.goto(`${hallkeep.address}/console/northwind-dental`);
+    await expect(title(page)).toHaveText("One request waits", { timeout: 1_000 });
+  }).toPass({ timeout: 15_000 });
+  await page.getByRole("button", { name: "Say no" }).click();
+  const why = page.getByLabel("Why not? (optional)");
+  await expect(why).toBeFocused();
+  // Not said yet: it can be left as it was.
+  await page.getByRole("button", { name: "Not now" }).click();
+  await expect(page.getByRole("button", { name: "Give access" })).toBeVisible();
+  await page.getByRole("button", { name: "Say no" }).click();
+  await why.fill("The <i>office</i> looks after that.");
+  await why.press("Enter");
+  await expect(page.getByText("You said no.")).toBeVisible();
+
+  await sams.goto(`${hallkeep.address}/apps`);
+  await expect(sams.getByText("The answer was no, on")).toBeVisible();
+  await expect(sams.getByText("The <i>office</i> looks after that.")).toBeVisible();
+  await expect(sams.getByText("You can ask again from")).toBeVisible();
+  await expect(sams.getByText("Robin")).toHaveCount(0);
+  await expect(sams.getByRole("button", { name: /^Ask for/ })).toHaveCount(0);
+  await plainToRead(sams);
+  app.stop();
+});
+
+for (const colorScheme of ["light", "dark"] as const) {
+  for (const width of [360, 1440]) {
+    test(`who waits at ${width} px in ${colorScheme}`, async ({ hallkeep, device: _, page }) => {
+      const { home, people, apps } = await northwind(hallkeep, page);
+      const waits = async (person: string, app: string, why: string | null) => {
+        await hallkeep.database`INSERT INTO access_requests
+            (id, organization_id, app_id, membership_id, person_id, why, created_at, expires_at)
+          SELECT uuidv7(), organization_id, ${apps.get(app) ?? ""}, id, person_id, ${why}, now(),
+            now() + interval '30 days'
+          FROM memberships WHERE id = ${people.get(person) ?? ""}`;
+      };
+      await waits("Tomas Lind", "patient-recall", "I call them back while Ana is away.");
+      await waits("Sam Whitlock", "grafana", null);
+      await waits("Priya Natarajan", "patient-recall", "x".repeat(300));
+      for (const name of ["Ana Duarte", "Jonas Weber", "Tomas Lind"]) await waits(name, "grafana", null);
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      await page.setViewportSize({ width, height: width === 360 ? 780 : 900 });
+      await page.goto(home, { waitUntil: "networkidle" });
+      const at = `${width}-${colorScheme}`;
+      await expect(title(page)).toHaveText("Six requests wait");
+      await expect(page.getByRole("button", { name: "Give access" })).toHaveCount(5);
+      await held(page, "home-waits", at, true);
+      await page.getByRole("button", { name: "Show 1 more" }).click();
+      await expect(page.getByRole("button", { name: "Give access" })).toHaveCount(6);
+      await page.getByRole("button", { name: "Say no" }).nth(1).click();
+      await expect(page.getByLabel("Why not? (optional)")).toBeFocused();
+      await held(page, "home-no", at, true);
+      await page.getByLabel("Why not? (optional)").fill("a".repeat(301));
+      await page.getByRole("form").getByRole("button", { name: "Say no" }).click();
+      await expect(page.getByRole("alert")).toBeVisible();
+      await held(page, "home-no-wrong", at, true);
+      await page.getByRole("button", { name: "Give access" }).first().click();
+      await expect(page.getByText("You said yes. Tomas Lind can open Patient recall.")).toBeVisible();
+      await expect(title(page)).toHaveText("Five requests wait");
+      await held(page, "home-answered", at, true);
+      // Somebody else was sooner.
+      const { items } = await ask<{ items: { id: string }[] }>(page, hallkeep, "GET", "/access-requests");
+      const last = items.at(-1)?.id ?? "";
+      await ask(page, hallkeep, "POST", `/access-requests/${last}/decline`, {});
+      await page.getByRole("button", { name: "Give access" }).last().click();
+      await expect(page.getByText("Someone else may have answered it")).toBeVisible();
+      await held(page, "home-sooner", at, true);
+    });
+  }
+}

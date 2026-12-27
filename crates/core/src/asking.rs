@@ -27,8 +27,9 @@ pub const FEW_WORDS: usize = 300;
 pub const ADMINS_TOLD: i64 = 20;
 
 /// Something that a person asked for, as they see it. It is made of what they did and of an admin's no, and of
-/// nothing else. That nobody can say yes, that they left, that the app was closed to their organization or is
-/// called something else now, and that somebody gave them access and took it again: none of it shows here.
+/// nothing else. That nobody can say yes, that they left, that the app was removed, was closed to their
+/// organization or is called something else now, and that somebody gave them access and took it again: none of
+/// it shows here.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AskedFor {
     pub id: AskedId,

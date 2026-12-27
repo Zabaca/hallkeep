@@ -85,6 +85,11 @@ export class Mailbox {
     return this.found(to, /(https?:\/\/\S+\/invitation\/[\w-]+)/, 1);
   }
 
+  /** The link to the console in the letter that somebody asks for access. */
+  console(to: string): Promise<string> {
+    return this.found(to, /asks for access[^]*?(https?:\/\/\S+\/console\/[\w-]+)/, 1);
+  }
+
   close() {
     this.server.close();
   }
