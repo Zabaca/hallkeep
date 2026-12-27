@@ -324,7 +324,7 @@ const HELD: &[(&str, Held)] = &[
     ),
     ("signin::add_setup_link", Not("the machine itself")),
     ("signin::add_recovery_link", Not("the machine itself")),
-    ("signin::remove_expired", Not("the program itself")),
+    ("signin::remove_all", Not("the program itself")),
     ("signin::remove_kept_hosts", Not("the program itself")),
     ("audit::remove_old_entries", Not("the program itself")),
     (

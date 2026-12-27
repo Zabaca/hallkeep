@@ -449,8 +449,8 @@ impl Store {
     }
 
     /// Removes links, passkey steps, requests, codes, sessions, sign-ins to apps and what was created
-    /// once, when their time is over, and says how many. What cannot be removed keeps the rest from
-    /// nothing, and what was wrong first is said at the end.
+    /// once, when their time is over, and says how many. Where one of them cannot be
+    /// removed the others still are, and what was wrong first is said at the end.
     pub async fn remove_expired(&self) -> Result<u64> {
         // 10b. What is over goes also when this fails.
         let mut failed = self.note_refused().await.err();
