@@ -174,7 +174,13 @@ form.addEventListener("submit", async (event) => {
     check();
     // A page with nothing to fill in sends nothing.
     const data = "empty" in form.dataset ? null : Object.fromEntries(new FormData(form));
-    const { step, options } = await send("start", data);
+    const { step, options } = await send("start", data).catch((error) => {
+      // A page that wants a sign-in from a moment ago: there and back, with what was typed.
+      if (error.code === "sign_in_again" && form.dataset.again) {
+        location.assign(form.dataset.again);
+      }
+      throw error;
+    });
     const credential = await (passkey === "new" ? make(options) : use(options));
     const { go } = await send("finish", { step, credential });
     location.assign(go);

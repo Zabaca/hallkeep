@@ -224,6 +224,8 @@ export interface ReadList<T> {
   load: Load<T[]>;
   /** Reads what comes after these. Not there when these are all. */
   more: (() => Promise<unknown>) | undefined;
+  /** How many there are in all, on every page. Only the lists that say so. */
+  total: number | undefined;
 }
 
 /** The most that the API gives at once. */
@@ -245,15 +247,17 @@ export const useList = <P extends ListPath>(
   const reading = useReading(key, async () => {
     const items: Item<P>[] = [];
     let next: string | null = null;
+    let total: number | undefined;
     for (let at = 0; at < (pages.get(key) ?? 1); at += 1) {
       const asked = { ...query, limit: page, ...(next === null ? {} : { after: next }) };
       const { value } = await api.get(path, params, asked as unknown as Query<P>);
-      const list = value as { items: Item<P>[]; next: string | null };
+      const list = value as { items: Item<P>[]; next: string | null; total?: number };
+      total = list.total;
       items.push(...list.items);
       next = list.next;
       if (next === null) break;
     }
-    return { value: { items, more: next !== null } };
+    return { value: { items, more: next !== null, total } };
   });
   const load = reading.get();
   const more = useCallback(async () => {
@@ -269,6 +273,7 @@ export const useList = <P extends ListPath>(
   return {
     load: load.state === "ready" ? ready(load.value.value.items) : load,
     more: load.state === "ready" && load.value.value.more ? more : undefined,
+    total: load.state === "ready" ? load.value.value.total : undefined,
   };
 };
 

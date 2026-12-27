@@ -31,16 +31,27 @@ pub async fn ask<S: Storage>(
     State(app): State<App<S>>,
     Extension(here): Extension<Here>,
     asked: Result<Query<Asked>, QueryRejection>,
+    after: Result<Query<After>, QueryRejection>,
 ) -> Result<Response, Problem> {
     if !app.sends_mail {
         return Err(Problem::from(&NO_MAIL));
     }
+    let after = after.ok().and_then(|Query(after)| after.after);
+    let after = after.and_then(|id| Uuid::try_parse(&id).ok());
     show(&AskCodePage {
         frame: Frame::of(&here),
         asked: Asked::of(asked),
-        address: String::new(),
+        address: after
+            .and_then(|id| here.typed_by(id.as_bytes()))
+            .unwrap_or_default(),
         wrong: None,
     })
+}
+
+/// The code that was asked for before, for whoever asks for another.
+#[derive(Deserialize)]
+pub struct After {
+    after: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -122,14 +133,23 @@ pub async fn asked<S: Storage>(
         .send_code(&here, &address, CodeFor::SignIn, None)
         .await?;
     let to = asked.at(&format!("/sign-in/code/{id}"));
-    Ok(Redirect::to(&here.link(&to)).into_response())
+    let mut response = Redirect::to(&here.link(&to)).into_response();
+    // For whoever asks for another from the next page.
+    here.keep(id.as_bytes(), &address, &mut response)?;
+    Ok(response)
+}
+
+/// The same address, saying which code came before.
+fn and_after(path: &str, id: Uuid) -> String {
+    let with = if path.contains('?') { '&' } else { '?' };
+    format!("{path}{with}after={id}")
 }
 
 fn page_of(here: &Here, asked: Asked, id: Uuid, wrong: Option<Wrong>) -> CodePage {
     CodePage {
         frame: Frame::of(here),
         send_to: format!("/sign-in/code/{id}"),
-        again: Some(asked.at("/sign-in/code")),
+        again: Some(and_after(&asked.at("/sign-in/code"), id)),
         asked,
         wrong,
     }

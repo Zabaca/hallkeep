@@ -32,7 +32,7 @@ test("removing a group says what is lost, and asks", async ({ hallkeep, device: 
   await expect(page.getByText("2 people in it")).toBeVisible();
   await page.getByRole("button", { name: "Remove this group" }).click();
   const ask = page.getByRole("alertdialog");
-  await expect(ask).toContainText("2 people are no longer in it.");
+  await expect(ask).toContainText("2 people are no longer in it: Jonas Weber and Sam Whitlock.");
   await expect(ask).toContainText("They can no longer open Patient recall");
   await ask.getByRole("button", { name: "Yes, remove Front desk" }).click();
   await expect(page).toHaveURL(`${home}/groups`);

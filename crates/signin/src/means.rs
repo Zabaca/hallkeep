@@ -125,6 +125,8 @@ pub fn routes<S: Storage>() -> Router<App<S>> {
             get(second_step::page_after::<S>).post(second_step::typed_after::<S>),
         )
         .route("/ways-in", get(own::page::<S>))
+        .route("/ways-in/sessions/end", post(own::end_session::<S>))
+        .route("/ways-in/sessions/end-others", post(own::end_others::<S>))
         .route("/ways-in/passkeys/{id}/name", post(own::rename::<S>))
         .route("/ways-in/passkeys/{id}/remove", post(own::remove::<S>))
         .route(
