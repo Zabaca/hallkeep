@@ -170,6 +170,8 @@ impl Tx<InOrganization> {
         filter: &EntryFilter,
         page: Page<EntryId>,
     ) -> Result<Listed<Shown>> {
+        // Before Postgres has counted a log it takes it for short.
+        self.follow_indexes().await?;
         let mut query = select_entries("", self.organization(), filter, page);
         let rows = query.build().fetch_all(self.connection()).await?;
         listed(rows, page.limit, shown)
@@ -690,12 +692,59 @@ pub(crate) fn stored(event: &Event) -> Result<(String, Value)> {
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::{Management, Mention, OrganizationId, Permission, Reason};
+    use hallkeep_core::{Acting, Management, Mention, OrganizationId, Permission, Reason};
     use sqlx::{AssertSqlSafe, Executor};
     use time::OffsetDateTime;
 
     use super::*;
     use crate::testing::Fixture;
+
+    /// A page is read along an index, also when Postgres never counted the log, or did when it was short.
+    #[tokio::test]
+    async fn a_page_is_read_alone_whatever_postgres_counted() {
+        const ENTRIES: usize = 20_000;
+        for (rows, pages, of_indexes) in [(0, 0, 2), (0, 500, 200), (3, 1, 1)] {
+            let mut fixture = Fixture::create().await;
+            let a = &fixture.a;
+            let (by, begin) = (Acting::operator(a.organization), OffsetDateTime::UNIX_EPOCH);
+            let fill = format!(
+                "INSERT INTO audit_log (id, organization_id, at, kind, actor)
+                SELECT gen_random_uuid(), '{}', 'epoch'::timestamptz + n * interval '1 minute',
+                    CASE n % 2 WHEN 0 THEN 'app_changed' ELSE 'group_changed' END, 'system'
+                FROM generate_series(1, {ENTRIES}) n",
+                a.organization
+            );
+            fixture.database.run(fill).await;
+            fixture.count_as(rows, pages, of_indexes).await;
+            let all = EntryFilter::default();
+            let of_a_kind = EntryFilter {
+                kind: Some("app_changed".to_owned()),
+                ..all.clone()
+            };
+            let long_ago = EntryFilter {
+                until: Some(begin + time::Duration::minutes(10_000)),
+                ..all.clone()
+            };
+            for (filter, newest) in [
+                (all, None),
+                (of_a_kind, Some(20_000)),
+                (long_ago, Some(9_999)),
+            ] {
+                let before = fixture.all_read_of("audit_log").await;
+                let page = Page {
+                    after: None,
+                    limit: 50,
+                };
+                let found = fixture.store.entries(&by, &filter, page).await.unwrap();
+                let read = fixture.all_read_of("audit_log").await - before;
+                let case = format!("{filter:?}, {rows} rows on {pages} pages: {read}");
+                assert_eq!((found.items.len(), found.more), (50, true), "{case}");
+                let newest = newest.map(|minutes| begin + time::Duration::minutes(minutes));
+                assert!(newest.is_none_or(|at| found.items[0].at == at), "{case}");
+                assert!(read < 200, "{case}");
+            }
+        }
+    }
 
     /// Whatever the log is asked for, Postgres reads as many entries as it answers with, wherever they
     /// are in it.
