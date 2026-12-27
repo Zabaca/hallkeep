@@ -25,9 +25,7 @@ export const madeFor = (of: Pick<Key, "created_at" | "expires_at">): number => {
   return Math.min(365, Math.max(1, Math.round(days)));
 };
 
-/** Without a key to go by, it only reads. */
-export const startsAs = (like: Like | undefined, usual: string): Start => {
-  if (like === undefined) return { may: "reads", apps: [], days: usual };
+export const startsAs = (like: Like): Start => {
   const only = like.role === "auditor" || like.read_only || appsGone(like);
   const apps = like.apps?.map((app) => app.id) ?? [];
   return { may: only ? "reads" : "agent", apps, days: String(madeFor(like)) };
@@ -36,13 +34,13 @@ export const startsAs = (like: Like | undefined, usual: string): Start => {
 /** What is asked for, of an agent with this name whose role is `auditor` or more. */
 export const askedFor = (
   agent: { name: string; role: string },
-  like: Like | undefined,
+  like: Like,
   chosen: Start,
 ): KeyToAdd => {
   const auditor = agent.role === "auditor";
   const reads = auditor || chosen.may === "reads";
   // Who is for no app that is left stays so while it only reads: an empty list is not every app.
-  const narrowed = chosen.apps.length > 0 || (reads && like !== undefined && appsGone(like));
+  const narrowed = chosen.apps.length > 0 || (reads && appsGone(like));
   return {
     agent: agent.name,
     ...(reads && !auditor ? { read_only: true } : {}),

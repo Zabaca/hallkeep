@@ -774,6 +774,8 @@ pub struct Agent {
     /// Its own keys that work, and those of other agents that were made with one of its keys, or with
     /// one that was made so, however many lie between.
     pub keys: Vec<Key>,
+    /// The one that says what it can do, as in [`AgentListed`]. Also of one that has ended.
+    pub key: Key,
 }
 
 /// An agent as it stands in the list of them.
@@ -787,6 +789,7 @@ pub struct AgentListed {
     pub made_by: Maker,
     /// With any of its keys.
     pub last_used_at: Option<OffsetDateTime>,
+    /// Without those that do nothing, such as one of somebody who is disabled.
     pub keys_that_work: usize,
     /// Of those the one that does the most now, and of several the newest. When none works, the newest of all.
     pub key: Key,

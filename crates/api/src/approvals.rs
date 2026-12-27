@@ -322,6 +322,9 @@ pub struct AgentShown {
     /// Its own keys that work, and those of other agents that were made with one of its keys, or with one
     /// that was made so, and so on.
     keys: Vec<KeyShown>,
+    /// Of its own keys the one that does the most now, and of several such the newest. When none does anything, as
+    /// when it has ended, the newest of all. In the answer to `DELETE` it is as it was before that.
+    key: KeyShown,
 }
 
 impl AgentShown {
@@ -337,6 +340,7 @@ impl AgentShown {
                 .into_iter()
                 .map(|key| KeyShown::of(key, now))
                 .collect(),
+            key: KeyShown::of(agent.key, now),
         }
     }
 }
@@ -362,10 +366,11 @@ pub struct AgentInList {
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, required = true, format = DateTime, example = json!(null))]
     last_used_at: Option<OffsetDateTime>,
+    /// Without those that do nothing, such as one of somebody who is disabled.
     #[schema(example = 1)]
     keys_that_work: usize,
     /// Of the keys that work the one that does the most now, and of several such the newest. When none
-    /// works, the newest of all.
+    /// does anything, the newest of all.
     key: KeyShown,
 }
 
