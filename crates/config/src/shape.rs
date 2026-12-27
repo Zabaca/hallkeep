@@ -474,5 +474,9 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     ("remove_mail", "As for changing it."),
     ("test_mail", "It sends a letter and sets nothing."),
     ("make_plan", "It is how a file is used."),
+    (
+        "weigh_rules",
+        "It says what a change would do and sets nothing.",
+    ),
     ("apply_plan", "It is how a file is used."),
 ];

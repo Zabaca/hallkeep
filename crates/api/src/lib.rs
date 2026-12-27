@@ -170,6 +170,7 @@ fn names() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
         approvals::NAMES,
         explain::NAMES,
         asking::NAMES,
+        log::NAMES,
     ]
     .into_iter()
     .flatten()

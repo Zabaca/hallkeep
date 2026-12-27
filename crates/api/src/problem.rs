@@ -73,6 +73,7 @@ codes! {
     KeyNotFound "key_not_found" NOT_FOUND "There is no such key here",
     // 13
     InvitationNotFound "invitation_not_found" NOT_FOUND "There is no such invitation here",
+    EntryNotFound "entry_not_found" NOT_FOUND "There is no such entry here",
     // 14
     RoleNotFound "role_not_found" NOT_FOUND "The app has no such role",
     OfferNotFound "offer_not_found" NOT_FOUND "There is no such offer here",
@@ -141,7 +142,7 @@ codes! {
     RulesNobodyMeets "rules_nobody_meets" UNPROCESSABLE_ENTITY "Nobody could sign in by these rules",
     RulesUnreadable "rules_unreadable" CONFLICT "The stored rules cannot be read",
     RulesShutOutMaker "rules_shut_out_maker" CONFLICT "These rules would shut out whoever makes them",
-    RulesShutOutOwners "rules_shut_out_owners" CONFLICT "These rules would shut out every owner",
+    RulesShutOutOwners "rules_shut_out_owners" CONFLICT "These rules would shut out every owner who counts",
     RulesFirst "rules_first" CONFLICT "The sign-in rules have to be mended first",
     NobodyToOffer "nobody_to_offer" UNPROCESSABLE_ENTITY "There is no organization with this id",
     AlreadyOffered "already_offered" CONFLICT "The app was offered before",
@@ -409,6 +410,8 @@ impl Problem {
                 "request for access",
                 "access-requests",
             ),
+            // 24
+            Thing::Entry => (Code::EntryNotFound, "entry in its audit log", "audit-log"),
         };
         let by = match thing {
             Thing::App | Thing::Group | Thing::Role | Thing::Agent => "id or short name",
@@ -420,7 +423,8 @@ impl Problem {
             | Thing::Plan
             | Thing::Approval
             | Thing::SignIn
-            | Thing::AccessRequest => "id",
+            | Thing::AccessRequest
+            | Thing::Entry => "id",
         };
         Self::new(
             code,

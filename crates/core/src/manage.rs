@@ -441,6 +441,9 @@ pub enum Thing {
     // 25b
     /// Somebody who waits for access to an app.
     AccessRequest,
+    // 24
+    /// An entry of the audit log.
+    Entry,
 }
 
 /// How many keys of one organization work at once. Each can ask for as much as any other, so whoever
@@ -699,6 +702,12 @@ pub trait Management: Storage<Error: Into<Failure>> {
         filter: &EntryFilter,
         page: Page<EntryId>,
     ) -> impl Future<Output = Result<Listed<Entry>, Self::Error>> + Send;
+
+    fn entry(
+        &self,
+        by: &Acting,
+        id: EntryId,
+    ) -> impl Future<Output = Result<Entry, Self::Error>> + Send;
 }
 
 #[cfg(test)]

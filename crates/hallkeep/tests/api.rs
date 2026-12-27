@@ -349,8 +349,79 @@ GET    /api/v1/organizations/{organization}/keys                          read
 POST   /api/v1/organizations/{organization}/keys                          manage_agents
 DELETE /api/v1/organizations/{organization}/keys/{key}                    manage_agents
 GET    /api/v1/organizations/{organization}/audit-log                     read_audit_log
+GET    /api/v1/organizations/{organization}/audit-log/{entry}             read_audit_log
 GET    /api/v1/organizations/{organization}/audit-log/export              read_audit_log
 ";
+
+/// What the console's log and settings show (ticket 24).
+#[tokio::test]
+async fn settings_say_which_file_sets_them_and_whom_a_change_touches() {
+    let api = Api::start().await;
+    let (a, b) = (&api.fixture.a, &api.fixture.b);
+    let (_, admin) = api.key(a.organization, Role::Admin).await;
+    let home = "/api/v1/organizations/org-a";
+    let get = async |path: &str| api.get(&format!("{home}{path}"), &admin).await;
+    for path in ["", "/rules"] {
+        assert_eq!(get(path).await.good()["set_by_file"], Value::Null);
+    }
+    let managed = format!(
+        "INSERT INTO managed (organization_id, kind, object_id, file)
+        VALUES ('{0}', 'rules', '{0}', 'sign-in.toml')",
+        a.organization
+    );
+    api.fixture.database.run(managed).await;
+    assert_eq!(get("").await.good()["set_by_file"], Value::Null);
+    assert_eq!(get("/rules").await.good()["set_by_file"], "sign-in.toml");
+
+    let was = get("/rules").await.good();
+    // Everybody here has just joined, and of those nothing more is said.
+    let nothing = json!({ "ready": 0, "second_step": 0, "another_way": 0, "no_way": 0 });
+    let change = json!({ "methods": ["password"], "second_step": true });
+    let touches = format!("{home}/rules/touches");
+    let lately = api.post(&touches, change.clone(), &admin).await.good();
+    assert_eq!(
+        (&lately["people"], &lately["joined_lately"]),
+        (&json!(3), &json!(3))
+    );
+    assert_eq!((&lately["now"], &lately["then"]), (&nothing, &nothing));
+    let long_ago = "UPDATE memberships SET created_at = now() - interval '30 days'";
+    api.fixture.database.run(long_ago).await;
+    let said = api.post(&touches, change, &admin).await.good();
+    let (now, then) = (&said["now"], &said["then"]);
+    assert_eq!((&said["people"], &now["ready"]), (&json!(3), &json!(3)));
+    let sum = |by: &Value| {
+        let by = by.as_object().unwrap().values();
+        by.map(|count| count.as_u64().unwrap()).sum::<u64>()
+    };
+    assert_eq!((sum(now), sum(then)), (3, 3));
+    // Whoever has a passkey can sign in with it, and nobody has shown a second step.
+    assert_eq!(
+        (&then["ready"], &then["second_step"]),
+        (&json!(0), &json!(3))
+    );
+    let worse = json!({ "second_step": 3, "another_way": 0, "no_way": 0 });
+    assert_eq!(
+        (&said["worse"], &said["joined_lately"]),
+        (&worse, &json!(0))
+    );
+    let told: Vec<_> = said.as_object().unwrap().keys().collect();
+    assert_eq!(told, ["joined_lately", "now", "people", "then", "worse"]);
+    let text = said.to_string();
+    for theirs in ["example.com", &a.member.membership.to_string(), "Member"] {
+        assert!(!text.contains(theirs), "{text}");
+    }
+    assert_eq!(get("/rules").await.good(), was);
+    let nobody = api.post(&touches, json!({ "methods": [] }), &admin).await;
+    assert_eq!(nobody.problem(), "rules_nobody_meets");
+
+    // One entry, as it is in the list, and none of another organization's.
+    let entry = get("/audit-log?limit=1").await.good()["items"][0].clone();
+    let id = entry["id"].as_str().unwrap();
+    assert_eq!(get(&format!("/audit-log/{id}")).await.good(), entry);
+    let (_, other) = api.key(b.organization, Role::Admin).await;
+    let theirs = format!("/api/v1/organizations/org-b/audit-log/{id}");
+    assert_eq!(api.get(&theirs, &other).await.problem(), "entry_not_found");
+}
 
 #[test]
 fn each_route_needs_the_permission_it_should() {

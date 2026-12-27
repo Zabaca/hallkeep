@@ -10,10 +10,10 @@ use uuid::Uuid;
 use crate::manage::Setter;
 use crate::means::{Has, KeptPasskey, NewMeans};
 use crate::{
-    Acting, ByName, Change, FullySignedIn, GroupId, InvitationId, KeyLowered, Made, Maker, Member,
-    MembershipId, Mention, Method, Named, NewJob, NewPasskey, NotAllowed, Once, OrganizationId,
-    Page, Permission, PersonId, ProofRow, Proven, Ref, Role, Rules, RulesRow, SecondStep,
-    SignedInBy, Sorted, Storage,
+    Acting, ByName, Change, FullySignedIn, GroupId, InvitationId, JobId, KeyLowered, Listed, Made,
+    Maker, Member, MembershipId, Mention, Method, Named, NewJob, NewPasskey, NotAllowed, Once,
+    OrganizationId, Page, Permission, PersonId, ProofRow, Proven, Ref, Role, Rules, RulesRow,
+    SecondStep, SignedInBy, Sorted, Storage,
 };
 
 /// How long the link of an invitation is good for.
@@ -99,6 +99,20 @@ pub enum NotSentWhy {
     InstallationRefused,
     /// It was given this letter, and did not say whether it took it.
     InstallationUnsure,
+}
+
+/// A letter with the link of an invitation that did not go out the last time it was tried.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FailedLetter {
+    pub id: JobId,
+    pub invitation: InvitationId,
+    pub address: String,
+    pub name: Option<String>,
+    pub written_at: OffsetDateTime,
+    pub sending: Sending,
+    /// None for one that was given up, and for one that waits until its mail server answers at all.
+    pub again_at: Option<OffsetDateTime>,
+    pub given_up_at: Option<OffsetDateTime>,
 }
 
 /// Which invitations to list. What is None leaves nothing out.
@@ -477,6 +491,17 @@ pub trait Invitations: Storage {
         page: &Page<ByName>,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Sorted<Invitation>, Self::Error>> + Send;
+
+    /// The letters that failed lately, the newest first, whatever became of their invitations since. One that
+    /// was sent in the end, or was not needed any more, is not among them.
+    ///
+    /// A recovery or a code by mail is the person's own affair, so what becomes of those is told to nobody.
+    fn failed_letters(
+        &self,
+        by: &Acting,
+        page: Page<JobId>,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Listed<FailedLetter>, Self::Error>> + Send;
 
     fn invitation(
         &self,
