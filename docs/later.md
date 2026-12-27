@@ -35,6 +35,7 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | An address typed into a sign-in page stays in that browser's cookie for 15 minutes, also after signing in or out | At a shared computer the next person can learn whose it was; taking the cookie away at both ends most of it | 25 |
 | An app that outlasts signing out is in no list once the sign-in it was opened from has ended | Whoever lost a device cannot see or end it from their own page; an admin can | 25 |
 | On a narrow phone (360 px) the organization's mark lies over "Home" in the console's bar when it has five places | It looks broken; both can still be pressed | 23 |
+| Before a passkey or a password is removed or changed, and in recovery and its letter, the pages say "you are signed out everywhere else" | Not so for apps that go on; after the press the page says it right. The same sentence belongs in all of them | 25 |
 | **Tests** | | |
 | No test of the walls notices when `person_groups()` itself is wrong; a second wall holds it | A mistake there would be seen only by the time it takes | PR 63 |
 | No test notices when `forget_departures` finds its rows with `IN` again | It would be slow by an old count | PR 52 |
