@@ -24,6 +24,7 @@ You build one ticket, prove it, and open a pull request. The ticket is the spec.
 - Other login servers may be read for how they behave. Never copy their code: several have licences that do not fit ours.
 - Signatures, hashing and token formats come from libraries (ADR 0004).
 - An error says what is wrong and how to fix it, with a stable code. It never holds a secret, and never says whether someone exists.
+- Never push with force (`--force`, `--force-with-lease`, `+branch`), on your own branch either: that needs the owner's word. What was pushed stays; mend it with a commit on top, and take main in with `git merge origin/main`, not with a rebase or a reset. `docs/now.md`, `docs/plan.md` and `docs/tickets/60-hand-over.md` are the lead's: in a merge take main's version.
 - No em dashes. No real person, company or private host in code, tests, docs or commits; use `example.com` names.
 - Never print a secret. Never publish, release or spend.
 - One plain command per Bash call: no loops, `$(...)` or heredocs. Write files with the file tools.
