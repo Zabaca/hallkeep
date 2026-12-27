@@ -99,11 +99,11 @@ impl AtOnce {
     }
 
     /// Looks what came of the letters, once each second. What was turned away is judged a moment later, when it
-    /// is known how many of the others were taken.
-    pub fn look(&self, at: Instant) {
+    /// is known how many of the others were taken. `most` is how many can go by the clock as it is now.
+    pub fn look(&self, at: Instant, most: usize) {
         let mut now = self.now();
         let before = now.may;
-        now.look(at, self.set);
+        now.look(at, most, self.set);
         let at_once = now.may;
         drop(now);
         if at_once < before {
@@ -127,16 +127,16 @@ impl AtOnce {
 }
 
 impl Now {
-    fn look(&mut self, at: Instant, set: usize) {
-        let most = self.lately.into_iter().max().unwrap_or_default();
+    fn look(&mut self, at: Instant, most: usize, set: usize) {
+        let taken = self.lately.into_iter().max().unwrap_or_default();
         let [just_now, before] = self.turned_away;
         self.turned_away = [false, just_now];
         let [this, last, _] = self.lately;
         self.lately = [self.held, this, last];
         // One that takes none at all has another reason.
-        if before && most > 0 {
-            self.shown = self.shown.min(most);
-            let may = most.clamp(FEWEST, self.may);
+        if before && taken > 0 {
+            self.shown = self.shown.min(taken);
+            let may = taken.clamp(FEWEST, self.may);
             self.more_at = Some(at + self.wait);
             if may < self.may {
                 self.may = may;
@@ -145,9 +145,9 @@ impl Now {
         } else if let Some(more_at) = self.more_at
             && at >= more_at
             && !just_now
-            && self.shown >= self.may
+            && self.shown >= most
         {
-            // By half, and only when so many were needed.
+            // By half, and only when all that can go were needed.
             self.may = (self.may + self.may / 2).min(set);
             self.more_at = (self.may < set).then(|| at + self.wait);
         }
@@ -169,78 +169,99 @@ impl Drop for Other {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::jobs::Places;
 
-    /// A server that takes so many, and a copy that sends so many in each second for so long. Gives how many
-    /// were turned away.
-    fn seconds(
-        all: &Arc<AtOnce>,
+    /// A copy that sends letters by the clock to a server that takes so many.
+    struct Copy {
+        all: Arc<AtOnce>,
         takes: usize,
-        wants: usize,
-        at: &mut Instant,
-        many: u32,
-    ) -> usize {
-        let mut away = 0;
-        for _ in 0..many {
-            let sent = wants.min(all.may());
-            let held: Vec<_> = (0..sent.min(takes)).map(|_| all.took()).collect();
-            if sent > takes {
-                away += sent - takes;
-                all.turned_away();
+        at: Instant,
+        /// Of the moment before.
+        held: Vec<Held>,
+    }
+
+    impl Copy {
+        fn with(takes: usize) -> Self {
+            Self {
+                all: Arc::new(AtOnce::new(50)),
+                takes,
+                at: Instant::now(),
+                held: Vec::new(),
             }
-            drop(held);
-            *at += Duration::from_secs(1);
-            all.look(*at);
         }
-        away
+
+        fn may(&self) -> usize {
+            self.all.may()
+        }
+
+        /// So many seconds in each of which as many letters wait. Gives how many were turned away.
+        fn seconds(&mut self, many: u32, wants: usize) -> usize {
+            let mut away = 0;
+            for _ in 0..many {
+                let most = Places::of(self.may()).of_the_clock();
+                self.all.look(self.at, most);
+                let most = Places::of(self.may()).of_the_clock();
+                let sent = wants.min(most / 2);
+                let taken = sent.min(self.takes.saturating_sub(self.held.len()));
+                let held = (0..taken).map(|_| self.all.took()).collect();
+                if sent > taken {
+                    away += sent - taken;
+                    self.all.turned_away();
+                }
+                self.held = held;
+                self.at += Duration::from_secs(1);
+            }
+            away
+        }
     }
 
     #[tokio::test]
     async fn no_more_go_than_the_server_was_seen_to_take() {
-        let all = Arc::new(AtOnce::new(50));
-        let mut at = Instant::now();
-        assert!(all.is_trial(1), "nothing is known of it yet");
-        assert_eq!(seconds(&all, 3, 4, &mut at, 1), 1);
-        assert_eq!(all.may(), 50, "the others may still be on their way");
-        seconds(&all, 3, 0, &mut at, 1);
-        assert_eq!(all.may(), 3);
+        let mut copy = Copy::with(3);
+        assert!(copy.all.is_trial(1), "nothing is known of it yet");
+        // One, and then all of the next moment, while the three are kept.
+        assert_eq!(copy.seconds(2, 4), 1 + 4);
+        assert_eq!(copy.may(), 50, "the others may still be on their way");
+        copy.seconds(1, 0);
+        assert_eq!(copy.may(), 3);
         // As long as no more go than were taken, no letter for nobody makes a connection.
-        assert!(!all.is_trial(3) && all.is_trial(4));
-        let other = all.another();
-        assert!(all.is_trial(3));
+        assert!(!copy.all.is_trial(3) && copy.all.is_trial(4));
+        let other = copy.all.another();
+        assert!(copy.all.is_trial(3));
         drop(other);
-        assert_eq!(seconds(&all, 3, 50, &mut at, 30), 0);
+        assert_eq!(copy.seconds(30, 50), 0);
     }
 
     #[tokio::test]
     async fn more_are_tried_ever_more_rarely_and_only_when_they_are_needed() {
-        let mut at = Instant::now();
-        let all = Arc::new(AtOnce::new(50));
-        seconds(&all, 3, 4, &mut at, 2);
-        assert_eq!(seconds(&all, 3, 2, &mut at, 7200), 0);
-        assert_eq!(all.may(), 4, "one trial waits until it is needed");
-        // In a flood that lasts a day, each time at most two seconds long.
-        let away = seconds(&all, 3, 50, &mut at, 86_400);
-        assert!((5..=24).contains(&away), "{away}");
-        assert!(all.may() <= 4);
+        let mut copy = Copy::with(3);
+        copy.seconds(3, 4);
+        assert_eq!(copy.seconds(7200, 1), 0);
+        assert_eq!(copy.may(), 6, "the trial waits until so many are needed");
+        // A flood that lasts a day.
+        let away = copy.seconds(86_400, 50);
+        assert!((5..=60).contains(&away), "{away}");
+        // And another one.
+        let later = copy.seconds(86_400, 50);
+        assert!(later <= 6, "{later}");
     }
 
     #[tokio::test]
     async fn it_is_back_at_what_was_set_when_the_server_takes_that() {
-        let mut at = Instant::now();
-        let all = Arc::new(AtOnce::new(50));
         // It was just stopping.
-        seconds(&all, 1, 2, &mut at, 2);
-        assert_eq!(all.may(), 2);
-        assert_eq!(seconds(&all, 1000, 50, &mut at, 30 * 60), 0);
-        assert_eq!(all.may(), 50);
-        assert!(!all.is_trial(50));
+        let mut copy = Copy::with(1);
+        copy.seconds(4, 2);
+        assert_eq!(copy.may(), 2);
+        copy.takes = 1000;
+        assert_eq!(copy.seconds(30 * 60, 50), 0);
+        assert_eq!(copy.may(), 50);
+        assert!(!copy.all.is_trial(40));
     }
 
     #[tokio::test]
     async fn a_server_that_takes_nothing_says_nothing_of_how_many() {
-        let mut at = Instant::now();
-        let all = Arc::new(AtOnce::new(50));
-        seconds(&all, 0, 50, &mut at, 10);
-        assert_eq!(all.may(), 50);
+        let mut copy = Copy::with(0);
+        assert_eq!(copy.seconds(10, 50), 200);
+        assert_eq!(copy.may(), 50);
     }
 }

@@ -153,11 +153,21 @@ impl Places {
         }
     }
 
+    fn of_a_moment(self) -> usize {
+        (self.by_clock / 2).max(1)
+    }
+
+    /// How many connections of theirs can be open at most, when those of a moment are kept until the second one
+    /// after it. The others have theirs beside these, and seldom use them.
+    pub fn of_the_clock(self) -> usize {
+        2 * self.of_a_moment()
+    }
+
     /// How many letters go at this moment that were never tried, and how many that failed before. A letter
     /// can take two seconds, so half of the places are used at each. Where that is less than ten, the second
     /// kind has its place not at every moment.
     fn at(self, beat: u64) -> (usize, usize) {
-        let all = (self.by_clock / 2).max(1);
+        let all = self.of_a_moment();
         let until = |beat: usize| all.saturating_mul(beat) / ONE_IN;
         let beat = usize::try_from(beat).unwrap_or_default() % ONE_IN;
         let again = until(beat + 1) - until(beat);
