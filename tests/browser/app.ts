@@ -18,6 +18,19 @@ interface Begun {
   nonce: string;
 }
 
+/** Another organization that the same person belongs to, and through which the app is open too. */
+export async function anotherOrganization({ database: db }: Hallkeep) {
+  const id = crypto.randomUUID();
+  await db`INSERT INTO organizations (id, name, title) VALUES (${id}, 'southwind', 'Southwind')`;
+  await db`INSERT INTO memberships (id, organization_id, person_id, name, address)
+    SELECT gen_random_uuid(), ${id}, id, name, 'robin@example.com' FROM people`;
+  await db`INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+    SELECT organization_id, id, ${id} FROM apps`;
+  await db`INSERT INTO access (id, organization_id, app_id, membership_id)
+    SELECT gen_random_uuid(), ${id}, a.id, m.id FROM apps a, memberships m
+    WHERE m.organization_id = ${id}`;
+}
+
 export class App {
   private settings: Settings | undefined;
   /** While true it does nothing with who is sent back to it, and never comes for the code. */

@@ -2,7 +2,7 @@
 
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
-import { App } from "./app.ts";
+import { anotherOrganization, App } from "./app.ts";
 import { Device } from "./device.ts";
 import { expect, type Hallkeep, setUp, test } from "./hallkeep.ts";
 
@@ -97,19 +97,6 @@ test("signing out in an app signs out of Hallkeep, and asks when the app does no
     await expect(page.getByRole("button", { name: "Use your passkey" })).toBeVisible();
   });
 });
-
-/** Another organization that the same person belongs to, and through which the app is open too. */
-async function anotherOrganization({ database: db }: Hallkeep) {
-  const id = crypto.randomUUID();
-  await db`INSERT INTO organizations (id, name, title) VALUES (${id}, 'southwind', 'Southwind')`;
-  await db`INSERT INTO memberships (id, organization_id, person_id, name, address)
-    SELECT gen_random_uuid(), ${id}, id, name, 'robin@example.com' FROM people`;
-  await db`INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
-    SELECT organization_id, id, ${id} FROM apps`;
-  await db`INSERT INTO access (id, organization_id, app_id, membership_id)
-    SELECT gen_random_uuid(), ${id}, a.id, m.id FROM apps a, memberships m
-    WHERE m.organization_id = ${id}`;
-}
 
 async function fits(page: Page, where: string) {
   const { violations } = await new AxeBuilder({ page }).analyze();
