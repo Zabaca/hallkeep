@@ -246,6 +246,32 @@ async fn a_yes_is_to_the_account_as_it_was_seen() {
     assert_eq!((taken, peer.writes()), (Err(Fault::Different), 0));
 }
 
+/// Between the yes and the closing, the app gave the id to somebody else, and says whose it is of neither.
+#[tokio::test]
+async fn a_yes_to_close_one_account_closes_nobody_elses() {
+    let robin = has(ROBIN, "Robin Vega");
+    for closing in [Closing::Deactivate, Closing::Delete] {
+        let peer = StandIn::new(STRICT);
+        let app = app(&peer, &Ways::default(), closing);
+        let there = peer.put_there(account(ROBIN, "Robin Vega")).await;
+        let step = app.look_up(&peer, &robin, NOW).await.unwrap();
+        let gone = left(&taken(&robin, step.account().unwrap()));
+        let close = app.look_up(&peer, &gone, NOW).await.unwrap();
+        assert!(matches!(close, Step::Close { .. }) && close.is_new_to_us());
+
+        peer.alter(&there, account(KIM, "Kim Lee")).await;
+        let before = peer.all().await;
+        let taken = app.take(&peer, &gone, &close, NOW).await;
+        assert_eq!(taken, Err(Fault::Different));
+        assert_eq!((peer.writes(), peer.all().await), (0, before));
+
+        // As it was seen, it is closed.
+        peer.alter(&there, account(ROBIN, "Robin Vega")).await;
+        assert_eq!(app.take(&peer, &gone, &close, NOW).await, Ok(None));
+        assert_eq!(peer.writes(), 1);
+    }
+}
+
 #[tokio::test]
 async fn two_people_who_lead_to_one_account_are_both_said() {
     let robin = has(ROBIN, "Robin Vega");

@@ -227,15 +227,21 @@ impl App {
         let Some(there) = self.read_again(sends, person, seen, now).await? else {
             return Ok(());
         };
-        if !there.account.is_open {
-            return Ok(());
-        }
-        // Whose it is has to be the same. What else changed about it is no reason to leave it open.
         let now_is = self.step_now(person, &there.account);
         if matches!(now_is, Step::Unclear(Unclear::NoLongerFits(_))) {
             return Err(Fault::NotSure);
         }
-        if !matches!(now_is, Step::Close { .. }) || there.account.external_id != seen.external_id {
+        if !there.account.is_open {
+            return Ok(());
+        }
+        // Whose it is has to be the same. What else changed about it is no reason to leave it open, unless
+        // the account does not say whose it is: then a person said yes to it as they saw it.
+        let is_theirs = match &now_is {
+            Step::Close { by, .. } if *by == By::Address => there.account == *seen,
+            Step::Close { .. } => there.account.external_id == seen.external_id,
+            _ => false,
+        };
+        if !is_theirs {
             return Err(Fault::Different);
         }
         let written = match self.closing() {
