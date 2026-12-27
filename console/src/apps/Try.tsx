@@ -95,6 +95,7 @@ const Now = ({
         address={app.address}
         label={watching ? words.again(app.title) : words.open(app.title)}
         waits={waits && !watching}
+        unnoted={watch.unnoted}
         onPress={onOpen}
       />
     </div>
