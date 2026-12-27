@@ -29,7 +29,7 @@
         { "field": "Client secret", "value": "{client_secret}" },
         { "field": "Discovery endpoint", "value": "{discovery_address}" },
         { "field": "Scope", "value": "openid email profile" },
-        { "field": "Use group provisioning.", "value": "On", "optional": true, "note": "Nextcloud then makes its groups by the person's groups in Hallkeep. At each sign-in it also takes them out of every group that did not come from Hallkeep, its own admin group too, unless Group whitelist regex says which groups it may touch." }
+        { "field": "Use group provisioning.", "value": "On", "optional": true, "note": "Nextcloud then makes its groups by the person's groups in Hallkeep. At each sign-in it also takes them out of every group that did not come from Hallkeep, its own admin group too, unless Group whitelist regex says which groups it may touch. With Use unique user ID on, the id of such a group is a hash, so a group of Hallkeep's named admin is not Nextcloud's admin group." }
       ],
       "scopes": ["openid", "email", "profile"],
       "reads": [
@@ -66,12 +66,16 @@
   "provisioning": { "scim": "unknown" },
   "notes": [
     {
+      "text": "If Hallkeep is down, an account that Nextcloud has of its own still signs in at /login?direct=1. Keep one that is an admin.",
+      "from": ["tried"]
+    },
+    {
       "text": "Both redirect addresses are given to Hallkeep, because Nextcloud uses the one with index.php when pretty URLs are off.",
       "from": ["oidc-login", "pretty-urls"]
     },
     {
-      "text": "user_oidc does not reach a Hallkeep on a private or local address unless user_oidc.httpclient.allowlocal is on.",
-      "from": ["oidc-readme"]
+      "text": "user_oidc 8.13.0 does not reach a Hallkeep on a private or local address unless allow_local_remote_servers is true in Nextcloud's config.php, which lets all of that Nextcloud reach such addresses. Its setting user_oidc.httpclient.allowlocal is newer than 8.13.0 and does nothing there.",
+      "from": ["server-client", "oidc-allowlocal", "tried"]
     },
     {
       "text": "Unless Use unique user ID is turned off, the user id is a hash, so a new sign-in does not join an account that exists by name.",
@@ -89,7 +93,10 @@
     { "id": "saml-routes", "url": "https://github.com/nextcloud/user_saml/blob/v8.6.0/appinfo/routes.php", "read": "2026-12-27" },
     { "id": "saml-settings", "url": "https://github.com/nextcloud/user_saml/blob/v8.6.0/lib/SAMLSettings.php", "read": "2026-12-27" },
     { "id": "saml-command", "url": "https://github.com/nextcloud/user_saml/blob/v8.6.0/lib/Command/ConfigSet.php", "read": "2026-12-27" },
-    { "id": "saml-app", "url": "https://github.com/nextcloud/user_saml/blob/v8.6.0/lib/AppInfo/Application.php", "read": "2026-12-27" }
+    { "id": "saml-app", "url": "https://github.com/nextcloud/user_saml/blob/v8.6.0/lib/AppInfo/Application.php", "read": "2026-12-27" },
+    { "id": "server-client", "url": "https://github.com/nextcloud/server/blob/v35.0.4/lib/private/Http/Client/Client.php", "read": "2026-12-27" },
+    { "id": "oidc-allowlocal", "url": "https://github.com/nextcloud/user_oidc/commit/814106b38ccffcdf799aa4631ab08631f556dca9", "read": "2026-12-27" },
+    { "id": "tried", "url": "https://github.com/Zabaca/hallkeep/blob/main/tests/browser/apps/nextcloud.spec.ts", "read": "2026-12-27" }
   ],
-  "checked": { "kind": "read", "date": "2026-12-27", "version": "35.0.4" }
+  "checked": { "kind": "tried", "date": "2026-12-27", "version": "35.0.4" }
 }
