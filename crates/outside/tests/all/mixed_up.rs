@@ -33,12 +33,14 @@ async fn a_sign_in_is_finished_in_the_browser_that_began_it() {
     let login = Fake::login();
     let trip = fake.sets_off(&login, nothing()).await.unwrap();
     let returned = Returned::read(&trip.query()).unwrap();
-    let another = Browser([8; 32]);
+    let another = Browser::of("another cookie").unwrap();
     let back = trip
         .begun
         .back(returned, &login, &trip.server, another, NOW);
     assert_eq!(back.err(), Some(Fault::AnotherBrowser));
     assert!(!fake.was_asked().contains(&"/token".to_owned()));
+    // Two that show no cookie are not the same one.
+    assert_eq!(Browser::of("").err(), Some(Fault::AnotherBrowser));
 }
 
 /// Somebody sends another the end of a sign-in of their own.
@@ -53,7 +55,7 @@ async fn what_came_back_is_held_against_its_own_beginning() {
     assert_eq!(returned.by(), theirs.begun.by());
     let back = mine
         .begun
-        .back(returned, &login, &mine.server, BROWSER, NOW);
+        .back(returned, &login, &mine.server, *BROWSER, NOW);
     assert_eq!(back.err(), Some(Fault::Over));
 }
 
@@ -99,7 +101,7 @@ async fn a_sign_in_is_over_after_ten_minutes() {
         let now = NOW + later;
         let back = trip
             .begun
-            .back(returned, &login, &trip.server, BROWSER, now);
+            .back(returned, &login, &trip.server, *BROWSER, now);
         assert_eq!(back.err(), (!counts).then_some(Fault::Over), "{later}");
     }
     // Also when it is over between the two steps.
@@ -107,7 +109,7 @@ async fn a_sign_in_is_over_after_ten_minutes() {
     let returned = Returned::read(&trip.query()).unwrap();
     let back = trip
         .begun
-        .back(returned, &login, &trip.server, BROWSER, NOW);
+        .back(returned, &login, &trip.server, *BROWSER, NOW);
     let late = back
         .unwrap()
         .finish(&fake, &mut trip.server, NOW + BEGUN_COUNTS_FOR);
@@ -131,7 +133,7 @@ async fn a_sign_in_ends_at_the_login_that_it_began_with() {
         let returned = Returned::read(&trip.query()).unwrap();
         let back = trip
             .begun
-            .back(returned, &other, &trip.server, BROWSER, NOW);
+            .back(returned, &other, &trip.server, *BROWSER, NOW);
         assert_eq!(back.err(), Some(Fault::Over), "{what}");
     }
     let elsewhere = login("https://login.example.net", US, RETURNS_TO);
@@ -139,7 +141,7 @@ async fn a_sign_in_ends_at_the_login_that_it_began_with() {
     let returned = Returned::read(&trip.query()).unwrap();
     let back = trip
         .begun
-        .back(returned, &elsewhere, &trip.server, BROWSER, NOW);
+        .back(returned, &elsewhere, &trip.server, *BROWSER, NOW);
     assert_eq!(back.err(), Some(Fault::Over), "the server");
 }
 
@@ -152,7 +154,7 @@ async fn a_server_is_known_by_its_own_login_alone() {
     let another = Some(Fault::AnotherIssuer);
 
     let server = ours.look_up(&fake, NOW).await.unwrap();
-    let begun = elsewhere.begin(&server, nothing(), BROWSER, NOW);
+    let begun = elsewhere.begin(&server, nothing(), *BROWSER, NOW);
     assert_eq!(begun.err(), another);
 
     let mut github = Fake::login_with(Kind::GitHub)
@@ -161,14 +163,14 @@ async fn a_server_is_known_by_its_own_login_alone() {
         .unwrap();
     let trip = fake.sets_off(&ours, nothing()).await.unwrap();
     let returned = Returned::read(&trip.query()).unwrap();
-    let back = trip.begun.back(returned, &ours, &github, BROWSER, NOW);
+    let back = trip.begun.back(returned, &ours, &github, *BROWSER, NOW);
     assert_eq!(back.err(), another);
 
     let trip = fake.sets_off(&ours, nothing()).await.unwrap();
     let returned = Returned::read(&trip.query()).unwrap();
     let back = trip
         .begun
-        .back(returned, &ours, &trip.server, BROWSER, NOW)
+        .back(returned, &ours, &trip.server, *BROWSER, NOW)
         .unwrap();
     assert_eq!(back.finish(&fake, &mut github, NOW).await.err(), another);
     assert!(!fake.was_asked().contains(&"/token".to_owned()));
@@ -199,7 +201,7 @@ async fn keys_are_asked_for_again_when_they_are_old_or_not_known() {
         let returned = Returned::read(&trip.query()).unwrap();
         let back = trip
             .begun
-            .back(returned, &login, &trip.server, BROWSER, NOW)
+            .back(returned, &login, &trip.server, *BROWSER, NOW)
             .unwrap();
         for claim in ["iat", "exp"] {
             let at = fake.claims[claim].as_i64().unwrap() + later.whole_seconds();
@@ -219,7 +221,7 @@ async fn keys_are_asked_for_again_when_they_are_old_or_not_known() {
         let returned = Returned::read(&trip.query()).unwrap();
         let back = trip
             .begun
-            .back(returned, &login, &server, BROWSER, NOW)
+            .back(returned, &login, &server, *BROWSER, NOW)
             .unwrap();
         let later = NOW + Duration::seconds(later);
         let said = back.finish(&fake, &mut server, later).await;
@@ -239,7 +241,7 @@ async fn keys_are_asked_for_again_when_they_are_old_or_not_known() {
         let returned = Returned::read(&trip.query()).unwrap();
         let back = trip
             .begun
-            .back(returned, &login, &trip.server, BROWSER, NOW)
+            .back(returned, &login, &trip.server, *BROWSER, NOW)
             .unwrap();
         let later = NOW + Duration::SECOND;
         let said = back.finish(&fake, &mut trip.server, later).await;
@@ -266,6 +268,7 @@ async fn somebody_is_known_by_the_issuer_and_their_id_there_alone() {
     let login = Fake::login();
     let robin = Fake::honest().signs_in(&login, nothing()).await.unwrap();
     assert_eq!(robin.who().issuer(), ISSUER);
+    assert_eq!(robin.came_back_to(), login.returns_to());
     assert_eq!(robin.who().subject(), "Robin-0042");
     assert_eq!(robin.signed_in_at(), Some(NOW - Duration::hours(1)));
     let claims = robin.claims().unwrap();
@@ -310,9 +313,9 @@ async fn nothing_of_a_sign_in_is_in_a_log() {
     assert!(shown.contains("Key [Rs256]"), "{shown}");
     let begun = Begun::read(&kept).unwrap();
     let back = begun
-        .back(returned, &login, &trip.server, BROWSER, NOW)
+        .back(returned, &login, &trip.server, *BROWSER, NOW)
         .unwrap();
-    let coming = format!("{back:?} {BROWSER:?}");
+    let coming = format!("{back:?} {:?}", *BROWSER);
     assert_eq!(
         coming,
         "Back from https://login.example.com/of/northwind Browser"

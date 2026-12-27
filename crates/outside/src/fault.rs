@@ -1,5 +1,7 @@
 //! Why nobody was signed in, in our words.
 
+use crate::Claimed;
+
 /// Why an outside login could not be set up, or nobody was signed in by it. None of them repeats what that
 /// server or the browser sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -40,7 +42,7 @@ pub enum Fault {
     #[error("Nothing at the issuer's address speaks OpenID Connect. Check the issuer.")]
     NotOpenId,
     #[error(
-        "The server at this address says that it is another issuer. Copy the issuer from its settings, letter for letter, also a slash at its end."
+        "The server at this address says that it is another issuer. Enter the one that it names, letter for letter, if it is the one you mean."
     )]
     AnotherIssuer,
     #[error(
@@ -106,6 +108,27 @@ pub enum Fault {
         "The cryptography library failed. Try again, and look at the machine that Hallkeep runs on if it stays so."
     )]
     Library,
+}
+
+/// Why a server could not be looked up.
+#[derive(Clone, Debug)]
+pub struct NotFound {
+    pub fault: Fault,
+    /// With [`Fault::AnotherIssuer`], the issuer that it says it is, for the admin to compare. Often a slash at
+    /// the end is all that differs.
+    pub names: Option<Claimed<String>>,
+}
+
+impl From<Fault> for NotFound {
+    fn from(fault: Fault) -> Self {
+        Self { fault, names: None }
+    }
+}
+
+impl From<NotFound> for Fault {
+    fn from(why: NotFound) -> Self {
+        why.fault
+    }
 }
 
 /// Whose it is to do something, which a page says before anything else.

@@ -10,7 +10,9 @@ use zeroize::Zeroizing;
 
 use super::*;
 
-const COMES: Comes = Comes([7; 32]);
+fn comes_in() -> Comes {
+    Comes::of("a cookie").unwrap()
+}
 
 /// Sends requests to the server, whose address nobody else could reach.
 struct Sender<'a>(&'a Server);
@@ -57,7 +59,7 @@ async fn sets_off(
     (browser, passkey): (&mut Browser, &mut Passkey),
 ) -> (Begun, String) {
     let now = OffsetDateTime::now_utc();
-    let (address, begun) = login.begin(theirs, asked, COMES, now).unwrap();
+    let (address, begun) = login.begin(theirs, asked, comes_in(), now).unwrap();
     let path = address.as_str().strip_prefix(ISSUER).unwrap();
     let page = through_sign_in(browser, passkey, path).await;
     assert_eq!(page.status, 303, "{}", page.body);
@@ -72,7 +74,13 @@ fn back<'a>(
     query: &str,
 ) -> Result<Back<'a>, Fault> {
     let returned = Returned::read(query).unwrap();
-    begun.back(returned, login, theirs, COMES, OffsetDateTime::now_utc())
+    begun.back(
+        returned,
+        login,
+        theirs,
+        comes_in(),
+        OffsetDateTime::now_utc(),
+    )
 }
 
 async fn finish(server: &Server, theirs: &mut Theirs, back: Back<'_>) -> Result<Said, Fault> {

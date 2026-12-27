@@ -3,6 +3,7 @@
 #![cfg(test)]
 
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
 use hallkeep_outside::{
     Answer, Asked, Begun, Browser, Fault, Kind, Login, Method, NotSent, OnlyWith, Request,
@@ -19,7 +20,7 @@ const ISSUER: &str = "https://keycloak.example.com/realms/northwind";
 const RETURNS_TO: &str = "https://id.example.org/outside/keycloak/back";
 const ROBIN: &str = "0b0f6f0e-3c5b-4d0a-9a52-6f1d7a3f4c01";
 const ANA: &str = "0b0f6f0e-3c5b-4d0a-9a52-6f1d7a3f4c02";
-const BROWSER: Browser = Browser([7; 32]);
+static BROWSER: LazyLock<Browser> = LazyLock::new(|| Browser::of("a cookie").unwrap());
 
 /// Stands before Keycloak, at the address that it calls its own.
 struct Keycloak {
@@ -152,10 +153,10 @@ async fn signs_in(
     (browser, name): (&mut Comes, &str),
 ) -> Result<Said, Fault> {
     let now = OffsetDateTime::now_utc;
-    let (address, begun) = login.begin(server, asked, BROWSER, now())?;
+    let (address, begun) = login.begin(server, asked, *BROWSER, now())?;
     let query = browser.goes(keycloak, &address, name).await;
     let begun = Begun::read(&begun.text()?)?;
-    let back = begun.back(Returned::read(&query)?, login, server, BROWSER, now())?;
+    let back = begun.back(Returned::read(&query)?, login, server, *BROWSER, now())?;
     back.finish(keycloak, server, now()).await
 }
 
@@ -263,7 +264,7 @@ async fn who_is_not_meant_does_not_come_in_from_keycloak() {
     let login = login("hallkeep-rs256", "secret-of-rs256", None);
     let now = OffsetDateTime::now_utc;
     let mut server = login.look_up(&keycloak, now()).await.unwrap();
-    let begins = login.begin(&server, Asked::default(), BROWSER, now());
+    let begins = login.begin(&server, Asked::default(), *BROWSER, now());
     let (address, begun) = begins.unwrap();
     let query = Comes::default().goes(&keycloak, &address, "robin").await;
     let kept = begun.text().unwrap();
@@ -271,7 +272,7 @@ async fn who_is_not_meant_does_not_come_in_from_keycloak() {
         let begun = Begun::read(&kept).unwrap();
         let returned = Returned::read(&query).unwrap();
         let back = begun
-            .back(returned, &login, &server, BROWSER, now())
+            .back(returned, &login, &server, *BROWSER, now())
             .unwrap();
         let said = back.finish(&keycloak, &mut server, now()).await;
         assert_eq!(said.err(), fault);

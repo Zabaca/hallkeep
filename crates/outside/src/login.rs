@@ -7,9 +7,10 @@ use time::{Duration, OffsetDateTime};
 use url::Url;
 
 use crate::json::Object;
+use crate::said::claimed;
 use crate::sending::{self, ShownBy};
 use crate::signature::{self, Key, NotSigned};
-use crate::{Fault, Method, Request, Secret, Sends};
+use crate::{Fault, Method, NotFound, Request, Secret, Sends};
 
 /// How long what a server says of itself is used before it is asked again. A key that it no longer shows
 /// stops counting here by then.
@@ -179,9 +180,13 @@ impl Login {
 
     /// Asks the server what it says of itself, and for its keys. GitHub is not asked: where it is and what it
     /// does is in its published pages.
-    pub async fn look_up(&self, sends: &impl Sends, now: OffsetDateTime) -> Result<Server, Fault> {
+    pub async fn look_up(
+        &self,
+        sends: &impl Sends,
+        now: OffsetDateTime,
+    ) -> Result<Server, NotFound> {
         if self.kind == Kind::GitHub {
-            return Server::github(now);
+            return Ok(Server::github(now)?);
         }
         let issuer = self.issuer();
         let at = issuer.strip_suffix('/').unwrap_or(issuer);
@@ -190,10 +195,16 @@ impl Login {
         let answer = sending::ask(sends, request).await?;
         let document = match answer.status {
             200 => Object::read(&answer.body).ok_or(Fault::NotOpenId)?,
-            _ if answer.is_their_fault() => return Err(Fault::NoAnswer),
-            _ => return Err(Fault::NotOpenId),
+            _ if answer.is_their_fault() => return Err(Fault::NoAnswer.into()),
+            _ => return Err(Fault::NotOpenId.into()),
         };
-        let mut server = Server::read(&document, issuer, now)?;
+        let read = Server::read(&document, issuer, now);
+        let mut server = read.map_err(|fault| NotFound {
+            fault,
+            names: (fault == Fault::AnotherIssuer)
+                .then(|| document.text("issuer").and_then(claimed))
+                .flatten(),
+        })?;
         server.read_keys(sends, now).await?;
         Ok(server)
     }

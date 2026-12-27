@@ -16,6 +16,14 @@
 - Trying it before it is switched on: what came, how it would be read, who it would be.
 - A rule that all must come through the outside login leaves the owners another way in, by name.
 
+**Rules from 44a:**
+
+- Anybody has an account at GitHub, at Google, and at Microsoft for personal accounts (tenant `9188040d-6c67-4c5b-b112-36a304b66dad`). Unless a claim is named that everybody must have, the console says before such a login is saved that anybody can sign in there.
+- `outgoing.rs` sends a `User-Agent`: GitHub's API answers nobody without.
+- The `Server` that `Back::finish` changed is kept in place of the one before.
+- A sign-in counts for the organization whose login has the return address in `Said::came_back_to`. One person is the same `Outsider` in every organization that uses Google.
+- `Browser::of` takes the text of the cookie. `KeptFor` in `keys` gives only a hash of it today, also of one that it just made.
+
 ## Done when
 
 A whole sign-in against a second Hallkeep, a Keycloak and a server made to lie in each of twenty ways. GitHub and Google are built to their published pages and marked "not signed in to" until someone has.
@@ -48,10 +56,9 @@ Built 2026-12-27: `crates/outside`, with nothing that calls it yet. Its page (`s
 | | |
 |---|---|
 | Sending | `Sends` is for the one client in `outgoing.rs`, which today looks at no answer. It has to give back at most `LONGEST_ANSWER`, follow no redirect and try nothing twice |
-| Keeping | `Server` is kept per login for an hour (`is_stale`), and the one that `finish` changed is kept in place of the old one, or a made-up key is asked for each time. `Begun::text` is sealed and kept under `Begun::by` |
+| Keeping | `Server` is kept per login for an hour (`is_stale`); without the one that `finish` changed, a made-up key is asked for each time. `Begun::text` is sealed and kept under `Begun::by` |
 | Saying | `Fault` says what is wrong and `whose` it is to mend. A fault is safe to show and to log. Nothing that the other server wrote is in it |
 | No name or address | `Said::claims` is a `Fault` when they could not be read, which is not the same as there being none |
-| Who can come | Anybody has an account at GitHub, at Google without a domain, and at Microsoft for personal accounts (tenant `9188040d-6c67-4c5b-b112-36a304b66dad`). The page for setting up has to say so. Being known there lets nobody in who is not a member here |
 | Trying a login | `Server::told` is for the admin's page. `names_itself` is false at GitHub and at many small servers |
 
 **Decided here**

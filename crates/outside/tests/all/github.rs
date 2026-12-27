@@ -3,7 +3,7 @@
 use hallkeep_outside::{Asked, Fault, Kind, NotSent, Said};
 use serde_json::{Value, json};
 
-use crate::fake::{Fake, NOW, US};
+use crate::fake::{Fake, NOW, RETURNS_TO, US};
 
 const PERSON: &str = "https://api.github.com/user";
 const ADDRESSES: &str = "https://api.github.com/user/emails?per_page=100";
@@ -38,6 +38,7 @@ async fn somebody_signs_in_with_github() {
     assert_eq!(said.who().subject(), "5000042");
     assert_eq!(said.who().issuer(), "https://github.com/login/oauth");
     assert_eq!(said.signed_in_at(), None);
+    assert_eq!(said.came_back_to().as_str(), RETURNS_TO);
     let claims = said.claims().unwrap();
     assert_eq!(claims.name.as_ref().unwrap().as_they_say(), "Robin Vega");
     let addresses: Vec<_> = claims

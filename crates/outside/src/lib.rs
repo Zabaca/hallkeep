@@ -17,10 +17,11 @@
 //! ```text
 //! Login::new(Kind, client_id, Secret, returns_to)       what an admin typed
 //! login.look_up(&sends, now)                            kept for an hour, for everybody
-//! login.begin(&server, Asked, Browser, now)             gives the address, and what to keep
+//! Browser::of(cookie)                                   which one it is
+//! login.begin(&server, Asked, browser, now)             gives the address, and what to keep
 //! Returned::read(query)                                 its `by` finds what was kept
 //! Begun::read(text)
-//! begun.back(returned, &login, &server, Browser, now)
+//! begun.back(returned, &login, &server, browser, now)
 //! back.finish(&sends, &mut server, now)
 //! ```
 //!
@@ -39,7 +40,7 @@
 //! - **The browser is sent off with a 303, never a 307,** which would take a password along that was posted just
 //!   before. **The page that it comes back to sends no referrer** and leads on at once, since the code is in its
 //!   address.
-//! - **What is proven, is proven to the organization whose login it is.** `core` holds that.
+//! - **What is proven, is proven to the organization whose login it is** ([`Said::came_back_to`]). `core` holds that.
 //!
 //! # Whose judgement
 //!
@@ -65,7 +66,7 @@ mod token;
 pub use begun::{
     BEGUN_COUNTS_FOR, Back, Begun, Browser, CLOCKS_APART, Found, LONGEST_RETURN, Returned,
 };
-pub use fault::{Fault, Whose};
+pub use fault::{Fault, NotFound, Whose};
 pub use login::{
     Algorithm, Asked, Kind, LONGEST_SETTING, Login, MOST_KEYS, OnlyWith, SERVER_COUNTS_FOR, Server,
     Told,

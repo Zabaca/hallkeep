@@ -23,10 +23,20 @@ pub const CLOCKS_APART: Duration = Duration::minutes(1);
 /// The longest that is read of what a browser brings back.
 pub const LONGEST_RETURN: usize = 8 * 1024;
 
-/// Which browser it is: the SHA-256 of a cookie that only it has, as `hallkeep_keys::KeptFor::browser` gives it.
-/// One that shows no cookie gets one first: a hash of nothing would be that of every other browser without.
+/// Which browser it is: the SHA-256 of a cookie that only it has.
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Browser(pub [u8; 32]);
+pub struct Browser([u8; 32]);
+
+impl Browser {
+    /// By what is in its cookie. **Without a cookie it is no browser that began anything,** or all that show
+    /// none would be the same one. Before somebody is sent off, such a browser gets a cookie.
+    pub fn of(cookie: &str) -> Result<Self, Fault> {
+        if cookie.is_empty() {
+            return Err(Fault::AnotherBrowser);
+        }
+        Ok(Self(hashed(cookie)))
+    }
+}
 
 impl fmt::Debug for Browser {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -40,16 +50,18 @@ pub struct Found(pub [u8; 32]);
 
 impl Found {
     fn by(state: &str) -> Self {
-        let mut hash = [0; 32];
-        // SHA-256 has as many.
-        for (to, from) in hash
-            .iter_mut()
-            .zip(digest(&SHA256, state.as_bytes()).as_ref())
-        {
-            *to = *from;
-        }
-        Self(hash)
+        Self(hashed(state))
     }
+}
+
+fn hashed(text: &str) -> [u8; 32] {
+    let mut hash = [0; 32];
+    // SHA-256 has as many.
+    let made = digest(&SHA256, text.as_bytes());
+    for (to, from) in hash.iter_mut().zip(made.as_ref()) {
+        *to = *from;
+    }
+    hash
 }
 
 /// 256 random bits as text, which is also the shape that PKCE asks of its verifier.

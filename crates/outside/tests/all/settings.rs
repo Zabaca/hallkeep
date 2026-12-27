@@ -224,3 +224,34 @@ async fn a_company_at_google_is_told_by_what_google_signed() {
     }
     at_google(&mut google(), None).await.unwrap();
 }
+
+/// An admin sees what to type in place of what they typed.
+#[tokio::test]
+async fn a_server_that_is_another_issuer_is_shown_by_the_name_it_gives() {
+    for (named, shown) in [
+        (json!(format!("{ISSUER}/")), Some(format!("{ISSUER}/"))),
+        (
+            json!("https://a.example.net"),
+            Some("https://a.example.net".to_owned()),
+        ),
+        (json!("https://a.example.net/\u{202e}moc"), None),
+        (json!("a".repeat(400)), None),
+    ] {
+        let mut fake = Fake::honest();
+        fake.document["issuer"] = named;
+        let why = Fake::login()
+            .look_up(&fake, crate::fake::NOW)
+            .await
+            .unwrap_err();
+        assert_eq!(why.fault, Fault::AnotherIssuer);
+        assert_eq!(why.names.map(|names| names.as_they_say().clone()), shown);
+    }
+    // Only then: a document with another fault is not quoted.
+    let mut fake = Fake::honest();
+    fake.document["token_endpoint"] = Value::Null;
+    let why = Fake::login()
+        .look_up(&fake, crate::fake::NOW)
+        .await
+        .unwrap_err();
+    assert_eq!((why.fault, why.names.is_none()), (Fault::CannotDo, true));
+}

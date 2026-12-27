@@ -27,6 +27,7 @@ struct Began {
     login: Login,
     server: Server,
     begun: Begun,
+    browser: Browser,
     state: String,
 }
 
@@ -39,13 +40,15 @@ fn began() -> Result<Began, Fault> {
     let login = Login::new(kind, US, Secret::new("a-secret"), returns_to)?;
     let document = Object::read(DOCUMENT.as_bytes()).ok_or(Fault::NotOpenId)?;
     let server = Server::read(&document, ISSUER, now())?;
-    let (address, begun) = login.begin(&server, Asked::default(), Browser([7; 32]), now())?;
+    let browser = Browser::of("a cookie")?;
+    let (address, begun) = login.begin(&server, Asked::default(), browser, now())?;
     let state = address.query_pairs().find(|(name, _)| name == "state");
     let state = state.ok_or(Fault::Library)?.1.into_owned();
     Ok(Began {
         login,
         server,
         begun,
+        browser,
         state,
     })
 }
@@ -59,13 +62,9 @@ pub fn coming_back(sent: &str) {
         return;
     };
     let is_ours = returned.by() == began.begun.by();
-    let back = began.begun.back(
-        returned,
-        &began.login,
-        &began.server,
-        Browser([7; 32]),
-        now(),
-    );
+    let back = began
+        .begun
+        .back(returned, &began.login, &began.server, began.browser, now());
     match back {
         Ok(back) => assert!(is_ours && sent.contains("STATE") && !back.code.is_empty()),
         Err(fault) => assert!(is_ours || fault == Fault::Over),
@@ -98,7 +97,7 @@ pub fn told(sent: &str) {
     let Ok(began) = began else { return };
     let sent_to = began
         .login
-        .begin(&server, Asked::default(), Browser([7; 32]), now());
+        .begin(&server, Asked::default(), began.browser, now());
     assert!(sent_to.is_ok());
     let Ok((address, _)) = sent_to else { return };
     for name in [
@@ -221,7 +220,7 @@ mod tests {
         assert_eq!(judged.err(), None);
         let back = began
             .begun
-            .back(returned, login, server, Browser([7; 32]), now());
+            .back(returned, login, server, began.browser, now());
         assert_eq!(back.err(), None);
     }
 

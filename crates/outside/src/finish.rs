@@ -9,7 +9,7 @@ use crate::json::{self, Object};
 use crate::login::SecretIn;
 use crate::said::{Claimed, Claims, How, MOST_ADDRESSES, Outsider, Said, TheirAddress, claimed};
 use crate::sending::{Answer, ShownBy, ask};
-use crate::{Back, Fault, Kind, Method, Request, Secret, Sends, Server, token};
+use crate::{Back, Fault, Kind, Login, Method, Request, Secret, Sends, Server, token};
 
 /// Where GitHub's API tells who a token is of.
 const GITHUB_PERSON: &str = "https://api.github.com/user";
@@ -39,7 +39,7 @@ impl Back<'_> {
             .filter(|token| token.fits() && answer.text("token_type").is_some_and(is_bearer))
             .ok_or(Fault::Unreadable)?;
         if self.login.kind == Kind::GitHub {
-            return github(sends, access_token).await;
+            return github(self.login, sends, access_token).await;
         }
 
         let id_token = answer.text("id_token").ok_or(Fault::Nobody)?;
@@ -63,6 +63,7 @@ impl Back<'_> {
             _ => Ok(claims),
         };
         Ok(Said {
+            came_back_to: self.login.returns_to.clone(),
             who,
             claims,
             how,
@@ -154,7 +155,7 @@ async fn more(
 }
 
 /// GitHub's own way: the token is asked whose it is. That answer is the sign-in, so without it there is none.
-async fn github(sends: &impl Sends, token: Secret) -> Result<Said, Fault> {
+async fn github(login: &Login, sends: &impl Sends, token: Secret) -> Result<Said, Fault> {
     let at = |address: &str| Url::parse(address).map_err(|_| Fault::UnfitAddress);
     let request = of_the_person(at(GITHUB_PERSON)?, token.clone(), GITHUB_ACCEPTS);
     let answer = ask(sends, request).await?.told()?;
@@ -184,8 +185,9 @@ async fn github(sends: &impl Sends, token: Secret) -> Result<Said, Fault> {
         addresses,
     });
     Ok(Said {
+        came_back_to: login.returns_to().clone(),
         who: Outsider {
-            issuer: crate::login::GITHUB.to_owned(),
+            issuer: login.issuer().to_owned(),
             subject: number.to_string(),
         },
         claims,

@@ -30,7 +30,7 @@ pub const ISSUER: &str = "https://login.example.com/of/northwind";
 pub const US: &str = "hallkeep-at-northwind";
 pub const OUR_SECRET: &str = "a+secret/with:odd%letters";
 pub const RETURNS_TO: &str = "https://id.example.org/outside/northwind/back";
-pub const BROWSER: Browser = Browser([7; 32]);
+pub static BROWSER: LazyLock<Browser> = LazyLock::new(|| Browser::of("a cookie").unwrap());
 
 pub static THEIRS: LazyLock<RsaKey> = LazyLock::new(|| RsaKey::generate(KeySize::Rsa2048).unwrap());
 pub static A_STRANGERS: LazyLock<RsaKey> =
@@ -268,7 +268,7 @@ impl Fake {
     }
 
     pub fn goes(&self, login: &Login, server: Server, asked: Asked) -> Result<Trip, Fault> {
-        let (address, begun) = login.begin(&server, asked, BROWSER, NOW)?;
+        let (address, begun) = login.begin(&server, asked, *BROWSER, NOW)?;
         let sent: HashMap<String, String> = address.query_pairs().into_owned().collect();
         assert_eq!(sent.len(), address.query_pairs().count(), "each once");
         let mut brings = vec![
@@ -295,7 +295,7 @@ impl Fake {
         assert_eq!(returned.by(), trip.begun.by());
         // It was kept and read again.
         let begun = Begun::read(&trip.begun.text()?)?;
-        let back = begun.back(returned, login, &trip.server, BROWSER, NOW)?;
+        let back = begun.back(returned, login, &trip.server, *BROWSER, NOW)?;
         back.finish(self, &mut trip.server, NOW).await
     }
 }

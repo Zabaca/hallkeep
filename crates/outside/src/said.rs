@@ -4,6 +4,7 @@ use std::fmt;
 
 use hallkeep_core::one_line;
 use time::OffsetDateTime;
+use url::Url;
 
 use crate::Fault;
 use crate::json::Object;
@@ -140,12 +141,14 @@ pub struct How {
 /// one. It proves something to the organization whose login it is, and to nobody else, which `core` holds.
 ///
 /// ```compile_fail,E0451
-/// fn made_up(who: hallkeep_outside::Outsider) -> hallkeep_outside::Said {
-///     hallkeep_outside::Said { who, claims: Ok(Default::default()), how: Default::default(), signed_in_at: None }
+/// use hallkeep_outside::{Outsider, Said};
+/// fn made_up(came_back_to: url::Url, who: Outsider) -> Said {
+///     Said { came_back_to, who, claims: Ok(Default::default()), how: Default::default(), signed_in_at: None }
 /// }
 /// ```
 #[derive(Clone, Debug)]
 pub struct Said {
+    pub(crate) came_back_to: Url,
     pub(crate) who: Outsider,
     pub(crate) claims: Result<Claims, Fault>,
     pub(crate) how: How,
@@ -153,6 +156,12 @@ pub struct Said {
 }
 
 impl Said {
+    /// The [`crate::Login::returns_to`] of the login that they came through, which no other login has. Two organizations can have a login at one server, Google above all, and
+    /// then somebody is the same [`Outsider`] in both: only this tells whose login it was.
+    pub fn came_back_to(&self) -> &Url {
+        &self.came_back_to
+    }
+
     pub fn who(&self) -> &Outsider {
         &self.who
     }
