@@ -1040,6 +1040,7 @@ macro_rules! select_approvals {
             "SELECT p.id, p.agent_id, a.name::text AS agent_name, p.key_id, p.change, p.created_at,
                 p.expires_at, p.answered_at, p.approved, w.id AS answered_by,
                 w.name::text AS answered_name, m.id AS word_of, m.name::text AS word_name,
+                m.person_id AS word_person,
                 p.expires_at <= $2 AS expired, p.outdated_at IS NOT NULL AS outdated,
                 k.ended_at IS NOT NULL OR a.ended_at IS NOT NULL OR k.expires_at <= $2
                     OR m.ended_at IS NOT NULL OR k.created_at <= m.last_ended_at AS gone
@@ -1103,7 +1104,33 @@ impl Tx<InOrganization> {
             .bind(id.as_uuid())
             .fetch_optional(self.connection())
             .await?;
-        read_approval(&row.ok_or(missing(Thing::Approval))?)
+        let row = row.ok_or(missing(Thing::Approval))?;
+        let mut found = [read_approval(&row)?];
+        self.end_with_disabled(&[row.try_get("word_person")?], &mut found)
+            .await?;
+        let [found] = found;
+        Ok(found)
+    }
+
+    /// A key does nothing while the person is disabled whom it goes back to, so what it asked for cannot be
+    /// done either. The organization cannot see that by itself: see [`Tx::enabled`].
+    async fn end_with_disabled(
+        &mut self,
+        words: &[Option<Uuid>],
+        found: &mut [Approval],
+    ) -> Result<()> {
+        let waits = found.iter_mut().zip(words);
+        let waits = waits.filter(|(one, _)| one.state == ApprovalState::Waits);
+        let waits = waits.filter_map(|(one, word)| Some((one, PersonId::from_uuid((*word)?))));
+        let waits: Vec<_> = waits.collect();
+        let people = waits.iter().map(|(_, person)| *person).collect();
+        let enabled = self.enabled(&people).await?;
+        for (one, person) in waits {
+            if !enabled.contains(&person) {
+                one.state = ApprovalState::AgentGone;
+            }
+        }
+        Ok(())
     }
 
     /// The same, or why nobody can answer it any more.
@@ -1592,7 +1619,10 @@ impl Approvals for Store {
             .bind(rows_of(&page))
             .fetch_all(tx.connection())
             .await?;
-            let approvals = listed(rows, page.limit, read_approval)?;
+            let words = rows.iter().map(|row| row.try_get("word_person"));
+            let words: Vec<Option<Uuid>> = words.collect::<Result<_, _>>()?;
+            let mut approvals = listed(rows, page.limit, read_approval)?;
+            tx.end_with_disabled(&words, &mut approvals.items).await?;
             Ok((tx, approvals))
         })
         .await

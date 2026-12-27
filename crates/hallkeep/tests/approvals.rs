@@ -91,6 +91,16 @@ impl Place {
             .1
     }
 
+    /// Whoever is signed in there, to make a key that goes back to them.
+    async fn acting(&self, browser: &Browser, person: PersonId) -> Acting {
+        let hash = support::hash_of(&browser.cookies[SESSION]);
+        let now = OffsetDateTime::now_utc();
+        let session = self.store.session(hash, now).await.unwrap().unwrap();
+        let organization = self.a.organization;
+        let by = hallkeep_core::decide_inside(&self.store, person, organization, session.id, now);
+        by.await.unwrap().unwrap()
+    }
+
     /// A browser in which someone has just signed in.
     async fn signed_in(&self, person: PersonId) -> Browser {
         let token = RandomToken::new(TokenKind::Session).unwrap();
@@ -344,17 +354,7 @@ async fn only_whoever_looks_after_the_organization_sees_and_answers() {
 async fn whoever_an_agent_works_for_can_allow_what_it_asked_for() {
     let place = Place::new().await;
     let mut admin = place.signed_in(place.a.admin.person).await;
-    let hash = support::hash_of(&admin.cookies[SESSION]);
-    let now = OffsetDateTime::now_utc();
-    let session = place.store.session(hash, now).await.unwrap().unwrap();
-    let by = hallkeep_core::decide_inside(
-        &place.store,
-        place.a.admin.person,
-        place.a.organization,
-        session.id,
-        now,
-    );
-    let by = by.await.unwrap().unwrap();
+    let by = place.acting(&admin, place.a.admin.person).await;
     let (_, mine) = place.key(&by, "mine", Role::Admin).await;
     place.make_admin(place.a.shared.membership.as_uuid()).await;
     let member = place.a.member.membership.as_uuid();
@@ -372,6 +372,46 @@ async fn whoever_an_agent_works_for_can_allow_what_it_asked_for() {
         place.role_of(place.a.organization, member).await,
         "admin member"
     );
+}
+
+/// A key does nothing while the person is disabled whom it goes back to. So the page of what it asked for says that
+/// this is over, offers no yes that would do nothing, and is not listed. It waits again when they are back.
+#[tokio::test]
+async fn what_the_agent_of_somebody_disabled_asked_for_is_over() {
+    let place = Place::new().await;
+    let maker = &place.a.shared;
+    place.make_admin(maker.membership.as_uuid()).await;
+    let theirs = place.signed_in(maker.person).await;
+    let by = place.acting(&theirs, maker.person).await;
+    let (_, agent) = place.key(&by, "theirs", Role::Admin).await;
+    let member = place.a.member.membership.as_uuid();
+    let roles = format!("/people/{member}/roles");
+    let asked = place.post(&roles, json!({ "role": "admin" }), &agent).await;
+    let path = asked.page();
+    let mut admin = place.signed_in(place.a.admin.person).await;
+    let page = admin.get(&path).await;
+    let disabled = async |at: &str| {
+        let sql = format!(
+            "UPDATE people SET disabled_at = {at} WHERE id = '{}'",
+            maker.person.as_uuid()
+        );
+        place.server.database.run(sql).await;
+    };
+    disabled("now()").await;
+    let said = admin.submit(&path, sends(&page, "yes")).await;
+    for shown in [said, admin.get(&path).await] {
+        let over = "The agent or its key has ended since. Nothing was changed.";
+        assert!(shown.body.contains(over), "{}", shown.body);
+        assert!(!shown.body.contains("name=\"answer\""), "{}", shown.body);
+    }
+    let list = admin.get("/approvals").await;
+    assert!(list.body.contains("Nothing waits for you"), "{}", list.body);
+    disabled("NULL").await;
+    let list = admin.get("/approvals").await;
+    assert!(list.body.contains(&path), "{}", list.body);
+    assert_eq!(admin.submit(&path, sends(&page, "yes")).await.status, 303);
+    let role = place.role_of(place.a.organization, member).await;
+    assert_eq!(role, "admin member");
 }
 
 /// Refusal: an agent starts the recovery of an admin, who says yes to it. Somebody else has to say who they are.

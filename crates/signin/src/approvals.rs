@@ -138,7 +138,9 @@ async fn list<S: Storage, A: Approves>(
         };
         let filter = ApprovalFilter { waiting: true };
         let found = app.storage.approvals(&by, filter, all, now).await;
-        for approval in found.map_err(Problem::stored::<S>)?.items {
+        let found = found.map_err(Problem::stored::<S>)?.items.into_iter();
+        // One whose agent works for somebody who is disabled is listed as over.
+        for approval in found.filter(|one| one.state == ApprovalState::Waits) {
             let told = approver.told(&by, &approval).await;
             waiting.push(Waiting {
                 organization: organization.title.clone(),
