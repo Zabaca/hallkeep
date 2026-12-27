@@ -232,6 +232,8 @@ ALTER TABLE jobs ADD COLUMN membership_id uuid, ADD COLUMN began_at timestamptz;
 CREATE INDEX jobs_telling_of ON jobs (membership_id)
     WHERE done_at IS NULL AND kind = 'tell_signed_out';
 
+CREATE INDEX admissions_ended_of_member ON admissions (membership_id) WHERE ended_at IS NOT NULL;
+
 -- Why a place was silent the last time.
 ALTER TABLE silent_lines ADD COLUMN why text;
 
@@ -328,9 +330,17 @@ BEGIN
         WHERE j.membership_id IS NULL AND j.organization_id = own AND j.done_at IS NULL
             AND j.kind = 'tell_signed_out' AND s.membership_id = member AND s.created_at <= began_by
     ), unwritten AS MATERIALIZED (
-        SELECT DISTINCT s.app_id FROM hallkeep.app_sessions s
-        WHERE s.membership_id = member AND s.organization_id = own AND s.ended_at IS NULL
-            AND s.created_at <= began_by
+        -- One of each admission, however many sign-ins there are.
+        SELECT DISTINCT a.app_id FROM (
+            SELECT * FROM hallkeep.admissions
+                WHERE organization_id = own AND membership_id = member AND ended_at IS NULL
+            UNION ALL SELECT * FROM hallkeep.admissions
+                WHERE organization_id = own AND membership_id = member AND ended_at IS NOT NULL) a
+        CROSS JOIN LATERAL (
+            SELECT FROM hallkeep.app_sessions s
+            WHERE s.admission_id = a.id AND s.ended_at IS NULL AND s.created_at <= began_by
+            LIMIT 1) s
+        WHERE a.created_at <= began_by
     ), all_of_them AS (
         SELECT w.app_id, max(w.last_error) AS last_error FROM (
             SELECT * FROM waiting
