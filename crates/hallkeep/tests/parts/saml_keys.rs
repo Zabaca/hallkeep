@@ -1,4 +1,4 @@
-//! What ticket 32b writes to the log. Its routes come with 32e.
+//! What tickets 32b and 32c write to the log. Their routes come with 32e.
 
 use super::Part;
 
@@ -11,6 +11,13 @@ pub const PART: Part = Part {
                 "back": false, "since": "2027-01-10T12:00:00Z" }"#,
         ),
         ("saml_key_ended", r#"{ "key": "{id}" }"#),
+        (
+            "saml_person_id_changed",
+            r#"{ "app": { "id": "{id}", "name": "wiki", "title": "Wiki" },
+                "member": { "id": "{id}", "name": "Robin Vega" },
+                "was": { "id": "{id}", "name": "Sam Lind", "left_at": "2027-01-10T12:00:00Z" },
+                "changes": [{ "field": "saml.person_id", "from": "", "to": "robin-7" }] }"#,
+        ),
     ],
     ..Part::NONE
 };

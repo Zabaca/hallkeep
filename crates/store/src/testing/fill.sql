@@ -20,6 +20,8 @@ BEGIN
                 THEN quote_ident(a.attname)
                 ELSE format('CASE WHEN %I IS NULL THEN NULL ELSE %s END', a.attname, CASE b.typname
                     WHEN 'uuid' THEN 'uuidv7()'
+                    WHEN 'int2' THEN quote_ident(a.attname)
+                    WHEN 'int4' THEN quote_ident(a.attname)
                     WHEN 'bytea' THEN 'pg_catalog.sha256(uuidv7()::text::bytea)'
                     ELSE format('left(''x'' || n || ''-'' || %I, 40)', a.attname) END)
             END, ', ')

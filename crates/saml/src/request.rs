@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
 
 use crate::library::{self, Fields, Unproven};
@@ -50,7 +51,8 @@ pub struct Asked<'a> {
 ///
 /// `Scoping` (which login servers may be asked) is missing, since the library passes over it. So is
 /// `AllowCreate="false"`, which says to make no new name for somebody: ours are not made for a request.
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Wants {
     /// How the person has to have signed in (`RequestedAuthnContext`). Every answer says
     /// `unspecified`. If it cannot be done: [`WhyNot::AnotherWay`](crate::WhyNot::AnotherWay).
@@ -67,7 +69,8 @@ pub struct Wants {
 }
 
 /// How an app wants a person to have signed in, such as with a second factor.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WantedWay {
     /// The ways it names, each as an address. One of them is enough. Empty when it names them in the
     /// other form of the standard (`AuthnContextDeclRef`), which can never be met here.
@@ -76,7 +79,8 @@ pub struct WantedWay {
 }
 
 /// How the way somebody signed in has to compare with the ones named.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Comparison {
     /// One of them. This is also what is meant when nothing is said.
     Exact,
@@ -88,14 +92,16 @@ pub enum Comparison {
     Maximum,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WantedName {
     pub format: WantedFormat,
     /// For whom the name is to be (`SPNameQualifier`).
     pub meant_for: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum WantedFormat {
     /// It leaves the kind of name to us.
     #[default]

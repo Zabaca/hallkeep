@@ -3,7 +3,7 @@
 
 use hallkeep_core::{
     Agent, AgentId, AppId, Asked, Before, Came, Change, Event, Holder, InvitedBy, Key, Known,
-    KnownKind, MembershipId, Mention, Named, OrganizationId, Risk, Role,
+    KnownKind, MembershipId, Mention, Named, OrganizationId, Risk, Role, SamlIdHolder,
 };
 use time::{OffsetDateTime, UtcOffset};
 
@@ -105,9 +105,18 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         Event::FrontCheckEnded { app } => {
             format!("End the front check of {}", short(&app.title))
         }
-        Event::AppChanged { app, .. } => {
+        Event::AppChanged { app, .. } if risk == Risk::ChangesWhoIsWho => {
+            format!("Change who people are in {}", short(&app.title))
+        }
+        Event::AppChanged { app, .. } if event.replaces_every_address() => {
             format!("Replace every address of {}", short(&app.title))
         }
+        Event::AppChanged { app, .. } => {
+            format!("Change how people sign in to {}", short(&app.title))
+        }
+        Event::SamlPersonIdChanged {
+            app, member: one, ..
+        } => format!("Change who {} is in {}", member(one), short(&app.title)),
         Event::MemberChanged { member: one, .. } => {
             format!("Change the address of {}", member(one))
         }
@@ -445,6 +454,19 @@ pub fn can(role: Role) -> &'static str {
     }
 }
 
+/// Of an id at an app that was taken from somebody. Whoever is asked reads it, and whoever gives the id by hand.
+pub fn whose_it_was(app: &str, member: MembershipId, was: &SamlIdHolder, called: &str) -> String {
+    if was.id == member {
+        return format!(
+            "At {app} this id was theirs before, and is theirs again. They open what they had there."
+        );
+    }
+    let left = was
+        .left_at
+        .map_or_else(String::new, |at| format!(", who left on {}", day(at)));
+    format!("At {app} this id belonged to {called}{left}. Whoever has it opens what was theirs.")
+}
+
 /// Where a day is not enough to tell one from another.
 fn minute(at: OffsetDateTime) -> String {
     let at = at.to_offset(UtcOffset::UTC);
@@ -544,13 +566,20 @@ fn will(event: &Event, known: &[Known]) -> String {
             }
             [only] if only.field == "enabled" => format!("Turn on the app {} again.", of(app)),
             _ => {
-                let stops = if event.stops_sign_in() {
+                let stops = if event.replaces_every_address() {
                     " None of the addresses that it had is left, so nobody can sign in to it until it uses one of the new ones."
+                } else if event.stops_sign_in() {
+                    " Nobody may be able to sign in to it until the same is changed at the app."
+                } else {
+                    ""
+                };
+                let who = if event.changes_who_is_who() {
+                    " Whoever opens it can be somebody else there after this, or be allowed something else."
                 } else {
                     ""
                 };
                 format!(
-                    "Change the app {}. {}{stops}",
+                    "Change the app {}. {}{who}{stops}",
                     of(app),
                     settings::say(changes)
                 )
@@ -729,6 +758,37 @@ fn will(event: &Event, known: &[Known]) -> String {
             format!(
                 "{which} Its fingerprint (SHA-256) is {fingerprint}, and it ends on {ends}. An app that was not given this very one lets nobody in until it is."
             )
+        }
+        Event::SamlPersonIdChanged {
+            app,
+            member,
+            was,
+            changes,
+        } => {
+            let called = |one: &Named<MembershipId>| with_address(who(one), one, known);
+            let was = was.as_ref().map_or_else(String::new, |was| {
+                let one = Named {
+                    id: was.id,
+                    name: was.name.clone(),
+                };
+                let whose = whose_it_was(&quoted(&app.title), member.id, was, &called(&one));
+                format!(" {whose}")
+            });
+            let (app, who) = (of(app), called(member));
+            let each = changes.iter().map(|change| {
+                let before = if change.from.is_empty() {
+                    String::new()
+                } else {
+                    format!(" Until now they were {} there.", quoted(&change.from))
+                };
+                if change.to.is_empty() {
+                    format!("Let the app {app} know {who} by what it knows everybody by.{before} What belongs to that name there is theirs no more.")
+                } else {
+                    let to = quoted(&change.to);
+                    format!("Let the app {app} take {who} for {to}.{before} Whatever belongs to that name there is theirs from then on.{was}")
+                }
+            });
+            each.collect::<Vec<_>>().join(" ")
         }
         Event::PlanApplied { file, .. } => {
             format!("Apply the configuration file {}.", quoted(file))
@@ -1003,6 +1063,109 @@ mod tests {
                 "Go back to the certificate that signed people in to every app that uses SAML until 9 January 2027 at 23:05 UTC. Its fingerprint (SHA-256) is AB:CD, and it ends on 9 January 2032. An app that was not given this very one lets nobody in until it is."
             ]
         );
+    }
+
+    #[test]
+    fn who_somebody_is_in_an_app_is_told_by_what_they_get() {
+        let robin = || Named {
+            id: MembershipId::new(),
+            name: "Robin".to_owned(),
+        };
+        let called = |from: Option<&str>, to: Option<&str>| Event::SamlPersonIdChanged {
+            app: app("Wiki"),
+            member: robin(),
+            was: None,
+            changes: vec![hallkeep_core::SamlPersonId::change(
+                from.map(str::to_owned),
+                to,
+            )],
+        };
+        let first = asked(vec![called(None, Some("boss"))]);
+        assert_eq!(title(&first), "Change who \"Robin\" is in \"Wiki\"");
+        for (event, words) in [
+            (
+                called(None, Some("boss")),
+                "Let the app \"Wiki\" (wiki) take \"Robin\" for \"boss\". Whatever belongs to that name there is theirs from then on.",
+            ),
+            (
+                called(Some("r"), Some("boss")),
+                "Let the app \"Wiki\" (wiki) take \"Robin\" for \"boss\". Until now they were \"r\" there. Whatever belongs to that name there is theirs from then on.",
+            ),
+            (
+                called(Some("r"), None),
+                "Let the app \"Wiki\" (wiki) know \"Robin\" by what it knows everybody by. Until now they were \"r\" there. What belongs to that name there is theirs no more.",
+            ),
+        ] {
+            assert_eq!(will(&event, &[]), words);
+        }
+        // Whose it was. The same is told to whoever does it by hand.
+        let from = |id: Option<MembershipId>, left_at| {
+            let mut event = called(None, Some("boss"));
+            if let Event::SamlPersonIdChanged { member, was, .. } = &mut event {
+                *was = Some(SamlIdHolder {
+                    id: id.unwrap_or(member.id),
+                    name: "Kim Park".to_owned(),
+                    left_at,
+                });
+            }
+            will(&event, &[])
+        };
+        let takes = "Let the app \"Wiki\" (wiki) take \"Robin\" for \"boss\". Whatever belongs to that name there is theirs from then on.";
+        let left = datetime!(2026-03-03 12:00 UTC);
+        let kim = Some(MembershipId::new());
+        for (told, words) in [
+            (
+                from(kim, Some(left)),
+                "At \"Wiki\" this id belonged to \"Kim Park\", who left on 3 March 2026. Whoever has it opens what was theirs.",
+            ),
+            (
+                from(kim, None),
+                "At \"Wiki\" this id belonged to \"Kim Park\". Whoever has it opens what was theirs.",
+            ),
+            (
+                from(None, None),
+                "At \"Wiki\" this id was theirs before, and is theirs again. They open what they had there.",
+            ),
+        ] {
+            assert_eq!(told, format!("{takes} {words}"));
+        }
+
+        let changed = |field: &str, from: &str, to: &str| {
+            let changes = vec![Change {
+                field: field.to_owned(),
+                from: from.to_owned(),
+                to: to.to_owned(),
+            }];
+            Event::AppChanged {
+                app: app("Wiki"),
+                changes,
+            }
+        };
+        let here = "https://wiki.example.com/saml";
+        let there = "https://wiki.example.com/two";
+        for (event, risk, short, words) in [
+            (
+                changed("saml.attribute", "", "groups=name"),
+                Risk::ChangesWhoIsWho,
+                "Change who people are in \"Wiki\"",
+                "Change the app \"Wiki\" (wiki). It is told their name as \"groups\". Before: nothing. Whoever opens it can be somebody else there after this, or be allowed something else.",
+            ),
+            (
+                changed("saml.signed", "both", "answer"),
+                Risk::StopsSignIn,
+                "Change how people sign in to \"Wiki\"",
+                "Change the app \"Wiki\" (wiki). What it is told is signed: the answer. Before: the answer and what it says of the person. Nobody may be able to sign in to it until the same is changed at the app.",
+            ),
+            (
+                changed("saml.addresses", here, there),
+                Risk::StopsSignIn,
+                "Replace every address of \"Wiki\"",
+                "Change the app \"Wiki\" (wiki). Where people are sent after signing in: \"https://wiki.example.com/two\". Before: \"https://wiki.example.com/saml\". None of the addresses that it had is left, so nobody can sign in to it until it uses one of the new ones.",
+            ),
+        ] {
+            assert_eq!(in_short(&event, risk, &[]), short);
+            assert_eq!(will(&event, &[]), words);
+        }
     }
 
     #[test]
