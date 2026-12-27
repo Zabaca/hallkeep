@@ -1080,6 +1080,24 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_migration_that_is_refused_for_another_reason_is_tried_once() {
+        let database = TestDatabase::create().await;
+        migrate_before(21, &database.url()).await;
+        // What a sequence counted is not undone with the migration.
+        let refuses = "CREATE SEQUENCE public.tries;
+            CREATE FUNCTION public.refuses() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN
+                PERFORM nextval('public.tries');
+                RAISE 'the disk is full' USING ERRCODE = 'disk_full';
+            END $$;
+            CREATE EVENT TRIGGER refuses ON ddl_command_start WHEN TAG IN ('ALTER TABLE', 'CREATE TABLE')
+                EXECUTE FUNCTION public.refuses()";
+        superuser(&database, refuses.to_owned()).await;
+        assert!(open(&database.url()).await.is_err());
+        let tries = "SELECT last_value FROM public.tries WHERE is_called";
+        assert_eq!(database.value(tries).await, "1");
+    }
+
     /// A backup of a database does not hold its server's roles, nor what they were given.
     #[tokio::test]
     async fn rights_that_are_missing_are_given_again() {

@@ -188,8 +188,8 @@ impl Known {
         self.own.max(self.others)
     }
 
-    /// From when on what says nothing against it is looked for, to tell its reference. Of an app that nobody
-    /// ever got into all of it counts, from the beginning.
+    /// From when on what says nothing against it is looked for, to tell its reference: nothing older is told,
+    /// so it is not read either. Of an app that nobody ever got into all of it counts, from the beginning.
     fn others_since(&self) -> Option<OffsetDateTime> {
         let ever_worked = self.ever_worked || self.worked_at().is_some();
         ever_worked.then(|| self.own.map_or(self.set_at, |own| own.max(self.set_at)))
@@ -763,12 +763,14 @@ impl Tx<InOrganization> {
         &mut self,
         apps: &[(AppId, Option<OffsetDateTime>)],
     ) -> Result<HashMap<AppId, Vec<Tried>>> {
-        let part = |which: &str| {
+        // The time is compared as it is: with any function around it the wall would keep it from the index,
+        // and all that was ever tried at an app would be read.
+        let part = |since: &str, which: &str| {
             format!(
                 "(SELECT l.at, l.reference, l.id, (l.details ->> 'sign_in')::uuid AS sign_in, l.kind,
                     CASE l.kind WHEN 'app_request_refused' THEN l.details ->> 'why' END AS why
                 FROM (SELECT at, entry_id FROM audit_log_about
-                    WHERE organization_id = $1 AND about = a.app
+                    WHERE organization_id = $1 AND about = a.app {since}
                     ORDER BY at DESC, entry_id DESC LIMIT {LOOKED_AT}) o
                 CROSS JOIN LATERAL (SELECT * FROM audit_log WHERE id = o.entry_id OFFSET 0) l
                 CROSS JOIN LATERAL (SELECT l.kind = 'app_opened' OR l.kind = 'app_request_refused'
@@ -783,16 +785,16 @@ impl Tx<InOrganization> {
             FROM unnest($2::uuid[], $3::timestamptz[]) WITH ORDINALITY a (app, since, n)
             CROSS JOIN LATERAL ({} UNION ALL {}) l
             ORDER BY a.n, l.at DESC, l.id DESC",
-            part("c.counts"),
+            part("", "c.counts"),
             part(
-                "NOT c.counts AND (a.since IS NULL OR o.at > a.since)
-                    AND (l.kind = 'app_refused' OR l.kind = 'app_request_refused'
+                "AND at > a.since",
+                "NOT c.counts AND (l.kind = 'app_refused' OR l.kind = 'app_request_refused'
                         AND l.details ->> 'asked_at' IN ('sign_in', 'token'))"
             ),
         );
         let (ids, since): (Vec<_>, Vec<_>) = apps
             .iter()
-            .map(|(app, since)| (app.as_uuid(), *since))
+            .map(|(app, since)| (app.as_uuid(), since.unwrap_or(OffsetDateTime::UNIX_EPOCH)))
             .unzip();
         let faults = RequestFault::ALL.into_iter();
         let faults = faults.filter(|why| why.against_the_app() != AgainstTheApp::Nothing);
@@ -1686,6 +1688,15 @@ mod tests {
         };
         let (works, others) = (|n| AppStanding::Works(Works::At(at(n))), Works::ForOthers);
         let stopped = |n| AppStanding::Stopped { since: at(n) };
+        for (one, since) in [
+            (new, None),
+            (known, Some(at(1000))),
+            (for_others, Some(at(1000))),
+            (worked(5), Some(at(5))),
+            (worked(2000), Some(at(1000))),
+        ] {
+            assert_eq!(one.others_since(), since, "{one:?}");
+        }
         let row = || vec![let_in(1), let_in(2), let_in(3)];
         let lost = [never(1), never(2), never(3)];
         for (what, one, tries, fetched, standing, reference) in [
