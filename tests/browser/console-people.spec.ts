@@ -320,8 +320,21 @@ test("a helper starts a recovery and changes nothing else; it is told while it i
   await kim.getByRole("button", { name: "Send Lena Ortiz a recovery link" }).click();
   await expect(beside(kim)).toContainText("A letter with the link goes to their own address");
   await expect(beside(kim)).toContainText("A recovery was started today at");
+  await expect(beside(kim)).toContainText("by you. The link works until today at");
   await shown(kim, "recovery");
-  expect(await hallkeep.mailbox.link("lena@example.com")).toContain("/recover/");
+  const link = await hallkeep.mailbox.link("lena@example.com");
+
+  // It is under way for whoever looks, also after loading the page again, and it can be stopped.
+  await kim.reload();
+  await expect(beside(kim)).toContainText("A recovery was started today at");
+  await beside(kim).getByRole("button", { name: "Stop it" }).click();
+  await expect(beside(kim).getByText("Stopped. No letter or link of it works")).toBeFocused();
+  await expect(beside(kim)).not.toContainText("A recovery was started");
+  await expect(beside(kim).getByRole("button", { name: "Stop it" })).toHaveCount(0);
+  const outsider = await browser.newPage();
+  await outsider.goto(link);
+  await expect(outsider.locator("body")).toContainText("This link does not work any more");
+  await outsider.close();
 
   // An owner is out of a helper's reach.
   await kim.goto(`${home}/people?open=person.${people.get("Ana Duarte")}`);
@@ -421,9 +434,17 @@ test("5,000 people are looked through by the server, and two of one name told ap
     address: `n${at}@example.com`,
   }));
   await addPeople(hallkeep, many);
-  await addPeople(hallkeep, [{ name: "Ana Duarte", address: "ana.d@example.com" }]);
+  await addPeople(hallkeep, [
+    { name: "Ana Duarte", address: "ana.d@example.com" },
+    { name: "Łukasz Nørgaard", address: "ln@example.com" },
+  ]);
+  await ask(page, hallkeep, "POST", "/invitations", {
+    address: "eo@example.com",
+    name: "Éva Łąka",
+  });
   await page.goto(`${home}/people`);
-  await expect(title(page)).toHaveText("People");
+  // All of them are counted, though 50 are read.
+  await expect(title(page)).toHaveText("5,009 people");
   const people = page.getByRole("list", { name: "People" });
   await expect(people.getByRole("listitem")).toHaveCount(50);
   await page.getByRole("button", { name: "Show what came before" }).click();
@@ -431,12 +452,21 @@ test("5,000 people are looked through by the server, and two of one name told ap
   const began = Date.now();
   await page.getByLabel("Find by name or address").fill("number4777");
   await expect(people.getByRole("listitem")).toHaveText([/Member Number4777/]);
+  await expect(title(page)).toHaveText("1 person found");
   console.log(`found among 5,000 people after ${Date.now() - began} ms`);
   await page.getByLabel("Find by name or address").fill("duarte");
   await expect(people.getByRole("listitem")).toHaveText([
     /Ana Duarte, ana\.d@example\.com|Ana Duarte, ana\.duarte@example\.com/,
     /Ana Duarte, ana/,
   ]);
+  await expect(title(page)).toHaveText("2 people found");
+  // Without marks, as people type: the members by the server, the invited by the page.
+  await page.getByLabel("Find by name or address").fill("lukasz norgaard");
+  await expect(people.getByRole("listitem")).toHaveText([/Łukasz Nørgaard/]);
+  await page.getByLabel("Find by name or address").fill("eva laka");
+  await expect(page.getByRole("region", { name: "Invited, not joined yet" })).toContainText(
+    "Éva Łąka",
+  );
   await page.getByLabel("Find by name or address").fill("nobody at all");
   await expect(page.getByText("Nobody is called that")).toBeVisible();
 });

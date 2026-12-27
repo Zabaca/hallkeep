@@ -28,11 +28,13 @@ Browser tests for each path, at 360 px too. Someone made to leave loses an app t
 
 **Built**
 
-- *People:* the invited who have not come stand above, with an open mark; who is here can be searched by name or address, the server paging 50 at a time; who is open beside stays in the list, also after leaving ("Left today").
+- *People:* the invited who have not come stand above, with an open mark; the title says how many there are, or how many were found; who is here stands in the order of the server, by name, and can be searched by name or address, the server paging 50 at a time; a search passes over capitals and marks, also among the invited; who is open beside stays in the list, also after leaving ("Left today").
 - *Adding:* one form for as many addresses as are pasted, with or without names, and groups. Name, role and "I will pass the link on myself" are under Advanced. Names are read as a mail program or a spreadsheet gives them. A long list is sent whole and says how far it is. It ends in "a letter is on its way" with a button for a link instead, or in a link that is shown once. What went through many times over is one line; what did not is a list with the reason beside each, and can be tried again with the same names, groups and role.
 - *Invited, here and left* are three pages. The invited one: letter or link, until when, a new link, send again, end it. Who is here: what they can open and through what, groups, signing in, a recovery, the log, and at the end, leaving. Advanced has name, address, role and the outside id.
 - *Leaving* (also found by typing "Jonas is leaving"): one line says how much ends, what is left for you, the question. Whoever leaves themselves is spoken to, and what is left is "left for somebody else".
 - *The report and the question before it* show what Hallkeep writes of somebody who leaves (ticket `leaving`), and read nothing from the log: "Lena Ortiz is out", when and by whom; what could not be read; one row for each app they signed in to, with what to do and how it was told; the apps they never used folded into one line; keys that stop, invitations they sent, files that still name them; until when the report can be opened.
+
+- *A recovery under way* stands on the person: since when, by whom, until when its link works, and "Stop it". Nothing says whether a letter went out, whether the link was used, or whether somebody else is awaited: the API does not tell. A person\x27s page says to everybody alike that some apps let nobody in whose address was never shown to be theirs, and where that is done.
 
 **Waits for `leaving`.** The program does not answer `GET /people/{person}/departure` yet, so this must not be on main before it does. The browser tests answer it with a made-up report of the settled shape (`tests/browser/console-people-departure.ts`), and `console/src/people/departure.ts` writes that shape down until `schema.ts` has it. When it is there: take the types from the schema, delete the made-up one, and run the walk against the program.
 
@@ -44,9 +46,8 @@ Browser tests for each path, at 360 px too. Someone made to leave loses an app t
 
 **Left out, because the API does not say it.** The pages have the places for all but the last three.
 
-- How many people there are beyond one page, and the list sorted by name before all of it was read.
 - Whether an address is known to be theirs. Under Advanced it says what follows from it.
-- Whether a recovery is still under way, and a way to stop it. What is told comes from the log: that one was started within the hour.
+- A recovery whose letter had to wait: the person shows it for an hour from the start and no longer, so after that the page has no "Stop it", though stopping still works through the API. The page says that the link works for an hour from when the letter goes.
 - How someone signs in, beyond what the log says of the last app they opened.
 - A list of the sessions of a person.
 - Accounts inside apps, until provisioning (34). The report says that Hallkeep cannot see them.

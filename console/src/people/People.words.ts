@@ -1,17 +1,16 @@
-const people = (n: number) => (n === 1 ? "1 person" : `${n} people`);
+const number = (n: number) => n.toLocaleString("en-GB");
+const people = (n: number) => (n === 1 ? "1 person" : `${number(n)} people`);
 
 export const words = {
   title: "People",
   count: people,
+  countWithLeft: (n: number) => `${people(n)}, with those who left`,
+  found: (n: number) => `${people(n)} found`,
   add: "Add someone",
   find: "Find by name or address",
   alone: "So far it is only you. Add your colleagues: one form, as many addresses as you like.",
-  waiting: (n: number, more: boolean) =>
-    more
-      ? `More than ${n} invitations are still open.`
-      : n === 1
-        ? "1 invitation is still open."
-        : `${n} invitations are still open.`,
+  waiting: (n: number) =>
+    n === 1 ? "1 invitation is still open." : `${number(n)} invitations are still open.`,
   invited: {
     title: "Invited, not joined yet",
     open: "Not joined yet",

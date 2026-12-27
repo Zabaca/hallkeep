@@ -85,7 +85,8 @@ const Naming = ({ person, read }: { person: Person; read: Read<Person> }) => {
       const got = await api.patch("/people/{person}", params, changes, { version });
       const { notes, ...rest } = got.value as Changed;
       setNote(notes.find((one) => one.code === "address_to_be_shown"));
-      return { value: rest, version: got.version };
+      // The answer to a change does not say whether a recovery is under way: kept until read again.
+      return { value: { ...rest, recovery: person.recovery }, version: got.version };
     },
   });
   const noServer = mail.load.state === "ready" && mail.load.value.through === "nothing";
