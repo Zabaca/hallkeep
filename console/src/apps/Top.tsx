@@ -23,6 +23,8 @@ interface Parts {
   address: string | undefined;
   /** Whether the reader is waiting to be sent here by the app. */
   watching: boolean;
+  /** Whether the last press went without what there was before being noted. */
+  unnoted: boolean;
   /** Whether what the page watched may be put as a question of setting it up. */
   ask: boolean;
   /** As the app is opened from here. */
@@ -179,9 +181,10 @@ const Reopen = ({
   label,
   quiet = false,
   address,
+  unnoted,
   onOpen,
 }: Parts & { label: string; quiet?: boolean }) => (
-  <Open address={address} label={label} waits={!quiet} onPress={onOpen} />
+  <Open address={address} label={label} waits={!quiet} unnoted={unnoted} onPress={onOpen} />
 );
 
 /** It stopped, on a try that the page watched: why, and what mends it. */

@@ -666,6 +666,87 @@ test("what a link on a page asked before the button was pressed is not the try",
   app.stop();
 });
 
+/** The reads that the page's watch makes. */
+const LOOKS = "**/explanation?*person=*";
+
+/** A new app on its page, whose own try will stop: it comes back to a path that nobody was told. */
+async function untried(hallkeep: Hallkeep, page: Page) {
+  await setUp(hallkeep, page);
+  await page.goto(`${hallkeep.address}/console/northwind-dental/apps?open=new-app`);
+  const app = await App.listen("/login/generic_oauth");
+  await add(page, "Metrics", app.address);
+  app.use((await ask<Made>(page, hallkeep, "GET", "/apps/metrics")).settings);
+  // What the page reads on coming to the app is in, so what is met next is the press's own.
+  await page.waitForLoadState("networkidle");
+  return app;
+}
+
+/** Opens the app, which is turned away at once, and comes back. */
+async function turnedAway(page: Page) {
+  const tab = await open(page, /^Open Metrics/);
+  await expect(tab.getByRole("heading", { level: 1 })).toBeVisible();
+  await tab.close();
+}
+
+test("a try is told also when the read at the press fails", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const app = await untried(hallkeep, page);
+  // As a browser does when a network comes or goes: what is under way breaks off.
+  await page.route(LOOKS, (route) => route.abort("connectionfailed"), { times: 1 });
+  await turnedAway(page);
+  await expect(page.getByText("Metrics wants people sent back to")).toBeVisible();
+  app.stop();
+});
+
+test("a try that the page could not look before is said so, and the next one is told", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const app = await untried(hallkeep, page);
+  // No answer until the app has been opened and has turned the reader away.
+  let go = () => {};
+  const held = new Promise<void>((done) => {
+    go = done;
+  });
+  await page.route(LOOKS, async (route) => {
+    await held;
+    await route.fallback().catch(() => {});
+  });
+  await turnedAway(page);
+  go();
+  await page.unroute(LOOKS);
+  await expect(page.getByText("could not be looked up before it opened")).toBeVisible();
+  await expect(page.getByText("Waiting for Metrics")).toHaveCount(0);
+
+  await turnedAway(page);
+  await expect(page.getByText("Metrics wants people sent back to")).toBeVisible();
+  await expect(page.getByText("could not be looked up")).toHaveCount(0);
+  app.stop();
+});
+
+test("the page does not go on saying that it waits when it looks no more", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  await page.clock.install();
+  const app = await untried(hallkeep, page);
+  await page.getByRole("link", { name: /^Open Metrics/ }).evaluate((link) => {
+    link.setAttribute("href", "about:blank");
+  });
+  await (await open(page, /^Open Metrics/)).close();
+  const waiting = page.getByText("Waiting for Metrics to send you to Hallkeep");
+  await expect(waiting).toBeVisible();
+  await page.clock.fastForward("06:00");
+  await expect(waiting).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Open Metrics and sign in" })).toBeVisible();
+  app.stop();
+});
+
 test("an app that worked before is told the careful way", async ({
   hallkeep,
   device: _,

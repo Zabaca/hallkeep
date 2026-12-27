@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useApi, useOrganization } from "../api/organization.ts";
 import { readAgain } from "../api/read.ts";
+import { WAITS } from "./Open.tsx";
 import { type Explanation, isIn } from "./stage.ts";
 
 /** By the API's code: an address that was not right, which anybody can send in an app's name. */
@@ -9,6 +10,10 @@ const OF_A_LINK = new Set(["redirect_address", "sign_out_address"]);
 const EVERY = 2_000;
 /** Somebody who has not come by then is setting the app up, or gave up. */
 const LONGEST = 5 * 60_000;
+/** For what there is before the app opens, which has to be here while the new tab still waits. */
+const NOTED_WITHIN = WAITS - 500;
+/** Between two goes at it. */
+const PAUSE = 200;
 
 /**
  * Looks out for the reader's own next sign-in to an app, from `start` on, and says what came of it
@@ -22,8 +27,11 @@ export const useWatch = (app: string) => {
   const [seen, setSeen] = useState<Explanation>();
   /** When they got in, where a later line says otherwise. */
   const [gotIn, setGotIn] = useState<string>();
-  /** When the last one that there was before happened. Undefined until that is known. */
-  const before = useRef<string | null>(undefined);
+  /** That what there was at the press is not known, so nothing that came of it can be told. */
+  const [unnoted, setUnnoted] = useState(false);
+  /** When the last one that there was at the press happened. Right whenever `since` is set. */
+  const before = useRef<string | null>(null);
+  const presses = useRef(0);
 
   const ask = useCallback(
     async (signal: AbortSignal) => {
@@ -34,20 +42,6 @@ export const useWatch = (app: string) => {
     [api, caller.id, app],
   );
 
-  // What there is already is not what they are about to do. Asked once, and not given up when
-  // somebody presses before the answer is here.
-  useEffect(() => {
-    if (!reads) return;
-    const stop = new AbortController();
-    ask(stop.signal).then(
-      (one) => {
-        if (before.current === undefined) before.current = one.at;
-      },
-      () => {},
-    );
-    return () => stop.abort();
-  }, [reads, ask]);
-
   /**
    * When the reader got through since the press, if that was before an address was stopped which
    * anybody's link can send. The explanation says the last alone, so it is read in the log: there
@@ -56,7 +50,7 @@ export const useWatch = (app: string) => {
   const through = useCallback(
     async (signal: AbortSignal) => {
       const { value } = await api.get("/audit-log", {}, { about: app, limit: 50 }, { signal });
-      const since = before.current ?? null;
+      const since = before.current;
       for (const one of value.items) {
         if (since !== null && Date.parse(one.at) <= Date.parse(since)) return undefined;
         const why = (one.details as { why?: string }).why ?? "";
@@ -73,11 +67,13 @@ export const useWatch = (app: string) => {
     if (since === undefined || done || !reads) return;
     const stop = new AbortController();
     const look = () => {
-      if (Date.now() - since > LONGEST) return;
+      // Not looked for any longer, and so not said to be.
+      if (Date.now() - since > LONGEST) {
+        setSince(undefined);
+        return;
+      }
       ask(stop.signal)
         .then(async (latest) => {
-          // Without the one from before, this is taken for it: an old one is never shown as new.
-          if (before.current === undefined) before.current = latest.at;
           if (latest.at === null || latest.at === before.current) return;
           // Anybody's link can be stopped right after they got in: that says nothing of them.
           if (OF_A_LINK.has(latest.code)) {
@@ -107,30 +103,44 @@ export const useWatch = (app: string) => {
   /**
    * For the reader's press on a button that opens the app, and for nothing else. Done once what
    * there is at the press is noted, which is before the app may be opened: that was not tried by
-   * it, since a link on any page may have asked before.
+   * it, since a link on any page may have asked before. When it cannot be noted in time, nothing
+   * is watched: whatever a look found later might be this try, and might be older.
    */
   const start = useCallback(async () => {
+    presses.current += 1;
+    const press = presses.current;
     setSeen(undefined);
     setGotIn(undefined);
     setSince(undefined);
+    setUnnoted(false);
     if (!reads) return;
-    before.current = undefined;
     // Somebody may have got in since the page read it.
     readAgain();
-    try {
-      before.current = (await ask(new AbortController().signal)).at;
-    } catch {
-      // The first look takes its place.
+    const late = AbortSignal.timeout(NOTED_WITHIN);
+    while (press === presses.current) {
+      try {
+        const { at } = await ask(late);
+        if (press !== presses.current) return;
+        before.current = at;
+        setSince(Date.now());
+        return;
+      } catch {
+        if (late.aborted) break;
+        // A network that comes or goes breaks off what is under way. The next one gets through.
+        await new Promise((go) => setTimeout(go, PAUSE));
+      }
     }
-    setSince(Date.now());
+    if (press === presses.current) setUnnoted(true);
   }, [reads, ask]);
 
   /** Forgets what was seen, until the app is opened again. */
   const rest = useCallback(() => {
+    presses.current += 1;
     setSeen(undefined);
     setGotIn(undefined);
     setSince(undefined);
+    setUnnoted(false);
   }, []);
 
-  return { watching: since !== undefined, seen, gotIn, start, rest };
+  return { watching: since !== undefined, unnoted, seen, gotIn, start, rest };
 };
