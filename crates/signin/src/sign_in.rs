@@ -15,6 +15,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use webauthn_rs::prelude::PublicKeyCredential;
 
+use crate::home::{Offered, page_of};
 use crate::pages::{Frame, SignInPage, show};
 use crate::problem::Problem;
 use crate::site::{Here, secret_value};
@@ -273,11 +274,22 @@ async fn shown<S: Storage>(
     asked: Asked,
 ) -> Result<Response, Problem> {
     let request = app.request(here, asked.request.as_deref()).await?;
-    let is_in = here.session(app).await?.is_some();
+    let session = here.session(app).await?;
     // Whoever is on the way to something is asked although they are signed in: it was not enough.
-    if request.is_none() && asked.own().is_none() && is_in {
+    if request.is_none() && asked.own().is_none() && session.is_some() {
         return Ok(Redirect::to(&here.link("/")).into_response());
     }
+    let offered = match &session {
+        Some(session) => {
+            let request = request.as_ref().map(|(_, request)| request);
+            app.offered(session, &asked, request).await?
+        }
+        None => None,
+    };
+    let (ways, instead) = match offered {
+        Some(Offered { ways, instead }) => (ways, instead),
+        None => (here.site.takes, None),
+    };
     let asked = Asked {
         request: request.as_ref().map(|(id, _)| id.to_string()),
         ..asked
@@ -287,9 +299,10 @@ async fn shown<S: Storage>(
         frame,
         app: app_title.map(|app| app.title),
         signed_out: asked.signed_out.is_some(),
-        is_in,
-        takes_password: here.site.takes.password,
-        takes_code: here.site.takes.email_code && app.sends_mail,
+        is_in: session.is_some(),
+        instead: instead.map(|next| (next, here.link(&asked.at(page_of(next))))),
+        takes_password: here.site.takes.password && ways.password,
+        takes_code: here.site.takes.email_code && ways.email_code && app.sends_mail,
         asked,
     })
 }

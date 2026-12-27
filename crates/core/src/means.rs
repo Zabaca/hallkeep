@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::{
     Acting, Attempt, FullySignedIn, MeansVersion, MembershipId, Method, Missing, NewJob,
     NewPasskey, OrganizationId, PersonId, ProofRow, Proven, RequestId, Rules, RulesRow, SecondStep,
-    SignedInBy, Storage,
+    SessionRow, SignedInBy, Storage,
 };
 
 /// How long the state between the two steps of a sign-in is good for.
@@ -249,6 +249,43 @@ impl Has {
         }
     }
 
+    /// Which of these opens this organization, each shown by itself. With either, whoever has a second step
+    /// is asked for that too. A passkey is no part of it: that is offered to everyone.
+    pub fn enough_there(&self, there: &RulesRow) -> Takes {
+        self.enough(|shown| there.rules.take(there.organization, shown).is_ok())
+    }
+
+    /// The same for [`crate::decide_fully_signed_in`], which is asked with a session in which it was shown at
+    /// this moment.
+    pub fn enough_for_own(&self, belongs_to: &[RulesRow], now: OffsetDateTime) -> Takes {
+        self.enough(|shown| {
+            let shown = shown.iter().map(|proven| ProofRow::new(*proven, now));
+            let session = SessionRow {
+                person_disabled_at: None,
+                revoked_at: None,
+                expires_at: now + Duration::HOUR,
+                last_seen_at: now,
+                idle: Duration::ZERO,
+                seen_in: Vec::new(),
+                proofs: shown.collect(),
+            };
+            session.fully_signed_in(belongs_to, self, now).is_ok()
+        })
+    }
+
+    fn enough(&self, is_enough: impl Fn(&[Proven]) -> bool) -> Takes {
+        let by = |by| {
+            let second = self.second_step.then_some(SecondStep::Totp);
+            let shown = [Proven::SignIn(by)].into_iter();
+            let shown: Vec<_> = shown.chain(second.map(Proven::SecondStep)).collect();
+            is_enough(&shown)
+        };
+        Takes {
+            password: self.has_password() && by(SignedInBy::Password),
+            email_code: self.gets_codes && by(SignedInBy::EmailCode),
+        }
+    }
+
     /// What to ask someone for next, until [`crate::decide_fully_signed_in`] agrees. `recent` is what
     /// they showed lately. Nothing in it is asked for again, so this comes to an end. None when they have
     /// nothing else that would do.
@@ -356,7 +393,7 @@ pub fn recovery_needs(
     }
 }
 
-/// Which sign-in methods besides a passkey any organization here takes.
+/// Ways to sign in besides a passkey: which of them any organization here takes, or which are enough.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Takes {
     pub password: bool,
@@ -903,6 +940,69 @@ mod tests {
             gets_codes: true,
             ..Has::default()
         }
+    }
+
+    #[test]
+    fn a_password_or_a_code_is_offered_only_where_it_is_enough() {
+        use Method::*;
+        let usual = row(&[Passkey, Password], true);
+        let passkey = row(&[Passkey], false);
+        let one_step = row(&[Passkey, Password, EmailCode], false);
+        let two_steps = row(&[Passkey, Password, EmailCode], true);
+        let codes = row(&[Passkey, EmailCode], false);
+        let unread = RulesRow {
+            rules: Rules {
+                unread: true,
+                ..one_step.rules.clone()
+            },
+            ..one_step
+        };
+        let both = Has {
+            passkeys: 1,
+            ..password()
+        };
+        let with_step = Has {
+            second_step: true,
+            ..both
+        };
+        let nothing = Has {
+            passkeys: 1,
+            ..Has::default()
+        };
+        let no_mail = Has {
+            gets_codes: false,
+            ..both
+        };
+        let said = |ways: Takes| (ways.password, ways.email_code);
+        for (has, there, is_enough) in [
+            (both, &usual, (false, false)),
+            (with_step, &usual, (true, false)),
+            (both, &passkey, (false, false)),
+            (with_step, &passkey, (false, false)),
+            (both, &one_step, (true, true)),
+            (no_mail, &one_step, (true, false)),
+            (nothing, &one_step, (false, false)),
+            (both, &two_steps, (false, false)),
+            (with_step, &two_steps, (true, true)),
+            (both, &codes, (false, true)),
+        ] {
+            assert_eq!(
+                said(has.enough_there(there)),
+                is_enough,
+                "{has:?} {there:?}"
+            );
+            let own = has.enough_for_own(std::slice::from_ref(there), NOW);
+            assert_eq!(said(own), is_enough, "{has:?} {there:?}");
+        }
+        // Rules that cannot be read shut their organization. What can be read of them goes on counting for
+        // how its people change the way they sign in.
+        assert_eq!(with_step.enough_there(&unread), Takes::default());
+        let own = with_step.enough_for_own(std::slice::from_ref(&unread), NOW);
+        assert_eq!(said(own), (true, true));
+        // To change how they sign in, it has to be enough for each of theirs.
+        let own = with_step.enough_for_own(&[usual.clone(), passkey], NOW);
+        assert_eq!(own, Takes::default());
+        assert!(with_step.enough_for_own(&[usual], NOW).password);
     }
 
     #[test]

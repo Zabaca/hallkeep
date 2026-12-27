@@ -26,6 +26,9 @@ const KIM: &str = "kim@example.com";
 /// What the page to sign in says where a code by mail is taken.
 const BY_CODE: &str = "Get a code by email";
 const PASSWORD: &str = "seven green boats";
+const BY_PASSWORD: &str = "Use your password";
+/// What it says to somebody who is signed in and whose password would not get them further.
+const NOT_ENOUGH_HERE: &str = "You are signed in already, and your password is not enough here.";
 /// What an organization takes that wants one thing and no more.
 const ONE_STEP: &str = r#"{"methods":["passkey","password","email_code"],"second_step":false}"#;
 const TWO_STEPS: &str = r#"{"methods":["passkey","password","email_code"],"second_step":true}"#;
@@ -779,7 +782,152 @@ async fn whoever_looks_after_something_and_typed_a_password_is_asked_for_the_pas
     let asks = robin.get(&to).await.onward();
     let page = robin.get(&asks).await;
     assert_eq!(page.status, 200, "{}", page.body);
-    assert!(page.body.contains("You are signed in already."));
+    assert!(page.body.contains(NOT_ENOUGH_HERE), "{}", page.body);
+}
+
+/// Somebody who is signed in is offered their password again only where it gets them further. Where it does
+/// not, the page says so, and what does. Whoever is not signed in, or came through an outside login alone, is told
+/// nothing of what anybody has.
+#[tokio::test]
+async fn a_password_is_offered_again_only_where_it_is_enough() {
+    const GO: &str = "/console/_sign-in";
+    const ONCE_MORE: &str = "To go on, show once more that it is you.";
+    const ASKS_FOR_THE_PASSKEY: &str = "asks for a sign-in with your passkey.";
+    let place = Place::with_a_password().await;
+    place.kim().await;
+    place
+        .run(&format!(
+            "UPDATE passwords SET changed_at = now() - interval '1 day';
+            {KIM_IS_ADMIN};
+            INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                SELECT md5('payroll')::uuid, o.id, i.id, 'payroll', 'Payroll' FROM organizations o, issuers i;
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                SELECT organization_id, id, organization_id FROM apps;
+            INSERT INTO oidc_connections (organization_id, app_id, client_id, redirect_addresses)
+                SELECT organization_id, id, id, '{{https://payroll.example.com/callback}}' FROM apps;
+            INSERT INTO access (id, organization_id, app_id, membership_id)
+                SELECT gen_random_uuid(), m.organization_id, a.id, m.id FROM memberships m, apps a"
+        ))
+        .await;
+    let app = place.value("SELECT md5('payroll')::uuid").await;
+    let app = format!(
+        "/oauth/authorize?client_id={app}&redirect_uri=https%3A%2F%2Fpayroll.example.com%2Fcallback\
+        &response_type=code&scope=openid&state=s&nonce=n&code_challenge_method=S256\
+        &code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&prompt=login"
+    );
+    let page_at = async |browser: &mut Browser, from: &str| {
+        let to = browser.get(from).await.onward();
+        assert!(to.starts_with("/sign-in?"), "{from}: {to}");
+        let page = browser.get(&to).await;
+        assert_eq!(page.status, 200, "{}", page.body);
+        page.body
+    };
+    let has = |body: &str, words: &[&str], not: &[&str]| {
+        for word in words {
+            assert_eq!(body.matches(word).count(), 1, "{word}: {body}");
+        }
+        for word in not {
+            assert!(!body.contains(word), "{word}: {body}");
+        }
+    };
+    let mut robin = place.server.browser();
+    password(&mut robin, ROBIN, PASSWORD).await.onward();
+    let mut kim = place.server.browser();
+    password(&mut kim, KIM, PASSWORD).await.onward();
+
+    // The usual rules, and nobody has a second step. One has a passkey, the other nothing else.
+    let passkey = [
+        NOT_ENOUGH_HERE,
+        ASKS_FOR_THE_PASSKEY,
+        "Lost your passkey?",
+        "I cannot get in",
+    ];
+    let body = page_at(&mut robin, GO).await;
+    has(&body, &passkey, &[BY_PASSWORD, BY_CODE, ONCE_MORE]);
+    let (_, after) = body.split_once("Lost your passkey? <a href=\"").unwrap();
+    let link = after.split('"').next().unwrap();
+    assert!(link.contains("/recover?request="), "{link}");
+    let recover = robin.get(link.strip_prefix(ISSUER).unwrap()).await;
+    assert_eq!(recover.status, 200, "{}", recover.body);
+    let body = page_at(&mut robin, &app).await;
+    has(&body, &passkey, &[BY_PASSWORD, BY_CODE, ONCE_MORE]);
+    has(&body, &["Payroll asks for"], &[]);
+    let body = page_at(&mut robin, "/ways-in/second-step").await;
+    has(&body, &passkey, &[BY_PASSWORD, BY_CODE, ONCE_MORE]);
+    has(
+        &body,
+        &["To change how you sign in, Hallkeep asks for"],
+        &[],
+    );
+    let body = page_at(&mut kim, GO).await;
+    let set_up = [NOT_ENOUGH_HERE, "Set up a second step", "I cannot get in"];
+    has(
+        &body,
+        &set_up,
+        &[BY_PASSWORD, ASKS_FOR_THE_PASSKEY, "Lost your passkey?"],
+    );
+
+    // Nobody else is told any of it.
+    let outside = RandomToken::new(TokenKind::Session).unwrap();
+    let hash: String = outside
+        .hash()
+        .as_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    place
+        .run(&format!(
+            "INSERT INTO sessions (id, person_id, cookie_hash, expires_at)
+                SELECT md5('outside')::uuid, person_id, decode('{hash}', 'hex'), now() + interval '1 day'
+                FROM person_emails WHERE address = '{ROBIN}';
+            INSERT INTO session_proofs (id, session_id, person_id, method, organization_id, proven_at)
+                SELECT gen_random_uuid(), s.id, s.person_id, 'outside_login', o.id, now()
+                FROM sessions s, organizations o WHERE s.id = md5('outside')::uuid"
+        ))
+        .await;
+    let mut through_outside = place.server.browser();
+    let cookie = outside.expose().to_owned();
+    through_outside.cookies.insert(SESSION.to_owned(), cookie);
+    for from in [GO, &app] {
+        let told = [NOT_ENOUGH_HERE, "Lost your passkey?", "asks for"];
+        let body = page_at(&mut place.server.browser(), from).await;
+        has(&body, &[BY_PASSWORD, "I cannot get in"], &told);
+        has(&body, &[], &["You are signed in already"]);
+        let body = page_at(&mut through_outside, from).await;
+        has(&body, &[ONCE_MORE, BY_PASSWORD, "I cannot get in"], &told);
+    }
+
+    // Where it is enough by itself.
+    place.rules(ONE_STEP).await;
+    for from in [GO, &app] {
+        let body = page_at(&mut robin, from).await;
+        has(
+            &body,
+            &[ONCE_MORE, BY_PASSWORD, BY_CODE],
+            &[NOT_ENOUGH_HERE],
+        );
+    }
+    // And with their second step, which is asked for along with it.
+    place.rules("{}").await;
+    place
+        .run(&format!(
+            "INSERT INTO second_steps (id, person_id, kind, sealed, confirmed_at)
+                SELECT gen_random_uuid(), person_id, 'totp', '\\x00', now()
+                FROM person_emails WHERE address = '{ROBIN}'"
+        ))
+        .await;
+    for from in [GO, &app] {
+        let body = page_at(&mut robin, from).await;
+        has(
+            &body,
+            &[ONCE_MORE, BY_PASSWORD, "I cannot get in"],
+            &[NOT_ENOUGH_HERE, BY_CODE],
+        );
+    }
+    // Not where only a passkey is taken.
+    place.rules(r#"{"methods":["passkey"]}"#).await;
+    let body = page_at(&mut robin, GO).await;
+    has(&body, &passkey, &[BY_PASSWORD, BY_CODE, ONCE_MORE]);
 }
 
 /// The passkey after a password: what counts as shown, where it leads, and whose it is.

@@ -8,7 +8,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use hallkeep_core::{
     AskedState, Has, Home, Method, Next, OwnKey, OwnMeans, OwnSession, OwnSessions, RecoveryNeeds,
-    SessionId, SetUp, SignedInBy, ToShow, day_and_time,
+    SessionId, SetUp, Show, SignedInBy, ToShow, day_and_time,
 };
 use time::{OffsetDateTime, UtcOffset};
 
@@ -187,8 +187,18 @@ pub struct SignInPage {
     pub signed_out: bool,
     /// Whether they are signed in, and it was not enough.
     pub is_in: bool,
+    /// What is asked for in place of the password that they have, and where they show it or set it up.
+    pub instead: Option<(Next, String)>,
     pub takes_password: bool,
     pub takes_code: bool,
+}
+
+impl SignInPage {
+    /// Whether nothing but a passkey helps somebody who may have lost it, so that the way back stands in the
+    /// open.
+    fn is_for_a_passkey(&self) -> bool {
+        matches!(self.instead, Some((Next::Show(Show::Passkey), _)))
+    }
 }
 
 #[derive(Template)]

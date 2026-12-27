@@ -7,9 +7,9 @@ use axum::extract::{Query, State};
 use axum::http::header::SET_COOKIE;
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
-    Decision, Home, JustShown, Missing, Next, OrganizationId, OwnMeans, PersonId, Proven, Reason,
-    Refused, Role, Session, SetUp, Show, SignedInBy, Try, decide_access, decide_inside,
-    recovered_lately,
+    Decision, Home, JustShown, Missing, Next, OrganizationId, OwnMeans, PendingRequest, PersonId,
+    Proven, Reason, Refused, Role, Session, SetUp, Show, SignedInBy, Takes, Try, decide_access,
+    decide_inside, recovered_lately,
 };
 use hallkeep_keys::new_reference;
 use serde::Deserialize;
@@ -53,8 +53,16 @@ pub fn looks_after_something(home: &Home) -> bool {
     home.places.iter().any(|place| place.role != Role::Member)
 }
 
+/// What helps somebody on the page to sign in who is signed in already.
+pub struct Offered {
+    /// Which ways besides a passkey are enough where they are going.
+    pub ways: Takes,
+    /// What is asked for there. Only for someone who has a password, when that is not enough.
+    pub instead: Option<Next>,
+}
+
 /// Where someone shows or sets up what gets them further.
-fn page_of(next: Next) -> &'static str {
+pub fn page_of(next: Next) -> &'static str {
     match next {
         Next::Show(show) => page_for(show),
         Next::SetUp(what) => Own::from(what).path(),
@@ -105,6 +113,99 @@ impl<S: Storage> App<S> {
             Next::Show(Show::Passkey) => "/console/_sign-in",
             next => page_of(next),
         }))
+    }
+
+    /// What the page to sign in has for someone who is signed in already, and for whom that was not enough.
+    /// None where it says to them what it says to everyone: nothing is told of what a person has to whoever
+    /// came through an outside login alone, and where nothing of theirs is asked for there is nothing to
+    /// tell.
+    pub async fn offered(
+        &self,
+        session: &Session,
+        asked: &Asked,
+        request: Option<&PendingRequest>,
+    ) -> Result<Option<Offered>, Problem> {
+        if !session.has_own_sign_in() {
+            return Ok(None);
+        }
+        let means = self.storage.own_means(session.person).await;
+        let means = means.map_err(Problem::stored::<S>)?;
+        let has = &means.has;
+        let lacks = |ways: Takes| has.password_since.is_some() && !ways.password;
+        if asked.own().is_some() {
+            let ways = has.enough_for_own(&means.belongs_to, OffsetDateTime::now_utc());
+            let instead = (lacks(ways) && has.passkeys > 0).then_some(Next::Show(Show::Passkey));
+            return Ok(Some(Offered { ways, instead }));
+        }
+        let Some(request) = request else {
+            return Ok(None);
+        };
+        let asking = self.asking(session, &means, asked, request).await?;
+        let belongs_to = means.belongs_to.iter();
+        let there = belongs_to.filter(|row| asking.iter().any(|(of, _)| *of == row.organization));
+        let ways = there
+            .map(|row| has.enough_there(row))
+            .reduce(|one, other| Takes {
+                password: one.password || other.password,
+                email_code: one.email_code || other.email_code,
+            });
+        Ok(ways.map(|ways| {
+            let mut next = asking
+                .iter()
+                .filter_map(|(of, missing)| self.next(session, &means, *of, missing));
+            let instead = next.next().filter(|_| lacks(ways));
+            Offered { ways, instead }
+        }))
+    }
+
+    /// Which of their organizations ask for more before this request goes on, and for what. All that could,
+    /// when each lets them in as they are: then they were asked to sign in anew.
+    async fn asking(
+        &self,
+        session: &Session,
+        means: &OwnMeans,
+        asked: &Asked,
+        request: &PendingRequest,
+    ) -> Result<Vec<(OrganizationId, Missing)>, Problem> {
+        let (person, id, now) = (session.person, session.id, OffsetDateTime::now_utc());
+        let anew = |organization| (organization, Missing::SignIn);
+        if let Some(app) = &request.app {
+            let decided = decide_access(&self.storage, person, app.id, asked.through(), id, now);
+            return Ok(match decided.await.map_err(Problem::stored::<S>)? {
+                Decision::Granted(granted) => vec![anew(granted.place().organization)],
+                Decision::Choose(choices) => {
+                    let choices = choices.iter();
+                    choices.map(|one| anew(one.place.organization)).collect()
+                }
+                Decision::Refused(Refused {
+                    reason: Reason::ProofMissing(missing),
+                    places,
+                    ..
+                }) => {
+                    let places = places.iter();
+                    places
+                        .map(|place| (place.organization, missing.clone()))
+                        .collect()
+                }
+                Decision::Refused(_) => Vec::new(),
+            });
+        }
+        let mut asking = Vec::new();
+        for row in means.belongs_to.iter().take(MOST_ASKED) {
+            let decided = decide_inside(&self.storage, person, row.organization, id, now).await;
+            if let Err(Refused {
+                reason: Reason::ProofMissing(missing),
+                ..
+            }) = decided.map_err(Problem::stored::<S>)?
+            {
+                asking.push((row.organization, missing));
+            }
+        }
+        if asking.is_empty() {
+            let belongs_to = means.belongs_to.iter();
+            asking = belongs_to.map(|row| anew(row.organization)).collect();
+        }
+        Ok(asking)
     }
 
     /// The same for an app, through whichever of their organizations it is nearest.
