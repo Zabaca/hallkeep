@@ -38,7 +38,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 21 | Console ground: generated client, signing in, built into the program | 21a, 05 | merged |
 | 22 | Apps and test sign-in | 21, 18 | merged |
 | 23 | People, groups, offboarding | 21, 12, 13 | merged |
-| 24a | Audit log, settings | 21, 12, 13 | doing |
+| 24a | Audit log, settings | 21, 12, 13 | merged |
 | 24b | Agents, approvals, plans | 24a, 17 | todo |
 | 25 | Sign-in pages in the chosen look, own page for a person | 20, 12 | merged |
 | 25b | Asking for access | 13, 14, 22 | doing |
