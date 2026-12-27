@@ -1,7 +1,7 @@
-// What agents ask for, on Home: beside who asks for access, and answered on the page of the request.
+// What agents ask for, on Home beside who asks for access, and whether their risky changes wait.
 
 import type { Page } from "@playwright/test";
-import { ask, held, northwind, title } from "./console.ts";
+import { ask, beside, held, northwind, title } from "./console.ts";
 import { expect, type Hallkeep, test } from "./hallkeep.ts";
 
 const LIST = "What waits for an answer";
@@ -123,6 +123,70 @@ test("a list of what agents ask that could not be read says so", async ({
   await expect(page.getByText("What agents ask for could not be read.")).toHaveCount(0);
 });
 
+const WAIT = "Risky changes by agents wait for a person";
+
+test("whether risky changes wait is turned off behind Advanced, and on again without it", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, people } = await northwind(hallkeep, page);
+  const key = await keyOf(page, hallkeep, "deploy");
+  await asks(hallkeep, key, `/people/${people.get("Ana Duarte")}/roles`, { role: "admin" });
+  const later = () =>
+    hallkeep.database`UPDATE session_proofs SET proven_at = now() - interval '16 minutes'`;
+
+  await page.goto(`${home}/settings`);
+  await expect(title(page)).toHaveText("Everything here is as usual");
+  await page.getByRole("button", { name: /Risky changes by agents/ }).click();
+  const panel = beside(page);
+  await expect(panel).toContainText("waits until a person says yes");
+  const tick = panel.getByRole("checkbox", { name: WAIT });
+  await expect(tick).toBeHidden();
+  await panel.getByText("Advanced").click();
+  await tick.uncheck();
+  await expect(panel).toContainText("nobody is asked first");
+
+  // It takes a sign-in from the last minutes, and the tick is as it was left after it.
+  await later();
+  await panel.getByRole("button", { name: "Save" }).click();
+  await panel.getByRole("button", { name: "Sign in again, and come back here" }).click();
+  await page.getByRole("button", { name: "Use your passkey" }).click();
+  await expect(tick).toBeVisible();
+  await expect(tick).not.toBeChecked();
+  await panel.getByRole("button", { name: "Save" }).click();
+
+  const now = panel.getByText("An agent makes a risky change at once, and nobody is asked first.");
+  await expect(now).toBeFocused();
+  await expect(tick).toBeVisible();
+  await expect(panel.getByText("Advanced")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "1 setting is not the usual" })).toBeVisible();
+
+  // What waited before still does.
+  await page.goto(home);
+  await expect(list(page)).toContainText("The agent “deploy” asks:");
+
+  await page.goto(`${home}/settings?open=setting.agents`);
+  await tick.check();
+  await panel.getByRole("button", { name: "Save" }).click();
+  await expect(panel.getByText(/waits until a person says yes, for a day/)).toBeFocused();
+  await expect(page.getByRole("heading", { name: "Everything here is as usual" })).toBeVisible();
+
+  // Who may not change it reads how it is.
+  await hallkeep.database`
+    INSERT INTO membership_roles (organization_id, membership_id, role_id)
+    SELECT m.organization_id, m.id, r.id FROM memberships m, roles r
+    WHERE m.name = 'Ana Duarte' AND r.key = 'owner'`;
+  await hallkeep.database`
+    UPDATE membership_roles SET role_id = (SELECT id FROM roles WHERE key = 'auditor')
+    WHERE membership_id = (SELECT id FROM memberships WHERE name = 'Robin Vega')`;
+  await page.reload();
+  await expect(panel).toContainText("waits until a person says yes");
+  await expect(panel).toContainText("Only an admin changes this.");
+  await expect(panel.getByRole("checkbox")).toHaveCount(0);
+  await expect(panel.getByRole("button", { name: "Save" })).toHaveCount(0);
+});
+
 for (const colorScheme of ["light", "dark"] as const) {
   for (const width of [360, 1440]) {
     test(`what agents ask, at ${width} px in ${colorScheme}`, async ({
@@ -145,6 +209,10 @@ for (const colorScheme of ["light", "dark"] as const) {
       await asks(hallkeep, key, "/invitations", { address: "new@example.com", role: "admin" });
       await page.goto(home, { waitUntil: "networkidle" });
       await held(page, "home-agents", `${width}-${colorScheme}`, true);
+      await page.goto(`${home}/settings?open=setting.agents`);
+      await beside(page).getByText("Advanced").click();
+      await beside(page).getByRole("checkbox").uncheck();
+      await held(page, "setting-agents", `${width}-${colorScheme}`, true);
     });
   }
 }
