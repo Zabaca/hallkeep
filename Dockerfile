@@ -14,6 +14,9 @@ RUN bun run build
 # The version in rust-toolchain.toml.
 FROM rust:1.95.0-slim-trixie@sha256:e14e87345b4d5964ddcc3491d27ee046a0f23820f340c3c1e24da6880141f7c0 AS build
 WORKDIR /hallkeep
+# How many compilers run at once, one for each thread when it is not said. A machine with 48 threads and
+# 12 GB ran out of memory: `docker build --build-arg CARGO_BUILD_JOBS=8 .`
+ARG CARGO_BUILD_JOBS
 
 # What others wrote, which takes most of the time and changes seldom: our crates are empty here.
 COPY Cargo.toml Cargo.lock ./

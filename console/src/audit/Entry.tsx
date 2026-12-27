@@ -100,7 +100,8 @@ const Inside = ({ entry }: { entry: AuditEntry }) => {
           ))}
         </dl>
       )}
-      {entry.approval !== null && <p>{words.approval}</p>}
+      {/* The line at the top names whoever said yes, unless the log no longer has it. */}
+      {entry.approval !== null && entry.approved_by === null && <p>{words.approval}</p>}
       {reference !== null && STOPPED.test(entry.kind) && (
         <div className="buttons">
           <Button onClick={() => show(`reference.${reference}`)}>{words.why}</Button>

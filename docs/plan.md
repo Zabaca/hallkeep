@@ -45,6 +45,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 25b | Asking for access | 13, 14, 22 | merged |
 | 26 | Browser tests: passkey, phone, dark, keyboard, screen reader | 22 to 25 | doing |
 | 26b | What the second fresh look found | 26 | doing |
+| 26c | [What the third fresh look found](tickets/26c-third-fresh-look.md) | 26, 17b | doing |
 | 27 | Private trial with a real Grafana (its files are written and reviewed, outside this repository, and the owner has said yes) | 24b, 26, 15b | doing |
 | | **4. SAML, provisioning, moving in** | | |
 | 30 | SAML library decision | 00 | merged |
@@ -61,11 +62,13 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 36a | Reading an authentik, ahead of 31 | 16 | doing |
 | 36 | Importer from authentik | 31, 36a | todo |
 | | **5. App login** | | |
-| 40 | Contract for stage 5 | 34 | todo |
+| 40a | The large database, ahead of 40 | 17 | doing |
+| 44a | Outside logins, the crate alone, ahead of 40 | 11 | doing |
+| 40 | Contract for stage 5 | 34, 40a | todo |
 | 41 | Open sign-up, protection from fake sign-ups | 40 | todo |
 | 42 | Customer organizations | 40 | todo |
 | 43 | Look for each organization and app | 40 | todo |
-| 44 | Outside logins: Google, GitHub, any OIDC | 40 | todo |
+| 44 | Outside logins: Google, GitHub, any OIDC | 40, 44a | todo |
 | 45 | A customer's own SAML login, with its decision | 44, 32 | todo |
 | 46 | TypeScript library and example app | 41 | todo |
 | | **6. Hardening** | | |
