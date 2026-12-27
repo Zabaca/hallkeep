@@ -22,6 +22,7 @@ const SMALL: Limits = Limits {
     things: 1000,
     pairs: 1000,
     one: Duration::from_millis(1500),
+    pause: Duration::from_millis(5),
     whole: Duration::from_secs(4),
 };
 
@@ -483,4 +484,27 @@ async fn who_opens_what_is_asked_by_a_superuser_alone() {
 
     let (other, _) = server(answer(false)).await;
     assert_eq!(other.says(&moving).await, Err(NotRead::NeedsSuperuser));
+}
+
+#[tokio::test]
+async fn a_moment_without_an_answer_does_not_end_it() {
+    // How often a list is asked for when the first so many answers are this one.
+    let asked = |status: StatusCode, times: u32| async move {
+        let groups = Arc::new(AtomicU32::new(0));
+        let count = groups.clone();
+        let answer = empty_but(move |path, _| {
+            let is_one = path == "core/groups/";
+            (is_one && count.fetch_add(1, Ordering::Relaxed) < times)
+                .then(|| status.into_response())
+        });
+        let (authentik, _) = server(answer).await;
+        let read = authentik.read(&[]).await.map(|_| ());
+        (read, groups.load(Ordering::Relaxed))
+    };
+    let starting = StatusCode::SERVICE_UNAVAILABLE;
+    assert_eq!(asked(starting, 4).await, (Ok(()), 5));
+    assert_eq!(asked(starting, 5).await, (Err(NotRead::Unreachable), 5));
+    // Something that is wrong stays so.
+    let broken = StatusCode::INTERNAL_SERVER_ERROR;
+    assert_eq!(asked(broken, 1).await, (Err(NotRead::Unreachable), 1));
 }

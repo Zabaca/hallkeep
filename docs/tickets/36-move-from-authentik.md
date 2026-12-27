@@ -63,7 +63,7 @@ Built 2026-12-27: `crates/authentik`, with nothing that calls it yet, and `scrip
 - *Groups:* access for a group is given to each group below it too. What differs from authentik is an app that is given to the upper group later: it does not reach those below, and the report says so at each of them.
 - *Access that ends by itself* is for nobody. It was never seen for real, since making one takes their paid licence, so the test is a made-up answer.
 - *What is new is not understood:* a field that this version does not know, at an app, a binding, a flow or a stage, closes what it belongs to.
-- *It has an end:* 16 MiB for an answer, 256 MiB for all, 50,000 of a kind, 500,000 pairs, 30 s for an answer and 30 minutes for the whole, and a number of steps for working it out. No answer is repeated in an error.
+- *It has an end:* 16 MiB for an answer, 256 MiB for all, 50,000 of a kind, 500,000 pairs, 30 s for an answer and 30 minutes for the whole, and a number of steps for working it out. No answer is repeated in an error. A question that meets a 502, 503 or 504 is asked again, five times at most: under load authentik says 503 for a moment whenever it changes a worker (3 times in 20,000).
 - *Apps that are open to everybody share one group* in the file, which with a group for each would be larger than a file may be (1 MiB).
 
 **What review found.** The setting, the rights, the brands and the short names above: the first version let people in by each of the first three.

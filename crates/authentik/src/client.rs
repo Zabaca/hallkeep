@@ -26,6 +26,8 @@ pub(crate) struct Limits {
     /// Of questions on who can open what.
     pub pairs: usize,
     pub one: Duration,
+    /// Before a question is asked again, and twice as long each time.
+    pub pause: Duration,
     pub whole: Duration,
 }
 
@@ -35,11 +37,14 @@ pub(crate) const LIMITS: Limits = Limits {
     things: 50_000,
     pairs: 500_000,
     one: Duration::from_secs(30),
+    pause: Duration::from_millis(500),
     whole: Duration::from_secs(30 * 60),
 };
 
 const PAGE: usize = 100;
 const AT_ONCE: usize = 8;
+/// How often one question is asked at most.
+const TRIES: u32 = 5;
 
 /// An authentik somewhere, and a token that opens it. It is only ever asked, and nothing there is changed.
 #[derive(Debug)]
@@ -257,6 +262,25 @@ impl Authentik {
         Ok(listed)
     }
 
+    /// Under load authentik changes its workers every few hundred answers, and says 503 for a moment
+    /// meanwhile: 3 times in 20,000. A question changes nothing there, so it is asked again.
+    async fn ask(&self, url: &Url) -> Result<reqwest::Response, NotRead> {
+        let mut pause = self.limits.pause;
+        let mut tries = 1;
+        loop {
+            let request = self.http.get(url.clone()).bearer_auth(self.token.show());
+            let request = request.header(reqwest::header::ACCEPT, "application/json");
+            let answer = request.send().await.map_err(|_| NotRead::Unreachable)?;
+            let for_a_moment = matches!(answer.status().as_u16(), 502..=504);
+            if !for_a_moment || tries == TRIES {
+                return Ok(answer);
+            }
+            tokio::time::sleep(pause).await;
+            pause *= 2;
+            tries += 1;
+        }
+    }
+
     async fn get<T: DeserializeOwned>(
         &self,
         path: &[&str],
@@ -275,9 +299,7 @@ impl Authentik {
         if query.is_empty() {
             url.set_query(None);
         }
-        let request = self.http.get(url).bearer_auth(self.token.show());
-        let request = request.header(reqwest::header::ACCEPT, "application/json");
-        let mut answer = request.send().await.map_err(|_| NotRead::Unreachable)?;
+        let mut answer = self.ask(&url).await?;
         match answer.status() {
             StatusCode::OK => {}
             StatusCode::UNAUTHORIZED => return Err(NotRead::TokenRefused),
