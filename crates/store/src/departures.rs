@@ -1102,6 +1102,19 @@ mod tests {
             ..first
         };
         assert_eq!(read().await, first);
+        // Nor of what the app is still to be told of that, with work from before 0022 as with other.
+        let ended = format!(
+            "UPDATE app_sessions SET ended_at = now()
+             WHERE ended_at IS NULL AND membership_id = '{me}'"
+        );
+        fixture.database.run(ended).await;
+        let waits = "SELECT count(*) FROM jobs WHERE kind = 'tell_signed_out' AND done_at IS NULL";
+        assert_eq!(fixture.database.value(waits).await, "1");
+        assert_eq!(read().await, first);
+        let old = "ALTER TABLE jobs DISABLE TRIGGER one_way;
+            UPDATE jobs SET membership_id = NULL, began_at = NULL WHERE done_at IS NULL";
+        fixture.database.run(old).await;
+        assert_eq!(read().await, first);
         let second = store.end_membership(&by, me, now()).await.unwrap();
         let groups = second.groups.len();
         assert_eq!(
