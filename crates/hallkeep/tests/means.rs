@@ -2354,3 +2354,34 @@ async fn what_was_sent_is_written_down_when_the_program_stops() {
     let link = "SELECT count(*) FROM recovery_links WHERE sent_at IS NOT NULL";
     assert_eq!(place.value(link).await, "1");
 }
+
+/// Refusal R13: what came of the letters that were taken at one moment is written down at one moment, or
+/// whoever listens would hear those that went out by their ends.
+#[tokio::test]
+async fn letters_that_were_taken_together_end_together() {
+    let place = Place::with_a_password().await;
+    place.rules(ONE_STEP).await;
+    place.mail.answer(Answers {
+        takes: Duration::from_millis(300),
+        ..Answers::default()
+    });
+    known_people(&place, 10).await;
+    for n in 1..=10 {
+        for who in ["known", "nobody"] {
+            let mut browser = place.server.browser();
+            let address = format!("{who}{n}@example.com");
+            let page = browser.fill_in("/recover", &[("address", &address)]).await;
+            assert_eq!(page.status, 303, "{}", page.body);
+        }
+    }
+    place.all_sent().await;
+    // Taking one sets when it would be taken again.
+    let apart = "SELECT count(*) FROM (SELECT FROM jobs WHERE kind = 'send_recovery'
+        GROUP BY next_at HAVING count(DISTINCT done_at) > 1) moments";
+    assert_eq!(place.value(apart).await, "0");
+    let sooner = "SELECT count(*) FROM jobs WHERE kind = 'send_recovery'
+        AND done_at < next_at - interval '2 minutes' + interval '1.5 seconds'";
+    assert_eq!(place.value(sooner).await, "0");
+    let known = place.mail.letters().into_iter();
+    assert_eq!(known.filter(|one| one.to.starts_with("known")).count(), 10);
+}
