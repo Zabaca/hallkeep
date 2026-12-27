@@ -1568,11 +1568,19 @@ fn by_hand(report: &Value) -> Value {
         put(&mut left, "agents_that_need_a_new_key", agents);
     }
     for (at, called) in [
+        (
+            "/requests",
+            "what_their_agents_asked_for_and_nobody_can_allow_then",
+        ),
         ("/invitations", "invitations_to_send_again"),
         ("/files", "files_to_take_them_out_of"),
         ("/files_unknown", "files_to_look_in_for_them"),
     ] {
         let one = |one| match at {
+            "/requests" => json!({
+                "approval": own(text(one, "/id")),
+                "asked_by": theirs(text(one, "/agent/name")),
+            }),
             "/invitations" => theirs(text(one, "/address")),
             "/files" => json!({
                 "file": theirs(text(one, "/file")),

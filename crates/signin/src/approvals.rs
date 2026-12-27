@@ -104,6 +104,8 @@ struct ListPage {
     waiting: Vec<Waiting>,
     /// Whether it says of each in which organization it is.
     several: bool,
+    /// Whether the console has something for them.
+    console: bool,
 }
 
 impl ListPage {
@@ -166,6 +168,7 @@ async fn list<S: Storage, A: Approves>(
         frame: Frame::of(&here),
         waiting,
         several: looked > 1,
+        console: looked > 0,
     })
 }
 
@@ -195,6 +198,8 @@ struct ApprovalPage {
     frame: Frame,
     /// The address of the page itself.
     here: String,
+    /// That of the organization in the console, which opens for whoever may read this.
+    console: String,
     organization: String,
     approval: Approval,
     told: Told,
@@ -358,6 +363,7 @@ impl<S: Storage> App<S> {
         show(&ApprovalPage {
             frame: Frame::of(here),
             here: here.link(&path),
+            console: here.link(&format!("/console/{}", seen.organization.name)),
             organization: seen.organization.title,
             approval,
             told,

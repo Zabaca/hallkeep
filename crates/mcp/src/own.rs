@@ -453,6 +453,7 @@ const WORDS: &[&str] = &[
     "request",
     "request_from_elsewhere",
     "request_wrong",
+    "requests",
     "ring_key_added",
     "role",
     "role_above_own",

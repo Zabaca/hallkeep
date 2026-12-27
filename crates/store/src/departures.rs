@@ -189,6 +189,11 @@ impl Tx<InOrganization> {
             let read = self.keys_lowered(whom, None).await;
             keys = self.ends(on, Part::Keys, read).await?;
         }
+        let mut requests = Vec::new();
+        if self.begins(on, Part::Requests).await? {
+            let read = self.requests_from(id).await;
+            requests = self.ends(on, Part::Requests, read).await?;
+        }
         let mut apps: BTreeMap<AppId, AppLeft> = BTreeMap::new();
         let mut opened = None;
         if self.begins(on, Part::AppsOpened).await? {
@@ -291,6 +296,7 @@ impl Tx<InOrganization> {
             groups,
             apps,
             keys,
+            requests,
             invitations,
             files,
             files_unknown,

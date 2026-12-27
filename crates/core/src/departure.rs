@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
 
 use crate::{
-    Acting, AppId, Given, GroupId, InvitationId, KeyLowered, Maker, MembershipId, Mention, Named,
-    Role, Storage,
+    Acting, AgentId, AppId, ApprovalId, Given, GroupId, InvitationId, KeyLowered, Maker,
+    MembershipId, Mention, Named, Role, Storage,
 };
 
 /// How long the tokens work that an app is given. One that checks them by itself takes the last of somebody
@@ -37,6 +37,9 @@ pub struct Departure {
     pub apps: Vec<AppLeft>,
     /// Those that they made, or that were made with one of those, and that stop.
     pub keys: Vec<KeyLowered>,
+    /// What was asked for with those, and still waited for a yes. A report from before Hallkeep kept these has none.
+    #[serde(default)]
+    pub requests: Vec<RequestLeft>,
     /// Open ones that they sent. They do nothing until somebody sends them again.
     pub invitations: Vec<InvitationLeft>,
     /// Files that name them, in what was applied last or in a text that was only planned.
@@ -51,6 +54,15 @@ pub struct Departure {
     pub log_since: Option<OffsetDateTime>,
     /// What is not known. With nothing here the report is complete.
     pub unread: BTreeSet<Part>,
+}
+
+/// What an agent asked for and nobody has answered, which is over.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequestLeft {
+    pub id: ApprovalId,
+    pub agent: Named<AgentId>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub asked_at: OffsetDateTime,
 }
 
 /// A configuration file that names somebody.
@@ -137,16 +149,18 @@ pub enum Part {
     Access,
     SignIns,
     Keys,
+    Requests,
     Invitations,
     Files,
 }
 
 impl Part {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::AppsOpened,
         Self::Access,
         Self::SignIns,
         Self::Keys,
+        Self::Requests,
         Self::Invitations,
         Self::Files,
     ];

@@ -4,8 +4,8 @@
 use std::collections::BTreeSet;
 
 use hallkeep_core::{
-    Agent, AgentId, AppId, Asked, Before, Came, Change, Event, GroupId, Holder, InvitedBy, Known,
-    KnownKind, MembershipId, Mention, Named, OrganizationId, Risk, Role, by_others,
+    Agent, AgentId, AppId, Asked, Before, Came, Change, Event, GroupId, Holder, InvitedBy, Key,
+    Known, KnownKind, MembershipId, Mention, Named, OrganizationId, Risk, Role, by_others,
 };
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -790,9 +790,11 @@ pub fn whoever(needs: Role) -> &'static str {
 
 /// What ending an agent takes with it.
 pub fn ends(agent: &Agent) -> String {
-    let own = agent.keys.iter();
-    let own = own.filter(|key| key.agent.id == agent.agent.id).count();
-    let others = agent.keys.len() - own;
+    let is_own = |key: &&Key| key.agent.id == agent.agent.id;
+    let others = agent.keys.iter().filter(|key| !is_own(key)).count();
+    // One of somebody who is disabled does nothing, and is among them because it may again.
+    let works = |key: &&Key| is_own(key) && key.does.is_some();
+    let own = agent.keys.iter().filter(works).count();
     let own = count(own, "key that works", "keys that work");
     if others == 0 {
         format!("It has {own}.")

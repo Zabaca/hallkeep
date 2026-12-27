@@ -130,7 +130,7 @@ fn hostile(ask: &Ask) -> Result<Value, NotDone> {
                 { "name": ORDERS, "title": ORDERS, "last_opened_at": null, "sign_ins": { "state": "none" } },
             ],
             "keys": [{ "agent": who }], "invitations": [{ "address": ORDERS }], "files": [{ "file": ORDERS }],
-            "files_unknown": [ORDERS], "unread": [ORDERS],
+            "files_unknown": [ORDERS], "unread": [ORDERS], "requests": [{ "id": ORDERS, "agent": who }],
         }),
         (Method::Get, ["people", _]) => {
             let mut one = who;
@@ -425,6 +425,7 @@ async fn whoever_leaves_is_told_of_before_anything_ends() {
         "roles": ["helper"], "groups": [{ "name": "staff", "title": "staff" }], "apps": apps,
         "keys": [{ "agent": { "name": "ops" } }, { "agent": { "name": "ops" } }], "stops_your_key": true,
         "invitations": [{ "address": "sam@example.com" }], "files": [{ "file": "main.toml", "in_effect": true }],
+        "requests": [{ "id": ID, "agent": { "name": "ops" } }],
         "files_unknown": ["old.toml"], "log_since": "2026-01-10T00:00:00Z", "unread": ["files"],
     });
     for waits in [false, true] {
@@ -470,6 +471,10 @@ async fn whoever_leaves_is_told_of_before_anything_ends() {
         assert_eq!(unused["count"], 30);
         assert_eq!(unused["some"].as_array().unwrap().len(), UNUSED_NAMED);
         for (at, said) in [
+            (
+                "what_their_agents_asked_for_and_nobody_can_allow_then",
+                json!([{ "approval": ID, "asked_by": { THEIRS: "ops" } }]),
+            ),
             ("agents_that_need_a_new_key", json!([{ THEIRS: "ops" }])),
             (
                 "invitations_to_send_again",
