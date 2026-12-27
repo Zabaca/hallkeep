@@ -30,4 +30,6 @@ A setting is needed unless it says `optional`. Needed are the fewest that somebo
 - Where signing in sets a person's role or groups anew each time, say what is taken away.
 - Before `ready`, find out where the product reads the address. Hallkeep's ID token holds none unless the product asks for it by name (the parameter `claims`); userinfo does. When that is not to be found, say so in `unknown`.
 
+`scripts/try-app <name>` connects one app, in containers, by what its template says, and signs in with a real browser: the owner gets in, somebody who was not chosen is kept out, and an admin of the app gets back in while Hallkeep is stopped. It is run by hand. A template that it passed says `tried`, with the version and the day; what the try needed beyond the template is written into the template. The certificates of a try are of its own making, so a template says nothing of those.
+
 `scripts/test-templates` checks every file, without the network, and is part of `scripts/check`. `scripts/template-links` asks whether the sources are still there; it runs every week, and by hand.

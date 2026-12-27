@@ -7,9 +7,10 @@ const containers = process.env.CONTAINERS !== undefined;
 
 export default defineConfig({
   testDir: ".",
+  // apps/ is run one app at a time by scripts/try-app.
   testIgnore: containers
     ? undefined
-    : ["grafana.spec.ts", "front-check.spec.ts", "console-apps-grafana.spec.ts"],
+    : ["grafana.spec.ts", "front-check.spec.ts", "console-apps-grafana.spec.ts", "apps/**"],
   timeout: containers ? 8 * 60_000 : 30_000,
   expect: { timeout: containers ? 20_000 : 5_000 },
   fullyParallel: true,

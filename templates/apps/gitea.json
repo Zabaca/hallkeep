@@ -74,7 +74,7 @@
           "field": "ENABLE_AUTO_REGISTRATION",
           "value": "true",
           "optional": true,
-          "note": "In [oauth2_client] of app.ini. Makes the account at the first sign-in."
+          "note": "In [oauth2_client] of app.ini. Makes the account at the first sign-in. Without it, Gitea asks at the first sign-in whether to make a new account or join one that exists."
         },
         {
           "field": "USERNAME",
@@ -132,6 +132,14 @@
     "scim": "unknown"
   },
   "notes": [
+    {
+      "text": "Hallkeep tells an app an address only when it is shown to be the person's, by a letter or a code that was sent there, or by the command hallkeep vouch.",
+      "from": ["claims"]
+    },
+    {
+      "text": "If Hallkeep is down, an account that Gitea has of its own still signs in with its password. Keep one that is an admin.",
+      "from": ["tried"]
+    },
     {
       "text": "An account that has the same username or address already asks for its password once before the two are joined (ACCOUNT_LINKING = login).",
       "from": [
@@ -199,11 +207,9 @@
       "id": "license",
       "url": "https://github.com/go-gitea/gitea/blob/v28.5.0/LICENSE",
       "read": "2026-12-27"
-    }
+    },
+    { "id": "claims", "url": "https://github.com/Zabaca/hallkeep/blob/main/crates/oidc/src/claims.rs", "read": "2026-12-27" },
+    { "id": "tried", "url": "https://github.com/Zabaca/hallkeep/blob/main/tests/browser/apps/gitea.spec.ts", "read": "2026-12-27" }
   ],
-  "checked": {
-    "kind": "read",
-    "date": "2026-12-27",
-    "version": "28.5.0"
-  }
+  "checked": { "kind": "tried", "date": "2026-12-27", "version": "28.5.0" }
 }
