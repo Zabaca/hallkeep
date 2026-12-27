@@ -65,6 +65,16 @@ pub fn show_as(status: StatusCode, page: &impl Template) -> Result<Response, Pro
     Ok(response)
 }
 
+/// Between a form and the app that it leads to.
+#[derive(Template)]
+#[template(path = "going_on.html")]
+pub struct GoingOnPage {
+    pub frame: Frame,
+    /// The app's title.
+    pub app: String,
+    pub to: String,
+}
+
 #[derive(Template)]
 #[template(path = "setup.html")]
 pub struct SetupPage {
@@ -657,6 +667,21 @@ mod tests {
     }
 
     /// Browsers send a form that says nothing else in the address, where logs keep it.
+    #[test]
+    fn an_app_is_named_on_the_page_that_goes_on_and_cannot_change_where_to() {
+        let to = "https://login.example.com/oauth/continue?request=1&through=2";
+        let page = GoingOnPage {
+            frame: frame(),
+            app: "\"><meta http-equiv='refresh' content='0;url=//evil.example'>;,".to_owned(),
+            to: to.to_owned(),
+        };
+        let page = page.render().unwrap();
+        let to = to.replace('&', "&#38;");
+        assert_eq!(page.matches("<meta http-equiv").count(), 1, "{page}");
+        assert!(page.contains(&format!("content=\"0;url={to}\">")), "{page}");
+        assert!(page.contains(&format!("href=\"{to}\">")), "{page}");
+    }
+
     #[test]
     fn a_form_that_needs_the_script_posts_to_its_own_page_without_it() {
         let templates = std::fs::read_dir("templates").unwrap();

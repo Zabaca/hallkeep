@@ -351,7 +351,19 @@ impl Page {
 
     /// Where it sends the browser, without the issuer that every such address has to begin with.
     pub fn onward(&self) -> String {
-        let to = if self.status == 200 {
+        let page_goes_on = self
+            .body
+            .split_once("http-equiv=\"refresh\" content=\"0;url=");
+        let to = if let Some((_, to)) = page_goes_on {
+            // It is a page like the others, and leads to no address but one of ours.
+            assert_eq!(
+                (self.status, self.header("cache-control")),
+                (200, "no-store")
+            );
+            assert_eq!(self.header("referrer-policy"), "same-origin");
+            assert_eq!(self.header("content-security-policy"), POLICY);
+            to.split_once('"').unwrap().0.replace("&#38;", "&")
+        } else if self.status == 200 {
             self.json()["go"].as_str().unwrap().to_owned()
         } else {
             assert_eq!(self.status, 303, "{}", self.body);
@@ -418,7 +430,16 @@ impl Browser {
                 request.headers_mut().insert(name, value.clone());
             }
         }
+        let path = request.url().path().to_owned();
         let response = self.http.execute(request).await.unwrap();
+        // One of our pages can be where a form led, and browsers hold its `form-action` against each address
+        // that comes after it. So `Onward` in signin makes a page of its own of this.
+        let to = response.headers().get("location");
+        let to = to.map_or("", |to| to.to_str().unwrap());
+        assert!(
+            path.starts_with("/oauth/") || !to.starts_with(&format!("{ISSUER}/oauth/continue")),
+            "{path} leads on to an app by a redirect, at which browsers stop after a form"
+        );
         for cookie in response.headers().get_all("set-cookie") {
             let cookie = cookie.to_str().unwrap();
             let (name, value) = cookie.split_once('=').unwrap();
