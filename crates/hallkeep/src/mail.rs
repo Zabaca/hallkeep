@@ -149,7 +149,7 @@ pub struct MailSettings {
     letters_at_once_file: Option<PathBuf>,
 }
 
-/// What most mail servers take that say how many they do, with one copy (ticket 12 has the numbers).
+/// What most mail servers take that say how many they do, with one copy (their numbers are in ticket 12).
 const LETTERS_AT_ONCE: usize = 10;
 /// One for codes and recovery links, and one for all other letters.
 const FEWEST_LETTERS_AT_ONCE: usize = 2;
