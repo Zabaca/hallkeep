@@ -409,6 +409,17 @@ async fn whoever_may_open_the_app_is_let_through_and_the_app_is_told_who_it_is()
             assert_eq!(number("exp") - number("iat"), 60);
         }
     }
+    // Refusal R41. An admin takes it away and writes it again: nobody said since that it is theirs.
+    for address in ["kim@example.com", "robin@example.com"] {
+        let write = format!("UPDATE memberships SET address = '{address}'");
+        server.database.run(&write).await;
+        let page = wiki.asked(&server, Way::Caddy, "/", &sent).await;
+        assert_eq!(page.status, 200);
+        assert!(!page.headers.contains_key("hallkeep-email"));
+        let token = page.headers["hallkeep-token"].to_str().unwrap();
+        let claims = claims(&server, &wiki.client_id, token).await;
+        assert_eq!(claims.get("email"), None, "{claims}");
+    }
 }
 
 /// An app is told through which organization someone came, and never of the groups of one that does not

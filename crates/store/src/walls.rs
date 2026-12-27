@@ -1514,10 +1514,10 @@ async fn only_the_person_says_that_an_address_is_theirs() {
         refused(TRIGGER)
     );
     assert_eq!(nobody_here(person(who)).await, refused(TRIGGER));
-    let elsewhere = [organization(b.organization), joining(b.organization, who)];
-    for scope in elsewhere {
-        assert_eq!(nobody_here(scope).await, Ok(0));
-    }
+    // Another organization does not find it, and in one the person cannot say it for another.
+    assert_eq!(nobody_here(organization(b.organization)).await, Ok(0));
+    let from_there = joining(b.organization, who);
+    assert_eq!(nobody_here(from_there).await, refused(TRIGGER));
     let as_another = joining(a.organization, a.member.person);
     assert_eq!(nobody_here(as_another).await, refused(TRIGGER));
     assert_eq!(nobody_here(joining(a.organization, who)).await, Ok(1));
