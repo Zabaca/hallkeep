@@ -219,7 +219,7 @@ async fn accept<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
 async fn why_not<S: Storage>(call: &Call<S>, id: AccessRequestId, problem: Problem) -> Problem {
     match problem.code {
         Code::NotInGroup => Problem {
-            fix: "Leave \"group\" out to give access to them alone, or name a group that they are in."
+            fix: "Name no group, which gives access to them alone, or name one that they are in."
                 .to_owned(),
             ..problem
         },

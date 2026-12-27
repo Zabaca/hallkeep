@@ -136,6 +136,7 @@ pub async fn apps<S: Storage>(
     show(&AppsPage {
         frame: Frame::of(&here),
         asks,
+        can_ask: session.has_own_sign_in(),
         recovered: recovered.as_ref().map(day),
         sends_mail: app.sends_mail,
         home,

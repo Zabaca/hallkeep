@@ -162,6 +162,40 @@ async fn in_the_api_an_address_never_looks_like_another() {
         let list = owner.get(&asked(&people, "search", typed)).await.json();
         assert_eq!(list["items"].as_array().unwrap().len(), found, "{typed}");
     }
+    // One of each kind: a name with a mark and a plain address, a plain one of each, and an address of
+    // another alphabet. Each is found by what is typed, and the number is of all that are found.
+    let more = "WITH one (id, name, address) AS (VALUES
+            (uuidv7(), 'E\u{301}va Lind', 'eva@example.com'),
+            (uuidv7(), 'Tom Lind', 'tom@example.com'),
+            (uuidv7(), 'Ada Holm', 'ada@xn--mller-kva.example')),
+        made AS (INSERT INTO people (id, name) SELECT id, name FROM one)
+        INSERT INTO memberships (id, organization_id, person_id, name, address)
+        SELECT uuidv7(), o.id, one.id, one.name, one.address FROM one, organizations o";
+    place.server.database.run(more).await;
+    for (typed, found) in [
+        ("eva", &["eva@example.com"][..]),
+        ("\u{c9}VA lind", &["eva@example.com"]),
+        ("lind", &["eva@example.com", "tom@example.com"]),
+        ("tom@example.com", &["tom@example.com"]),
+        ("example.com", &["eva@example.com", "tom@example.com"]),
+        ("ada@m\u{fc}ller.example", &["ada@xn--mller-kva.example"]),
+        ("m\u{fc}ller", &["ada@xn--mller-kva.example", KEPT]),
+        ("xn--mller", &["ada@xn--mller-kva.example", KEPT]),
+        ("holm m\u{fc}ller.example", &["ada@xn--mller-kva.example"]),
+        ("eva m\u{fc}ller", &[]),
+    ] {
+        let search = asked(&people, "search", typed);
+        let list = owner.get(&search).await.json();
+        let items = list["items"].as_array().unwrap().iter();
+        let shown: Vec<_> = items.map(|one| one["address"].as_str().unwrap()).collect();
+        assert_eq!(
+            (&shown[..], &list["total"]),
+            (found, &json!(found.len())),
+            "{typed}"
+        );
+        let first = owner.get(&format!("{search}&limit=1")).await.json();
+        assert_eq!(first["total"], found.len(), "{typed}");
+    }
     let changed = owner.patch(&robin, &json!({ "address": LIKE_SAMS })).await;
     assert_eq!(changed.json()["address"], NOT_SAMS, "{}", changed.body);
     let mail = json!({ "address": NOT_PLAIN });

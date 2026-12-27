@@ -378,6 +378,8 @@ pub struct AppsPage {
     pub home: Home,
     /// What they asked for and has not opened.
     pub asks: Vec<Ask>,
+    /// Whether the page of an app that does not open has a button to ask.
+    pub can_ask: bool,
 }
 
 /// Such as "25 December 2026", by the clock of Greenwich.
@@ -536,6 +538,7 @@ mod tests {
             frame: frame(),
             recovered: None,
             asks: vec![],
+            can_ask: true,
             sends_mail: false,
             home: Home {
                 recovered_at: None,

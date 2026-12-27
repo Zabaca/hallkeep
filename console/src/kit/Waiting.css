@@ -42,6 +42,10 @@
   background: var(--accent-hover);
   color: var(--on-accent);
 }
+.waiting .input {
+  border-color: var(--on-accent);
+  color: var(--ink);
+}
 .waiting :focus-visible {
   outline-color: var(--on-accent);
 }
