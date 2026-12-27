@@ -6,8 +6,8 @@ use axum::http::header::SET_COOKIE;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form};
 use hallkeep_core::{
-    FirstStep, JustShown, OrganizationId, PendingRequest, PersonId, RequestId, SignInRefusal,
-    SignedInBy, Try, Visitor,
+    FirstStep, JustShown, Next, OrganizationId, PendingRequest, PersonId, RequestId, SetUp,
+    SignInRefusal, SignedInBy, Try, Visitor,
 };
 use hallkeep_keys::{TokenKind, new_reference};
 use serde::Deserialize;
@@ -15,6 +15,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use webauthn_rs::prelude::PublicKeyCredential;
 
+use crate::home::{Offered, page_of};
 use crate::pages::{Frame, SignInPage, show};
 use crate::problem::Problem;
 use crate::site::{Here, secret_value};
@@ -301,11 +302,29 @@ async fn shown<S: Storage>(
     asked: Asked,
 ) -> Result<Response, Problem> {
     let request = app.request(here, asked.request.as_deref()).await?;
-    let is_in = here.session(app).await?.is_some();
+    let session = here.session(app).await?;
     // Whoever is on the way to something is asked although they are signed in: it was not enough.
-    if request.is_none() && asked.own().is_none() && is_in {
+    if request.is_none() && asked.own().is_none() && session.is_some() {
         return Ok(Redirect::to(&here.link("/")).into_response());
     }
+    let (name, offered) = match &session {
+        Some(session) => {
+            let means = app.storage.own_means(session.person).await;
+            let means = means.map_err(Problem::stored::<S>)?;
+            let request = request.as_ref().map(|(_, request)| request);
+            let offered = app.offered(session, &means, &asked, request).await?;
+            (Some(means.name), offered)
+        }
+        None => (None, None),
+    };
+    let (ways, instead, or_new_passkey) = match offered {
+        Some(Offered {
+            ways,
+            instead,
+            or_new_passkey,
+        }) => (ways, instead, or_new_passkey),
+        None => (here.site.takes, None, false),
+    };
     let asked = Asked {
         request: request.as_ref().map(|(id, _)| id.to_string()),
         ..asked
@@ -315,9 +334,12 @@ async fn shown<S: Storage>(
         frame,
         app: app_title.map(|app| app.title),
         signed_out: asked.signed_out.is_some(),
-        is_in,
-        takes_password: here.site.takes.password,
-        takes_code: here.site.takes.email_code && app.sends_mail,
+        name,
+        new_passkey: or_new_passkey
+            .then(|| here.link(&asked.at(page_of(Next::SetUp(SetUp::Passkey))))),
+        instead: instead.map(|next| (next, here.link(&asked.at(page_of(next))))),
+        takes_password: here.site.takes.password && ways.password,
+        takes_code: here.site.takes.email_code && ways.email_code && app.sends_mail,
         asked,
     })
 }

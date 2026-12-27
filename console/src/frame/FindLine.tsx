@@ -1,4 +1,4 @@
-import { type RefObject, useContext, useEffect, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useContext, useEffect, useRef, useState } from "react";
 import {
   ComboBox,
   ComboBoxStateContext,
@@ -8,6 +8,7 @@ import {
   ListBox,
   ListBoxItem,
   ListBoxSection,
+  OverlayTriggerStateContext,
   Popover,
 } from "react-aria-components";
 import { Icon, type IconName } from "../kit/Icon.tsx";
@@ -67,6 +68,31 @@ const Line = ({
 };
 
 /**
+ * React Aria closes a list like this one when the page moves under it, as it does while Home is
+ * still filling, and nothing opens it again for whoever has typed it all. The field stays where it
+ * is, in the bar or by the thumb, so the list stays too. While the field has the focus the move of
+ * the page is all that asks this to close: Escape and going elsewhere are the field's to see to.
+ */
+const Stays = ({
+  input,
+  children,
+}: {
+  input: RefObject<HTMLInputElement | null>;
+  children: ReactNode;
+}) => {
+  const state = useContext(OverlayTriggerStateContext);
+  if (state === null) return children;
+  const close = () => {
+    if (document.activeElement !== input.current) state.close();
+  };
+  return (
+    <OverlayTriggerStateContext.Provider value={{ ...state, close }}>
+      {children}
+    </OverlayTriggerStateContext.Provider>
+  );
+};
+
+/**
  * The one line that finds people, apps, groups and entries, and offers what a person may do.
  * The caller does the finding; this gives it the look and the keys: `/` to get there, the
  * arrows to move, Enter to choose, Escape to leave. It never acts on Enter alone, and what
@@ -95,6 +121,16 @@ export const FindLine = ({
   const looking = results.state === "loading";
   const shown = stays.current;
   const found = new Map(shown.flatMap((g) => g.items.map((item) => [item.id, item])));
+
+  // A list is placed once, on the page and not on the window: each move of the page places it again.
+  const [moved, setMoved] = useState(0);
+  useEffect(() => {
+    if (!open) return;
+    const follow = () => setMoved(window.scrollY);
+    follow();
+    window.addEventListener("scroll", follow, { passive: true });
+    return () => window.removeEventListener("scroll", follow);
+  }, [open]);
 
   useEffect(() => {
     const listen = (event: KeyboardEvent) => {
@@ -146,50 +182,56 @@ export const FindLine = ({
           </span>
         )}
       </div>
-      <Popover
-        className="popover found"
-        triggerRef={box}
-        placement="bottom start"
-        offset={6}
-        style={width === undefined ? {} : { width }}
-      >
-        <ListBox
-          className="found-list"
-          renderEmptyState={() => (
-            <div className="found-none">
-              {results.state === "failed" ? (
-                <ProblemView problem={results.problem} onRetry={results.retry} />
-              ) : (
-                <p>{missed.length > 0 ? words.noneInRest : words.none}</p>
-              )}
-            </div>
-          )}
+      <Stays input={input}>
+        <Popover
+          className="popover found"
+          triggerRef={box}
+          placement="bottom start"
+          offset={6}
+          // Too little to see, and enough to have it placed again.
+          crossOffset={moved / 1_000_000}
+          style={width === undefined ? {} : { width }}
         >
-          {shown.map((group) => (
-            <ListBoxSection key={group.title} id={group.title}>
-              <Header>{group.title}</Header>
-              {group.items.map((item) => (
-                <ListBoxItem
-                  key={item.id}
-                  id={item.id}
-                  textValue={item.title}
-                  className="found-item"
-                >
-                  <Icon name={item.kind} />
-                  <strong>{item.title}</strong>
-                  <span className="found-note">{item.note}</span>
-                  {item.detail !== undefined && <span className="found-detail">{item.detail}</span>}
-                </ListBoxItem>
-              ))}
-            </ListBoxSection>
-          ))}
-        </ListBox>
-        {missed.length > 0 && (
-          <p className="found-missed" role="status">
-            {words.missed(missed.map((group) => group.title))}
-          </p>
-        )}
-      </Popover>
+          <ListBox
+            className="found-list"
+            renderEmptyState={() => (
+              <div className="found-none">
+                {results.state === "failed" ? (
+                  <ProblemView problem={results.problem} onRetry={results.retry} />
+                ) : (
+                  <p>{missed.length > 0 ? words.noneInRest : words.none}</p>
+                )}
+              </div>
+            )}
+          >
+            {shown.map((group) => (
+              <ListBoxSection key={group.title} id={group.title}>
+                <Header>{group.title}</Header>
+                {group.items.map((item) => (
+                  <ListBoxItem
+                    key={item.id}
+                    id={item.id}
+                    textValue={item.title}
+                    className="found-item"
+                  >
+                    <Icon name={item.kind} />
+                    <strong>{item.title}</strong>
+                    <span className="found-note">{item.note}</span>
+                    {item.detail !== undefined && (
+                      <span className="found-detail">{item.detail}</span>
+                    )}
+                  </ListBoxItem>
+                ))}
+              </ListBoxSection>
+            ))}
+          </ListBox>
+          {missed.length > 0 && (
+            <p className="found-missed" role="status">
+              {words.missed(missed.map((group) => group.title))}
+            </p>
+          )}
+        </Popover>
+      </Stays>
     </ComboBox>
   );
 };
