@@ -9,6 +9,7 @@ The sign-in pages see passwords and codes, load on every device a person owns, a
 ## Decision
 
 - **Sign-in pages** are rendered by the server as HTML forms. They carry only the script a passkey needs, as one small file of our own, under a content security policy that allows nothing else and no framing.
+- **A form leads on to an app by a page of ours.** `form-action 'self'` holds for every address that a form's answer redirects to, and Chromium stops at the app's without a word (tried on 2026-12-27; Firefox and WebKit went on). The policy stays as strict as it is: to name the app's address in it would not do, since an app can send people on again. So the answer is a page that goes on by itself without a script (`meta refresh`), with a link for whoever stays on it. It holds our own address and no code, and browsers keep it out of what one goes back to. Every address that takes a form says in `crates/hallkeep/tests/forms.rs` where it leads.
 - **The console** is React and TypeScript, with its API client generated from the API description (ADR 0005). It is built to static files and included in the one program (ADR 0003).
 - **Simple first, advanced on demand.** A form shows what most people need. Whatever else the API holds sits under "Advanced", and a form that does not show a value says it is set and never clears it.
 

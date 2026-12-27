@@ -17,7 +17,7 @@ use crate::means::own::{Said, change, fresh, fresh_to_change};
 use crate::pages::{Frame, PasswordPage, SetPasswordPage, Wrong, show, show_as};
 use crate::problem::Problem;
 use crate::setup::typed_address;
-use crate::sign_in::{Asked, Own, with_cookie};
+use crate::sign_in::{Asked, Own};
 use crate::site::Here;
 use crate::steps::{Nothing, Posted};
 use crate::{App, Storage};
@@ -222,7 +222,7 @@ pub async fn set<S: Storage>(
     let shown = here.shown(&app, person, by, None, version, now);
     let cookie = shown.await?.map_err(|_| Problem::SignInAgain)?;
     let to = Said::PasswordSet.then_on(&app, &here, &asked).await?;
-    Ok(with_cookie(&to, cookie))
+    to.answer_with(&here, cookie)
 }
 
 pub async fn remove<S: Storage>(
