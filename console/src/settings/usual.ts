@@ -10,6 +10,7 @@ export const USUAL = {
   idle_minutes: 24 * 60,
   longest_hours: 7 * 24,
   audit_kept_days: 365,
+  agents_need_approval: true,
 };
 
 export const sameWays = (a: readonly string[], b: readonly string[]): boolean =>
@@ -19,8 +20,9 @@ export const sameWays = (a: readonly string[], b: readonly string[]): boolean =>
 export const notUsual = (of: {
   rules: Rules;
   audit_kept_days: number;
+  agents_need_approval: boolean;
   through: components["schemas"]["MailThrough"];
-}): { signIn: number; lasting: number; mail: number; log: number } => ({
+}): { signIn: number; lasting: number; mail: number; log: number; agents: number } => ({
   signIn:
     Number(!sameWays(of.rules.methods, USUAL.methods)) +
     Number(of.rules.second_step !== USUAL.second_step),
@@ -30,6 +32,7 @@ export const notUsual = (of: {
   // A mail server of their own is nothing unusual; none at all is.
   mail: Number(of.through === "nothing"),
   log: Number(of.audit_kept_days !== USUAL.audit_kept_days),
+  agents: Number(of.agents_need_approval !== USUAL.agents_need_approval),
 });
 
 export type Unit = "minutes" | "hours" | "days";

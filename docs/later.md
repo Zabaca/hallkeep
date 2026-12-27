@@ -60,7 +60,10 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Of the ten apps that were tried nobody tried signing out from either side, phone apps, or access that is taken away from somebody who is signed in | Before the hand-over with Grafana and GitLab at least | 35, PR 81 |
 | What stands below something that still loads cannot be seen yet, and can have the keyboard's focus for that moment | To show it would let it jump by up to 560 px at 360 px width when the rest arrives | 26b, PR 93 |
 | What moves on a console page only after a press or a change of a filter was not looked at | The pages were watched as they load, once each | 26b, PR 93 |
+| The letter about who waits for access goes to an admin only if they have shown the address that stands there. Whoever runs the organization's own mail server can try addresses of another admin, one a letter, and see which one they have shown (83, by reading) | Low: it takes the mail server and an admin's rights | Send it whenever the address is as they joined, and never otherwise |
+| A mail server's login with a mark in it that nobody sees is shown without the mark and kept with it (83) | Low: signing in to the mail server fails and the page does not show why | Refuse the mark where the login is typed |
 | **Tests** | | |
+| `whoever_comes_back_begins_with_nothing...` finds two clocks put back in only 2 of 20 runs, since both often fall in the same microsecond (83) | Low: a failure would only hide an address that was shown | Have the test set the two times apart by hand |
 | The browser test "turning off, removing and a new secret" was red once in a full local run, and green 16 times of 16 alone | Cause not found; read the trace if CI shows it | PR 84 |
 | No test notices when `forget_departures` finds its rows with `IN` again | It would be slow by an old count | PR 52 |
 | The source test for `IN` does not see one behind a table's short name (`m.person_id IN (`, in `people.rs`) | A slow statement could come in unnoticed | PR 70 |

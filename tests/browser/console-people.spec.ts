@@ -147,6 +147,25 @@ for (const width of [1440, 360]) {
   });
 }
 
+test("the invitation says under each group which apps it opens", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, apps } = await northwind(hallkeep, page);
+  // One that is off opens nothing.
+  await ask(page, hallkeep, "PATCH", `/apps/${apps.get("nextcloud")}`, { enabled: false });
+  await page.goto(`${home}/people?open=new-person`);
+  for (const [group, opens] of [
+    ["Everyone at the practice", "Opens Wiki"],
+    ["Front desk", "Opens Patient recall"],
+    ["Bookkeeping", "Opens no app"],
+  ] as const) {
+    const box = page.getByRole("checkbox", { name: group, exact: true });
+    await expect(box).toHaveAccessibleDescription(opens);
+  }
+});
+
 test("a link to pass on is shown once, and a new one ends the one before", async ({
   hallkeep,
   device: _,
