@@ -1,0 +1,89 @@
+{
+  "$schema": "../schema.json",
+  "name": "github",
+  "title": "GitHub",
+  "plan": { "single_sign_on": "paid", "needs": "GitHub Enterprise Cloud", "from": ["org-saml"] },
+  "blanks": [
+    {
+      "name": "organization",
+      "title": "Your organization's name on GitHub",
+      "find": "It is the part after github.com/ in the address of your organization's page.",
+      "example": "northwind-dental"
+    }
+  ],
+  "connections": [
+    {
+      "type": "saml",
+      "hallkeep": "not_yet",
+      "why": "GitHub takes SAML here, and Hallkeep does not sign in by SAML yet.",
+      "app": {
+        "acs_address": "https://github.com/orgs/{organization}/saml/consume",
+        "entity_id": "https://github.com/orgs/{organization}",
+        "metadata_address": "https://github.com/orgs/{organization}/saml/metadata",
+        "start_address": "https://github.com/orgs/{organization}/sso"
+      },
+      "name_id": {
+        "value": "An identifier of the person that never changes and that a human can read. Any persistent format."
+      },
+      "attributes": [],
+      "where": {
+        "text": "On the organization: Settings > Authentication security, under SAML single sign-on, select Enable SAML authentication, and download the recovery codes: they get an owner in when Hallkeep is down. Require SAML SSO authentication comes last, once people have signed in through Hallkeep, because it removes the members who have not."
+      },
+      "settings": [
+        { "field": "Sign on URL", "value": "{saml_sso_address}" },
+        { "field": "Issuer", "value": "{saml_issuer}", "optional": true, "note": "GitHub needs it when teams are synchronized." },
+        { "field": "Public Certificate", "value": "{saml_certificate}" },
+        { "field": "Signature Method and Digest Method", "value": "Those that the certificate's signatures use.", "note": "Press Test SAML configuration before saving: it must succeed." }
+      ],
+      "from": ["org-saml", "saml-reference", "recovery"]
+    }
+  ],
+  "provisioning": {
+    "scim": "yes",
+    "needs": "GitHub Enterprise Cloud",
+    "habits": [
+      "It adds and removes members of an organization, not GitHub accounts.",
+      "It runs through an OAuth app that acts for one owner, and stops when that person leaves.",
+      "Without it, somebody who loses access at the login server stays a member until an owner removes them."
+    ],
+    "from": ["scim"]
+  },
+  "notes": [
+    {
+      "text": "Turning single sign-on on asks nothing of members until you also require it, so it can be tried safely. Requiring it removes members who have not signed in that way.",
+      "from": ["org-saml"]
+    },
+    {
+      "text": "Sign either the assertion or the whole answer. The audience has to be the organization's address.",
+      "from": ["saml-reference"]
+    },
+    {
+      "text": "An enterprise account is set up once for all its organizations, with https://github.com/enterprises/ and its name instead of the addresses here.",
+      "from": ["saml-reference"]
+    }
+  ],
+  "unknown": [],
+  "sources": [
+    {
+      "id": "org-saml",
+      "url": "https://docs.github.com/en/enterprise-cloud@latest/organizations/managing-saml-single-sign-on-for-your-organization/enabling-and-testing-saml-single-sign-on-for-your-organization",
+      "read": "2026-12-27"
+    },
+    {
+      "id": "saml-reference",
+      "url": "https://docs.github.com/en/enterprise-cloud@latest/admin/managing-iam/iam-configuration-reference/saml-configuration-reference",
+      "read": "2026-12-27"
+    },
+    {
+      "id": "recovery",
+      "url": "https://docs.github.com/en/enterprise-cloud@latest/organizations/managing-saml-single-sign-on-for-your-organization/downloading-your-organizations-saml-single-sign-on-recovery-codes",
+      "read": "2026-12-27"
+    },
+    {
+      "id": "scim",
+      "url": "https://docs.github.com/en/enterprise-cloud@latest/organizations/managing-saml-single-sign-on-for-your-organization/about-scim-for-organizations",
+      "read": "2026-12-27"
+    }
+  ],
+  "checked": { "kind": "read", "date": "2026-12-27", "version": null }
+}

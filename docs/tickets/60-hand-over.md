@@ -41,6 +41,7 @@ The lead adds a line here at each decision that changes what people meet. Each c
 | "Where I am signed in" says when and how, and not in which browser or on which machine; one button signs out everywhere else | Whoever wants to end a single one goes by its time. Naming the browser would keep a new thing about people | 25 |
 | Nobody is shown a list of apps to ask for. One asks on the page that says "no access", and it says the same whether an admin could open the app to them or not | Whoever does not know that an app exists does not find it here; somebody may wait 30 days for an answer that cannot come | 25b |
 | An organization is not told whether the address that it shows for somebody is known to be theirs; only the person is, and whoever answers an agent's request about them | An admin who wonders why an app lets somebody in without an address has to ask them | 13, 17, 23 |
+| An app that asks by SAML for "a password over a protected connection" is satisfied by a passkey and by a code sent by email too | Many ordinary apps ask for just that and would let nobody else in. An app that asks for more, such as a second factor, gets it or is told no | 32d |
 | Without a mail server, somebody who is no owner and lost everything does not come back alone | An admin invites them again | 12 |
 
 ## Done when
