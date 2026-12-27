@@ -133,7 +133,8 @@ async fn a_list_that_never_ends_is_given_up_on() {
     });
     let read = usual().read_on(&long, &mut Listing::new(), NOW).await;
     assert_eq!(read, Err(Fault::Endless));
-    assert!(long.asked.load(Ordering::Relaxed) < 40);
+    let asked = long.asked.load(Ordering::Relaxed);
+    assert!((25..30).contains(&asked), "{asked}");
 
     // Pages of accounts that do not read are no progress either.
     let unread = says(|_, _| list(1_000_000, &[json!({ "id": "" })]));
@@ -650,6 +651,10 @@ async fn names_that_somebody_took_apart_are_told_as_they_are() {
     assert_eq!(tell(kim, None, None).await, two("Kim de la", "Cruz"));
     assert_eq!(tell("Kim", None, None).await, two("Kim", "Kim"));
     // Half of it is not completed by a guess.
+    assert_eq!(
+        tell(kim, None, Some("de la Cruz")).await,
+        (Value::Null, json!("de la Cruz"))
+    );
     assert_eq!(
         tell(kim, Some("Kim"), None).await,
         (json!("Kim"), Value::Null)

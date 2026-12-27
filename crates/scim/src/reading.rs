@@ -409,6 +409,43 @@ mod tests {
         assert_eq!((page.total, page.length, page.accounts.len()), (4, 4, 2));
     }
 
+    /// Anything between us and an app has a 404 of its own.
+    #[test]
+    fn that_something_is_not_there_is_said_as_the_standard_says_it() {
+        let error = json!({ "Schemas": [ERROR], "status": "404" }).to_string();
+        let other = error.replace(":Error", ":ListResponse");
+        assert!(is_not_there(&answer(404, None, &error)));
+        assert!(is_not_there(&answer(410, None, &error)));
+        for (status, body) in [
+            (404, ""),
+            (404, "{}"),
+            (404, "<html>"),
+            (404, other.as_str()),
+            (200, error.as_str()),
+            (500, error.as_str()),
+        ] {
+            assert!(
+                !is_not_there(&answer(status, None, body)),
+                "{status} {body}"
+            );
+        }
+    }
+
+    #[test]
+    fn yes_and_no_are_read_and_nothing_else_is_either() {
+        for (value, expected) in [
+            (json!(true), Some(true)),
+            (json!("True"), Some(true)),
+            (json!(false), Some(false)),
+            (json!("False"), Some(false)),
+            (json!("no"), None),
+            (json!(""), None),
+            (json!(0), None),
+        ] {
+            assert_eq!(truth(&value), expected, "{value}");
+        }
+    }
+
     #[test]
     fn a_number_is_said_back_in_our_words() {
         use Asked::{Delete, List, One, Write};
@@ -441,6 +478,8 @@ mod tests {
             (500, Write, "", Some(Fault::NoAnswer)),
             (504, List, "", Some(Fault::NoAnswer)),
             (429, List, "", Some(Fault::Busy { wait: None })),
+            (408, Write, "", Some(Fault::NoAnswer)),
+            (409, List, "", Some(Fault::NotScim)),
             (100, List, "", Some(Fault::NotScim)),
             (999, Write, "", Some(Fault::NotTaken)),
         ] {

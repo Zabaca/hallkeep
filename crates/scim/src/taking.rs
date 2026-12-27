@@ -84,10 +84,7 @@ impl App {
             .ask(sends, Method::Post, address, Some(body), Asked::Write, now)
             .await;
         // An app can answer with an account that was there before, so what it names is where to look.
-        let mut named = Person {
-            account: None,
-            ..person.clone()
-        };
+        let mut named = person.clone();
         let mut is_new = false;
         let mut fault = None;
         match made {
@@ -104,7 +101,7 @@ impl App {
         let step = self.look_up(sends, &named, now).await;
         match step.map_err(or_first)? {
             Step::Matched { account, by } | Step::Change { account, by, .. }
-                if account.is_open && self.is_made(&named, &account, by, is_new) =>
+                if self.is_made(&named, &account, by, is_new) =>
             {
                 // By its id, where it was found in another way.
                 let there = self.read_again(sends, &named, &account, now).await;

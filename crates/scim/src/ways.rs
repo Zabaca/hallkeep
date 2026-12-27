@@ -14,13 +14,13 @@ pub struct Ways {
     /// of their own out of it. Then it is no difference, and nobody is looked for by it.
     pub keeps_user_name: bool,
     /// Whether the app finds an account by `externalId`, also where it writes our id in capitals. Where it
-    /// does not, and nothing else leads to the
-    /// account, the whole list is read.
+    /// does not, the whole list is read unless the account that is known has our id.
     pub finds_by_external_id: bool,
     pub finds_by_address: FindsByAddress,
     pub changes: Changes,
     /// Whether a closed account still holds its address. Where it does, a closed account with somebody's
-    /// address is opened again, because the app would refuse a second one. Where it does not, a closed
+    /// address is opened again, unless it has an id from somewhere else, because the app would refuse a
+    /// second one. Where it does not, a closed
     /// account is somebody's only if it is known by an id.
     pub closed_holds_address: bool,
     pub names: Names,
@@ -67,7 +67,7 @@ pub enum ExternalIds {
     /// The app keeps it, and takes another one later.
     Kept,
     /// It stays what it was when the account was made. One that was there before stays
-    /// without ours, and that is no difference.
+    /// without ours. That is no difference, and nothing in it ever says that it is theirs.
     KeptAsMade,
     /// An account is known by the app's id and by address alone.
     NotKept,

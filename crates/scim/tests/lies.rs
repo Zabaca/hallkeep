@@ -451,7 +451,10 @@ async fn only_an_account_with_our_id_is_taken_for_the_one_that_was_made() {
         (&kept, 201, &kims, vec![&kims], different),
         // It says that it made one, and there is none, or it is closed.
         (&kept, 201, &ours, vec![], not_sure),
-        (&kept, 201, &ours, vec![&closed], different),
+        (&kept, 201, &ours, vec![&closed], not_sure),
+        // It says no, and somebody has the address.
+        (&kept, 409, &boss, vec![&boss], different),
+        (&kept, 400, &boss, vec![&boss], Err(Fault::NotTaken)),
         (&kept, 500, &ours, vec![], Err(Fault::NoAnswer)),
         // Where no id is kept, the app has to say that it is new, and which one it is.
         (&not, 201, &boss, vec![&boss], Ok(())),
@@ -546,6 +549,22 @@ async fn nothing_that_is_shown_in_a_log_says_who_it_is() {
     ));
     assert!(matches!(whole.steps[2].1, Step::Make(_)));
     let shown = format!("{whole:?} {people:?} {listing:?} {app:?}");
+    let parts = [
+        "Change { account: AppAccount(open), by: Address, differences: [Difference(ExternalId), ",
+        "Make(Profile)",
+        "AnotherId(AppAccount(open))",
+        "account: Some(AccountId)",
+        "Listing(2 of 2, over: true)",
+        "Token",
+    ];
+    for part in parts {
+        assert!(shown.contains(part), "{part} in {shown}");
+    }
+    let print = whole.print.to_string();
+    assert!(print.len() == 64 && print.chars().all(|letter| letter.is_ascii_hexdigit()));
+    assert!(shown.contains(&print));
+    let answered = format!("{:?}", answer(404, KIM));
+    assert!(answered.contains("404") && !answered.contains(KIM));
     for word in ["@example.com", "Robin", "Kim", "Lee", TOKEN] {
         assert!(!shown.contains(word), "{word} in {shown}");
     }

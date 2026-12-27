@@ -8,11 +8,12 @@
 //! 1. [`App::check`] says whether the address and the token are good.
 //! 2. [`App::read_on`] reads the app's list page by page. A page that did not come is asked for again, and
 //!    those before it are kept.
-//! 3. That list and the [`Person`]s who should have an account, or no longer, make a [`Preview`], with
+//! 3. [`App::ask_for`] asks for the accounts that are known to be somebody's and that the list leaves out.
+//! 4. That list and the [`Person`]s who should have an account, or no longer, make a [`Preview`], with
 //!    [`App::preview`]. It is worked out without sending anything: one [`Step`] for each person, and the
 //!    accounts that are nobody's here, which are only shown.
-//! 4. Somebody says yes to the preview, by its [`Print`].
-//! 5. [`App::take`] takes each step by itself. What it is about is read once more first, and when the step
+//! 5. Somebody says yes to the preview, by its [`Print`].
+//! 6. [`App::take`] takes each step by itself. What it is about is read once more first, and when the step
 //!    would be another one by now, nothing is sent.
 //!
 //! Later, when one person changes, [`App::look_up`] says what is to be done for that person alone. Nobody
@@ -20,12 +21,19 @@
 //!
 //! What stopped is a [`Fault`]. Whether it is worth trying again, and when, is in [`Fault::again`].
 //!
+//! **What an app answers to a change is what it says.** How things are is read once more afterwards, by the
+//! app's id, and only that is told. What cannot be read is [`Fault::NotSure`], never done. That an account is
+//! gone is believed only when the app says so in SCIM's own form and does not show it in another way either.
+//!
+//! **Whose an account is** is asked again before each write and each taking over, from what it says itself.
+//! In an app that keeps our id, one with that id is theirs, one with none is new to us, and one with another
+//! is never touched. The app's id that was kept says only where to look.
+//!
 //! **No second account.** Before one is made it is looked up, by our id first and by address after. When
 //! the answer to making one is lost, it is looked up and never sent a second time.
 //!
 //! **Nobody else's account.** What is there and not known here is in no step, so nothing can be sent about
-//! it. An address leads to an account only for somebody who should have one: an account is closed only when
-//! it is known by the app's id or by ours.
+//! it. An address leads to an account only for somebody who should have one, so none is closed by it.
 //!
 //! **Nothing is deleted** unless the app is set up with [`Closing::Delete`], which is not among its
 //! [`Ways`], so no template can bring it along.

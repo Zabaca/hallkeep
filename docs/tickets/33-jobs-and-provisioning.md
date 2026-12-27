@@ -41,17 +41,27 @@ The same set of cases runs against a strict server written by others and against
 
 Built 2026-12-27: `crates/scim`, with nothing that calls it yet. The crate's own page (`src/lib.rs`) says in what order it is used.
 
+**Three rules, which 33 builds on**
+
+1. **An app's answer to a write is a claim. What a person is told is what was read afterwards.** After making, changing and closing, the account is read once more by its id. A 404 is "gone" only when it is an answer in SCIM's form and the list or a look-up does not have the account either. What cannot be shown to be so is `NotSure`, and is never called closed.
+2. **Whose an account is is asked directly before each write and each taking over,** whatever was found earlier, by one function (`matching::whose`). Where the app keeps our id: ours, whatever its capitals; none, which needs a person's yes; or another one, which is `Unclear` and never touched. The app's id that we kept is only where to look. "Made" is an account with our id. An app that keeps none has to answer 201, name the account, and have the person's address in it; otherwise it is a match by address and asks.
+3. **A list is whole only when a page brought nobody new and as many different accounts were seen as the app says there are.** What is missing is counted. An account that we know and that the list leaves out is asked for by itself (`App::ask_for`) and said (`Preview::left_out`). Whoever may be among the missing ones is `Unclear`, not "nothing to do".
+
 **What the rest of 33 has to know**
 
 | | |
 |---|---|
-| **A step that waits for a person** | `Step::is_new_to_us` is true when nothing but an address leads to the account, and `Step::foreign_id` gives the id that it has from somewhere else. The crate does nothing about either. A match that asks for no change is one too: to keep its id is to take the account over |
+| **A step that waits for a person** | `Step::is_new_to_us` is true when the app could say whose the account is and it does not: only an address, or the id that we kept, leads to it. The crate does nothing about it. A match that asks for no change is one too: to keep its id is to take the account over |
+| **An app that never takes our id later** (`KeptAsMade`) | An account that was there before says for ever nothing about whose it is. So each change of it, and closing it, waits for a person. Whoever wants that to go by itself has to decide that the first yes counts for good |
+| **Accounts that another login system made** | They have its id, so they are `Unclear` until somebody takes that id out in the app. Whoever moves here from another system meets this with everybody. A way to take them over would be a person's yes for each named account, which the crate does not have |
 | **The app's id** | `take` gives back the account. Keep its id with the membership (`Person::account`): from then on the account is known by it, whatever happens to addresses, and it is the only way for an app that does not keep our id |
 | **Which address** | `Profile::address` is only what `Tx<AsPerson>::profile(owner, Some(through))` gives (`crates/store/src/oidc.rs`), never `person_emails` or `memberships.address` read for it: an admin could write one address after the other and learn from the app which of them the person has shown elsewhere. The branch `written-addresses` adds that the person has to have said that it is theirs |
 | **Nobody without an address is closed for it** | When that gives none, the person is neither `Have` nor `HaveNone`, which would close what they have. Leave them out and say so on the page, since an account that they have then stands among those not known here. When they say later that the address is theirs (`Tx::say_theirs` on that branch, which queues nothing), a job has to begin |
-| Whoever leaves | is closed only by the app's id or ours. For an app that keeps no id of ours, a membership without the app's id closes nothing, so its preview has to be done first |
+| Whoever leaves | is closed only by the app's id or ours, never by address. For an app that keeps no id of ours, a membership without the app's id closes nothing, so its preview has to be done first |
 | `look_up` knows one person | Whether two people here have one address only the preview says. Before a job makes or changes an account, ask our own tables for that |
 | Still different afterwards | An app that writes a name in its own way takes a change and shows the same difference again. `take` gives the account as it is, so a job must not go on until there is none |
+| `NotSure`, `StillOpen` | Worth trying again: some apps show a change only after a while. After a day it is given up and shown, as this ticket says |
+| **A time limit for a whole list** | is the program's: with one new account on each page of 1 MiB, the crate's own limits allow 2,000 requests, 78 seconds in a debug build with an app that answers at once |
 | `Different` | Somebody changed something in between. For a preview: a new one. For a job: look up once more |
 | Two at once | One person's jobs run in order, as this ticket says. Two that make the same person at the same moment could both find nothing |
 | A preview | is as large as the app's list, up to 20,000 accounts. `Listing` is not kept anywhere; one that stopped goes on only in the same program |
@@ -66,19 +76,20 @@ Built 2026-12-27: `crates/scim`, with nothing that calls it yet. The crate's own
 **Decided here**
 
 - **Accounts only.** `Ways::groups` is there, and nothing reads it yet: groups are 33's.
-- **`externalId` is the membership's id.** One from somewhere else is replaced and shown as a difference first.
+- **`externalId` is the membership's id.** One from somewhere else is never replaced.
 - **Two addresses are the same** by `core`'s rule and without regard to capitals. What is no address is nobody's.
 - **What an app does not show is counted** (`Preview::unread`), since whoever is missing from its list looks as if they had no account.
-- **An app that says yes and leaves the account open** is `StillOpen`: after closing, the account has to read closed or be gone.
+- **An app that says yes and leaves the account open** is `StillOpen`.
 - **Other addresses of a person stay.** The main one is replaced; PUT sends back all that the app had.
 - **No filter with more than one condition, for any app,** so there is no setting for it. Where an app cannot find by address or by our id, its whole list is read.
 - **What an app writes in an error is not kept,** apart from the one word `uniqueness`.
 - **Names in two:** `Profile` has room for both parts. Without them the last word is taken for the family's, which a preview shows.
 
-**Measured:** the same cases against nine stand-ins and against `scim2-server` 0.11.0 in six ways of asking it, the latter in 36 seconds. Each of making, changing, closing and deleting is stopped after every request, in five ways, and tried again: never a second account. 334 mutants of the crate: 284 caught, 47 do not build, 3 missed, which have tests now. The fuzzer `scim_answers` ran seven minutes, 6.5 million inputs. Before that it found that the id of an account, which can be an address, was in the `Debug` of a request; only the host is now.
+@@MEASURED@@
 
 **Not checked**
 
 - **A real app.** What Slack and GitHub do is taken from their papers of 2026-12-27, and what a real one does differently cannot be known here. Before an app template says that provisioning works, somebody connects that app once.
+- **An id that the app gives out a second time,** which the standard forbids, cannot be told from the first in an app that keeps no id of ours.
 - Slack's `userName` has at most 21 letters. That it makes one out of an address is what its papers say; the stand-in does it that way.
 - Somebody who changes the account in the app between our last look and our change is overwritten in the same fields, and by PUT in all. `ETag` is not used.
