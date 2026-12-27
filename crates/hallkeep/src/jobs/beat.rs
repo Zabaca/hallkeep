@@ -11,11 +11,15 @@
 //! - Where nobody has the address, the same is looked up, sealed, written down and put into a letter, which
 //!   is thrown away then.
 //!
+//! A mail server that takes few connections turns some letters away. Whether a moment is a trial of how many it
+//! takes is seen by how many letters were taken, whoever they are for, and then a letter for nobody makes a
+//! connection as well ([`crate::mail::Mailer::at_once`]).
+//!
 //! What still tells: a mail server that takes longer than two seconds with so many letters at once that
-//! none are taken any more, and one that turns letters away, since those are tried again: they wait for each other, and one for nobody is
-//! not among them. A new letter never waits for them. A letter for
-//! nobody makes no connection to the mail server. Somebody could have it turn Hallkeep away by asking for
-//! thousands of addresses that are not there.
+//! none are taken any more, and one that turns letters away for another reason, since those are tried again: they
+//! wait for each other, and one for nobody is not among them. A new letter never waits for them. Outside of a
+//! trial a letter for nobody makes no connection to the mail server. Somebody could have it turn Hallkeep away
+//! by asking for thousands of addresses that are not there.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -24,15 +28,20 @@ use std::time::Duration;
 use hallkeep_core::{Job, Jobs, Work};
 use time::OffsetDateTime;
 use tokio::task::{Id, JoinError, JoinSet};
-use tokio::time::{MissedTickBehavior, interval, timeout};
+use tokio::time::{Instant, MissedTickBehavior, interval, timeout};
 
-use super::{LONGEST, NotDone, Places, Told, With, can_work, codes, ended, recovery, say_failed};
+use crate::mail::Trial;
+
+use super::{
+    LAST_WORK, LONGEST, NotDone, Places, Told, With, can_work, codes, ended, recovery, say_failed,
+};
 
 const BEAT: Duration = Duration::from_secs(1);
 /// How many moments after it was taken it is written down what came of a letter.
 const WRITTEN_AFTER: u64 = 2;
-/// How long the end waits for the mail server's word on what is still on its way.
-const LAST_LETTERS: Duration = Duration::from_secs(1);
+/// How long after a moment the connections of a trial are kept: until just before the second one after it, whose
+/// letters are to find as many places as there were.
+const TRIED_FOR: Duration = Duration::from_millis(1800);
 
 /// What came of a letter: a recovery link that somebody may have now, and whether it went out.
 pub struct Sent {
@@ -48,8 +57,9 @@ impl From<Result<(), NotDone>> for Sent {
 
 pub struct Letters {
     with: Arc<With>,
-    places: Places,
     beat: u64,
+    /// How many were taken at the moment before.
+    taken_before: usize,
     tasks: JoinSet<Sent>,
     /// Each with the moment at which it was taken.
     under_way: HashMap<Id, (Job, u64)>,
@@ -61,11 +71,11 @@ pub struct Letters {
 }
 
 impl Letters {
-    pub fn new(with: Arc<With>, places: Places) -> Self {
+    pub fn new(with: Arc<With>) -> Self {
         Self {
             with,
-            places,
             beat: 0,
+            taken_before: 0,
             tasks: JoinSet::new(),
             under_way: HashMap::new(),
             ended: Vec::new(),
@@ -79,9 +89,11 @@ impl Letters {
         // One that comes late is left out, and does not move the others.
         beats.set_missed_tick_behavior(MissedTickBehavior::Skip);
         loop {
-            beats.tick().await;
+            let began = beats.tick().await;
             self.beat += 1;
-            self.take().await;
+            self.look_what_ended();
+            self.with.mailer.at_once().look(Instant::now());
+            self.take(began).await;
             self.look_what_ended();
             self.write_down(self.beat.saturating_sub(WRITTEN_AFTER))
                 .await;
@@ -96,34 +108,48 @@ impl Letters {
                 Self::note(&mut self.under_way, &mut self.ended, one);
             }
         };
-        let _ = timeout(LAST_LETTERS, last).await;
+        let _ = timeout(LAST_WORK, last).await;
         self.write_down_the_sent().await;
         self.write_down(self.beat).await;
     }
 
     /// How many is not to hang on how many are under way, since only those to somebody can be. Without any
     /// end to it, a mail server that never answers would fill the memory.
-    async fn take(&mut self) {
+    async fn take(&mut self, began: Instant) {
+        let before = std::mem::take(&mut self.taken_before);
+        let places = self.places();
         let long_ago = self.beat.saturating_sub(WRITTEN_AFTER);
         let are_late = self
             .under_way
             .values()
             .filter(|(_, taken)| *taken <= long_ago);
-        if are_late.count() >= self.places.by_clock || !can_work(&self.with) {
+        let are_late = are_late.count();
+        if are_late >= places.by_clock || !can_work(&self.with) {
             return;
         }
-        let (new, again) = self.places.at(self.beat);
+        let (new, again) = places.at(self.beat);
         let now = OffsetDateTime::now_utc();
         let taken = self.with.store.take_letters(new, again, now);
         let taken = taken.await.unwrap_or_else(|error| {
             tracing::error!(code = error.code(), "{error}");
             Vec::new()
         });
+        self.taken_before = taken.len();
+        // By how many were taken and not by how many are held, which only those to somebody are.
+        let under_way = taken.len() + before + are_late;
+        let is_trial = self.with.mailer.at_once().is_trial(under_way);
+        let trial = is_trial.then(|| began + TRIED_FOR);
         for job in taken {
             let (with, own) = (self.with.clone(), job.clone());
-            let task = self.tasks.spawn(async move { send(&with, &own).await });
+            let task = self
+                .tasks
+                .spawn(async move { send(&with, &own, trial).await });
             self.under_way.insert(task.id(), (job, self.beat));
         }
+    }
+
+    fn places(&self) -> Places {
+        Places::of(self.with.mailer.at_once().may())
     }
 
     fn look_what_ended(&mut self) {
@@ -162,7 +188,7 @@ impl Letters {
         }
         self.write_down_the_sent().await;
         for (job, why) in failed {
-            say_failed(&self.with.store, &job, why, now, &mut self.told).await;
+            say_failed(&self.with.store, &job, &why, now, &mut self.told).await;
         }
     }
 
@@ -178,17 +204,17 @@ impl Letters {
         }
         // Once more at the next moment, or each of them would be sent a second letter in two minutes. But
         // not for ever.
-        if written.is_ok() || self.writing.0.len() > 4 * self.places.by_clock {
+        if written.is_ok() || self.writing.0.len() > 4 * self.places().by_clock {
             self.writing = Default::default();
         }
     }
 }
 
-async fn send(with: &With, job: &Job) -> Sent {
+async fn send(with: &With, job: &Job, trial: Trial) -> Sent {
     let sent = async {
         match &job.work {
-            Work::SendRecovery { started } => recovery::send(with, job, *started).await,
-            Work::SendCode { code } => codes::send(with, *code).await.into(),
+            Work::SendRecovery { started } => recovery::send(with, job, *started, trial).await,
+            Work::SendCode { code } => codes::send(with, *code, trial).await.into(),
             _ => Sent::from(Err(NotDone::silence("It is no letter that is taken here."))),
         }
     };
