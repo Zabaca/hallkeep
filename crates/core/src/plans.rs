@@ -662,6 +662,11 @@ impl Tells {
         self.changes.is_empty()
     }
 
+    /// Whether nothing is left to do of it, for other organizations neither.
+    pub fn is_nothing(&self) -> bool {
+        self.changes.is_empty() && self.elsewhere.is_empty()
+    }
+
     /// Why it was not done when it took too long. A plan that only takes away has no part to do first
     /// without that, so whoever has one needs to hear something else.
     pub fn took_too_long(&self) -> PlanFailure {

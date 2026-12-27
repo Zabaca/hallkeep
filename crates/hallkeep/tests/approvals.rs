@@ -1863,6 +1863,158 @@ async fn a_file_that_somebody_applied_is_done_with_what_it_made() {
     assert_eq!(is["done_by"]["name"], "admin");
 }
 
+/// A file is done when it would change nothing, and not when somebody applied it once: what it takes, and what it
+/// made, can be otherwise since. What it asks for is kept until that is told, and no longer.
+#[tokio::test]
+async fn a_file_is_done_when_nothing_of_it_is_left_to_do() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    let (org, admin, member) = (place.a.organization, &place.a.admin, &place.a.member);
+    let (first, second) = (admin.membership, member.membership);
+    let crowd = "00000000-0000-7000-8000-000000000001";
+    let robin = "00000000-0000-7000-8000-000000000003";
+    let crowded = format!(
+        "SET session_replication_role = replica;
+        CREATE TEMP TABLE new AS SELECT gen_random_uuid() AS id, 'Person ' || n AS name
+            FROM generate_series(1, 12) AS n UNION SELECT '{robin}', 'Robin';
+        INSERT INTO people (id, name) SELECT id, name FROM new;
+        INSERT INTO memberships (id, organization_id, person_id, name, address)
+            SELECT id, '{org}', id, name, replace(lower(name), ' ', '-') || '@example.com' FROM new;
+        INSERT INTO groups (id, organization_id, name, title) VALUES ('{crowd}', '{org}', 'crowd', 'Crowd');
+        INSERT INTO group_members (organization_id, group_id, membership_id)
+            SELECT '{org}', '{crowd}', id FROM new WHERE name <> 'Robin'"
+    );
+    place.server.database.run(crowded).await;
+    // As it is before each of them.
+    let before = format!(
+        "SET session_replication_role = replica;
+        DELETE FROM membership_roles h USING roles r
+            WHERE r.id = h.role_id AND r.key = 'admin' AND h.membership_id = '{second}';
+        DELETE FROM access WHERE organization_id = '{org}' AND app_id IN (
+            SELECT id FROM apps WHERE organization_id = '{org}' AND name IN ('wiki', 'lamp'));
+        DELETE FROM roles WHERE organization_id = '{org}' AND app_id IN (
+            SELECT id FROM apps WHERE organization_id = '{org}' AND name = 'lamp');
+        DELETE FROM app_organizations WHERE app_id IN (
+            SELECT id FROM apps WHERE organization_id = '{org}' AND name = 'lamp');
+        DELETE FROM oidc_connections WHERE app_id IN (
+            SELECT id FROM apps WHERE organization_id = '{org}' AND name = 'lamp');
+        DELETE FROM apps WHERE organization_id = '{org}' AND name = 'lamp';
+        DELETE FROM groups WHERE organization_id = '{org}' AND name = 'friends';
+        DELETE FROM managed WHERE organization_id = '{org}';
+        INSERT INTO access (id, organization_id, app_id, group_id)
+            SELECT gen_random_uuid(), '{org}', id, '{crowd}'
+            FROM apps WHERE organization_id = '{org}' AND name = 'wiki'"
+    );
+    let takes = format!("[apps.wiki]\naccess = [\"{first}\"]\n");
+    let takes_and_gives = format!("[roles]\nadmin = [\"{first}\", \"{second}\"]\n{takes}");
+    let makes = format!(
+        "[groups.friends]
+        title = \"Friends\"
+        members = [\"{second}\"]
+        [apps.lamp]
+        redirect_addresses = [\"https://lamp.example.com/back\"]
+        roles = {{ boss = \"Boss\" }}
+        access = [{{ to = \"{second}\", role = \"boss\" }}]
+        {takes}"
+    );
+    let names = format!("[roles]\nadmin = [\"{first}\", \"{robin}\"]\n");
+    let leaves = format!("/people/{robin}");
+    let again = json!({ "app": "wiki", "group": "crowd" });
+    let cases = [
+        (
+            "takes, given again",
+            &takes,
+            Some((Method::POST, "/access", again.clone())),
+        ),
+        ("takes", &takes, None),
+        (
+            "takes and gives, given again",
+            &takes_and_gives,
+            Some((Method::POST, "/access", again)),
+        ),
+        ("takes and gives", &takes_and_gives, None),
+        ("makes", &makes, None),
+        (
+            "names somebody who left",
+            &names,
+            Some((Method::DELETE, leaves.as_str(), Value::Null)),
+        ),
+        (
+            "makes, without the app",
+            &makes,
+            Some((Method::DELETE, "/apps/lamp", Value::Null)),
+        ),
+        (
+            "makes, without the group",
+            &makes,
+            Some((Method::DELETE, "/groups/friends", Value::Null)),
+        ),
+    ];
+    let mut by_hand = place.signed_in(admin.person).await;
+    let mut answering = place.signed_in(admin.person).await;
+    let api = "/api/v1/organizations/org-a";
+    let kept = "SELECT count(*) FROM plans WHERE wanted IS NOT NULL AND used_at IS NOT NULL";
+    let mut wrong = Vec::new();
+    for (name, text, undone) in cases {
+        place.server.database.run(before.clone()).await;
+        let plan = json!({ "file": "main", "text": text, "allow_remove": true });
+        let plan = place.post("/plans", plan, &agent).await;
+        let id = plan.body["id"].as_str();
+        let id = id.unwrap_or_else(|| panic!("{name}: {}", plan.body));
+        let apply = format!("/plans/{id}/apply");
+        let asked = place.post(&apply, json!({}), &agent).await;
+        assert_eq!(asked.status, 202, "{name}: {}", asked.body);
+        let page = answering.get(&asked.page()).await;
+        let applied = by_hand.post(&format!("{api}{apply}"), &json!({})).await;
+        assert_eq!(applied.status, 200, "{name}: {}", applied.body);
+        assert_eq!(place.server.database.value(kept).await, "1", "{name}");
+        let is_done = undone.is_none();
+        if let Some((method, path, body)) = undone {
+            let url = format!("{api}{path}");
+            let done = match method {
+                Method::POST => by_hand.post(&url, &body).await,
+                _ => by_hand.delete(&url).await,
+            };
+            assert!((200..300).contains(&done.status), "{name}: {}", done.body);
+        }
+        let said = answering.submit(&asked.page(), sends(&page, "yes")).await;
+        let id = asked.body["approval"]["id"].as_str().unwrap();
+        let is = place.get(&format!("/approvals/{id}"), &agent).await;
+        let right = is["state"] == "outdated"
+            && is["done_already"] == is_done
+            && (is["done_by"]["name"] == "admin") == is_done
+            && said
+                .body
+                .contains("A new plan of the file shows what is left to do.")
+                != is_done;
+        if !right {
+            wrong.push(format!("{name}: {} {is} {}", said.status, said.body));
+        }
+        assert_eq!(place.server.database.value(kept).await, "0", "{name}");
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
+
+    // One that is applied by the yes itself is asked about by nobody any more.
+    place.server.database.run(before).await;
+    let plan = json!({ "file": "main", "text": takes_and_gives, "allow_remove": true });
+    let plan = place.post("/plans", plan, &agent).await;
+    let apply = format!("/plans/{}/apply", plan.body["id"].as_str().unwrap());
+    let asked = place.post(&apply, json!({}), &agent).await;
+    let done = answers(&mut answering, &asked.page(), "yes").await;
+    assert_eq!(done.status, 303, "{}", done.body);
+    let applied = "SELECT count(*) FROM plans WHERE used_at IS NOT NULL AND id = ";
+    let id = plan.body["id"].as_str().unwrap();
+    assert_eq!(
+        place
+            .server
+            .database
+            .value(&format!("{applied}'{id}'"))
+            .await,
+        "1"
+    );
+    assert_eq!(place.server.database.value(kept).await, "0");
+}
+
 /// Many apps that there is little to say of take one line, and the one that has another name comes first.
 #[tokio::test]
 async fn what_there_is_little_to_say_of_is_put_together() {

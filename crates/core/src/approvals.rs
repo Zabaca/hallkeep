@@ -963,8 +963,8 @@ pub enum Over {
     Changed,
     /// Nothing of it is left to do.
     DoneAlready,
-    /// Nothing of it is left to do if the audit log has all of it since it was asked for, and it is still so.
-    /// Otherwise it is as with [`Self::Changed`].
+    /// Nothing of it is left to do if the audit log has all of it since it was asked for, and it is still so. Of a
+    /// file: if working it out again changes nothing. Otherwise it is as with [`Self::Changed`].
     DoneIfSo,
 }
 

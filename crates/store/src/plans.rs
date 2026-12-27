@@ -133,6 +133,40 @@ impl Plans for Store {
 const UNDONE: &str = "undone";
 
 impl Store {
+    /// Whether nothing of the file is left to do as things are now, whoever did it and whatever was undone since.
+    /// It is worked out again, as when it is applied. Not so either when the file fits no more, or is not kept.
+    pub(crate) async fn leaves_nothing(&self, by: &Acting, plan: PlanId) -> Result<bool> {
+        let read = self.read_one_moment(by, |mut tx| async move {
+            let wanted = tx.wanted(plan).await?;
+            let rows = match wanted {
+                Some(_) => Some(tx.setup_rows().await?),
+                None => None,
+            };
+            Ok((tx, wanted.zip(rows)))
+        });
+        let Some((wanted, rows)) = read.await? else {
+            return Ok(false);
+        };
+        let (mut effort, _waits) = Effort::within(WORKS_LONGEST);
+        let work = move || {
+            let wanted = read_json(&wanted)?;
+            match work_out(
+                &rows.read()?,
+                &wanted,
+                OffsetDateTime::now_utc(),
+                &mut effort,
+            ) {
+                Ok(planned) => Ok(planned.tells.is_nothing()),
+                // Then nobody knows, and it can be tried again.
+                Err(why @ (PlanFailure::TooLong | PlanFailure::TakesTooLong { .. })) => {
+                    Err(why.into())
+                }
+                Err(_) => Ok(false),
+            }
+        };
+        apart(work).await
+    }
+
     async fn apply_or_try(
         &self,
         by: &Acting,
@@ -170,10 +204,7 @@ impl Store {
             let differs = |at: &&String| seen.get(*at) != is.get(*at);
             let names: BTreeSet<_> = seen.keys().chain(is.keys()).filter(differs).collect();
             if !names.is_empty() || planned.tells != tells {
-                if tx.is_allowed()
-                    && planned.tells.changes.is_empty()
-                    && planned.tells.elsewhere.is_empty()
-                {
+                if tx.is_allowed() && planned.tells.is_nothing() {
                     return Err(ApprovalFailure::DoneAlready.into());
                 }
                 let names = names.into_iter().cloned().collect();
@@ -856,10 +887,32 @@ impl Tx<InOrganization> {
         })
     }
 
-    /// What is new in what it tells is what was made.
+    async fn wanted(&mut self, plan: PlanId) -> Result<Option<String>> {
+        let wanted = sqlx::query_scalar(
+            "SELECT wanted::text FROM plans WHERE organization_id = $1 AND id = $2 AND wanted IS NOT NULL",
+        );
+        let wanted = wanted.bind(self.organization()).bind(plan.as_uuid());
+        Ok(wanted.fetch_optional(self.connection()).await?)
+    }
+
+    /// Nobody asks any more whether something of it is left to do.
+    pub(crate) async fn forget_applied(&mut self, plan: PlanId) -> Result<()> {
+        sqlx::query(
+            "UPDATE plans SET wanted = NULL
+            WHERE organization_id = $1 AND id = $2 AND used_at IS NOT NULL",
+        )
+        .bind(self.organization())
+        .bind(plan.as_uuid())
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
+    /// What is new in what it tells is what was made. What was asked for is kept only while somebody is still
+    /// asked for a yes to it, who has to be told whether anything of it is left to do.
     async fn plan_applied(&mut self, id: PlanId, tells: &Tells, now: OffsetDateTime) -> Result<()> {
         sqlx::query(
-            "UPDATE plans SET used_at = $3, wanted = NULL,
+            "UPDATE plans SET used_at = $3, wanted = CASE WHEN waits_until > $3 AND NOT $5 THEN wanted END,
                 changes = changes || jsonb_build_object('made', $4::jsonb)
             WHERE organization_id = $1 AND id = $2",
         )
@@ -867,6 +920,7 @@ impl Tx<InOrganization> {
         .bind(id.as_uuid())
         .bind(now)
         .bind(Json(&tells.made))
+        .bind(self.is_allowed())
         .execute(self.connection())
         .await?;
         Ok(())

@@ -643,6 +643,9 @@ fn for_a_person(problem: &Problem) -> Option<String> {
         // Nothing about it has changed, and the next time it can be quick enough.
         Code::PlanTooLong => return None,
         Code::SamlKeySigns => "This key signs already.",
+        Code::PlanApplied => {
+            "This file was applied, and something has changed since, so it can no longer be applied as it was asked for. A new plan of the file shows what is left to do."
+        }
         code => match code.status() {
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
                 "This agent may not do this any more."

@@ -762,7 +762,8 @@ impl Tx<InOrganization> {
 
     /// Whether all of this is so now, whatever was done and undone since it was asked for. It is read from the
     /// rows. Only of a setting the last entry about it says what it was set to. A kind that is not here is
-    /// never called done.
+    /// never called done. Of a file only some of what it does is here, so it is worked out again instead:
+    /// see [`Store::leaves_nothing`].
     async fn is_so(&mut self, waits: &Approval) -> Result<bool> {
         let events = waits.asked.events.iter().map(stored);
         let (kinds, details): (Vec<String>, Vec<serde_json::Value>) =
@@ -782,9 +783,6 @@ impl Tx<InOrganization> {
                         AND (a.membership_id = e.person OR a.group_id = e.holder)
                         -- Whoever lost the app by it has it again with any role.
                         AND (r.key IS NOT DISTINCT FROM e.role OR e.kind = 'access_taken' AND $4))
-                    -- What a file made has another id than when this was asked for.
-                    OR $5 AND (NOT EXISTS (SELECT FROM apps p WHERE p.id = e.app)
-                        OR e.holder IS NOT NULL AND NOT EXISTS (SELECT FROM groups g WHERE g.id = e.holder))
                 WHEN e.kind = 'invitation_made' THEN EXISTS (SELECT FROM invitations i
                     JOIN roles r ON r.organization_id = i.organization_id AND r.id = i.role_id
                     WHERE i.organization_id = $1
@@ -835,7 +833,7 @@ impl Tx<InOrganization> {
                                 AND x->'field' = c->'field'
                             ORDER BY l.at DESC, l.id DESC LIMIT 1))
                 -- These are done once, and nothing undoes them.
-                WHEN e.kind IN ('plan_applied', 'app_secret_made', 'proxy_key_made') THEN true
+                WHEN e.kind IN ('app_secret_made', 'proxy_key_made') THEN true
             END, false)), false)
             FROM unnest($2::text[], $3::jsonb[]) AS w (kind, details)
             CROSS JOIN LATERAL (SELECT w.kind, w.details, w.details->>'role' AS role,
@@ -850,7 +848,6 @@ impl Tx<InOrganization> {
         .bind(kinds)
         .bind(details)
         .bind(waits.asked.lose > 0)
-        .bind(waits.asked.plan.is_some())
         .fetch_one(self.connection())
         .await?;
         Ok(is_so)
@@ -2183,6 +2180,18 @@ impl Approvals for Store {
     }
 
     async fn outdate(&self, by: &Acting, id: ApprovalId, over: Over) -> Result<()> {
+        let mut over = over;
+        if over == Over::DoneIfSo {
+            let waits = self.approval(by, id, OffsetDateTime::now_utc()).await?;
+            if let Some(plan) = waits.asked.plan {
+                let is_done = self.leaves_nothing(by, plan).await?;
+                over = if is_done {
+                    Over::DoneAlready
+                } else {
+                    Over::Changed
+                };
+            }
+        }
         self.read(by, |mut tx| async move {
             let waits = tx.approval(id, OffsetDateTime::now_utc()).await?;
             let in_log = match over {
@@ -2190,6 +2199,9 @@ impl Approvals for Store {
                 Over::DoneIfSo if !tx.is_so(&waits).await? => None,
                 Over::DoneAlready | Over::DoneIfSo => tx.done_in_log(&waits).await?,
             };
+            if let Some(plan) = waits.asked.plan {
+                tx.forget_applied(plan).await?;
+            }
             sqlx::query(
                 "UPDATE approvals SET outdated_at = now(), request = NULL, done_already = $3,
                     done_by_entry = $4
