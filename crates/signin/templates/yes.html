@@ -1,0 +1,11 @@
+{% extends "door.html" %}
+{% block script %}{% endblock %}
+{% block title %}{{ app }} is open to you{% endblock %}
+{% block question %}{{ app }} is open to you{% endblock %}
+{% block answer %}
+<p class="big">You are signed in as <b>{{ name }}</b>. You asked for {{ app }}, and the answer is yes.</p>
+<div class="stack">
+<a class="b yes" href="{{ opens_at }}">Open {{ app }}</a>
+<a class="b" href="{{ frame.issuer }}/apps">Go to my apps</a>
+</div>
+{% endblock %}

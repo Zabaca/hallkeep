@@ -1522,6 +1522,11 @@
             "minimum": 0,
             "type": "integer"
           },
+          "email": {
+            "description": "What it was told of their address, when it asked for that: `told`, `not_shown` when they have not shown\nthat the one they have here is theirs, or `not_said`. An address that was changed after they joined, and\none in an entry of an older version, is `not_said` whether it was told or not: else whoever may change it\ncould learn here which addresses somebody has elsewhere.",
+            "example": "told",
+            "type": "string"
+          },
           "expires_at": {
             "description": "Until when the key was made to work.",
             "format": "date-time",
@@ -1637,13 +1642,6 @@
             "example": [
               "passkey"
             ],
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "without": {
-            "description": "What it asked for and was not told: `email`, when the person has shown no address to be theirs.",
             "items": {
               "type": "string"
             },

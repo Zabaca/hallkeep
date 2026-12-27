@@ -45,7 +45,8 @@ const LastOpened = ({ id }: { id: string }) => {
           ? text.lastOpened(app, when)
           : text.lastWith(app, when, shared.list(means))}
       </p>
-      {entry.details.without?.includes("email") === true && <p>{text.noAddress(app)}</p>}
+      {entry.details.email === "not_shown" && <p>{text.noAddress(app)}</p>}
+      {entry.details.email === "not_said" && <p>{text.notSaid(app)}</p>}
     </>
   );
 };

@@ -9,8 +9,8 @@
 use axum::extract::State;
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
-    AppId, AskedFor, AskedId, AskedState, Decision, Mention, Reason, Session, Try, decide_access,
-    few_words, may_ask, waits_for_most,
+    AppId, AskedFor, AskedId, AskedState, Decision, HomeApp, Mention, Reason, Session, Try,
+    decide_access, few_words, may_ask, waits_for_most,
 };
 use serde::Deserialize;
 use time::OffsetDateTime;
@@ -36,6 +36,8 @@ pub struct Ask {
     pub waits_for_most: bool,
     /// The form's hidden fields.
     pub fields: Vec<(&'static str, String)>,
+    /// Where the app opens, once the answer is yes. None for an app that is opened at its own address.
+    pub opens_at: Option<String>,
 }
 
 impl Ask {
@@ -58,6 +60,7 @@ impl Ask {
             waits_for_most: state.is_open() && most,
             state,
             fields,
+            opens_at: None,
         }
     }
 
@@ -70,37 +73,45 @@ impl Ask {
 impl<S: Storage> App<S> {
     /// For the app that turned them away. Nothing for someone who came through an outside login alone: whoever
     /// runs that login could ask in their name, and read what was answered.
-    pub async fn ask_for(
-        &self,
+    pub fn ask_for(
         session: &Session,
+        all: &[AskedFor],
         app: &Mention<AppId>,
         asked: &Asked,
         now: OffsetDateTime,
-    ) -> Result<Option<Ask>, Problem> {
+    ) -> Option<Ask> {
         if !session.has_own_sign_in() {
-            return Ok(None);
+            return None;
         }
-        let all = self.storage.asked_for(session.person).await;
-        let all = all.map_err(Problem::stored::<S>)?;
         let before = all.iter().find(|one| one.app == app.id);
-        let ask = Ask::of(&app.title, before, &all, asked.fields(), now);
-        Ok(Some(ask))
+        Some(Ask::of(&app.title, before, all, asked.fields(), now))
     }
 
-    /// All that they asked for and that does not open yet.
-    pub async fn own_asks(
-        &self,
-        session: &Session,
-        now: OffsetDateTime,
-    ) -> Result<Vec<Ask>, Problem> {
+    /// Nothing for someone who came through an outside login alone, as for [`App::ask_for`].
+    pub async fn asked_by(&self, session: &Session) -> Result<Vec<AskedFor>, Problem> {
         if !session.has_own_sign_in() {
             return Ok(Vec::new());
         }
         let all = self.storage.asked_for(session.person).await;
-        let all = all.map_err(Problem::stored::<S>)?;
+        all.map_err(Problem::stored::<S>)
+    }
+
+    /// All that they asked for and have not opened. `open` is what is open to them.
+    pub async fn own_asks(
+        &self,
+        session: &Session,
+        open: &[HomeApp],
+        now: OffsetDateTime,
+    ) -> Result<Vec<Ask>, Problem> {
+        let all = self.asked_by(session).await?;
         let of = |one: &AskedFor| {
             let fields = vec![("asked", one.id.to_string())];
-            Ask::of(&one.title, Some(one), &all, fields, now)
+            let ask = Ask::of(&one.title, Some(one), &all, fields, now);
+            let opens = open.iter().find(|app| app.id == one.app);
+            Ask {
+                opens_at: opens.and_then(|app| app.launch_address.clone()),
+                ..ask
+            }
         };
         Ok(all.iter().map(of).collect())
     }
