@@ -24,6 +24,8 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | A letter can outlast two days when Hallkeep was off for days, and stopping the recovery then writes no entry | The link ends all the same | PR 56 |
 | A newer text of a file that was refused is not kept | The report on somebody who leaves does not say that it names them | PR 52 |
 | "If you were changing something" is shown to whoever pressed Join or Sign out | They may not think of that as a change | PR 54 |
+| In the console, a refused change of the rules stays at its field while the counts below are about what is typed now | Somebody reads two things about two changes | 24a |
+| An hour after a recovery began the console shows none, though a letter that had to wait may still go | No "Stop it" there; the API stops it | 23 |
 | **Tests** | | |
 | No test of the walls notices when `person_groups()` itself is wrong; a second wall holds it | A mistake there would be seen only by the time it takes | PR 63 |
 | No test notices when `forget_departures` finds its rows with `IN` again | It would be slow by an old count | PR 52 |
