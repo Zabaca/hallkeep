@@ -89,6 +89,7 @@ for (const { width, scheme } of WAYS) {
     await expect(page.getByRole("link", { name: "Metrics" })).toBeVisible();
     await robin.see("my-apps");
     await robin.press(button("Sign out"));
+    await expect(page.getByRole("status")).toContainText("You are signed out of Hallkeep");
     await robin.see("signed-out");
     await robin.press(button("Use your passkey"));
     await expect(page).toHaveURL(`${hallkeep.address}/console/northwind-dental`);
