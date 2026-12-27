@@ -67,7 +67,7 @@ Built 2026-12-27: `crates/outside`, with nothing that calls it yet. Its page (`s
 - **RS256, PS256 and ES256**, and only those that the server's document names too. One that signs with something else is refused when it is set up (`CannotDo`), and so is one that needs a key of ours in place of a secret, or a request handed in beforehand.
 - **`azp` of another app is refused**, also when the token is for us alone. Several apps are taken when `azp` is us: Zitadel writes its tokens so.
 - **An ID token of another `typ` than `JWT` is refused**, so that no access token or word about signing out passes for one.
-- **Any one claim can be made a condition** (`OnlyWith`), of which `hd` at Google is one. It counts only in the signed token, as text.
+- **One claim can be made a condition** (`OnlyWith`), as `hd` is at Google. It counts only in the signed token, as text. Those that people write themselves, or that every token has, are refused.
 - **When no known key signed a token, the keys are asked for again at once, and then at most once a minute.** A new key can have a new name, the old one's or none. Keycloak makes a key when it first signs with it, which is just after the login was looked up, so the first sign-in of an admin who tries it would have failed.
 - **The clocks may be a minute apart.** So `auth_time` may be a minute older than was asked for. How long before the sign-in a token says it was made is not looked at: Microsoft's published tokens are dated five minutes back, and the nonce ties a token to its sign-in.
 - **Google and GitHub are taken by name alone** (`KnownByName`), not as just another issuer: who somebody is there would otherwise be known in two ways.
