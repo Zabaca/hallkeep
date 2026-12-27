@@ -6,8 +6,8 @@ use std::time::Duration;
 use axum::http::{HeaderValue, Method};
 use hallkeep_config::{Faults, File, Kept, LONGEST, LONGEST_NAME, SecretKind, SecretRef};
 use hallkeep_core::{
-    AccessId, AppId, Does, Effort, Failure, GroupId, Kind, MOST_WAYS, Permission, Plan, PlanEntry,
-    PlanFailure, PlanId, Pointed, Ref, Role, Thing, Wanted,
+    AccessId, AppId, Does, Effort, Failure, GroupId, Kind, MOST_WAYS, NamesThen, Permission, Plan,
+    PlanEntry, PlanFailure, PlanId, Pointed, Ref, Role, Thing, Wanted,
 };
 use hallkeep_keys::{RandomToken, TokenKind};
 use serde::Serialize;
@@ -360,6 +360,24 @@ impl PlanShown {
                 format!("The file sets {things} from now on that the file {} set before.", words::quoted(from)),
                 "Once this was applied, the file before sets nothing of that any more. Do not plan it again.",
             ));
+        }
+        // Any other plan is applied for what it does.
+        if tells.is_empty() && tells.takes_up == 0 && tells.takes_from.is_none() {
+            let file = words::quoted(&plan.file);
+            let detail = match tells.names {
+                NamesThen::Same => None,
+                NamesThen::Others => Some(format!(
+                    "The text of {file} that was applied last names other people than this one."
+                )),
+                NamesThen::New => Some(format!(
+                    "Hallkeep does not know yet whom {file} names. It keeps that when a plan is applied."
+                )),
+            };
+            notes.extend(detail.map(|detail| Note::new(
+                "file_names_not_kept",
+                detail,
+                "Apply this plan although it changes nothing. Then, when somebody leaves, Hallkeep can say whether the file names them.",
+            )));
         }
         // A setting that the file has otherwise is a shorter log, and all else is there beyond the file.
         let (undone, beyond): (Vec<_>, Vec<_>) = tells

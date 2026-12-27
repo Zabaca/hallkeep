@@ -6,9 +6,9 @@ use std::time::Duration;
 
 use hallkeep_core::{
     AccessId, Acting, Actor, AppId, Effort, Event, GrantThere, GroupId, Holder, KeyId, MOST_PLANS,
-    Mark, MembershipId, Mention, Named, NotAllowed, PLAN_LASTS, Permission, Plan, PlanFailure,
-    PlanId, Planned, Plans, Pointed, Ref, RoleId, SettingsChange, Setup, Step, Tells, Thing,
-    Through, Wanted, work_out,
+    Mark, MembershipId, Mention, Named, NamesThen, NotAllowed, PLAN_LASTS, Permission, Plan,
+    PlanFailure, PlanId, Planned, Plans, Pointed, Ref, RoleId, SettingsChange, Setup, Step, Tells,
+    Thing, Through, Wanted, work_out,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -40,11 +40,24 @@ impl Plans for Store {
         // As Postgres keeps it, so that the plan says the same whenever it is asked for.
         let now = now.truncate_to_microsecond();
         // Nothing is held while this is worked out, so nobody waits for a plan that is only made.
-        let was = self.setup(by).await?;
+        let read = self.read_one_moment(by, |mut tx| async move {
+            let rows = tx.setup_rows().await?;
+            let names = tx.names_in(&wanted.file).await?;
+            Ok((tx, (rows, names)))
+        });
+        let (rows, names) = read.await?;
         let wanted = wanted.clone();
         let (mut effort, _waits) = Effort::within(WORKS_LONGEST);
         let made = apart(move || {
-            let planned = work_out(&was, &wanted, now, &mut effort)?;
+            let mut planned = work_out(&rows.read()?, &wanted, now, &mut effort)?;
+            planned.tells.names = match &names {
+                None => NamesThen::New,
+                Some(names) if *names == planned.named => NamesThen::Same,
+                Some(_) => NamesThen::Others,
+            };
+            // Those who are named beside them.
+            let mut named = planned.named;
+            named.retain(|one| !names.as_ref().is_some_and(|names| names.contains(one)));
             let plan = Plan {
                 id: PlanId::new(),
                 file: wanted.file.clone(),
@@ -54,11 +67,12 @@ impl Plans for Store {
                 applied_at: None,
             };
             let (wanted, tells) = (json(&wanted)?, json(&plan.tells)?);
-            Ok((plan, planned.seen, wanted, tells))
+            Ok((plan, planned.seen, named, wanted, tells))
         });
-        let (plan, seen, wanted, tells) = &made.await?;
+        let (plan, seen, named, wanted, tells) = &made.await?;
         self.read(by, |mut tx| async move {
             tx.save_plan(by, plan, wanted, tells, seen).await?;
+            tx.save_planned(&plan.file, named, now).await?;
             Ok((tx, ()))
         })
         .await?;
@@ -99,7 +113,9 @@ impl Plans for Store {
                 }
             });
             let again: (Setup, Wanted, Planned, Seen, Tells) = again.await?;
-            let (was, wanted, planned, seen, tells) = again;
+            let (was, wanted, mut planned, seen, tells) = again;
+            // Whom the file named before changes nothing of what this does.
+            planned.tells.names = tells.names;
             let is = tx.digests(&planned.seen).await?;
             let differs = |at: &&String| seen.get(*at) != is.get(*at);
             let names: BTreeSet<_> = seen.keys().chain(is.keys()).filter(differs).collect();
@@ -109,7 +125,7 @@ impl Plans for Store {
             }
             tx.word.plan = Some(id);
             tx.expects_many_rows().await?;
-            let (marks, made) = (planned.marks, planned.made);
+            let (marks, named, made) = (planned.marks, planned.named, planned.made);
             let mut work = Work::new(by, &judged, &was, now);
             let steps = tx.own_role_last(by, planned.steps).await?;
             let first = steps.iter().position(takes_ways).unwrap_or(steps.len());
@@ -123,6 +139,10 @@ impl Plans for Store {
                 }
             }
             tx.save_marks(&wanted, &marks).await?;
+            tx.save_named(&wanted.file, &named).await?;
+            if let Some(file) = &wanted.takes_over {
+                tx.forget_file(file).await?;
+            }
             let event = Event::PlanApplied {
                 plan: id,
                 file: wanted.file,
@@ -182,7 +202,7 @@ async fn apart<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'sta
     done.unwrap_or_else(|_| Err(broken("panic")))
 }
 
-fn broken(state: &str) -> Error {
+pub(crate) fn broken(state: &str) -> Error {
     Error::Refused {
         state: state.to_owned(),
     }
@@ -807,7 +827,7 @@ impl Tx<InOrganization> {
         Ok(steps)
     }
 
-    async fn goes_back_to(&mut self, key: KeyId) -> Result<Option<MembershipId>> {
+    pub(crate) async fn goes_back_to(&mut self, key: KeyId) -> Result<Option<MembershipId>> {
         let member: Option<Uuid> = sqlx::query_scalar(
             "SELECT coalesce(made_by_membership, goes_back_to) FROM keys
             WHERE organization_id = $1 AND id = $2",
@@ -848,6 +868,114 @@ impl Tx<InOrganization> {
         .bind(&ids)
         .execute(self.connection())
         .await?;
+        Ok(())
+    }
+
+    /// Whom the plan of this file named that was applied last. None when Hallkeep knows of none.
+    async fn names_in(&mut self, file: &str) -> Result<Option<BTreeSet<MembershipId>>> {
+        let names: Option<Vec<Uuid>> = sqlx::query_scalar(
+            "SELECT ARRAY(SELECT n.membership_id FROM named_in_files n
+                WHERE n.organization_id = $1 AND n.file = $2)
+            FROM known_files k WHERE k.organization_id = $1 AND k.file = $2",
+        )
+        .bind(self.organization())
+        .bind(file)
+        .fetch_optional(self.connection())
+        .await?;
+        Ok(names.map(|names| names.into_iter().map(MembershipId::from_uuid).collect()))
+    }
+
+    /// Whom a text names beside those, that was only planned. A plan takes nobody out, since everyone who can
+    /// read can make one, and one of a file that sets nothing leaves nothing behind.
+    async fn save_planned(
+        &mut self,
+        file: &str,
+        named: &BTreeSet<MembershipId>,
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        // In one order, when two plans of a file are made at once.
+        let named: Vec<Uuid> = named.iter().map(|one| one.as_uuid()).collect();
+        sqlx::query(
+            "INSERT INTO named_in_plans AS p (organization_id, file, membership_id, planned_at)
+            SELECT $1, $2, id, $4 FROM memberships
+            WHERE organization_id = $1 AND id = ANY ($3)
+                AND (EXISTS (SELECT FROM known_files WHERE organization_id = $1 AND file = $2)
+                    OR EXISTS (SELECT FROM managed WHERE organization_id = $1 AND file = $2))
+            ORDER BY id
+            ON CONFLICT (organization_id, file, membership_id) DO UPDATE
+                SET planned_at = greatest(p.planned_at, excluded.planned_at)",
+        )
+        .bind(self.organization())
+        .bind(file)
+        .bind(&named)
+        .bind(now)
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
+    /// What was planned of a file and not applied counts no more.
+    async fn forget_planned(&mut self, file: &str) -> Result<()> {
+        sqlx::query(
+            "DELETE FROM named_in_plans WHERE organization_id = $1 AND file = $2
+                AND membership_id = ANY (ARRAY(
+                    SELECT membership_id FROM named_in_plans WHERE organization_id = $1 AND file = $2
+                    ORDER BY membership_id FOR UPDATE))",
+        )
+        .bind(self.organization())
+        .bind(file)
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
+    /// Whom this file names now that it is applied, and nobody else whom it named before.
+    async fn save_named(&mut self, file: &str, named: &BTreeSet<MembershipId>) -> Result<()> {
+        self.forget_planned(file).await?;
+        // What changes is found here and not by the database, which compares each with each when it has not
+        // counted its rows yet.
+        let before = self.names_in(file).await?.unwrap_or_default();
+        let only = |these: &BTreeSet<MembershipId>, those| -> Vec<Uuid> {
+            these.difference(those).map(|one| one.as_uuid()).collect()
+        };
+        let (gone, new) = (only(&before, named), only(named, &before));
+        sqlx::query(
+            "INSERT INTO known_files (organization_id, file) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+        )
+        .bind(self.organization())
+        .bind(file)
+        .execute(self.connection())
+        .await?;
+        sqlx::query(
+            "DELETE FROM named_in_files WHERE organization_id = $1 AND file = $2
+                AND membership_id = ANY ($3)",
+        )
+        .bind(self.organization())
+        .bind(file)
+        .bind(&gone)
+        .execute(self.connection())
+        .await?;
+        sqlx::query(
+            "INSERT INTO named_in_files (organization_id, file, membership_id)
+            SELECT $1, $2, id FROM memberships WHERE organization_id = $1 AND id = ANY ($3)
+            ON CONFLICT DO NOTHING",
+        )
+        .bind(self.organization())
+        .bind(file)
+        .bind(&new)
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
+    /// Another file has taken its place.
+    async fn forget_file(&mut self, file: &str) -> Result<()> {
+        self.forget_planned(file).await?;
+        sqlx::query("DELETE FROM known_files WHERE organization_id = $1 AND file = $2")
+            .bind(self.organization())
+            .bind(file)
+            .execute(self.connection())
+            .await?;
         Ok(())
     }
 

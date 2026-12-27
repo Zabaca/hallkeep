@@ -5,10 +5,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use hallkeep_core::{
-    Actor, Attempt, Decision, Failure, Invitations, JustShown, KeyId, Made, Maker, Management,
-    MemberKnown, NewInvitation, NewKey, NewLink, NewPasskey, Proven, RecoveryNeeds, Role, Sessions,
-    SignInRefusal, SignIns, Try, Whose, Work, decide_access, decide_fully_signed_in, decide_inside,
-    decide_key,
+    Actor, Attempt, Decision, Departures, Failure, Invitations, JustShown, KeyId, Made, Maker,
+    Management, MemberKnown, NewInvitation, NewKey, NewLink, NewPasskey, Proven, RecoveryNeeds,
+    Role, Sessions, SignInRefusal, SignIns, Try, Whose, Work, decide_access,
+    decide_fully_signed_in, decide_inside, decide_key,
 };
 use sqlx::{AssertSqlSafe, Executor};
 use time::Duration;

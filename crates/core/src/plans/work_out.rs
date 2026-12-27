@@ -70,6 +70,7 @@ pub fn work_out(
         tells: Tells::default(),
         made: Vec::new(),
         marks: BTreeSet::new(),
+        named: BTreeSet::new(),
         seen: BTreeMap::new(),
         looked: BTreeSet::new(),
         faults: Misfits::default(),
@@ -139,6 +140,7 @@ struct Work<'a> {
     tells: Tells,
     made: Vec<AppMade>,
     marks: BTreeSet<Mark>,
+    named: BTreeSet<MembershipId>,
     seen: BTreeMap<String, String>,
     /// The groups and the apps that were looked at already.
     looked: BTreeSet<Mark>,
@@ -387,7 +389,10 @@ impl Work<'_> {
             Who::Address(address) => address.clone(),
         };
         match found.as_deref() {
-            Some([only]) => Some(*only),
+            Some([only]) => {
+                self.named.insert(*only);
+                Some(*only)
+            }
             Some([_, ..]) => {
                 self.fault(who.spot, at, Misfit::SeveralHere(named()));
                 None
@@ -1873,6 +1878,7 @@ impl Work<'_> {
             tells: self.tells,
             made: self.made,
             marks: self.marks,
+            named: self.named,
             seen: self.seen,
         })
     }
