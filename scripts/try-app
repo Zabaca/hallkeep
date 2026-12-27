@@ -41,7 +41,7 @@ mkdir "$TRIES/certs"
     -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" \
     -keyout ca.key -out ca.crt 2>/dev/null
   openssl req "${key[@]}" -subj /CN=login.example.com -keyout leaf.key -out leaf.csr 2>/dev/null
-  printf 'subjectAltName=DNS:login.example.com,DNS:%s\nextendedKeyUsage=serverAuth\n' "$APP_HOST" >leaf.ext
+  printf 'subjectAltName=DNS:login.example.com,DNS:%s\nextendedKeyUsage=serverAuth\nauthorityKeyIdentifier=keyid\n' "$APP_HOST" >leaf.ext
   openssl x509 -req -in leaf.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 3 \
     -extfile leaf.ext -out leaf.crt 2>/dev/null
   chmod 644 ca.crt leaf.crt leaf.key

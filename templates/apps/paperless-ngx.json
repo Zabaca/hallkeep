@@ -30,7 +30,7 @@
           "value": "{\"openid_connect\": {\"APPS\": [{\"provider_id\": \"hallkeep\", \"name\": \"Hallkeep\", \"client_id\": \"{client_id}\", \"secret\": \"{client_secret}\", \"settings\": {\"server_url\": \"{discovery_address}\", \"oauth_pkce_enabled\": true}}]}}",
           "note": "The provider_id stands in the redirect address: change both or neither."
         },
-        { "field": "PAPERLESS_SOCIAL_AUTO_SIGNUP", "value": "true", "optional": true, "note": "Makes the account from what Hallkeep says, without a form to fill in." },
+        { "field": "PAPERLESS_SOCIAL_AUTO_SIGNUP", "value": "true", "optional": true, "note": "Makes the account from what Hallkeep says. Without it, a form asks at the first sign-in." },
         { "field": "PAPERLESS_DISABLE_REGULAR_LOGIN", "value": "true", "optional": true, "note": "Do this last, and only once you have signed in through Hallkeep: it takes the password form away. To get it back, take this out and start Paperless-ngx again." }
       ],
       "scopes": ["openid", "profile", "email"],
@@ -48,12 +48,20 @@
   "provisioning": { "scim": "unknown" },
   "notes": [
     {
+      "text": "Paperless-ngx takes a certificate of an authority of your own only if it names that authority (Authority Key Identifier).",
+      "from": ["tried"]
+    },
+    {
+      "text": "Hallkeep tells an app an address only when it is shown to be the person's, by a letter or a code that was sent there, or by the command hallkeep vouch.",
+      "from": ["claims"]
+    },
+    {
       "text": "Somebody who has an account already signs in with its password first and connects Hallkeep under My Profile.",
       "from": ["advanced"]
     },
     {
-      "text": "Turning off the password form leaves the Django admin's own login and the passwords of the API working.",
-      "from": ["configuration"]
+      "text": "With the password form turned off, the Django admin at /admin/ sends to the same page, so it is no way back, though Paperless-ngx's documentation says that its login stays. A password still gets a token of the API.",
+      "from": ["urls", "configuration", "tried"]
     }
   ],
   "unknown": [{ "what": "Whether Paperless-ngx has SCIM.", "looked": ["advanced", "configuration"] }],
@@ -63,7 +71,10 @@
     { "id": "allauth-oidc", "url": "https://github.com/pennersr/django-allauth/blob/65.21.1/docs/socialaccount/providers/openid_connect.rst", "read": "2026-12-27" },
     { "id": "allauth-provider", "url": "https://github.com/pennersr/django-allauth/blob/65.21.1/allauth/socialaccount/providers/openid_connect/provider.py", "read": "2026-12-27" },
     { "id": "role-sync", "url": "https://github.com/paperless-ngx/paperless-ngx/blob/v3.6.3/src/paperless/signals.py", "read": "2026-12-27" },
-    { "id": "license", "url": "https://github.com/paperless-ngx/paperless-ngx/blob/v3.6.3/LICENSE", "read": "2026-12-27" }
+    { "id": "license", "url": "https://github.com/paperless-ngx/paperless-ngx/blob/v3.6.3/LICENSE", "read": "2026-12-27" },
+    { "id": "urls", "url": "https://github.com/paperless-ngx/paperless-ngx/blob/v3.6.3/src/paperless/urls.py", "read": "2026-12-27" },
+    { "id": "claims", "url": "https://github.com/Zabaca/hallkeep/blob/main/crates/oidc/src/claims.rs", "read": "2026-12-27" },
+    { "id": "tried", "url": "https://github.com/Zabaca/hallkeep/blob/main/tests/browser/apps/paperless-ngx.spec.ts", "read": "2026-12-27" }
   ],
-  "checked": { "kind": "read", "date": "2026-12-27", "version": "3.6.3" }
+  "checked": { "kind": "tried", "date": "2026-12-27", "version": "3.6.3" }
 }
