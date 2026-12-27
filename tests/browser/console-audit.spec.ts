@@ -159,10 +159,25 @@ test("two words name who and what, and what names nothing shows nothing", async 
   await expect(page.getByText("Nothing here is called that.")).toBeVisible();
   await expect(entries).toHaveCount(0);
   await find.fill("Ana Grafana");
-  await page.getByRole("button", { name: /^by Ana Duarte.*, about Grafana$/ }).click();
-  await expect(page).toHaveURL(new RegExp(`who=person\\.${people.get("Ana Duarte")}`));
-  await expect(page).toHaveURL(new RegExp(`about=app\\.${apps.get("grafana")}`));
+  // What names both stands first, and what one did to the other after it.
+  const offers = page.getByRole("list", { name: "What can be looked for" }).getByRole("button");
+  await expect(offers.first()).toHaveText(/^about Ana Duarte.* and Grafana$/);
+  await expect(offers.nth(1)).toHaveText(/^by Ana Duarte.*, about Grafana$/);
+  await offers.first().click();
+  const ana = `about=person\\.${people.get("Ana Duarte")}`;
+  await expect(page).toHaveURL(new RegExp(`${ana}&about=app\\.${apps.get("grafana")}`));
   await expect(find).toHaveValue("");
+  const chosen = page.getByRole("list", { name: "Looked for" });
+  await expect(chosen.getByRole("listitem")).toHaveCount(2);
+  await expect(title(page).first()).toContainText("about Ana Duarte and Grafana");
+  // One app takes the place of another, and the person stays.
+  await find.fill("Wiki");
+  await page.getByRole("button", { name: "about Wiki" }).click();
+  await expect(page).toHaveURL(new RegExp(`${ana}&about=app\\.${apps.get("wiki")}`));
+  await chosen.getByRole("button", { name: /Ana Duarte/ }).click();
+  await expect(chosen.getByRole("listitem")).toHaveText([/about Wiki/]);
+  const file = page.getByRole("link", { name: "Download as a file" });
+  await expect(file).toHaveAttribute("href", new RegExp(`about=${apps.get("wiki")}$`));
 
   // With one thing on offer, "Filter" takes it, and so does Enter in the field.
   for (const press of [
@@ -170,11 +185,60 @@ test("two words name who and what, and what names nothing shows nothing", async 
     () => find.press("Enter"),
   ]) {
     await page.goto(`${home}/audit-log`);
-    await find.fill("Ana Wiki");
-    await expect(page.getByRole("button", { name: /^by Ana Duarte.*, about Wiki$/ })).toBeVisible();
+    await find.fill("Bookkeeping");
+    await expect(page.getByRole("button", { name: "about Bookkeeping" })).toBeVisible();
     await press();
-    await expect(page).toHaveURL(new RegExp(`who=person\\.${people.get("Ana Duarte")}`));
+    await expect(page).toHaveURL(/about=group\./);
     await expect(find).toHaveValue("");
+  }
+});
+
+test("on a phone nothing of the log or of a form moves once a finger can press it", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, apps, people } = await northwind(hallkeep, page);
+  await page.setViewportSize({ width: 360, height: 780 });
+  // Each page, with what it waits for last and what a finger would reach for.
+  const pages = [
+    {
+      // Its title grows to two lines, over the field.
+      path: `/audit-log?about=person.${people.get("Ana Duarte")}&about=app.${apps.get("wiki")}`,
+      held: /\/api\/v1\/.*\/(audit-log\?|people\/)/,
+      pressed: page.getByLabel("Find in the log"),
+    },
+    {
+      // The groups stand above the button.
+      path: "/people?open=new-person",
+      held: /\/api\/v1\/.*\/groups\?/,
+      pressed: page.getByRole("button", { name: /^Send/ }),
+    },
+    {
+      // The list stands above the box under it.
+      path: "/people",
+      held: /\/api\/v1\/.*\/people\?/,
+      pressed: page.getByRole("checkbox", { name: "Also show who has left" }),
+    },
+  ];
+  for (const { path, held, pressed } of pages) {
+    let comes = () => {};
+    const late = new Promise<void>((done) => {
+      comes = done;
+    });
+    await page.route(held, async (route) => {
+      await late;
+      await route.continue();
+    });
+    await page.goto(home + path);
+    // There for who reads it aloud or reaches it by keyboard, and not yet for a finger.
+    await expect(pressed).toHaveCSS("pointer-events", "none");
+    comes();
+    await expect(pressed).toHaveCSS("pointer-events", "auto");
+    const at = await pressed.boundingBox();
+    await page.waitForLoadState("networkidle");
+    expect(await pressed.boundingBox(), path).toEqual(at);
+    await page.unrouteAll({ behavior: "wait" });
   }
 });
 

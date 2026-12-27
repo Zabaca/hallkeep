@@ -78,20 +78,25 @@ const logOf = async (
   // A single word that names nothing whole names nothing in part either.
   if (typed.split(" ").length < 2) return [];
   const { people, app } = await named(api, typed, signal);
-  const item = (title: string, filters: Record<string, string>): Found => ({
+  const item = (title: string, filters: string[][]): Found => ({
     id: addressIn(organization.name, `audit-log?${new URLSearchParams(filters)}`),
     kind: "job",
     title,
   });
-  const about = app === undefined ? undefined : `app.${app.id}`;
+  const person = (id: string) => `person.${id}`;
+  const one = app === undefined ? [] : [item(words.about(app.title), [["about", `app.${app.id}`]])];
+  const each = people.map((who) => item(words.about(who.name), [["about", person(who.id)]]));
+  if (app === undefined) return each;
+  const about = ["about", `app.${app.id}`];
   return [
-    ...people.map((one) => item(words.about(one.name), { about: `person.${one.id}` })),
-    ...(app === undefined ? [] : [item(words.about(app.title), { about: `app.${app.id}` })]),
-    ...(app === undefined || about === undefined
-      ? []
-      : people.map((one) =>
-          item(words.byAbout(one.name, app.title), { who: `person.${one.id}`, about }),
-        )),
+    ...people.map((who) =>
+      item(words.aboutBoth(who.name, app.title), [["about", person(who.id)], about]),
+    ),
+    ...people.map((who) =>
+      item(words.byAbout(who.name, app.title), [["who", person(who.id)], about]),
+    ),
+    ...each,
+    ...one,
   ];
 };
 

@@ -53,8 +53,9 @@ const Shown = ({ asked }: { asked?: ReadList<AccessRequest> }) => {
   return (
     <Page
       title={words.title}
+      // Below the links on a phone, so it waits as they do.
       other={
-        list ? undefined : (
+        list || !settled ? undefined : (
           <div className="stack-tight">
             <h2>{words.happened}</h2>
             <Happened of={log} />

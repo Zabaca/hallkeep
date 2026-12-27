@@ -245,6 +245,10 @@ const AddForm = ({ address, draft }: { address: string; draft: string }) => {
           />
         ) : (
           <div ref={form} className="stack">
+            {/* The groups and whether mail goes out both change what stands above the button. */}
+            {(mail.load.state === "loading" || groups.load.state === "loading") && (
+              <span data-coming hidden />
+            )}
             {noMail && (
               <div className="stack-tight">
                 <p>{words.noMail}</p>

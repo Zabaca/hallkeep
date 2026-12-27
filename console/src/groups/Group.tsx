@@ -96,6 +96,7 @@ export default function Group({ id }: { id: string }) {
             {may && <PutIn group={it} />}
           </Section>
 
+          {invitations.load.state === "loading" && <span data-coming hidden />}
           {coming.length > 0 && (
             <Section title={words.coming.title}>
               <Lines label={words.coming.title}>

@@ -16,7 +16,7 @@ interface Of {
 }
 
 const Named = ({ load, most }: { load: Load<string>; most?: number | undefined }) => (
-  <bdi>
+  <bdi data-coming={load.state === "loading" || undefined}>
     {load.state === "ready"
       ? cut(load.value, most)
       : load.state === "failed"

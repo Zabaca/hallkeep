@@ -155,6 +155,7 @@ export default function AddApp() {
               sso.value === "unsure" ? words.sso.unsureNote : front ? words.sso.noNote : undefined
             }
           />
+          {mayGive && groups.load.state === "loading" && <span data-coming hidden />}
           {mayGive && (
             <Checks
               name={who.name}
