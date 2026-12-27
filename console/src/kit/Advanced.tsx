@@ -9,13 +9,16 @@ import "./Advanced.css";
 export const Advanced = ({
   count,
   unusual = 0,
+  open,
   children,
 }: {
   count: number;
   unusual?: number;
+  /** Open from the start, as when something in it was filled in and not saved. */
+  open?: boolean | undefined;
   children: ReactNode;
 }) => (
-  <details className="advanced">
+  <details className="advanced" open={open}>
     <summary>
       <b>{words.title}</b>
       <span className="advanced-count">
