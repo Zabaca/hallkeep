@@ -9,9 +9,7 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 |---|---|---|
 | **Slow or stuck** | | |
 | Keys that a copy has not seen since its start are looked up in one question for all of them | An organization whose look-up always took too long would shut out every such key. No question that slow is known | PR 54 |
-| Upkeep stops its round at one lock that it does not get within 10 s | What comes after that part stays until the next round | PR 54 |
-| A whole group is taken away in one statement: 5,000 people with 40 apps take 3.4 of the 4 s | Larger ones are refused, and the advice ("leave the others in the file") does not help with one group | PR 61 |
-| A plan that ran into its limit is told to take a part, also when the database only stood still for a moment | Somebody cuts a plan that would have gone through | PR 61 |
+| A whole group is taken away in one statement: 5,000 people with 40 apps take 3.4 of the 4 s | Larger ones are refused, and whoever meets it takes the people out first, in parts, as the answer says | PR 61 |
 | Deciding who gets in reads the roles of all members | 14 of 17 ms at 50,000 people, and it grows with them | PR 63 |
 | By some old counts the list of 5,000 people passes 15 s, and that of 50,000 grants takes 4 to 7 s | The page fails until Postgres has counted anew | PR 63 |
 | 1,000,000 entries that Postgres never counted take 52 s to read after an update | Until then the report on somebody who leaves says since when the log is known | PR 52 |
@@ -41,6 +39,9 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | A copy kept after such a failure is still shown as the only one when somebody came back, left again and that report was written | An old report in that tab until it is closed; comparing with `report.at` would end it | 23 |
 | Two admins end the same membership: the second reads that there is no such person, without a way to the report | They look it up in the log | 23 |
 | A link that downloads by the server's answer, pressed in the moment in which a part of the console is lost to an update, counts as leaving | Grey bars for ten seconds, then a message with a button; no such link in the console now | PR 69 |
+| Listening over days tells whether an address is known: a letter for somebody costs a TLS handshake with the mail server, one for nobody none (61.8 of 100 with STARTTLS, 49.6 without TLS) | Way to mend it: the same connection and login for nobody, then the end without a letter; look first at what that lets a stranger do to the mail server | letters-alike |
+| Hallkeep ends sign-ins at an app one by one, so an app can miss one | A logout token with `sub` and no `sid` when a membership ends would close all at once, for apps that support it; an idea, not tried | PR 71 |
+| Nobody can mark a missed end at an app as dealt with by hand | The report says "NOT told" for as long as the log is kept | PR 71 |
 | **Tests** | | |
 | No test of the walls notices when `person_groups()` itself is wrong; a second wall holds it | A mistake there would be seen only by the time it takes | PR 63 |
 | No test notices when `forget_departures` finds its rows with `IN` again | It would be slow by an old count | PR 52 |

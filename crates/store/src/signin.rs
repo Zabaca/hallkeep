@@ -419,13 +419,15 @@ impl Store {
         // 10b. What is over goes also when this fails.
         let mut failed = self.note_refused().await.err();
         let mut removed = 0;
+        let mut was_away = false;
         for sql in EXPIRED {
-            match self.remove_all(sql, &mut removed).await {
+            let done = self.remove_all(sql, &mut removed).await;
+            // One can be told so for a row that somebody holds. When the next is told it too, the database
+            // is away, and each of the others would only wait as well.
+            let is_away = matches!(&done, Err(error) if Self::outage(error) == Some(Outage::Away));
+            match done {
                 Ok(()) => {}
-                // Without a database each of the others would only wait as well.
-                Err(error) if matches!(Self::outage(&error), Some(Outage::Away)) => {
-                    return Err(failed.unwrap_or(error));
-                }
+                Err(error) if is_away && was_away => return Err(failed.unwrap_or(error)),
                 Err(error) => {
                     let what = sql.split_whitespace().nth(2);
                     tracing::warn!(
@@ -436,6 +438,7 @@ impl Store {
                     failed.get_or_insert(error);
                 }
             }
+            was_away = is_away;
         }
         match self.remove_kept_hosts().await {
             Ok(hosts) => removed += hosts,
@@ -449,10 +452,6 @@ impl Store {
     async fn remove_all(&self, sql: &'static str, removed: &mut u64) -> Result<()> {
         for _ in 0..100 {
             let portion = self.system(System::Upkeep, |mut tx| async move {
-                // Where Postgres expects much, it compiles a statement first, which takes longer than doing it.
-                sqlx::query("SELECT set_config('jit', 'off', true)")
-                    .execute(tx.connection())
-                    .await?;
                 let gone = sqlx::query(sql).execute(tx.connection()).await?;
                 Ok((tx, gone.rows_affected()))
             });
@@ -1503,6 +1502,41 @@ mod tests {
             let kept = "SELECT count(*) FROM app_sessions a, generate_series(1, 1200) n
                 WHERE a.id = md5('a' || n)::uuid";
             assert_eq!(fixture.database.value(kept).await, "800");
+        }
+    }
+
+    /// A row that somebody holds for long looks as if the database were away, and the parts after it have
+    /// nothing to do with it. Two parts in a row are not held by chance.
+    #[tokio::test]
+    async fn a_row_that_is_held_keeps_nothing_else_from_being_removed() {
+        for (held, left) in [
+            (["pending_requests", "pending_requests"], "0"),
+            (["setup_links", "pending_requests"], "0"),
+            (["passkey_steps", "pending_requests"], "1"),
+        ] {
+            let fixture = Fixture::create().await;
+            for table in [
+                "setup_links",
+                "passkey_steps",
+                "pending_requests",
+                "refresh_tokens",
+            ] {
+                let over = format!("UPDATE {table} SET expires_at = now() - interval '1 hour'");
+                fixture.database.run(over).await;
+            }
+            let mut other = fixture.database.pool().begin().await.unwrap();
+            for table in held {
+                let hold = format!("SELECT FROM hallkeep.{table} FOR UPDATE");
+                let rows = sqlx::query(sqlx::AssertSqlSafe(hold)).fetch_all(&mut *other);
+                assert!(!rows.await.unwrap().is_empty(), "{table}");
+            }
+            let store = fixture
+                .store
+                .with_patience(std::time::Duration::from_secs(1));
+            assert_eq!(store.remove_expired().await, Err(Error::Unavailable));
+            let there = "SELECT count(*) FILTER (WHERE expires_at < now()) > 0 FROM refresh_tokens";
+            let there = format!("SELECT ({there})::integer");
+            assert_eq!(fixture.database.value(there).await, left, "{held:?}");
         }
     }
 

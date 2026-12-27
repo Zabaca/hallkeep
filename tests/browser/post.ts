@@ -19,9 +19,9 @@ export class Mailbox {
     readonly port: number,
   ) {}
 
-  static async open(host = "127.0.0.1"): Promise<Mailbox> {
+  static async open(host = "127.0.0.1", port = 0): Promise<Mailbox> {
     const server = createServer();
-    server.listen(0, host);
+    server.listen(port, host);
     await once(server, "listening");
     const address = server.address();
     if (address === null || typeof address === "string") throw new Error("no port");
@@ -62,6 +62,11 @@ export class Mailbox {
         }
       }
     });
+  }
+
+  /** The letters to this address, as they read. */
+  to(address: string): string[] {
+    return this.letters.filter((one) => one.to === address).map((one) => one.text);
   }
 
   /** What is found in the first letter to this address that has it, or in a later one of those. Letters

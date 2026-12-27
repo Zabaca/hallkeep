@@ -50,6 +50,22 @@ export const navigate = (to: string): void => {
   });
 };
 
+/** For a link that a part of the kit follows itself, such as one in a menu. */
+export const goTo = (to: string): void => {
+  const here = window.location.href;
+  const plain = {
+    button: 0,
+    metaKey: false,
+    ctrlKey: false,
+    shiftKey: false,
+    altKey: false,
+    defaultPrevented: false,
+  };
+  const link = { href: new URL(to, here).href, target: "", download: false };
+  if (staysHere(plain, link, here)) navigate(to);
+  else window.location.assign(to);
+};
+
 /** The address becomes another one, and back does not lead to the one before. */
 export const replaceAddress = (to: string): void => {
   window.history.replaceState(window.history.state, "", to);

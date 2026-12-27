@@ -802,6 +802,8 @@ test("whoever leaves themselves is not sent away from the only copy of the repor
   page,
   browser,
 }) => {
+  // It waits until the console reads again, beside what every test here takes.
+  test.setTimeout(60_000);
   const { home } = await northwind(hallkeep, page);
   const [owner] = await hallkeep.database`
     SELECT id FROM memberships WHERE address = 'robin@example.com'`;
