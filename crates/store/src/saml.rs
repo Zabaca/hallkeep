@@ -627,14 +627,17 @@ impl Tx<AsPerson> {
         let (session, sign_in) = session.ok_or(Error::Reference)?;
         // The app has all that it gets, so it stands with those that have used their code.
         tx.make_room_beside(session).await?;
-        let attributes = app.connection.attributes.iter();
-        let without = attributes
-            .filter(|one| one.from == SamlSource::Address && profile.address.is_none())
-            .map(|one| one.name.clone());
+        let mut attributes = app.connection.attributes.iter();
+        let is_asked = attributes.any(|one| one.from == SamlSource::Address);
+        let email = if is_asked || profile.address.as_ref() == Some(&name) {
+            tx.email_told(granted.place().organization).await?
+        } else {
+            None
+        };
         let event = Event::AppOpened {
             app: granted.app().clone(),
             scopes: Vec::new(),
-            without: without.collect(),
+            email,
             sign_in: Some(sign_in),
             with: granted.proofs().iter().map(|proof| proof.proven).collect(),
         };
@@ -1332,12 +1335,15 @@ mod tests {
         };
         assert_eq!(Some(&sign_in.name), sign_in.profile.address.as_ref());
         assert_eq!(sign_in.app, store.saml_app(&by, &app).await.unwrap());
-        let sql = format!(
-            "SELECT count(*)::text FROM audit_log WHERE kind = 'app_opened'
-                AND details ->> 'sign_in' = '{}'",
-            sign_in.sign_in
-        );
-        assert_eq!(fixture.database.value(sql).await, "1");
+        // The log says what became of their address wherever the app was to have it, and nowhere else.
+        let logged = async |of: uuid::Uuid| {
+            let sql = format!(
+                "SELECT string_agg(coalesce(details ->> 'email', 'nothing'), ' ') FROM audit_log
+                WHERE kind = 'app_opened' AND details ->> 'sign_in' = '{of}'"
+            );
+            fixture.database.value(sql).await
+        };
+        assert_eq!(logged(sign_in.sign_in).await, "told");
 
         let naming = SamlNaming {
             format: SamlNameFormat::Persistent,
@@ -1351,7 +1357,20 @@ mod tests {
         };
         of_the_fixture(&fixture, a, &change).await;
         let subject = sign_in.profile.subject.unwrap().to_string();
-        assert_eq!(name(opened(store, a.app, me).await), subject);
+        let SamlOpened::Opened(one) = opened(store, a.app, me).await else {
+            panic!("they have access");
+        };
+        assert_eq!(one.name, subject);
+        assert_eq!(logged(one.sign_in).await, "nothing");
+        let attributes = SamlChange {
+            attributes: Some(vec![filled("mail", SamlSource::Address)]),
+            ..SamlChange::default()
+        };
+        of_the_fixture(&fixture, a, &attributes).await;
+        let SamlOpened::Opened(one) = opened(store, a.app, me).await else {
+            panic!("they have access");
+        };
+        assert_eq!(logged(one.sign_in).await, "told");
 
         let set = async |member: &Member, id| {
             let set = store.set_saml_person_id(&by, &app, member.membership, id, None);

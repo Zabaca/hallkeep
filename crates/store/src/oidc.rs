@@ -642,7 +642,10 @@ impl Tx<AsPerson> {
     }
 
     /// What the log of an organization says of the address that [`Tx::profile`] tells an app through it.
-    async fn email_told(&mut self, through: OrganizationId) -> Result<Option<EmailTold>> {
+    pub(crate) async fn email_told(
+        &mut self,
+        through: OrganizationId,
+    ) -> Result<Option<EmailTold>> {
         let told: Option<(bool, bool)> = sqlx::query_as(concat!(
             "SELECT ",
             as_they_joined!(),
