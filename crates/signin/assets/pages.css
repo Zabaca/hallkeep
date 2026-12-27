@@ -76,6 +76,10 @@ code {
   margin-top: var(--space-4);
   max-width: 34rem;
 }
+/* What was done, which takes the focus to be spoken: nothing to press, so no ring. */
+.lede[tabindex]:focus-visible {
+  outline: none;
+}
 .address {
   overflow-wrap: anywhere;
 }
