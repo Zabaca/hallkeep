@@ -31,7 +31,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 15b | The front check keeps the idle limit; whose host it is | 15, 10b, 14 | merged |
 | 16 | Configuration files: export, plan, apply | 14 | merged |
 | 17 | Agent keys, approval | 14 | merged 4e2eb62 |
-| 17b | MCP over HTTP, signed in through Hallkeep, and over stdio | 17 | doing |
+| 17b | MCP over HTTP, signed in through Hallkeep, and over stdio | 17 | merged 577b192 |
 | 18 | Sign-in explainer and test sign-in | 11, 14 | merged |
 | | **3. Console** | | |
 | 20 | Three design directions, one chosen | 00 | merged |
