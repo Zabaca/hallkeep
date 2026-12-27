@@ -8,9 +8,8 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use hallkeep_core::{
     AskedState, Has, Home, Method, Next, OwnKey, OwnMeans, OwnSession, OwnSessions, RecoveryNeeds,
-    SessionId, SetUp, Show, SignedInBy, ToShow, day_and_time,
+    SessionId, SetUp, Show, ToShow,
 };
-use time::{OffsetDateTime, UtcOffset};
 
 use crate::asking::Ask;
 use crate::assets;
@@ -19,6 +18,7 @@ use crate::problem::{Problem, protect};
 use crate::setup::Fields;
 use crate::sign_in::Asked;
 use crate::site::Here;
+use crate::when::{When, day, moment};
 
 /// What every page has.
 pub struct Frame {
@@ -299,9 +299,13 @@ pub struct SetSecondStepPage {
     /// The dark squares of the picture, as the outline of a path.
     pub outline: String,
     pub side: i32,
+    /// What the picture says, for an app on the device that the page is on.
+    pub address: String,
     /// The secret, for whoever cannot use the picture.
     pub to_type: String,
     pub has_one: bool,
+    /// Whether a passkey, which needs no second step, would let them in somewhere.
+    pub takes_passkey: bool,
     pub wrong: Option<Wrong>,
 }
 
@@ -334,12 +338,14 @@ pub struct WaysInPage {
     /// What they have just done.
     pub said: Option<&'static str>,
     /// The day on which someone came back as them, when that was lately.
-    pub recovered: Option<String>,
+    pub recovered: Option<When>,
     pub takes_password: bool,
     pub takes_step: bool,
     pub sends_mail: bool,
     pub means: OwnMeans,
     pub signed_in: OwnSessions,
+    /// Whether the console has something for them.
+    pub has_console: bool,
     /// The session that the page is looked at in.
     pub current: SessionId,
 }
@@ -377,20 +383,14 @@ impl WaysInPage {
         self.signed_in.has_more || sessions.iter().any(|one| one.id != self.current)
     }
 
-    /// Such as "Signed in with a passkey on 6 January 2027 at 23:30 UTC".
-    fn signed_in_on(session: &OwnSession) -> String {
-        let by = match session.signed_in_by {
-            SignedInBy::Passkey => "a passkey",
-            SignedInBy::Password => "your password",
-            SignedInBy::EmailCode => "a code by email",
-            SignedInBy::OutsideLogin(_) => "your organization's own login",
-        };
-        let on = day_and_time(session.signed_in_at);
-        format!("Signed in with {by} on {on}.")
-    }
-
-    fn moment(at: &OffsetDateTime) -> String {
-        day_and_time(*at)
+    /// What they signed in with.
+    fn signed_in_with(session: &OwnSession) -> &'static str {
+        match session.signed_in_by {
+            Method::Passkey => "a passkey",
+            Method::Password => "your password",
+            Method::EmailCode => "a code by email",
+            Method::OutsideLogin => "your organization's own login",
+        }
     }
 
     /// The apps that were opened from a session, and those of them that stay when it is signed out.
@@ -462,19 +462,13 @@ impl WaysInPage {
 pub struct AppsPage {
     pub frame: Frame,
     /// The day on which someone came back as them, when that was lately.
-    pub recovered: Option<String>,
+    pub recovered: Option<When>,
     pub sends_mail: bool,
     pub home: Home,
     /// What they asked for and has not opened.
     pub asks: Vec<Ask>,
     /// Whether the page of an app that does not open has a button to ask.
     pub can_ask: bool,
-}
-
-/// Such as "25 December 2026", by the clock of Greenwich.
-pub fn day(at: &OffsetDateTime) -> String {
-    let at = at.to_offset(UtcOffset::UTC);
-    format!("{} {} {}", at.day(), at.month(), at.year())
 }
 
 /// Such as "Northwind Dental, Lakeside Vet and Harbor Books".
@@ -554,12 +548,21 @@ impl ChoosePage {
 pub enum NoAccess {
     NotGiven,
     AppOff,
+    /// It was removed. Said to whoever still had a request for it, whoever they are and whatever they could
+    /// open, as it is said of one that is off.
+    AppGone,
     /// Something of theirs opens it, on the page that this leads to.
     Next(Next, String),
     AnotherProof,
 }
 
 impl AppsPage {
+    /// Told only to somebody who signed in here themselves, as asking is: an outside login would learn what
+    /// they had elsewhere.
+    fn belongs_nowhere(&self) -> bool {
+        self.can_ask && self.home.places.is_empty()
+    }
+
     fn title(&self) -> String {
         let count = self.home.apps.len();
         let number = in_words(count);
@@ -601,6 +604,7 @@ fn letter(title: &str) -> String {
 #[cfg(test)]
 mod tests {
     use hallkeep_core::{HomeApp, HomePlace, OrganizationId, OwnPlace, Role, Rules, RulesRow};
+    use time::OffsetDateTime;
 
     use super::*;
 
@@ -722,6 +726,7 @@ mod tests {
                 recovered_at: None,
             },
             signed_in: OwnSessions::default(),
+            has_console: false,
             current: SessionId::new(),
         }
     }
@@ -801,12 +806,14 @@ mod tests {
         }
     }
 
+    /// Whoever runs an outside login could come as them, and would learn that they are nowhere else.
     #[test]
-    fn a_day_reads_as_people_write_it() {
-        let at = OffsetDateTime::UNIX_EPOCH;
-        assert_eq!(day(&at), "1 January 1970");
-        let west = UtcOffset::from_hms(-9, 0, 0).unwrap();
-        assert_eq!(day(&at.to_offset(west)), "1 January 1970");
+    fn only_whoever_signed_in_here_is_told_that_they_belong_nowhere() {
+        let mut nowhere = page(0, &[]);
+        assert!(nowhere.belongs_nowhere());
+        nowhere.can_ask = false;
+        assert!(!nowhere.belongs_nowhere());
+        assert!(!page(0, &[("A", Role::Member)]).belongs_nowhere());
     }
 
     #[test]

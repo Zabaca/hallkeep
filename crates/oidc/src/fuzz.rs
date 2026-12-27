@@ -31,6 +31,7 @@ fn app(secret: bool) -> ConnectedApp {
         redirect_addresses: REGISTERED.map(str::to_owned).to_vec(),
         logout_addresses: REGISTERED.map(str::to_owned).to_vec(),
         groups_in_id_token: false,
+        profile_in_id_token: false,
         offline_access: true,
     }
 }

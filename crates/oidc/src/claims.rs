@@ -69,12 +69,12 @@ pub fn asked(scopes: &[String], claims: &Value) -> ClaimsAsked {
     }
 }
 
-/// What the ID token holds beside what was asked for there by name, for an app that is set to read
-/// groups and roles only there.
-pub fn with_groups(mut id_token: Vec<String>, scopes: &[String]) -> Vec<String> {
-    for name in ["groups", "roles"] {
-        let has = |list: &[String]| list.iter().any(|one| one == name);
-        if has(scopes) && !has(&id_token) {
+/// What the ID token holds beside what was asked for there by name, for an app that is set to read there
+/// what `these` scopes bring: only what comes by one that it was given.
+pub fn with_scopes(mut id_token: Vec<String>, given: &[String], these: &[&str]) -> Vec<String> {
+    let has = |list: &[String], name: &str| list.iter().any(|one| one == name);
+    for (name, scope) in CLAIMS {
+        if these.contains(&scope) && has(given, scope) && !has(&id_token, name) {
             id_token.push(name.to_owned());
         }
     }
@@ -227,15 +227,35 @@ mod tests {
     }
 
     #[test]
-    fn groups_go_into_the_id_token_only_when_the_app_asked_for_them() {
-        assert_eq!(
-            with_groups(vec![], &owned(&["openid", "email"])),
-            owned(&[])
-        );
-        assert_eq!(
-            with_groups(owned(&["groups"]), &owned(&["groups", "roles"])),
-            owned(&["groups", "roles"])
-        );
+    fn a_scope_counts_for_the_id_token_only_when_the_app_was_given_it() {
+        const GROUPS: [&str; 2] = ["groups", "roles"];
+        const PROFILE: [&str; 2] = ["profile", "email"];
+        for (before, given, these, expected) in [
+            (&[][..], &["openid", "email"][..], GROUPS, &[][..]),
+            (
+                &["groups"],
+                &["groups", "roles"],
+                GROUPS,
+                &["groups", "roles"],
+            ),
+            (&[], &["openid", "groups"], PROFILE, &[]),
+            (
+                &[],
+                &["openid", "email"],
+                PROFILE,
+                &["email", "email_verified"],
+            ),
+            (&[], &["openid", "profile"], PROFILE, &["name"]),
+            (
+                &["groups", "email"],
+                &["email", "profile", "roles"],
+                PROFILE,
+                &["groups", "email", "name", "email_verified"],
+            ),
+        ] {
+            let there = with_scopes(owned(before), &owned(given), &these);
+            assert_eq!(there, owned(expected), "{given:?}");
+        }
     }
 
     #[test]

@@ -31,7 +31,8 @@ export type Stage =
   /** Stopped with nothing to explain it by: it was sent somebody and never came for them. */
   | { is: "unfinished" }
   | { is: "again"; after: Again }
-  | { is: "works"; just: boolean; at: string | null }
+  /** `seen` of a try of the reader's own that the app came for. */
+  | { is: "works"; just: boolean; at: string | null; seen?: Explanation }
   /** Nobody of the organization got in since it was set in another way, which is usual. */
   | { is: "changed"; since: string }
   /** The last sign-ins came to nothing, which wants a look. */
@@ -60,7 +61,7 @@ export const stageOf = ({
   if (!enabled) return { is: "off" };
   if (nowhere) return { is: "nowhere" };
   if (gotIn !== undefined) return { is: "works", just: true, at: gotIn };
-  if (seen !== undefined && isIn(seen)) return { is: "works", just: true, at: seen.at };
+  if (seen !== undefined && isIn(seen)) return { is: "works", just: true, at: seen.at, seen };
   if (seen?.outcome === "stopped") return { is: "stuck", seen };
   if (again !== undefined) return { is: "again", after: again };
   if (signIns === undefined) return { is: "unknown" };

@@ -12,7 +12,7 @@ use time::{Duration, OffsetDateTime};
 
 use crate::{
     AccessRequestId, Acting, AppId, AskedId, Grant, GroupId, Listed, Member, MembershipId, Mention,
-    Named, OrganizationId, Page, PersonId, Ref, RoleId, Storage,
+    Named, OrganizationId, Page, PersonId, Ref, RoleId, Storage, as_seen, title::READ_AT_MOST,
 };
 
 /// For how many apps one person can wait at once.
@@ -100,16 +100,40 @@ pub fn may_ask(all: &[AskedFor], app: AppId, now: OffsetDateTime) -> bool {
     before.is_none_or(|one| one.state(now).is_open()) && !waits_for_most(all, now)
 }
 
-/// The few words as they are kept: one line of what can be seen, and no longer than [`FEW_WORDS`]. A mark
-/// that turns the direction of writing goes, with which a line can look like another. None when nothing is
-/// left.
+/// The few words as they are kept: one line of what can be seen, as with a name ([`as_seen`]), and no longer
+/// than [`FEW_WORDS`]. None when nothing is left.
 pub fn few_words(sent: &str) -> Option<String> {
-    let turns = |letter: &char| matches!(letter, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
-    let seen = |letter: char| if letter.is_control() { ' ' } else { letter };
-    let line: String = sent.chars().filter(|one| !turns(one)).map(seen).collect();
-    let short: String = line.trim().chars().take(FEW_WORDS).collect();
-    let short = short.trim_end();
-    (!short.is_empty()).then(|| short.to_owned())
+    let looked_at = sent.trim_start().chars().take(READ_AT_MOST * FEW_WORDS);
+    let looked_at: String = looked_at.collect();
+    let short: String = as_seen(&looked_at).chars().take(FEW_WORDS).collect();
+    // What was cut can leave a mark or a space at the end.
+    let short = as_seen(&short);
+    (!short.is_empty()).then_some(short)
+}
+
+/// Whoever asks, as an admin has to know them who lets them in by it. A name alone does not say who it is:
+/// whoever joins types their own, and can type somebody else's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asker {
+    pub id: MembershipId,
+    pub name: String,
+    /// The one that the organization wrote down.
+    pub address: String,
+    /// Whether they have shown that it is theirs, since the organization wrote it down for the last time when
+    /// they joined. Of one that was changed after that it is not said: whoever may change it could try one
+    /// address after the other, and learn which they have elsewhere.
+    pub address_is_verified: bool,
+    /// Whether somebody else who belongs here now has the same name, but for capitals and marks on letters.
+    pub name_is_shared: bool,
+}
+
+impl Asker {
+    pub fn named(&self) -> Named<MembershipId> {
+        Named {
+            id: self.id,
+            name: self.name.clone(),
+        }
+    }
 }
 
 /// Somebody who waits for an app, as their organization sees it. It names no other organization, also when the
@@ -117,7 +141,7 @@ pub fn few_words(sent: &str) -> Option<String> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AccessRequest {
     pub id: AccessRequestId,
-    pub person: Named<MembershipId>,
+    pub person: Asker,
     pub app: Mention<AppId>,
     /// In their own words.
     pub why: Option<String>,
@@ -285,8 +309,9 @@ mod tests {
     fn a_few_words_are_one_short_line() {
         for (sent, kept) in [
             ("  For the month's end. ", Some("For the month's end.")),
-            ("one\r\ntwo\0", Some("one  two")),
+            ("one\r\ntwo\0", Some("one two")),
             ("a\u{202e}b", Some("ab")),
+            ("a\u{200b}b", Some("ab")),
             (" \n\u{2066}", None),
             ("", None),
         ] {
@@ -294,6 +319,10 @@ mod tests {
         }
         let long = "\u{e9}".repeat(FEW_WORDS + 1);
         assert_eq!(few_words(&long).unwrap().chars().count(), FEW_WORDS);
+        // What stands so far behind marks that nobody sees is not read.
+        let marks = |many| few_words(&format!("a{}b", "\u{ad}".repeat(many)));
+        assert_eq!(marks(10 * FEW_WORDS - 2).as_deref(), Some("ab"));
+        assert_eq!(marks(10 * FEW_WORDS - 1).as_deref(), Some("a"));
     }
 
     #[test]

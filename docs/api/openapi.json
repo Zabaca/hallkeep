@@ -151,7 +151,7 @@
             "type": "string"
           },
           "person": {
-            "$ref": "#/components/schemas/Who"
+            "$ref": "#/components/schemas/Asker"
           },
           "why": {
             "description": "Why they need it, in their own words. Null when they said nothing. It is what somebody typed, and says\nnothing about what is true.",
@@ -384,6 +384,10 @@
             "format": "uuid",
             "type": "string"
           },
+          "key": {
+            "$ref": "#/components/schemas/Key",
+            "description": "Of its own keys the one that does the most now, and of several such the newest. When none does anything, as\nwhen it has ended, the newest of all. In the answer to `DELETE` it is as it was before that."
+          },
           "keys": {
             "description": "Its own keys that work, and those of other agents that were made with one of its keys, or with one\nthat was made so, and so on.",
             "items": {
@@ -410,7 +414,106 @@
           "role",
           "ended_at",
           "says",
-          "keys"
+          "keys",
+          "key"
+        ],
+        "type": "object"
+      },
+      "AgentInList": {
+        "description": "An agent as it stands in the list of them.",
+        "properties": {
+          "created_at": {
+            "example": "2027-01-10T09:30:00Z",
+            "format": "date-time",
+            "type": "string"
+          },
+          "ended_at": {
+            "example": null,
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+            "format": "uuid",
+            "type": "string"
+          },
+          "key": {
+            "$ref": "#/components/schemas/Key",
+            "description": "Of the keys that work the one that does the most now, and of several such the newest. When none\ndoes anything, the newest of all."
+          },
+          "keys_that_work": {
+            "description": "Without those that do nothing, such as one of somebody who is disabled.",
+            "example": 1,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "last_used_at": {
+            "description": "With any of its keys, to within a few minutes. Null when none was ever used.",
+            "example": null,
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "made_by": {
+            "$ref": "#/components/schemas/Actor",
+            "description": "Who made it, with its first key. Its keys now can be somebody else's: see `made_by` in `key`."
+          },
+          "name": {
+            "example": "deploy-agent",
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role",
+            "description": "The most that a key can give it. What it does now is in `key`, as `does`."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "role",
+          "created_at",
+          "ended_at",
+          "made_by",
+          "last_used_at",
+          "keys_that_work",
+          "key"
+        ],
+        "type": "object"
+      },
+      "AgentInListList": {
+        "description": "Part of a list that is sorted by name, without regard to capitals or to marks on letters, and then by\naddress.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AgentInList"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Send this as `after`, just as it is, to go on. Null when there is nothing after these. Somebody whose\nname is changed while you go through the pages can be in two of them or in none.",
+            "example": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "total": {
+            "description": "How many there are in all that fit what was asked for, on every page.",
+            "example": 1,
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "next",
+          "total"
         ],
         "type": "object"
       },
@@ -1294,6 +1397,44 @@
         "example": "waits",
         "type": "string"
       },
+      "Asker": {
+        "description": "Whoever asks. Two people can have the same name, and whoever joins types their own: go by the address.",
+        "properties": {
+          "address": {
+            "description": "The email address the organization wrote down.",
+            "example": "robin@example.com",
+            "type": "string"
+          },
+          "address_is_verified": {
+            "description": "Whether they have shown that the address is theirs. False also when the name or the address was changed\nhere after they joined: whether they have shown such a one is not told.",
+            "example": true,
+            "type": "boolean"
+          },
+          "id": {
+            "description": "Of their place in this organization.",
+            "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "example": "Robin Vega",
+            "type": "string"
+          },
+          "name_is_shared": {
+            "description": "Whether somebody else who belongs to the organization has the same name, but for capitals and marks on\nletters.",
+            "example": false,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "address",
+          "address_is_verified",
+          "name_is_shared"
+        ],
+        "type": "object"
+      },
       "AsksAt": {
         "description": "Where each kind of proxy asks, at the address by which it reaches Hallkeep.",
         "properties": {
@@ -2004,7 +2145,7 @@
             ]
           },
           "keys": {
-            "description": "The keys that they made, or that were made with one of those, and that work no more. What waits for a yes and was\nasked for with one of them is over, and is not listed here.",
+            "description": "The keys that they made, or that were made with one of those, and that work no more.",
             "items": {
               "$ref": "#/components/schemas/KeyLeft"
             },
@@ -2021,6 +2162,13 @@
           },
           "person": {
             "$ref": "#/components/schemas/PersonLeft"
+          },
+          "requests": {
+            "description": "What was asked for with those keys and still waited for a yes. It is over, and nothing of it was done.\nIn a report from before Hallkeep kept these there are none.",
+            "items": {
+              "$ref": "#/components/schemas/RequestLeft"
+            },
+            "type": "array"
           },
           "roles": {
             "description": "What they were inside Hallkeep. Empty for a member.",
@@ -2060,6 +2208,7 @@
           "apps",
           "tokens_until",
           "keys",
+          "requests",
           "stops_your_key",
           "invitations",
           "files",
@@ -2077,6 +2226,7 @@
           "access",
           "sign_ins",
           "keys",
+          "requests",
           "invitations",
           "files"
         ],
@@ -3808,6 +3958,11 @@
             "example": true,
             "type": "boolean"
           },
+          "profile_in_id_token": {
+            "description": "Whether the ID token has the person's name and address too, as far as the app asks for them, for\nan app that reads them only there. A change counts from the next sign-in to the app: one that is\nsigned in gets what it got before at each refresh, until that sign-in ends.",
+            "example": false,
+            "type": "boolean"
+          },
           "public": {
             "description": "Whether the app cannot keep a secret, as in a browser or on a phone, and so has none.",
             "example": false,
@@ -3840,6 +3995,7 @@
           "front_check_address",
           "logout_addresses",
           "groups_in_id_token",
+          "profile_in_id_token",
           "offline_access",
           "outlasts_sign_out",
           "tell_sign_out_address"
@@ -3871,6 +4027,10 @@
           },
           "pkce_required": {
             "description": "Turn it off only for an app that cannot do PKCE. Without this, true.",
+            "type": "boolean"
+          },
+          "profile_in_id_token": {
+            "description": "Whether the ID token has the person's name and address too, as far as the app asks for them, for\nan app that reads them only there. Without this, false.",
             "type": "boolean"
           },
           "public": {
@@ -3916,6 +4076,10 @@
             "type": "boolean"
           },
           "pkce_required": {
+            "type": "boolean"
+          },
+          "profile_in_id_token": {
+            "description": "Counts from the next sign-in to the app: one that is signed in gets what it got before at each\nrefresh, until that sign-in ends.",
             "type": "boolean"
           },
           "redirect_addresses": {
@@ -4454,7 +4618,7 @@
         },
         "properties": {
           "address": {
-            "description": "Apps are told it once the person has shown that it is theirs. Until then they are told the first\naddress that the person has shown, or none. A domain in another alphabet is kept and shown as `xn--`.",
+            "description": "Apps are told it once the person has shown that it is theirs, and until then they are told none.\nA domain in another alphabet is kept and shown as `xn--`.",
             "maxLength": 254,
             "type": "string"
           },
@@ -4886,6 +5050,31 @@
           "started_at",
           "by",
           "until"
+        ],
+        "type": "object"
+      },
+      "RequestLeft": {
+        "description": "What an agent asked for and nobody has answered.",
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/Who"
+          },
+          "asked_at": {
+            "example": "2027-01-10T09:30:00Z",
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "description": "With it \"GET .../approvals/{approval}\" says what it was, for about a week.",
+            "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "agent",
+          "asked_at"
         ],
         "type": "object"
       },
@@ -6172,8 +6361,11 @@
                       "expires_at": "2027-02-09T09:30:00Z",
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "person": {
+                        "address": "robin@example.com",
+                        "address_is_verified": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                        "name": "Robin Vega"
+                        "name": "Robin Vega",
+                        "name_is_shared": false
                       },
                       "why": "For the month's end."
                     }
@@ -6233,8 +6425,11 @@
                   "expires_at": "2027-02-09T09:30:00Z",
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "person": {
+                    "address": "robin@example.com",
+                    "address_is_verified": true,
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                    "name": "Robin Vega"
+                    "name": "Robin Vega",
+                    "name_is_shared": false
                   },
                   "why": "For the month's end."
                 },
@@ -6425,8 +6620,11 @@
                   "expires_at": "2027-02-09T09:30:00Z",
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "person": {
+                    "address": "robin@example.com",
+                    "address_is_verified": true,
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                    "name": "Robin Vega"
+                    "name": "Robin Vega",
+                    "name_is_shared": false
                   },
                   "why": "For the month's end."
                 },
@@ -6598,6 +6796,123 @@
         "summary": "Takes away access that was given."
       }
     },
+    "/api/v1/organizations/{organization}/agents": {
+      "get": {
+        "description": "What an agent did is in the audit log, by its id as `actor`. Needs the permission `read`.",
+        "operationId": "list_agents",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only those whose name has each of these words somewhere in it, in capitals or not.",
+            "example": "deploy",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Send true to also see those that have ended.",
+            "example": true,
+            "in": "query",
+            "name": "ended",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "How many to give, from 1 to 200. Without it, 50.",
+            "example": 50,
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Where to go on: `next` of the answer before, just as it is. Without it, the list begins at its beginning.",
+            "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "items": [
+                    {
+                      "created_at": "2027-01-10T09:30:00Z",
+                      "ended_at": null,
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "key": {
+                        "agent": {
+                          "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                          "name": "Robin Vega"
+                        },
+                        "apps": null,
+                        "created_at": "2027-01-10T09:30:00Z",
+                        "does": "admin",
+                        "ended_at": null,
+                        "expires_at": "2027-04-10T09:30:00Z",
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "last_used_at": null,
+                        "made_by": {
+                          "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                          "kind": "agent",
+                          "name": "deploy-agent"
+                        },
+                        "read_only": false,
+                        "role": "admin",
+                        "state": "works"
+                      },
+                      "keys_that_work": 1,
+                      "last_used_at": null,
+                      "made_by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "kind": "agent",
+                        "name": "deploy-agent"
+                      },
+                      "name": "deploy-agent",
+                      "role": "admin"
+                    }
+                  ],
+                  "next": null,
+                  "total": 1
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/AgentInListList"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Lists the agents by name, each with what it can do now."
+      }
+    },
     "/api/v1/organizations/{organization}/agents/{agent}": {
       "delete": {
         "description": "`GET` the same address first to see which those are. They stop working at once, and nothing that they were in the middle of is saved after this has answered. What the agent changed stays as it is: the audit log lists it, with `actor`. Needs the permission `manage_agents`.",
@@ -6629,6 +6944,27 @@
                 "example": {
                   "ended_at": null,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "key": {
+                    "agent": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "apps": null,
+                    "created_at": "2027-01-10T09:30:00Z",
+                    "does": "admin",
+                    "ended_at": null,
+                    "expires_at": "2027-04-10T09:30:00Z",
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "last_used_at": null,
+                    "made_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
+                    "read_only": false,
+                    "role": "admin",
+                    "state": "works"
+                  },
                   "keys": [
                     {
                       "agent": {
@@ -6745,6 +7081,27 @@
                 "example": {
                   "ended_at": null,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "key": {
+                    "agent": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "apps": null,
+                    "created_at": "2027-01-10T09:30:00Z",
+                    "does": "admin",
+                    "ended_at": null,
+                    "expires_at": "2027-04-10T09:30:00Z",
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "last_used_at": null,
+                    "made_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
+                    "read_only": false,
+                    "role": "admin",
+                    "state": "works"
+                  },
                   "keys": [
                     {
                       "agent": {
@@ -7027,6 +7384,7 @@
                         "offline_access": false,
                         "outlasts_sign_out": false,
                         "pkce_required": true,
+                        "profile_in_id_token": false,
                         "public": false,
                         "redirect_addresses": [
                           "https://grafana.example.com/login/generic_oauth"
@@ -7132,6 +7490,7 @@
                     "offline_access": false,
                     "outlasts_sign_out": false,
                     "pkce_required": true,
+                    "profile_in_id_token": false,
                     "public": false,
                     "redirect_addresses": [
                       "https://grafana.example.com/login/generic_oauth"
@@ -7218,6 +7577,7 @@
                     "offline_access": false,
                     "outlasts_sign_out": false,
                     "pkce_required": true,
+                    "profile_in_id_token": false,
                     "public": false,
                     "redirect_addresses": [
                       "https://grafana.example.com/login/generic_oauth"
@@ -7538,6 +7898,7 @@
                     "offline_access": false,
                     "outlasts_sign_out": false,
                     "pkce_required": true,
+                    "profile_in_id_token": false,
                     "public": false,
                     "redirect_addresses": [
                       "https://grafana.example.com/login/generic_oauth"
@@ -7655,6 +8016,7 @@
                     "offline_access": false,
                     "outlasts_sign_out": false,
                     "pkce_required": true,
+                    "profile_in_id_token": false,
                     "public": false,
                     "redirect_addresses": [
                       "https://grafana.example.com/login/generic_oauth"
@@ -7797,6 +8159,7 @@
                     "offline_access": false,
                     "outlasts_sign_out": false,
                     "pkce_required": true,
+                    "profile_in_id_token": false,
                     "public": false,
                     "redirect_addresses": [
                       "https://grafana.example.com/login/generic_oauth"
@@ -9700,6 +10063,7 @@
                     "offline_access": false,
                     "outlasts_sign_out": false,
                     "pkce_required": true,
+                    "profile_in_id_token": false,
                     "public": false,
                     "redirect_addresses": [
                       "https://grafana.example.com/login/generic_oauth"
@@ -13525,6 +13889,16 @@
                     "is_you": false,
                     "name": "Robin Vega"
                   },
+                  "requests": [
+                    {
+                      "agent": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "asked_at": "2027-01-10T09:30:00Z",
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                    }
+                  ],
                   "roles": [
                     "admin"
                   ],
@@ -14063,6 +14437,16 @@
                     "is_you": false,
                     "name": "Robin Vega"
                   },
+                  "requests": [
+                    {
+                      "agent": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "asked_at": "2027-01-10T09:30:00Z",
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                    }
+                  ],
                   "roles": [
                     "admin"
                   ],

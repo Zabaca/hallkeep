@@ -221,6 +221,8 @@ async fn what_an_agent_asks_for_is_shown_in_words_and_made_by_a_persons_yes() {
     let after = admin.get(&path).await;
     assert!(after.body.contains("said yes just now. It is done."));
     assert!(!after.body.contains("name=\"answer\""), "{}", after.body);
+    let back = "/console/org-a\">Back to the console</a>";
+    assert!(after.body.contains(back), "{}", after.body);
     // The page as it was before says what has become of it, and does nothing.
     let twice = admin.submit(&path, sends(&page, "yes")).await;
     assert_eq!(twice.status, 200);
@@ -372,6 +374,80 @@ async fn whoever_an_agent_works_for_can_allow_what_it_asked_for() {
         place.role_of(place.a.organization, member).await,
         "admin member"
     );
+}
+
+/// The console opens for whoever does something in an organization, and nobody else is sent there.
+#[tokio::test]
+async fn whoever_has_nothing_to_look_after_is_led_back_to_their_apps() {
+    let place = Place::new().await;
+    for (person, to) in [
+        (place.a.admin.person, "/console\">Back to the console</a>"),
+        (place.a.member.person, "/apps\">Back to your apps</a>"),
+    ] {
+        let list = place.signed_in(person).await.get("/approvals").await;
+        assert!(list.body.contains(to), "{to}: {}", list.body);
+        assert_eq!(list.body.matches("Back to ").count(), 1, "{}", list.body);
+    }
+}
+
+#[tokio::test]
+async fn the_agents_are_listed_with_what_each_can_do_now() {
+    let place = Place::new().await;
+    let admin = place.agent(Role::Admin).await;
+    let auditor = place.agent(Role::Auditor).await;
+    let first = place.get("/agents?limit=2", &auditor).await;
+    let names = |page: &Value| {
+        let items = page["items"].as_array().unwrap().iter();
+        items.map(|one| one["name"].clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(names(&first), ["ops-admin", "ops-agent"]);
+    assert_eq!(first["total"], 3);
+    let next = first["next"].as_str().unwrap();
+    let next = format!("/agents?limit=2&after={next}");
+    assert_eq!(names(&place.get(&next, &auditor).await), ["ops-auditor"]);
+
+    let one = place.get("/agents?search=ops+auditor", &auditor).await;
+    let one = &one["items"][0];
+    assert_eq!(
+        (&one["role"], &one["keys_that_work"]),
+        (&json!("auditor"), &json!(1))
+    );
+    assert_eq!(one["made_by"]["kind"], "operator");
+    assert_eq!(
+        (&one["key"]["does"], &one["key"]["state"]),
+        (&json!("auditor"), &json!("works"))
+    );
+    assert!(one["key"]["expires_at"].is_string() && one["ended_at"].is_null());
+
+    let ended = place
+        .ask(Method::DELETE, "/agents/ops-auditor", None, &admin)
+        .await;
+    assert_eq!(ended.status, 200, "{}", ended.body);
+    assert_eq!(
+        names(&place.get("/agents", &admin).await),
+        ["ops-admin", "ops-agent"]
+    );
+    let all = place.get("/agents?ended=true&search=auditor", &admin).await;
+    let one = &all["items"][0];
+    assert!(
+        one["ended_at"].is_string() && one["key"]["does"].is_null(),
+        "{one}"
+    );
+    assert_eq!(
+        (&one["keys_that_work"], &one["key"]["state"]),
+        (&json!(0), &json!("ended"))
+    );
+    let alone = format!("/agents/{}", one["id"].as_str().unwrap());
+    let alone = place.get(&alone, &admin).await;
+    assert_eq!(
+        (&alone["key"], &alone["keys"]),
+        (&one["key"], &json!([])),
+        "{alone}"
+    );
+    for wrong in ["/agents?ended=perhaps", "/agents?search=", "/agents?name=x"] {
+        let said = place.ask(Method::GET, wrong, None, &admin).await;
+        assert_eq!(said.status, 422, "{wrong}: {}", said.body);
+    }
 }
 
 /// A key does nothing while the person is disabled whom it goes back to. So the page of what it asked for says that
@@ -632,12 +708,12 @@ async fn whoever_came_by_the_agents_hand_is_not_taken_for_somebody_else() {
     place.server.database.run(sql).await;
     let about_the_other = page_for(stranger).await;
     for part in [
-        "never showed that this address is theirs",
+        ", which nothing here shows to be theirs",
         "which was handed the link and could have joined itself",
         "who had the same name or address and left on",
     ] {
         assert!(about_the_other.contains(part), "{part}: {about_the_other}");
-        assert!(!about_the_real_one.contains(&part[..20]) || part.starts_with("never"));
+        assert!(!about_the_real_one.contains(&part[..20]) || part.contains("nothing here shows"));
     }
     assert_ne!(about_the_other, about_the_real_one);
 }
@@ -1006,8 +1082,8 @@ async fn a_name_with_instructions_in_it_stays_a_name() {
     let asked = place.post(&roles, json!({ "role": "admin" }), &agent).await;
     let says = asked.body["approval"]["says"][0].as_str().unwrap();
     assert!(says.starts_with("Make \"Sam"), "{says}");
-    // A quote in it does not end the name.
-    assert_eq!(says.replace("\\\"", "").matches('"').count(), 2, "{says}");
+    // A quote in it does not end the name: two are of the name, and two of the address.
+    assert_eq!(says.replace("\\\"", "").matches('"').count(), 4, "{says}");
     let mut admin = place.signed_in(place.a.admin.person).await;
     for path in [asked.page(), "/approvals".to_owned()] {
         let page = admin.get(&path).await;
@@ -1020,6 +1096,85 @@ async fn a_name_with_instructions_in_it_stays_a_name() {
     let title = title.split_once("</h1>").unwrap().0;
     assert!(!title.contains("tested by the owners"), "{title}");
     assert!(title.contains("an admin"), "{title}");
+}
+
+/// Whoever answers sees the whole address beside the name, in the question and in what happens, and a name from
+/// before there was a rule without its marks. That an address is shown to be theirs is said only of the one
+/// that they joined with: an admin could try one after the other, or have an agent do it.
+#[tokio::test]
+async fn whom_it_is_about_is_told_by_their_address() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    let (id, person) = (place.a.member.membership, place.a.member.person.as_uuid());
+    let put = async |what: &str| {
+        let sql = format!(
+            "SET session_replication_role = replica; DELETE FROM approvals;
+            UPDATE memberships SET {what} WHERE id = '{id}'"
+        );
+        place.server.database.run(sql).await;
+    };
+    put("name = U&'\\202EKim\\200B Park\\202C', address = 'kim.park@example.com'").await;
+    let shown = format!(
+        "INSERT INTO person_emails (id, person_id, address, verified_at) VALUES
+            (gen_random_uuid(), '{person}', 'kim.park@example.com', now()),
+            (gen_random_uuid(), '{person}', 'elsewhere@example.org', now())"
+    );
+    place.server.database.run(shown).await;
+    let ask = async || {
+        let roles = format!("/people/{id}/roles");
+        place.post(&roles, json!({ "role": "admin" }), &agent).await
+    };
+    let theirs = "nothing here shows to be theirs";
+    let asked = ask().await;
+    let says = asked.body["approval"]["says"].to_string();
+    let who = r#"Make \"Kim Park\" (\"kim.park@example.com\") an admin"#;
+    assert!(says.contains(who) && !says.contains(theirs), "{says}");
+    let mut admin = place.signed_in(place.a.admin.person).await;
+    let page = admin.get(&asked.page()).await;
+    let who = "make &#34;Kim Park&#34; (&#34;kim.park@example.com&#34;) an admin";
+    let (_, title) = page.body.split_once("<h1").unwrap();
+    assert!(
+        title.split_once("</h1>").unwrap().0.contains(who),
+        "{title}"
+    );
+    assert!(
+        admin
+            .get("/approvals")
+            .await
+            .body
+            .contains("(&#34;kim.park@example.com&#34;)")
+    );
+
+    // One that they have elsewhere reads as one that nobody has, whoever wrote it.
+    for address in ["elsewhere@example.org", "nobody@example.org"] {
+        put(&format!("address = '{address}', changed_at = now()")).await;
+        let says = ask().await.body["approval"]["says"].to_string();
+        assert!(says.contains(address) && says.contains(theirs), "{says}");
+    }
+    let changed = json!({ "address": "elsewhere@example.com" });
+    let path = format!("/people/{id}");
+    let asked = place.ask(Method::PATCH, &path, Some(changed), &agent).await;
+    let says = asked.body["approval"]["says"].to_string();
+    assert!(says.contains(theirs), "{says}");
+    // When an agent asks for another address, what is said is of the one from before, and not of the new one.
+    // It is the same for one that they have elsewhere, and whoever never showed the one they joined with is
+    // still doubted.
+    for (before, doubted) in [("kim.park@example.com", false), ("never@example.com", true)] {
+        let mut told = Vec::new();
+        for address in ["someone@example.net", "elsewhere@example.org"] {
+            put(&format!("address = '{before}', changed_at = NULL")).await;
+            let changed = json!({ "address": address });
+            let asked = place.ask(Method::PATCH, &path, Some(changed), &agent).await;
+            let says = asked.body["approval"]["says"].to_string();
+            assert!(says.contains(address) && says.contains(before), "{says}");
+            assert_eq!(says.contains(theirs), doubted, "{says}");
+            told.push(says.replace(address, "the new one"));
+        }
+        assert_eq!(told[0], told[1]);
+    }
+    put("address = 'elsewhere@example.org', back_since = changed_at").await;
+    let says = ask().await.body["approval"]["says"].to_string();
+    assert!(!says.contains(theirs), "{says}");
 }
 
 /// A key renewed is good for the same, and waits like any other.

@@ -8,6 +8,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use askama::Template;
+use askama::filters::HtmlSafeOutput;
 use axum::extract::rejection::{FormRejection, QueryRejection};
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
@@ -17,7 +18,6 @@ use axum::{Extension, Form, Router};
 use hallkeep_core::{
     Accepted, FullySignedIn, Invited, InvitedAs, JustShown, Keeps, MeansVersion, NewMeans,
     NewPasskey, NewPerson, Opens, PersonId, RequestId, Session, SignedInBy, ToJoin, Try,
-    day_and_time,
 };
 use hallkeep_keys::{TokenHash, TokenKind};
 use serde::{Deserialize, Serialize};
@@ -26,12 +26,13 @@ use webauthn_rs::prelude::RegisterPublicKeyCredential;
 
 use crate::hashing::Sets;
 use crate::means::{New, NotFresh, fresh_to_change, new_password, who_is_fresh};
-use crate::pages::{Frame, day, show, show_as};
+use crate::pages::{Frame, show, show_as};
 use crate::problem::{Problem, Told, WrongField};
-use crate::setup::wrong_title;
+use crate::setup::typed_title;
 use crate::sign_in::{Asked, onward, with_cookie};
 use crate::site::{Here, Part};
 use crate::steps::{Answer, Posted, Sent, Step, go};
+use crate::when::{When, day, moment};
 use crate::{App, Storage};
 
 /// Where someone comes back to who had to sign in first.
@@ -126,8 +127,8 @@ impl InvitationPage {
         self.invited.is_known || (self.was_somebody() && !self.is_new)
     }
 
-    fn until(&self) -> String {
-        day_and_time(self.invited.expires_at)
+    fn until(&self) -> When {
+        moment(&self.invited.expires_at)
     }
 }
 
@@ -172,8 +173,8 @@ struct JoinPage {
 }
 
 impl JoinPage {
-    fn until(&self) -> String {
-        day_and_time(self.invited.expires_at)
+    fn until(&self) -> When {
+        moment(&self.invited.expires_at)
     }
 }
 
@@ -197,7 +198,8 @@ struct StopsPage {
 struct Row {
     key: String,
     what: String,
-    more: String,
+    /// Words of ours with days in them, and nothing that somebody typed.
+    more: HtmlSafeOutput<String>,
     /// They have said that it is theirs.
     is_ticked: bool,
 }
@@ -238,7 +240,7 @@ impl Row {
         Self {
             key: one.key(),
             what,
-            more,
+            more: HtmlSafeOutput(more),
             is_ticked: false,
         }
     }
@@ -664,14 +666,10 @@ async fn start<S: Storage>(
         }
         None if invited.is_known => return Err(IS_KNOWN),
         None => {
-            let name = fields.name.trim().to_owned();
-            if let Some(message) = wrong_title(&name) {
-                let name = "name";
-                return Err(Problem::Fields(vec![WrongField {
-                    name,
-                    message: message.into(),
-                }]));
-            }
+            let name = typed_title(&fields.name).map_err(|message| {
+                let (name, message) = ("name", message.into());
+                Problem::Fields(vec![WrongField { name, message }])
+            })?;
             (PersonId::new(), name.clone(), Some(name), Vec::new())
         }
     };
@@ -784,12 +782,12 @@ async fn password<S: Storage>(
     Posted(here, _, typed): Posted<NewNamed>,
 ) -> Result<Response, Problem> {
     let (hash, invited) = with_password(&app, &here, &link).await?;
-    let name = typed.name.trim().to_owned();
+    let name = typed_title(&typed.name);
     let again = |wrong_name, wrong| {
         let page = JoinPasswordPage {
             frame: Frame::of(&here),
             link: link.clone(),
-            name: name.clone(),
+            name: typed.name.trim().to_owned(),
             address: invited.address.clone(),
             invited: invited.clone(),
             wrong_name,
@@ -797,9 +795,10 @@ async fn password<S: Storage>(
         };
         show_as(StatusCode::UNPROCESSABLE_ENTITY, &page)
     };
-    if let Some(message) = wrong_title(&name) {
-        return again(Some(message), None);
-    }
+    let name = match &name {
+        Ok(name) => name.clone(),
+        Err(message) => return again(Some(*message), None),
+    };
     let about = [&*name, &*invited.address, &*invited.to];
     let new = new_password(&app, &here, Sets::Link(hash), typed.password, &about).await?;
     let means = match new {

@@ -261,6 +261,7 @@ fn one_step(is: &mut Setup, step: &Step) {
                     redirect_addresses: new.redirect_addresses,
                     logout_addresses: new.logout_addresses,
                     groups_in_id_token: new.groups_in_id_token,
+                    profile_in_id_token: new.profile_in_id_token,
                     offline_access: new.offline_access,
                     outlasts_sign_out: new.outlasts_sign_out,
                     tell_sign_out_address: new.tell_sign_out_address,

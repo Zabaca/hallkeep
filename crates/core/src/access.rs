@@ -576,6 +576,11 @@ impl Refused {
         }
     }
 
+    /// Whether the app is not there any more. One that is turned off still has an owner.
+    pub fn is_of_removed_app(&self) -> bool {
+        self.reason == Reason::AppOff && self.app_owner.is_none()
+    }
+
     /// Only what the owner of the app can mend itself: that it is off, or not open to whoever came.
     /// Whether somebody belongs to it, or is disabled, is not told this way. Both
     /// refusals name no place, so nothing else tells an organization of them.

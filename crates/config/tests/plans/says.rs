@@ -152,6 +152,7 @@ redirect_addresses = ["https://new.example.com/back"]
 logout_addresses = ["https://new.example.com/bye"]
 pkce_required = false
 groups_in_id_token = true
+profile_in_id_token = true
 offline_access = true
 outlasts_sign_out = true
 tell_sign_out_address = "https://new.example.com/told"
@@ -162,13 +163,13 @@ tell_sign_out_address = "https://new.example.com/told"
         .lines()
         .filter_map(|line| line.split_once(" = "))
         .collect();
-    assert_eq!(expected.len(), 9);
+    assert_eq!(expected.len(), 10);
     for (name, is) in &mut expected {
         *is = is.trim_matches(['[', ']', '"']);
         let one = told[0].changes.iter().find(|one| one.field == *name);
         assert_eq!(one.map(|one| &*one.to), Some(*is), "{name}: {fields:?}");
     }
-    assert_eq!(fields.len(), 9);
+    assert_eq!(fields.len(), 10);
     // All that is wrong with one is told at once.
     let text = "[apps.new]\naccess = [\"stuff\"]";
     let whys = faults(&nothing(), &wanted(text));
@@ -1285,6 +1286,10 @@ fn what_an_app_can_do_no_more_counts_as_taken_away() {
         (
             "groups_in_id_token = true".to_owned(),
             "groups_in_id_token = false".to_owned(),
+        ),
+        (
+            "profile_in_id_token = true".to_owned(),
+            "profile_in_id_token = false".to_owned(),
         ),
         (
             "tell_sign_out_address = \"https://a.example.com/out\"".to_owned(),

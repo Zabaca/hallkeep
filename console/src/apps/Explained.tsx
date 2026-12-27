@@ -31,8 +31,17 @@ const toThem = (of: Explanation, app: string) => {
   return { title: known ? title : of.title, why: own ?? of.why };
 };
 
-/** Notes about what a program can ask next. */
-const LEFT_UNSAID = ["last_sign_in", "not_seen_from_here", "app_turned_away"];
+/** The note on an app that has its tokens and may still not know who came. */
+const UNASKED = "userinfo_not_asked";
+
+/** What to try when such an app says that it does not. It can also be content, so nothing is wrong. */
+export const MayMiss = ({ of }: { of: Explanation }) =>
+  of.notes.some((note) => note.code === UNASKED) ? (
+    <p className="soft small">{words.mayMiss(of.app?.title ?? "")}</p>
+  ) : null;
+
+/** Notes about what a program can ask next, or that are said in other words. */
+const LEFT_UNSAID = ["last_sign_in", "not_seen_from_here", "app_turned_away", UNASKED];
 
 /** The steps that say something to a person. The others only when it stopped there. */
 const TOLD = ["request", "signed_in", "access", "answered", "fetched"];
@@ -201,6 +210,7 @@ export const Explained = ({
             {forPeople(note.detail)}
           </p>
         ))}
+      <MayMiss of={of} />
     </div>
   );
 };

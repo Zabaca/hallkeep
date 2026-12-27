@@ -35,6 +35,8 @@ export class App {
   private settings: Settings | undefined;
   /** While true it does nothing with who is sent back to it, and never comes for the code. */
   deaf = false;
+  /** While true it knows of people only what the ID token says, and never asks userinfo. */
+  asksNothing = false;
   /** Of the last who signed in. */
   private idToken = "";
   private refreshToken = "";
@@ -173,6 +175,7 @@ export class App {
     if (claims.nonce !== begun.nonce) throw new Error("another sign-in's token");
     this.idToken = id_token;
 
+    if (this.asksNothing) return claims.email ? `Hello ${claims.email}` : "No address for you.";
     const headers = { authorization: `Bearer ${access_token}` };
     const told = await (await fetch(userinfo_endpoint, { headers })).json();
     if (told.sub !== claims.sub) throw new Error("someone else's userinfo");

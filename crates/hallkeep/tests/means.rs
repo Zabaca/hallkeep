@@ -1769,8 +1769,16 @@ async fn the_page_has_what_somebody_has_or_can_use() {
         let has = |title: &str| page.body.contains(&format!("<h2>{title}</h2>"));
         let shown = (has("Password"), has("Second step"));
         assert_eq!(shown, (password, step), "{rules} {removed}");
+        // Where a passkey does it alone, the page about a second step leads to one.
+        let step = place.browser.get("/ways-in/second-step").await.body;
+        assert!(step.contains("/passkeys/new\">add a passkey instead</a>"));
         assert!(!page.body.contains("role=\"status\""), "{}", page.body);
     }
+    let no_keys = r#"{"methods":["password"],"second_step":true}"#;
+    place.rules(no_keys).await;
+    let step = place.browser.get("/ways-in/second-step").await;
+    assert_eq!(step.status, 200, "{}", step.body);
+    assert!(!step.body.contains("passkey"), "{}", step.body);
     // What was just done is said, and a name in the address that is none of these says nothing.
     let said = place.browser.get("/ways-in?said=password-set").await;
     // It takes the focus, so that a screen reader speaks it on a page that has just come.
@@ -1995,6 +2003,66 @@ async fn no_form_about_a_way_in_is_taken_from_elsewhere() {
     }
     assert_eq!(place.value(before).await, had);
     assert_eq!(place.value("SELECT count(*) FROM email_codes").await, "0");
+}
+
+/// What somebody only set up is not what they signed in with, whatever it lets them do from then on.
+#[tokio::test]
+async fn the_page_says_what_somebody_signed_in_with_and_not_what_they_set_up_since() {
+    let mut place = Place::with_a_password().await;
+    let says = async |browser: &mut Browser, by: &str| {
+        let page = browser.get("/ways-in").await;
+        let said = between(&page.body, ">Signed in with ", " on ");
+        assert_eq!(said, by, "{}", page.body);
+    };
+    // Whoever set Hallkeep up came in by making their passkey.
+    says(&mut place.browser, "a passkey").await;
+
+    let mut there = place.server.browser();
+    there.sign_in("/sign-in", &mut place.passkey).await;
+    says(&mut there, "a passkey").await;
+    // Once, once more, and then it is removed.
+    for typed in ["seven red kites", "eight green boats"] {
+        let typed = [("password", typed)];
+        let done = there.fill_in("/ways-in/password", &typed).await;
+        assert_eq!(done.onward(), "/ways-in?said=password-set");
+        says(&mut there, "a passkey").await;
+    }
+    let mut other = place.server.browser();
+    other.sign_in("/sign-in", &mut place.passkey).await;
+    let set = [("password", "eight green boats")];
+    other.fill_in("/ways-in/password", &set).await.onward();
+    let form = other.get("/ways-in").await.form_token();
+    let gone = other.submit("/ways-in/password/remove", format!("form={form}"));
+    assert_eq!(gone.await.status, 303);
+    says(&mut other, "a passkey").await;
+    let set = other.fill_in("/ways-in/password", &set).await;
+    assert_eq!(set.onward(), "/ways-in?said=password-set");
+
+    // The other way around, and then with what they had made.
+    place.rules(ONE_STEP).await;
+    let mut there = place.server.browser();
+    let typed = password(&mut there, ROBIN, "eight green boats").await;
+    assert_eq!(typed.onward(), "/");
+    says(&mut there, "your password").await;
+    let mut phone = Passkey::new();
+    let made = json!({ "name": "Phone" });
+    there.make("/passkeys/new", made, &mut phone).await;
+    says(&mut there, "your password").await;
+    let id = "SELECT id FROM passkeys WHERE name = 'Phone'";
+    let remove = format!("/ways-in/passkeys/{}/remove", place.value(id).await);
+    let form = there.get("/ways-in").await.form_token();
+    let gone = there.submit(&remove, format!("form={form}")).await;
+    assert_eq!(gone.status, 303);
+    says(&mut there, "your password").await;
+    // One that an earlier version began has nothing written down.
+    place
+        .run("UPDATE sessions SET opened_by = NULL, opened_at = NULL")
+        .await;
+    says(&mut there, "your password").await;
+    there
+        .sign_in("/sign-in?then=ways-in", &mut place.passkey)
+        .await;
+    says(&mut there, "a passkey").await;
 }
 
 /// Where someone is signed in is on their own page, with the two ways to end it. Another person's
