@@ -7,7 +7,7 @@ Rewritten by the lead at each step. Git wins where they disagree.
 | Ticket | Branch | Worktree | Agent | State |
 |---|---|---|---|---|
 | 17 | merged as 4e2eb62 (PR 36, migration 0015) and 00c9d31 (`agents-list`, PR 101) | none | done | none |
-| 17b | `17b-mcp`, PR 41 (draft) at 77a6e36, migration 0018 | `../hallkeep-wt/17` | cleared by both reviewers at ca74232, then joined with main by hk-b17, with a request that is done by somebody else meanwhile, who may answer, and what the log says. hk-r16-1 looks at what is new; then in on green | review |
+| 17b | `17b-mcp`, PR 41 (draft) at 08f2db2, migrations 0018 and 0039 | `../hallkeep-wt/17` | cleared by both reviewers at ca74232, then joined with main by hk-b17, with a request that is done by somebody else meanwhile, who may answer, and what the log says. hk-r16-1 looks at what is new; then in on green | review |
 | 24b | merged: 26958ba (PR 99), the pages of agents 131bc3c (PR 103 in 112), the fifth journey b7a01ad (PR 105) | none | none | done |
 | 35b | merged as 58ca771 (PR 104, migration 0031) | none | hk-b10b goes on with letters, `fewer-connections` (`../hallkeep-wt/fewer-connections`): the number of connections goes down by itself after a 421, and letters to admins do not go out twice (`docs/later.md`) | building |
 | 26, 26c | all five journeys are on main (b7a01ad); the third fresh look reached all goals and found 14 things ([26c](tickets/26c-third-fresh-look.md)) | `../hallkeep-wt/26c` | hk-b22: `26c-console` now, `26c-approvals` (migration 0041) after 17b | building |
@@ -23,6 +23,8 @@ Rewritten by the lead at each step. Git wins where they disagree.
 | 40a | `40a-large`, from main, migration 0040 (indexes) | `../hallkeep-wt/40a` | hk-b17, while 17b is looked at | building |
 | 44a | `44a-outside`, PR 114 (draft), its shape at 8cb3d5e approved by the lead | `../hallkeep-wt/44a` | hk-bmut builds the steps, the server that lies in twenty ways, a second Hallkeep and a Keycloak; then two reviewers | building |
 | 35a, 35-tried | merged as b6a3bbf (PR 81, with 73) | none | 28 files; 14 of 26 apps can be connected today, ten of them tried in containers with `scripts/try-app` (Gitea, Forgejo, Nextcloud, Immich, Paperless-ngx, Vaultwarden, Portainer, Home Assistant, Grafana, GitLab). 10 wait for SAML, one for 35b, one does not work. The console does not pick them yet (35) | hk-b35 rests |
+
+**Migration numbers,** given out by the lead here and nowhere else. On main: to 0031 and 0038 (0013 stays empty, 0018 is 17b's), and none of them changes any more. Given: 0018 and 0039 to 17b, 0032 to 32b, 0033 to 32c, 0034 to 32e, 0035 to 32f, 0036 to 35c, 0037 to 26b-answer, 0040 to 40a, 0041 to 26c, 0042 to written-addresses. **Next free: 0043.** A higher one may reach main first; each is tried after the others and on a new database.
 
 **Main at 131bc3c** (2026-12-27) is green in all checks and was tested as one: it holds the agents' pages, the list of agents, who asks, what opened a session, one look at all organizations, what a yes brings, and the address in the ID token. Whoever wants to know whether a red is new looks at main's run of 131bc3c or later.
 
