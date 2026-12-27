@@ -1,0 +1,35 @@
+# 26c. What the third fresh look found
+
+**The look (2026-12-27, main at b7a01ad):** somebody new, as the one who runs an office, let an assistant in, answered two of its requests, looked up who allowed what, changed a key that had leaked, and ended the assistant. All seven goals reached with three wrong turns; one half of one was not: a no has no place for its reason. The yes button that says exactly what it does, the request that stands first on the first page, and the plain refusal of the old key were better than expected.
+
+**Outcome:** whoever answers an agent knows what is asked, what it is now, and can say why not; whoever changes a key that leaked ends the old one without being told by anybody.
+
+## `26c-console`, now (hk-b22). The console and the pages alone
+
+| What they saw | What it becomes |
+|---|---|
+| After "Make a new key" nothing says that the old one still works, nor where to end it. Both read "Key made on 27 December"; the question before ending does not say which | When the new key is shown and saved, the next thing on the page is the old one: "The old key still works. When deploy has the new one, end the old one", with the button there. For a key that leaked, one way does both: a new key, and the others end at once. Two keys can be told apart: time as well as day, "the newest", "last used 3 minutes ago"; the question names it in the same words. More than one key that works is not under "Advanced" |
+| How long the key works, and for which apps, stand under "Advanced", below the button | "Works until 26 January 2027" with a way to change it stands in the form, above the button. The apps stay under Advanced, and the line by the button says "for every app" |
+| "Last used today at 09:21" beside an entry of 09:22 | What is stored may be some minutes old. Say it no more exactly than it is known |
+| The search of the log: "admin" finds nothing, although entries say "the role admin", and the hint offers "a word for what happened" | A word that stands in an entry's sentence finds it, or the hint says which words do. It never says "Nothing here is called that" of something that is there |
+| "Robin Vega refused what an agent asked for" | Which agent, and what. Look first at what 17b's log does |
+| "allowed by you", for whoever asks on somebody's behalf | The name, and "(you)" beside it |
+| The headline breaks the address: "ana.duarte@exam / ple.com" | An address breaks before the @ or not at all, and a long question is set smaller. R38 holds: name and address together |
+| "On the word of Robin Vega", "No key that works now was ever used", "The one that does the most works until", three things to copy after an agent is added | Plainer words; the one thing that most people need first and large, the others behind "Other ways" |
+
+## `26c-approvals`, after 17b (hk-b22, looked at by hk-r16-1)
+
+| What they saw | What it becomes |
+|---|---|
+| **A no has no place for a reason**, before or after | A no can have one, up to 500 letters, never asked for. The agent hears it in the answer, by MCP and with `hallkeep approval show`, marked as the words of a person; the log has it. Migration 0041 |
+| **"A password or a code sent by mail is enough", when only the password was allowed** (`crates/api/src/settings.rs`, seen by the lead in the picture) | It names only the ways that count after the change. The same sentence in the plan and in the log |
+| A change of the sign-in rules does not say how it is now, nor what it means for the people here | Now and then side by side, and the count that Settings shows before saving; a link to the settings |
+| "...has the address X, which nothing here shows to be theirs and belongs here since 27 December 2026." | Two sentences, and whether it is a warning: "Nobody has shown yet that this address is Ana's: an admin wrote it. She belongs here since 27 December 2026." |
+| Asked for something that is there already: "The name: Something of this kind ... has this name already" | "There is a group called night-shift already", with its link |
+| An invitation that an agent made waits for a yes, and whoever opens its link before that reads that it "does not work any more" (seen while the trial was rehearsed) | "This invitation is not ready yet. Somebody has to say yes to it first; try the same link later." It names nobody, and a link that is over or was never one is still answered alike |
+
+**Not a finding:** the agent "owner" in the demo is the demo's own.
+
+## Done when
+
+Each row has a test or a journey that fails without it. The journey of the agent goes on to a no with its reason, and to a key that leaked. Then somebody new walks goals 3 and 6 once more.

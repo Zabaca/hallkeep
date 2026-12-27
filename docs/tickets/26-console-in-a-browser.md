@@ -18,11 +18,11 @@ The five journeys pass in three browsers in CI, and the second fresh look finish
 
 ## Result
 
-So far. The fifth journey, an agent's question, waits for 24b. Both fresh looks are done.
+So far. All five journeys are built. Both fresh looks are done, and both were before the pages of agents, so no fresh look has had the agent's question.
 
 **Built**
 
-- *Four journeys* in `tests/browser/journeys`, in Chromium, Firefox and WebKit, at 360 and 1440 px, light and dark, and in Chromium by keyboard alone. They run in their own CI job, `journeys`.
+- *Five journeys* in `tests/browser/journeys`, in Chromium, Firefox and WebKit, at 360 and 1440 px, light and dark, and in Chromium by keyboard alone. They run in their own CI job, `journeys`. In the fifth, an agent is added in the console, asks for something risky with the program, and waits; a person reads the question, signs in again, says yes, and the line in the log names both, which it did not before.
 - *What is said* at each step of the keyboard walks is written to `tests/browser/said`, which CI keeps as `what-is-said`. VoiceOver was not driven: what is in the files is the accessibility tree and what the live regions were given.
 - *What goes wrong on the way* is in `tests/browser/rough.spec.ts`: a change whose answer is lost, two presses on a slow line, two admins, a page that cannot be read again, back after signing out.
 - *A filled Hallkeep to walk through by hand:* `DEMO=1 scripts/test-browser demo.spec.ts --reporter=line`.

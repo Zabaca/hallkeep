@@ -15,6 +15,9 @@ export const words = {
   yourself: "yourself",
   themselves: "themselves",
   and: " and ",
+  /** After what an agent did that waited for a yes, with who gave it. */
+  allowedBy: ", allowed by ",
+  allowedByYou: ", allowed by you",
   /** Why an app did not open, by the API's word for it. */
   reasons: {
     person_disabled: "their sign-in is turned off",
