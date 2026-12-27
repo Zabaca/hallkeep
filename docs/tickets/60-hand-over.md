@@ -35,6 +35,7 @@ The lead adds a line here at each decision that changes what people meet. Each c
 | A program that speaks MCP over HTTP says who it is by a document on its own site; there is no dynamic registration | An older one is started with `hallkeep mcp`, or given a key | 17 |
 | The log, and the report on somebody who left, keep name and address for as long as the log is kept | Nobody can have them removed sooner on request yet; 34 has it as a question | 22, 34 |
 | Right after a letter to a known address Hallkeep is busier for a moment: a trace of whether an address is known, which takes some 1,500 tries for one address on the same machine, where a few are allowed | Mended right after 12 (the worker's own beat); if it is not by the hand-over, it stands here | 12 |
+| An organization is not told whether the address that it shows for somebody is known to be theirs; only the person is, and whoever answers an agent's request about them | An admin who wonders why an app lets somebody in without an address has to ask them | 13, 17, 23 |
 | Without a mail server, somebody who is no owner and lost everything does not come back alone | An admin invites them again | 12 |
 
 ## Done when
