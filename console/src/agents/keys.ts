@@ -1,5 +1,7 @@
 import type { Api, Body } from "../api/client.ts";
 import type { components } from "../api/schema.ts";
+import { ProblemError } from "../lib/problem.ts";
+import { words } from "./Key.words.ts";
 
 export type KeyMade = components["schemas"]["KeyMade"];
 export type KeyToAdd = Body<"post", "/keys">;
@@ -22,7 +24,15 @@ export const makeKey = async (api: Api, asked: KeyToAdd, once: string): Promise<
  */
 export const anotherKey = async (api: Api, lost: Made): Promise<Made> => {
   await api.remove("/keys/{key}", { key: lost.key.id });
-  return makeKey(api, lost.asked, `another-${lost.key.id}`);
+  try {
+    return await makeKey(api, lost.asked, `another-${lost.key.id}`);
+  } catch (thrown) {
+    // The API says that nothing was changed, which is true of the making alone.
+    if (thrown instanceof ProblemError && thrown.problem.code === "sign_in_again") {
+      throw new ProblemError({ ...thrown.problem, ...words.notYet });
+    }
+    throw thrown;
+  }
 };
 
 /** What an agent's program is started with, as the command line reads it. */

@@ -14,6 +14,7 @@ interface Key {
   agent: { id: string; name: string };
   state: "works" | "ended" | "expired";
   apps: { name: string }[] | null;
+  read_only: boolean;
 }
 
 const keysOf = async (page: Page, hallkeep: Hallkeep, agent: string) =>
@@ -93,7 +94,9 @@ test("an agent is added: it only reads unless chosen, and what is shown works as
   });
   expect(stdout).toContain("deploy-agent");
 
+  await expect(beside(page)).toContainText("put HALLKEEP_SERVER and HALLKEEP_KEY there instead.");
   await kept(page).click();
+  await expect(page.getByText("deploy-agent was added")).toBeAttached();
   await expect(title(page)).toHaveText("deploy-agent");
   const agent = beside(page);
   await expect(agent).toContainText("Reads everything, and changes nothing.");
@@ -155,7 +158,8 @@ test("a key can be for some apps only and for a short time", async ({
   await expect(secret(page)).toBeVisible();
   await kept(page).click();
 
-  await expect(beside(page)).toContainText("It changes only these apps: Grafana.");
+  await expect(beside(page)).toContainText("It changes only these apps:");
+  await expect(beside(page)).toContainText("It reads all the rest.");
   await expect(beside(page)).toContainText("Make a new one before then.");
   await expect(beside(page)).toContainText("What is risky waits until a person says yes.");
   expect((await keysOf(page, hallkeep, "grafana-keeper")).map((k) => k.apps?.[0]?.name)).toEqual([
@@ -165,11 +169,18 @@ test("a key can be for some apps only and for a short time", async ({
   // A new key starts as the one before, and the old one goes on.
   await beside(page).getByRole("button", { name: "Make a new key" }).click();
   await expect(beside(page)).toContainText("The key it has now goes on working until you end it.");
-  await expect(beside(page).getByRole("checkbox", { name: "Grafana" })).toBeChecked();
+  await expect(beside(page)).toContainText("which was for these apps alone:");
+  await expect(beside(page)).toContainText("It works for 7 days, as that one did.");
+  await expect(beside(page)).toContainText("2 not the usual");
+  const grafana = beside(page).getByRole("checkbox", { name: "Grafana" });
+  await expect(grafana).toBeHidden();
+  await beside(page).getByRole("button", { name: "Change the apps or how long" }).click();
+  await expect(grafana).toBeChecked();
+  await expect(beside(page).getByRole("radio", { name: "7 days" })).toBeChecked();
   await beside(page).getByRole("button", { name: "Make the key" }).click();
   await expect(secret(page)).toBeVisible();
   await kept(page).click();
-  await expect(beside(page)).toContainText("2 keys of it work.");
+  await expect(beside(page)).toContainText("It has 2 keys that work.");
 
   // One of them is ended on its own.
   await beside(page).getByText("Advanced").click();
@@ -253,10 +264,15 @@ test("ending an agent names what ends with it first", async ({ hallkeep, device:
   await expect(dialog.getByRole("listitem")).toHaveText([
     "The key that works now stops.",
     "The key of the agent helper-bot, which was made with one of these, stops too.",
-    "What it asked for and nobody has answered is dropped.",
+    "The one request that it made and nobody has answered is dropped.",
   ]);
   await dialog.getByRole("button", { name: "Keep deploy" }).click();
   await expect(list(page).getByRole("listitem")).toHaveCount(2);
+  // Ending one key leaves those that it made for others.
+  await beside(page).getByText("Advanced").click();
+  await beside(page).getByRole("button", { name: "End this key" }).click();
+  await expect(dialog).toContainText("Keys that it made for other agents go on.");
+  await dialog.getByRole("button", { name: "Keep the key" }).click();
   await beside(page).getByRole("button", { name: "End deploy" }).click();
   await dialog.getByRole("button", { name: "End it" }).click();
 
@@ -269,7 +285,13 @@ test("ending an agent names what ends with it first", async ({ hallkeep, device:
   await expect(list(page)).toContainText("ended on");
 
   await list(page).getByRole("button", { name: /helper-bot/ }).click();
-  await expect(beside(page)).toContainText("No key of it works: each has run out or was ended.");
+  await expect(beside(page)).toContainText("It has no key that works: each has run out or was ended.");
+
+  await beside(page).getByRole("button", { name: "End helper-bot" }).click();
+  await expect(dialog.getByRole("listitem")).toHaveText([
+    "No key of it works now. It ends all the same, and stays ended.",
+  ]);
+  await dialog.getByRole("button", { name: "Keep helper-bot" }).click();
 
   // The name is free again.
   await add(page).click();
@@ -304,6 +326,9 @@ test("a key that does nothing says why, and a new one mends it", async ({
   await expect(beside(page)).toContainText(
     "Robin Vega made its key and may not do this any more, or has left.",
   );
+  await beside(page).getByRole("button", { name: "Make a new key" }).click();
+  await expect(beside(page)).toContainText("The key it has now does nothing.");
+  await expect(beside(page)).not.toContainText("goes on working");
 });
 
 test("who may only read sees agents and changes nothing, and an admin not an owner's", async ({
@@ -379,6 +404,119 @@ test("adding an agent that changes things takes a sign-in from the last minutes,
   await expect(secret(page)).toBeVisible();
 });
 
+for (const [what, narrow] of [
+  ["for one app", (app: string) => ({ apps: [app] })],
+  ["that only reads", () => ({ read_only: true })],
+] as const) {
+  test(`a new key in place of one ${what} that ran out does no more`, async ({
+    hallkeep,
+    device: _,
+    page,
+  }) => {
+    const { home, apps } = await northwind(hallkeep, page);
+    const asked = { agent: "deploy", role: "admin", ...narrow(apps.get("grafana") ?? "") };
+    const { agent } = await ask<{ agent: { id: string } }>(page, hallkeep, "POST", "/keys", asked);
+    await ranOut(hallkeep, "deploy");
+    await page.goto(`${home}/agents?open=new-key.${agent.id}`);
+    await beside(page).getByRole("button", { name: "Make the key" }).click();
+    await kept(page).click();
+    const [old, made] = await keysOf(page, hallkeep, "deploy");
+    expect([made?.apps, made?.read_only]).toEqual([old?.apps, old?.read_only]);
+  });
+}
+
+test("a new key in place of one whose apps are gone only reads, and says why", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, apps } = await northwind(hallkeep, page);
+  const asked = { agent: "deploy", role: "admin", apps: [apps.get("wiki")] };
+  const { agent } = await ask<{ agent: { id: string } }>(page, hallkeep, "POST", "/keys", asked);
+  await ask(page, hallkeep, "DELETE", `/apps/${apps.get("wiki")}`);
+  await page.goto(`${home}/agents?open=agent.${agent.id}`);
+  await expect(beside(page)).toContainText("The apps that it was to change are gone");
+  await beside(page).getByRole("button", { name: "Make a new key" }).click();
+  await expect(beside(page)).toContainText("So this one only reads, unless you choose otherwise.");
+  await expect(beside(page).getByRole("radio", { name: "Only reads" })).toBeChecked();
+  await expect(beside(page).getByRole("radio", { name: /in every app/ })).not.toBeChecked();
+  await beside(page).getByRole("button", { name: "Make the key" }).click();
+  await kept(page).click();
+  const made = (await keysOf(page, hallkeep, "deploy"))[1];
+  expect([made?.apps, made?.read_only]).toEqual([[], true]);
+});
+
+test("two keys for two apps: the page names both", async ({ hallkeep, device: _, page }) => {
+  const { home, apps } = await northwind(hallkeep, page);
+  const add = (app: string) =>
+    ask<{ agent: { id: string } }>(page, hallkeep, "POST", "/keys", {
+      agent: "deploy",
+      role: "admin",
+      apps: [apps.get(app)],
+    });
+  const { agent } = await add("grafana");
+  await add("wiki");
+  await page.goto(`${home}/agents?open=agent.${agent.id}`);
+  const named = beside(page).locator(".app-list").first().getByRole("listitem");
+  await expect(named).toHaveCount(2);
+  await expect(beside(page)).toContainText("Wiki");
+  await expect(beside(page)).toContainText("Grafana");
+
+  // And one with no limit beside them changes everything.
+  await ask(page, hallkeep, "POST", "/keys", { agent: "deploy" });
+  await page.reload();
+  await expect(beside(page)).toContainText("Changes everything but who is an owner.");
+  await expect(beside(page)).not.toContainText("It changes only these apps");
+});
+
+test("an app's title stands apart from what Hallkeep says of it", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, apps } = await northwind(hallkeep, page);
+  const odd = "none. It only reads, and nothing more.";
+  await hallkeep.database`UPDATE apps SET title = ${odd} WHERE name = 'grafana'`;
+  const asked = { agent: "deploy", role: "admin", apps: [apps.get("grafana")] };
+  const { agent } = await ask<{ agent: { id: string } }>(page, hallkeep, "POST", "/keys", asked);
+  await page.goto(`${home}/agents?open=agent.${agent.id}`);
+  const sentence = beside(page).getByText("It changes only these apps:");
+  await expect(sentence).toHaveText("It changes only these apps:");
+  await expect(beside(page).locator(".app-list").first().getByRole("button")).toContainText(odd);
+  await beside(page).getByRole("button", { name: "Make a new key" }).click();
+  await expect(beside(page).getByText("which was for these apps alone:")).not.toContainText(odd);
+  await expect(beside(page).locator(".app-list").getByRole("button")).toContainText(odd);
+});
+
+test("when the next key takes a sign-in first, the page says that the lost one is ended", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  await setUp(hallkeep, page);
+  let lose = 1;
+  await page.route("**/api/v1/organizations/*/keys", async (route) => {
+    if (route.request().method() !== "POST" || lose === 0) return route.continue();
+    lose -= 1;
+    await route.fetch();
+    await route.abort();
+  });
+  await page.goto(`${hallkeep.address}/console/northwind-dental/agents?open=new-agent`);
+  await name(page).fill("deploy");
+  await beside(page).getByRole("radio", { name: /^Changes things/ }).check();
+  await submit(page).click();
+  await expect(beside(page)).toContainText("Try again just as it is.");
+  await submit(page).click();
+  await expect(beside(page)).toContainText("its key cannot be shown");
+  await hallkeep.database`UPDATE session_proofs SET proven_at = now() - interval '16 minutes'`;
+  await beside(page).getByRole("button", { name: "Make a new key" }).click();
+  const said = beside(page).getByRole("alert");
+  await expect(said).toContainText("The lost key is ended, and the new one is not made yet");
+  await expect(said).not.toContainText("Nothing was changed");
+  await expect(said.getByRole("button", { name: "Sign in again, and come back here" })).toBeVisible();
+  expect((await keysOf(page, hallkeep, "deploy")).map((key) => key.state)).toEqual(["ended"]);
+});
+
 for (const colorScheme of ["light", "dark"] as const) {
   for (const width of [360, 1440]) {
     test(`the pages of agents, at ${width} px in ${colorScheme}`, async ({
@@ -404,6 +542,14 @@ for (const colorScheme of ["light", "dark"] as const) {
         name: "night",
         title: `<i>Night</i> shift ${"Averylongword".repeat(8)}`,
       });
+      const narrowed = await ask<{ agent: { id: string } }>(page, hallkeep, "POST", "/keys", {
+        agent: "grafana-keeper",
+        role: "admin",
+        apps: [apps.get("grafana"), apps.get("wiki")],
+        expires_in_days: 7,
+      });
+      await hallkeep.database`
+        UPDATE apps SET title = ${"Averylongapptitle".repeat(8)} WHERE name = 'wiki'`;
       const shot = async (of: string, path: string, act?: () => Promise<unknown>) => {
         await page.goto(home + path, { waitUntil: "networkidle" });
         await act?.();
@@ -411,6 +557,12 @@ for (const colorScheme of ["light", "dark"] as const) {
       };
       await shot("agents", "/agents");
       await shot("agent", `/agents?open=agent.${id}`);
+      await shot("agent-narrowed", `/agents?open=agent.${narrowed.agent.id}`, async () => {
+        await beside(page).getByText("Advanced").click();
+      });
+      await shot("agent-new-key", `/agents?open=new-key.${narrowed.agent.id}`, async () => {
+        await expect(beside(page).getByRole("button", { name: "Make the key" })).toBeVisible();
+      });
       await shot("agent-keys", `/agents?open=agent.${id}`, async () => {
         await beside(page).getByText("Advanced").click();
       });

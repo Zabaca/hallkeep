@@ -32,6 +32,8 @@ The first looker reached five goals of six, connecting an app half, and 12 of 13
 
 5: the page promises "The answer will be here and with your apps". After a no it is; after a yes nothing says so, and no letter comes. So: a yes is told in both places, with the way into the app, until it was opened or for 7 days; and each answer goes out as one letter to whoever asked. Whoever gets no answer because nobody could say yes is still told nothing (R33), and the letter's time tells nothing that the page does not.
 
+With it, found by reading: `app_opened` says in the log which asked-for things an app was not told. Of an address that an admin changed this answers whether it is one of the person's (R38 asked by another way). Of a changed address the log says the same in both cases; whether the app itself is told is looked at along with it.
+
 ## Borne
 
 - "Opens at its own address": the demo's apps have no address to open. Real ones get it when they are added.

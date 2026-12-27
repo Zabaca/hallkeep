@@ -30,7 +30,7 @@ export const words = {
   apps: "Only these apps",
   appsHelp: "It then changes these apps and nothing else. With none ticked it is not narrowed.",
   days: "How long the key works",
-  day: (n: number) => (n === 365 ? "One year" : `${n} days`),
+  day: (n: number) => (n === 365 ? "One year" : n === 1 ? "1 day" : `${n} days`),
   form: "Add an agent",
   submit: "Add the agent",
   busy: "Adding…",
@@ -38,7 +38,29 @@ export const words = {
   newSubmit: "Make the key",
   newBusy: "Making…",
   /** Of a new key for an agent that has one. */
-  old: "The key it has now goes on working until you end it. End it once the new one is in place.",
+  old: (n: number) =>
+    n === 1
+      ? "The key it has now goes on working until you end it. End it once the new one is in place."
+      : "The keys it has now go on working until you end them. End them once the new one is in place.",
+  idle: (n: number) =>
+    n === 1
+      ? "The key it has now does nothing. It stays without effect, and can be ended."
+      : "The keys it has now do nothing. They stay without effect, and can be ended.",
+  /** Where the form starts from, said before anything is pressed. */
+  from: {
+    reads: (date: string) => `Filled in as the key of ${date}, which only reads.`,
+    admin: (date: string) =>
+      `Filled in as the key of ${date}, which was made to change everything but who is an owner.`,
+    owner: (date: string) =>
+      `Filled in as the key of ${date}, which was made to change everything, also who is an owner.`,
+    apps: (date: string) => `Filled in as the key of ${date}, which was for these apps alone:`,
+    gone: (date: string) =>
+      `The apps that the key of ${date} was for are gone. So this one only reads, unless you choose otherwise.`,
+    days: (n: number) => `It works for ${n === 1 ? "1 day" : `${n} days`}, as that one did.`,
+    change: "Change the apps or how long",
+    changeDays: "Change how long",
+  },
+  inEveryApp: "Changes things, in every app unless you choose some under Advanced",
   labels: { name: "Name", may: "What it may do", apps: "Only these apps", days: "How long" },
   label: "key",
   works: (date: string) => `The key works until ${date}.`,
@@ -46,10 +68,18 @@ export const words = {
   line: "line to paste",
   address: "address",
   paste: "Paste this where the agent runs",
-  whoami: "Then “hallkeep whoami” there says who it is.",
+  whoami:
+    "Then “hallkeep whoami” there says who it is. A shell keeps the line in its history: where a file of settings is used, put HALLKEEP_SERVER and HALLKEEP_KEY there instead.",
   api: "A program that asks the API itself finds all of it described at",
   apiLink: "the API description",
   made: (name: string) => `${name} has a new key`,
+  added: (name: string) => `${name} was added`,
+  /** When the key that nobody saw is ended, and the next one takes a sign-in first. */
+  notYet: {
+    title: "The lost key is ended, and the new one is not made yet",
+    detail: "Making it takes a sign-in from the last 15 minutes.",
+    fix: "Sign in again, then open the agent and make it a new key.",
+  },
   above: "Only an owner can make a key for this agent.",
   over: "This agent has ended. Add a new one for the same work.",
 } as const;

@@ -2,7 +2,7 @@ import type { Answer } from "../api/client.ts";
 import { useApi, useOrganization } from "../api/organization.ts";
 import { readAgain, useList, useRead } from "../api/read.ts";
 import { addressIn } from "../app/areas.ts";
-import { Section, Thing } from "../app/Page.tsx";
+import { Handle, Section, Thing } from "../app/Page.tsx";
 import { inASentence, theDate } from "../apps/when.ts";
 import { useOpen } from "../frame/use-open.ts";
 import { Advanced } from "../kit/Advanced.tsx";
@@ -11,6 +11,7 @@ import { Confirm } from "../kit/Confirm.tsx";
 import { Happened } from "../log/Happened.tsx";
 import { inReach } from "../people/roles.ts";
 import { words } from "./Agent.words.ts";
+import { AppList } from "./AppList.tsx";
 import { words as area } from "./area.words.ts";
 import { doing, endsSoon, type Key, lessened, mostOf } from "./does.ts";
 import "./agents.css";
@@ -83,12 +84,12 @@ const Live = ({ agent }: { agent: Shown }) => {
   const may = manages && inReach(organization.role, [agent.role]);
   const own = ownKeys(agent);
   const most = mostOf(own);
-  const does = most === undefined ? "nothing" : doing(most);
+  // Keys of others that were made with these: they go on when one of these is ended.
+  const made = agent.keys.length > own.length;
   return (
     <>
       <Section title={words.may}>
-        <p>{words.does[does]}</p>
-        <Limits of={most} />
+        <May own={own} most={most} />
         <Health own={own} most={most} />
         {!may && <p className="soft">{manages ? words.above : words.only}</p>}
         {may && <NewKeyButton id={agent.id} />}
@@ -98,7 +99,7 @@ const Live = ({ agent }: { agent: Shown }) => {
             <ul className="keys">
               {own.map((key) => (
                 <li key={key.id}>
-                  <OneKey of={key} may={may} />
+                  <OneKey of={key} may={may} made={made} />
                 </li>
               ))}
             </ul>
@@ -119,21 +120,39 @@ const NewKeyButton = ({ id }: { id: string }) => {
   );
 };
 
-/** What narrows it: the apps that it changes, and whether what is risky waits. */
-const Limits = ({ of }: { of: Key | undefined }) => {
+const changesSomething = (key: Key): boolean => ["changes", "all"].includes(doing(key));
+
+/**
+ * What all its keys can do together: the apps of each that changes something, and everything as soon
+ * as one of them has no limit. Then whether what is risky waits.
+ */
+const May = ({ own, most }: { own: readonly Key[]; most: Key | undefined }) => {
   const organization = useOrganization();
   const settings = useRead("", {});
-  if (of === undefined) return null;
-  const does = doing(of);
-  const changes = does === "changes" || does === "all";
+  const changing = own.filter(changesSomething);
+  const unlimited = mostOf(changing.filter((key) => key.apps === null));
+  const apps = [
+    ...new Map(changing.flatMap((key) => key.apps ?? []).map((app) => [app.id, app])).values(),
+  ];
+  const changes = unlimited !== undefined || apps.length > 0;
   const waits = settings.load.state === "ready" ? settings.load.value.agents_need_approval : null;
+  const what = () => {
+    if (unlimited !== undefined) return <p>{words.does[doing(unlimited)]}</p>;
+    if (changing.length === 0) {
+      return <p>{words.does[most === undefined ? "nothing" : doing(most)]}</p>;
+    }
+    if (apps.length === 0) return <p>{words.noApps}</p>;
+    return (
+      <>
+        <p>{words.apps}</p>
+        <AppList of={apps} />
+        <p>{words.rest}</p>
+      </>
+    );
+  };
   return (
     <>
-      {changes && of.apps !== null && (
-        <p>
-          {of.apps.length === 0 ? words.noApps : words.apps(of.apps.map((a) => a.title).join(", "))}
-        </p>
-      )}
+      {what()}
       {changes && waits === true && <p>{words.waits}</p>}
       {changes && waits === false && (
         <p>
@@ -145,10 +164,18 @@ const Limits = ({ of }: { of: Key | undefined }) => {
           )}
         </p>
       )}
-      {lessened(of) && <p>{words.lessened}</p>}
+      {most !== undefined && lessened(most) && <p>{words.lessened}</p>}
     </>
   );
 };
+
+/** Whoever made a key, as the thing it is. */
+const Maker = ({ of }: { of: Key["made_by"] }) =>
+  of.id === null || of.name === null || (of.kind !== "person" && of.kind !== "agent") ? (
+    of.name
+  ) : (
+    <Handle kind={of.kind} id={of.id} name={of.name} />
+  );
 
 /** When it was used and until when it works, or why it does nothing and what to do. */
 const Health = ({ own, most }: { own: readonly Key[]; most: Key | undefined }) => {
@@ -159,14 +186,15 @@ const Health = ({ own, most }: { own: readonly Key[]; most: Key | undefined }) =
     .sort()
     .at(-1);
   if (most === undefined || most.does === null) {
-    const why = () => {
-      if (most === undefined) return words.why.ended;
-      const by = most.made_by.name;
-      return by === null ? words.why.ended : words.why.maker(by);
-    };
     return (
       <>
-        <p>{why()}</p>
+        {most === undefined || most.made_by.name === null ? (
+          <p>{words.why.ended}</p>
+        ) : (
+          <p>
+            <Maker of={most.made_by} /> {words.why.maker}
+          </p>
+        )}
         {!may && <p>{words.why.askAdmin}</p>}
       </>
     );
@@ -187,29 +215,44 @@ const Health = ({ own, most }: { own: readonly Key[]; most: Key | undefined }) =
   );
 };
 
-const OneKey = ({ of, may }: { of: Key; may: boolean }) => {
+const OneKey = ({ of, may, made }: { of: Key; may: boolean; made: boolean }) => {
   const api = useApi();
-  const by = of.made_by.name;
   const line = [
     area.short[doing(of)],
     words.keyLine.ends(theDate(of.expires_at)),
     of.last_used_at === null
       ? words.keyLine.never
       : words.keyLine.used(inASentence(of.last_used_at)),
-    by === null ? words.keyLine.operator : words.keyLine.by(by),
   ].join(" · ");
+  const narrows = !of.read_only && of.role !== "auditor";
   return (
     <div className="stack-tight">
       <div>
         <p>{words.key(theDate(of.created_at))}</p>
         <p className="soft">{line}</p>
+        {of.made_by.name === null ? (
+          <p className="soft">{words.keyLine.operator}</p>
+        ) : (
+          <p className="soft">
+            {words.keyLine.by} <Maker of={of.made_by} />
+          </p>
+        )}
       </div>
+      {narrows && of.apps === null && <p>{words.keyLine.everyApp}</p>}
+      {narrows && of.apps?.length === 0 && <p>{words.keyLine.gone}</p>}
+      {narrows && of.apps !== null && of.apps.length > 0 && (
+        <div>
+          <p>{words.keyLine.apps}</p>
+          <AppList of={of.apps} />
+        </div>
+      )}
       {may && (
         <div className="buttons">
           <Confirm
             trigger={words.endKey.trigger}
             title={words.endKey.ask}
             lost={[words.endKey.stops]}
+            note={made ? words.endKey.others : undefined}
             no={words.endKey.no}
             yes={{
               label: words.endKey.yes,
@@ -229,14 +272,24 @@ const OneKey = ({ of, may }: { of: Key; may: boolean }) => {
 /** What ends with it, named before it does. */
 const End = ({ agent }: { agent: Shown }) => {
   const api = useApi();
+  const asked = useRead("/approvals", {}, { waiting: true });
   const others = Map.groupBy(
     agent.keys.filter((key) => key.agent.id !== agent.id),
     (key) => key.agent.name,
   );
+  // Its own, and those asked with a key that ends with it. Where they cannot all be counted, none is
+  // named.
+  const requests = () => {
+    if (asked.load.state !== "ready" || asked.load.value.next !== null) return [words.end.whatever];
+    const dropped = asked.load.value.items.filter(
+      (one) => one.agent.id === agent.id || agent.keys.some((key) => key.id === one.key),
+    ).length;
+    return dropped === 0 ? [] : [words.end.requests(dropped)];
+  };
   const lost = [
     words.end.own(ownKeys(agent).length),
     ...[...others].map(([name, keys]) => words.end.other(name, keys.length)),
-    words.end.requests,
+    ...requests(),
   ];
   return (
     <Section title={words.end.title}>

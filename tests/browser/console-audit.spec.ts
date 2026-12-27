@@ -237,7 +237,12 @@ test("on a phone nothing of the log or of a form moves once a finger can press i
     await expect(pressed).toHaveCSS("pointer-events", "auto");
     const at = await pressed.boundingBox();
     await page.waitForLoadState("networkidle");
-    expect(await pressed.boundingBox(), path).toEqual(at);
+    // Not to the last digit: a page that slides in can be a fraction of a pixel from its place.
+    const now = await pressed.boundingBox();
+    for (const side of ["x", "y", "width", "height"] as const) {
+      const moved = Math.abs((now?.[side] ?? Number.NaN) - (at?.[side] ?? Number.NaN));
+      expect(moved, `${path}, ${side}`).toBeLessThan(1);
+    }
     await page.unrouteAll({ behavior: "wait" });
   }
 });

@@ -91,15 +91,20 @@ Not kept: what is typed to search, and a tick that confirms a loss, which is giv
 ## Result of 24b: agents
 
 - **The list** has every agent by name, with what it may do now, when it was last used and when its key ends. One that does nothing at the moment says so. The server finds by name and gives 50 at a time; ended ones are shown on asking.
-- **One agent:** what it did comes first (the last five entries of the log, and the way to all of them), then what it may do, the apps that narrow it, whether what is risky waits, and why it does nothing when it does, with what to do. Its keys are behind Advanced, each with the button that ends it.
+- **One agent:** what it did comes first (the last five entries of the log, and the way to all of them), then what all its keys can do together, whether what is risky waits, and why it does nothing when it does, with what to do. Its keys are behind Advanced, each with the apps it is for and the button that ends it.
+- **An app's title stands in no sentence of Hallkeep's.** Whoever runs an app can give it any title, an agent too, so apps stand one to a line, each as a handle.
+- **A new key starts as the one it stands for,** also when that one no longer works: its apps, whether it only reads, how long it was made to work. The form says which key that is before anything is pressed. Where the apps of that key are gone, "Only reads" is chosen; every app only by somebody's choice.
 - **Add an agent** asks a name and what it may do, "Only reads" preselected. It ends with the key once, one line to paste where the agent runs (`export HALLKEEP_SERVER=... HALLKEEP_KEY=...`, tried as pasted), the server's address and the description of the API. Behind Advanced: only these apps, and for how long.
 - **A lost answer with the key:** "Make a new key" ends the lost key before it makes another, so no two work, also when that answer is lost too.
 - **A name that an agent has** is refused. The API would have given that agent another key, which is not what "Add" says.
-- **End this agent** lists the keys that stop, those of other agents that were made with them too, and says that what it asked for is dropped.
+- **End this agent** lists the keys that stop, those of other agents that were made with them too, and how many requests are dropped, when any wait.
+- **End this key** says that keys which the agent made for others go on, when there are some.
 - Whoever may only read sees agents and changes nothing. An owner's agent is changed by an owner only.
 
 What an agent wrote stands on these pages only as names of things, each as a handle. Its words about a request are on the request's page and on Home.
 
-Changed outside `console/src/agents`: what stands beside a secret that is shown once (`kit/SecretOnce.tsx`, `save/`), what `Advanced` says when it holds no settings, and `save/kept.ts` for the look at the name.
+Changed outside `console/src/agents`: what stands beside a secret that is shown once (`kit/SecretOnce.tsx`, `save/`), what `Advanced` says when it holds no settings, a note in `Confirm`, and `save/kept.ts` for the look at the name.
+
+The key that a new one starts as is read from the list of agents, found by name. When `GET /agents/{agent}` gives it, that is one read less.
 
 No line for programs that speak MCP: 17b is not on main.

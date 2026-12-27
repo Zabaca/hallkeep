@@ -563,6 +563,69 @@ test("while it is not known who is signed in, that is shown", async ({
   await expect(page.locator(".log li").first()).toBeVisible();
 });
 
+test("the list under the line stays while the page under it moves", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  for (const [width, height] of [
+    [1440, 700],
+    [390, 640],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    // Home is still filling while somebody types.
+    let letGo = () => {};
+    const held = new Promise<void>((done) => {
+      letGo = done;
+    });
+    const lists = /\/api\/v1\/.*\/(audit-log\?limit=|access-requests\?)/;
+    await page.route(lists, async (route) => {
+      await held;
+      await route.fallback();
+    });
+    await page.goto(home);
+    const line = page.getByRole("combobox");
+    await line.fill("grafana");
+    const option = page.getByRole("option", { name: /^Grafana/ });
+    await expect(option).toBeVisible();
+    letGo();
+    await expect(page.locator(".log li").first()).toBeAttached();
+    await expect(option).toBeVisible();
+
+    /** How far the list is from the field, at whichever side of it it opened. */
+    const apart = () =>
+      page.evaluate(() => {
+        const field = document.querySelector(".find-box")?.getBoundingClientRect();
+        const list = document.querySelector(".found")?.getBoundingClientRect();
+        if (field === undefined || list === undefined) return "no list";
+        return Math.round(Math.max(list.top - field.bottom, field.top - list.bottom));
+      });
+    for (const scrolled of [120, 40]) {
+      await page.evaluate((to) => window.scrollTo(0, to), scrolled);
+      await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(scrolled);
+      // The list closed here: the page had moved, and nothing opened it again.
+      await expect(option).toBeVisible();
+      await expect.poll(apart, `beside the field, ${width} wide`).toBe(6);
+    }
+    // Who closes it has closed it: the page moving does not bring it back.
+    await page.keyboard.press("Escape");
+    await expect(option).toHaveCount(0);
+    await page.evaluate(() => window.scrollTo(0, 80));
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(80);
+    await expect(option).toHaveCount(0);
+    await line.fill("grafan");
+    await expect(option).toBeVisible();
+    // Elsewhere is the edge of the page, which no list reaches.
+    await page.mouse.click(3, height / 3);
+    await expect(option).toHaveCount(0);
+    await page.evaluate(() => window.scrollTo(0, 120));
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(120);
+    await expect(option).toHaveCount(0);
+    await page.unroute(lists);
+  }
+});
+
 test("the line shows what it found when a part of it failed, and says which", async ({
   hallkeep,
   device: _,

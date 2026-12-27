@@ -11,7 +11,9 @@ export const words = {
     changes: "Changes everything but who is an owner.",
     all: "Changes everything, also who is an owner.",
   },
-  apps: (apps: string) => `It changes only these apps: ${apps}. It reads all the rest.`,
+  /** The apps stand after it, each by itself: an app's title is not Hallkeep's to say. */
+  apps: "It changes only these apps:",
+  rest: "It reads all the rest.",
   noApps:
     "The apps that it was to change are gone, so it changes none. It reads what its role reads.",
   waits: "What is risky waits until a person says yes.",
@@ -20,9 +22,10 @@ export const words = {
   lessened:
     "Its key does less than its role, because whoever made it may do less than before. A new key gets the role back.",
   why: {
-    ended: "No key of it works: each has run out or was ended. Make it a new one.",
-    maker: (who: string) =>
-      `${who} made its key and may not do this any more, or has left. Make a new key: it then acts on your word.`,
+    ended: "It has no key that works: each has run out or was ended. Make it a new one.",
+    /** After the name of whoever made it. */
+    maker:
+      "made its key and may not do this any more, or has left. Make a new key: it then acts on your word.",
     askAdmin: "An admin can make it a new key.",
   },
   used: (when: string) => `Last used ${when}.`,
@@ -30,7 +33,7 @@ export const words = {
   ends: (date: string) => `Its key works until ${date}.`,
   soon: (date: string) => `Its key works until ${date}. Make a new one before then.`,
   several: (n: number, date: string) =>
-    `${n} keys of it work. The one that does the most works until ${date}.`,
+    `It has ${n} keys that work. The one that does the most works until ${date}.`,
   newKey: "Make a new key",
   keys: "Its keys",
   held: (n: number) => (n === 1 ? "1 key" : `${n} keys`),
@@ -40,8 +43,11 @@ export const words = {
     ends: (date: string) => `works until ${date}`,
     used: (when: string) => `last used ${when}`,
     never: "never used",
-    by: (who: string) => `made by ${who}`,
-    operator: "made on the server itself",
+    by: "Made by",
+    operator: "Made on the server itself.",
+    apps: "For these apps alone:",
+    everyApp: "For every app.",
+    gone: "The apps that it was for are gone, so it changes none.",
   },
   end: {
     title: "End this agent",
@@ -58,7 +64,11 @@ export const words = {
       n === 1
         ? `The key of the agent ${name}, which was made with one of these, stops too.`
         : `${n} keys of the agent ${name}, which were made with one of these, stop too.`,
-    requests: "What it asked for and nobody has answered is dropped.",
+    requests: (n: number) =>
+      n === 1
+        ? "The one request that it made and nobody has answered is dropped."
+        : `The ${n} requests that it made and nobody has answered are dropped.`,
+    whatever: "Whatever it has asked for and nobody has answered is dropped.",
     yes: "End it",
     busy: "Ending…",
     no: (name: string) => `Keep ${name}`,
@@ -67,6 +77,7 @@ export const words = {
     trigger: "End this key",
     ask: "End this key?",
     stops: "Whatever uses this key can do nothing from now on.",
+    others: "Keys that it made for other agents go on. To stop those too, end the agent.",
     yes: "End the key",
     busy: "Ending…",
     no: "Keep the key",
