@@ -53,6 +53,7 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | **Before the first real mail server:** `HALLKEEP_LETTERS_AT_ONCE` does not count the letters of the common loop (invitations, letters to admins) | With 900 letters to admins the mail server saw up to 113 connections at once; one that takes few would turn some away, codes among them (not tried) | PR 62 |
 | A copy of the program that stands still while it gives turns holds up the letters of all copies for 5 s | Rare, and it ends by itself | PR 62 |
 | Behind one address (an office, a proxy that is not named) somebody who asks for 450 codes holds up their neighbours' for 18 s, after 500 the answer is 429 for them too | Others are not touched; name the proxy | PR 62 |
+| A key made at the machine asks for the recovery of the only owner: it is told that it waits, and nobody may say yes | It is over after a day; `hallkeep recover-owner` is the way out, and the answer should say so at once | PR 36 |
 | **Tests** | | |
 | No test notices when `forget_departures` finds its rows with `IN` again | It would be slow by an old count | PR 52 |
 | The source test for `IN` does not see one behind a table's short name (`m.person_id IN (`, in `people.rs`) | A slow statement could come in unnoticed | PR 70 |
