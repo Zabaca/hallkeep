@@ -68,7 +68,7 @@ impl Tx<InOrganization> {
         ))
         .bind(self.organization())
         .bind(page.after.map(AccessId::as_uuid))
-        .bind(rows_of(page))
+        .bind(rows_of(&page))
         .bind(filter.app.map(AppId::as_uuid))
         .bind(filter.person.map(MembershipId::as_uuid))
         .bind(filter.group.map(GroupId::as_uuid))

@@ -1,12 +1,14 @@
 //! What each code, link and change is refused for, and that one of many at once wins.
 
+use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use hallkeep_core::{
-    Attempt, Decision, Failure, Invitations, JustShown, KeyId, Made, Management, NewInvitation,
-    NewKey, NewLink, NewPasskey, Proven, RecoveryNeeds, Role, Sessions, SignInRefusal, SignIns,
-    Try, Whose, Work, decide_access, decide_fully_signed_in, decide_inside, decide_key,
+    Actor, Attempt, Decision, Failure, Invitations, JustShown, KeyId, Made, Maker, Management,
+    MemberKnown, NewInvitation, NewKey, NewLink, NewPasskey, Proven, RecoveryNeeds, Role, Sessions,
+    SignInRefusal, SignIns, Try, Whose, Work, decide_access, decide_fully_signed_in, decide_inside,
+    decide_key,
 };
 use sqlx::{AssertSqlSafe, Executor};
 use time::Duration;
@@ -122,6 +124,8 @@ pub(crate) async fn every_change(walk: &mut Walk<'_>) {
     let job = job(work);
     let done = walk.store.start_recovery(walk.by, member, &job, now());
     walk.did("start_recovery", done.await).await;
+    let done = walk.store.stop_recovery(walk.by, member, now());
+    walk.did("stop_recovery", done.await).await;
 }
 
 fn code(purpose: CodeFor, person: Option<PersonId>) -> MailedCode {
@@ -1157,7 +1161,7 @@ async fn whoever_asked_once_has_one_link_that_works() {
     let whom = to(asked).await.unwrap();
     let add = async |link, job| {
         let kept = store.add_link_to_send(link, &whom, None, job, now()).await;
-        assert_eq!(kept, Ok(()));
+        assert_eq!(kept, Ok(true));
     };
     let sent = async |link| {
         let noted = store.link_was_sent(link, whom.person, now()).await;
@@ -1453,7 +1457,7 @@ async fn nobody_gets_a_link_whom_there_is_none_for() {
         let kept = store
             .add_link_to_send(link, &to, None, JobId::new(), now())
             .await;
-        assert_eq!(kept, Ok(()));
+        assert_eq!(kept, Ok(true));
         // Whoever has the letter before the mail server has said so gets in with it.
         let works = store.recovering(link, BROWSER, now()).await.unwrap();
         assert!(works.is_some());
@@ -1528,6 +1532,274 @@ async fn an_admin_starts_a_recovery_and_only_for_their_own() {
     let log = "SELECT count(*) || ' ' || min(details -> 'member' ->> 'name') FROM audit_log
         WHERE kind = 'recovery_started'";
     assert_eq!(fixture.database.value(log).await, "1 member");
+}
+
+/// Whether the letter waits or is there already. What the person asked for themselves and what another
+/// organization started is not this one's to stop, and the answer does not tell of either.
+#[tokio::test]
+async fn what_an_organization_started_is_stopped_by_it_and_nothing_else_is() {
+    let fixture = Fixture::create().await;
+    let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+    let member = a.shared.membership;
+    let by = acting(store, a, &a.admin).await;
+    let recovery = |side: &Side| {
+        job(Work::SendRecovery {
+            started: Some(started(side, side.shared.membership)),
+        })
+    };
+    let (ours, theirs) = (recovery(a), recovery(b));
+    store
+        .start_recovery(&by, member, &ours, now())
+        .await
+        .unwrap();
+    let by_b = acting(store, b, &b.admin).await;
+    let other = b.shared.membership;
+    store
+        .start_recovery(&by_b, other, &theirs, now())
+        .await
+        .unwrap();
+    let keep = async |link: u8, side: Option<&Side>, job: &NewJob| {
+        let from = side.map(|side| started(side, side.shared.membership));
+        let address = side.is_none().then_some(SHARED);
+        let to = store.to_recover(address, from, job.id, now()).await;
+        let from = side.map(|side| side.organization);
+        let to = to.unwrap().unwrap();
+        store
+            .add_link_to_send([link; 32], &to, from, job.id, now())
+            .await
+    };
+    let own = job(Work::SendRecovery { started: None });
+    for (link, side, job) in [(1, Some(a), &ours), (2, Some(b), &theirs), (3, None, &own)] {
+        assert_eq!(keep(link, side, job).await, Ok(true));
+    }
+    let works = async |link: u8| {
+        let found = store.recovering([link; 32], BROWSER, now()).await;
+        found.unwrap().is_some()
+    };
+    let under_way = async || {
+        let known = store.person_known(&by, member, now()).await.unwrap();
+        known
+            .recovery
+            .map(|recovery| (recovery.by, recovery.until - recovery.started_at))
+    };
+    let noted = async || {
+        let noted = "SELECT count(*) FROM audit_log WHERE kind = 'recovery_stopped'";
+        fixture.database.value(noted).await
+    };
+    let admin = by.actor();
+    let (by_whom, lasts) = under_way().await.unwrap();
+    assert!(matches!((by_whom, admin), (Maker::Person(who), Actor::Person(id)) if who.id == id));
+    assert_eq!(lasts, LINK_LASTS);
+    for _ in 0..2 {
+        assert_eq!(store.stop_recovery(&by, member, now()).await, Ok(()));
+        assert_eq!(under_way().await, None);
+        assert_eq!(
+            [works(1).await, works(2).await, works(3).await],
+            [false, true, true]
+        );
+        // There was nothing the second time.
+        assert_eq!(noted().await, "1");
+    }
+    let waiting = "SELECT string_agg(data #>> '{started,organization}', ' ') FROM jobs
+        WHERE kind = 'send_recovery' AND done_at IS NULL";
+    assert_eq!(
+        fixture.database.value(waiting).await,
+        b.organization.to_string()
+    );
+    // Whoever was about to send it finds that they are not to.
+    assert_eq!(keep(4, Some(a), &ours).await, Ok(false));
+    assert!(!works(4).await);
+    // It can be started anew.
+    store
+        .start_recovery(&by, member, &recovery(a), now())
+        .await
+        .unwrap();
+    assert!(under_way().await.is_some());
+    // The database has a clock of its own, which can be a little ahead.
+    assert_eq!(
+        store
+            .person_known(&by, member, now() + LINK_LASTS + Duration::MINUTE)
+            .await
+            .unwrap()
+            .recovery,
+        None
+    );
+    // The mail server said "later" for the last time a minute before the day was over, and is asked again two
+    // hours after that. The link in that letter works, so its end is written down.
+    let late = recovery(a);
+    store
+        .start_recovery(&by, member, &late, now())
+        .await
+        .unwrap();
+    let sent = now() + Duration::hours(26) - Duration::MINUTE;
+    let to = store.to_recover(None, Some(started(a, member)), late.id, sent);
+    let to = to.await.unwrap().unwrap();
+    let kept = store.add_link_to_send([5; 32], &to, Some(a.organization), late.id, sent);
+    assert_eq!(kept.await, Ok(true));
+    let stopped = sent + LINK_LASTS / 2;
+    for works in [true, false] {
+        let found = store.recovering([5; 32], BROWSER, stopped).await;
+        assert_eq!(found.unwrap().is_some(), works);
+        assert_eq!(store.stop_recovery(&by, member, stopped).await, Ok(()));
+        assert_eq!(noted().await, "2");
+    }
+    // Of what was started two days ago it is not written down.
+    store
+        .start_recovery(&by, member, &recovery(a), now())
+        .await
+        .unwrap();
+    let days = Duration::days(2);
+    for (later, notes) in [
+        (days + Duration::MINUTE, "2"),
+        (days - Duration::MINUTE, "3"),
+    ] {
+        let stopped = store.stop_recovery(&by, member, now() + later).await;
+        assert_eq!(stopped, Ok(()));
+        assert_eq!(noted().await, notes, "{later}");
+    }
+    assert_eq!(
+        store.stop_recovery(&by, other, now()).await,
+        Err(missing(Thing::Person))
+    );
+}
+
+/// A link is being kept while the recovery is stopped. Each of the two is held where the other could pass it,
+/// until that one waits as well or is done, and whichever is first, the link does not work afterwards.
+#[tokio::test]
+async fn no_link_slips_past_the_end_of_its_recovery() {
+    let fixture = Fixture::create().await;
+    let (store, a) = (patient(&fixture.store), &fixture.a);
+    let by = acting(&store, a, &a.admin).await;
+    let member = a.member.membership;
+    let from = started(a, member);
+    let holds = "CREATE FUNCTION public.held() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+            PERFORM pg_advisory_xact_lock_shared(18);
+            RETURN NEW;
+        END $$";
+    fixture.database.run(holds).await;
+    let mut holder = fixture.database.superuser().await;
+    for (link, held) in [(1, "INSERT"), (2, "UPDATE")] {
+        let job = job(Work::SendRecovery {
+            started: Some(from),
+        });
+        store
+            .start_recovery(&by, member, &job, now())
+            .await
+            .unwrap();
+        let to = store.to_recover(None, Some(from), job.id, now()).await;
+        let to = to.unwrap().unwrap();
+        let hold = format!(
+            "CREATE TRIGGER held BEFORE {held} ON hallkeep.recovery_links
+                FOR EACH STATEMENT EXECUTE FUNCTION public.held()"
+        );
+        fixture.database.run(hold).await;
+        holder.execute("SELECT pg_advisory_lock(18)").await.unwrap();
+        let keep = async || {
+            let from = Some(a.organization);
+            let kept = store.add_link_to_send([link; 32], &to, from, job.id, now());
+            kept.await.unwrap()
+        };
+        let stop = async || {
+            let stopped = store.stop_recovery(&by, member, now()).await;
+            stopped.unwrap();
+        };
+        let is_done = Cell::new(false);
+        let mut goes_on = async || {
+            fixture.database.until_waiting(2, || is_done.get()).await;
+            holder
+                .execute("SELECT pg_advisory_unlock(18)")
+                .await
+                .unwrap();
+        };
+        let is_kept = if held == "INSERT" {
+            let second = async {
+                fixture.database.until_one_waits().await;
+                stop().await;
+                is_done.set(true);
+            };
+            tokio::join!(keep(), second, goes_on()).0
+        } else {
+            let second = async {
+                fixture.database.until_one_waits().await;
+                let is_kept = keep().await;
+                is_done.set(true);
+                is_kept
+            };
+            tokio::join!(stop(), second, goes_on()).1
+        };
+        assert_eq!(is_kept, held == "INSERT");
+        let found = store.recovering([link; 32], BROWSER, now()).await;
+        assert_eq!(found.unwrap(), None, "{held}");
+        fixture
+            .database
+            .run("DROP TRIGGER held ON hallkeep.recovery_links")
+            .await;
+    }
+}
+
+/// Refusal R19. Whoever may start one may stop it, and the person themselves may too.
+#[tokio::test]
+async fn nobody_stops_the_recovery_of_someone_with_more_to_say() {
+    let fixture = Fixture::create().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let is_now = async |membership: MembershipId, role: &str| {
+        let sql = format!(
+            "DELETE FROM membership_roles WHERE membership_id = '{membership}';
+            INSERT INTO membership_roles (organization_id, membership_id, role_id)
+            SELECT organization_id, '{membership}', id FROM roles
+            WHERE organization_id = '{}' AND key = '{role}'",
+            a.organization
+        );
+        fixture.database.run(sql).await;
+    };
+    let (one, other) = (a.admin.membership, a.member.membership);
+    let stop = async |member| {
+        let by = acting(store, a, &a.admin).await;
+        store.stop_recovery(&by, member, now()).await
+    };
+    let known = async |member| {
+        let by = acting(store, a, &a.admin).await;
+        store.person_known(&by, member, now()).await
+    };
+    let started = "INSERT INTO audit_log (id, organization_id, actor, kind, details)
+        SELECT gen_random_uuid(), organization_id, 'operator', 'recovery_started',
+            jsonb_build_object('member', jsonb_build_object('id', id, 'name', name))
+        FROM memberships";
+    fixture.database.run(started).await;
+    is_now(other, "admin").await;
+    is_now(one, "helper").await;
+    assert_eq!(stop(other).await, Err(NotAllowed::AboveOwnRole.into()));
+    assert_eq!(stop(one).await, Ok(()));
+    // It is seen by whoever may start one.
+    assert!(known(other).await.unwrap().recovery.is_some());
+    is_now(one, "auditor").await;
+    assert_eq!(known(other).await, Ok(MemberKnown::default()));
+    assert_eq!(stop(other).await, Err(NotAllowed::Permission.into()));
+    is_now(one, "admin").await;
+    assert!(known(other).await.unwrap().recovery.is_some());
+    // A key that an owner made has no more to say than its own role.
+    is_now(one, "owner").await;
+    let new = NewKey {
+        agent: "helper".to_owned(),
+        role: Some(Role::Helper),
+        expires_at: now() + Duration::DAY,
+        hash: [1; 32],
+        may_end_sooner: false,
+    };
+    let by = acting(store, a, &a.admin).await;
+    store.add_key(&by, &new, None, now()).await.unwrap();
+    let key = with_key(store, 1).await.unwrap();
+    for (member, done) in [
+        (one, Err(NotAllowed::AboveOwnRole.into())),
+        (a.shared.membership, Ok(())),
+    ] {
+        assert_eq!(store.stop_recovery(&key, member, now()).await, done);
+    }
+    assert_eq!(known(a.ended.membership).await, Ok(MemberKnown::default()));
+    assert_eq!(
+        known(fixture.b.member.membership).await,
+        Ok(MemberKnown::default())
+    );
 }
 
 /// An admin who starts one after another fills somebody's mailbox, and so the operator's mail server gets a

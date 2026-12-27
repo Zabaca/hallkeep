@@ -14,7 +14,7 @@ use crate::caller::failed;
 use crate::description::Shape;
 use crate::people::{Person, listed};
 use crate::problem::Problem;
-use crate::route::{Answer, Call, Route, SEARCH, an_id, page, search};
+use crate::route::{Answer, Call, Route, SEARCH, an_id, page, page_by_name, search};
 use crate::shown::List;
 use crate::{Storage, rules};
 
@@ -81,7 +81,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             "list_group_members",
             "Lists who is in a group.",
             Permission::Read,
-            Shape::list_of::<Person>(),
+            Shape::sorted_list_of::<Person>(),
             members,
         )
         .lists(&[]),
@@ -277,14 +277,14 @@ async fn remove<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
 }
 
 async fn members<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
-    let page = page(&mut call.query, MembershipId::from_uuid);
+    let page = page_by_name(&mut call.query);
     std::mem::take(&mut call.query).done(Some(()))?;
     let group = call.storage.group(&call.by, &wanted(&call)?).await;
     let filter = MemberFilter {
         group: Some(group.map_err(failed)?.id),
         ..MemberFilter::default()
     };
-    let people = call.storage.people(&call.by, &filter, page).await;
+    let people = call.storage.people(&call.by, &filter, &page).await;
     Ok(listed(people.map_err(failed)?))
 }
 

@@ -451,6 +451,10 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "It sends somebody a letter once, and what they do with it is theirs.",
     ),
     (
+        "stop_recovery",
+        "It ends what was started once, and sets nothing.",
+    ),
+    (
         "change_person",
         "What somebody is called and shown with is theirs, and a file finds them by it.",
     ),
@@ -465,5 +469,9 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     ("remove_mail", "As for changing it."),
     ("test_mail", "It sends a letter and sets nothing."),
     ("make_plan", "It is how a file is used."),
+    (
+        "weigh_rules",
+        "It says what a change would do and sets nothing.",
+    ),
     ("apply_plan", "It is how a file is used."),
 ];

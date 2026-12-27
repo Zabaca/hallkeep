@@ -3,11 +3,12 @@
 //! others about the same table.
 
 use hallkeep_core::{
-    AccessId, Acting, Actor, AgentId, App, AppChange, AppId, Entry, EntryFilter, EntryId, Event,
-    Failure, Grant, GrantFilter, Group, GroupId, Holder, Key, KeyId, Listed, MOST_KEYS,
-    MOST_KEYS_OF_AGENT, Made, Management, Member, MemberFilter, MembershipId, Mention, Named,
-    NewApp, NewGroup, NewKey, NotAllowed, ONCE_LASTS, Once, OrganizationFailure, OrganizationId,
-    Page, Permission, PlanFailure, Ref, Role, RoleId, Session, Thing, Through, Whoami, Words,
+    AccessId, Acting, Actor, AgentId, App, AppChange, AppId, ByName, Entry, EntryFilter, EntryId,
+    Event, Failure, Grant, GrantFilter, Group, GroupId, Holder, Key, KeyId, Listed, MOST_KEYS,
+    MOST_KEYS_OF_AGENT, Made, Management, Member, MemberFilter, MemberKnown, MembershipId, Mention,
+    Named, NewApp, NewGroup, NewKey, NotAllowed, ONCE_LASTS, Once, OrganizationFailure,
+    OrganizationId, Page, Permission, PlanFailure, Ref, Role, RoleId, Session, Sorted, Thing,
+    Through, Whoami, Words,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -72,7 +73,7 @@ pub(crate) fn id_and_name<I: Copy>(
 }
 
 /// How many rows to ask for: one more than the page holds, to see whether there are others.
-pub(crate) fn rows_of<I>(page: Page<I>) -> i64 {
+pub(crate) fn rows_of<I>(page: &Page<I>) -> i64 {
     i64::from(page.limit) + 1
 }
 
@@ -85,6 +86,29 @@ pub(crate) fn listed<T>(
     let rows = rows.iter().take(limit.into());
     let items = rows.map(read).collect::<Result<_>>()?;
     Ok(Listed { items, more })
+}
+
+/// The same of a list that is sorted by name, whose rows have what they are sorted by.
+pub(crate) fn sorted<T>(
+    rows: Vec<PgRow>,
+    limit: u16,
+    total: i64,
+    read: impl Fn(&PgRow) -> Result<T>,
+) -> Result<Sorted<T>> {
+    let limit = usize::from(limit);
+    let last = rows.get(..limit).and_then(<[_]>::last);
+    let next = last.filter(|_| rows.len() > limit).map(|row| {
+        Ok::<_, Error>(ByName {
+            name: row.try_get("name_key")?,
+            address: row.try_get("address_key")?,
+            id: row.try_get("id")?,
+        })
+    });
+    Ok(Sorted {
+        next: next.transpose()?,
+        items: rows.iter().take(limit).map(read).collect::<Result<_>>()?,
+        total: total.unsigned_abs(),
+    })
 }
 
 /// Says that whoever asks for a change may make it, judged in its own transaction, and that their
@@ -514,8 +538,8 @@ impl Management for Store {
         &self,
         by: &Acting,
         filter: &MemberFilter,
-        page: Page<MembershipId>,
-    ) -> Result<Listed<Member>> {
+        page: &Page<ByName>,
+    ) -> Result<Sorted<Member>> {
         self.read(by, |mut tx| async move {
             let people = tx.people(filter, page).await?;
             Ok((tx, people))
@@ -527,6 +551,19 @@ impl Management for Store {
         self.read(by, |mut tx| async move {
             let person = tx.person_here(id).await?;
             Ok((tx, person))
+        })
+        .await
+    }
+
+    async fn person_known(
+        &self,
+        by: &Acting,
+        id: MembershipId,
+        now: OffsetDateTime,
+    ) -> Result<MemberKnown> {
+        self.read(by, |mut tx| async move {
+            let known = tx.person_known(by, id, now).await?;
+            Ok((tx, known))
         })
         .await
     }
@@ -911,6 +948,14 @@ impl Management for Store {
         self.read(by, |mut tx| async move {
             let entries = tx.entries(filter, page).await?;
             Ok((tx, entries))
+        })
+        .await
+    }
+
+    async fn entry(&self, by: &Acting, id: EntryId) -> Result<Entry> {
+        self.read(by, |mut tx| async move {
+            let entry = tx.entry(id).await?;
+            Ok((tx, entry))
         })
         .await
     }

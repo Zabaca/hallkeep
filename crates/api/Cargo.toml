@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 axum.workspace = true
+base64.workspace = true
 futures-util.workspace = true
 hallkeep-config.workspace = true
 hallkeep-core.workspace = true

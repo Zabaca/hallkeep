@@ -38,7 +38,9 @@ pub async fn send(with: &With, job: &Job, started: Option<StartedBy>) -> Result<
     let kept = with
         .store
         .add_link_to_send(hash, &to, started_in, job.id, now);
-    kept.await.map_err(NotDone::silence)?;
+    if !kept.await.map_err(NotDone::silence)? {
+        return Ok(());
+    }
     let sent = with.mailer.send(&mail).await;
     // When nobody said whether it was taken, they may have it.
     if matches!(sent, Ok(()) | Err(NotSent::NotConfirmed)) {

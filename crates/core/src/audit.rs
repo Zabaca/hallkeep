@@ -315,6 +315,10 @@ pub enum Event {
     RecoveryStarted {
         member: Named<MembershipId>,
     },
+    /// What was started here before goes no further. Whether there was a link is not in it.
+    RecoveryStopped {
+        member: Named<MembershipId>,
+    },
     /// Someone came back by a recovery link or a recovery code.
     Recovered,
 
@@ -573,7 +577,9 @@ impl Event {
             | Self::FrontCheckEnded { .. }
             | Self::HostFreed { .. }
             // 17
-            | Self::AgentEnded { .. } => true,
+            | Self::AgentEnded { .. }
+            // 12
+            | Self::RecoveryStopped { .. } => true,
             Self::SessionStarted { .. }
             | Self::SessionSteppedUp { .. }
             | Self::SignInRefused { .. }
@@ -673,6 +679,7 @@ impl Event {
         "recovery_codes_removed",
         "signed_out_elsewhere",
         "recovery_started",
+        "recovery_stopped",
         "recovered",
         // 13
         "invitation_made",
@@ -1120,6 +1127,12 @@ mod tests {
                     member: member.clone(),
                 },
                 json!({ "kind": "recovery_started", "member": robin }),
+            ),
+            (
+                Event::RecoveryStopped {
+                    member: member.clone(),
+                },
+                json!({ "kind": "recovery_stopped", "member": robin }),
             ),
             (Event::Recovered, json!({ "kind": "recovered" })),
             // 13

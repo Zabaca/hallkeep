@@ -87,6 +87,22 @@ impl Has {
         self.first_for(rules).is_some()
     }
 
+    /// Whether these rules take the first step of something that they have. The page to sign in offers
+    /// nothing that no rules take, but for a passkey.
+    pub(crate) fn signs_in_with_one_of(&self, rules: &Rules) -> bool {
+        let takes = |method| rules.methods.contains(&method);
+        self.passkeys > 0
+            || (self.has_password() && takes(Method::Password))
+            || (self.gets_codes && takes(Method::EmailCode))
+    }
+
+    /// Whether they could show two things of theirs, which it takes to set up another. See
+    /// [`Has::two_of_theirs`], but for a password that was set a moment ago. Not asked of whoever has a
+    /// second step: with a first one that is taken, they lack nothing.
+    pub(crate) fn shows_two_without_step(&self) -> bool {
+        self.passkeys > 0 || (self.has_password() && self.gets_codes)
+    }
+
     /// Whether they have a password, and an address to type it with.
     fn has_password(&self) -> bool {
         self.password_since.is_some() && self.address
@@ -804,6 +820,16 @@ pub trait Means: Storage {
         by: &Acting,
         member: MembershipId,
         job: &NewJob,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+
+    /// Stops what was started for a member here: no letter goes out any more, and no link of it works. What
+    /// they asked for themselves, or was started in another organization, goes on. Where nothing was started
+    /// here lately, nothing is written to the log.
+    fn stop_recovery(
+        &self,
+        by: &Acting,
+        member: MembershipId,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
