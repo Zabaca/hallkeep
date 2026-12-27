@@ -1,0 +1,68 @@
+{
+  "$schema": "../schema.json",
+  "name": "paperless-ngx",
+  "title": "Paperless-ngx",
+  "plan": { "single_sign_on": "free", "from": ["advanced", "license"] },
+  "blanks": [
+    {
+      "name": "app_url",
+      "title": "Paperless-ngx's address",
+      "find": "The address at which you open Paperless-ngx, without a slash at the end.",
+      "example": "https://paperless.example.com"
+    }
+  ],
+  "connections": [
+    {
+      "type": "oidc",
+      "hallkeep": "ready",
+      "pkce": "setting",
+      "add": {
+        "redirect_addresses": ["{app_url}/accounts/oidc/hallkeep/login/callback/"],
+        "public": false,
+        "pkce_required": true
+      },
+      "where": { "text": "Variables of the environment of Paperless-ngx." },
+      "settings": [
+        { "field": "PAPERLESS_URL", "value": "{app_url}" },
+        { "field": "PAPERLESS_APPS", "value": "allauth.socialaccount.providers.openid_connect" },
+        {
+          "field": "PAPERLESS_SOCIALACCOUNT_PROVIDERS",
+          "value": "{\"openid_connect\": {\"APPS\": [{\"provider_id\": \"hallkeep\", \"name\": \"Hallkeep\", \"client_id\": \"{client_id}\", \"secret\": \"{client_secret}\", \"settings\": {\"server_url\": \"{discovery_address}\", \"oauth_pkce_enabled\": true}}]}}",
+          "note": "The provider_id stands in the redirect address: change both or neither."
+        },
+        { "field": "PAPERLESS_SOCIAL_AUTO_SIGNUP", "value": "true", "optional": true, "note": "Makes the account from what Hallkeep says, without a form to fill in." },
+        { "field": "PAPERLESS_DISABLE_REGULAR_LOGIN", "value": "true", "optional": true, "note": "Only once you have signed in through Hallkeep." }
+      ],
+      "scopes": ["openid", "profile", "email"],
+      "reads": [
+        { "claim": "sub", "for": "Who the account belongs to.", "required": true },
+        { "claim": "email", "for": "The account's address.", "required": false },
+        { "claim": "email_verified", "for": "Whether that address counts as verified.", "required": false },
+        { "claim": "name", "for": "The person's name.", "required": false },
+        { "claim": "preferred_username", "for": "The username of a new account. Hallkeep sends none.", "required": false }
+      ],
+      "roles": "Nobody gets rights from signing in. With PAPERLESS_SOCIAL_ACCOUNT_SYNC_GROUPS set to true, and a SCOPE with groups beside APPS in the JSON, groups of the same name in Paperless-ngx follow Hallkeep's, and PAPERLESS_SOCIAL_ACCOUNT_SYNC_SUPERUSER_GROUP names the group of its admins.",
+      "from": ["advanced", "configuration", "allauth-oidc", "allauth-provider"]
+    }
+  ],
+  "provisioning": { "scim": "unknown" },
+  "notes": [
+    {
+      "text": "Somebody who has an account already signs in with its password first and connects Hallkeep under My Profile.",
+      "from": ["advanced"]
+    },
+    {
+      "text": "Turning off the password form leaves the Django admin's own login and the passwords of the API working.",
+      "from": ["configuration"]
+    }
+  ],
+  "unknown": [{ "what": "Whether Paperless-ngx has SCIM.", "looked": ["advanced", "configuration"] }],
+  "sources": [
+    { "id": "advanced", "url": "https://github.com/paperless-ngx/paperless-ngx/blob/v3.6.3/docs/advanced_usage.md", "read": "2026-12-27" },
+    { "id": "configuration", "url": "https://github.com/paperless-ngx/paperless-ngx/blob/v3.6.3/docs/configuration.md", "read": "2026-12-27" },
+    { "id": "allauth-oidc", "url": "https://github.com/pennersr/django-allauth/blob/65.21.1/docs/socialaccount/providers/openid_connect.rst", "read": "2026-12-27" },
+    { "id": "allauth-provider", "url": "https://github.com/pennersr/django-allauth/blob/65.21.1/allauth/socialaccount/providers/openid_connect/provider.py", "read": "2026-12-27" },
+    { "id": "license", "url": "https://github.com/paperless-ngx/paperless-ngx/blob/v3.6.3/LICENSE", "read": "2026-12-27" }
+  ],
+  "checked": { "kind": "read", "date": "2026-12-27", "version": "3.6.3" }
+}

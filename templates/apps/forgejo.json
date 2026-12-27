@@ -1,0 +1,198 @@
+{
+  "$schema": "../schema.json",
+  "name": "forgejo",
+  "title": "Forgejo",
+  "plan": {
+    "single_sign_on": "free",
+    "from": [
+      "license"
+    ]
+  },
+  "blanks": [
+    {
+      "name": "app_url",
+      "title": "Forgejo's address",
+      "find": "Its ROOT_URL: the address at which you open Forgejo, without a slash at the end.",
+      "example": "https://git.example.com"
+    }
+  ],
+  "connections": [
+    {
+      "type": "oidc",
+      "hallkeep": "ready",
+      "pkce": "never",
+      "add": {
+        "redirect_addresses": [
+          "{app_url}/user/oauth2/hallkeep/callback"
+        ],
+        "public": false,
+        "pkce_required": false
+      },
+      "where": {
+        "text": "Site Administration, a new authentication source of the type OAuth2. The fields that begin with -- are named as `forgejo admin auth add-oauth` has them.",
+        "address": "{app_url}/admin/auths/new"
+      },
+      "settings": [
+        {
+          "field": "Authentication name",
+          "value": "hallkeep",
+          "note": "It stands in the redirect address: change both or neither."
+        },
+        {
+          "field": "OAuth2 provider",
+          "value": "OpenID Connect"
+        },
+        {
+          "field": "Client ID",
+          "value": "{client_id}"
+        },
+        {
+          "field": "Client Secret",
+          "value": "{client_secret}"
+        },
+        {
+          "field": "OpenID Connect Auto Discovery URL",
+          "value": "{discovery_address}"
+        },
+        {
+          "field": "--scopes",
+          "value": "email profile groups",
+          "note": "Give --scopes once for each of the three."
+        },
+        {
+          "field": "--group-claim-name",
+          "value": "groups",
+          "optional": true
+        },
+        {
+          "field": "--admin-group",
+          "value": "git-admins",
+          "optional": true,
+          "note": "The short name of a group of yours whose people are admins here."
+        },
+        {
+          "field": "ENABLE_AUTO_REGISTRATION",
+          "value": "true",
+          "optional": true,
+          "note": "In [oauth2_client] of app.ini. Makes the account at the first sign-in."
+        },
+        {
+          "field": "USERNAME",
+          "value": "email",
+          "note": "In [oauth2_client] of app.ini. It is nickname otherwise, which needs a claim that Hallkeep does not send."
+        }
+      ],
+      "scopes": [
+        "openid",
+        "email",
+        "profile",
+        "groups"
+      ],
+      "reads": [
+        {
+          "claim": "sub",
+          "for": "Who the account belongs to.",
+          "required": true
+        },
+        {
+          "claim": "email",
+          "for": "The address, and with USERNAME = email the username from its part before the @.",
+          "required": true
+        },
+        {
+          "claim": "name",
+          "for": "The person's name.",
+          "required": false
+        },
+        {
+          "claim": "preferred_username",
+          "for": "The username, unless USERNAME says otherwise. Hallkeep sends none.",
+          "required": false
+        },
+        {
+          "claim": "groups",
+          "for": "Admins and teams, when the claim's name is set.",
+          "required": false
+        }
+      ],
+      "roles": "Admins are those whose claim has the value set for administrators. Teams can follow groups too.",
+      "from": [
+        "authentication",
+        "settings",
+        "command-line",
+        "provider",
+        "goth"
+      ]
+    }
+  ],
+  "provisioning": {
+    "scim": "unknown"
+  },
+  "notes": [
+    {
+      "text": "An account that has the same username or address already asks for its password once before the two are joined (ACCOUNT_LINKING = login).",
+      "from": [
+        "settings"
+      ]
+    },
+    {
+      "text": "With USERNAME = email only the part before the @ counts, so two people at different domains can clash.",
+      "from": [
+        "settings"
+      ]
+    }
+  ],
+  "unknown": [
+    {
+      "what": "Whether Forgejo has SCIM. The pages read say nothing of it.",
+      "looked": [
+        "authentication",
+        "settings"
+      ]
+    },
+    {
+      "what": "What the form calls the fields for scopes, group claim and admin group. They are given by the names of the command.",
+      "looked": [
+        "authentication",
+        "command-line"
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "id": "authentication",
+      "url": "https://forgejo.org/docs/latest/user/authentication/oauth2-provider/",
+      "read": "2026-12-27"
+    },
+    {
+      "id": "command-line",
+      "url": "https://forgejo.org/docs/latest/admin/command-line/",
+      "read": "2026-12-27"
+    },
+    {
+      "id": "settings",
+      "url": "https://forgejo.org/docs/latest/admin/config-cheat-sheet/",
+      "read": "2026-12-27"
+    },
+    {
+      "id": "provider",
+      "url": "https://codeberg.org/forgejo/forgejo/raw/tag/v17.0.5/services/auth/source/oauth2/providers_openid.go",
+      "read": "2026-12-27"
+    },
+    {
+      "id": "goth",
+      "url": "https://github.com/markbates/goth/blob/v1.82.0/providers/openidConnect/openidConnect.go",
+      "read": "2026-12-27"
+    },
+    {
+      "id": "license",
+      "url": "https://codeberg.org/forgejo/forgejo/raw/tag/v17.0.5/LICENSE",
+      "read": "2026-12-27"
+    }
+  ],
+  "checked": {
+    "kind": "read",
+    "date": "2026-12-27",
+    "version": "17.0.5"
+  }
+}
