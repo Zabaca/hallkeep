@@ -1379,6 +1379,39 @@ async fn no_form_about_a_way_in_is_taken_from_elsewhere() {
     assert_eq!(place.value("SELECT count(*) FROM email_codes").await, "0");
 }
 
+/// What somebody only set up is not what they signed in with, whatever it lets them do from then on.
+#[tokio::test]
+async fn the_page_says_what_somebody_signed_in_with_and_not_what_they_set_up_since() {
+    let mut place = Place::with_a_password().await;
+    let says = async |browser: &mut Browser, by: &str| {
+        let page = browser.get("/ways-in").await;
+        let said = between(&page.body, ">Signed in with ", " on ");
+        assert_eq!(said, by, "{}", page.body);
+    };
+    // Whoever set Hallkeep up came in by making their passkey.
+    says(&mut place.browser, "a passkey").await;
+
+    let mut there = place.server.browser();
+    there.sign_in("/sign-in", &mut place.passkey).await;
+    says(&mut there, "a passkey").await;
+    let set = [("password", "eight green boats")];
+    let done = there.fill_in("/ways-in/password", &set).await;
+    assert_eq!(done.onward(), "/ways-in?said=password-set");
+    says(&mut there, "a passkey").await;
+
+    // The other way around, and then with what they had made.
+    let mut there = place.server.browser();
+    let typed = password(&mut there, ROBIN, "eight green boats").await;
+    assert_eq!(typed.onward(), "/");
+    says(&mut there, "your password").await;
+    let mut phone = Passkey::new();
+    let made = json!({ "name": "Phone" });
+    there.make("/passkeys/new", made, &mut phone).await;
+    says(&mut there, "your password").await;
+    there.sign_in("/sign-in", &mut phone).await;
+    says(&mut there, "a passkey").await;
+}
+
 /// Where someone is signed in is on their own page, with the two ways to end it. Another person's
 /// session is not there for them, whatever they send.
 #[tokio::test]

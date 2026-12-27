@@ -613,6 +613,7 @@ impl Tx<AsPerson> {
         .await?;
         let has_more = ids.len() as i64 > MOST_LISTED;
         let belongs_to = self.belongs_to().await?;
+        let made = self.ways_made_at().await?;
         let mut sessions = Vec::new();
         for id in ids.into_iter().take(MOST_LISTED as usize) {
             let id = SessionId::from_uuid(id);
@@ -627,7 +628,13 @@ impl Tx<AsPerson> {
                 Proven::SignIn(by) => Some((proof.at, by)),
                 Proven::SecondStep(_) => None,
             });
-            let Some((signed_in_at, signed_in_by)) = signed_in.max_by_key(|(at, _)| *at) else {
+            // Whoever sets a password or makes a passkey has shown it by that, and did not sign in with it.
+            // Where there is nothing else, they came in by making the first: with an invitation, or a link
+            // to get back.
+            let (made, used): (Vec<_>, Vec<_>) = signed_in.partition(|(at, _)| made.contains(at));
+            let latest = used.into_iter().max_by_key(|(at, _)| *at);
+            let first = || made.into_iter().min_by_key(|(at, _)| *at);
+            let Some((signed_in_at, signed_in_by)) = latest.or_else(first) else {
                 continue;
             };
             let seen_in = row.seen_in.iter().map(|seen| seen.last_seen_at);
@@ -642,6 +649,18 @@ impl Tx<AsPerson> {
         }
         self.add_opened_apps(&mut sessions).await?;
         Ok(OwnSessions { sessions, has_more })
+    }
+
+    /// When the person's password was set, and when each of their passkeys was made.
+    async fn ways_made_at(&mut self) -> Result<Vec<OffsetDateTime>> {
+        let made = sqlx::query_scalar(
+            "SELECT changed_at FROM passwords WHERE person_id = $1
+            UNION ALL SELECT created_at FROM passkeys WHERE person_id = $1",
+        )
+        .bind(self.person())
+        .fetch_all(self.connection())
+        .await?;
+        Ok(made)
     }
 
     /// Fills in which apps were opened from each and are still signed in.

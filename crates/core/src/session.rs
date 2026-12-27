@@ -168,7 +168,7 @@ pub struct ToSignOut {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OwnSession {
     pub id: SessionId,
-    /// When they last signed in to it, and by what.
+    /// When they last signed in to it, and by what. Not by what they only set up there.
     pub signed_in_at: OffsetDateTime,
     pub signed_in_by: SignedInBy,
     /// When they were last seen in it, at Hallkeep or in an app behind a front check.
