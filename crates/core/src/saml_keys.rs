@@ -218,13 +218,17 @@ mod tests {
             )
         };
         let one = keys(key(ends_at), None);
+        assert_eq!(one.beside(), None);
         let second = Duration::SECOND;
         assert!(!one.ends_soon(ends_at - SAML_KEY_TOLD_AHEAD - second));
         assert!(one.ends_soon(ends_at - SAML_KEY_TOLD_AHEAD));
         assert!(one.ends_soon(ends_at + second));
         // One that is ready changes nothing until it signs, and one that signed before is no matter.
         let later = ends_at + Duration::days(1000);
-        assert!(keys(key(ends_at), Some(key(later))).ends_soon(ends_at));
+        let next = key(later);
+        let two = keys(key(ends_at), Some(next.clone()));
+        assert_eq!(two.beside(), Some(&next));
+        assert!(two.ends_soon(ends_at));
         assert!(!keys(key(later), Some(key(ends_at))).ends_soon(ends_at));
     }
 

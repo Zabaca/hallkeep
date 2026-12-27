@@ -136,6 +136,8 @@ Built 2026-12-27. Nothing calls it on `main` until 32e, so nobody can have such 
 - **An ended key leaves nothing behind** but its entries in the log. What it signed is good for minutes, and nobody asks us about it later.
 - **`crates/saml-sign-in` begins here and not in 32d,** with the keys alone: the store may not know `keys` or `saml`, and something has to bring the three together.
 
+**Tried:** real keys through the whole of it, also with the rows of two organizations exchanged in the database (`hallkeep` `saml_keys`); 20 at once for the first key and for the next; every mutant of the new files (54, of which 28 do not build and one was left, which has its test now).
+
 **Left**
 
 - The words for the API's four new codes name no address yet, since the routes come with 32e.
