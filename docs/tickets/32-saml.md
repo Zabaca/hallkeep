@@ -64,7 +64,7 @@ Each goes to `main` alone and in this order, after 17. **Nothing can make a SAML
   - **Of people of another organization the admin of the app is told neither name, address nor organization:** only that the name is in use at this app by somebody whom they cannot see, and so cannot be given. `was` does not help there, and an agent does not get it by waiting, also where agents need nobody's yes.
 - **32d:** an agent that adds an app with the id of one that is in use, or gives an app such an id, is told so and waits: requests to the old one that do not say an address stop (`NoApp::Several`).
 - **32d:** a test holds that whoever had an id counts among the people whom a change is about (`Event::changes_people`), and that an owner among them takes an owner.
-- **32d:** a page of ours posts the answer to the app, and the browser holds that page's `form-action` against the app's address, and against wherever the app sends people on to. Tried on 2026-12-27: with the app's address or origin named there, Chromium and WebKit stop as soon as the app leads on to another host, as many do after taking an answer; Firefox goes on. So this one page allows the scheme (`https:`, and `http:` for an app that was registered with it) and is held by other means: it has one form, to the one registered address of this answer, everything in it is escaped, and no other page of ours differs. A browser test begins with a password and not with a passkey, and its app sends people on to another host.
+- **32d:** a page of ours posts the answer to the app, and the browser holds that page's `form-action` against the app's address, and against wherever the app sends people on to. Tried on 2026-12-27 with Playwright's Chromium 161.0.8219.4, Firefox 162.0.1 and WebKit 27.2: with the app's address or origin named there, Chromium and WebKit stop as soon as the app leads on to another host, as many do after taking an answer; Firefox goes on. So this one page allows the scheme (`https:`, and `http:` for an app that was registered with it) and is held by other means: it has one form, to the one registered address of this answer, everything in it is escaped, and no other page of ours differs. A browser test begins with a password and not with a passkey, and its app sends people on to another host.
 - **32d, from 32c:** a person whose address nobody may be told yet is asked for their word at `/address`, like on the way to any other app. `open_by_saml` says so where it says `NoAddress` now, and also when only an attribute needs the address.
 - **32d, from 32c:** an app that knows people by their address opens only for whoever has shown it. So an entry that it was opened tells an admin that much, though it says `not_said` of the address (ADR 0002).
 - **32d:** over about 3,000 groups there is no answer (`TooMuchToSay`): a sentence for the person, and one for the admin that says to send fewer.
@@ -73,6 +73,8 @@ Each goes to `main` alone and in this order, after 17. **Nothing can make a SAML
 - **32e, from 32c:** before it is saved, `saml_sign_in::fits` has to have said yes, and `is_person_id` for a person's id: the store knows neither. The console's `area.words.ts` gets the names of the settings (`saml.*`).
 - **32g, from 32c:** when the names come from another place, whoever has an id from elsewhere keeps it. The page says how many do.
 - **32g, from 32c:** when an id was somebody else's, the store says whose (`saml_person_id_was_taken`). The page shows that sentence before the yes, and sends the change again with `was`.
+- **32g, from 32d:** an id that somebody of another organization has cannot be given (`saml_person_id_elsewhere`), and nobody can give one up for another organization yet. The page of an app that is open to others says so, and what their admins can do gets a way of its own.
+- **32g, from 32d:** `saml_name_refused` counts in the console where `app_refused` does: under a number that somebody quotes, among what lately stopped people at an app, and where it is explained why somebody cannot open it.
 - **32e, from the review of 32b:** the next key is opened before it is let sign, since one that was sealed with a lost ring could be let and then signs nothing. It is opened before the question is asked, not only when the yes comes: until then the approval and the log take the certificate's fingerprint from the row, which nobody has checked against the key, so whoever can write in the database could have the log name another (seen by hk-r11-1; nobody gets in by it). `docs/signing-key.md` names SAML where a ring is lost.
 - **32e, from 32c:** `docs/approval/README.md` says what waits of an app with SAML, and that an id which belonged to somebody waits always. The setting for agents in the console says so too.
 - **32e:** when an agent asks for another SAML key, the log says "asked for an approval (stops sign in)", the raw word, since that sentence expects an app. It names the organization's SAML sign-in instead.
@@ -197,3 +199,33 @@ Built 2026-12-27. Nothing makes such an app on `main` until 32e.
 - **An id or an address of an app has up to 1024 bytes,** where the standard says letters, because one index holds both.
 
 **Tried:** the whole way with a real certificate, through the store and back (`hallkeep` `saml_apps`); 20 answers to one request at once over two copies.
+
+## Result of 32d-1
+
+Built 2026-12-27: the memory of names, and nothing yet of the way in, which is 32d-2. Nothing makes an app with SAML on `main` until 32e.
+
+**What there is**
+
+| | |
+|---|---|
+| `saml_names` | Who was called what at an app, one after the other. Rows are only added. The app and the name are one hash. It has no key and is no secret: whoever reads the table can try addresses |
+| `saml_app_ids` | What each app ever called itself, so that one that is removed and added again is known as the same |
+| At a sign-in | The last who had the name comes in, and nothing is written. A name that nobody had is theirs from then on. Anybody else is not let in (`SamlOpened::AnothersName`), and the log has `saml_name_refused` under the number that they are shown |
+| When an id is set | Everybody who had it is named, and `was` has to name them all. Whoever left with that address counts, also if they never opened the app here. An id that somebody of another organization has is refused, whatever `was` says and whoever asks (`saml_person_id_elsewhere`) |
+| An id that another app has | `saml_id_shared` stands in the log beside the change, and an agent waits for it |
+
+**Decided here**
+
+- **Turns in place of a beginning and an end.** The name is whose turn was the last. So a row never changes, nobody can remove one, and of two at once one gets the turn. When an id is taken away it stays theirs until somebody else is given it.
+- **What an app is told last is written last.** The name counts from the same transaction that lets the person in, so nothing counts as told that was not. If signing fails after that, the name is kept though the app never heard it.
+- **Also whoever is here now with the same address** keeps somebody of another organization from coming under it. The app can know them by it from before Hallkeep.
+- **What somebody is called anyway is not asked about** when an admin gives them that as an id, once they had it last.
+- **Two apps that are there with one id** know their people apart, as two workspaces of one service do. When one of them is removed, what it knew counts for the other where that one has nobody of the name.
+- **The log of another organization** hears that its person was not let in, and not whose the name was. The app's own organization hears nothing of that.
+- **An organization that is removed:** no version removes one. One that does takes along the names of its own apps. Its people keep theirs at the apps of others.
+
+**Tried:** 30 pairs under one new name, and 30 times an admin giving a name to somebody while another comes under it, each over two copies; that a name is found by the index among 20,000; four faults put in by hand, of which two were seen by no test and are now.
+
+**Not checked:** the mutants of the new file, since the machine was busy.
+
+**Left:** somebody of another organization who is not let in has nobody who can give the word: the admins of the app cannot see them, and their own do not have the app. The way for that comes with the one for giving a name up (32g).

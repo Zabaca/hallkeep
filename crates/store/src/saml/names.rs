@@ -646,6 +646,39 @@ mod tests {
         set(moved, me, &[sam]).await.unwrap();
     }
 
+    /// Refusal R44. The same at a sign-in, where the app of before was removed.
+    #[tokio::test]
+    async fn nobody_comes_under_a_name_that_the_app_knew_before_it_was_added_again() {
+        let fixture = shown().await;
+        let (store, a, me) = (&fixture.store, &fixture.a, &fixture.a.member);
+        let address = name(opened(store, a.app, me).await);
+        let gone = AppId::new();
+        let was_there = format!(
+            "DELETE FROM saml_names;
+            INSERT INTO saml_app_ids (organization_id, entity_id, app_id)
+            SELECT organization_id, entity_id, '{gone}' FROM saml_connections WHERE app_id = '{}'",
+            a.app
+        );
+        fixture.database.run(was_there).await;
+        // First theirs, and then somebody else's by a word.
+        remember(&fixture, a, gone, &address, 1, me).await;
+        remember(&fixture, a, gone, &address, 2, &a.admin).await;
+        let refused = opened(store, a.app, me).await;
+        assert_eq!(refused, SamlOpened::AnothersName);
+        let logged = last_refused(&fixture).await;
+        let (here, whose) = (a.organization, a.admin.membership);
+        assert_eq!(logged, format!("{here} r-1 false {whose}"));
+
+        // Whoever had it last there has it here.
+        remember(&fixture, a, gone, &address, 3, me).await;
+        assert_eq!(name(opened(store, a.app, me).await), address);
+        let own = format!(
+            "SELECT count(*)::text FROM saml_names WHERE app_id = '{}'",
+            a.app
+        );
+        assert_eq!(fixture.database.value(own).await, "1");
+    }
+
     /// Refusal R26. Requests that say no address stop for the one that has the id already.
     #[tokio::test]
     async fn an_agent_waits_before_an_app_gets_the_id_of_another() {

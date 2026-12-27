@@ -705,7 +705,9 @@ pub fn did(event: &Event) -> String {
             let at = one.as_ref().map(|one| format!(" at {}", app(one)));
             let did = match what.as_str() {
                 // Each of them was looked at, and has no entry of its own.
-                "app_request" | "app_refused" => format!("counted {count} more refusals"),
+                "app_request" | "app_refused" | "saml_name" => {
+                    format!("counted {count} more refusals")
+                }
                 _ => format!("did not look at {count} tries"),
             };
             let what = what.replace('_', " ");
