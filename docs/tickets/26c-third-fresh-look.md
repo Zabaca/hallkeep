@@ -32,3 +32,15 @@
 ## Done when
 
 Each row has a test or a journey that fails without it. The journey of the agent goes on to a no with its reason, and to a key that leaked. Then somebody new walks goals 3 and 6 once more.
+
+## Result of `26c-console` (2026-12-27)
+
+Every row of the first table but one. What was chosen where the ticket left it open:
+
+- **The old key** is offered at the top of the agent for keys that the newest one was made in place of: made on the form since the console was loaded, or else made to do the same (role, only reading, apps). Two keys made to do different things may both be meant to stay, so they are listed in the open, each with its button, and nothing says to end one.
+- **A leaked key** is a tick in the form of a new key. The button then says both. Where the old one cannot be ended, the new one is shown all the same, and the page says that the old one may still work.
+- **A use** is noted at most every five minutes, so it is said as "in the last 10 minutes" or "around 09:21".
+- **The search of the log** still looks for names and kinds: the API has no search of the lines, and one would read the whole log. A kind is now found by the words of its lines too, kinds that had no word can be looked for, ended agents are found, and what is said of no find no longer says that there is nothing.
+- **An address in the headline** of a request is kept whole on each side of its @, and breaks inside only where no line could hold that side. A question of more than 60 letters is set smaller.
+
+**Left for `26c-approvals`:** "Robin Vega refused what an agent asked for" names neither. The entry of an answer holds only the approval's id and the answer, also with 17b, and the request itself is removed a week later, so the agent and what it asked have to be written into the entry. The journey's no with its reason comes there too.

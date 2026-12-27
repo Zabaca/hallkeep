@@ -83,11 +83,11 @@ const Allowed = ({ entry }: { entry: AuditEntry }) => {
   const by = entry.approved_by;
   // The yes itself is an entry of its own, which already names whoever gave it.
   if (by === null || entry.kind === "approval_answered") return null;
-  if (by.id === caller.id) return words.allowedByYou;
   return (
     <>
       {words.allowedBy}
       <Handle kind="person" id={by.id} name={by.name} />
+      {by.id === caller.id && words.markedYou}
     </>
   );
 };

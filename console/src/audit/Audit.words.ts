@@ -35,9 +35,10 @@ export const words = {
   open: (when: string) => `${when}, open the entry`,
   export: "Download as a file",
   find: "Find in the log",
-  findHelp: "A name, an app, or a word for what happened.",
+  findHelp: "A name, an app, or a word such as “role” or “refused”.",
   found: "What can be looked for",
-  nobody: "Nothing here is called that.",
+  /** Never that there is nothing: a line is not searched word for word. */
+  nobody: "No name and no kind of entry has that word. The lines themselves are not searched.",
   aboutToo: (app: string) => `, about ${app}`,
   andToo: (app: string) => ` and ${app}`,
   chosen: "Looked for",
