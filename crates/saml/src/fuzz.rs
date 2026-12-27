@@ -41,6 +41,49 @@ pub fn request(sent: &str) {
     }
 }
 
+/// Whatever bytes a stranger sends: as what is unpacked, as the document that was packed, as what a
+/// form has in it, and as the letters themselves.
+pub fn bytes(sent: &[u8]) {
+    for packed in [sent, &stored(sent)] {
+        held(Sent::Redirect {
+            query: &query(packed),
+        });
+    }
+    held(Sent::Post {
+        request: &STANDARD.encode(sent),
+        relay_state: None,
+    });
+    if let Ok(sent) = std::str::from_utf8(sent) {
+        request(sent);
+        held(Sent::Post {
+            request: sent,
+            relay_state: Some(sent),
+        });
+    }
+}
+
+/// The bytes in the form of packed ones, as they are.
+fn stored(bytes: &[u8]) -> Vec<u8> {
+    let Ok(length) = u16::try_from(bytes.len()) else {
+        return Vec::new();
+    };
+    let mut packed = vec![1];
+    packed.extend(length.to_le_bytes());
+    packed.extend((!length).to_le_bytes());
+    packed.extend(bytes);
+    packed
+}
+
+pub(crate) fn escaped(base64: &str) -> String {
+    let escaped = base64.replace('+', "%2B").replace('/', "%2F");
+    escaped.replace('=', "%3D")
+}
+
+fn query(packed: &[u8]) -> String {
+    let request = escaped(&STANDARD.encode(packed));
+    format!("SAMLRequest={request}&RelayState=a%20b")
+}
+
 /// Holds a request against an app, at the time that it says it is from.
 pub fn held(sent: Sent<'_>) {
     let apps = APPS.as_ref();
@@ -50,8 +93,10 @@ pub fn held(sent: Sent<'_>) {
             return;
         };
         let now = asked.sent_at().unwrap_or(OffsetDateTime::UNIX_EPOCH);
+        let to = app.answer_at(asked.answer_at()).map(|to| to.address());
         if let Ok(request) = asked.of(app, AT, now) {
             assert!(REGISTERED.contains(&request.to.address()));
+            assert_eq!(to, Ok(request.to.address()));
             assert!(crate::request::is_id(&request.id));
             // Nobody has the key.
             assert!(!request.proven);
@@ -72,6 +117,12 @@ pub fn metadata(sent: &str) {
     }
 }
 
+/// One that is taken.
+#[cfg(test)]
+pub(crate) fn usual_query() -> String {
+    query(&stored(tests::REQUEST.as_bytes()))
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
@@ -79,7 +130,7 @@ mod tests {
 
     use super::*;
 
-    const REQUEST: &str = r##"<?xml version="1.0"?><p:AuthnRequest xmlns:p="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:a="urn:oasis:names:tc:SAML:2.0:assertion" ID="_a1" Version="2.0" IssueInstant="2026-12-27T10:00:00Z" Destination="https://login.example.com/saml" AssertionConsumerServiceURL="https://wiki.example.com/saml" ProtocolBinding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" ForceAuthn="true"><a:Issuer>https://wiki.example.com</a:Issuer><p:NameIDPolicy Format="urn:oasis:names:tc:SAML:2.0:nameid-format:persistent" AllowCreate="true"/></p:AuthnRequest>"##;
+    pub(super) const REQUEST: &str = r##"<?xml version="1.0"?><p:AuthnRequest xmlns:p="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:a="urn:oasis:names:tc:SAML:2.0:assertion" ID="_a1" Version="2.0" IssueInstant="2026-12-27T10:00:00Z" Destination="https://login.example.com/saml" AssertionConsumerServiceURL="https://wiki.example.com/saml" ProtocolBinding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" ForceAuthn="true"><a:Issuer>https://wiki.example.com</a:Issuer><p:NameIDPolicy Format="urn:oasis:names:tc:SAML:2.0:nameid-format:persistent" AllowCreate="true"/></p:AuthnRequest>"##;
 
     const METADATA: &str = r##"<md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" entityID="https://wiki.example.com"><md:SPSSODescriptor AuthnRequestsSigned="true" protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol"><md:KeyDescriptor use="signing"><ds:KeyInfo xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><ds:X509Data><ds:X509Certificate>AAAA</ds:X509Certificate></ds:X509Data></ds:KeyInfo></md:KeyDescriptor><md:AssertionConsumerService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" Location="https://wiki.example.com/saml" index="0" isDefault="true"/></md:SPSSODescriptor></md:EntityDescriptor>"##;
 
@@ -138,12 +189,6 @@ mod tests {
         letters.into_iter().collect()
     }
 
-    fn query(packed: &[u8]) -> String {
-        let text = STANDARD.encode(packed);
-        let text = text.replace('+', "%2B").replace('=', "%3D");
-        format!("SAMLRequest={text}&RelayState=a%20b")
-    }
-
     fn packed(document: &str) -> Vec<u8> {
         use std::io::Write;
         let level = flate2::Compression::fast();
@@ -155,10 +200,11 @@ mod tests {
     #[test]
     fn what_is_altered_here_is_taken_as_it_is() {
         let app = &APPS.as_ref().unwrap()[1];
-        let query = query(&packed(REQUEST));
-        let asked = Asked::read(Sent::Redirect { query: &query }).unwrap();
-        let now = asked.sent_at().unwrap();
-        assert!(asked.of(app, AT, now).is_ok());
+        for query in [query(&packed(REQUEST)), usual_query()] {
+            let asked = Asked::read(Sent::Redirect { query: &query }).unwrap();
+            let now = asked.sent_at().unwrap();
+            assert!(asked.of(app, AT, now).is_ok());
+        }
         let read = AppMetadata::read(&METADATA.replace("AAAA", ""));
         assert_eq!(read.err(), Some(Refusal::UnfitCertificate));
     }
@@ -182,8 +228,20 @@ mod tests {
             let mut packed = packed(REQUEST);
             let at = at.index(packed.len());
             packed[at] = byte;
-            request(&query(&packed));
+            bytes(&packed);
             request(&altered(&query(&packed), &changes));
+        }
+
+        #[test]
+        fn whatever_bytes_are_sent_are_read_or_refused(
+            sent in any::<Vec<u8>>(),
+            at in any::<Index>(),
+        ) {
+            bytes(&sent);
+            let mut document = REQUEST.as_bytes().to_vec();
+            let at = at.index(document.len());
+            document.splice(at..at, sent);
+            bytes(&document);
         }
 
         #[test]

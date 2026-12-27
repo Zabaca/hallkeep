@@ -1,0 +1,34 @@
+# What `scripts/try-app` puts over ../../../compose.yaml: a Hallkeep with an https address, behind a
+# proxy that the app and the browser both reach. The app comes from <app>.yaml beside this. Paths are
+# from the folder of the whole project.
+services:
+  hallkeep:
+    image: hk35-hallkeep
+    mem_limit: 1g
+    environment:
+      HALLKEEP_PUBLIC_ADDRESS: https://login.example.com
+      # Apps here are in a network of Docker's, and Hallkeep tells them of signing out there.
+      HALLKEEP_OUTGOING_NETWORKS: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+      SSL_CERT_FILE: /certs/ca.crt
+    volumes: ["${TRIES}/certs/ca.crt:/certs/ca.crt:ro"]
+
+  key-ring:
+    image: hk35-hallkeep
+    mem_limit: 512m
+
+  postgres:
+    mem_limit: 1g
+
+  proxy:
+    image: caddy:2-alpine
+    mem_limit: 512m
+    command: [caddy, run, --config, /etc/caddy/Caddyfile, --adapter, caddyfile]
+    environment:
+      APP_HOST: ${APP_HOST}
+    ports: ["127.0.0.1:${PROXY_PORT}:443"]
+    volumes:
+      - ./tests/browser/apps/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${TRIES}/certs:/certs:ro
+    networks:
+      default:
+        aliases: [login.example.com, "${APP_HOST}"]

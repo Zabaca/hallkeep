@@ -1,6 +1,6 @@
 //! What each side says of itself in a file, so that nobody has to type it.
 
-use crate::{Address, Certificate, Refusal, library, text};
+use crate::{Address, Certificate, Refusal, app, library, text};
 
 /// Bytes that are read of an app's metadata. Real ones have a few thousand.
 pub const LONGEST_METADATA: usize = 256 * 1024;
@@ -55,16 +55,8 @@ impl AppMetadata {
         if !text::is_entity_id(&read.id) {
             return Err(Refusal::UnfitAppId);
         }
-        if read.addresses.is_empty() {
-            return Err(Refusal::NoAddress);
-        }
-        if !read
-            .addresses
-            .iter()
-            .all(|one| library::is_address(&one.address))
-        {
-            return Err(Refusal::UnfitAddress);
-        }
+        app::fit(&read.addresses)?;
+        app::few(&read.certificates)?;
         Ok(read)
     }
 }

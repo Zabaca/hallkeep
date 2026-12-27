@@ -1,0 +1,74 @@
+{
+  "$schema": "../schema.json",
+  "name": "cloudflare-dashboard",
+  "title": "Cloudflare dashboard",
+  "plan": {
+    "single_sign_on": "free",
+    "needs": "An email domain of your own that you can prove with a DNS record, a super administrator, and a Zero Trust organization (its free plan is enough).",
+    "from": ["dashboard-sso"]
+  },
+  "blanks": [
+    {
+      "name": "team_name",
+      "title": "Your Zero Trust team name",
+      "find": "In the Cloudflare dashboard under Zero Trust, Settings, Team name and domain.",
+      "example": "northwind-dental",
+      "pattern": "^[A-Za-z0-9-]+$"
+    }
+  ],
+  "connections": [
+    {
+      "type": "oidc",
+      "hallkeep": "not_yet",
+      "why": "Access takes the address from the ID token and has no field for a userinfo address. Hallkeep puts the address in the ID token only when an app asks for it by name, and Cloudflare's pages do not say that Access does. A setting of the app that puts it there is planned (ticket 35b).",
+      "pkce": "setting",
+      "add": {
+        "redirect_addresses": ["https://{team_name}.cloudflareaccess.com/cdn-cgi/access/callback"],
+        "public": false,
+        "pkce_required": true
+      },
+      "where": {
+        "text": "Zero Trust, Integrations, Identity providers, Add new identity provider, OpenID Connect. Turning on dashboard SSO for your domain under Members comes last, once you have tested the provider: it holds for everybody at the domain. First make an API token with the role SSO Connector Edit and keep it: with it you turn dashboard SSO off again when you cannot sign in.",
+        "address": "https://dash.cloudflare.com/"
+      },
+      "settings": [
+        { "field": "Client ID", "value": "{client_id}" },
+        { "field": "Client secret", "value": "{client_secret}" },
+        { "field": "Auth URL", "value": "{authorization_address}" },
+        { "field": "Token URL", "value": "{token_address}" },
+        { "field": "Certificate URL", "value": "{keys_address}" },
+        { "field": "Proof Key for Code Exchange (PKCE)", "value": "on" }
+      ],
+      "scopes": ["openid", "email", "profile"],
+      "reads": [{ "claim": "email", "for": "Which member of the Cloudflare account this is. Read from the ID token.", "required": true }],
+      "from": ["generic-oidc", "dashboard-sso"]
+    }
+  ],
+  "provisioning": {
+    "scim": "yes",
+    "needs": "Dashboard SCIM is for Enterprise, and Cloudflare offers it only with Okta, Microsoft Entra or Authentik.",
+    "from": ["scim"]
+  },
+  "notes": [
+    {
+      "text": "Turning dashboard SSO on holds for everybody with an address at your domain, in every Cloudflare account. First make an API token with the role SSO Connector Edit, so that you can turn it off if you lock yourself out, and test the provider.",
+      "from": ["dashboard-sso"]
+    },
+    {
+      "text": "Addresses with a plus in them cannot sign in this way.",
+      "from": ["dashboard-sso"]
+    }
+  ],
+  "unknown": [
+    {
+      "what": "Whether Access sends the claims parameter and so gets the address in the ID token. If it does, this works as written.",
+      "looked": ["generic-oidc"]
+    }
+  ],
+  "sources": [
+    { "id": "dashboard-sso", "url": "https://developers.cloudflare.com/fundamentals/manage-members/dashboard-sso/", "read": "2026-12-27" },
+    { "id": "generic-oidc", "url": "https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/generic-oidc/", "read": "2026-12-27" },
+    { "id": "scim", "url": "https://developers.cloudflare.com/fundamentals/account/account-security/scim-setup/", "read": "2026-12-27" }
+  ],
+  "checked": { "kind": "read", "date": "2026-12-27", "version": null }
+}

@@ -6,6 +6,7 @@
 #   cargo +nightly fuzz run oidc_token
 #   cargo +nightly fuzz run oidc_sign_out
 #   cargo +nightly fuzz run saml_request
+#   cargo +nightly fuzz run saml_bytes
 #   cargo +nightly fuzz run saml_metadata
 [package]
 name = "hallkeep-fuzz"
@@ -46,6 +47,13 @@ bench = false
 [[bin]]
 name = "saml_request"
 path = "fuzz_targets/saml_request.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "saml_bytes"
+path = "fuzz_targets/saml_bytes.rs"
 test = false
 doc = false
 bench = false

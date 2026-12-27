@@ -40,5 +40,5 @@ export const Happened = ({
 
 /** What happened to one thing lately, or was done by it. */
 export const HappenedTo = ({ id }: { id: string }) => (
-  <Happened of={useList("/audit-log", {}, { about: id }, 10)} />
+  <Happened of={useList("/audit-log", {}, { about: [id] }, 10)} />
 );

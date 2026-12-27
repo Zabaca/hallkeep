@@ -1,5 +1,5 @@
 import type { Page, Route } from "@playwright/test";
-import { addPeople, ask, beside, northwind, pictures, title } from "./console.ts";
+import { addPeople, ask, beside, listTitle, northwind, pictures, title } from "./console.ts";
 import { type Device, expect, type Hallkeep, setUp, test } from "./hallkeep.ts";
 
 /** Ends every session, as somebody does who signs out everywhere. */
@@ -31,7 +31,7 @@ test("from an empty database to Home, a group and out again", async ({
   await expect(page.getByLabel("Short name")).toHaveValue("front-desk");
   await page.getByRole("button", { name: "Add the group" }).click();
   await expect(beside(page).getByRole("heading", { level: 1 })).toHaveText("Front desk");
-  await expect(title(page).first()).toHaveText("1 group");
+  await expect(listTitle(page)).toHaveText("1 group");
 
   await page.getByRole("button", { name: "Robin Vega" }).click();
   await page.getByRole("menuitem", { name: "My apps, and signing out" }).click();
@@ -93,7 +93,7 @@ test("a session that ends while a form is filled in loses nothing", async ({
   await expect(page.getByLabel("Short name")).toHaveValue("nights");
   await page.getByRole("button", { name: "Add the group" }).click();
   await expect(beside(page).getByRole("heading", { level: 1 })).toHaveText("Night shift");
-  await expect(title(page).first()).toHaveText("4 groups");
+  await expect(listTitle(page)).toHaveText("4 groups");
   // What was added is not in the form for the next one.
   await page.getByRole("button", { name: "Add a group" }).click();
   await expect(page.getByLabel("What people call it")).toHaveValue("");
@@ -762,4 +762,35 @@ pictures(async ({ look, page }) => {
     await page.getByRole("button", { name: "Add the group" }).click();
     await page.getByRole("alertdialog").waitFor();
   });
+});
+
+test("while the line still looks, nothing is said of how much there is", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  // All that a screen reader is told of the list, as it is told.
+  await page.addInitScript(() => {
+    const told: string[] = [];
+    Object.assign(window, { told });
+    new MutationObserver((changes) => {
+      for (const one of changes.flatMap((change) => [...change.addedNodes])) {
+        const text = one.textContent ?? "";
+        if (/options? available/.test(text)) told.push(text);
+      }
+    }).observe(document, { childList: true, subtree: true });
+  });
+  await page.route("**/api/v1/organizations/*/apps?*", async (route) => {
+    await new Promise((done) => setTimeout(done, 1_000));
+    await route.continue();
+  });
+  await page.goto(home);
+  const line = page.getByRole("combobox", { name: "Find something, or say what you want done" });
+  await line.focus();
+  await page.keyboard.type("wiki");
+  await expect(page.getByRole("option", { name: /Wiki/ }).first()).toBeVisible();
+  const told = () => page.evaluate(() => (window as unknown as { told: string[] }).told);
+  await expect.poll(told).not.toEqual([]);
+  expect((await told()).filter((one) => one.startsWith("0 "))).toEqual([]);
 });

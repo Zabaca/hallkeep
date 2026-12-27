@@ -1,0 +1,87 @@
+{
+  "$schema": "../schema.json",
+  "name": "immich",
+  "title": "Immich",
+  "plan": { "single_sign_on": "free", "from": ["oauth", "license"] },
+  "blanks": [
+    {
+      "name": "app_url",
+      "title": "Immich's address",
+      "find": "The address at which you open Immich in your browser and in the phone app.",
+      "example": "https://immich.example.com"
+    }
+  ],
+  "connections": [
+    {
+      "type": "oidc",
+      "hallkeep": "ready",
+      "pkce": "always",
+      "add": {
+        "redirect_addresses": [
+          "{app_url}/auth/login",
+          "{app_url}/user-settings",
+          "{app_url}/api/oauth/mobile-redirect"
+        ],
+        "public": false,
+        "pkce_required": true,
+        "tell_sign_out_address": "{app_url}/api/oauth/backchannel-logout"
+      },
+      "where": { "text": "Administration > Settings > Authentication Settings > OAuth." },
+      "settings": [
+        { "field": "Enabled", "value": "true" },
+        { "field": "issuer_url", "value": "{issuer}" },
+        { "field": "client_id", "value": "{client_id}" },
+        { "field": "client_secret", "value": "{client_secret}" },
+        { "field": "scope", "value": "openid email profile", "optional": true, "note": "This is what it is unless somebody changed it." },
+        {
+          "field": "Mobile redirect URI override",
+          "value": "On",
+          "note": "The phone app's own address, app.immich:///oauth-callback, is one that Hallkeep takes only for an app without a secret. Immich sends it on from the address below."
+        },
+        { "field": "Mobile redirect URI", "value": "{app_url}/api/oauth/mobile-redirect", "note": "It shows once the override is on." },
+        { "field": "Button Text", "value": "Sign in with Hallkeep", "optional": true }
+      ],
+      "scopes": ["openid", "email", "profile"],
+      "reads": [
+        { "claim": "sub", "for": "Who the account belongs to.", "required": true },
+        { "claim": "email", "for": "The address of a new account, and how an account that exists is found the first time.", "required": true },
+        { "claim": "name", "for": "The name of a new account.", "required": false },
+        { "claim": "preferred_username", "for": "The storage label of a new account. Hallkeep sends none, so it gets none.", "required": false },
+        { "claim": "immich_role", "for": "user or admin. Hallkeep sends none.", "required": false },
+        { "claim": "immich_quota", "for": "The storage quota in GiB. Hallkeep sends none.", "required": false }
+      ],
+      "roles": "Immich takes admin or user from a claim of one value, which Hallkeep does not send. Make somebody an admin in Immich itself.",
+      "from": ["oauth", "auth-service", "oauth-client"]
+    }
+  ],
+  "provisioning": { "scim": "unknown" },
+  "notes": [
+    {
+      "text": "If Hallkeep is down, somebody with a password in Immich still signs in with it. Where signing in with a password was turned off, immich-admin enable-password-login, run in the server's container, turns it on again.",
+      "from": ["server-commands", "tried"]
+    },
+    {
+      "text": "With Auto Launch on, /auth/login?autoLaunch=0 still shows Immich's own page.",
+      "from": ["oauth"]
+    },
+    {
+      "text": "Hallkeep tells an app an address only when it is shown to be the person's, by a letter or a code that was sent there, or by the command hallkeep vouch. Immich makes no account for somebody without one.",
+      "from": ["claims", "auth-service"]
+    },
+    {
+      "text": "Somebody whose Immich account has the same address is taken for that account the first time they sign in.",
+      "from": ["auth-service"]
+    }
+  ],
+  "unknown": [{ "what": "Whether Immich has SCIM. Its page on OAuth says nothing of it.", "looked": ["oauth"] }],
+  "sources": [
+    { "id": "oauth", "url": "https://github.com/immich-app/immich/blob/v4.0.1/docs/docs/administration/oauth.md", "read": "2026-12-27" },
+    { "id": "auth-service", "url": "https://github.com/immich-app/immich/blob/v4.0.1/server/src/services/auth.service.ts", "read": "2026-12-27" },
+    { "id": "oauth-client", "url": "https://github.com/immich-app/immich/blob/v4.0.1/server/src/repositories/oauth.repository.ts", "read": "2026-12-27" },
+    { "id": "license", "url": "https://github.com/immich-app/immich/blob/v4.0.1/LICENSE", "read": "2026-12-27" },
+    { "id": "server-commands", "url": "https://github.com/immich-app/immich/blob/v4.0.1/docs/docs/administration/server-commands.md", "read": "2026-12-27" },
+    { "id": "claims", "url": "https://github.com/Zabaca/hallkeep/blob/main/crates/oidc/src/claims.rs", "read": "2026-12-27" },
+    { "id": "tried", "url": "https://github.com/Zabaca/hallkeep/blob/main/tests/browser/apps/immich.spec.ts", "read": "2026-12-27" }
+  ],
+  "checked": { "kind": "tried", "date": "2026-12-27", "version": "4.0.1" }
+}
