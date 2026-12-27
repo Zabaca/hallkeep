@@ -12,7 +12,7 @@ const STOPPED = ["app_refused", "app_request_refused", "refresh_replayed"];
 
 /** What happened to the app lately, and why where somebody was stopped. */
 export const Lately = ({ app }: { app: string }) => {
-  const log = useList("/audit-log", {}, { about: app }, 10);
+  const log = useList("/audit-log", {}, { about: [app] }, 10);
   const { show } = useOpen();
   const { caller } = useOrganization();
   const lines = (load: Load<AuditEntry[]>) =>

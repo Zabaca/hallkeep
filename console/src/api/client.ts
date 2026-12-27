@@ -160,7 +160,10 @@ const address = (organization: string, path: string, params: object, query: obje
   const inside = path.replace(/\{(\w+)\}/g, (_, name) => encodeURIComponent(values[name] ?? ""));
   const sent = new URLSearchParams();
   for (const [name, value] of Object.entries(query)) {
-    if (value !== undefined) sent.set(name, String(value));
+    // What can be there more than once is a list.
+    for (const one of Array.isArray(value) ? value : [value]) {
+      if (one !== undefined) sent.append(name, String(one));
+    }
   }
   const search = sent.size === 0 ? "" : `?${sent}`;
   return `/api/v1/organizations/${encodeURIComponent(organization)}${inside}${search}`;

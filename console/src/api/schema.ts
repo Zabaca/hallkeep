@@ -6173,10 +6173,12 @@ export interface operations {
                  */
                 actor?: string;
                 /**
-                 * @description Only what names this app, group, person, agent or key. Its id.
-                 * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+                 * @description Only what names this app, group, person, agent or key. Its id. Given twice, only what names both, such as an app and the person who was let into it.
+                 * @example [
+                 *       "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                 *     ]
                  */
-                about?: string;
+                about?: string[];
                 /**
                  * @description Only what a person was shown this reference for, when something went wrong for them.
                  * @example 7KQ2-M4XD
@@ -6267,10 +6269,12 @@ export interface operations {
                  */
                 actor?: string;
                 /**
-                 * @description Only what names this app, group, person, agent or key. Its id.
-                 * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+                 * @description Only what names this app, group, person, agent or key. Its id. Given twice, only what names both, such as an app and the person who was let into it.
+                 * @example [
+                 *       "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                 *     ]
                  */
-                about?: string;
+                about?: string[];
                 /**
                  * @description Only what a person was shown this reference for, when something went wrong for them.
                  * @example 7KQ2-M4XD
