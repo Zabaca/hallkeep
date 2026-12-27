@@ -120,11 +120,13 @@ impl Step {
 }
 
 /// An address in an account that is not known as the person's whose step this is: the app was never told it
-/// for them, and it did not stand in the account when somebody said yes to it ([`Person::known_as`](crate::Person::known_as)).
-/// `Debug` does not show it.
+/// for them, and it did not stand in the account when somebody said yes to it
+/// ([`Person::known_as`](crate::Person::known_as)). Or somebody else shows it here by now, as an address of an
+/// office goes from who leaves to who comes after. `Debug` does not show it.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StrangeAddress {
-    /// As the app has it.
+    /// As the app has it. What does not read as an address is in here too, and the user name or the name of
+    /// an account that has no address at all, where neither is theirs.
     pub address: String,
     /// Others here whose [`Profile::address`] it is. Only they are named to anybody. Whatever else is known
     /// of an address is not said, and it is not said that something is.

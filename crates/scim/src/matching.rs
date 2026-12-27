@@ -54,42 +54,78 @@ pub fn whose(person: &Person, account: &AppAccount, ways: &Ways) -> Whose {
     }
 }
 
-/// All that is known as theirs.
-fn known(person: &Person) -> impl Iterator<Item = &String> {
-    let told = match &person.should {
+/// The address that the app is to have for them.
+fn told(person: &Person) -> Option<&String> {
+    match &person.should {
         Should::Have(profile) => Some(&profile.address),
         Should::HaveNone => None,
-    };
-    person.known_as.iter().chain(told)
+    }
 }
 
-/// The addresses in an account that are not known as this person's, each once and as the app has it. What
-/// stands among its addresses and does not read as one counts too. A user name does where it is an address.
-pub fn strange(person: &Person, account: &AppAccount) -> Vec<String> {
-    let mut met: BTreeSet<String> = known(person).map(|one| form(one)).collect();
-    let name = Some(&account.user_name).filter(|name| compared(name).is_some());
-    let all = account.addresses.iter().chain(name);
-    let all = all.filter(|one| !one.is_empty() && met.insert(form(one)));
-    all.cloned().collect()
-}
-
-fn form(address: &str) -> String {
+/// The form in which two ways to write one thing are the same, also where it does not read as an address.
+pub fn form(address: &str) -> String {
     compared(address).unwrap_or_else(|| shown(address).to_lowercase())
 }
 
-/// Whether nothing but what was seen before is strange by now. A yes is one to the addresses that were read.
-pub fn were_all_seen<'a>(
-    seen: impl IntoIterator<Item = &'a String>,
-    now: &[StrangeAddress],
-) -> bool {
-    let seen: BTreeSet<_> = seen.into_iter().map(|one| form(one)).collect();
-    now.iter().all(|one| seen.contains(&form(&one.address)))
+/// Whether anything in an account reads or is meant as an address.
+fn says_address(account: &AppAccount) -> bool {
+    !account.addresses.is_empty() || compared(&account.user_name).is_some()
+}
+
+/// What an account says of whose it is: its addresses, and its user name where that is one. Where it has no
+/// address at all, its user name stands for one, or else its name.
+fn says(account: &AppAccount) -> Vec<&String> {
+    let name = Some(&account.user_name);
+    if says_address(account) {
+        let name = name.filter(|name| compared(name).is_some());
+        return account.addresses.iter().chain(name).collect();
+    }
+    let mut names = name.into_iter().chain(&account.name);
+    names.find(|name| !name.is_empty()).into_iter().collect()
+}
+
+/// The addresses in an account that are not known as this person's, each once and as the app has it. One that
+/// was theirs and that somebody else shows here by now is not, unless it is the one that they are to have.
+pub fn strange(
+    person: &Person,
+    account: &AppAccount,
+    is_anothers: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    let is_named = match &person.should {
+        Should::Have(profile) => account.name.as_deref() == Some(shown(&profile.name).as_str()),
+        Should::HaveNone => false,
+    };
+    if !says_address(account) && is_named {
+        return Vec::new();
+    }
+    let told = told(person).map(|one| form(one));
+    let known: BTreeSet<_> = person.known_as.iter().map(|one| form(one)).collect();
+    let mut met = BTreeSet::new();
+    let all = says(account).into_iter().filter(|one| {
+        let one = form(one);
+        let is_theirs = told.as_ref() == Some(&one) || known.contains(&one) && !is_anothers(&one);
+        !is_theirs && met.insert(one)
+    });
+    all.cloned().collect()
+}
+
+/// Whether an address came into an account since it was seen, other than the one that they are to have. It
+/// does not matter whether it is known as theirs, since somebody else can show it by now. An account that
+/// says nothing any more has changed as well.
+pub fn has_new_address(person: &Person, seen: &AppAccount, now: &AppAccount) -> bool {
+    let (before, after) = (says(seen), says(now));
+    let names = [Some(&seen.user_name), seen.name.as_ref(), told(person)];
+    let old = before.iter().copied().chain(names.into_iter().flatten());
+    let old: BTreeSet<_> = old.map(|one| form(one)).collect();
+    let is_silent = after.is_empty() && !before.is_empty();
+    is_silent || after.iter().any(|one| !old.contains(&form(one)))
 }
 
 /// Whether an account still has an address or the user name of who had it.
 fn fits(person: &Person, account: &AppAccount) -> bool {
     let there = account.leads_from();
-    known(person).any(|one| {
+    let mut known = person.known_as.iter().chain(told(person));
+    known.any(|one| {
         let is_name = !one.is_empty() && shown(one).eq_ignore_ascii_case(&account.user_name);
         is_name || compared(one).is_some_and(|one| there.contains(&one))
     })
@@ -272,10 +308,14 @@ pub fn steps(
                     Should::HaveNone => Step::Nothing,
                 },
                 [(one, by)] => {
-                    let strange = strange(person, one.account).into_iter().map(|address| {
-                        let shown_by = compared(&address).and_then(|own| with_address.get(&own));
-                        let mut of = others(shown_by, person);
+                    let shown_by = |own: &str| {
+                        let mut of = others(with_address.get(own), person);
                         of.sort_unstable();
+                        of
+                    };
+                    let strange = strange(person, one.account, |own| !shown_by(own).is_empty());
+                    let strange = strange.into_iter().map(|address| {
+                        let of = shown_by(&form(&address));
                         StrangeAddress { address, of }
                     });
                     step(person, one.account, *by, strange.collect(), ways, closing)

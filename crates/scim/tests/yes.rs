@@ -477,6 +477,11 @@ async fn an_account_that_went_to_somebody_else_is_not_given_back() {
                 json!({ "emails": [{ "value": "robin.roy@example.com" }, { "value": KIM }] }),
                 false,
             ),
+            // It says nothing any more.
+            (
+                json!({ "emails": [], "userName": "", "displayName": null, "name": null }),
+                false,
+            ),
             // The app writes the name in its own way, or keeps the address that it had.
             (json!({ "displayName": "VEGA, Robin" }), true),
             (account(ROBIN, "Robin Vega"), true),
@@ -653,6 +658,148 @@ async fn an_address_that_is_not_known_as_theirs_waits_for_a_person() {
         }
     }
     assert_eq!(waited, 5 * 5 * 4 - 3 * 5);
+}
+
+/// An address that the app was told for Robin is the one that Kim shows here by now, as sales@ goes from who
+/// leaves to who comes after, and Kim uses the account. It was known as Robin's, and that no longer counts.
+#[tokio::test]
+async fn an_address_that_went_from_robin_to_kim_waits_for_a_person() {
+    const SALES: &str = "sales@example.com";
+    for (quirks, ways, by) in known_by() {
+        for (leaves, closing) in [
+            (false, Closing::Deactivate),
+            (true, Closing::Deactivate),
+            (true, Closing::Delete),
+        ] {
+            let peer = StandIn::new(quirks);
+            let app = app(&peer, &ways, closing);
+            let mut robin = has(ROBIN, "Robin Vega");
+            robin.known_as.push(SALES.to_owned());
+            let mut there = account(SALES, "Kim Lee");
+            if by == By::ExternalId {
+                there = with(there, json!({ "externalId": id(&robin) }));
+            }
+            robin.account = Some(peer.put_there(there).await.try_into().unwrap());
+            if leaves {
+                robin = left(&robin);
+            }
+            let people = [robin.clone(), has(SALES, "Kim Lee")];
+            let shown = preview(&app, &peer, &people).await.steps[0].1.clone();
+            let alone = app.look_up(&peer, &robin, NOW).await.unwrap();
+            assert_eq!(app.beside(&robin, &alone, &people), shown);
+            let case = format!("{leaves} {closing:?} {by:?} {:?}", ways.external_ids);
+            assert_eq!(shown.strange(), [strange(SALES, &people[1..])], "{case}");
+            let goes_on = leaves && closing == Closing::Deactivate && by == By::ExternalId;
+            assert_eq!(shown.waits_for_a_person(), !goes_on, "{case}");
+        }
+    }
+}
+
+/// The same address comes into the account between the look and the doing. Nothing that `take` knows says
+/// that it is Kim's by now, so any address that was not seen is enough.
+#[tokio::test]
+async fn an_address_that_was_theirs_once_is_not_deleted_unseen() {
+    const SALES: &str = "sales@example.com";
+    for (quirks, ways, by) in known_by() {
+        for main in [true, false] {
+            let peer = StandIn::new(Quirks {
+                deletes: Deletes::Yes,
+                ..quirks
+            });
+            let app = app(&peer, &ways, Closing::Delete);
+            let mut robin = has(ROBIN, "Robin Vega");
+            robin.known_as.push(SALES.to_owned());
+            let mut there = account(ROBIN, "Robin Vega");
+            if by == By::ExternalId {
+                there = with(there, json!({ "externalId": id(&robin) }));
+            }
+            let at = peer.put_there(there).await;
+            robin.account = Some(at.clone().try_into().unwrap());
+            let gone = left(&robin);
+            let step = app.look_up(&peer, &gone, NOW).await.unwrap();
+            assert!(!step.waits_for_a_person());
+            let emails =
+                json!([{ "value": ROBIN, "primary": !main }, { "value": SALES, "primary": main }]);
+            peer.alter(&at, json!({ "emails": emails })).await;
+            let done = app.take(&peer, &gone, &step, NOW).await;
+            assert_eq!((done, peer.writes()), (Err(Fault::Different), 0));
+        }
+    }
+}
+
+/// With our id in it and no address at all, the user name stands for one, or else the name.
+#[tokio::test]
+async fn an_account_without_an_address_waits_when_its_names_are_not_theirs() {
+    let silent = json!({ "active": true, "emails": [] });
+    for (names, said) in [
+        (
+            json!({ "userName": "kim", "displayName": "Kim Lee" }),
+            Some("kim"),
+        ),
+        (json!({ "userName": "kim" }), Some("kim")),
+        (json!({ "displayName": "Kim Lee" }), Some("Kim Lee")),
+        // One of the two is Robin's.
+        (
+            json!({ "userName": "kim", "displayName": "Robin Vega" }),
+            None,
+        ),
+        (
+            json!({ "userName": "Robin.V", "displayName": "Kim Lee" }),
+            None,
+        ),
+        // Nothing in it says that it is anybody else's.
+        (json!({}), None),
+    ] {
+        let peer = StandIn::new(STRICT);
+        let mut robin = has(ROBIN, "Robin Vega");
+        robin.known_as.push("robin.v".to_owned());
+        let there = with(
+            with(silent.clone(), names.clone()),
+            json!({ "externalId": id(&robin) }),
+        );
+        let at = peer.put_there(there).await;
+        robin.account = Some(at.try_into().unwrap());
+        let [closes, deletes] = [Closing::Deactivate, Closing::Delete]
+            .map(|closing| app(&peer, &Ways::default(), closing));
+        let step = closes.look_up(&peer, &robin, NOW).await.unwrap();
+        assert!(matches!(
+            step,
+            Step::Change {
+                by: By::ExternalId,
+                ..
+            }
+        ));
+        let expected: Vec<_> = said.map(|said| strange(said, &[])).into_iter().collect();
+        assert_eq!(step.strange(), expected, "{names}");
+        assert_eq!(step.waits_for_a_person(), said.is_some(), "{names}");
+        // What somebody who left is called is not kept. So the name says nothing for them.
+        let gone = left(&robin);
+        let closed = closes.look_up(&peer, &gone, NOW).await.unwrap();
+        assert!(!closed.waits_for_a_person(), "{names}");
+        let deleted = deletes.look_up(&peer, &gone, NOW).await.unwrap();
+        let is_kims = said.is_some() || names["userName"] == "kim";
+        assert_eq!(deleted.waits_for_a_person(), is_kims, "{names}");
+    }
+}
+
+/// An address that the app sends as something else than a text is not known as anybody's, and it is there.
+#[tokio::test]
+async fn an_address_that_does_not_read_waits_for_a_person() {
+    let robin = has(ROBIN, "Robin Vega");
+    for value in [json!({ "address": KIM }), json!([KIM]), json!(1.5)] {
+        let peer = StandIn::new(STRICT);
+        let app = app(&peer, &Ways::default(), Closing::Deactivate);
+        let emails = json!([{ "value": value, "primary": true }]);
+        let ours = json!({ "externalId": id(&robin), "emails": emails });
+        peer.put_there(with(account(ROBIN, "Robin Vega"), ours))
+            .await;
+        let step = app.look_up(&peer, &robin, NOW).await.unwrap();
+        assert_eq!(step.strange(), [strange(&value.to_string(), &[])]);
+        assert!(step.waits_for_a_person());
+        // With a yes it is replaced, as it is the main one.
+        let done = app.take(&peer, &robin, &step, NOW).await.unwrap().unwrap();
+        assert_eq!(done.addresses, [ROBIN]);
+    }
 }
 
 /// The change was made, by a program that was stopped before it heard of it. Then Kim's address came beside.

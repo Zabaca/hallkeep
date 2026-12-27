@@ -67,8 +67,8 @@ pub struct Person {
     /// and user name that stood in an account when a person said yes to it for them. Nothing else, least of
     /// all what [`App::take`](crate::App::take) happens to give back, where somebody else's may stand by
     /// then. An address that is not among them is a [`StrangeAddress`](crate::StrangeAddress), and one yes
-    /// settles it. An app that does not say whose an account is can give its id to somebody else, and then
-    /// none of these fits it any more. Nothing of it is sent.
+    /// settles it, until somebody else shows that address here. An app that does not say whose an account is
+    /// can give its id to somebody else, and then none of these fits it any more. Nothing of it is sent.
     #[serde(default)]
     pub known_as: Vec<String>,
     pub should: Should,
@@ -155,9 +155,9 @@ impl AppAccount {
 
     /// The addresses in it that are not known as this person's, as the app has them. A [`Step`](crate::Step)
     /// has them already. This is for an account that a person is asked about otherwise, as in
-    /// [`Unclear::AnotherId`](crate::Unclear::AnotherId).
+    /// [`Unclear::AnotherId`](crate::Unclear::AnotherId). Who else is here is not known to it.
     pub fn strange_to(&self, person: &Person) -> Vec<String> {
-        matching::strange(person, self)
+        matching::strange(person, self, |_| false)
     }
 }
 

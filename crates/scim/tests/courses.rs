@@ -10,6 +10,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use common::*;
+use hallkeep_core::MembershipId;
 use hallkeep_scim::{
     App, Changes, Closing, ExternalIds, Fault, FindsByAddress, Person, Should, Step, Unclear, Ways,
 };
@@ -54,7 +55,9 @@ enum Happens {
     /// Another system writes its id into it, or takes out what stands there.
     Id(Index, Option<&'static str>),
     IsOpen(Index, bool),
-    Moves(usize, bool),
+    /// This person shows one of the two addresses of that one, as sales@ goes from one to the next. An
+    /// address is never shown by two.
+    Shows(usize, usize, bool),
     Leaves(usize),
     Comes(usize),
     /// Something is done for this person: by itself, or with somebody who says yes to whatever is shown.
@@ -97,7 +100,8 @@ fn happens() -> impl Strategy<Value = Happens> {
         3 => hands_on().prop_map(Happens::HandsOn),
         1 => (any::<Index>(), id).prop_map(|(at, id)| Happens::Id(at, id)),
         1 => (any::<Index>(), any::<bool>()).prop_map(|(at, open)| Happens::IsOpen(at, open)),
-        1 => (0..HERE, any::<bool>()).prop_map(|(who, new)| Happens::Moves(who, new)),
+        2 => (0..HERE, 0..HERE, any::<bool>())
+            .prop_map(|(who, whose, new)| Happens::Shows(who, whose, new)),
         1 => (0..HERE).prop_map(Happens::Leaves),
         1 => (0..HERE).prop_map(Happens::Comes),
     ]
@@ -211,15 +215,13 @@ impl World {
             Happens::HandsOn(one) => self.hands_on(one).await,
             Happens::Id(at, id) => self.alters(at, json!({ "externalId": id })).await,
             Happens::IsOpen(at, is_open) => self.alters(at, json!({ "active": is_open })).await,
-            Happens::Moves(who, is_new) => {
+            Happens::Shows(who, whose, is_new) => {
                 if self.people[*who].should != Should::HaveNone {
-                    self.people[*who].should = has(&address(*who, *is_new), NAMES[*who]).should;
+                    self.shows(*who, &address(*whose, *is_new));
                 }
             }
             Happens::Leaves(who) => self.people[*who].should = Should::HaveNone,
-            Happens::Comes(who) => {
-                self.people[*who].should = has(&address(*who, false), NAMES[*who]).should;
-            }
+            Happens::Comes(who) => self.shows(*who, &address(*who, false)),
             Happens::Work {
                 who,
                 says_yes,
@@ -231,6 +233,22 @@ impl World {
                     .await;
             }
         }
+    }
+
+    fn shows(&mut self, who: usize, address: &str) {
+        if !self.others_show(self.people[who].id).contains(address) {
+            self.people[who].should = has(address, NAMES[who]).should;
+        }
+    }
+
+    /// The addresses that all others here show.
+    fn others_show(&self, but: MembershipId) -> BTreeSet<String> {
+        let others = self.people.iter().filter(|one| one.id != but);
+        let shown = others.filter_map(|one| match &one.should {
+            Should::Have(profile) => Some(profile.address.clone()),
+            Should::HaveNone => None,
+        });
+        shown.collect()
     }
 
     async fn step(&self, who: usize, from_preview: bool) -> Step {
@@ -273,10 +291,10 @@ impl World {
         }
         // What stood in it when a person said yes.
         let read = another.as_ref().or(step.account()).filter(|_| is_asked);
-        let mut known = person.known_as.clone();
+        let mut said = Vec::new();
         if let Some(read) = read {
-            known.extend(read.addresses.iter().cloned());
-            known.push(read.user_name.clone());
+            said.extend(read.addresses.iter().cloned());
+            said.push(read.user_name.clone());
         }
 
         let before = self.peer.all().await;
@@ -288,11 +306,16 @@ impl World {
             None => self.app.take(&self.peer, &person, step, NOW).await,
         };
         let after = self.peer.all().await;
+        // One that somebody else shows by now is theirs no more, unless it was read just now.
+        let others = self.others_show(person.id);
+        let mut known = person.known_as.clone();
+        known.retain(|one| !others.contains(&one.to_lowercase()));
+        known.extend(said.iter().cloned());
         self.is_right(&person, &known, (&before, &after), is_asked, seen);
 
         match done {
             Ok(there) => {
-                person.known_as = known;
+                person.known_as.extend(said);
                 if let Some(there) = there {
                     // An account of the app belongs to one person here.
                     for other in &mut self.people {
@@ -313,7 +336,8 @@ impl World {
         }
     }
 
-    /// Held against what the app really has: `known` is every address that is this person's.
+    /// Held against what the app really has: `known` is every address that is this person's, or that a person
+    /// read when they said yes.
     fn is_right(
         &self,
         person: &Person,

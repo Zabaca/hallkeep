@@ -9,7 +9,7 @@ use serde_json::{Map, Value};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc2822;
 
-use crate::{AccountId, Answer, AppAccount, Fault, LONGEST_ANSWER, Token};
+use crate::{AccountId, Answer, AppAccount, Fault, LONGEST_ANSWER, Token, matching};
 
 const ERROR: &str = "urn:ietf:params:scim:api:messages:2.0:Error";
 
@@ -186,21 +186,15 @@ fn account(raw: &Map<String, Value>, token: &Token) -> Option<AppAccount> {
     let of_name = |part: &str| read(name?, part);
     let mut emails: Vec<(bool, String)> = Vec::new();
     for email in entries(raw) {
-        // Some have a list of addresses and nothing about them.
-        let (is_main, value) = match email {
-            Value::Object(email) => {
-                let is_main = field(email, "primary").and_then(truth) == Some(true);
-                (is_main, read(email, "value"))
-            }
-            other => (false, text(other).map(|text| kept(&text, token))),
-        };
-        emails.extend(value.map(|value| (is_main, value)));
+        let is_main = email.as_object().and_then(|email| field(email, "primary"));
+        let is_main = is_main.and_then(truth) == Some(true);
+        emails.extend(address(email).map(|address| (is_main, kept(&address, token))));
     }
     // The order stays but for the main one.
     emails.sort_by_key(|(is_main, _)| !is_main);
     // The main one is never among those that are left out, and one that stands there often hides none.
     let mut met = HashSet::new();
-    emails.retain(|(_, address)| met.insert(address.clone()));
+    emails.retain(|(_, address)| met.insert(matching::form(address)));
     emails.truncate(MOST_ADDRESSES);
     Some(AppAccount {
         id: AccountId::try_from(id).ok()?,
@@ -227,10 +221,31 @@ pub fn entries(raw: &Map<String, Value>) -> &[Value] {
     }
 }
 
-/// Whether an entry in `emails` says an address.
-pub fn says_address(entry: &Map<String, Value>) -> bool {
-    let value = field(entry, "value").and_then(text);
-    value.is_some_and(|value| !value.trim().is_empty())
+/// The address that an entry in `emails` says. Some apps have a list of addresses and nothing about them.
+/// What is there and is no text is kept as the app wrote it: it is somebody's all the same, and nobody would
+/// be asked about what is not seen. So is an entry that says something and not under `value`.
+pub fn address(entry: &Value) -> Option<String> {
+    let says = |value: &Value| match value {
+        Value::Null => false,
+        Value::String(text) => !text.trim().is_empty(),
+        Value::Array(all) => !all.is_empty(),
+        Value::Object(all) => !all.is_empty(),
+        Value::Bool(_) | Value::Number(_) => true,
+    };
+    let value = match entry {
+        Value::Object(email) => match field(email, "value").filter(|value| says(value)) {
+            Some(value) => value,
+            None => {
+                let mut others = email.iter().filter(|(name, _)| {
+                    let is_about_it = ["value", "type", "primary"];
+                    !is_about_it.iter().any(|one| name.eq_ignore_ascii_case(one))
+                });
+                others.any(|(_, value)| says(value)).then_some(entry)?
+            }
+        },
+        other => other,
+    };
+    says(value).then(|| text(value).unwrap_or_else(|| value.to_string()))
 }
 
 fn text(value: &Value) -> Option<String> {
@@ -352,6 +367,23 @@ mod tests {
         let account = read(json!({ "id": "a", "emails": emails })).unwrap();
         assert_eq!(account.addresses, ["robin@example.com", "kim@example.com"]);
 
+        // One address in as many spellings is one.
+        let spelled = |n: usize| {
+            let letters = "robin@example.com".chars().enumerate();
+            let own = |(at, letter): (usize, char)| {
+                if at == n {
+                    letter.to_ascii_uppercase()
+                } else {
+                    letter
+                }
+            };
+            letters.map(own).collect::<String>()
+        };
+        let mut emails: Vec<_> = (0..MOST_ADDRESSES).map(|n| json!(spelled(n))).collect();
+        emails.push(json!("kim@example.com"));
+        let account = read(json!({ "id": "a", "emails": emails })).unwrap();
+        assert_eq!(account.addresses, ["Robin@example.com", "kim@example.com"]);
+
         let mut emails: Vec<_> = (0..50)
             .map(|n| json!(format!("p{n}@example.com")))
             .collect();
@@ -362,6 +394,45 @@ mod tests {
             account.addresses[..2],
             ["kim@example.com", "p0@example.com"]
         );
+    }
+
+    /// What does not read as an address is shown as the app wrote it, and is not nothing.
+    #[test]
+    fn an_address_that_is_no_text_is_not_passed_over() {
+        for (entry, expected) in [
+            (
+                json!({ "value": { "x": "kim@example.com" } }),
+                Some(r#"{"x":"kim@example.com"}"#),
+            ),
+            (
+                json!({ "value": ["kim@example.com"] }),
+                Some(r#"["kim@example.com"]"#),
+            ),
+            (json!({ "value": 1.5 }), Some("1.5")),
+            (json!({ "value": true }), Some("true")),
+            (json!(["kim@example.com"]), Some(r#"["kim@example.com"]"#)),
+            (json!({ "email": "kim" }), Some(r#"{"email":"kim"}"#)),
+            (
+                json!({ "value": "", "display": "kim" }),
+                Some(r#"{"display":"kim","value":""}"#),
+            ),
+            (
+                json!({ "value": null, "type": "work", "primary": true }),
+                None,
+            ),
+            (json!({ "VALUE": " ", "Type": "work", "display": "" }), None),
+            (json!({ "value": {}, "display": null }), None),
+            (json!({ "value": [] }), None),
+            (json!({}), None),
+            (json!(null), None),
+        ] {
+            let account = read(json!({ "id": "a", "emails": [entry] })).unwrap();
+            assert_eq!(
+                account.addresses.first().map(String::as_str),
+                expected,
+                "{entry}"
+            );
+        }
     }
 
     /// Refusal R20, and what nobody could see on a page.

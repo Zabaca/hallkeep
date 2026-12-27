@@ -14,7 +14,7 @@ use crate::matching::Whose;
 use crate::reading::{self, Asked, Read, field, key};
 use crate::{
     AccountId, App, AppAccount, By, Changes, Closing, Difference, ExternalIds, Fault, Field,
-    Method, Person, Profile, Sends, Should, Step, StrangeAddress, Unclear, matching,
+    Method, Person, Profile, Sends, Should, Step, Unclear, matching,
 };
 
 const USER: &str = "urn:ietf:params:scim:schemas:core:2.0:User";
@@ -31,20 +31,14 @@ fn is_as_seen(by: By, seen: &AppAccount, now: &AppAccount) -> bool {
     by == By::ExternalId || matching::is_same_persons(seen, now)
 }
 
-/// Whether every strange address that is there now was in the step.
-fn is_in(step: &Step, now: &[StrangeAddress]) -> bool {
-    matching::were_all_seen(step.strange().iter().map(|one| &one.address), now)
-}
-
-/// Whether a step that is worked out anew is the one that was said yes to. Whose the strange addresses are
-/// is not known here, and which of them there are is.
+/// Whether a change that is worked out anew is the one that was said yes to. It is one to the account as it
+/// was seen, with all its addresses. Whose they are is not known here.
 fn is_still(step: &Step, now: &Step) -> bool {
-    let are_seen = is_in(step, now.strange());
     let mut now = now.clone();
     if let (Step::Change { strange: seen, .. }, Step::Change { strange, .. }) = (step, &mut now) {
         strange.clone_from(seen);
     }
-    are_seen && now == *step
+    now == *step
 }
 
 impl App {
@@ -110,19 +104,10 @@ impl App {
         match self.look_up(sends, person, now).await? {
             Step::Unclear(Unclear::AnotherId(there)) if there == *seen => {}
             // Done before, when nobody was there any more to hear of it.
-            Step::Matched {
-                account,
-                by,
-                strange,
-            }
-            | Step::Change {
-                account,
-                by,
-                strange,
-                ..
-            } if by == By::ExternalId
-                && account.id == seen.id
-                && matching::were_all_seen(&seen.strange_to(person), &strange) =>
+            Step::Matched { account, by, .. } | Step::Change { account, by, .. }
+                if by == By::ExternalId
+                    && account.id == seen.id
+                    && !matching::has_new_address(person, seen, &account) =>
             {
                 return Ok(account);
             }
@@ -233,9 +218,9 @@ impl App {
         let there = there.ok_or(Fault::Different)?;
         match self.step_now(person, &there.account) {
             // Done before, when nobody was there any more to hear of it.
-            Step::Matched {
-                account, strange, ..
-            } if is_in(step, &strange) => return Ok(account),
+            Step::Matched { account, .. } if !matching::has_new_address(person, seen, &account) => {
+                return Ok(account);
+            }
             now if is_still(step, &now) => {}
             _ => return Err(Fault::Different),
         }
@@ -243,19 +228,14 @@ impl App {
         let written = self.write(sends, &seen.id, there, changed, now).await;
         let (after, fault) = self.after(sends, person, seen, written, now).await?;
         let after = after.ok_or(Fault::Different)?;
-        let has_theirs = matching::has_their_address(person, &after, self.ways());
+        let has_new = matching::has_new_address(person, seen, &after);
         match (self.step_now(person, &after), fault) {
             // It was to be opened again, and the app did not.
             (Step::Change { account, .. }, None) if !account.is_open => Err(Fault::NotSure),
-            // The caller would keep its id as theirs.
-            (Step::Change { account, by, .. }, None)
-                if !has_theirs && !is_as_seen(by, seen, &account) =>
-            {
-                Err(Fault::Different)
-            }
-            // Somebody else's address came into it, and nothing in it says that it is theirs.
-            (Step::Matched { by, strange, .. } | Step::Change { by, strange, .. }, _)
-                if by != By::ExternalId && !is_in(step, &strange) =>
+            // Another address came into it, and nothing in it says that it is theirs. The caller would keep
+            // its id.
+            (Step::Matched { by, .. } | Step::Change { by, .. }, _)
+                if by != By::ExternalId && has_new =>
             {
                 Err(Fault::Different)
             }
@@ -289,10 +269,11 @@ impl App {
         // Whose it is has to be the same. What else changed about it is no reason to leave it open, but what
         // is deleted does not come back, so then no address may have come into it either.
         let is_theirs = match self.step_now(person, &there.account) {
-            Step::Close { by, strange, .. } => {
+            Step::Close { by, .. } => {
                 is_as_seen(by, seen, &there.account)
                     && there.account.external_id == seen.external_id
-                    && (self.closing() == Closing::Deactivate || is_in(step, &strange))
+                    && (self.closing() == Closing::Deactivate
+                        || !matching::has_new_address(person, seen, &there.account))
             }
             _ => false,
         };
@@ -466,7 +447,7 @@ fn emails(raw: &Map<String, Value>, address: &str) -> Value {
         };
         let says_main = field(&entry, "primary").and_then(reading::truth) == Some(true);
         // One without an address is none that could be replaced.
-        let says_address = reading::says_address(&entry);
+        let says_address = reading::address(&Value::Object(entry.clone())).is_some();
         set(&mut entry, &["primary"], Value::Bool(false));
         let value = field(&entry, "value").and_then(Value::as_str);
         if value.and_then(matching::compared) == matching::compared(address) {
