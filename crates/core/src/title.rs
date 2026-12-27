@@ -3,7 +3,7 @@
 //!
 //! | In what is sent | What becomes of it |
 //! |---|---|
-//! | A line break, another control character, a mark that turns the direction of writing | It is refused. Whoever sends one means something else than a name. |
+//! | A line break that is not at an end, another control character, a mark that turns the direction of writing | It is refused. Whoever sends one means something else than a name. |
 //! | A joiner that does something where it stands | It stays: Persian, Sinhala, Hindi and Malayalam are not written right without, and neither are many emoji. |
 //! | Anything else that cannot be seen: a joiner that does nothing there, a mark of direction, a space without width | It is left out. A phone or a copied text brings it along, and nobody could find it to take it out. |
 //! | A space of another width, or several of them | One plain space. |
@@ -42,6 +42,8 @@ pub fn title(sent: &str) -> Result<String, NoTitle> {
 
 /// The same for other words that people read, of `most` characters.
 pub fn one_line(sent: &str, most: usize) -> Result<String, NoTitle> {
+    // A line break at an end came along with what was copied, and breaks nothing.
+    let sent = sent.trim();
     let kept = as_seen(sent);
     if kept.is_empty() {
         Err(NoTitle::Nothing)
@@ -235,6 +237,7 @@ mod tests {
             ("Kim\u{ad} Pa\u{34f}rk\u{e0041}", "Kim Park"),
             ("Kim\u{a0}Park", "Kim Park"),
             (" Kim \u{2003} Park ", "Kim Park"),
+            ("\nKim Park\r\n", "Kim Park"),
             ("Kim \u{3164} Park", "Kim Park"),
             ("Kim\u{fe0f} Park", "Kim Park"),
             ("\u{200f}דוד\u{200f}", "דוד"),
