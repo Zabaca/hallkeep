@@ -1,0 +1,408 @@
+//! A company as an authentik may hold it: 200 people, groups in groups, 12 apps, and what is awkward to
+//! move. All of it is made over authentik's own API.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use reqwest::{Client, Method};
+use serde_json::{Value, json};
+
+pub const PEOPLE: usize = 200;
+
+/// Each group, with those above it. Whoever is in one is there also in all above it.
+const GROUPS: [(&str, &[&str]); 7] = [
+    ("Staff", &[]),
+    ("Clinic", &["Staff"]),
+    ("Surgery", &["Clinic"]),
+    ("Office", &["Staff"]),
+    // Two above it.
+    ("Reception", &["Clinic", "Office"]),
+    ("Accounts", &["Office"]),
+    ("Contractors", &[]),
+];
+
+pub struct Person {
+    pub login: String,
+    pub address: String,
+    pub kind: &'static str,
+    pub disabled: bool,
+    pub group: Option<&'static str>,
+}
+
+impl Person {
+    /// Whether they are in a group, or in one below it.
+    pub fn is_in(&self, group: &str) -> bool {
+        fn below(this: &str, group: &str) -> bool {
+            let above = GROUPS.iter().find(|(name, _)| *name == this).unwrap().1;
+            this == group || above.iter().any(|above| below(above, group))
+        }
+        self.group.is_some_and(|own| below(own, group))
+    }
+}
+
+/// All 200, the awkward ones first.
+pub fn company() -> Vec<Person> {
+    let person = |number: usize| {
+        let groups = GROUPS.map(|(name, _)| name);
+        Person {
+            login: format!("person{number:03}"),
+            address: format!("person{number:03}@example.com"),
+            kind: "internal",
+            disabled: false,
+            // One of eight is in none.
+            group: groups.get(number % 8).copied(),
+        }
+    };
+    let mut people: Vec<_> = (0..PEOPLE).map(person).collect();
+    // Two with one address, but for how it is written.
+    people[1].address = "Robin@example.com".to_owned();
+    people[2].address = "robin@example.com".to_owned();
+    // In a group that opens much, and cannot sign in.
+    people[3].disabled = true;
+    people[4].address = String::new();
+    people[6].kind = "service_account";
+    people[7].kind = "external";
+    people
+}
+
+pub struct App {
+    pub name: &'static str,
+    /// "any" or "all" of what is bound to it.
+    mode: &'static str,
+    connection: Connection,
+    bound: &'static [Bound],
+    /// What authentik answers when it is asked. It asks neither whether somebody can sign in nor what the
+    /// app's flow does.
+    pub authentik_says: fn(&Person) -> bool,
+}
+
+enum Connection {
+    None,
+    /// How it knows people, and where they are sent back to, some of it as a pattern.
+    Oidc(&'static str, &'static [(&'static str, &'static str)]),
+    /// Through a flow that turns everybody away.
+    Guarded,
+    Saml,
+    Proxy,
+    Ldap,
+}
+
+enum Bound {
+    Group(&'static str),
+    NotGroup(&'static str),
+    Person(&'static str),
+    /// A policy written as code.
+    Code(&'static str),
+    /// Judged there and not counted.
+    DryRun(&'static str),
+    /// Turned off.
+    Off(&'static str),
+}
+
+/// Made of what somebody is called, which no list of groups shows.
+const EVEN: &str = "return request.user.username[-1] in \"02468\"";
+
+fn is_even(person: &Person) -> bool {
+    person.login.ends_with(['0', '2', '4', '6', '8'])
+}
+
+pub const APPS: [App; 12] = [
+    App {
+        name: "wiki",
+        mode: "any",
+        connection: Connection::Oidc(
+            "hashed_user_id",
+            &[("strict", "https://wiki.example.com/callback")],
+        ),
+        bound: &[Bound::Group("Clinic"), Bound::Person("person007")],
+        authentik_says: |person| person.is_in("Clinic") || person.login == "person007",
+    },
+    // Open to all, a program and a contractor too.
+    App {
+        name: "handbook",
+        mode: "any",
+        connection: Connection::Oidc(
+            "user_email",
+            &[
+                ("strict", "https://handbook.example.com/callback"),
+                ("regex", r"https://.*\.handbook\.example\.com/callback"),
+            ],
+        ),
+        bound: &[],
+        authentik_says: |_| true,
+    },
+    App {
+        name: "payroll",
+        mode: "any",
+        connection: Connection::Oidc("user_id", &[("strict", "https://payroll.example.com/in")]),
+        bound: &[Bound::Code(EVEN)],
+        authentik_says: is_even,
+    },
+    // Some could open it whatever the code says.
+    App {
+        name: "charts",
+        mode: "any",
+        connection: Connection::Oidc("user_uuid", &[("strict", "https://charts.example.com/in")]),
+        bound: &[Bound::Group("Surgery"), Bound::Code(EVEN)],
+        authentik_says: |person| person.is_in("Surgery") || is_even(person),
+    },
+    App {
+        name: "rota",
+        mode: "any",
+        connection: Connection::Proxy,
+        bound: &[Bound::Group("Office")],
+        authentik_says: |person| person.is_in("Office"),
+    },
+    App {
+        name: "ledger",
+        mode: "any",
+        connection: Connection::Saml,
+        bound: &[Bound::Group("Accounts")],
+        authentik_says: |person| person.is_in("Accounts"),
+    },
+    // Only reception is in both.
+    App {
+        name: "front-desk",
+        mode: "all",
+        connection: Connection::Oidc(
+            "user_username",
+            &[("strict", "https://desk.example.com/in")],
+        ),
+        bound: &[Bound::Group("Clinic"), Bound::Group("Office")],
+        authentik_says: |person| person.is_in("Clinic") && person.is_in("Office"),
+    },
+    App {
+        name: "lounge",
+        mode: "any",
+        connection: Connection::None,
+        bound: &[Bound::NotGroup("Contractors")],
+        authentik_says: |person| !person.is_in("Contractors"),
+    },
+    // What is bound to it counts for nothing, so it is open to all.
+    App {
+        name: "archive",
+        mode: "all",
+        connection: Connection::Oidc("user_upn", &[("strict", "https://archive.example.com/in")]),
+        bound: &[Bound::DryRun("Accounts"), Bound::Off("Surgery")],
+        authentik_says: |_| true,
+    },
+    // authentik says yes, and nobody gets in.
+    App {
+        name: "vault",
+        mode: "any",
+        connection: Connection::Guarded,
+        bound: &[Bound::Group("Staff")],
+        authentik_says: |person| person.is_in("Staff"),
+    },
+    App {
+        name: "scanner",
+        mode: "any",
+        connection: Connection::Ldap,
+        bound: &[Bound::Group("Surgery")],
+        authentik_says: |person| person.is_in("Surgery"),
+    },
+    App {
+        name: "x-rays",
+        mode: "all",
+        connection: Connection::Oidc(
+            "hashed_user_id",
+            &[("strict", "https://xray.example.com/in")],
+        ),
+        bound: &[Bound::Group("Staff"), Bound::Code(EVEN)],
+        authentik_says: |person| person.is_in("Staff") && is_even(person),
+    },
+];
+
+/// The authentik that scripts/test-authentik started, with the right to do everything.
+pub struct Authentik {
+    http: Client,
+    at: String,
+    token: String,
+}
+
+impl Authentik {
+    /// Waits until it answers. The first time it sets up its database.
+    pub async fn started() -> Self {
+        let set = |name| std::env::var(name).expect("scripts/test-authentik sets this");
+        let limit = Duration::from_secs(60);
+        let this = Self {
+            http: Client::builder().timeout(limit).build().unwrap(),
+            at: set("HALLKEEP_TEST_AUTHENTIK"),
+            token: set("HALLKEEP_TEST_AUTHENTIK_TOKEN"),
+        };
+        for _ in 0..300 {
+            let me = this.request(Method::GET, "core/users/me/").send().await;
+            // Its worker makes the flows, after the server answers.
+            if me.is_ok_and(|me| me.status().is_success()) && this.flows().await.len() == 3 {
+                return this;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        panic!("authentik has not started after five minutes");
+    }
+
+    fn request(&self, method: Method, path: &str) -> reqwest::RequestBuilder {
+        let request = self
+            .http
+            .request(method, format!("{}/api/v3/{path}", self.at));
+        request.bearer_auth(&self.token)
+    }
+
+    async fn get(&self, path: &str) -> Value {
+        let answer = self.request(Method::GET, path).send().await.unwrap();
+        assert!(answer.status().is_success(), "{path}: {}", answer.status());
+        answer.json().await.unwrap()
+    }
+
+    /// What was made.
+    async fn make(&self, path: &str, body: Value) -> Value {
+        let request = self.request(Method::POST, path).json(&body);
+        let answer = request.send().await.unwrap();
+        let status = answer.status();
+        let text = answer.text().await.unwrap();
+        assert!(status.is_success(), "{path} with {body}: {status} {text}");
+        serde_json::from_str(&text).unwrap()
+    }
+
+    /// Those of its own flows that a connection names.
+    async fn flows(&self) -> BTreeMap<&'static str, Value> {
+        let listed = self.get("flows/instances/?page_size=100").await;
+        let wanted = [
+            "default-authentication-flow",
+            "default-provider-authorization-implicit-consent",
+            "default-provider-invalidation-flow",
+        ];
+        let listed = listed["results"].as_array().unwrap();
+        let found = wanted.into_iter().filter_map(|slug| {
+            let flow = listed.iter().find(|flow| flow["slug"] == slug)?;
+            Some((slug, flow["pk"].clone()))
+        });
+        found.collect()
+    }
+
+    /// The numbers it gave the people, in their order.
+    pub async fn fill(&self, people: &[Person]) -> Vec<i64> {
+        let mut groups: BTreeMap<&'static str, Value> = BTreeMap::new();
+        for (name, above) in GROUPS {
+            let above: Vec<Value> = above.iter().map(|above| groups[above].clone()).collect();
+            let body = json!({ "name": name, "parents": above });
+            groups.insert(name, self.make("core/groups/", body).await["pk"].clone());
+        }
+        let mut ids = Vec::new();
+        for person in people {
+            let group = person.group.map(|group| groups[group].clone());
+            let body = json!({
+                "username": person.login, "name": person.login, "email": person.address,
+                "type": person.kind, "is_active": !person.disabled,
+                "groups": group.into_iter().collect::<Vec<_>>(),
+            });
+            let made = self.make("core/users/", body).await;
+            ids.push(made["pk"].as_i64().unwrap());
+        }
+        for app in &APPS {
+            self.add(app, &groups, people, &ids).await;
+        }
+        ids
+    }
+
+    async fn add(&self, app: &App, groups: &BTreeMap<&str, Value>, people: &[Person], ids: &[i64]) {
+        let connection = self.connect(app).await;
+        let body = json!({
+            "name": app.name, "slug": app.name, "provider": connection,
+            "policy_engine_mode": app.mode,
+            "meta_launch_url": format!("https://{}.example.com/", app.name),
+        });
+        let made = self.make("core/applications/", body).await;
+        for (order, bound) in app.bound.iter().enumerate() {
+            let mut body = json!({ "target": made["pbm_uuid"], "order": order });
+            match bound {
+                Bound::Group(group) => body["group"] = groups[group].clone(),
+                Bound::NotGroup(group) => {
+                    body["group"] = groups[group].clone();
+                    body["negate"] = json!(true);
+                }
+                Bound::Person(login) => {
+                    let at = people.iter().position(|person| person.login == *login);
+                    body["user"] = json!(ids[at.unwrap()]);
+                }
+                Bound::Code(code) => {
+                    let policy =
+                        json!({ "name": format!("{} by code", app.name), "expression": code });
+                    body["policy"] = self.make("policies/expression/", policy).await["pk"].clone();
+                }
+                Bound::DryRun(group) => {
+                    body["group"] = groups[group].clone();
+                    body["dry_run"] = json!(true);
+                }
+                Bound::Off(group) => {
+                    body["group"] = groups[group].clone();
+                    body["enabled"] = json!(false);
+                }
+            }
+            self.make("policies/bindings/", body).await;
+        }
+    }
+
+    /// The number of what an app is connected by.
+    async fn connect(&self, app: &App) -> Value {
+        let flows = self.flows().await;
+        let mut body = json!({
+            "name": app.name,
+            "authorization_flow": flows["default-provider-authorization-implicit-consent"],
+            "invalidation_flow": flows["default-provider-invalidation-flow"],
+        });
+        let kind = match &app.connection {
+            Connection::None => return Value::Null,
+            Connection::Oidc(known_by, back) => {
+                body["sub_mode"] = json!(known_by);
+                let address =
+                    |(mode, url): &(&str, &str)| json!({ "matching_mode": mode, "url": url });
+                body["redirect_uris"] = back.iter().map(address).collect();
+                "oauth2"
+            }
+            Connection::Guarded => {
+                body["authorization_flow"] = self.guarded(app).await;
+                let back = "https://vault.example.com/in";
+                body["redirect_uris"] = json!([{ "matching_mode": "strict", "url": back }]);
+                "oauth2"
+            }
+            Connection::Saml => {
+                body["acs_url"] = json!("https://ledger.example.com/saml");
+                body["audience"] = json!("https://ledger.example.com");
+                "saml"
+            }
+            Connection::Proxy => {
+                body["mode"] = json!("forward_single");
+                body["external_host"] = json!("https://rota.example.com");
+                "proxy"
+            }
+            Connection::Ldap => {
+                body["authorization_flow"] = flows["default-authentication-flow"].clone();
+                "ldap"
+            }
+        };
+        self.make(&format!("providers/{kind}/"), body).await["pk"].clone()
+    }
+
+    async fn guarded(&self, app: &App) -> Value {
+        let flow = json!({
+            "name": "Vault, closed", "slug": "vault-closed", "title": "Vault",
+            "designation": "authorization", "authentication": "require_authenticated",
+        });
+        let flow = self.make("flows/instances/", flow).await;
+        let policy =
+            json!({ "name": format!("{} by its flow", app.name), "expression": "return False" });
+        let policy = self.make("policies/expression/", policy).await;
+        let bound = json!({
+            "target": flow["policybindingmodel_ptr_id"], "order": 0, "policy": policy["pk"],
+        });
+        self.make("policies/bindings/", bound).await;
+        flow["pk"].clone()
+    }
+
+    /// Its own answer on whether somebody can open an app.
+    pub async fn says(&self, app: &str, person: i64) -> bool {
+        let path = format!("core/applications/{app}/check_access/?for_user={person}");
+        self.get(&path).await["passing"].as_bool().unwrap()
+    }
+}

@@ -13,6 +13,7 @@ publish = false
 # certificates of the machine it runs on, so a company's own authority works.
 [workspace.dependencies]
 hallkeep-api = { path = "crates/api" }
+hallkeep-authentik = { path = "crates/authentik" }
 hallkeep-cli = { path = "crates/cli" }
 hallkeep-config = { path = "crates/config" }
 hallkeep-console = { path = "crates/console" }

@@ -1,0 +1,29 @@
+//! Moving in from authentik, the reading half (ticket 36a): what is there, in Hallkeep's words, and a
+//! list of what cannot come and why. Nothing is written, here or there.
+//!
+//! **Nobody gets into something they could not open before.** All of this follows from it:
+//!
+//! - An app whose access rests on anything that is not understood is for nobody ([`Access::Nobody`]).
+//!   That holds for what this version does not know yet, too: a binding with a field that is new.
+//! - An app that nothing is bound to is open to everybody there. It comes with a group made of those who
+//!   can open it now ([`Access::Made`]), so whoever joins later is not in by themselves.
+//! - authentik quietly leaves out of a list what a token may not see. An app whose binding is left out
+//!   would look open to everybody, so a token that does not see all of them is refused
+//!   ([`NotRead::TooFewRights`]).
+//! - An app is told the groups that somebody is in, and not those above them. So nobody is put into a group
+//!   that they were not in. Access for a group above is given to each group below it instead.
+//!
+//! **authentik's own answer is not the whole truth** ([`Said`]). It is asked for every person and app, and
+//! says yes for somebody disabled, who cannot sign in, and for an app whose flow lets nobody through. It
+//! is the most that somebody could open, and what comes here is never more than that.
+
+mod left;
+mod moving;
+mod secret;
+
+pub use left::{About, Condition, Left, NotRead, Why};
+pub use moving::{
+    Access, App, Connection, Frozen, Group, KnownAs, KnownBy, Moving, Oidc, Person, Said, Saml,
+    TheirApp, TheirGroup, TheirPerson,
+};
+pub use secret::Secret;

@@ -1402,6 +1402,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "hallkeep-authentik"
+version = "0.0.0"
+dependencies = [
+ "hallkeep-core",
+ "reqwest",
+ "serde_json",
+ "thiserror 2.0.24",
+ "tokio",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "hallkeep-cli"
 version = "0.0.0"
 dependencies = [
