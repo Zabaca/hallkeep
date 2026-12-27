@@ -589,6 +589,17 @@ fn waiting(approval: &Value) -> Value {
             "Whoever ended the agent that asked for this is the one it was about. Nothing was done. Tell the one you act for: if it is still wanted, somebody else does it by hand, or has you ask for it again.".into(),
         );
     }
+    if approval.get("done_already") == Some(&Value::Bool(true)) {
+        put(
+            &mut shown_as,
+            "done_already",
+            "It is so already: somebody did it while this waited. Nobody said no, and you need not ask again.".into(),
+        );
+        let by = text(approval, "/done_by/name");
+        if !by.is_empty() {
+            put(&mut shown_as, "done_by", theirs(by));
+        }
+    }
     shown_as
 }
 
@@ -820,7 +831,7 @@ async fn what_is_here<A: Asks>(asks: &A, sent: WhatIsHere) -> Done {
             let all = ask(asks, list).await?;
             answer = json!({
                 "changes": shown(&all, "/items", waiting),
-                "next": "Only a person can allow one, on its page. approved: it is done. refused, expired, outdated or agent_gone: it is not and will not be. Ask the person before you ask for the same again.",
+                "next": "Only a person can allow one, on its page. approved: it is done. done_already: it is done too, by somebody else. Otherwise refused, expired, outdated or agent_gone: it is not and will not be. Ask the person before you ask for the same again.",
             });
             with_more(&mut answer, &all);
         }

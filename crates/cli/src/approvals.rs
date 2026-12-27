@@ -120,6 +120,18 @@ fn state(approval: &Value) -> String {
         "approved" => format!("{by} said yes at {at}, and it is done"),
         "refused" => format!("{by} said no at {at}, and nothing was changed"),
         "expired" => "nobody answered in time, and nothing was changed".to_owned(),
+        "outdated" if approval["done_already"] == true => {
+            let by = text(approval, "/done_by/name");
+            let by = if by.is_empty() {
+                "somebody".to_owned()
+            } else {
+                by
+            };
+            format!("it is done already: {by} did it while this waited")
+        }
+        "outdated" => {
+            "it could no longer be done as it was asked for, and nothing was changed".to_owned()
+        }
         "agent_gone" => "the agent or its key ended, and nothing was changed".to_owned(),
         other => other.to_owned(),
     }

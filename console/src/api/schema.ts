@@ -1902,6 +1902,13 @@ export interface components {
              */
             created_at: string;
             /**
+             * @description Of one that is `outdated`: what was asked for is so already, so nobody said no and there is nothing
+             *     left to ask for. It is false for one that can no longer be done as it was asked for.
+             * @example false
+             */
+            done_already: boolean;
+            done_by: components["schemas"]["Actor"] | null;
+            /**
              * Format: date-time
              * @description Until when it can be allowed.
              * @example 2027-01-11T09:30:00Z
@@ -4541,6 +4548,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -4772,6 +4785,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -4996,6 +5015,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -5102,6 +5127,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -5201,6 +5232,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -5498,6 +5535,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -5581,6 +5624,12 @@ export interface operations {
                      *             "name": "Robin Vega"
                      *           },
                      *           "created_at": "2027-01-10T09:30:00Z",
+                     *           "done_already": false,
+                     *           "done_by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "kind": "agent",
+                     *             "name": "deploy-agent"
+                     *           },
                      *           "expires_at": "2027-01-11T09:30:00Z",
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -5646,6 +5695,12 @@ export interface operations {
                      *         "name": "Robin Vega"
                      *       },
                      *       "created_at": "2027-01-10T09:30:00Z",
+                     *       "done_already": false,
+                     *       "done_by": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "kind": "agent",
+                     *         "name": "deploy-agent"
+                     *       },
                      *       "expires_at": "2027-01-11T09:30:00Z",
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -5959,6 +6014,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -6096,6 +6157,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -6306,6 +6373,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -6475,6 +6548,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -6720,6 +6799,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -6834,6 +6919,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -6964,6 +7055,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -7083,6 +7180,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -7213,6 +7316,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -7352,6 +7461,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -7631,6 +7746,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -7769,6 +7890,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -7878,6 +8005,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -8024,6 +8157,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -8602,6 +8741,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -8731,6 +8876,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -8839,6 +8990,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -9026,6 +9183,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -9134,6 +9297,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -9399,6 +9568,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -9562,6 +9737,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -9682,6 +9863,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -9913,6 +10100,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -10013,6 +10206,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -10172,6 +10371,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -10329,6 +10534,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -10449,6 +10660,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -10596,6 +10813,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -10737,6 +10960,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -10824,6 +11053,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -11162,6 +11397,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -11295,6 +11536,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -11592,6 +11839,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -11674,6 +11927,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -11789,6 +12048,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -11907,6 +12172,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -12394,6 +12665,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -12559,6 +12836,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -12675,6 +12958,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",

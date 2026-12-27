@@ -1275,6 +1275,22 @@
             "format": "date-time",
             "type": "string"
           },
+          "done_already": {
+            "description": "Of one that is `outdated`: what was asked for is so already, so nobody said no and there is nothing\nleft to ask for. It is false for one that can no longer be done as it was asked for.",
+            "example": false,
+            "type": "boolean"
+          },
+          "done_by": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Actor",
+                "description": "Who did it meanwhile, with the name they had then. Null also when it is not known."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "expires_at": {
             "description": "Until when it can be allowed.",
             "example": "2027-01-11T09:30:00Z",
@@ -1374,7 +1390,9 @@
           "expires_at",
           "answered_at",
           "answered_by",
-          "stopped_by"
+          "stopped_by",
+          "done_already",
+          "done_by"
         ],
         "type": "object"
       },
@@ -6008,6 +6026,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -6303,6 +6327,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -6590,6 +6620,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -6714,6 +6750,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -6827,6 +6869,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -7088,6 +7136,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -7286,6 +7340,12 @@
                         "name": "Robin Vega"
                       },
                       "created_at": "2027-01-10T09:30:00Z",
+                      "done_already": false,
+                      "done_by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "kind": "agent",
+                        "name": "deploy-agent"
+                      },
                       "expires_at": "2027-01-11T09:30:00Z",
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -7366,6 +7426,12 @@
                     "name": "Robin Vega"
                   },
                   "created_at": "2027-01-10T09:30:00Z",
+                  "done_already": false,
+                  "done_by": {
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "kind": "agent",
+                    "name": "deploy-agent"
+                  },
                   "expires_at": "2027-01-11T09:30:00Z",
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -7731,6 +7797,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -7901,6 +7973,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -8029,6 +8107,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -8339,6 +8423,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -8471,6 +8561,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -8704,6 +8800,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -8926,6 +9028,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -9067,6 +9175,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -9226,6 +9340,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -9412,6 +9532,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -9797,6 +9923,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -9917,6 +10049,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -10124,6 +10262,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -10292,6 +10436,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -11223,6 +11373,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -11324,6 +11480,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -11515,6 +11677,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -11744,6 +11912,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -11873,6 +12047,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -12193,6 +12373,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -12314,6 +12500,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -12523,6 +12715,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -12793,6 +12991,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -12907,6 +13111,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -13091,6 +13301,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -13213,6 +13429,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -13410,6 +13632,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -13587,6 +13815,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -13761,6 +13995,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -13862,6 +14102,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -14189,6 +14435,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -14432,6 +14684,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -14793,6 +15051,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -14892,6 +15156,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -15025,6 +15295,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -15164,6 +15440,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -15692,6 +15974,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -15886,6 +16174,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -16017,6 +16311,12 @@
                       "name": "Robin Vega"
                     },
                     "created_at": "2027-01-10T09:30:00Z",
+                    "done_already": false,
+                    "done_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
                     "expires_at": "2027-01-11T09:30:00Z",
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",

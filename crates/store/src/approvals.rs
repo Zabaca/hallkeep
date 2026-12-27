@@ -9,9 +9,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use hallkeep_core::{
     APPROVAL_LASTS, Acting, Actor, Agent, AgentFilter, AgentId, AgentListed, AppId, Approval,
     ApprovalFailure, ApprovalFilter, ApprovalId, ApprovalState, Approvals, Asked, Before, ByName,
-    Came, Did, Event, Failure, InvitedBy, Key, KeyId, KeysOf, Known, KnownKind, LEADS, Listed,
-    MOST_NAMED, MOST_WAIT, MOST_WAIT_OF_AGENT, MayAllow, MembershipId, NAMES_TOLD, Named,
-    NotAllowed, OrganizationId, OwnKey, Page, Permission, PersonId, PlanId, Reach, Ref,
+    Came, Did, EntryActor, Event, Failure, InvitedBy, Key, KeyId, KeysOf, Known, KnownKind, LEADS,
+    Listed, MOST_NAMED, MOST_WAIT, MOST_WAIT_OF_AGENT, MayAllow, MembershipId, NAMES_TOLD, Named,
+    NotAllowed, OrganizationId, Over, OwnKey, Page, Permission, PersonId, PlanId, Reach, Ref,
     RequestLeft, Risk, Role, SessionId, Sorted, Thing, Through, ToAsk, Yes, judge_key, origins_in,
     signed_in_lately, title_shown,
 };
@@ -22,6 +22,7 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::Store;
+use crate::audit::stored;
 use crate::called::{Called, as_they_joined, if_name_in, written};
 use crate::error::{Error, Result};
 use crate::manage::{each, id_and_name, listed, missing, role_in, rows_of};
@@ -600,6 +601,9 @@ impl Tx<InOrganization> {
             }
         }
         if let Some(allowed) = self.watched.allowed.take() {
+            if did.elsewhere.is_empty() && did.events.iter().all(Event::only_says) {
+                return Err(ApprovalFailure::DoneAlready.into());
+            }
             let asked = self.asked(&did, risks).await?;
             if asked.seen != allowed.seen {
                 return Err(ApprovalFailure::Changed(Box::new(asked)).into());
@@ -636,6 +640,57 @@ impl Tx<InOrganization> {
                 Err(ApprovalFailure::SignInAgain.into())
             }
         }
+    }
+
+    /// Whether a person's yes is being carried out, which finds nothing to do when all is so already.
+    pub(crate) fn is_allowed(&self) -> bool {
+        self.watched.allowed.is_some()
+    }
+
+    /// Whether the audit log has all of this since it was asked for, and the last entry of it when one alone did
+    /// it. What it has with more, such as another setting that was changed at once, is the same.
+    async fn done_in_log(&mut self, waits: &Approval) -> Result<Option<Option<Uuid>>> {
+        let wanted = match waits.asked.plan {
+            // Only some of what it does is here, and it can be applied by hand as it is.
+            Some(plan) => vec![(
+                "plan_applied".to_owned(),
+                serde_json::json!({ "plan": plan.as_uuid() }),
+            )],
+            None => {
+                let events = waits.asked.events.iter().map(as_wanted);
+                events.collect::<Result<Vec<_>>>()?
+            }
+        };
+        if wanted.is_empty() || wanted.len() > MOST_LOOKED_UP {
+            return Ok(None);
+        }
+        let (kinds, details): (Vec<String>, Vec<serde_json::Value>) = wanted.into_iter().unzip();
+        let found: Vec<(Option<Uuid>, Option<String>, Option<Uuid>)> = sqlx::query_as(
+            "SELECT e.id, e.actor, e.actor_id FROM unnest($2::text[], $3::jsonb[]) AS w (kind, details)
+            LEFT JOIN LATERAL (
+                SELECT l.id, l.actor, l.actor_id FROM audit_log l
+                WHERE l.organization_id = $1 AND l.kind = w.kind AND l.at >= $4 AND l.details @> w.details
+                    -- Where it was put can have been changed again since.
+                    AND NOT (l.kind = 'front_check_added' AND EXISTS (SELECT FROM audit_log c
+                        WHERE c.organization_id = $1 AND c.kind = 'front_check_changed' AND c.at >= l.at
+                            AND c.details->'app'->'id' = l.details->'app'->'id'))
+                ORDER BY l.at DESC, l.id DESC LIMIT 1) e ON true",
+        )
+        .bind(self.organization())
+        .bind(kinds)
+        .bind(details)
+        .bind(waits.created_at)
+        .fetch_all(self.connection())
+        .await?;
+        let Some((_, first, id)) = found.first() else {
+            return Ok(None);
+        };
+        if found.iter().any(|(entry, ..)| entry.is_none()) {
+            return Ok(None);
+        }
+        let one_alone = found.iter().all(|(_, by, who)| (by, who) == (first, id));
+        let last = found.iter().filter_map(|(entry, ..)| *entry).max();
+        Ok(Some(last.filter(|_| one_alone)))
     }
 
     /// What is shown to whoever is asked, with the hash of all of it.
@@ -1095,6 +1150,41 @@ fn encoding() -> Error {
     }
 }
 
+/// Of so many changes at once it is looked up in the audit log whether they were made already.
+const MOST_LOOKED_UP: usize = 20;
+
+/// What an entry holds that says the same: to whom or what it is done and what is so afterwards, without
+/// what was before and what somebody was called.
+fn as_wanted(event: &Event) -> Result<(String, serde_json::Value)> {
+    fn without_names(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(fields) => {
+                for name in ["name", "title"] {
+                    fields.remove(name);
+                }
+                fields.values_mut().for_each(without_names);
+            }
+            serde_json::Value::Array(all) => all.iter_mut().for_each(without_names),
+            _ => {}
+        }
+    }
+    let (kind, mut details) = stored(event)?;
+    without_names(&mut details);
+    if let Some(fields) = details.as_object_mut() {
+        // What is made has an id of its own each time, and how its link was given is not what it is.
+        for other in ["roles", "invitation", "handed", "by_hand"] {
+            fields.remove(other);
+        }
+        let changes = fields.get_mut("changes").and_then(|all| all.as_array_mut());
+        for change in changes.into_iter().flatten() {
+            if let Some(change) = change.as_object_mut() {
+                change.remove("from");
+            }
+        }
+    }
+    Ok((kind, details))
+}
+
 /// All that a change does as text, which is the same when the same is done again. What it makes gets
 /// another id each time, so here those are counted.
 fn as_text(did: &Did) -> Result<String> {
@@ -1139,6 +1229,7 @@ macro_rules! select_approvals {
                     WHERE h.organization_id = p.organization_id AND h.membership_id = m.id) AS word_roles,
                 m.person_id AS word_person,
                 p.expires_at <= $2 AS expired, p.outdated_at IS NOT NULL AS outdated,
+                p.done_already, d.actor AS done_kind, d.actor_id AS done_id, d.actor_name AS done_name,
                 k.ended_at IS NOT NULL OR a.ended_at IS NOT NULL OR k.expires_at <= $2
                     OR m.ended_at IS NOT NULL OR k.created_at <= m.last_ended_at AS gone,
                 e.id AS stopped_by, e.name AS stopped_name
@@ -1148,6 +1239,7 @@ macro_rules! select_approvals {
             LEFT JOIN memberships m ON m.organization_id = p.organization_id
                 AND m.id = coalesce(k.made_by_membership, k.goes_back_to)
             LEFT JOIN memberships w ON w.organization_id = p.organization_id AND w.id = p.answered_by
+            LEFT JOIN audit_log d ON d.organization_id = p.organization_id AND d.id = p.done_by_entry
             LEFT JOIN LATERAL (
                 -- Who ended the agent, its key or whoever it works for, also by an agent of their own.
                 SELECT s.id, s.name::text FROM audit_log_about o
@@ -1197,6 +1289,15 @@ fn read_approval(row: &PgRow) -> Result<Approval> {
         None if gone == Some(true) => ApprovalState::AgentGone,
         None => ApprovalState::Waits,
     };
+    let done_by: Option<String> = row.try_get("done_kind")?;
+    let done_by = match done_by {
+        Some(kind) => Some(EntryActor {
+            kind,
+            id: row.try_get("done_id")?,
+            name: row.try_get("done_name")?,
+        }),
+        None => None,
+    };
     let on_word_of = member("word_of", "word_name")?;
     let roles: Vec<String> = row.try_get("word_roles")?;
     let reaches =
@@ -1223,6 +1324,8 @@ fn read_approval(row: &PgRow) -> Result<Approval> {
         answered_at: row.try_get("answered_at")?,
         answered_by: member("answered_by", "answered_name")?,
         stopped_by,
+        done_already: row.try_get("done_already")?,
+        done_by,
     })
 }
 
@@ -1888,15 +1991,23 @@ impl Approvals for Store {
         .await
     }
 
-    async fn outdate(&self, by: &Acting, id: ApprovalId) -> Result<()> {
+    async fn outdate(&self, by: &Acting, id: ApprovalId, over: Over) -> Result<()> {
         self.read(by, |mut tx| async move {
+            let waits = tx.approval(id, OffsetDateTime::now_utc()).await?;
+            let in_log = match over {
+                Over::Changed => None,
+                Over::DoneAlready | Over::DoneIfInLog => tx.done_in_log(&waits).await?,
+            };
             sqlx::query(
-                "UPDATE approvals SET outdated_at = now(), request = NULL
+                "UPDATE approvals SET outdated_at = now(), request = NULL, done_already = $3,
+                    done_by_entry = $4
                 WHERE organization_id = $1 AND id = $2 AND answered_at IS NULL
                     AND outdated_at IS NULL",
             )
             .bind(tx.organization())
             .bind(id.as_uuid())
+            .bind(over == Over::DoneAlready || in_log.is_some())
+            .bind(in_log.flatten())
             .execute(tx.connection())
             .await?;
             Ok((tx, ()))

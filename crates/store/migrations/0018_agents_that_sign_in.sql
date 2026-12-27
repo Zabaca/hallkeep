@@ -46,6 +46,14 @@ CREATE POLICY upkeep_changes ON agent_sign_ins FOR UPDATE
     USING (scope_purpose() = 'upkeep' AND salt IS NOT NULL)
     WITH CHECK (scope_purpose() = 'upkeep' AND salt IS NULL);
 
+-- What was asked for can have been done by somebody else before anybody answered. The entry of the audit log says
+-- who that was, for as long as it is kept.
+ALTER TABLE approvals
+    ADD COLUMN done_already boolean NOT NULL DEFAULT false,
+    ADD COLUMN done_by_entry uuid,
+    ADD CHECK (outdated_at IS NOT NULL OR NOT done_already),
+    ADD CHECK (done_already OR done_by_entry IS NULL);
+
 -- A plan for a change for once, which is no file's: `file` says nothing then.
 ALTER TABLE plans ADD COLUMN once boolean NOT NULL DEFAULT false;
 

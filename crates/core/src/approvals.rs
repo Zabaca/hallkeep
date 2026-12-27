@@ -10,9 +10,9 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::{
-    Acting, AgentId, AppId, ApprovalId, ByName, Event, GroupId, Holder, Key, KeyId, Listed, Maker,
-    Management, MembershipId, Mention, Named, OrganizationId, Page, PlanId, Ref, Role, Rules,
-    SessionRow, Sorted, Words, origin_of,
+    Acting, AgentId, AppId, ApprovalId, ByName, EntryActor, Event, GroupId, Holder, Key, KeyId,
+    Listed, Maker, Management, MembershipId, Mention, Named, OrganizationId, Page, PlanId, Ref,
+    Role, Rules, SessionRow, Sorted, Words, origin_of,
 };
 
 /// How long a change waits for a person's word.
@@ -403,7 +403,7 @@ impl Event {
     }
 
     /// Whether it says only that something was asked for or done, and changes nothing by itself.
-    fn only_says(&self) -> bool {
+    pub fn only_says(&self) -> bool {
         matches!(
             self,
             Self::PlanApplied { .. } | Self::ApprovalAsked { .. } | Self::ApprovalAnswered { .. }
@@ -790,6 +790,22 @@ pub struct Approval {
     /// Somebody whom it is about, when they ended the agent or its key while it waited. They may, and it is
     /// told to whoever looks, or their own removal would be gone without a word.
     pub stopped_by: Option<Named<MembershipId>>,
+    /// Of one that is outdated: what was asked for is so already. It is nobody's no.
+    pub done_already: bool,
+    /// Who did it meanwhile, as they were called then. None when the audit log does not say that one alone did.
+    pub done_by: Option<EntryActor>,
+}
+
+/// Why a change that waits is waited for no longer, without an answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Over {
+    /// It can no longer be done as it was asked for.
+    Changed,
+    /// Nothing of it is left to do.
+    DoneAlready,
+    /// Nothing of it is left to do if the audit log has all of it since it was asked for. Otherwise it is as
+    /// with [`Self::Changed`].
+    DoneIfInLog,
 }
 
 /// Which of them to read.
@@ -964,11 +980,12 @@ pub trait Approvals: Management {
         asked: &Asked,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
-    /// What it was made of has changed since, so a yes to it does nothing any more.
+    /// A yes to it does nothing any more.
     fn outdate(
         &self,
         by: &Acting,
         id: ApprovalId,
+        over: Over,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
     /// A person says no.
@@ -1033,6 +1050,8 @@ pub enum ApprovalFailure {
     NoLongerWaits(ApprovalState),
     /// It would do something else by now than what was shown.
     Changed(Box<Asked>),
+    /// All of it is so by now, so that a yes does nothing.
+    DoneAlready,
     /// The person signed in too long ago for this.
     SignInAgain,
     /// It is about whoever would answer it, so somebody else does.

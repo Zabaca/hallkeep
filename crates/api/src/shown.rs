@@ -1,6 +1,8 @@
 //! What the answers of several routes are made of.
 
-use hallkeep_core::{AgentId, Listed, Maker, MembershipId, Mention, Named, Role, Sorted};
+use hallkeep_core::{
+    AgentId, EntryActor, Listed, Maker, MembershipId, Mention, Named, Role, Sorted,
+};
 use serde::Serialize;
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -113,6 +115,22 @@ pub enum ActorKind {
     Operator,
     /// Hallkeep on its own.
     System,
+}
+
+impl From<EntryActor> for ActorShown {
+    fn from(actor: EntryActor) -> Self {
+        let kind = match actor.kind.as_str() {
+            "agent" => ActorKind::Agent,
+            "operator" => ActorKind::Operator,
+            "system" => ActorKind::System,
+            _ => ActorKind::Person,
+        };
+        Self {
+            kind,
+            id: actor.id,
+            name: actor.name,
+        }
+    }
 }
 
 impl From<Maker> for ActorShown {

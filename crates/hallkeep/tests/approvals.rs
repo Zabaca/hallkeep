@@ -1042,7 +1042,10 @@ async fn what_can_no_longer_be_done_is_over() {
         UPDATE memberships SET ended_at = now() WHERE id = '{member}'"
     );
     for (meanwhile, told) in [
-        (has_it, "Somebody may have done it already."),
+        (
+            has_it,
+            "This is done already: somebody did it while this waited.",
+        ),
         (left, "is not there any more."),
         (lowered, "This agent may not do this any more."),
     ] {
@@ -1058,14 +1061,296 @@ async fn what_can_no_longer_be_done_is_over() {
         let path = asked.page();
         let page = admin.get(&path).await;
         place.server.database.run(meanwhile).await;
-        let said = admin.submit(&path, sends(&page, "yes")).await;
+        let answer = admin.submit(&path, sends(&page, "yes")).await;
+        // There is no fault in what is done already.
+        let is_done = answer.status == 303;
+        assert_eq!(is_done, told.contains("done already"));
+        let said = if is_done {
+            admin.get(&path).await
+        } else {
+            answer
+        };
         assert!(said.body.contains(told), "{told}: {}", said.body);
-        assert!(said.body.contains("Nothing was done."));
+        assert_eq!(said.body.contains("Nothing was done."), !is_done);
         assert!(!said.body.contains("/api/v1") && !said.body.contains("GET "));
         assert!(!said.body.contains("name=\"answer\""), "{}", said.body);
         let list = admin.get("/approvals").await;
         assert!(list.body.contains("Nothing waits for you"), "{}", list.body);
     }
+}
+
+/// Somebody does by hand what an agent asked for, before anybody answered. A yes then finds nothing to do: that is
+/// said with who did it, to the agent too, and it waits no longer. So it is with every kind of change that does
+/// nothing when it is made twice.
+#[tokio::test]
+async fn what_somebody_did_meanwhile_is_done_and_waits_no_longer() {
+    let place = Place::new().await;
+    let org = place.a.organization;
+    let there = place.b.organization;
+    let (admin, member) = (place.a.admin.membership, place.a.member.membership);
+    // So many have the wiki, by a group and by themselves, that taking it from them is asked for.
+    let many = format!(
+        "SET session_replication_role = replica;
+        CREATE TEMP TABLE new AS SELECT gen_random_uuid() AS id, 'Person ' || n AS name
+            FROM generate_series(1, 12) AS n;
+        INSERT INTO people (id, name) SELECT id, name FROM new;
+        INSERT INTO memberships (id, organization_id, person_id, name, address)
+            SELECT id, '{org}', id, name, replace(lower(name), ' ', '-') || '@example.com' FROM new;"
+    );
+    place.server.database.run(many).await;
+    // Again before each of those that take it from them.
+    let crowd = "00000000-0000-7000-8000-000000000001";
+    let grant = "00000000-0000-7000-8000-000000000002";
+    let have_it = format!(
+        "SET session_replication_role = replica;
+        UPDATE apps SET disabled_at = NULL WHERE organization_id = '{org}' AND name = 'wiki';
+        INSERT INTO groups (id, organization_id, name, title)
+            VALUES ('{crowd}', '{org}', 'crowd', 'Crowd') ON CONFLICT DO NOTHING;
+        INSERT INTO group_members (organization_id, group_id, membership_id)
+            SELECT '{org}', '{crowd}', id FROM memberships WHERE name LIKE 'Person %'
+            ON CONFLICT DO NOTHING;
+        INSERT INTO access (id, organization_id, app_id, group_id)
+            SELECT '{grant}', '{org}', id, '{crowd}'
+            FROM apps WHERE organization_id = '{org}' AND name = 'wiki' ON CONFLICT DO NOTHING"
+    );
+    place.make_admin(member.as_uuid()).await;
+    let agent = place.agent(Role::Admin).await;
+    let mut by_hand = place.signed_in(place.a.member.person).await;
+    let mut answering = place.signed_in(place.a.admin.person).await;
+    let robin = "SELECT id FROM memberships WHERE name = 'Person 1'";
+    let robin = place.server.database.value(robin).await;
+    let plan = json!({
+        "file": "hallkeep.toml",
+        "text": format!("[roles]\nadmin = [\"{admin}\", \"{member}\", \"{robin}\"]\n"),
+        "allow_remove": true,
+    });
+    let host = json!({ "host": "handbook.example.com", "proxy_networks": ["10.0.0.0/8"] });
+    let front = "/apps/wiki/front-check";
+    let changes = [
+        (
+            Method::POST,
+            format!("/people/{robin}/roles"),
+            json!({ "role": "admin" }),
+        ),
+        (
+            Method::DELETE,
+            format!("/people/{robin}/roles/admin"),
+            json!(null),
+        ),
+        (
+            Method::PATCH,
+            format!("/people/{robin}"),
+            json!({ "address": "robin@example.com" }),
+        ),
+        (Method::POST, "/plans".to_owned(), plan),
+        (
+            Method::PATCH,
+            "/rules".to_owned(),
+            json!({ "idle_minutes": 45 }),
+        ),
+        (
+            Method::POST,
+            "/invitations".to_owned(),
+            json!({ "address": "new@example.com", "role": "admin" }),
+        ),
+        (
+            Method::PATCH,
+            "/apps/wiki".to_owned(),
+            json!({ "oidc": { "redirect_addresses": ["https://elsewhere.example.com/back"] } }),
+        ),
+        (
+            Method::PATCH,
+            front.to_owned(),
+            json!({ "host": "pages.example.com" }),
+        ),
+        (Method::DELETE, front.to_owned(), json!(null)),
+        (Method::POST, front.to_owned(), host),
+        (
+            Method::PATCH,
+            "/mail".to_owned(),
+            json!({ "host": "letters.example.com" }),
+        ),
+        (Method::DELETE, "/mail".to_owned(), json!(null)),
+        (
+            Method::POST,
+            "/apps/wiki/offers".to_owned(),
+            json!({ "to": there.to_string() }),
+        ),
+        (Method::DELETE, format!("/access/{grant}"), json!(null)),
+        (Method::DELETE, "/groups/crowd".to_owned(), json!(null)),
+        (
+            Method::PATCH,
+            "/apps/wiki".to_owned(),
+            json!({ "enabled": false }),
+        ),
+        (Method::DELETE, "/apps/wiki".to_owned(), json!(null)),
+        (Method::DELETE, format!("/people/{robin}"), json!(null)),
+    ];
+    let mut wrong = Vec::new();
+    for (method, path, body) in changes {
+        let name = format!("{method} {path}");
+        place.server.database.run(have_it.clone()).await;
+        let (method, path, body) = if path == "/plans" {
+            let made = place.post(&path, body, &agent).await;
+            let id = made.body["id"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{}", made.body));
+            (method, format!("/plans/{id}/apply"), json!({}))
+        } else {
+            (method, path, body)
+        };
+        let sent = (!body.is_null()).then(|| body.clone());
+        let asked = place.ask(method.clone(), &path, sent, &agent).await;
+        if asked.status != 202 {
+            wrong.push(format!("{name} is not asked for: {}", asked.body));
+            continue;
+        }
+        let page = answering.get(&asked.page()).await;
+        let url = format!("/api/v1/organizations/org-a{path}");
+        let done = match method {
+            Method::POST => by_hand.post(&url, &body).await,
+            Method::PATCH => by_hand.patch(&url, &body).await,
+            _ => by_hand.delete(&url).await,
+        };
+        if !(200..300).contains(&done.status) {
+            wrong.push(format!("{name} by hand: {}", done.body));
+            continue;
+        }
+        let said = answering.submit(&asked.page(), sends(&page, "yes")).await;
+        let page = answering.get(&asked.page()).await;
+        let id = asked.body["approval"]["id"].as_str().unwrap();
+        let is = place.get(&format!("/approvals/{id}"), &agent).await;
+        let says = "This is done already: &#34;member&#34; did it while this waited.";
+        let right = said.status == 303
+            && page.body.contains(says)
+            && !page.body.contains("name=\"answer\"")
+            && is["state"] == "outdated"
+            && is["done_already"] == true
+            && is["done_by"]["name"] == "member"
+            && is["answered_by"].is_null();
+        if !right {
+            wrong.push(format!("{name}: {} {is} {}", said.status, said.body));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
+}
+
+/// Who did it is named only when the log says it of one alone. What is done is done all the same. And nothing is
+/// called done that is not, of which a part is left or which was done and is so no more.
+#[tokio::test]
+async fn only_what_is_so_is_called_done_and_nobody_is_named_by_guess() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    let (admin, member) = (&place.a.admin, &place.a.member);
+    place.make_admin(member.membership.as_uuid()).await;
+    let mut one = place.signed_in(member.person).await;
+    let mut other = place.signed_in(admin.person).await;
+    let mut answering = place.signed_in(admin.person).await;
+    let api = |path: &str| format!("/api/v1/organizations/org-a{path}");
+    let is = async |asked: &Said| {
+        let id = asked.body["approval"]["id"].as_str().unwrap().to_owned();
+        let is = place.get(&format!("/approvals/{id}"), &agent).await;
+        (
+            is["state"].as_str().unwrap().to_owned(),
+            is["done_already"].as_bool().unwrap(),
+            is["done_by"]["name"].as_str().map(str::to_owned),
+        )
+    };
+    let done = |by: Option<&str>| ("outdated".to_owned(), true, by.map(str::to_owned));
+
+    // By two, a part each.
+    let rules = json!({ "idle_minutes": 45, "longest_hours": 9 });
+    let asked = place
+        .ask(Method::PATCH, "/rules", Some(rules), &agent)
+        .await;
+    let page = answering.get(&asked.page()).await;
+    let part = one
+        .patch(&api("/rules"), &json!({ "idle_minutes": 45 }))
+        .await;
+    assert_eq!(part.status, 200, "{}", part.body);
+    let part = other
+        .patch(&api("/rules"), &json!({ "longest_hours": 9 }))
+        .await;
+    assert_eq!(part.status, 200, "{}", part.body);
+    let said = answering.submit(&asked.page(), sends(&page, "yes")).await;
+    assert_eq!(said.status, 303, "{}", said.body);
+    assert_eq!(is(&asked).await, done(None));
+    let page = answering.get(&asked.page()).await;
+    let says = "This is done already: somebody did it while this waited.";
+    assert!(page.body.contains(says), "{}", page.body);
+
+    // One that rests on what was read before, of which the version is another one since.
+    for (then, expected) in [
+        (vec![50], done(Some("member"))),
+        (vec![55, 60], ("outdated".to_owned(), false, None)),
+    ] {
+        let version = place.get("/rules", &agent).await["version"].clone();
+        let asked = place
+            .http
+            .patch(format!("{}{}", place.server.base, api("/rules")))
+            .bearer_auth(&agent)
+            .header("if-match", format!("\"{version}\""))
+            .json(&json!({ "idle_minutes": then[0] }));
+        let asked = asked.send().await.unwrap();
+        let asked = Said {
+            status: asked.status().as_u16(),
+            body: asked.json().await.unwrap(),
+        };
+        let page = answering.get(&asked.page()).await;
+        for minutes in &then {
+            let set = json!({ "idle_minutes": minutes });
+            assert_eq!(one.patch(&api("/rules"), &set).await.status, 200);
+        }
+        answering.submit(&asked.page(), sends(&page, "yes")).await;
+        assert_eq!(is(&asked).await, expected);
+        // It was only looked at, and nothing is changed by that.
+        let now_is = place.get("/rules", &agent).await["idle_minutes"].clone();
+        assert_eq!(now_is, *then.last().unwrap());
+    }
+
+    // The same as a file does, by itself.
+    let robin = "INSERT INTO people (id, name) VALUES ('00000000-0000-7000-8000-000000000003', 'Robin');
+        INSERT INTO memberships (id, organization_id, person_id, name, address)
+        VALUES ('00000000-0000-7000-8000-000000000003', '{org}', '00000000-0000-7000-8000-000000000003',
+            'Robin', 'robin@example.com')";
+    let robin = robin.replace("{org}", &place.a.organization.to_string());
+    let robin = format!("SET session_replication_role = replica; {robin}");
+    place.server.database.run(robin).await;
+    let robin = "00000000-0000-7000-8000-000000000003";
+    let text = format!(
+        "[roles]\nadmin = [\"{}\", \"{}\", \"{robin}\"]\n",
+        admin.membership, member.membership
+    );
+    let plan = json!({ "file": "hallkeep.toml", "text": text });
+    let plan = place.post("/plans", plan, &agent).await;
+    let apply = format!("/plans/{}/apply", plan.body["id"].as_str().unwrap());
+    let asked = place.post(&apply, json!({}), &agent).await;
+    let page = answering.get(&asked.page()).await;
+    let role = json!({ "role": "admin" });
+    let given = one
+        .post(&api(&format!("/people/{robin}/roles")), &role)
+        .await;
+    assert_eq!(given.status, 200, "{}", given.body);
+    answering.submit(&asked.page(), sends(&page, "yes")).await;
+    assert_eq!(is(&asked).await, done(None));
+
+    // What is left of it needs nobody's yes, and an agent can do that by itself.
+    let elsewhere = json!({ "redirect_addresses": ["https://elsewhere.example.com/back"] });
+    let both = json!({ "title": "Handbook", "oidc": elsewhere });
+    let asked = place
+        .ask(Method::PATCH, "/apps/wiki", Some(both), &agent)
+        .await;
+    let page = answering.get(&asked.page()).await;
+    let part = one
+        .patch(&api("/apps/wiki"), &json!({ "oidc": elsewhere }))
+        .await;
+    assert_eq!(part.status, 200, "{}", part.body);
+    let said = answering.submit(&asked.page(), sends(&page, "yes")).await;
+    let says = "what is left of it needs nobody&#39;s yes. Nothing was done.";
+    assert!(said.body.contains(says), "{}", said.body);
+    assert_eq!(is(&asked).await, ("outdated".to_owned(), false, None));
+    let list = answering.get("/approvals").await;
+    assert!(list.body.contains("Nothing waits for you"), "{}", list.body);
 }
 
 /// Many apps that there is little to say of take one line, and the one that has another name comes first.

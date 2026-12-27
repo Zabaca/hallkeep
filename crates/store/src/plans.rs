@@ -170,6 +170,12 @@ impl Store {
             let differs = |at: &&String| seen.get(*at) != is.get(*at);
             let names: BTreeSet<_> = seen.keys().chain(is.keys()).filter(differs).collect();
             if !names.is_empty() || planned.tells != tells {
+                if tx.is_allowed()
+                    && planned.tells.changes.is_empty()
+                    && planned.tells.elsewhere.is_empty()
+                {
+                    return Err(ApprovalFailure::DoneAlready.into());
+                }
                 let names = names.into_iter().cloned().collect();
                 return Err(PlanFailure::Changed(names).into());
             }

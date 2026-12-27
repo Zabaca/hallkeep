@@ -353,14 +353,9 @@ pub struct Changed {
 impl From<Entry> for EntryShown {
     fn from(entry: Entry) -> Self {
         let mut details = serde_json::from_str(&entry.details).unwrap_or_else(|_| json!({}));
-        let kind = match entry.actor.kind.as_str() {
-            "agent" => ActorKind::Agent,
-            "operator" => ActorKind::Operator,
-            "system" => ActorKind::System,
-            _ => ActorKind::Person,
-        };
+        let actor = ActorShown::from(entry.actor);
         let event = event(&entry.kind, &details);
-        let who = entry.actor.name.as_deref().unwrap_or(match kind {
+        let who = actor.name.as_deref().unwrap_or(match actor.kind {
             // Who it was there is not for this one to know.
             ActorKind::System
                 if matches!(
@@ -405,11 +400,7 @@ impl From<Entry> for EntryShown {
             id: entry.id.as_uuid(),
             at: entry.at,
             kind: entry.kind,
-            actor: ActorShown {
-                kind,
-                id: entry.actor.id,
-                name: entry.actor.name,
-            },
+            actor,
             details,
             reference: entry.reference,
             key: entry.word.key.map(KeyId::as_uuid),

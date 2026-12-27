@@ -1685,7 +1685,10 @@ async fn an_agent_that_asks_again_waits_once_and_no_agent_floods_the_page() {
     let request = store.request_that_waits(&person, another.id, now()).await;
     assert_eq!(request.unwrap().0, b"anew");
     // What is outdated waits no more, and nobody can answer it.
-    store.outdate(&person, another.id).await.unwrap();
+    store
+        .outdate(&person, another.id, Over::Changed)
+        .await
+        .unwrap();
     let found = store.approval(&person, another.id, now()).await.unwrap();
     assert_eq!(found.state, ApprovalState::Outdated);
     let no = store.refuse(&person, another.id, now()).await;

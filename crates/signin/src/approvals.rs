@@ -255,6 +255,19 @@ impl ApprovalPage {
         at.map_or_else(String::new, |at| ago(self.now - at))
     }
 
+    /// Who did what was asked for before anybody answered.
+    fn done_by(&self) -> String {
+        let Some(by) = &self.approval.done_by else {
+            return "somebody".to_owned();
+        };
+        match (by.kind.as_str(), &by.name) {
+            ("agent", Some(name)) => format!("the agent \"{name}\""),
+            ("operator", _) => "whoever runs Hallkeep".to_owned(),
+            (_, Some(name)) => format!("\"{name}\""),
+            _ => "somebody".to_owned(),
+        }
+    }
+
     fn answered_by(&self) -> &str {
         let by = self.approval.answered_by.as_ref();
         by.map_or("Someone", |by| &by.name)

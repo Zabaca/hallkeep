@@ -10,9 +10,9 @@ use std::sync::Arc;
 use axum::http::{Method, StatusCode};
 use hallkeep_core::{
     APPROVAL_LASTS, Acting, Actor, Agent, AgentFilter, AgentId, AgentListed, Approval,
-    ApprovalFailure, ApprovalFilter, ApprovalId, ApprovalState, Approves, Failure, MOST_WAIT,
-    MOST_WAIT_OF_AGENT, MembershipId, NotDone, Once, Permission, PlanId, Risk, Thing, Through,
-    ToAsk, Told, Yes, without_marks,
+    ApprovalFailure, ApprovalFilter, ApprovalId, ApprovalState, Approves, Event, Failure,
+    MOST_WAIT, MOST_WAIT_OF_AGENT, MembershipId, NotDone, Once, Over, Permission, PlanId, Risk,
+    Thing, Through, ToAsk, Told, Yes, without_marks,
 };
 use hallkeep_keys::{Place, Purpose, Sealed};
 use serde::{Deserialize, Serialize};
@@ -261,6 +261,13 @@ pub struct ApprovalShown {
     /// then, and somebody else should look whether it is still wanted. Null for all others.
     #[schema(required = true, example = json!(null))]
     stopped_by: Option<Who>,
+    /// Of one that is `outdated`: what was asked for is so already, so nobody said no and there is nothing
+    /// left to ask for. It is false for one that can no longer be done as it was asked for.
+    #[schema(example = false)]
+    done_already: bool,
+    /// Who did it meanwhile, with the name they had then. Null also when it is not known.
+    #[schema(required = true, example = json!(null))]
+    done_by: Option<ActorShown>,
 }
 
 impl ApprovalShown {
@@ -289,6 +296,8 @@ impl ApprovalShown {
             answered_at: approval.answered_at,
             answered_by: approval.answered_by.map(of_person),
             stopped_by: approval.stopped_by.map(of_person),
+            done_already: approval.done_already,
+            done_by: approval.done_by.map(Into::into),
         }
     }
 }
@@ -467,7 +476,7 @@ async fn end_agent<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
 }
 
 /// A request that waits, as it is kept: all that a handler reads of it.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Request {
     /// The route's id, which never changes.
     pub route: String,
@@ -638,6 +647,33 @@ fn for_a_person(problem: &Problem) -> Option<String> {
     Some(format!("{why} Nothing was done."))
 }
 
+/// Each says that what was asked for is so already.
+const SO_ALREADY: [Code; 5] = [
+    Code::AlreadyHasRole,
+    Code::RoleNotHeld,
+    Code::AlreadyInGroup,
+    Code::NotInGroup,
+    Code::PlanApplied,
+];
+
+/// Each says that there is something of the kind already, which can be another one than was asked for.
+const SO_IF_IN_LOG: [Code; 5] = [
+    Code::AlreadyHasAccess,
+    Code::AlreadyInvited,
+    Code::AlreadyOpen,
+    Code::AlreadyOffered,
+    Code::FrontCheckExists,
+];
+
+/// Whether what this was done to is found no more once it is done.
+fn is_over_when_gone(event: &Event) -> bool {
+    match event {
+        Event::AppSecretMade { .. } | Event::ProxyKeyMade { .. } => false,
+        Event::AppOfferAnswered { .. } => true,
+        event => event.takes_away(),
+    }
+}
+
 /// What whoever said yes is told when it waits still.
 fn still_waits(problem: Problem) -> Problem {
     if problem.code != Code::PlanTooLong {
@@ -701,22 +737,70 @@ impl<S: Storage> Approver<S> {
             by: by.clone(),
             seen,
         };
-        let done = route.run_again(app, app.storage.with_yes(yes), agent, request);
+        let with_yes = app.storage.with_yes(yes.clone());
+        let done = route.run_again(app, with_yes, agent.clone(), request.clone());
         let Err(problem) = done.await else {
             return Ok(());
         };
+        let over = match (problem.approval.as_deref(), problem.code) {
+            (Some(ApprovalFailure::DoneAlready), _) => Over::DoneAlready,
+            (_, code) if SO_ALREADY.contains(&code) => Over::DoneAlready,
+            (_, code) if SO_IF_IN_LOG.contains(&code) => Over::DoneIfInLog,
+            // Of what is gone, only its end can be what was asked for.
+            (None, code) if code.status() == StatusCode::NOT_FOUND => {
+                let waits = app.storage.approval(by, id, now).await.map_err(failed)?;
+                if waits.asked.events.iter().all(is_over_when_gone) {
+                    Over::DoneIfInLog
+                } else {
+                    Over::Changed
+                }
+            }
+            // It was read before that change, and so it may still be the very same. What nobody was shown
+            // has another hash than this, so nothing is done here.
+            (_, Code::VersionOld) => {
+                let nothing = Yes {
+                    seen: String::new(),
+                    ..yes
+                };
+                let request = Request {
+                    version: None,
+                    ..request
+                };
+                let tried = route.run_again(app, app.storage.with_yes(nothing), agent, request);
+                match tried.await.err().and_then(|problem| problem.approval) {
+                    Some(why) if *why == ApprovalFailure::DoneAlready => Over::DoneAlready,
+                    _ => Over::Changed,
+                }
+            }
+            _ => Over::Changed,
+        };
+        let mut told = for_a_person(&problem);
         // What cannot be read is left as it is, for the version that can.
-        if let Some(ApprovalFailure::Changed(asked)) = problem.approval.as_deref()
-            && asked.is_readable()
-        {
-            let shown = app.storage.show_anew(by, id, asked).await;
-            shown.map_err(failed)?;
+        if let Some(ApprovalFailure::Changed(asked)) = problem.approval.as_deref() {
+            if asked.is_readable() {
+                let shown = app.storage.show_anew(by, id, asked).await;
+                shown.map_err(failed)?;
+            } else if !asked.events.is_empty() {
+                told = Some(
+                    "Most of this is so by now, and what is left of it needs nobody's yes. Nothing was done."
+                        .to_owned(),
+                );
+            }
         }
-        let Some(told) = for_a_person(&problem) else {
+        if over != Over::Changed {
+            app.storage.outdate(by, id, over).await.map_err(failed)?;
+            let is = app.storage.approval(by, id, now).await.map_err(failed)?;
+            // The page says that, and there is no fault in it.
+            if is.done_already {
+                return Ok(());
+            }
+        }
+        let Some(told) = told else {
             return Err(still_waits(problem));
         };
         // It can never be done as it was asked for.
-        app.storage.outdate(by, id).await.map_err(failed)?;
+        let outdated = app.storage.outdate(by, id, Over::Changed).await;
+        outdated.map_err(failed)?;
         Err(Problem {
             detail: told,
             // The page says it with what has become of this.
@@ -822,6 +906,12 @@ impl From<ApprovalFailure> for Problem {
                 Code::ChangedMeanwhile,
                 "Something has changed since you were shown this, and it would do something else now. Nothing was changed.",
                 "Read again what it does, and then answer.",
+            ),
+            // Whoever said yes reads it on the page, which says who did it.
+            ApprovalFailure::DoneAlready => Self::new(
+                Code::ChangedMeanwhile,
+                "All of this is so already, so there was nothing left to do.",
+                "Nothing has to be done.",
             ),
             ApprovalFailure::SignInAgain => Self::new(
                 Code::SignInAgain,
