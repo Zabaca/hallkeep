@@ -437,6 +437,13 @@ async fn the_agents_are_listed_with_what_each_can_do_now() {
         (&one["keys_that_work"], &one["key"]["state"]),
         (&json!(0), &json!("ended"))
     );
+    let alone = format!("/agents/{}", one["id"].as_str().unwrap());
+    let alone = place.get(&alone, &admin).await;
+    assert_eq!(
+        (&alone["key"], &alone["keys"]),
+        (&one["key"], &json!([])),
+        "{alone}"
+    );
     for wrong in ["/agents?ended=perhaps", "/agents?search=", "/agents?name=x"] {
         let said = place.ask(Method::GET, wrong, None, &admin).await;
         assert_eq!(said.status, 422, "{wrong}: {}", said.body);

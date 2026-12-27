@@ -1203,6 +1203,92 @@ async fn whatever_changes_an_owner_takes_the_word_of_an_owner() {
     assert_eq!(done, Ok(()));
 }
 
+/// Of all that waits, the report names what waits for nobody any more once they have left, and nothing else.
+#[tokio::test]
+async fn only_what_stops_with_somebody_is_named_when_they_leave() {
+    let fixture = Fixture::create().await;
+    let (store, database, a) = (&fixture.store, &fixture.database, &fixture.a);
+    let operator = Acting::operator(a.organization);
+    let whom = a.member.membership;
+    let (_, others) = a_crowd(&fixture, 1).await;
+    store.give_role(&operator, whom, Role::Admin).await.unwrap();
+    let leaves = inside(store, a, &a.member).await;
+    fixture.agents_need_no_approval().await;
+    let add = async |by: &Acting, name: &str, number: u8| {
+        let key = key_for(name, Role::Admin, number);
+        store.add_key(by, &key, None, now()).await.unwrap();
+        with(store, number).await
+    };
+    let first = add(&leaves, "first", 1).await;
+    // Made with a key of theirs, so it goes back to them as well.
+    let second = add(&first, "second", 2).await;
+    let theirs = add(&operator, "theirs", 3).await;
+    database
+        .run("UPDATE organizations SET agents_need_approval = true")
+        .await;
+    let ask = async |agent: &Acting| {
+        let asked = waits(store.give_role(agent, others[0], Role::Admin).await);
+        let approval = store.ask(agent, &to_ask(asked), now()).await;
+        approval.unwrap().id
+    };
+    let (by_first, by_second) = (ask(&first).await, ask(&second).await);
+    ask(&theirs).await;
+    let named = async || {
+        let report = store.before_leaving(&operator, whom, now()).await.unwrap();
+        assert!(!report.unread.contains(&Part::Requests));
+        let requests = report.requests.iter().map(|one| one.id);
+        requests.collect::<Vec<_>>()
+    };
+    let all = vec![by_first, by_second];
+    assert_eq!(named().await, all);
+
+    // Each of these is over already, and is not over because they leave.
+    let (of_first, first_key) = (
+        format!("WHERE id = '{by_first}'"),
+        format!("WHERE id = (SELECT key_id FROM approvals WHERE id = '{by_first}')"),
+    );
+    let first_agent = format!("WHERE id = (SELECT agent_id FROM keys {first_key})");
+    let past = "expires_at = clock_timestamp() - interval '1 millisecond'";
+    let later = "expires_at = clock_timestamp() + interval '1 day'";
+    let ends = ("ended_at = clock_timestamp()", "ended_at = NULL");
+    let outdated = (
+        "outdated_at = now(), request = NULL",
+        "outdated_at = NULL, request = 'kept'",
+    );
+    for (table, of, (over, again)) in [
+        ("approvals", &of_first, (past, later)),
+        ("approvals", &of_first, outdated),
+        ("keys", &first_key, (past, later)),
+        ("keys", &first_key, ends),
+        ("agents", &first_agent, ends),
+    ] {
+        let set = async |what: &str| {
+            let set =
+                format!("SET session_replication_role = replica; UPDATE {table} SET {what} {of}");
+            database.run(set).await;
+        };
+        set(over).await;
+        assert_eq!(named().await, [by_second], "{table}: {over}");
+        set(again).await;
+        assert_eq!(named().await, all, "{table}: {again}");
+    }
+    let admin = inside(store, a, &a.admin).await;
+    store.refuse(&admin, by_second, now()).await.unwrap();
+    assert_eq!(named().await, [by_first]);
+    // What stopped with them once is not named again when they come back and leave a second time.
+    end_membership(store, &operator, whom).await.unwrap();
+    let back = format!(
+        "SET session_replication_role = replica;
+        UPDATE memberships SET ended_at = NULL, back_since = clock_timestamp() WHERE id = '{whom}'"
+    );
+    database.run(back).await;
+    assert_eq!(named().await, []);
+    // One of another organization has nothing to do with it.
+    let elsewhere = Acting::operator(fixture.b.organization);
+    let report = store.before_leaving(&elsewhere, whom, now()).await;
+    assert_eq!(report.err(), Some(missing(Thing::Person)));
+}
+
 /// Refusal R26. With somebody go the requests of the agents that work for them, also when they come back, and
 /// the report names those agents. What they said yes to was done then, so none of it is open.
 #[tokio::test]
@@ -2463,6 +2549,10 @@ async fn the_list_of_agents_says_the_most_that_each_can_do_now() {
         let mut found = pages.into_iter().flatten();
         let one = found.next().unwrap();
         assert!(found.next().is_none());
+        // Asked for by itself it says the same, also when it has ended.
+        let alone = Ref::Id(one.agent.id);
+        let alone = store.agent(&operator, &alone, now()).await.unwrap();
+        assert_eq!((&alone.key, alone.ended_at), (&one.key, one.ended_at));
         one
     };
     let first = add(&admin, key_for("worker", Role::Admin, 1)).await;
@@ -2496,6 +2586,7 @@ async fn the_list_of_agents_says_the_most_that_each_can_do_now() {
     database.run(disabled).await;
     let one = the("worker").await;
     assert_eq!((one.key.id, one.key.does), (named, Some(Role::Admin)));
+    assert_eq!(one.keys_that_work, 2);
     assert!(one.key.apps.is_some());
     store.end_key(&operator, named, now()).await.unwrap();
     let one = the("worker").await;
@@ -2509,11 +2600,21 @@ async fn the_list_of_agents_says_the_most_that_each_can_do_now() {
     assert!(one.last_used_at.is_some() && one.key.last_used_at.is_none());
 
     store.end_key(&operator, reads, now()).await.unwrap();
-    store.end_key(&operator, first, now()).await.unwrap();
+    // The first has not ended, and does nothing all the same. So the newest of all says since when.
     let one = the("worker").await;
-    // None works, and the newest of all says since when.
     assert_eq!((one.key.id, one.keys_that_work), (second, 0));
     assert!(one.key.does.is_none() && one.key.ended_at.is_some());
+    store.end_key(&operator, first, now()).await.unwrap();
+    assert_eq!(the("worker").await.key.id, second);
+
+    // Ending one says what it was, and from then on it does nothing.
+    let last = add(&operator, key_for("worker", Role::Admin, 5)).await;
+    let ended = Ref::Id(one.agent.id);
+    let ended = store.end_agent(&operator, &ended, now()).await.unwrap();
+    assert_eq!((ended.key.id, ended.key.does), (last, Some(Role::Admin)));
+    let one = the("worker").await;
+    assert!(one.ended_at.is_some() && one.key.does.is_none());
+    assert_eq!((one.key.id, one.keys_that_work), (last, 0));
 }
 
 /// Whatever Postgres last counted, no key is read once for each agent.
