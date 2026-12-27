@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Answer, Got } from "../api/client.ts";
 import { useApi, useOrganization } from "../api/organization.ts";
 import { type Read, readAgain, useRead } from "../api/read.ts";
@@ -17,6 +17,7 @@ import { moment } from "./moment.ts";
 import { words } from "./Person.words.ts";
 import { inReach, ROLES, type Role, rankOf } from "./roles.ts";
 import { words as shared } from "./shared.words.ts";
+import { toName } from "./to-name.ts";
 import "./people.css";
 
 type Person = Answer<"get", "/people/{person}">;
@@ -24,7 +25,7 @@ type Changed = Answer<"patch", "/people/{person}">;
 
 const text = words.advanced;
 
-/** What is seldom changed: name, address, role. Closed, and says what is not the usual. */
+/** What is seldom changed: names, address, role. Closed, and says what is not the usual. */
 export const Details = ({ person, read }: { person: Person; read: Read<Person> }) => {
   const organization = useOrganization();
   const reach = inReach(organization.role, person.roles);
@@ -32,15 +33,19 @@ export const Details = ({ person, read }: { person: Person; read: Read<Person> }
   const unusual = [rankOf(person.roles) > 0, person.external_id !== null].filter(Boolean).length;
   const changed = person.changed;
   const open = useWasKept(`person.${person.id}`, `person.${person.id}.role`);
+  const [asked] = useState(() => toName.has(person.id));
+  useEffect(() => () => void toName.delete(person.id), [person.id]);
   return (
-    <Advanced count={4} unusual={unusual} open={open}>
+    <Advanced count={6} unusual={unusual} open={open || asked}>
       {may ? (
-        <Naming person={person} read={read} />
+        <Naming person={person} read={read} asked={asked} />
       ) : (
         <Values
           label={text.form}
           of={ready([
             { label: text.name, value: person.name },
+            { label: text.givenName, value: person.given_name ?? text.none },
+            { label: text.familyName, value: person.family_name ?? text.none },
             { label: text.address, value: person.address },
           ])}
         />
@@ -72,16 +77,35 @@ export const Details = ({ person, read }: { person: Person; read: Read<Person> }
   );
 };
 
-/** Name and address, held to the version, so that nobody writes over another. */
-const Naming = ({ person, read }: { person: Person; read: Read<Person> }) => {
+/** Names and address, held to the version, so that nobody writes over another. */
+const Naming = ({
+  person,
+  read,
+  asked,
+}: {
+  person: Person;
+  read: Read<Person>;
+  asked: boolean;
+}) => {
   const api = useApi();
+  const box = useRef<HTMLDivElement>(null);
+  // Who came here to write them is at the first of the two.
+  useEffect(() => {
+    if (asked) box.current?.querySelector<HTMLInputElement>('[name="given_name"]')?.focus();
+  }, [asked]);
   const [note, setNote] = useState<{ detail: string; fix: string }>();
   const mail = useRead("/mail", {});
   const saving = useSaving({
     name: `person.${person.id}`,
     read,
     value: person,
-    fields: (it) => ({ name: it.name, address: it.address }),
+    // An empty field is none, and the API takes it as that.
+    fields: (it) => ({
+      name: it.name,
+      given_name: it.given_name ?? "",
+      family_name: it.family_name ?? "",
+      address: it.address,
+    }),
     send: async (changes, version): Promise<Got<Person>> => {
       const params = { person: person.id };
       const got = await api.patch("/people/{person}", params, changes, { version });
@@ -93,15 +117,22 @@ const Naming = ({ person, read }: { person: Person; read: Read<Person> }) => {
   });
   const noServer = mail.load.state === "ready" && mail.load.value.through === "nothing";
   return (
-    <>
+    <div ref={box}>
       <SavingForm
         saving={saving}
         label={text.form}
         submit={text.save}
         busy={text.busy}
-        labels={{ name: text.name, address: text.address }}
+        labels={{
+          name: text.name,
+          given_name: text.givenName,
+          family_name: text.familyName,
+          address: text.address,
+        }}
       >
         <Field {...saving.field("name")} label={text.name} />
+        <Field {...saving.field("given_name")} label={text.givenName} />
+        <Field {...saving.field("family_name")} label={text.familyName} help={text.partsHelp} />
         <Field
           {...saving.field("address")}
           label={text.address}
@@ -114,7 +145,7 @@ const Naming = ({ person, read }: { person: Person; read: Read<Person> }) => {
           {note.detail} {!noServer && note.fix.includes("/ways-in") ? text.waysIn : text.noServer}
         </p>
       )}
-    </>
+    </div>
   );
 };
 

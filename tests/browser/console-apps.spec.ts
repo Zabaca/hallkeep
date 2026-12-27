@@ -1037,7 +1037,7 @@ test("every setting that was made through the API is on the page and stays", asy
   await page.goto(`${home}/apps?open=app.${made.id}`);
   await expect(page.getByText("Nobody can use Metrics yet")).toBeVisible();
   await expect(page.locator("details.advanced")).not.toHaveAttribute("open");
-  await expect(page.getByText("11 settings, 7 not the usual")).toBeVisible();
+  await expect(page.getByText("12 settings, 7 not the usual")).toBeVisible();
   await page.locator("details.advanced > summary").click();
   const form = page.getByRole("form", { name: "Its settings" });
   for (const value of [...oidc.redirect_addresses, ...oidc.logout_addresses]) {
@@ -1067,7 +1067,7 @@ test("the settings of a front check are on the page too", async ({
   };
   await ask(page, hallkeep, "POST", there, check);
   await page.goto(`${home}/apps?open=app.${apps.get("wiki")}`);
-  await expect(page.getByText("14 settings, 2 not the usual")).toBeVisible();
+  await expect(page.getByText("15 settings, 2 not the usual")).toBeVisible();
   await expect(page.getByText("does not look whether a visitor sent headers")).toBeVisible();
   await page.locator("details.advanced > summary").click();
   const form = page.getByRole("form", { name: "Its front check" });
@@ -1460,4 +1460,39 @@ test("that the rules allow it is not said to mean that the app is connected", as
   await page.getByLabel("Who", { exact: true }).fill("Ana");
   await page.getByRole("button", { name: "Check", exact: true }).first().click();
   await expect(beside(page)).toContainText("Ana Duarte can open Wiki.");
+});
+
+test("who lacks a first or a last name is named with the app, and written on their page", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, apps } = await northwind(hallkeep, page);
+  const wiki = `${home}/apps?open=app.${apps.get("wiki")}`;
+  await page.goto(wiki);
+  await page.locator("details.advanced > summary").click();
+  const form = page.getByRole("form", { name: "Its settings" });
+  await form.getByRole("checkbox", { name: /It needs a first and a last name/ }).check();
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(form.getByText("Saved")).toBeVisible();
+  // Everyone at the practice may use the wiki, and none of them has given the two.
+  const unnamed = page.getByRole("list", { name: "Who lacks a first or a last name" });
+  const lacks = page.getByText(/people in this organization who can use it lack a first or a last/);
+  await expect(lacks).toBeVisible();
+  const count = await unnamed.getByRole("listitem").count();
+  await unnamed.getByRole("button", { name: /Ana Duarte/ }).click();
+  // Their page is open where the two are written, and nothing is filled in from the name.
+  const first = page.getByLabel("First name");
+  const last = page.getByLabel("Last name");
+  await expect(first).toBeFocused();
+  await expect(first).toHaveValue("");
+  await expect(last).toHaveValue("");
+  await first.fill("Ana");
+  await last.fill("Duarte");
+  const names = page.getByRole("form", { name: "Their names and address" });
+  await names.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(names.getByText("Saved")).toBeVisible();
+  await page.goto(wiki);
+  await expect(unnamed.getByRole("listitem")).toHaveCount(count - 1);
+  await expect(unnamed.getByRole("button", { name: /Ana Duarte/ })).toHaveCount(0);
 });

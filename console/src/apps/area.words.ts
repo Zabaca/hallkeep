@@ -30,6 +30,7 @@ export const words = {
     "oidc.outlasts_sign_out": "whether its refresh token goes on after signing out",
     "oidc.tell_sign_out_address": "where it is told that someone signed out",
     launch_address: "where the page of apps leads",
+    needs_full_name: "whether it needs a first and a last name",
   },
   fixes: {
     app_not_found: "It may have been removed meanwhile. Look in the list of apps.",

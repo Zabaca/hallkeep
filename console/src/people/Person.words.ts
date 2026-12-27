@@ -82,11 +82,14 @@ export const words = {
   lately: "What happened lately",
   advanced: {
     name: "What they are called",
+    givenName: "First name",
+    familyName: "Last name",
+    partsHelp: "Some apps want the two apart. Both may be empty.",
     address: "Address",
     addressHelp: "Apps are told an address once it has been shown to be theirs.",
     save: "Save",
     busy: "Saving…",
-    form: "Their name and address",
+    form: "Their names and address",
     changed: (when: string, by: string | undefined) =>
       by === undefined
         ? `Name or address last written ${when}.`
