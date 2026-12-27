@@ -2210,6 +2210,20 @@ async fn whoever_asked_for_access_is_answered_once() {
     assert_eq!(list(String::new()).await.len(), 0);
 }
 
+/// Whoever adds what is there is told which it is.
+#[tokio::test]
+async fn a_group_that_is_there_already_is_named() {
+    let api = Api::start().await;
+    let admin = api.admin(&api.fixture.a).await;
+    let groups = "/api/v1/organizations/org-a/groups";
+    let made = json!({ "name": "night-shift", "title": "Night shift" });
+    api.post(groups, made.clone(), &admin).await.good();
+    let again = api.post(groups, made, &admin).await;
+    assert_eq!(again.problem(), "name_taken");
+    assert_eq!(again.json()["field"], "name");
+    assert_eq!(again.json()["detail"], "There is a group called night-shift already.");
+}
+
 /// Nobody is called something that a reader does not see, by whichever field it is sent.
 #[tokio::test]
 async fn a_name_that_reads_like_another_is_not_taken() {

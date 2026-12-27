@@ -708,12 +708,12 @@ async fn whoever_came_by_the_agents_hand_is_not_taken_for_somebody_else() {
     place.server.database.run(sql).await;
     let about_the_other = page_for(stranger).await;
     for part in [
-        ", which nothing here shows to be theirs",
+        "Nobody has shown yet that this address is theirs",
         "which was handed the link and could have joined itself",
         "who had the same name or address and left on",
     ] {
         assert!(about_the_other.contains(part), "{part}: {about_the_other}");
-        assert!(!about_the_real_one.contains(&part[..20]) || part.contains("nothing here shows"));
+        assert!(!about_the_real_one.contains(&part[..20]) || part.contains("Nobody has shown"));
     }
     assert_ne!(about_the_other, about_the_real_one);
 }
@@ -1124,7 +1124,7 @@ async fn whom_it_is_about_is_told_by_their_address() {
         let roles = format!("/people/{id}/roles");
         place.post(&roles, json!({ "role": "admin" }), &agent).await
     };
-    let theirs = "nothing here shows to be theirs";
+    let theirs = "Nobody has shown yet";
     let asked = ask().await;
     let says = asked.body["approval"]["says"].to_string();
     let who = r#"Make \"Kim Park\" (\"kim.park@example.com\") an admin"#;

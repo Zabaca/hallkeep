@@ -47,14 +47,11 @@ fn one(change: &Change) -> (String, Option<String>) {
             return (now, Some(methods(from)));
         }
         "rules" => return alone("The rules before could not be read."),
+        // Which ways people have is another setting, so neither sentence names one that may be off.
         "second_step" if on => {
-            return alone(
-                "Whoever signs in with a password or a code sent by mail has to show a second step too.",
-            );
+            return alone("A second step is asked of whoever signs in without a passkey.");
         }
-        "second_step" => {
-            return alone("A password or a code sent by mail is enough, without a second step.");
-        }
+        "second_step" => return alone("No second step is asked of anyone."),
         NEED_APPROVAL if on => return alone("Agents ask a person before a risky change."),
         NEED_APPROVAL => return alone("Agents make risky changes without asking anyone."),
         "enabled" if on => return alone("It is turned on."),
@@ -153,6 +150,17 @@ mod tests {
     }
 
     /// A plan has the settings of an app by their names in the file, and the log by those of the API.
+    #[test]
+    fn the_second_step_is_said_without_a_way_to_sign_in_that_may_be_off() {
+        for (from, to) in [("true", "false"), ("false", "true")] {
+            let says = said("second_step", from, to);
+            assert!(
+                !says.contains("password") && !says.contains("mail"),
+                "{says}"
+            );
+        }
+    }
+
     #[test]
     fn a_setting_is_said_the_same_by_either_name() {
         for name in [

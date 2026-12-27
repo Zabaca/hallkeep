@@ -167,3 +167,17 @@ pictures(async ({ look, page, groups }) => {
     await expect(page.locator("[aria-invalid=true]").first()).toBeVisible();
   });
 });
+
+test("a group that is there already is named, with the way to it", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, groups } = await northwind(hallkeep, page);
+  await page.goto(`${home}/groups?open=new-group`);
+  await beside(page).getByRole("textbox", { name: "What people call it" }).fill("Front desk");
+  await beside(page).getByRole("button", { name: "Add the group" }).click();
+  await expect(beside(page)).toContainText("There is a group called front-desk already.");
+  await beside(page).getByRole("button", { name: /Front desk/ }).click();
+  await expect(page).toHaveURL(new RegExp(`open=group\\.${groups.get("front-desk")}`));
+});
