@@ -2805,6 +2805,42 @@ async fn an_owner_with_a_mailed_code_makes_no_rules_that_nobody_meets() {
     assert_eq!(done.status, 200, "{}", done.body);
 }
 
+impl Place {
+    /// Those of [`known_people`], and nobody else.
+    async fn only_known_people_are_admins(&self) {
+        self.run(
+            "SET session_replication_role = replica;
+            DELETE FROM membership_roles;
+            INSERT INTO membership_roles (organization_id, membership_id, role_id)
+                SELECT m.organization_id, m.id, r.id FROM memberships m
+                JOIN roles r ON r.organization_id = m.organization_id AND r.key = 'admin'
+                    AND r.app_id IS NULL
+                WHERE m.name = 'Person'",
+        )
+        .await;
+    }
+
+    /// Whoever is signed in was turned away from a new app of this organization. Gives the request that they
+    /// can ask for access with.
+    async fn turned_away_from_an_app_of(&mut self, owner: &str) -> String {
+        let id = AppId::new();
+        let app = Mention {
+            id,
+            name: format!("payroll-{id}"),
+            title: "Payroll".to_owned(),
+        };
+        self.run(&format!(
+            "INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                SELECT '{0}', o.id, i.id, '{1}', '{2}' FROM issuers i, organizations o WHERE o.{owner};
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                SELECT id, '{0}', id FROM organizations o WHERE o.{owner}",
+            app.id, app.name, app.title
+        ))
+        .await;
+        pending(&self.server, &mut self.browser, Some(app)).await
+    }
+}
+
 /// People enough that nobody is asked about twice, which would be counted. They belong here.
 async fn known_people(place: &Place, count: usize) {
     place
@@ -2904,18 +2940,9 @@ async fn ones_own_letter_tells_nothing_of_whoever_could_say_yes() {
     known_people(&place, 3).await;
     // Robin can say yes nowhere, and three others can in Robin's organization. Of the three apps the first
     // is open there, and the others where nobody can.
-    let south = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d09";
+    place.only_known_people_are_admins().await;
     place
-        .run(&format!(
-            "SET session_replication_role = replica;
-            DELETE FROM membership_roles;
-            INSERT INTO membership_roles (organization_id, membership_id, role_id)
-                SELECT m.organization_id, m.id, r.id FROM memberships m
-                JOIN roles r ON r.organization_id = m.organization_id AND r.key = 'admin'
-                    AND r.app_id IS NULL
-                WHERE m.name = 'Person';
-            INSERT INTO organizations (id, name, title) VALUES ('{south}', 'southwind', 'Southwind')"
-        ))
+        .run("INSERT INTO organizations (id, name, title) VALUES (gen_random_uuid(), 'southwind', 'Southwind')")
         .await;
     let mut waiting = Vec::new();
     for owner in [
@@ -2923,21 +2950,7 @@ async fn ones_own_letter_tells_nothing_of_whoever_could_say_yes() {
         "name = 'southwind'",
         "name = 'southwind'",
     ] {
-        let app = Mention {
-            id: AppId::new(),
-            name: format!("payroll-{}", waiting.len()),
-            title: "Payroll".to_owned(),
-        };
-        place
-            .run(&format!(
-                "INSERT INTO apps (id, organization_id, issuer_id, name, title)
-                    SELECT '{0}', o.id, i.id, '{1}', '{2}' FROM issuers i, organizations o WHERE o.{owner};
-                INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
-                    SELECT id, '{0}', id FROM organizations WHERE {owner}",
-                app.id, app.name, app.title
-            ))
-            .await;
-        waiting.push(pending(&place.server, &mut place.browser, Some(app)).await);
+        waiting.push(place.turned_away_from_an_app_of(owner).await);
     }
     let page = format!("/no-access?request={}", waiting[0]);
     let form = place.browser.get(&page).await.form_token();
@@ -2996,6 +3009,34 @@ async fn ones_own_letter_tells_nothing_of_whoever_could_say_yes() {
         sure.iter().all(|sure| *sure < 4.0),
         "{sure:?}, with {control} beside it"
     );
+}
+
+/// With five letters at once, one is for all but codes and recovery links: many admins are written to one
+/// after the other.
+#[tokio::test]
+async fn letters_to_admins_leave_room_for_codes() {
+    const ADMINS: usize = 6;
+    let mut place = Place::new().await;
+    place.server.stop();
+    place.server.letters_at_once = Some(5);
+    place.server.start_again();
+    place.browser.base = place.server.base.clone();
+    known_people(&place, ADMINS).await;
+    place.mail.answer(Answers {
+        takes: Duration::from_millis(300),
+        ..Answers::default()
+    });
+    place.only_known_people_are_admins().await;
+    let waiting = place.turned_away_from_an_app_of("name <> ''").await;
+    let page = format!("/no-access?request={waiting}");
+    let form = place.browser.get(&page).await.form_token();
+    let press = format!("form={form}&request={waiting}&why=For+work.");
+    let asked = place.browser.submit("/no-access/ask", press).await;
+    assert_eq!(asked.status, 303, "{}", asked.body);
+    for n in 1..=ADMINS {
+        place.letter(&format!("known{n}@example.com"), 0).await;
+    }
+    assert_eq!(place.mail.most_open(), 1);
 }
 
 /// What came of a letter is written down two seconds later. Whoever stops the program before then has

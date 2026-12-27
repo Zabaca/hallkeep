@@ -135,8 +135,9 @@ pub struct MailSettings {
     /// A file with that in it.
     #[arg(long, env = "HALLKEEP_MAIL_LETTERS_A_DAY_FILE", value_name = "FILE")]
     mail_letters_a_day_file: Option<PathBuf>,
-    /// How many codes and recovery links are on their way at once, from 2 to 1000, and so how many
-    /// connections the mail server sees. Half as many go out each second. [default: 50]
+    /// How many letters are on their way at once, from 2 to 1000, and so how many connections the mail
+    /// server sees. A fifth is for invitations and letters to admins, the rest for codes and recovery
+    /// links. [default: 50]
     #[arg(long, env = "HALLKEEP_LETTERS_AT_ONCE", value_name = "NUMBER")]
     letters_at_once: Option<String>,
     /// A file with that in it.
@@ -183,7 +184,7 @@ impl MailSettings {
     /// None when it is wrong.
     pub fn letters_at_once(&self, faults: &mut Faults) -> Option<usize> {
         let setting = Setting {
-            name: "How many codes and recovery links are on their way at once",
+            name: "How many letters are on their way at once",
             variable: "HALLKEEP_LETTERS_AT_ONCE",
             example: "",
             given: self.letters_at_once.as_deref(),
@@ -198,7 +199,7 @@ impl MailSettings {
             }
         };
         let letters = text.parse().ok();
-        // Half of them go out each second.
+        // One for codes and one for all other letters.
         let letters = letters.filter(|number| (2..=MOST_LETTERS_AT_ONCE).contains(number));
         if letters.is_none() {
             faults.add(format!("HALLKEEP_LETTERS_AT_ONCE cannot be used. Give a number from 2 to {MOST_LETTERS_AT_ONCE}, or leave it out for {LETTERS_AT_ONCE}. [letters_at_once_wrong]"));
