@@ -63,6 +63,8 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 36 | Importer from authentik | 31, 36a | todo |
 | | **5. App login** | | |
 | 40a | The large database, ahead of 40 | 17 | doing |
+| 40b | The wall on apps, written so that it reads only what is asked for | 40a | todo |
+| 40c | The rest of what is slow in a large organization, or fails there | 40a | todo |
 | 44a | Outside logins, the crate alone, ahead of 40 | 11 | doing |
 | 40 | Contract for stage 5 | 34, 40a | todo |
 | 41 | Open sign-up, protection from fake sign-ups | 40 | todo |
