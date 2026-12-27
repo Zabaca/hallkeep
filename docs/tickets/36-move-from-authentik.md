@@ -85,7 +85,7 @@ Not read: requests for access that wait there, passkeys, and who is signed in. N
 
 ## The shape of the rest
 
-Written 2026-12-27 on top of 36a, before any code. Read for it: our own code, the source of authentik 2026.11.1 and 2026.8.7, and of Vaultwarden 1.38.0. Nothing of it was run.
+Written 2026-12-27 on top of 36a, before any code, and approved the same day with what stands under "Decided on it". Read for it: our own code, the source of authentik 2026.11.1 and 2026.8.7, and of Vaultwarden 1.38.0. Nothing of it was run.
 
 **What "nobody notices" can be.** Whoever signs in there with a password, alone or with the digits of an app, does the same here. Two things are new to all: they type their address, since Hallkeep has no user names, and press once that it is theirs (R43). Whoever has a passkey there gets a letter and makes a new one. The guide has the sentences to send to people beforehand.
 
@@ -103,9 +103,15 @@ Hallkeep stands beside authentik under a host name of its own that stays. **Unti
 
 `check` also says who was disabled there and still gets in here, who is new and whose groups differ, with the command for each. It runs before each app. An agent can do everything but the yes in step 2, which is a page of approvals (17) for whoever runs the command. That is no wall against whoever runs the machine, and an agent with an admin's key can give access to a new app without a yes today. It makes sure that a person has read it.
 
+### Decided on it
+
+- **The one yes counts for exactly one state.** The page says in numbers and names what it opens: who gets in to what, whose addresses are vouched for, and who comes with less than they had there. When authentik or a file has changed since, it is asked anew.
+- **The letter with seven days is not for whoever gets a role inside Hallkeep.** An owner or an admin never comes by a letter alone: somebody who is there already vouches for them, or they sign in once with what they had.
+- **`preferred_username`** goes out under four conditions: only to an app that was told it there, only of those who came with it, each once in the organization and never given to anybody else, also after they left, and nobody changes it here.
+
 ### Passwords
 
-- **A password opens nothing here until the address counts** (`password_of`). So the operator's word on addresses, an extra in the spec above, is what hashes rest on. The report says before it whether people could change their own there.
+- **A password opens nothing here until the address counts** (`password_of`). So the operator's word on addresses, which is an extra in the spec above, is what hashes rest on. The report says before it whether people could change their own there.
 - **Hashes are only in authentik's database,** in another table since 2026.11, and with a lock on some that has to be read. The guide has the statements for a login that reads those columns and nothing else, and for removing it.
 - **What comes:** `pbkdf2_sha256`, which is what authentik makes, with 1,000,000 rounds in both releases (we take 1,500,000), and the moment at which it was set. A later run brings a newer one only over one that was brought and not used yet, through `set_password`.
 - **What cannot come:** none there (outside logins, LDAP), a locked one, and `argon2`, `bcrypt_sha256`, `scrypt` and `pbkdf2_sha1` as authentik writes them.
@@ -128,12 +134,12 @@ One belongs to a host name, so it could come only if Hallkeep took over authenti
 
 **The id is not enough for every app.** Vaultwarden keeps the issuer with it: after a move it refuses whoever signed in before ("Existing SSO user with same email") until its own table is changed. The other nine of `scripts/try-app` have to be tried before the guide names them.
 
-**`preferred_username`** is sent by authentik and not by us (35b), since one that we make up could be somebody else's. An app that knows people by it would make everybody a second app account. So I would send the name that they had there, to that app alone, for those who came with it, and never to be given to another.
+**`preferred_username`** is sent by authentik and not by us (35b), since one that we make up could be somebody else's. An app that knows people by it would make everybody a second app account. So the name that they had there is sent, to that app alone and of those who came with it ("Decided on it").
 
 ### What it needs from 31
 
 - **Who somebody was there:** a membership with their id in authentik, each once, for a later run. Groups have `external_id`, which 36b fills, and apps their client id.
-- **What an app calls somebody:** for an app and a membership the id, and the name above. Each once in that app and never given to another, also after they left: `saml_person_ids` with the memory of 32d, and best one table with it. It is read wherever `subjects` is today: tokens, userinfo, front check, a told sign-out (SQL in 0009 and 0022), the explanation, the test sign-in.
+- **What an app calls somebody:** for an app and a membership the id, once in that app. And for a membership the name above, once in the organization, with which apps are told it. Neither is ever given to another, also after they left: `saml_person_ids` with the memory of 32d, and best one table with it. It is read wherever `subjects` is today: tokens, userinfo, front check, a told sign-out (SQL in 0009 and 0022), the explanation, the test sign-in.
 - **A scope,** at the machine alone, that makes a person with membership, address, password and second step without their browser. An entry in the log for each, and a kind of approval that holds counts and a print of what was read, and never a hash.
 - **A client id that is given:** no table, but only in that scope, or an organization could take the id of another's app.
 - **Hashes need nothing:** `passwords` has room for them, and one from elsewhere is known by its form.

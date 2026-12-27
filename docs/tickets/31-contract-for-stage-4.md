@@ -18,3 +18,13 @@
 ## What is left of it (2026-12-27)
 
 Nobody waits for it any more. The tables of SAML come with 32b and 32c. The one client for what goes out is there since 11 (`crates/hallkeep/src/outgoing.rs`). What stands alone is built ahead: 32a (merged), 33a, 36a. Left for this ticket: the tables of provisioning and of previews, an id that a person had elsewhere for one app, and the words that `account` gets in the report on leaving. One builder makes them after 27, in one migration, before 33 and 36 go into the program.
+
+**What 36d needs of it** (the shape of 36, approved 2026-12-27):
+
+- **Who somebody was elsewhere:** a membership with their id in authentik, each once in the organization, so that a later run finds them under a new address. Groups have `external_id`, apps are found by their client id.
+- **What an app calls somebody:** for an app and a membership the id that the app was told before, once in that app and never given to another, also after they left. That is what `saml_person_ids` and the memory of 32d hold for SAML, so best one table for both. It is read wherever `subjects` is today: ID token, userinfo, front check, being told of a sign-out (in SQL, migrations 0009 and 0022), the explanation, the test sign-in, the report on leaving.
+- **The name that they had there,** for `preferred_username`: for a membership, once in the organization, never given to another and never changed, and for each app whether it was told it ([35b](35b-address-in-the-id-token.md) says why).
+- **A scope of the operator's,** at the machine alone, that makes a person with membership, address, password and second step without their browser, and an app with a client id that is given. No organization may give one, or it could take the id of another's app.
+- **Entries and a kind of approval:** a person who was brought, a password, an app's ids. The approval holds the numbers and names that its page shows and a print of the state that it is for, never a hash or a secret. Only an owner says yes.
+- **A recovery link of seven days** for somebody who never signed in here and has no role inside Hallkeep. `recovery_links.expires_at` is there already.
+- **No table for hashes:** `passwords` has the hash and its moment, and one from elsewhere is known by its form.
