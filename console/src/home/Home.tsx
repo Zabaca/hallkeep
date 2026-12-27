@@ -3,6 +3,7 @@ import { useList } from "../api/read.ts";
 import { addressIn, areas } from "../app/areas.ts";
 import { Page } from "../app/Page.tsx";
 import { useOpen } from "../frame/use-open.ts";
+import { buttonClass } from "../kit/Button.tsx";
 import { dayName } from "../lib/time.ts";
 import { Happened } from "../log/Happened.tsx";
 import type { AuditEntry } from "../log/Sentence.tsx";
@@ -50,15 +51,28 @@ export default function Home() {
           <Happened of={log} />
         </div>
       ) : (
-        jobs.length > 0 && (
-          <ul className="jobs" aria-label={words.jobs}>
-            {jobs.map((job) => (
-              <li key={job.to}>
-                <a href={addressIn(organization.name, job.to)}>{job.title}</a>
-              </li>
-            ))}
-          </ul>
-        )
+        <>
+          {organization.unverified && (
+            <div className="home-owed stack-tight">
+              <p>{words.unverified}</p>
+              <div className="buttons">
+                {/* A page of the server's, where the address is shown to be theirs. */}
+                <a className={buttonClass("go")} href="/ways-in">
+                  {words.verify}
+                </a>
+              </div>
+            </div>
+          )}
+          {jobs.length > 0 && (
+            <ul className="jobs" aria-label={words.jobs}>
+              {jobs.map((job) => (
+                <li key={job.to}>
+                  <a href={addressIn(organization.name, job.to)}>{job.title}</a>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
       )}
     </Page>
   );
