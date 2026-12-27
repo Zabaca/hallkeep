@@ -31,8 +31,15 @@ The lead adds a line here at each decision that changes what people meet. Each c
 | Whoever came back to an organization is given their role by hand once, not by a file that named them before | One more step after a return | 13, 16 |
 | A person's own risky changes need a sign-in from the last 15 minutes | They sign in again now and then, and come back to where they were | 17 |
 | An agent that invites somebody is not handed the link; a person hands it out where there is no mail server | One press for each new colleague, by a person, until mail is set up | 17 |
+| An email address takes plain letters only before the `@`, and what comes after it is shown in its plain form (`xn--...`) | Nobody can pass for a colleague by a look-alike letter; the few mailboxes with other alphabets in their name cannot be used | 13 |
+| A program that speaks MCP over HTTP says who it is by a document on its own site; there is no dynamic registration | An older one is started with `hallkeep mcp`, or given a key | 17 |
+| The log, and the report on somebody who left, keep name and address for as long as the log is kept | Nobody can have them removed sooner on request yet; 34 has it as a question | 22, 34 |
+| Right after a letter to a known address Hallkeep is busier for a moment: a trace of whether an address is known, which takes some 1,500 tries for one address on the same machine, where a few are allowed | Mended right after 12 (the worker's own beat); if it is not by the hand-over, it stands here | 12 |
+| An organization is not told whether the address that it shows for somebody is known to be theirs; only the person is, and whoever answers an agent's request about them | An admin who wonders why an app lets somebody in without an address has to ask them | 13, 17, 23 |
 | Without a mail server, somebody who is no owner and lost everything does not come back alone | An admin invites them again | 12 |
 
 ## Done when
 
 It is on his Desk, and everything it says was checked on the day it was written.
+
+`scripts/demo` (made in 17b) starts Hallkeep, a Postgres and a Grafana with Northwind Dental in it: the tour begins there.
