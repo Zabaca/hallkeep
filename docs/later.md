@@ -53,6 +53,9 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | When an admin says yes to a request for access, the page says that a second step is asked for here, not whether this person has one | The API tells no admin what somebody has set up; it would be told in the answer to the yes | 26, PR 84 |
 | Two words in the log's box, a person and an app, find what that person did at the app, not what others did to their access to it | The log takes one `about`; looking for the person alone finds both | 26, PR 84 |
 | A group's page does not say which apps the group opens (point 13 of the first fresh look) | The page does not read them; each app's page says it | 26, PR 84 |
+| "Somebody else here has the same name" misses twins that only look the same: an old stored name with a hidden mark or two spaces, Hindi with and without a joiner, letters of two alphabets | The address stands beside each name, and that is what to decide by | who-asks, PR 83 |
+| Rare Japanese forms of a letter and Mongolian lose the mark that chooses the form; a name pasted with marks around it is refused, with a message | Such a name is drawn plain; keeping those marks needs a list of where they do something | who-asks, PR 83 |
+| Correcting only somebody's name makes their address read "Nothing here shows that this address is theirs" until they leave and come back | It errs to the careful side. It takes a column for when the address last changed, with the next migration that touches memberships | who-asks, PR 83 |
 | **Tests** | | |
 | The browser test "turning off, removing and a new secret" was red once in a full local run, and green 16 times of 16 alone | Cause not found; read the trace if CI shows it | PR 84 |
 | No test notices when `forget_departures` finds its rows with `IN` again | It would be slow by an old count | PR 52 |
