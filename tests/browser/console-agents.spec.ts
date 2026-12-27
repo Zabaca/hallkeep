@@ -47,7 +47,7 @@ test("an agent's request and a person's are one list, and the yes is given on th
   const one = list(page).getByRole("listitem").filter({ hasText: "The agent “deploy” asks:" });
   // As the API says it.
   await expect(one).toContainText('Make "Ana Duarte" ("ana.duarte@example.com") an admin');
-  await expect(one).toContainText("On the word of");
+  await expect(one).toContainText("Robin Vega answers for it.");
   await expect(one).toContainText("It can be answered until");
   await expect(one.getByRole("button", { name: /Robin Vega/ })).toBeVisible();
   // Nothing here says yes for them.

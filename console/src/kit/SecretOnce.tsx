@@ -16,9 +16,12 @@ import "./Waiting.css";
 export const SecretOnce = ({
   label,
   value,
+  first,
   onKept,
   children,
 }: {
+  /** What stands large in place of the bare secret, which it holds: then that is among the rest. */
+  first?: { heading: string; value: string; what: string } | undefined;
   label: string;
   value: string;
   onKept?: (() => void) | undefined;
@@ -59,10 +62,20 @@ export const SecretOnce = ({
     <section className="waiting secret" aria-labelledby={id}>
       <h2 id={id}>{words.title(label)}</h2>
       <p>{words.once}</p>
-      <div className="secret-value">
-        <code>{value}</code>
-        <CopyButton text={value} what={label} />
-      </div>
+      {first === undefined ? (
+        <div className="secret-value">
+          <code>{value}</code>
+          <CopyButton text={value} what={label} />
+        </div>
+      ) : (
+        <div>
+          <h3>{first.heading}</h3>
+          <div className="secret-value first">
+            <code>{first.value}</code>
+            <CopyButton text={first.value} what={first.what} />
+          </div>
+        </div>
+      )}
       {children}
       <div className="buttons">
         <Button
