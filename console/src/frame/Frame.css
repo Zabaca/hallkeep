@@ -178,3 +178,13 @@ html:has(.offline-banner:not(:empty)) {
     background: var(--ground);
   }
 }
+/* The narrowest phones: five places and the logo share one row. */
+@media (max-width: 25rem) {
+  .bar {
+    padding-inline-start: var(--space-3);
+  }
+  .nav a,
+  .nav-more {
+    padding-inline: 0.375rem;
+  }
+}
