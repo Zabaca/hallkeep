@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use clap::{Args, Subcommand};
 use hallkeep_authentik::{Authentik, NotRead, Secret, seen};
+use serde_json::Value;
 
 use crate::config_files::write_new;
 use crate::place::Place;
@@ -53,7 +54,7 @@ Examples:
         #[command(flatten)]
         place: Place,
         #[command(flatten)]
-        look: Look,
+        look: ToLookAt,
     },
     /// Say who can open an app in one of the two and not in the other, and whose groups differ.
     ///
@@ -74,7 +75,7 @@ Examples:
 }
 
 #[derive(Args)]
-pub struct Look {
+pub struct ToLookAt {
     /// Where the authentik is, such as https://authentik.example.com
     address: String,
     /// A new folder to write the files into: one with the groups, and one for each app
@@ -184,6 +185,20 @@ fn write_all<'a>(
         write_new(&folder.join(name), text)?;
     }
     Ok(())
+}
+
+/// What whoever moves an app now has to know before.
+const IDS: (&str, &str) = (
+    "An app that is moved now takes everybody who comes from Hallkeep for somebody new: the ids by which it knows them from authentik do not come yet.",
+    "Move one now only if it keeps nothing for each person, or if you can join the two in the app by hand.",
+);
+
+/// An answer with more in it.
+fn with(mut answer: Value, more: Value) -> Value {
+    if let (Value::Object(answer), Value::Object(more)) = (&mut answer, more) {
+        answer.extend(more);
+    }
+    answer
 }
 
 /// Some of many names, and how many more there are.

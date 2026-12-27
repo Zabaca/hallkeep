@@ -87,8 +87,7 @@ fn here(people: &[i64], opens: &[i64]) -> Here {
 
 fn answer(there: &(Moving, TheySay), here: &Here) -> Value {
     let (moving, said) = there;
-    let mut answer = compared(moving, &moving.app_names(), said, here, true);
-    answer["organization"] = "Northwind Dental".into();
+    let answer = compared(moving, &moving.app_names(), said, here, true);
     println!("{}\n", words(&answer));
     answer
 }
@@ -141,6 +140,7 @@ fn whoever_gets_in_here_and_not_there_is_named_with_the_reason() {
     }
     let first = said.find("Disabled there").unwrap();
     assert!(first < said.find("wiki: ").unwrap());
+    assert!(said.contains("whom that authentik does not know"));
 }
 
 #[test]
@@ -184,7 +184,7 @@ fn groups_are_held_against_each_other_by_their_external_id() {
     assert!(said.contains("hallkeep group remove-member surgery --person person3@example.com"));
     ours.groups[0].external_id.clear();
     let answer = answer(&there, &ours);
-    assert!(words(&answer).contains("Clinic is not here."));
+    assert!(words(&answer).contains("Groups that are not here: Clinic."));
 }
 
 #[test]

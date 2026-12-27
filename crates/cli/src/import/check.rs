@@ -8,7 +8,7 @@ use hallkeep_authentik::{
 };
 use serde_json::{Value, json};
 
-use super::{many, not_read, some};
+use super::{IDS, many, not_read, some, with};
 use crate::problem::{Exit, Problem};
 use crate::run::{ALL, Done, Said};
 use crate::server::{Ask, Server};
@@ -58,9 +58,9 @@ pub async fn check(authentik: &Authentik, server: &Server, only: &[String]) -> D
     }
     let said = authentik.says(&moving).await.map_err(not_read)?;
     let here = ask(server, &named).await?;
-    let mut answer = compared(&moving, &named, &said, &here, only.is_empty());
-    answer["organization"] = server.me.get("title").cloned().unwrap_or_default();
-    Ok(Said::new(answer, words))
+    let answer = compared(&moving, &named, &said, &here, only.is_empty());
+    let organization = json!({ "organization": text(&server.me, "/title") });
+    Ok(Said::new(with(answer, organization), words))
 }
 
 async fn ask(server: &Server, named: &BTreeMap<TheirApp, String>) -> Result<Here, Problem> {
@@ -216,13 +216,17 @@ fn compared(
         let only_here: Vec<_> = members.iter().filter(|one| !known(one)).collect();
         let groups = groups(moving, &there, here, &members);
         same &= not_yet.is_empty() && groups.is_empty();
-        answer["not_members_yet"] = json!(not_yet);
-        answer["unknown_there"] = json!(only_here);
-        answer["groups"] = json!(groups);
-        answer["without_an_address_of_their_own"] = json!(moving.people.len() - there.people.len());
+        let rest = json!({
+            "not_members_yet": not_yet,
+            "unknown_there": only_here,
+            "groups": groups,
+            "without_an_address_of_their_own": moving.people.len() - there.people.len(),
+        });
+        answer = with(answer, rest);
     }
-    answer["same"] = json!(same);
-    answer
+    let (detail, fix) = IDS;
+    let notes = json!([{ "code": "ids_do_not_come", "detail": detail, "fix": fix }]);
+    with(answer, json!({ "same": same, "notes": notes }))
 }
 
 /// The groups that are not the same, among those who are members here.
@@ -277,9 +281,18 @@ fn words(answer: &Value) -> String {
             some(&missing)
         ));
     }
-    let groups = items(answer, "/groups");
+    let groups = items(answer, "/groups").iter();
+    let (missing, groups): (Vec<_>, Vec<_>) =
+        groups.partition(|group| text(group, "/name").is_empty());
+    if !missing.is_empty() {
+        let missing: Vec<_> = missing.iter().map(|one| text(one, "/group")).collect();
+        said.push(format!(
+            "Groups that are not here: {}.\n  A group is found by its external id, which the files of \"hallkeep import authentik look\" set.",
+            some(&missing)
+        ));
+    }
     if !groups.is_empty() {
-        let groups: Vec<_> = groups.iter().map(group).collect();
+        let groups: Vec<_> = groups.into_iter().map(group).collect();
         said.push(format!(
             "Groups that are not the same:\n{}",
             groups.join("\n")
@@ -304,26 +317,26 @@ fn words(answer: &Value) -> String {
             "{without} there have no address of their own, so nobody can say who they are here. \"hallkeep import authentik look\" names them."
         ));
     }
+    let unknown = names(answer, "/unknown_there");
+    if !unknown.is_empty() {
+        said.push(format!(
+            "Members here whom that authentik does not know, which is right if they joined meanwhile:\n  {}",
+            some(&unknown)
+        ));
+    }
     if flag(answer, "/same") {
         said.push("There is no difference.".to_owned());
     }
-    said.push("Each app takes everybody who comes from Hallkeep for somebody new: the ids by which it knows them from authentik do not come yet.".to_owned());
+    let (detail, fix) = IDS;
+    said.push(format!("{detail}\n  {fix}"));
     said.join("\n\n")
 }
 
 fn app(app: &Value) -> String {
     let name = text(app, "/name");
-    let mut said = format!(
-        "{name}: {} can open it in both.",
-        many(
-            app["both"]
-                .as_u64()
-                .and_then(|n| n.try_into().ok())
-                .unwrap_or(0),
-            "person",
-            "people"
-        )
-    );
+    let both = text(app, "/both");
+    let people = if both == "1" { "person" } else { "people" };
+    let mut said = format!("{name}: {both} {people} can open it in both.");
     let only_here = items(app, "/only_here");
     for (why, told) in [
         ("disabled_there", "Here, and disabled there"),
@@ -369,12 +382,7 @@ fn app(app: &Value) -> String {
 }
 
 fn group(group: &Value) -> String {
-    let (title, name) = (text(group, "/group"), text(group, "/name"));
-    if name.is_empty() {
-        return format!(
-            "  {title} is not here. A group is found by its external id, which the files of \"hallkeep import authentik look\" set."
-        );
-    }
+    let name = text(group, "/name");
     let mut said = format!("  {name}");
     let (only_here, only_there) = (names(group, "/only_here"), names(group, "/only_there"));
     if let Some(first) = only_here.first() {

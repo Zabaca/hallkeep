@@ -2013,7 +2013,9 @@ async fn an_authentik(people: Arc<Mutex<Value>>) -> String {
             }])),
             "core/applications/wiki/check_access" => {
                 let mut all = people.as_array().unwrap().iter();
-                let who = all.find(|one| one["pk"].to_string() == asked).unwrap();
+                let who = all
+                    .find(|one| one["pk"] == asked.parse::<i64>().unwrap())
+                    .unwrap();
                 json!({ "passing": who["groups"] == json!([clinic]) })
             }
             "providers/oauth2/1/preview_user" => {
@@ -2102,15 +2104,16 @@ async fn an_app_comes_from_an_authentik_with_the_command_alone() {
         let id = plan["id"].as_str().unwrap();
         owner.types(&format!("apply {id}")).good();
     }
-    let secret = owner.types("app new-secret wiki").good();
-    assert!(secret.contains("hk_app_"));
+    // It says that a file sets this app, and that file changes nothing of the secret.
+    let heard = owner.types("app new-secret wiki");
+    assert!(heard.exit == 0 && heard.out.contains("hk_app_"));
     let said = owner.types(&check).good();
     assert!(said.contains("wiki: 1 person can open it in both.") && said.contains("no difference"));
     // Read again they are the same, so nothing is there to change.
-    let plan = owner
-        .types(&format!("plan {folder}/groups.toml --json"))
-        .json();
-    assert_eq!(plan["changes"], json!([]));
+    for file in ["groups.toml", "app-wiki.toml"] {
+        let plan = owner.types(&format!("plan {folder}/{file} --json")).json();
+        assert_eq!(plan["changes"], json!([]));
+    }
 
     // Robin leaves there, and Sam comes.
     *people.lock().unwrap() = json!([person(7, "robin", false), person(8, "sam", true)]);

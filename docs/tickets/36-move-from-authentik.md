@@ -50,7 +50,7 @@ Built 2026-12-27: `crates/authentik`, with nothing that calls it yet, and `scrip
 | `Authentik::says(moving)` | What authentik says for each person and app. It takes a superuser's token, since anybody else is answered about themselves without a word |
 | `Moving::against(said)` | Each difference. `GetsIn` must never be there, `Announced` is in the report |
 | `Moving::stopped_by()` | What somebody has to settle in authentik first: two people with one address, and groups that would have one name |
-| `Moving::file(organization, said)` | The file of ticket 16, the secrets it names apart from it, and the apps that no file can set. **None** when somebody would get in whom authentik turns away, when groups would have one name, or when it is longer than a plan reads (1 MiB); each says what to do |
+| `Moving::files(organization, said)` | The files of ticket 16 since 36b: the groups, then one for each app, and the apps that no file can set. **None** when somebody would get in whom authentik turns away, when groups would have one name, or when one of them is longer than a plan reads (1 MiB); each says what to do |
 
 **Decided here**
 
@@ -76,7 +76,6 @@ Built 2026-12-27: `crates/authentik`, with nothing that calls it yet, and `scrip
 
 - Keep each app's client id and the id it knows a person by (`App::known_by`, `Person::known_as`). A file can set neither, and without them people get a second account.
 - Make the people members first, since a file gives access only to members. Whoever shares an address is not in the file.
-- Take the secrets from `File::secrets`. They are empty unless the token may change OAuth2 providers, and that is named.
 - SAML apps, links and apps connected by something else are in no file.
 - An agent's yes to a flow waits for a person, like any widening of access: `Gate::let_past` and `App::let_past` say which there were.
 - Password hashes and the database: the next piece. Nothing of them goes into a log or a report.
@@ -95,7 +94,7 @@ Hallkeep stands beside authentik under a host name of its own that stays. **Unti
 
 | | What they run | What they read | What they decide |
 |---|---|---|---|
-| 1. Look | `hallkeep import authentik look`, with a superuser's token that ends tomorrow. It writes the files of step 3, and the secrets into one that only they can read | What comes, what does not, and what to do about each. How many will need a letter | What has to be mended in authentik first. Whom an app is for that comes for nobody |
+| 1. Look | `hallkeep import authentik look`, with a superuser's token that ends tomorrow. It writes the files of step 3, which hold no secret | What comes, what does not, and what to do about each. How many will need a letter | What has to be mended in authentik first. Whom an app is for that comes for nobody |
 | 2. People | `... people`, at Hallkeep's own machine. It changes nothing and prints a link | One page: how many people, passwords and letters, whose addresses, which flows are let past | **An owner says yes there:** to these people, to these addresses being theirs, to each flow by name. Then the same command does it, if it still reads the same |
 | 3. Groups, apps | `hallkeep plan` and `apply`: a file for the groups, one for each app | The plan | Whether each app is for the right people. After this **the token is ended**, which the command and the guide say |
 | 4. One app | `... check grafana` with a new token, `hallkeep try grafana`, then the new address in the app's own settings | Who can open it on each side, and as whom the app knows them | **When** |
@@ -128,9 +127,9 @@ One belongs to a host name, so it could come only if Hallkeep took over authenti
 
 1. `check` asks authentik as whom the app knows each person (`preview_user`, in both releases) and holds it against Hallkeep's answer. A difference is a second app account, and stops the step.
 2. An admin of the app makes sure that they get in without any login server. Our templates say how.
-3. The issuer's address is changed in the app. The client id and the secret stay.
+3. The issuer's address, the client id and the secret are changed in the app. The old secret cannot come (36b).
 4. One person signs in and finds their own things, and the app has as many app accounts as before.
-5. **Back:** the old address. Nothing was touched in authentik, so it works at once. What stays is what the app made meanwhile for people who are only here.
+5. **Back:** the three old values. Nothing was touched in authentik, so it works at once. What stays is what the app made meanwhile for people who are only here.
 
 **The id is not enough for every app.** Vaultwarden keeps the issuer with it: after a move it refuses whoever signed in before ("Existing SSO user with same email") until its own table is changed. The other nine of `scripts/try-app` have to be tried before the guide names them.
 
@@ -159,4 +158,31 @@ SAML apps come after 32e, by the ids that 32c keeps.
 
 **Left out of the first version:** passkeys; signing in by user name; other second steps, and recovery codes; people disabled there; outside logins (44); an installation with several organizations, where an address can be somebody's already, so `people` says no; ending somebody here by itself; writing anything to authentik; a page in the console.
 
-**Not known yet:** how the nine other apps take a new issuer, and how long `preview_user` takes for 200 people and ten apps.
+**Not known yet:** how the nine other apps take a new issuer, and whether each has a page to change all three values on.
+
+### 36b, built
+
+2026-12-27. `hallkeep import authentik look` and `check` (`crates/cli/src/import`), and the first half of [docs/moving](../moving/README.md).
+
+| | |
+|---|---|
+| `look ADDRESS` | The report, in words or as JSON: what has to be settled there first, each app with how many can open it there and here, the flows, how people will sign in at best, and the rest with what to do. It needs no Hallkeep |
+| `look --into FOLDER --organization NAME` | The files too: `groups.toml` and an `app-NAME.toml` each, into a new folder that only its owner can open. `--let-past FLOW` says yes to a flow |
+| `check ADDRESS [APP...]` | Who can open an app here and not there, with why, and the other way round; who is no member yet, who is disabled there and still here, whose groups differ. Each with the command. `same` in the JSON says whether nothing differs, and the exit code is 0 either way, as with a plan |
+
+**Decided here**
+
+- *No secret comes.* authentik sends it with the rest, and it is passed over and in no file. Hallkeep takes only secrets of its own making, at the plan and at the token endpoint, since one from elsewhere could be guessed. The shape above had said that an app's secret stays. So each app gets a new one, and three values are changed in its settings and not one. The way back is the three old ones. Since they are changed anyway, bringing the client id saves nothing, and 36d and 31 could do without "a client id that is given": not decided.
+- *The token comes from `AUTHENTIK_TOKEN` alone,* never from a flag.
+- *An app is found again by its short name, a group by its external id,* which the files set.
+- *Groups take as many files as they need,* so the 1 MiB is only met by one group of some 40,000 people. A group that was made for one app is in that app's file.
+- *Whoever is asked for has to be a superuser at the end as well as at the beginning,* for each of the four rounds of questions. Whoever is made less in between is shown less, twice alike, and is not told.
+- *As whom an app knows somebody is asked of authentik itself* (`preview_user`), for each who can open it. That finds what its settings do not say: code that makes the id, or one id for two people. An app where authentik fails at that is named, and the rest goes on.
+- *The digits of an app count before what else somebody has:* the two together were enough there.
+- *`check` says each time that the ids do not come yet,* since whoever moves an app now gives everybody a second account in it.
+
+**Measured** on a loaded machine, with 200 people and 14 apps: 1,194 questions of what an app is told took 14 to 20 s, and all of `look` 75 to 88 s, by a build that is not optimized.
+
+**Tried:** both releases by `scripts/test-authentik`, with second steps, an app that is told by code, and a group whose people can change their address. `look` and `check` by hand against that authentik, and the files read by `hallkeep check`. From `look` to an applied plan and a `check` before and after somebody left: `crates/hallkeep/tests/command.rs`, against a small server that answers as authentik does.
+
+**Not tried:** the files of a real authentik applied to a Hallkeep, since its 200 people would have to be members first, and moving an app by the guide.

@@ -51,6 +51,18 @@ fn left(about: About, called: &str, why: Why) -> Left {
     Left { about, called, why }
 }
 
+fn about_a_group() -> About {
+    About::Group(TheirGroup(Default::default()))
+}
+
+fn new_name(here: &str) -> Why {
+    Why::NewName {
+        there: String::new(),
+        here: here.to_owned(),
+        taken_by: None,
+    }
+}
+
 fn there(title: &str) -> Seen {
     let group = Group {
         title: seen(title),
@@ -86,6 +98,8 @@ fn there(title: &str) -> Seen {
                 left(About::Person(TheirPerson(7)), "person7", Why::Disabled),
                 left(About::Person(TheirPerson(8)), title, Why::Disabled),
                 left(About::App(id("wiki")), title, Why::Link),
+                left(about_a_group(), "Clinic", new_name("clinic")),
+                left(about_a_group(), "Front desk", new_name("front-desk")),
                 left(
                     About::Installation,
                     "robin@example.com",
@@ -138,6 +152,7 @@ fn what_stops_the_move_comes_before_all_else() {
         "(preferred_username)",
         // What is the same of several is said once.
         "person7, Wiki\n",
+        "Clinic (here clinic), Front desk (here front-desk)\n",
     ] {
         at(part);
     }

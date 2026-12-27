@@ -9,7 +9,7 @@ use hallkeep_authentik::{
 };
 use serde_json::{Value, json};
 
-use super::{Look, many, not_read, some, write_all};
+use super::{IDS, ToLookAt, many, not_read, some, with, write_all};
 use crate::problem::{Exit, Problem};
 use crate::run::{Done, Said};
 use crate::shown::{clean, table};
@@ -22,7 +22,7 @@ pub struct Seen {
     pub steps: BTreeMap<TheirPerson, BTreeSet<SecondStep>>,
 }
 
-pub async fn look(authentik: &Authentik, look: &Look) -> Done {
+pub async fn look(authentik: &Authentik, look: &ToLookAt) -> Done {
     let moving = authentik.read(&look.let_past).await.map_err(not_read)?;
     let said = authentik.says(&moving).await.map_err(not_read)?;
     let told = authentik.told(&moving, &said).await.map_err(not_read)?;
@@ -45,8 +45,8 @@ pub async fn look(authentik: &Authentik, look: &Look) -> Done {
         let texts = files.all.iter();
         write_all(into, texts.map(|file| (&*file.name, &*file.text)))?;
         let names: Vec<_> = files.all.iter().map(|file| file.name.clone()).collect();
-        report["folder"] = clean(&into.display().to_string()).into();
-        report["files"] = names.into();
+        let folder = clean(&into.display().to_string());
+        report = with(report, json!({ "folder": folder, "files": names }));
     }
     Ok(Said::new(report, |report| words(&seen, report)))
 }
@@ -96,12 +96,19 @@ fn left(seen: &Seen, that_stop: bool) -> Vec<Item> {
     let left = left.filter(|left| stops(left) == that_stop);
     let left = left.map(|left| Item {
         kind: kind_of(&left.about),
-        called: vec![match &left.about {
+        called: vec![match (&left.about, &left.why) {
             // Its title is what somebody made up. The short name is in its address.
-            About::App(app) => app.0.clone(),
+            (About::App(app), _) => app.0.clone(),
+            (_, Why::NewName { here, .. }) => format!("{} (here {here})", left.called),
             _ => left.called.clone(),
         }],
-        detail: left.why.to_string(),
+        detail: match &left.why {
+            // Nearly every group, for its capital letters, so it is said once for all of them.
+            Why::NewName { taken_by: None, .. } => {
+                "It has another name here. An app may give rights by a group's name.".to_owned()
+            }
+            why => why.to_string(),
+        },
         fix: left.why.fix().to_owned(),
     });
     let told = (!that_stop).then(|| {
@@ -186,13 +193,14 @@ fn signing_in(seen: &Seen) -> [usize; 3] {
 fn report(seen: &Seen) -> Value {
     let moving = &seen.moving;
     let named = moving.app_names();
+    let opens = open_here(moving);
     let apps = moving.apps.iter().map(|(id, app)| {
         let said = seen.said.opens.get(id).map_or(0, BTreeSet::len);
         json!({
             "app": id.0,
             "name": named.get(id),
             "title": app.title,
-            "open_here": app.access.who(&moving.groups).len(),
+            "open_here": opens.get(id),
             "open_there": said,
             "for_nobody": matches!(app.access, Access::Nobody { .. }),
         })
@@ -223,6 +231,7 @@ fn report(seen: &Seen) -> Value {
             "can_change_their_address": changes.count(),
         },
         "to_look_at": as_json(&left(seen, false)),
+        "notes": [{ "code": "ids_do_not_come", "detail": IDS.0, "fix": IDS.1 }],
         "folder": null,
         "files": [],
     })
@@ -293,19 +302,35 @@ fn words(seen: &Seen, report: &Value) -> String {
     let look_at = left(seen, false);
     if !look_at.is_empty() {
         said.push(format!(
-            "What does not come, or comes and needs a look:\n{}",
+            "What does not come, or comes and needs a look. With --json everybody is named:\n{}",
             listed(&look_at)
         ));
     }
+    let (detail, fix) = IDS;
+    said.push(format!("{detail}\n  {fix}"));
     said.push(what_next(report));
     said.join("\n\n")
 }
 
+/// How many can open each app here. Whoever has no address of their own is in no file.
+fn open_here(moving: &Moving) -> BTreeMap<&TheirApp, usize> {
+    let reached = moving.reached();
+    let apps = moving.apps.iter().map(|(id, app)| {
+        let who = app.access.who(&moving.groups);
+        (
+            id,
+            who.iter().filter(|one| reached.contains_key(one)).count(),
+        )
+    });
+    apps.collect()
+}
+
 fn apps(seen: &Seen) -> String {
     let named = seen.moving.app_names();
+    let opens = open_here(&seen.moving);
     let rows = seen.moving.apps.iter().map(|(id, app)| {
         let could = seen.said.opens.get(id).map_or(0, BTreeSet::len);
-        let can = app.access.who(&seen.moving.groups).len();
+        let can = opens.get(id).copied().unwrap_or_default();
         [
             id.0.clone(),
             named.get(id).cloned().unwrap_or_default(),
@@ -335,12 +360,19 @@ fn people(seen: &Seen) -> String {
     let [password, digits, letter] = signing_in(seen);
     let mut lines = vec![
         "How people will sign in here, at best. Whether somebody has a password there, and one that can come, is only in authentik's database:".to_owned(),
-        format!("  {password} with a password, and nothing beside it there"),
-        format!("  {digits} with a password and the digits of an app"),
-        format!(
-            "  {letter} by a letter to their address: what they have beside a password cannot come, and without it the password does not come either"
-        ),
     ];
+    for (count, how) in [
+        (password, "with a password, and nothing beside it there"),
+        (digits, "with a password and the digits of an app"),
+        (
+            letter,
+            "by a letter to their address: what they have beside a password cannot come, and without it the password does not come either",
+        ),
+    ] {
+        if count > 0 {
+            lines.push(format!("  {count} {how}"));
+        }
+    }
     let changes = seen.moving.people.values();
     let changes = changes.filter(|one| one.changes_address).count();
     if changes > 0 {
