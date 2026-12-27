@@ -300,7 +300,11 @@ impl World {
         let before = self.peer.all().await;
         let done = match &another {
             Some(account) => {
-                let done = self.app.take_over(&self.peer, &person, account, NOW);
+                let mut others = self.people.clone();
+                others.retain(|one| one.id != person.id && one.should != Should::HaveNone);
+                let done = self
+                    .app
+                    .take_over(&self.peer, &person, account, &others, NOW);
                 done.await.map(Some)
             }
             None => self.app.take(&self.peer, &person, step, NOW).await,

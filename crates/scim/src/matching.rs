@@ -298,7 +298,18 @@ pub fn steps(
         } else if let Some(other) = somebody_elses {
             Step::Unclear(Unclear::SomebodyElses(other))
         } else if let Some(another) = another {
-            Step::Unclear(Unclear::AnotherId(another.account.clone()))
+            // Whoever has one with our id already gets no second one by taking this over.
+            let ours = found
+                .iter()
+                .filter(|one| one.whose == Whose::Theirs(By::ExternalId));
+            let mut ids: Vec<_> = ours.map(|one| one.account.id.clone()).collect();
+            if ids.is_empty() {
+                Step::Unclear(Unclear::AnotherId(another.account.clone()))
+            } else {
+                ids.push(another.account.id.clone());
+                ids.sort_unstable();
+                Step::Unclear(Unclear::SeveralAccounts(ids))
+            }
         } else if let (Some(one), []) = (changed_hands, theirs.as_slice()) {
             Step::Unclear(Unclear::NoLongerFits(one.account.clone()))
         } else {

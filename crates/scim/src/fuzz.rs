@@ -198,7 +198,7 @@ async fn held(app: &App, sends: &Anything<'_>, should: Should, is_over: &Cell<bo
     for step in steps {
         // What a person's yes leads to is ours afterwards, whatever the app answered.
         if let Step::Unclear(Unclear::AnotherId(seen)) = &step
-            && let Ok(after) = app.take_over(sends, &person, seen, now).await
+            && let Ok(after) = app.take_over(sends, &person, seen, &[], now).await
         {
             is_fit(&after);
             let whose = matching::whose(&person, &after, app.ways());

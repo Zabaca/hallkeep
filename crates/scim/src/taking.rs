@@ -87,16 +87,25 @@ impl App {
     /// place of the other one, and the rest is made to fit. Only a person's yes to this account for this
     /// person allows it, and nothing here calls it by itself. `seen` is the account as they saw it. When
     /// anything about it is different by now, it is [`Fault::Different`].
+    ///
+    /// `others` are all others who work here, as for [`App::beside`]. When the id in it is ours for one of
+    /// them, or the account is just as much theirs, nothing is sent. Whoever has left is not among them, so
+    /// that their id gives way. Nothing is sent either for a person who has an account with our id already.
     pub async fn take_over(
         &self,
         sends: &impl Sends,
         person: &Person,
         seen: &AppAccount,
+        others: &[Person],
         now: OffsetDateTime,
     ) -> Result<AppAccount, Fault> {
         let Should::Have(profile) = &person.should else {
             return Err(Fault::Different);
         };
+        let asked = Step::Unclear(Unclear::AnotherId(seen.clone()));
+        if self.beside(person, &asked, others) != asked {
+            return Err(Fault::Different);
+        }
         // Where our id cannot take its place, the account would go on saying that it is somebody else's.
         if self.ways().external_ids != ExternalIds::Kept {
             return Err(Fault::Unclear);

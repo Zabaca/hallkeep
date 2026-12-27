@@ -192,7 +192,8 @@ pub enum Field {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Unclear {
-    /// Several accounts have their address, or our id for them.
+    /// Several accounts have their address, or our id for them. One of them can have an id from somewhere
+    /// else.
     SeveralAccounts(Vec<AccountId>),
     /// Others here have the same address, or the one account is just as much theirs: by its id, or because
     /// one of its addresses is this person's and another one is theirs. They are named.
