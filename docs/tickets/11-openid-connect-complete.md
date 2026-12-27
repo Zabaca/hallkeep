@@ -86,7 +86,22 @@ Until the third look this held only where everybody had opened every app, which 
 | To begin the sign-in | 35 to 499 ms, 654 ms | 4 to 11 ms, 55 ms |
 | In that, to look for older ones of the same browser | 0.5 to 333 ms, 496 ms | 0.4 to 5 ms, 11 ms |
 
-With fresh counts the decision took 45 ms, and takes 5. Two things did it. A wall that asks for a person's groups read who is in every group, four times for one decision. And by some counts Postgres compiled the statement first, which took 820 ms; Hallkeep's transactions now turn that off. The last row needed nothing else: by some counts it still reads every open sign-in. The decision can still read all memberships, which took 1 ms of it here and grows with the people.
+With fresh counts the decision took 45 ms, and takes 5. Two things did it. A wall that asks for a person's groups read who is in every group, four times for one decision. And by some counts Postgres compiled the statement first, which took 820 ms; Hallkeep's transactions now turn that off. The last row needed nothing else: by some counts it still reads every open sign-in. The decision could still read all memberships.
+
+**What the walls read of everybody's** (migration 0028), with 100,000 people in 21 organizations, 5,000 of them in this one with 20,000 sign-ins open. Each function and policy that asks what a person reaches was asked by itself, and each step of a sign-in was done, 8 times, with fresh counts and by seven old ones.
+
+| | Read whole, with fresh counts | Before, fresh | After, fresh | After, the worst median by an old count |
+|---|---|---|---|---|
+| `person_app_sessions()`, for each code and token | `people` 100,007 and `app_sessions` 20,008 | 27 ms | under 5 ms | 6 ms |
+| The wall on `roles` | `membership_roles` 100,006 | 27 ms | under 5 ms | 9 ms |
+| To decide who gets in | `membership_roles`, `access` 26,075 | 35 ms | 8 ms | 11 ms |
+| The page of somebody's apps | the same | 39 ms | 7 ms | 16 ms |
+| To open an app: decide, write the code and take it | all of these | 72 ms | 31 ms | 62 ms |
+| To refresh a token | `people`, `app_sessions` | 33 ms | 11 ms | 14 ms |
+
+Nothing else was read whole with fresh counts: the other functions (`person_memberships()`, `person_organizations()`, `person_groups()`) and the policies on `organizations`, `groups`, `group_members`, `membership_roles`, `app_organizations`, `apps`, `access`, `subjects` and `audit_log` read under 300 rows. By one old count `person_app_sessions()` was given up after 15 s, so nobody could finish signing in to an app. By two, the decision read the memberships of all 100,000 also with the new walls, and took 54 and 61 ms until its own statement was changed; it takes 11 now.
+
+By some old counts a step still reads the memberships of its own organization, up to five times, which does not show in the time at 5,000 people. More people in one organization were not measured.
 
 A group's grant has a row to change for each member who loses the app. A mark that covers them all, as for an app, would have to know who has another way in.
 

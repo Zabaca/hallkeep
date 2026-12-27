@@ -1211,7 +1211,7 @@ async fn an_app_says_whether_it_gets_people_in() {
     );
     world.code().await;
     world
-        .run("UPDATE auth_codes SET expires_at = now() WHERE used_at IS NULL")
+        .run("UPDATE auth_codes SET expires_at = now() - interval '1 second' WHERE used_at IS NULL")
         .await;
     let stopped = stands(&world);
     assert_eq!(
@@ -1364,7 +1364,7 @@ async fn an_app_that_comes_for_nobody_any_more_is_not_known_to_work() {
     for state in ["works", "works", "not_known"] {
         world.code().await;
         world
-            .run("UPDATE auth_codes SET expires_at = now() WHERE used_at IS NULL AND expires_at > now()")
+            .run("UPDATE auth_codes SET expires_at = now() - interval '1 second' WHERE used_at IS NULL AND expires_at > now()")
             .await;
         assert_eq!(sign_ins(&world)["state"], state);
     }
