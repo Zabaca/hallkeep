@@ -1626,7 +1626,7 @@ async fn what_an_organization_started_is_stopped_by_it_and_nothing_else_is() {
     );
     // Its letter can wait for a day, and the link that is in it works for an hour.
     let day = LINK_LASTS + Duration::DAY + Duration::MINUTE;
-    for (later, notes) in [(day, "1"), (LINK_LASTS + Duration::MINUTE, "2")] {
+    for (later, notes) in [(day, "1"), (day - Duration::minutes(30), "2")] {
         let stopped = store.stop_recovery(&by, member, now() + later).await;
         assert_eq!(stopped, Ok(()));
         assert_eq!(noted().await, notes, "{later}");
