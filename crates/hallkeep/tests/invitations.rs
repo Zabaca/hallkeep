@@ -17,7 +17,8 @@ use mail_server::{Answers, HANGS_UP, REFUSED, Security, TestServer, UNKNOWN};
 use reqwest::Url;
 use serde_json::{Value, json};
 use support::{
-    Browser, ISSUER, Page, Passkey, SCRIPT_LOST, SESSION, Server, altered, link_in, run, text,
+    Browser, ISSUER, Page, Passkey, SCRIPT_LOST, SESSION, Server, altered, field, link_in, run,
+    text,
 };
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -169,10 +170,18 @@ impl App {
         format!("/oauth/authorize?{}", url.query().unwrap())
     }
 
-    /// Goes there in a browser that is signed in, and gives what the app is told of the person.
+    /// Goes there in a browser that is signed in, and gives what the app is told of the person. Whoever is asked
+    /// about their address on the way goes on without it.
     async fn opened_by(&self, browser: &mut Browser) -> Value {
         let verifier = "a".repeat(43);
-        let answer = browser.get(&self.asks(&verifier)).await;
+        let mut answer = browser.get(&self.asks(&verifier)).await;
+        let to = answer.header("location").to_owned();
+        if let Some(on) = to.strip_prefix(&format!("{ISSUER}/address?")) {
+            let form = browser.get(&format!("/address?{on}")).await.form_token();
+            let not_now = format!("/address/not-now?{on}");
+            let not_now = browser.send_in(&not_now, &form, &[]).await;
+            answer = browser.get(&not_now.onward()).await;
+        }
         assert_eq!(answer.status, 303, "{}", answer.body);
         let back = Url::parse(answer.header("location")).unwrap();
         assert!(back.as_str().starts_with(CALLBACK), "{back}");
@@ -319,6 +328,58 @@ async fn a_link_that_was_passed_on_proves_no_address_and_the_operators_word_does
     );
 }
 
+/// Whoever starts a recovery is told what to do when no letter comes, the same for everybody. Both ways that it
+/// names bring somebody back who has shown no address.
+#[tokio::test]
+async fn whoever_gets_no_letter_to_come_back_is_helped_as_the_answer_says() {
+    let mail = TestServer::start(Security::None, Answers::default()).await;
+    let server = Server::start_with(Some(mail.port)).await;
+    let (mut owner, _) = server.set_up().await;
+    let link = invite(&mut owner, json!({ "address": SAM })).await;
+    let mut sam = server.browser();
+    let mut passkey = Passkey::new();
+    let joined = sam.make(&link, called("Sam Ito"), &mut passkey);
+    assert_eq!(joined.await.onward(), "/");
+    let start = format!("{}/recovery", person_with(&mut owner, SAM).await);
+    let before = owner.post(&start, &json!({})).await;
+    assert_eq!(before.status, 200, "{}", before.body);
+    let fix = before.json()["note"]["fix"].as_str().unwrap().to_owned();
+    assert!(fix.contains("\"hallkeep vouch\"") && fix.contains("invite them again"));
+    let left = "SELECT count(*) FROM jobs WHERE done_at IS NULL AND kind = 'send_recovery'";
+    for _ in 0..1000 {
+        if server.database.value(left).await == "0" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(server.database.value(left).await, "0");
+    assert!(mail.letters().iter().all(|letter| letter.to != SAM));
+
+    let (good, said) = run(&server.database, &["vouch", SAM, "--yes"]);
+    assert!(good, "{said}");
+    let after = owner.post(&start, &json!({})).await;
+    assert_eq!(after.body, before.body);
+    letter_with(&mail, SAM, "/recover/").await;
+
+    // The other way, for somebody whom nobody vouches for.
+    let kim = "kim@example.com";
+    let link = invite(&mut owner, json!({ "address": kim })).await;
+    let joined = server
+        .browser()
+        .make(&link, called("Kim Aziz"), &mut Passkey::new())
+        .await;
+    assert_eq!(joined.onward(), "/");
+    let before = person_with(&mut owner, kim).await;
+    let ended = owner.delete(&before).await;
+    assert_eq!(ended.status, 200, "{}", ended.body);
+    let link = invite(&mut owner, json!({ "address": kim })).await;
+    let mut again = server.browser();
+    let mut passkey = Passkey::new();
+    let joined = again.make(&link, called("Kim Aziz"), &mut passkey);
+    assert_eq!(joined.await.onward(), "/");
+    assert_ne!(person_with(&mut owner, kim).await, before);
+}
+
 /// Somebody signs in with the address already, and has the letter that says so. They are told before they
 /// make a passkey for nothing. Both pages say until when the link works.
 #[tokio::test]
@@ -456,21 +517,39 @@ async fn an_app_is_told_what_its_organization_shows() {
         detail.replace(address, "it")
     };
     let mut all_said = Vec::new();
-    for (address, told) in [("other@example.com", None), (work, Some(work))] {
+    for address in ["other@example.com", work] {
         let changed = owner.patch(&sam, &json!({ "address": address })).await;
         assert_eq!(changed.status, 200, "{}", changed.body);
         all_said.push(said(&changed.json()["notes"], address));
-        assert_eq!(shown(&app.opened_by(&mut browser).await), as_sam(told));
+        assert_eq!(shown(&app.opened_by(&mut browser).await), as_sam(None));
     }
     assert_eq!(all_said[0], all_said[1]);
+    // Only Sam says that it is, with a press. They went on without it above, so the app asks no more, and they
+    // find it on the page of their apps.
+    let apps = browser.get("/apps").await.body;
+    let (_, link) = apps
+        .split_once(&format!("href=\"{ISSUER}/address?"))
+        .unwrap();
+    let (on, _) = link.split_once('"').unwrap();
+    let press = browser.get(&format!("/address?{on}")).await;
+    assert!(press.body.contains("Yes, it is mine"), "{}", press.body);
+    let form = press.form_token();
+    let yes = browser
+        .submit("/address", format!("form={form}&{on}&address={work}"))
+        .await;
+    assert_eq!(yes.onward(), "/ways-in?said=address-shown", "{}", yes.body);
+    assert_eq!(
+        shown(&app.opened_by(&mut browser).await),
+        as_sam(Some(work))
+    );
 
     // Nor does the log, which every admin reads, and each agent that may: of the one that is theirs in
-    // Southwind it says the same as of one that is nobody's. Only the app is told.
+    // Southwind it says the same as of one that is nobody's.
     let mut log = Vec::new();
-    for (address, told) in [("nobody@example.com", None), (private, Some(private))] {
+    for address in ["nobody@example.com", private] {
         let changed = owner.patch(&sam, &json!({ "address": address })).await;
         assert_eq!(changed.status, 200, "{}", changed.body);
-        assert_eq!(shown(&app.opened_by(&mut browser).await), as_sam(told));
+        assert_eq!(shown(&app.opened_by(&mut browser).await), as_sam(None));
         let path = format!("{HERE}/audit-log?kind=app_opened&limit=1");
         let mut one = owner.get(&path).await.json()["items"][0].take();
         assert_eq!(one["details"]["email"], "not_said");
@@ -855,7 +934,7 @@ async fn an_app_is_told_an_address_once_a_code_has_shown_whose_it_is() {
         .as_str()
         .unwrap()
         .to_owned();
-    assert!(fix.contains("/ways-in"), "{fix}");
+    assert!(fix.contains("asked when they next open an app"), "{fix}");
     let told = app.opened_by(&mut browser).await;
     assert_eq!(told.get("email"), None, "{told}");
     let page = browser.get("/ways-in").await;
@@ -1066,9 +1145,16 @@ async fn send_a_code(browser: &mut Browser, page: &str, address: &str) -> String
             after.split_once("/ways-in/addresses/")
         }
     };
-    let id = after.unwrap().1.split_once('"').unwrap().0;
+    let (id, form) = after.unwrap().1.split_once('"').unwrap();
+    let form = form.split("</form>").next().unwrap();
     let button = format!("/ways-in/addresses/{id}{}", query.unwrap_or_default());
-    let sent = browser.send_in(&button, &page.form_token(), &[]).await;
+    // The page about how one signs in names the organizations that show it.
+    let named = form
+        .contains("name=\"named\"")
+        .then(|| field(form, "named"));
+    let named = named.map(|ids| ("named", ids));
+    let named: Vec<_> = named.iter().map(|(name, ids)| (*name, &**ids)).collect();
+    let sent = browser.send_in(&button, &page.form_token(), &named).await;
     sent.onward()
 }
 
@@ -1167,17 +1253,12 @@ async fn no_admin_gets_into_another_organization_by_the_operators_word() {
     let joined = press_join_with(&mut kim, &link, &page, |_| false).await;
     assert_eq!(joined.onward(), "/");
     assert_eq!(server.database.value(verified).await, "0");
-    // Northwind showed it, and reads that they said so. Southwind never did, and learns nothing of it.
+    // Kim never said to Northwind that it was, so nobody there reads that it is not any more. Southwind never
+    // showed it, and learns nothing of it either.
     let log = owner
         .get(&format!("{HERE}/audit-log?kind=address_given_up"))
         .await;
-    let log = log.json();
-    assert_eq!(log["items"].as_array().unwrap().len(), 1, "{log}");
-    let said = log["items"][0]["sentence"].as_str().unwrap();
-    assert!(
-        said.ends_with(" said that kim.vega@example.com is not theirs any more."),
-        "{said}"
-    );
+    assert_eq!(log.json()["items"], json!([]));
     let there = sam.get("/api/v1/organizations/southwind/audit-log").await;
     assert!(
         !there.body.contains("kim.vega@example.com"),
@@ -1194,8 +1275,10 @@ async fn no_admin_gets_into_another_organization_by_the_operators_word() {
     assert_eq!(press_join(&mut sam, &link, &page).await.onward(), "/");
     let (good, said) = vouch(theirs);
     assert!(good && said.contains("southwind"), "{said}");
-    let log = sam.get("/api/v1/organizations/southwind/audit-log").await;
+    let log = owner.get(&format!("{HERE}/audit-log")).await;
     assert!(log.body.contains("address_vouched"), "{}", log.body);
+    let there = sam.get("/api/v1/organizations/southwind/audit-log").await;
+    assert!(!there.body.contains("address_vouched"), "{}", there.body);
 }
 
 /// Where somebody of an organization is changed.

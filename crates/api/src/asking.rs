@@ -120,8 +120,8 @@ pub struct Asker {
     /// The email address the organization wrote down.
     #[schema(example = "robin@example.com")]
     address: String,
-    /// Whether they have shown that the address is theirs. False also when the name or the address was changed
-    /// here after they joined: whether they have shown such a one is not told.
+    /// Whether they have shown that the address is theirs. False also while they have not said so here of an
+    /// address that somebody else wrote: whether they have shown such a one is not told.
     #[schema(example = true)]
     address_is_verified: bool,
     /// Whether somebody else who belongs to the organization has the same name, but for capitals and marks on

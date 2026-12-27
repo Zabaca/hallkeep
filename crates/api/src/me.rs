@@ -63,7 +63,7 @@ pub struct Mine {
     /// What the caller is called here.
     #[schema(required = true, example = "deploy-agent")]
     caller_name: Option<String>,
-    /// Whether the address that the organization shows of the caller is known to be theirs. Only then is
+    /// Whether the address that the organization shows of the caller is known to be theirs, and they said so here. Only then is
     /// an app told it, and some apps let nobody in without one. Null for an agent, and when `role` is.
     #[schema(required = true, example = json!(null))]
     address_is_verified: Option<bool>,

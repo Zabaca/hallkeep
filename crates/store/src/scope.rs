@@ -518,8 +518,9 @@ impl Tx<InOrganization> {
         words.into_iter().any(|(word, _)| word == person)
     }
 
-    /// [`Tx::confirm`] for what is about to end sign-ins to apps, which can be those of whoever makes
-    /// this change. Signing out takes the person first and then their sign-ins, and so does this.
+    /// [`Tx::confirm`] for what is about to end sign-ins to apps or to change a membership, which can be those of
+    /// whoever makes this change. Signing out takes the person first and then their sign-ins, saying that an
+    /// address is theirs the person and then their membership, and so does this.
     pub(crate) async fn confirm_before_ends(&mut self) -> Result<()> {
         self.confirm().await?;
         let back: Settings = self.scope.into();

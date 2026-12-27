@@ -44,7 +44,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 25 | Sign-in pages in the chosen look, own page for a person | 20, 12 | merged |
 | 25b | Asking for access | 13, 14, 22 | merged |
 | 26 | Browser tests: passkey, phone, dark, keyboard, screen reader | 22 to 25 | doing |
-| 26b | What the second fresh look found | 26 | doing |
+| 26b | What the second fresh look found | 26 | merged |
 | 26c | [What the third fresh look found](tickets/26c-third-fresh-look.md) | 26, 17b | doing |
 | 27 | Private trial with a real Grafana (its files are written and reviewed, outside this repository, and the owner has said yes) | 24b, 26, 15b | doing |
 | | **4. SAML, provisioning, moving in** | | |
@@ -59,8 +59,8 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 35b | [An app can get the address in its ID token](tickets/35b-address-in-the-id-token.md) | 17, 35a | merged 58ca771 |
 | 35c | First and last name, beside the name (`given_name`, `family_name`, SAML) | 32c | doing |
 | 35 | Templates: 25 apps and two general ones, picked and tried | 32, 35a | todo |
-| 36a | Reading an authentik, ahead of 31 | 16 | doing |
-| 36 | Importer from authentik | 31, 36a | todo |
+| 36a | Reading an authentik, ahead of 31 | 16 | merged 2b698a6 |
+| 36 | Importer from authentik | 31, 36a | doing |
 | | **5. App login** | | |
 | 40a | The large database, ahead of 40 | 17 | merged 7de643f |
 | 40b | The wall on apps, written so that it reads only what is asked for | 40a | doing |
