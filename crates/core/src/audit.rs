@@ -8,8 +8,8 @@ use uuid::Uuid;
 
 use crate::{
     AgentId, AppId, ApprovalId, AskedAt, EntryId, GroupId, Holder, InvitationId, KeyId,
-    MembershipId, Mention, OrganizationId, PlanId, Proven, Reason, Role, SamlKeyId, SignInRefusal,
-    SignedInBy,
+    MembershipId, Mention, OrganizationId, PlanId, Proven, Reason, Role, SamlIdHolder, SamlKeyId,
+    SignInRefusal, SignedInBy,
 };
 
 /// Who did something.
@@ -525,9 +525,10 @@ pub enum Event {
     SamlPersonIdChanged {
         app: Mention<AppId>,
         member: Named<MembershipId>,
-        /// Somebody else who was called so there last: the member is them there from then on.
+        /// Who was called so there last, if anybody was: the member opens what was theirs from then on. It is
+        /// the member when they get back what they were called.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        was: Option<Named<MembershipId>>,
+        was: Option<SamlIdHolder>,
         changes: Vec<Change>,
     },
 }
@@ -1503,11 +1504,16 @@ mod tests {
                 Event::SamlPersonIdChanged {
                     app: app.clone(),
                     member: member.clone(),
-                    was: Some(member.clone()),
+                    was: Some(SamlIdHolder {
+                        id: member.id,
+                        name: "Kim Park".to_owned(),
+                        left_at: Some(datetime!(2027-01-10 12:00 UTC)),
+                    }),
                     changes: called,
                 },
                 json!({
-                    "kind": "saml_person_id_changed", "app": wiki, "member": robin, "was": robin,
+                    "kind": "saml_person_id_changed", "app": wiki, "member": robin,
+                    "was": { "id": id, "name": "Kim Park", "left_at": "2027-01-10T12:00:00Z" },
                     "changes": [{ "field": "saml.person_id", "from": "", "to": "robin-7" }],
                 }),
             ),

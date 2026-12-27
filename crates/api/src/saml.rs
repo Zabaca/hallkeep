@@ -2,6 +2,7 @@
 
 use hallkeep_core::SamlFailure;
 
+use crate::approvals::words::whose_it_was;
 use crate::plans::words::quoted;
 use crate::problem::{Code, Problem};
 
@@ -23,15 +24,17 @@ impl From<SamlFailure> for Problem {
                 "Somebody else is called this at the app, or something that an app can take for the same. They would be one person there.",
                 "Find who has it in the list of this app's ids. Take it from them first if it is not theirs.",
             ),
-            SamlFailure::PersonIdWas(who) => Self::new(
-                Code::SamlPersonIdWasAnothers,
-                format!(
-                    "{} was called this at the app until it was taken from them. Whoever is called this now is them there, with all that was theirs.",
-                    quoted(&who.name)
+            SamlFailure::PersonIdWas(one) => Self::new(
+                Code::SamlPersonIdWasTaken,
+                whose_it_was(
+                    &quoted(&one.app.title),
+                    one.member,
+                    &one.was,
+                    &quoted(&one.was.name),
                 ),
                 format!(
-                    "Make sure that this is the same person, or is to have what was theirs. Then send it again with their id, {}, in `was`.",
-                    who.id
+                    "Make sure that this is what you want. Then send it again with the id of whoever had it, {}, in `was`.",
+                    one.was.id
                 ),
             ),
             SamlFailure::PersonIdUnfit => Self::new(

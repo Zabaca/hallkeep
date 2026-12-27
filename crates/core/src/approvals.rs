@@ -289,6 +289,12 @@ impl Event {
         })
     }
 
+    /// Whether somebody opens at an app what was somebody's, by the id that this one had there. It waits for a
+    /// person also where agents do everything else at once: whose it was is all that says whether it is right.
+    pub fn takes_over(&self) -> bool {
+        matches!(self, Self::SamlPersonIdChanged { was: Some(_), .. })
+    }
+
     /// Whether an app takes sign-ins at none of the addresses where it did.
     pub fn replaces_every_address(&self) -> bool {
         let Self::AppChanged { changes, .. } = self else {
@@ -349,11 +355,10 @@ impl Event {
             | Self::AccessDeclined { member, .. }
             | Self::RecoveryLinkMade { owner: member } => names.push(person(member)),
             Self::SamlPersonIdChanged { member, was, .. } => {
+                names.push(person(member));
+                let was = was.as_ref().filter(|was| was.id != member.id);
                 names.extend(
-                    [Some(member), was.as_ref()]
-                        .into_iter()
-                        .flatten()
-                        .map(person),
+                    was.map(|was| (KnownKind::Person, was.id.as_uuid(), was.name.as_str())),
                 );
             }
             Self::GroupAdded { group: one }
@@ -416,11 +421,10 @@ impl Event {
             | Self::RoleTaken { from: member, .. }
             | Self::MemberChanged { member, .. }
             | Self::RecoveryStarted { member } => vec![member.id],
-            Self::SamlPersonIdChanged { member, was, .. } => [Some(member), was.as_ref()]
-                .into_iter()
-                .flatten()
-                .map(|one| one.id)
-                .collect(),
+            Self::SamlPersonIdChanged { member, was, .. } => {
+                let was = was.as_ref().map(|was| was.id);
+                [Some(member.id), was].into_iter().flatten().collect()
+            }
             _ => Vec::new(),
         }
     }

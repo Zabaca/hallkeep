@@ -593,7 +593,7 @@ impl Tx<InOrganization> {
             return Ok(());
         }
         match who {
-            Who::Agent { asks: false, .. } => Ok(()),
+            Who::Agent { asks: false, .. } if !did.events.iter().any(Event::takes_over) => Ok(()),
             Who::Agent { .. } => {
                 let asked = self.asked(&did, risks).await?;
                 Err(ApprovalFailure::Waits(Box::new(asked)).into())

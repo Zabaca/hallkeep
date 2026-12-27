@@ -6,6 +6,7 @@
 
 use std::future::Future;
 
+use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
@@ -315,6 +316,30 @@ pub struct SamlPersonId {
     pub id: String,
 }
 
+/// Who was called at an app what somebody is to be called there now, when it was taken from them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SamlIdHolder {
+    pub id: MembershipId,
+    pub name: String,
+    /// When they left the organization, if they are not in it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "time::serde::rfc3339::option"
+    )]
+    pub left_at: Option<OffsetDateTime>,
+}
+
+/// An id at an app that belonged to somebody: whoever has it opens there what was theirs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SamlIdWas {
+    pub app: Mention<AppId>,
+    /// Who is to have it.
+    pub member: MembershipId,
+    /// Who had it last. It can be the same person.
+    pub was: SamlIdHolder,
+}
+
 impl SamlPersonId {
     /// As it is written down. Whoever has none of their own is called nothing here.
     pub fn change(from: Option<String>, to: Option<&str>) -> Change {
@@ -336,9 +361,9 @@ pub enum SamlFailure {
     AddressTaken,
     /// Somebody else is called so at the app, or could be, by what an app might take for the same letters.
     PersonIdTaken,
-    /// This other person was called so at the app until it was taken from them, and whoever asks did not say
-    /// that they know.
-    PersonIdWas(Named<MembershipId>),
+    /// Somebody was called so at the app until it was taken from them, and whoever asks did not say that they
+    /// know who.
+    PersonIdWas(Box<SamlIdWas>),
     /// Nobody can be called so.
     PersonIdUnfit,
 }
@@ -427,8 +452,8 @@ pub trait SamlApps: Storage {
     ) -> impl Future<Output = Result<Listed<SamlPersonId>, Self::Error>> + Send;
 
     /// From now on the person is called this at the app, or again what everybody is called. `id` is one that
-    /// `saml-sign-in` finds fit. When somebody else was called so there last, whoever asks has to say who in
-    /// `was`: the person is them at the app from then on.
+    /// `saml-sign-in` finds fit. When it was taken from somebody before, whoever asks has to say from whom
+    /// in `was`, also when it was the same person: whoever has it opens there what was theirs.
     fn set_saml_person_id(
         &self,
         by: &Acting,

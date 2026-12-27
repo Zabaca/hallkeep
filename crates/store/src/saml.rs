@@ -7,8 +7,9 @@ use hallkeep_core::{
     Acting, AppId, Event, Failure, Granted, Listed, Made, MembershipId, Mention, Named, NewSamlApp,
     NewSamlKey, NotAllowed, Once, OrganizationId, Page, Permission, PersonId, Profile, Ref,
     SAML_REQUEST_KEPT, SamlAddress, SamlApp, SamlApps, SamlAttribute, SamlCertificate, SamlChange,
-    SamlConnection, SamlFailure, SamlNameFormat, SamlNameFrom, SamlNaming, SamlOpened, SamlOpening,
-    SamlPersonId, SamlSignIn, SamlSigned, SamlSource, SessionId, Thing, highest,
+    SamlConnection, SamlFailure, SamlIdHolder, SamlIdWas, SamlNameFormat, SamlNameFrom, SamlNaming,
+    SamlOpened, SamlOpening, SamlPersonId, SamlSignIn, SamlSigned, SamlSource, SessionId, Thing,
+    highest,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -266,7 +267,7 @@ impl SamlApps for Store {
             let from = tx.replace_saml_person_id(app.id, member, id).await?;
             if from.as_deref() != id {
                 let had = match id {
-                    Some(id) => tx.had_saml_person_id(app.id, member, id).await?,
+                    Some(id) => tx.take_over_saml_person_id(app.id, id).await?,
                     None => None,
                 };
                 if let Some(had) = &had {
@@ -277,7 +278,12 @@ impl SamlApps for Store {
                     }
                 }
                 if let Some(had) = had.clone().filter(|had| was != Some(had.id)) {
-                    return Err(SamlFailure::PersonIdWas(had).into());
+                    let was = SamlIdWas {
+                        app,
+                        member,
+                        was: had,
+                    };
+                    return Err(SamlFailure::PersonIdWas(Box::new(was)).into());
                 }
                 let member = Named {
                     id: member,
@@ -398,6 +404,9 @@ impl Tx<InOrganization> {
         member: MembershipId,
         id: Option<&str>,
     ) -> Result<Option<String>> {
+        if id.is_some_and(|id| id.contains(char::is_control)) {
+            return Err(SamlFailure::PersonIdUnfit.into());
+        }
         let was: Option<String> = sqlx::query_scalar(
             "DELETE FROM saml_person_ids
             WHERE organization_id = $1 AND app_id = $2 AND membership_id = $3 RETURNING called",
@@ -407,7 +416,15 @@ impl Tx<InOrganization> {
         .bind(member.as_uuid())
         .fetch_optional(self.connection())
         .await?;
-        if let Some(was) = &was {
+        // In other letters it is still theirs, and was taken from nobody.
+        let taken: bool = sqlx::query_scalar(
+            "SELECT coalesce(saml_fold($1) IS DISTINCT FROM saml_fold($2), false)",
+        )
+        .bind(&was)
+        .bind(id)
+        .fetch_one(self.connection())
+        .await?;
+        if let Some(was) = was.as_ref().filter(|_| taken) {
             // A row never becomes somebody else's, so there is another one.
             sqlx::query(
                 "DELETE FROM saml_person_ids_before
@@ -432,9 +449,6 @@ impl Tx<InOrganization> {
         let Some(id) = id else {
             return Ok(was);
         };
-        if id.contains(char::is_control) {
-            return Err(SamlFailure::PersonIdUnfit.into());
-        }
         // What another member would be called without one of their own, also by an app that is set to the
         // other of the two, since it can be set anew.
         let anothers: bool = sqlx::query_scalar(
@@ -471,28 +485,30 @@ impl Tx<InOrganization> {
         }
     }
 
-    /// Who else was called so at the app last.
-    async fn had_saml_person_id(
+    /// Who was called so at the app until it was taken from them, the last of them. Now somebody has it again,
+    /// so that is forgotten.
+    async fn take_over_saml_person_id(
         &mut self,
         app: AppId,
-        member: MembershipId,
         id: &str,
-    ) -> Result<Option<Named<MembershipId>>> {
+    ) -> Result<Option<SamlIdHolder>> {
         let row = sqlx::query(
-            "SELECT m.id, m.name::text FROM saml_person_ids_before b
-            JOIN memberships m ON m.organization_id = $1 AND m.id = b.membership_id
-            WHERE b.organization_id = $1 AND b.app_id = $2 AND b.folded = saml_fold($3) AND m.id <> $4",
+            "WITH was AS (DELETE FROM saml_person_ids_before
+                WHERE organization_id = $1 AND app_id = $2 AND folded = saml_fold($3)
+                RETURNING membership_id)
+            SELECT m.id, m.name::text, m.ended_at FROM was
+            JOIN memberships m ON m.organization_id = $1 AND m.id = was.membership_id",
         )
         .bind(self.organization())
         .bind(app.as_uuid())
         .bind(id)
-        .bind(member.as_uuid())
         .fetch_optional(self.connection())
         .await?;
         let read = |row: PgRow| {
-            Ok(Named {
+            Ok(SamlIdHolder {
                 id: MembershipId::from_uuid(row.try_get("id")?),
                 name: row.try_get("name")?,
+                left_at: row.try_get("ended_at")?,
             })
         };
         row.map(read).transpose()
@@ -1077,7 +1093,8 @@ mod tests {
         let was = set(other, Some(left)).await;
         assert!(matches!(
             was,
-            Err(Error::Management(Failure::Saml(SamlFailure::PersonIdWas(who)))) if who.id == ended
+            Err(Error::Management(Failure::Saml(SamlFailure::PersonIdWas(who))))
+                if who.was.id == ended && who.was.left_at.is_some()
         ));
     }
 
@@ -1095,7 +1112,7 @@ mod tests {
             set.await
         };
         let whose = |done: Result<()>| match done {
-            Err(Error::Management(Failure::Saml(SamlFailure::PersonIdWas(who)))) => who.id,
+            Err(Error::Management(Failure::Saml(SamlFailure::PersonIdWas(who)))) => who.was.id,
             other => panic!("{other:?}"),
         };
         let was_sam = Some(sam.membership);
@@ -1140,13 +1157,19 @@ mod tests {
         fixture.database.run(no_owner).await;
 
         set(&by, me, Some("boss"), was_sam).await.unwrap();
-        // It is known of the last who had it, and nobody is asked about what was their own.
+        // It is theirs now, in whatever letters.
+        set(&by, me, Some("BOSS"), None).await.unwrap();
+        // It is known of the last who had it, and is no less asked when that is the same person.
         set(&by, me, None, None).await.unwrap();
         assert_eq!(
             whose(set(&by, sam, Some("Boss"), None).await),
             me.membership
         );
-        set(&by, me, Some("boss"), None).await.unwrap();
+        let own = set(&by, me, Some("boss"), None).await;
+        assert_eq!(whose(own), me.membership);
+        set(&by, me, Some("boss"), Some(me.membership))
+            .await
+            .unwrap();
         set(&by, me, None, None).await.unwrap();
 
         // Nobody becomes them by an address that they got since.
@@ -1167,6 +1190,68 @@ mod tests {
         assert!(matches!(open().await, SamlOpened::Opened(_)));
         set(&by, me, None, None).await.unwrap();
         assert!(matches!(open().await, SamlOpened::Opened(_)));
+    }
+
+    /// To open what was somebody's waits for a person also where agents do everything else at once, and the log
+    /// has both names. Refusal R26.
+    #[tokio::test]
+    async fn whoever_takes_over_an_id_waits_where_nothing_else_does() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let forget = "DELETE FROM saml_person_ids; DELETE FROM saml_person_ids_before;
+            UPDATE organizations SET agents_need_approval = false";
+        fixture.database.run(forget).await;
+        let robot = agent(store, a, "caller", [5; 32]).await.0;
+        let app = Ref::Id(a.app);
+        let (new, had) = (a.member.membership, a.ended.membership);
+        let set = async |id, was| store.set_saml_person_id(&robot, &app, new, id, was).await;
+        // What nobody had waits for nobody there.
+        set(Some("robin"), None).await.unwrap();
+        set(None, None).await.unwrap();
+
+        let kept = format!(
+            "INSERT INTO saml_person_ids_before (organization_id, app_id, membership_id, folded)
+            VALUES ('{}', '{}', '{had}', 'kim')",
+            a.organization, a.app
+        );
+        fixture.database.run(kept).await;
+        let asked = waits(set(Some("Kim"), Some(had)).await);
+        assert_eq!(asked.risks, BTreeSet::from([Risk::ChangesWhoIsWho]));
+        let [Event::SamlPersonIdChanged { was: Some(was), .. }] = asked.events.as_slice() else {
+            panic!("{asked:?}");
+        };
+        assert!(was.id == had && was.left_at.is_some());
+        assert_eq!(
+            store
+                .saml_person_ids(&robot, &app, PAGE)
+                .await
+                .unwrap()
+                .items,
+            []
+        );
+        let approval = store.ask(&robot, &to_ask(asked.clone()), now()).await;
+        let allowed = store.with_yes(Yes {
+            approval: approval.unwrap().id,
+            by: admin(&fixture, a).await,
+            seen: asked.seen,
+        });
+        let yes = allowed.set_saml_person_id(&robot, &app, new, Some("Kim"), Some(had));
+        yes.await.unwrap();
+        let logged =
+            "SELECT concat_ws(' ', details -> 'member' ->> 'id', details -> 'was' ->> 'id',
+                details -> 'was' ->> 'name' = (SELECT name::text FROM memberships m
+                    WHERE m.id::text = details -> 'was' ->> 'id'))
+            FROM audit_log WHERE kind = 'saml_person_id_changed' ORDER BY id DESC LIMIT 1";
+        let logged = fixture.database.value(logged.to_owned()).await;
+        assert_eq!(logged, format!("{new} {had} t"));
+
+        // The same for whoever gets back what they were called.
+        set(None, None).await.unwrap();
+        let asked = waits(set(Some("kim"), Some(new)).await);
+        assert!(matches!(
+            asked.events.as_slice(),
+            [Event::SamlPersonIdChanged { member, was: Some(was), .. }] if member.id == was.id
+        ));
     }
 
     /// What an agent does about who is who waits for a person, and what is about an owner for an owner.

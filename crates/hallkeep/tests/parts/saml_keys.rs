@@ -15,7 +15,7 @@ pub const PART: Part = Part {
             "saml_person_id_changed",
             r#"{ "app": { "id": "{id}", "name": "wiki", "title": "Wiki" },
                 "member": { "id": "{id}", "name": "Robin Vega" },
-                "was": { "id": "{id}", "name": "Sam Lind" },
+                "was": { "id": "{id}", "name": "Sam Lind", "left_at": "2027-01-10T12:00:00Z" },
                 "changes": [{ "field": "saml.person_id", "from": "", "to": "robin-7" }] }"#,
         ),
     ],

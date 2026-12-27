@@ -31,7 +31,7 @@ use crate::secrets::Secrets;
 use crate::shown::{ActorShown, List, RoleShown, SortedList, Who};
 use crate::{App, Route, Storage, plans};
 
-mod words;
+pub(crate) mod words;
 
 /// What the names in its paths stand for.
 pub const NAMES: &[(&str, &str)] = &[

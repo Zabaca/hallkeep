@@ -313,9 +313,20 @@ pub struct Details {
     #[schema(value_type = Option<String>, format = DateTime, nullable = false)]
     since: Option<OffsetDateTime>,
     // 32c
-    /// Somebody else who was called so at the app before. The member is them there from then on.
+    /// Who was called so at the app until it was taken from them. The member opens there what was theirs. It is
+    /// the member when they got back what they were called.
     #[schema(nullable = false)]
-    was: Option<Who>,
+    was: Option<WasCalled>,
+}
+
+#[derive(ToSchema)]
+#[allow(dead_code, reason = "it describes what the log holds")]
+pub struct WasCalled {
+    id: Uuid,
+    name: String,
+    /// When they left the organization, if they were not in it.
+    #[schema(value_type = Option<String>, format = DateTime, nullable = false)]
+    left_at: Option<OffsetDateTime>,
 }
 
 /// What the app was answered.
@@ -639,9 +650,11 @@ pub fn did(event: &Event) -> String {
         Event::SamlPersonIdChanged {
             app, member, was, ..
         } => {
-            let was = was.as_ref().map_or_else(String::new, |was| {
-                format!(", to who {} was there", was.name)
-            });
+            let was = match was {
+                Some(was) if was.id == member.id => ", back to who they were there".to_owned(),
+                Some(was) => format!(", to who {} was there", was.name),
+                None => String::new(),
+            };
             format!(
                 "changed who {} is in the app {}{was}",
                 member.name, app.title
