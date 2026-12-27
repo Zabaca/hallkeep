@@ -2580,4 +2580,8 @@ async fn an_admin_hears_of_who_asks_through_the_installations_mail_server() {
         "{text}"
     );
     assert!(!text.contains("example.org"), "{text}");
+    assert!(
+        text.contains("This is the only letter while anybody waits"),
+        "{text}"
+    );
 }

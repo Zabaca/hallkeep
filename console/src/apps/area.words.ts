@@ -13,6 +13,8 @@ export const words = {
     app_secret_made: "made a new secret for {app}, and the one before stopped working",
     access_given: "gave {to} access to {app}",
     access_taken: "took access to {app} from {from}",
+    access_given_up: "gave up their own access to {app}",
+    access_given_up_by_you: "gave up your own access to {app}",
   },
   /** What a setting is called in the log, by its name in the API. */
   changed: {

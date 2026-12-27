@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { type ReactNode, useEffect, useId, useState } from "react";
 import { useList, useRead } from "../api/read.ts";
 import { Lines } from "../app/Lines.tsx";
 import { matches } from "../find/match.ts";
@@ -13,12 +13,16 @@ import { kinds } from "./kinds.words.ts";
 import { NameOf } from "./names.tsx";
 
 const MOST = 4;
+/** As many apps as are looked through for one that two words name. */
+const APPS = 200;
 const text = words.filters;
 
 type Set = (key: keyof Filters, value: string | undefined) => void;
 
 interface Found {
   key: string;
+  /** A second thing to look for with it. */
+  also?: { filter: "about"; value: string; name: string };
   filter: "who" | "about" | "kind";
   value: string;
   /** "by", "about" or nothing before the name. */
@@ -39,8 +43,18 @@ const kindsCalled = (typed: string): Found[] =>
  * One field that takes a name, an app or a word for what happened, the rest behind "Filter", and
  * what is looked for as words that can be taken away.
  */
-export const Look = ({ filters, set }: { filters: Filters; set: Set }) => {
+export const Look = ({
+  filters,
+  set,
+  children,
+}: {
+  filters: Filters;
+  set: Set;
+  /** The log, which is put away while what is typed names nothing in it. */
+  children: ReactNode;
+}) => {
   const [typed, setTyped] = useState("");
+  const [nothing, setNothing] = useState(false);
   const [asked, setAsked] = useState("");
   const [open, setOpen] = useState(false);
   const rest = useId();
@@ -66,20 +80,31 @@ export const Look = ({ filters, set }: { filters: Filters; set: Set }) => {
       {asked !== "" && typed.trim() !== "" && (
         <Candidates
           search={asked}
+          onNothing={setNothing}
           choose={(one) => {
             set(one.filter, one.value);
+            if (one.also !== undefined) set(one.also.filter, one.also.value);
             setTyped("");
           }}
         />
       )}
       {open && <Rest id={rest} filters={filters} set={set} />}
       <Chosen filters={filters} set={set} />
+      {!(nothing && asked !== "" && typed.trim() !== "") && children}
     </search>
   );
 };
 
 /** What is called that: who did it, what it is about, and what happened. */
-const Candidates = ({ search, choose }: { search: string; choose: (one: Found) => void }) => {
+const Candidates = ({
+  search,
+  choose,
+  onNothing,
+}: {
+  search: string;
+  choose: (one: Found) => void;
+  onNothing: (nothing: boolean) => void;
+}) => {
   const people = useRead("/people", {}, { search, limit: MOST });
   const groups = useRead("/groups", {}, { search, limit: MOST });
   const apps = useRead("/apps", {}, { search, limit: MOST });
@@ -152,12 +177,41 @@ const Candidates = ({ search, choose }: { search: string; choose: (one: Found) =
     }
   }
   found.push(...kindsCalled(search));
+
+  // Words that name an app, and words that are left over, which may name who.
+  const typedWords = search.split(/\s+/);
+  const every = useRead("/apps", {}, { limit: APPS });
+  const both =
+    typedWords.length > 1 && every.load.state === "ready"
+      ? every.load.value.items.find((app) => typedWords.some((one) => matches(one, app.title)))
+      : undefined;
+  const rest =
+    both === undefined ? "" : typedWords.filter((one) => !matches(one, both.title)).join(" ");
+  const who = useRead("/people", {}, { search: rest, limit: MOST });
+  if (both !== undefined && rest !== "" && who.load.state === "ready") {
+    for (const one of who.load.value.items) {
+      const value = `person.${one.id}`;
+      found.push({
+        key: `both ${value}`,
+        filter: "who",
+        value,
+        also: { filter: "about", value: `app.${both.id}`, name: both.title },
+        before: words.by,
+        name: `${one.name}, ${one.address}`,
+        sort: text.person,
+      });
+    }
+  }
   const load: Load<Found[]> =
     failed?.state === "failed"
       ? failed
-      : all.some((one) => one.state === "loading")
+      : [...all, every.load, who.load].some((one) => one.state === "loading")
         ? { state: "loading" }
         : ready(found);
+  const nothing = load.state === "ready" && found.length === 0;
+  useEffect(() => {
+    onNothing(nothing);
+  }, [nothing, onNothing]);
   return (
     <Loaded of={load} what={words.found} rows={1}>
       {(items) => (
@@ -171,6 +225,7 @@ const Candidates = ({ search, choose }: { search: string; choose: (one: Found) =
                   <button type="button" className="link-button theirs" onClick={() => choose(one)}>
                     {one.before !== "" && `${one.before} `}
                     <bdi>{one.name}</bdi>
+                    {one.also !== undefined && <bdi>{words.aboutToo(one.also.name)}</bdi>}
                   </button>
                   <span className="soft">{one.sort}</span>
                 </li>

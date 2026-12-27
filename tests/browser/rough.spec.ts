@@ -101,6 +101,7 @@ test("a press made again while the line is slow sends one change", async ({
   await page.goto(`${home}/apps?open=new-app`);
   await page.getByLabel("What is it called?").fill("Metrics");
   await page.getByLabel("Its address").fill("https://metrics.example.com");
+  await page.getByLabel("Yes", { exact: true }).check();
   const added = "Metrics is added. Now connect it.";
   expect(await twice("Add the app", added)).toEqual(["apps", "access"]);
   await page.goto(`${home}/people?open=leaving.${people.get("Ana Duarte")}`);

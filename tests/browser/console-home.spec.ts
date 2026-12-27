@@ -45,6 +45,18 @@ test("on a phone what is chosen lies over the list, with the way back", async ({
   await expect(page.getByRole("heading", { name: "What happened" })).toBeVisible();
 });
 
+test("an owner with one passkey and nothing else is told what losing it would do", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(home);
+  await expect(page.getByText("Without the device that holds it, you are locked out.")).toBeVisible();
+  await page.getByRole("link", { name: "Add another way in" }).click();
+  await expect(page.getByRole("region", { name: "Your ways to sign in" })).toBeVisible();
+});
+
 test("that an address is not shown to be theirs is said once, until it is", async ({
   hallkeep,
   device: _,

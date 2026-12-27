@@ -75,6 +75,14 @@ const Shown = ({ asked }: { asked?: ReadList<AccessRequest> }) => {
               </div>
             </div>
           )}
+          {organization.onePasskey && organization.role === "owner" && (
+            <div className="stack-tight">
+              <p>{words.onePasskey}</p>
+              <p>
+                <a href="/ways-in">{words.addWay}</a>
+              </p>
+            </div>
+          )}
           {jobs.length > 0 && (
             <ul className="jobs" aria-label={words.jobs}>
               {jobs.map((job) => (

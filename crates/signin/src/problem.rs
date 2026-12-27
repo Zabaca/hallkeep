@@ -271,7 +271,7 @@ impl Problem {
                     code: "app_address_unknown",
                     title: "This app cannot sign you in yet",
                     detail: format!(
-                        "{app} asked Hallkeep to send you to an address that is not set up for it, so Hallkeep stopped here. Nothing is wrong with your sign-in, and there is nothing for you to change. Whoever looks after {app} can put it right."
+                        "{app} asked Hallkeep to send you to an address that is not set up for it, so Hallkeep stopped here. Nothing is wrong with your sign-in. Whoever looks after {app} can put it right."
                     ),
                     fields: &[],
                     reference: Some(reference),

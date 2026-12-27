@@ -24,6 +24,8 @@ export const unreadOf = (report: {
 
 export const words = {
   out: (name: string) => `${name} is out`,
+  ownStays: (organization: string) =>
+    `Their sign-in to Hallkeep itself stays theirs, and nothing of ${organization} is behind it.`,
   noMore: (organization: string) =>
     `They can no longer sign in with Hallkeep to anything at ${organization}.`,
   ended: (when: string, by: string | undefined) =>

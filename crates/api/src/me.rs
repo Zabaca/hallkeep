@@ -27,6 +27,10 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
 #[derive(Serialize, ToSchema)]
 pub struct Me {
     kind: Kind,
+    /// Whether the caller has one passkey and nothing else to sign in with, so that losing its device
+    /// shuts them out. False for an agent.
+    #[schema(example = false)]
+    only_one_passkey: bool,
     /// Where they can call something. Its `id` or its `name` goes in the address of every other
     /// route.
     organizations: Vec<Mine>,
@@ -95,6 +99,7 @@ pub async fn me<S: Storage>(
     let me = match caller {
         Caller::Agent(by) => Me {
             kind: Kind::Agent,
+            only_one_passkey: false,
             organizations: vec![mine(storage, &by).await?],
         },
         Caller::Person(session) => {
@@ -120,8 +125,11 @@ pub async fn me<S: Storage>(
                     }
                 });
             }
+            let means = storage.own_means(session.person).await;
+            let has = means.map_err(failed)?.has;
             Me {
                 kind: Kind::Person,
+                only_one_passkey: has.passkeys == 1 && has.password_since.is_none(),
                 organizations,
             }
         }

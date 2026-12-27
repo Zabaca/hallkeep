@@ -25,5 +25,6 @@ export const words = {
   giving: "Letting in…",
   me: "You",
   noMatch: "No person or group here is called that.",
+  already: "They can use it already.",
   others: "There are others. Type more of the name.",
 } as const;
