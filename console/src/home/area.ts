@@ -8,4 +8,6 @@ export const area: Area = {
   order: 0,
   needs: "read",
   screen: () => import("./Home.tsx"),
+  told: words.told,
+  fixes: words.fixes,
 };

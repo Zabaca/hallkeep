@@ -9,8 +9,9 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 |---|---|---|
 | **Slow or stuck** | | |
 | Keys that a copy has not seen since its start are looked up in one question for all of them | An organization whose look-up always took too long would shut out every such key. No question that slow is known | PR 54 |
+| By one old count, reading the rules of a person's organizations reads all memberships once for each of them | In 500 organizations each step takes 4 to 9 s, in 1,000 of them (200,000 people) nobody gets in. The way to mend it is tried: memberships first with `OFFSET 0`, then `organizations` by `CROSS JOIN LATERAL`, 27 ms (`belongs_to` in `access.rs`) | PR 67 |
+| By some old counts, deciding for somebody in very many organizations reads the memberships of each | 1.4 s with 500 organizations, 5 s with 1,000 | PR 67 |
 | A whole group is taken away in one statement: 5,000 people with 40 apps take 3.4 of the 4 s | Larger ones are refused, and whoever meets it takes the people out first, in parts, as the answer says | PR 61 |
-| Deciding who gets in reads the roles of all members | 14 of 17 ms at 50,000 people, and it grows with them | PR 63 |
 | By some old counts the list of 5,000 people passes 15 s, and that of 50,000 grants takes 4 to 7 s | The page fails until Postgres has counted anew | PR 63 |
 | 1,000,000 entries that Postgres never counted take 52 s to read after an update | Until then the report on somebody who leaves says since when the log is known | PR 52 |
 | Under full load an update can run out of its minute, since sign-ins take `people` and `sessions` in both orders | It changes nothing and is started again; once in about 30 starts, 138 s. One order in all sign-ins would end it | PR 52 |
@@ -24,9 +25,6 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | "If you were changing something" is shown to whoever pressed Join or Sign out | They may not think of that as a change | PR 54 |
 | In the console, a refused change of the rules stays at its field while the counts below are about what is typed now | Somebody reads two things about two changes | 24a |
 | An hour after a recovery began the console shows none, though a letter that had to wait may still go | No "Stop it" there; the API stops it | 23 |
-| Mail settings in the console: after a new sign-in in the middle the fields are empty, though the page says that what was filled in is kept | It has to be typed again | 24a |
-| Mail settings, two admins: Save is refused, the page goes on showing the old values, and what was typed goes when the window comes back | Load the page again | 24a |
-| Mail settings: a port that is emptied and saved stays as it was, though the help says "Empty: the usual one" | Type 465 or 587 | 24a |
 | The rules page offers codes by mail without a word where the installation has no mail server | Nobody gets a code; the page should say so | 24a |
 | A number of days that was typed can turn into hours when somebody else changes the unit meanwhile | The page shows it before Save | 24a |
 | Two words in the log: "Tried again today at 23:32" is about a time to come; a day in the address that cannot be read is shown, and the list holds everything | Reads wrong, hides nothing | 24a |
@@ -37,11 +35,21 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Listening over days tells whether an address is known: a letter for somebody costs a TLS handshake with the mail server, one for nobody none (61.8 of 100 with STARTTLS, 49.6 without TLS) | Way to mend it: the same connection and login for nobody, then the end without a letter; look first at what that lets a stranger do to the mail server | letters-alike |
 | Hallkeep ends sign-ins at an app one by one, so an app can miss one | A logout token with `sub` and no `sid` when a membership ends would close all at once, for apps that support it; an idea, not tried | PR 71 |
 | Nobody can mark a missed end at an app as dealt with by hand | The report says "NOT told" for as long as the log is kept | PR 71 |
+| Two admins name the same mail server for the first time: the second reads "This is not the name of a mail server" under a right name | Saving again works | 24b |
+| Somebody else signs in from another tab, and the first page is not looked at again before Save: what stood there is saved as the newcomer's change | The log names the wrong person; what is saved is what was meant | 24b, older than it |
+| The report on somebody who leaves does not list the requests of their agents that ended with them | They are over, and nobody can say yes to them; only the report is silent | 17, comes with `agents-list` |
+| An app that was removed reads "An admin turned Payroll off" to whoever asks for it | Not so, and nobody acts on it | `who-asks` |
+| An old `hallkeep` command against a newer server prints "A key for the agent , with the role ." for a key that still waits for a yes | It ends as if it had worked, and no key is there | PR 36 |
+| An app that ten people or fewer can open can be removed by an agent and made again under its name with another address, without a yes | It is a new app with a new client ID, so the old one does not open; it can mislead people | PR 36 |
+| The report on somebody who leaves holds the program's clock against the database's: an app told within their difference after it was opened is said not to be told | On the careful side, a sign-out by hand too many; one clock takes a migration | PR 80 |
+| The console shows the reader's own time, letters and the sign-in pages say UTC | Eight hours apart to look at, though each says which it is | 26, first look |
+| Whoever asked for an app gets no letter when the answer is yes | They see it when they look | 26, first look |
+| The API's answers are not compressed | Only lists of 200 names would be felt: 66 KB, about 0.3 s on a slow phone | 26, for stage 6 |
 | **Tests** | | |
-| No test of the walls notices when `person_groups()` itself is wrong; a second wall holds it | A mistake there would be seen only by the time it takes | PR 63 |
 | No test notices when `forget_departures` finds its rows with `IN` again | It would be slow by an old count | PR 52 |
 | The source test for `IN` does not see one behind a table's short name (`m.person_id IN (`, in `people.rs`) | A slow statement could come in unnoticed | PR 70 |
 | `console.spec.ts:558` and `a_code_that_cannot_be_sent...` failed once each on a busy machine, cause unknown | A red run that says nothing | 12 |
 | Not judged by mutants: what 12 changed since bf4b03e | A line there may have no test | 12 |
 | The container job compiles the image a second time, most likely in the test's own `compose build` | Five minutes more for each pull request; not on the longest path | PR 64 |
 | One sign-in that somebody holds stops the rest of upkeep for that round, since its token fails first and then the sign-in itself | What is over stays an hour longer and is not good by it | PR 70 |
+| `connections_that_hang_are_let_go_of` failed once at a load of 50, cause unknown | A red run that says nothing | PR 67 |

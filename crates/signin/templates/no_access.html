@@ -9,7 +9,7 @@
 {% endif %}{% include "asking.html" %}<div class="stack">
 {% if let NoAccess::Next(next, address) = why %}<a class="b yes" href="{{ address }}">{{ NoAccess::words(next).1 }}</a>
 <a class="b" href="{{ frame.issuer }}/apps">Go to my apps</a>
-{% else %}<a class="b yes" href="{{ frame.issuer }}/apps">Go to my apps</a>
+{% else %}<a class="b{% if !self.can_ask() %} yes{% endif %}" href="{{ frame.issuer }}/apps">Go to my apps</a>
 {% endif %}<form method="post" action="{{ frame.issuer }}/sign-out"><input type="hidden" name="form" value="{{ frame.form }}"><input type="hidden" name="request" value="{{ request }}"><button class="b">Sign in as someone else</button></form>
 </div>
 {% endblock %}
