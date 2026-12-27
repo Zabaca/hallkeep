@@ -741,15 +741,16 @@ impl Tx<InOrganization> {
             .fetch_one(self.connection())
             .await?;
         let mut gone = 0;
+        // How old it is, is asked again of the row itself: somebody can open the app at this moment.
         for old in [
-            "DELETE FROM departures WHERE id IN (
-                SELECT id FROM departures WHERE organization_id = $1 AND at < $2 LIMIT 1000)",
-            "DELETE FROM last_told WHERE organization_id = $1 AND (membership_id, app_id) IN (
-                SELECT membership_id, app_id FROM last_told
-                WHERE organization_id = $1 AND greatest(told_at, not_told_at) < $2 LIMIT 5000)",
-            "DELETE FROM last_opened WHERE organization_id = $1 AND (membership_id, app_id) IN (
-                SELECT membership_id, app_id FROM last_opened
-                WHERE organization_id = $1 AND at < $2 LIMIT 5000)",
+            "DELETE FROM departures WHERE id = ANY (ARRAY(
+                SELECT id FROM departures WHERE organization_id = $1 AND at < $2 LIMIT 1000))",
+            "DELETE FROM last_told WHERE organization_id = $1 AND greatest(told_at, not_told_at) < $2
+                AND ctid = ANY (ARRAY(SELECT ctid FROM last_told
+                    WHERE organization_id = $1 AND greatest(told_at, not_told_at) < $2 LIMIT 5000))",
+            "DELETE FROM last_opened WHERE organization_id = $1 AND at < $2
+                AND ctid = ANY (ARRAY(SELECT ctid FROM last_opened
+                    WHERE organization_id = $1 AND at < $2 LIMIT 5000))",
         ] {
             let old = sqlx::query(old).bind(self.organization()).bind(since);
             gone += old.execute(self.connection()).await?.rows_affected();
@@ -868,11 +869,13 @@ mod tests {
         now() + time::Duration::seconds(5)
     }
 
-    /// Those that name them by what was applied last.
+    /// Those that name them by what was applied last, and here that is all of them.
     fn files(report: &Departure) -> Vec<&str> {
-        let applied = report.files.iter();
-        let applied = applied.filter(|one| one.only_planned_at.is_none());
-        applied.map(|one| one.file.as_str()).collect()
+        let files = report.files.iter().map(|one| {
+            assert_eq!(one.only_planned_at, None, "{}", one.file);
+            one.file.as_str()
+        });
+        files.collect()
     }
 
     fn operator(side: &Side) -> Acting {
@@ -1331,6 +1334,78 @@ mod tests {
         assert_eq!(later.unread, [Part::AppsOpened].into());
         assert_eq!(later.log_since, None);
         assert_eq!(files(&later), ["main"]);
+    }
+
+    /// Nor for as long as it takes to write the report. It is there once, and says so.
+    #[tokio::test]
+    async fn an_end_does_not_wait_until_the_report_can_be_written() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let (by, me) = (operator(a), a.member.membership);
+        let slow = "CREATE FUNCTION slow() RETURNS trigger LANGUAGE plpgsql AS
+                $$ BEGIN PERFORM pg_catalog.pg_sleep(12); RETURN NEW; END $$;
+            CREATE TRIGGER slow BEFORE INSERT ON departures FOR EACH ROW EXECUTE FUNCTION slow()";
+        fixture.database.run(slow).await;
+        let begun = Instant::now();
+        let report = store.end_membership(&by, me, now()).await.unwrap();
+        let took = begun.elapsed();
+        assert!(took < Duration::from_secs(10), "{took:?}");
+        assert_eq!(titles(&report), ["Wiki"]);
+        let left = report.left.unwrap();
+        assert_eq!(left.kept_until, None);
+        let after = store.departure(&by, me, now()).await;
+        assert!(matches!(after, Ok(Reported::NotWritten(_))), "{after:?}");
+    }
+
+    /// An entry can come after one that is later: whoever writes it first is not done first.
+    #[tokio::test]
+    async fn the_last_time_that_an_app_was_opened_is_the_latest_and_not_the_one_written_last() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let (by, me) = (operator(a), a.member.membership);
+        let crm = app(&fixture, a, "Crm", Some(me)).await;
+        for days_ago in [4, 1, 3] {
+            opens(&fixture, a, me, crm, days_ago).await;
+        }
+        let would = store.before_leaving(&by, me, now()).await.unwrap();
+        let ago = now() - of(&would, "Crm").last_opened_at.unwrap();
+        assert_eq!((ago + time::Duration::HOUR).whole_days(), 1);
+    }
+
+    /// Where a part of the log ends, others of the same moment can be left.
+    #[tokio::test]
+    async fn entries_of_one_moment_are_all_read_from_the_log() {
+        let fixture = Fixture::create().await;
+        let a = &fixture.a;
+        let sql = format!(
+            "SET session_replication_role = replica;
+            INSERT INTO audit_log (id, organization_id, at, kind, actor, actor_id, details)
+                SELECT gen_random_uuid(), '{0}', date_trunc('day', now()) - interval '9 days', 'app_opened', 'person', '{1}',
+                    jsonb_build_object('app', jsonb_build_object('id', md5('a' || n)::uuid, 'name', 'a', 'title', 'A'))
+                FROM generate_series(1, 7) n;
+            DELETE FROM last_opened;
+            INSERT INTO log_to_read (organization_id) VALUES ('{0}') ON CONFLICT DO NOTHING",
+            a.organization, a.member.membership
+        );
+        fixture.database.run(sql).await;
+        let mut parts = 0;
+        loop {
+            let part = fixture
+                .store
+                .in_organization(a.organization, |mut tx| async move {
+                    let more: bool = sqlx::query_scalar("SELECT read_log_further(2)")
+                        .fetch_one(tx.connection())
+                        .await?;
+                    Ok((tx, more))
+                });
+            parts += 1;
+            assert!(parts < 100, "it does not come to an end");
+            if !part.await.unwrap() {
+                break;
+            }
+        }
+        let opened = "SELECT count(*) FROM last_opened";
+        assert_eq!(fixture.database.value(opened).await, "7");
     }
 
     /// What could not be read is not told as if it were known.
@@ -1948,14 +2023,14 @@ mod tests {
         let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
         let (by, me) = (operator(a), a.member.membership);
         let mut apps = Vec::new();
-        for name in ["Told", "Given", "Silent", "Newer", "Quiet"] {
-            let id = app(&fixture, a, name, None).await;
+        for name in ["Told", "Given", "Silent", "Newer", "Quiet", "Later", "Live"] {
+            let id = app(&fixture, a, name, (name == "Live").then_some(me)).await;
             if name != "Quiet" {
                 listens(&fixture, id).await;
             }
             apps.push(id);
         }
-        let [told, given, silent, newer, quiet] = apps.try_into().unwrap();
+        let [told, given, silent, newer, quiet, later, live] = apps.try_into().unwrap();
         // Each work that is done: the app, whose sign-in it was, and why it was given up how many days ago.
         let done = |app: AppId, side: &Side, who: MembershipId, why: &str, days: i32| {
             let (org, sid) = (side.organization, Uuid::now_v7());
@@ -1964,6 +2039,10 @@ mod tests {
                     SELECT gen_random_uuid(), '{org}', now() - interval '20 days', 'app_opened', 'person', '{who}',
                         jsonb_build_object('sign_in', '{sid}', 'app',
                             jsonb_build_object('id', '{app}', 'name', 'app', 'title', 'App'));
+                -- What somebody else did with it.
+                INSERT INTO audit_log (id, organization_id, at, kind, actor, actor_id, details)
+                    SELECT gen_random_uuid(), '{org}', now() - interval '19 days', 'app_opened', 'agent', gen_random_uuid(),
+                        jsonb_build_object('sign_in', '{sid}');
                 INSERT INTO jobs (id, organization_id, kind, app_id, key, last_error, created_at, done_at)
                     VALUES (gen_random_uuid(), '{org}', 'tell_signed_out', '{app}', 'signed_out {sid}', {why},
                         now() - interval '21 days', now() - interval '{days} days');"
@@ -1979,12 +2058,26 @@ mod tests {
             done(newer, a, me, "'It said 500.'", 6),
             // It wants to be told of nothing now, so nobody knows whether it was then.
             done(quiet, a, me, "NULL", 5),
+            done(later, a, me, "'It said 500.'", 4),
             // Somebody else's.
             done(told, a, a.shared.membership, "'It said 500.'", 1),
             done(b.app, b, b.member.membership, "'It said 500.'", 1),
             format!(
                 "INSERT INTO last_told (organization_id, membership_id, app_id, told_at)
                     VALUES ('{}', '{me}', '{newer}', now());
+                INSERT INTO last_told (organization_id, membership_id, app_id, not_told_at, why)
+                    VALUES ('{0}', '{me}', '{later}', now() - interval '2 days', 'It said 410.');
+                -- One that the log does not have, and that is there still.
+                INSERT INTO last_opened (organization_id, membership_id, app_id, at, name, title)
+                    VALUES ('{0}', '{me}', '{live}', now() - interval '20 days', 'live', 'Live');
+                INSERT INTO app_sessions (id, organization_id, app_id, membership_id, person_id, session_id, issuer_id,
+                        auth_time, methods, ended_at)
+                    SELECT gen_random_uuid(), organization_id, '{live}', membership_id, person_id, session_id, issuer_id,
+                        auth_time, methods, now() - interval '3 days' FROM app_sessions WHERE id = '{app_session}';
+                DELETE FROM jobs WHERE app_id = '{live}';
+                INSERT INTO jobs (id, organization_id, kind, app_id, key, last_error, done_at)
+                    SELECT gen_random_uuid(), organization_id, 'tell_signed_out', app_id, 'signed_out ' || sid,
+                        'It said 503.', now() - interval '3 days' FROM app_sessions WHERE app_id = '{live}';
                 INSERT INTO jobs (id, organization_id, kind, app_id, key, done_at)
                     VALUES (gen_random_uuid(), '{}', 'tell_signed_out', '{told}', 'signed_out {}', now()),
                         (gen_random_uuid(), '{}', 'tell_signed_out', '{told}', 'signed_out', now()),
@@ -1994,7 +2087,8 @@ mod tests {
                 a.organization,
                 a.organization,
                 Uuid::now_v7(),
-                a.organization
+                a.organization,
+                app_session = a.member.app_session
             ),
         ];
         fixture.database.run(sql.concat()).await;
@@ -2013,7 +2107,7 @@ mod tests {
                     other => format!("{other:?}"),
                 }
             };
-            let states = [told, given, silent, newer, quiet].map(state);
+            let states = [told, given, silent, newer, quiet, later, live].map(state);
             (states, would.unread)
         };
         let (before, unread) = states().await;
@@ -2031,7 +2125,15 @@ mod tests {
             fixture.database.value(left).await,
             b.organization.to_string()
         );
-        let is = ["None", "8 It said 404.", "7 It is silent.", "None", "Ended"];
+        let is = [
+            "None",
+            "8 It said 404.",
+            "7 It is silent.",
+            "None",
+            "Ended",
+            "2 It said 410.",
+            "3 It said 503.",
+        ];
         assert_eq!(states().await, (is.map(str::to_owned), BTreeSet::new()));
         fixture
             .database
@@ -2105,6 +2207,27 @@ mod tests {
             || ' ' || (SELECT count(*) FROM last_opened WHERE at < now() - interval '4000 days')";
         assert_eq!(fixture.database.value(old).await, "0 0", "{done:?}");
         done.unwrap();
+    }
+
+    /// Somebody opens an app while the last time before is removed as too old.
+    #[tokio::test]
+    async fn an_app_that_is_opened_while_the_old_time_goes_is_kept() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let me = a.member.membership;
+        let crm = app(&fixture, a, "Crm", None).await;
+        opens(&fixture, a, me, crm, 5000).await;
+        let mut other = fixture.database.superuser().await;
+        let again = format!("BEGIN; UPDATE last_opened SET at = now() WHERE app_id = '{crm}'");
+        other.execute(AssertSqlSafe(again)).await.unwrap();
+        let opened = async {
+            fixture.database.until_one_waits().await;
+            other.execute("COMMIT").await.unwrap();
+        };
+        let (removed, ()) = tokio::join!(store.remove_old_entries(), opened);
+        removed.unwrap();
+        let kept = format!("SELECT count(*) FROM last_opened WHERE app_id = '{crm}'");
+        assert_eq!(fixture.database.value(kept).await, "1");
     }
 
     /// What goes wrong in one organization is told, and the others have their turn.

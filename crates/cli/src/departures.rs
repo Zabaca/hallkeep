@@ -122,6 +122,7 @@ fn first(report: &Value) -> String {
 fn apps(report: &Value) -> String {
     // Nothing when the log could not be read at all, and not only so far.
     let since = time(report, "/log_since");
+    let is_before = text(report, "/at").is_empty();
     let (opened, access) = (lacks(report, "apps_opened"), lacks(report, "access"));
     let apps = items(report, "/apps");
     if apps.is_empty() {
@@ -133,7 +134,7 @@ fn apps(report: &Value) -> String {
                 "The log has no sign-in of theirs since {since}. Which apps they could open is not known."
             ),
             (true, false) => {
-                format!("They could open no app. {}", what_they_opened(&since))
+                format!("They could open no app. {}", what_they_opened(&since, is_before))
             }
             (true, true) => {
                 "Which apps they could open, or opened, is not known. Look in each app for an account of theirs."
@@ -141,7 +142,6 @@ fn apps(report: &Value) -> String {
             }
         };
     }
-    let is_before = text(report, "/at").is_empty();
     let rows = apps.iter().map(|app| {
         let last = match time(app, "/last_opened_at") {
             unknown if unknown.is_empty() && opened => "not known".to_owned(),
@@ -162,7 +162,7 @@ fn apps(report: &Value) -> String {
         ]
     });
     let known = if opened {
-        what_they_opened(&since)
+        what_they_opened(&since, is_before)
     } else {
         format!("Sign-ins are known since {since}. That is as far as the log goes back.")
     };
@@ -176,12 +176,17 @@ fn apps(report: &Value) -> String {
 }
 
 /// When not all of it is known.
-fn what_they_opened(since: &str) -> String {
+fn what_they_opened(since: &str, is_before: bool) -> String {
     if since.is_empty() {
         return "Which apps they opened could not be read, so there can be others.".to_owned();
     }
+    let reading = if is_before {
+        "is still reading the log from before that"
+    } else {
+        "was still reading the log from before that when they left"
+    };
     format!(
-        "Sign-ins are known since {since}. Hallkeep is still reading the log from before that, so there can be others that they opened."
+        "Sign-ins are known since {since}. Hallkeep {reading}, so there can be others that they opened."
     )
 }
 
@@ -414,6 +419,14 @@ This is not complete. Hallkeep does not know which keys they made, nor whom ever
             little.contains("Sign-ins are known since 2026-01-10 00:00 UTC. Hallkeep is still reading the log from before that"),
             "{little}"
         );
+        // Of what was not read then, nothing is read later.
+        report["at"] = json!("2026-01-11T00:00:00Z");
+        let after = departure(&report);
+        assert!(
+            after.contains("Hallkeep was still reading the log from before that when they left"),
+            "{after}"
+        );
+        report["at"] = Value::Null;
         // Read not at all is not read so far.
         report["log_since"] = Value::Null;
         let less = departure(&report);

@@ -3692,6 +3692,19 @@ async fn a_plan_that_nobody_applied_takes_no_name_out_of_a_file() {
     apply(&same).await;
     assert_eq!(named(member).await, applied);
     assert_eq!(offers(&plan("main.toml", &both, &agent).await), None);
+
+    // One that was applied and sets nothing any more. The day is that of the last plan.
+    api.fixture.database.run("DELETE FROM managed").await;
+    plan("main.toml", &new, &agent).await;
+    let (first, _) = named(a.admin.membership).await;
+    assert_eq!(first[0]["in_effect"], json!(false));
+    plan("main.toml", &new, &auditor).await;
+    let (again, _) = named(a.admin.membership).await;
+    let day = |files: &Value| {
+        let day = files[0]["planned_at"].as_str().unwrap();
+        OffsetDateTime::parse(day, well_known).unwrap()
+    };
+    assert!(day(&again) > day(&first), "{again} {first}");
 }
 
 /// The file whose place another has taken names nobody any more.
