@@ -578,7 +578,13 @@ async fn asking_for_a_code_or_a_link_tells_nothing() {
         let shown = page.body.replace(&page.form_token(), "").replace(&id, "");
         let asked = browser.fill_in("/recover", &[("address", address)]).await;
         let to = asked.onward();
-        seen.push((shown, to.clone(), browser.get(&to).await.body));
+        let page = browser.get(&to).await;
+        assert!(
+            page.body.contains("<h1>Look at your email</h1>"),
+            "{}",
+            page.body
+        );
+        seen.push((shown, to.clone(), page.body));
     }
     assert_eq!(seen[0], seen[1]);
     place.all_sent().await;
@@ -808,6 +814,9 @@ async fn a_recovery_link_and_a_second_step_bring_someone_back_once() {
             .body
             .contains("Someone got back in as you on")
     );
+    let ways = browser.get("/ways-in").await;
+    let back = "Someone got back in as you on";
+    assert!(ways.body.contains(back), "{}", ways.body);
     // The app was shown and stays. A code from before does not.
     let mut again = place.server.browser();
     let step = password(&mut again, ROBIN, "eight red kites here")
@@ -882,6 +891,46 @@ async fn an_admin_starts_a_recovery_and_only_the_person_gets_the_link() {
     );
     let queued = "SELECT count(*) FROM jobs WHERE done_at IS NULL";
     assert_eq!(place.value(queued).await, "0");
+}
+
+/// What is no address asks for nothing, and nor does anybody where no mail is sent.
+#[tokio::test]
+async fn a_link_is_asked_for_with_an_address_and_where_mail_is_sent() {
+    let mut place = Place::with_a_password().await;
+    let asked = "SELECT count(*) FROM jobs WHERE kind = 'send_recovery'";
+    let mut browser = place.server.browser();
+    let page = browser.fill_in("/recover", &[("address", "robin")]).await;
+    assert_eq!(page.status, 422, "{}", page.body);
+    place.server.restart_with(None);
+    let mut browser = place.server.browser();
+    let page = browser.get("/recover").await;
+    assert!(page.body.contains("sends no mail"), "{}", page.body);
+    let token = browser.get("/sign-in").await.form_token();
+    let sent = [("address", ROBIN)];
+    let page = browser.send_in("/recover", &token, &sent).await;
+    assert_eq!(page.status, 422, "{}", page.body);
+    assert_eq!(place.value(asked).await, "0");
+}
+
+/// The page of a link offers a password only to whoever could sign in with one.
+#[tokio::test]
+async fn a_recovery_offers_a_password_where_one_is_taken_and_can_be_typed() {
+    let place = Place::with_a_password().await;
+    let link = link_in(&run(&place.server.database, &["recover-owner"]).1).unwrap();
+    let keys = r#"{"methods":["passkey"],"second_step":false}"#;
+    let nowhere = "UPDATE person_emails SET verified_at = NULL";
+    for (rules, change, is_offered) in [
+        (ONE_STEP, "", true),
+        (keys, "", false),
+        (ONE_STEP, nowhere, false),
+    ] {
+        place.rules(rules).await;
+        place.run(change).await;
+        let page = place.server.browser().get(&link).await;
+        assert!(page.body.contains("Make your passkey"), "{}", page.body);
+        let is_there = page.body.contains("Set a password instead");
+        assert_eq!(is_there, is_offered, "{rules} {change}");
+    }
 }
 
 #[tokio::test]
@@ -979,6 +1028,38 @@ async fn codes_that_were_written_down_go_on_working_when_their_page_is_loaded_ag
     }
 }
 
+/// What does nothing for somebody is left out, and what they have is there all the same.
+#[tokio::test]
+async fn the_page_has_what_somebody_has_or_can_use() {
+    let mut place = Place::with_a_password().await;
+    second_step(&mut place.browser).await;
+    let only = |method: &str| format!(r#"{{"methods":["passkey"{method}],"second_step":false}}"#);
+    let (keys, codes) = (only(""), only(r#","email_code""#));
+    for (rules, removed, password, step) in [
+        (keys.as_str(), "", true, true),
+        (&keys, "DELETE FROM second_steps", true, false),
+        (ONE_STEP, "", true, true),
+        (&codes, "DELETE FROM passwords", false, true),
+        (ONE_STEP, "", true, true),
+        (&keys, "", false, false),
+    ] {
+        place.rules(rules).await;
+        place.run(removed).await;
+        let page = place.browser.get("/ways-in").await;
+        assert_eq!(page.status, 200, "{}", page.body);
+        let has = |title: &str| page.body.contains(&format!("<h2>{title}</h2>"));
+        let shown = (has("Password"), has("Second step"));
+        assert_eq!(shown, (password, step), "{rules} {removed}");
+        assert!(!page.body.contains("role=\"status\""), "{}", page.body);
+    }
+    // What was just done is said, and a name in the address that is none of these says nothing.
+    let said = place.browser.get("/ways-in?said=password-set").await;
+    let works = "<p class=\"lede\" role=\"status\">Your password works from now on.</p>";
+    assert!(said.body.contains(works), "{}", said.body);
+    let said = place.browser.get("/ways-in?said=anything").await;
+    assert!(!said.body.contains("role=\"status\""), "{}", said.body);
+}
+
 /// What each organization takes, and what one would ask for, is there before anything is removed.
 #[tokio::test]
 async fn where_organizations_differ_the_page_says_how() {
@@ -1006,6 +1087,19 @@ async fn where_organizations_differ_the_page_says_how() {
     let asks = "Lakeside Vet then asks you to set up a passkey before it lets you in.";
     assert_eq!(page.body.matches("then asks you").count(), 1);
     assert!(page.body.contains(asks), "{}", page.body);
+}
+
+/// Their name is what others would try first. Nobody else's is refused for it.
+#[tokio::test]
+async fn nobody_sets_a_password_that_is_little_more_than_their_name() {
+    let mut place = Place::with_a_password().await;
+    for (new, status) in [("RobinVega2027", 422), ("SamirKhan2027", 303)] {
+        let set = [("password", new)];
+        let page = place.browser.fill_in("/ways-in/password", &set).await;
+        assert_eq!(page.status, status, "{new} {}", page.body);
+        let is_said = page.body.contains("little more than your name");
+        assert_eq!(is_said, status == 422, "{new}");
+    }
 }
 
 /// They have lost something before, and what they show from then on is added to their session.

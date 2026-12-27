@@ -240,6 +240,7 @@ async fn another_site_cannot_send_our_forms() {
             let answer = browser.submit(path, format!("form={form}")).await;
             assert_eq!(answer.status, 403, "{path}");
             assert!(answer.body.contains("This did not come from Hallkeep"));
+            assert!(answer.body.contains("Go to my apps"), "{}", answer.body);
         }
     }
 
