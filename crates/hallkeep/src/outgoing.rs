@@ -33,6 +33,7 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpStream, lookup_host};
 use tokio::time::timeout;
 use tokio_rustls::TlsConnector;
+use tokio_rustls::rustls::client::Resumption;
 use tokio_rustls::rustls::pki_types::ServerName;
 use tokio_rustls::rustls::{self, ClientConfig, crypto::aws_lc_rs};
 use tower_service::Service;
@@ -302,7 +303,15 @@ pub enum NotTaken {
 pub struct Outgoing {
     connector: HttpConnector<Resolver>,
     tls: TlsConnector,
+    tls_for_letters: TlsConnector,
     allowed: Allowed,
+}
+
+/// Keeps nothing of a connection that would make the next one quicker. Whoever has a letter sent to
+/// themselves would see by it that one was sent just before, and so whether an address is known.
+pub fn remembering_nothing(mut tls: ClientConfig) -> TlsConnector {
+    tls.resumption = Resumption::disabled();
+    TlsConnector::from(Arc::new(tls))
 }
 
 impl Outgoing {
@@ -316,6 +325,7 @@ impl Outgoing {
             .with_no_client_auth();
         Ok(Self {
             connector,
+            tls_for_letters: remembering_nothing(tls.clone()),
             tls: TlsConnector::from(Arc::new(tls)),
             allowed,
         })
@@ -329,13 +339,14 @@ impl Outgoing {
         Self {
             connector,
             tls: self.tls.clone(),
+            tls_for_letters: self.tls_for_letters.clone(),
             allowed,
         }
     }
 
     /// What shows by its certificate that it is whom it should be, or is not spoken to.
-    pub fn tls(&self) -> &TlsConnector {
-        &self.tls
+    pub fn tls_for_letters(&self) -> &TlsConnector {
+        &self.tls_for_letters
     }
 
     /// Connects, to nothing but what is allowed. It takes [`CONNECTS_WITHIN`] at most, but for the

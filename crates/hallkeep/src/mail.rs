@@ -12,7 +12,7 @@ use std::io;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -24,7 +24,7 @@ use hallkeep_core::{
 use hallkeep_keys::KeyRing;
 use lettre::transport::smtp::Error as SmtpError;
 use lettre::transport::smtp::authentication::{Credentials, Mechanism};
-use lettre::transport::smtp::client::{AsyncSmtpConnection, AsyncTokioStream, TlsParameters};
+use lettre::transport::smtp::client::{AsyncSmtpConnection, AsyncTokioStream};
 use lettre::transport::smtp::commands;
 use lettre::transport::smtp::extension::ClientId;
 use lettre::transport::smtp::response::Severity;
@@ -387,12 +387,9 @@ pub struct Mailer {
     outgoing: Outgoing,
     /// What Hallkeep calls itself: its own public name, and not what its machine is called inside.
     name: String,
-    /// For STARTTLS with the installation's own: whom the machine trusts is read from its disk once, and
-    /// not with each letter.
-    own_parameters: Arc<OnceLock<TlsParameters>>,
     /// Another authority than those that the machine trusts.
     #[cfg(test)]
-    trusted: Option<rustls::pki_types::CertificateDer<'static>>,
+    trusted: Option<tokio_rustls::TlsConnector>,
 }
 
 /// Why a letter was not sent. It holds no secret, and nothing of who the letter is for. Whoever looks
@@ -601,7 +598,6 @@ impl Mailer {
             anywhere: outgoing.to_anywhere(),
             outgoing: outgoing.clone(),
             name,
-            own_parameters: Arc::default(),
             #[cfg(test)]
             trusted: None,
         }
@@ -678,27 +674,33 @@ impl Mailer {
         let host = Host::parse(&server.host).map_err(|_| NotSent::Host)?;
         let stream = outgoing.connect(&host, server.port).await;
         let stream = stream.map_err(not_reached)?;
-        let me = ClientId::Domain(self.name.clone());
-        let stream: Box<dyn AsyncTokioStream> = if server.security == MailSecurity::Tls {
-            let name = tls_name(&host).ok_or(NotSent::Host)?;
-            let secured = self.tls(outgoing)?.connect(name, stream).await;
-            Box::new(Secured(secured.map_err(|error| not_secured(&error))?))
-        } else {
-            Box::new(Open(stream))
-        };
-        let connection = AsyncSmtpConnection::connect_with_transport(stream, &me).await;
-        let mut connection = connection.map_err(|error| at(&error, NotSent::TurnedAway))?;
-        if server.security == MailSecurity::Starttls {
-            if !connection.can_starttls() {
-                connection.abort().await;
-                return Err(NotSent::NoStarttls);
+        let mut connection = match server.security {
+            MailSecurity::None => self.hello(Open::new(stream)).await?,
+            MailSecurity::Tls => {
+                let stream = self.secure(outgoing, &host, stream).await?;
+                self.hello(Secured { first: b"", stream }).await?
             }
-            let secured = connection.starttls(self.parameters(server)?, &me).await;
-            secured.map_err(|error| match error.status() {
-                Some(_) => NotSent::NoStarttls,
-                None => not_secured(&error),
-            })?;
-        }
+            MailSecurity::Starttls => {
+                let open = Open::new(stream);
+                let mut connection = self.hello(open.clone()).await?;
+                if !connection.can_starttls() {
+                    connection.abort().await;
+                    return Err(NotSent::NoStarttls);
+                }
+                let begins = connection.command(commands::Starttls).await;
+                begins.map_err(|error| match error.status() {
+                    Some(_) => NotSent::NoStarttls,
+                    None => not_secured(&error),
+                })?;
+                // The mail library would secure it with sessions that it remembers. And nothing that was said
+                // in the clear counts any more: it goes with this, also what came after the last answer.
+                drop(connection);
+                let stream = open.take().ok_or(NotSent::HungUp)?;
+                let stream = self.secure(outgoing, &host, stream).await?;
+                let first = b"220 \r\n";
+                self.hello(Secured { first, stream }).await?
+            }
+        };
         if let Some(login) = &server.login {
             // Never without it in silence: letters that go without a login are counted.
             let Some(password) = &opened.password else {
@@ -717,42 +719,27 @@ impl Mailer {
         Ok(connection)
     }
 
-    fn tls(&self, outgoing: &Outgoing) -> Result<tokio_rustls::TlsConnector, NotSent> {
-        #[cfg(test)]
-        if let Some(trusted) = &self.trusted {
-            return Ok(test_server::trusting(trusted));
-        }
-        Ok(outgoing.tls().clone())
+    async fn hello(
+        &self,
+        stream: impl AsyncTokioStream + 'static,
+    ) -> Result<AsyncSmtpConnection, NotSent> {
+        let me = ClientId::Domain(self.name.clone());
+        let connection = AsyncSmtpConnection::connect_with_transport(Box::new(stream), &me).await;
+        connection.map_err(|error| at(&error, NotSent::TurnedAway))
     }
 
-    fn parameters(&self, server: &MailServer) -> Result<TlsParameters, NotSent> {
-        let is_own = self
-            .own
-            .as_ref()
-            .is_some_and(|own| own.server.host == server.host);
-        if !is_own {
-            return self.new_parameters(server);
-        }
-        if let Some(parameters) = self.own_parameters.get() {
-            return Ok(parameters.clone());
-        }
-        let parameters = self.new_parameters(server)?;
-        Ok(self.own_parameters.get_or_init(|| parameters).clone())
-    }
-
-    fn new_parameters(&self, server: &MailServer) -> Result<TlsParameters, NotSent> {
-        let parameters = TlsParameters::builder(server.host.clone());
+    async fn secure(
+        &self,
+        outgoing: &Outgoing,
+        host: &Host,
+        stream: Counted,
+    ) -> Result<TlsStream<Counted>, NotSent> {
+        let tls = outgoing.tls_for_letters();
         #[cfg(test)]
-        let parameters = match &self.trusted {
-            Some(trusted) => {
-                let trusted = lettre::transport::smtp::client::Certificate::from_der(
-                    trusted.as_ref().to_vec(),
-                );
-                parameters.add_root_certificate(trusted.map_err(|_| NotSent::Certificate)?)
-            }
-            None => parameters,
-        };
-        parameters.build().map_err(|_| NotSent::Certificate)
+        let tls = self.trusted.as_ref().unwrap_or(tls);
+        let name = tls_name(host).ok_or(NotSent::Host)?;
+        let secured = tls.connect(name, stream).await;
+        secured.map_err(|error| not_secured(&error))
     }
 }
 
@@ -884,65 +871,107 @@ fn not_secured(error: &(dyn Error + 'static)) -> NotSent {
     }
 }
 
-/// A connection as the mail library takes one.
-#[derive(Debug)]
-struct Open(Counted);
+/// A connection as the mail library takes one. It can be taken back, to go on with it under TLS.
+#[derive(Clone, Debug)]
+struct Open(Arc<Mutex<Option<Counted>>>);
+
+impl Open {
+    fn new(stream: Counted) -> Self {
+        Self(Arc::new(Mutex::new(Some(stream))))
+    }
+
+    fn take(&self) -> Option<Counted> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
+
+    fn with<T>(&self, what: impl FnOnce(Pin<&mut Counted>) -> T) -> io::Result<T> {
+        let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let stream = held.as_mut().ok_or(io::ErrorKind::NotConnected)?;
+        Ok(what(Pin::new(stream)))
+    }
+}
 
 #[derive(Debug)]
-struct Secured(TlsStream<Counted>);
+struct Secured {
+    /// Read before all else. The mail library waits for the server's first word, and after STARTTLS a
+    /// server says none.
+    first: &'static [u8],
+    stream: TlsStream<Counted>,
+}
 
 impl AsyncTokioStream for Open {
     fn peer_addr(&self) -> io::Result<SocketAddr> {
-        self.0.peer()
+        self.with(|stream| stream.peer())?
     }
 }
 
 impl AsyncTokioStream for Secured {
     fn peer_addr(&self) -> io::Result<SocketAddr> {
-        self.0.get_ref().0.peer()
+        self.stream.get_ref().0.peer()
     }
 }
 
-macro_rules! passes_on {
-    ($name:ident) => {
-        impl AsyncRead for $name {
-            fn poll_read(
-                mut self: Pin<&mut Self>,
-                context: &mut Context<'_>,
-                into: &mut ReadBuf<'_>,
-            ) -> Poll<io::Result<()>> {
-                Pin::new(&mut self.0).poll_read(context, into)
-            }
-        }
-
-        impl AsyncWrite for $name {
-            fn poll_write(
-                mut self: Pin<&mut Self>,
-                context: &mut Context<'_>,
-                from: &[u8],
-            ) -> Poll<io::Result<usize>> {
-                Pin::new(&mut self.0).poll_write(context, from)
-            }
-
-            fn poll_flush(
-                mut self: Pin<&mut Self>,
-                context: &mut Context<'_>,
-            ) -> Poll<io::Result<()>> {
-                Pin::new(&mut self.0).poll_flush(context)
-            }
-
-            fn poll_shutdown(
-                mut self: Pin<&mut Self>,
-                context: &mut Context<'_>,
-            ) -> Poll<io::Result<()>> {
-                Pin::new(&mut self.0).poll_shutdown(context)
-            }
-        }
-    };
+impl AsyncRead for Open {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        into: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        self.with(|stream| stream.poll_read(context, into))?
+    }
 }
 
-passes_on!(Open);
-passes_on!(Secured);
+impl AsyncRead for Secured {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        into: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        if self.first.is_empty() {
+            return Pin::new(&mut self.stream).poll_read(context, into);
+        }
+        let (now, later) = self.first.split_at(self.first.len().min(into.remaining()));
+        into.put_slice(now);
+        self.first = later;
+        Poll::Ready(Ok(()))
+    }
+}
+
+impl AsyncWrite for Open {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        from: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        self.with(|stream| stream.poll_write(context, from))?
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.with(|stream| stream.poll_flush(context))?
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.with(|stream| stream.poll_shutdown(context))?
+    }
+}
+
+impl AsyncWrite for Secured {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        from: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.stream).poll_write(context, from)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_flush(context)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_shutdown(context)
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -951,7 +980,8 @@ mod tests {
 
     use super::test_server::{Answers, HANGS_UP, HANGS_UP_IN_THE_LETTER, Security, TestServer};
     use super::*;
-    use crate::outgoing::OutgoingSettings;
+    use crate::outgoing::{OutgoingSettings, remembering_nothing};
+    use tokio_rustls::TlsConnector;
 
     fn mail() -> Mail {
         Mail {
@@ -991,10 +1021,15 @@ mod tests {
         }
     }
 
+    fn trusting(certificate: &rustls::pki_types::CertificateDer<'static>) -> TlsConnector {
+        remembering_nothing(test_server::trusting(certificate).config().as_ref().clone())
+    }
+
     fn mailer(own: Option<Opened>, trusted: Option<&TestServer>) -> Mailer {
         let outgoing = OutgoingSettings::of("").read(&mut Faults::default());
         let mut mailer = Mailer::new(own, &outgoing.unwrap(), "login.example.com".to_owned());
-        mailer.trusted = trusted.and_then(|server| server.certificate.clone());
+        let certificate = trusted.and_then(|server| server.certificate.as_ref());
+        mailer.trusted = certificate.map(trusting);
         mailer
     }
 
@@ -1023,6 +1058,51 @@ mod tests {
             assert_eq!(letter.logged_in, has_login);
             assert_eq!(letter.hello, "login.example.com");
         }
+    }
+
+    /// Refusal R13: whoever has a letter sent to themselves would see by a quicker one that another went out
+    /// just before, and so that its address is known.
+    #[tokio::test]
+    async fn no_letter_makes_the_next_one_quicker() {
+        for (security, how) in [
+            (MailSecurity::Tls, Security::Tls),
+            (MailSecurity::Starttls, Security::Starttls),
+        ] {
+            let server = TestServer::start(how, Answers::default()).await;
+            let mailer = mailer(Some(opened(&server, security)), Some(&server));
+            for _ in 0..3 {
+                assert_eq!(mailer.send(&mail()).await, Ok(()), "{how:?}");
+            }
+            assert_eq!((server.connections(), server.resumed()), (3, 0), "{how:?}");
+        }
+    }
+
+    /// Whoever is on the way can add to what is said in the clear, and none of it counts under TLS.
+    #[tokio::test]
+    async fn what_was_said_before_tls_does_not_count() {
+        let answers = Answers {
+            starttls: "220 go on\r\n220 mail.example.com\r\n250 mail.example.com",
+            ..Answers::default()
+        };
+        let server = TestServer::start(Security::Starttls, answers).await;
+        let own = with_login(opened(&server, MailSecurity::Starttls));
+        let sent = mailer(Some(own), Some(&server)).send(&mail()).await;
+        assert_eq!(sent, Ok(()));
+        assert!(
+            server
+                .letters()
+                .iter()
+                .all(|one| one.under_tls && one.logged_in)
+        );
+        // It thinks better of it.
+        server.answer(Answers {
+            starttls: "454 not now",
+            ..Answers::default()
+        });
+        let own = with_login(opened(&server, MailSecurity::Starttls));
+        let sent = mailer(Some(own), Some(&server)).send(&mail()).await;
+        assert_eq!(sent, Err(NotSent::NoStarttls));
+        assert_eq!((server.letters().len(), server.logins()), (1, 1));
     }
 
     /// Nothing of a letter is given to whoever is not known to be the mail server.
@@ -1260,7 +1340,7 @@ mod tests {
         let outgoing = OutgoingSettings::of("127.0.0.0/8, ::1").read(&mut Faults::default());
         let name = "login.example.com".to_owned();
         let mut mailer = Mailer::new(None, &outgoing.unwrap(), name);
-        mailer.trusted = server.certificate.clone();
+        mailer.trusted = server.certificate.as_ref().map(trusting);
         let post = Post {
             mailer,
             ring: ring.clone(),
