@@ -19,7 +19,7 @@ use zeroize::Zeroizing;
 
 use crate::config::{LogFormat, ServeConfig, ServeSettings};
 use crate::connections::most_open;
-use crate::jobs::{self, beat::Letters};
+use crate::jobs::{self, Places, beat::Letters};
 use crate::keys::Opened;
 use crate::links::{about_setup_link, new_setup_link};
 use crate::mail::{Mailer, Post};
@@ -102,7 +102,8 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
         open: most_open(),
         ..LIMITS
     };
-    let mut letters = Letters::new(work.clone(), letters_at_once);
+    let places = Places::of(letters_at_once);
+    let mut letters = Letters::new(work.clone(), places);
     let came_from = move |from, request: &_| proxies.came_from(from, request);
     tokio::select! {
         () = server::run(listener, router, limits, came_from, told) => {}
@@ -110,7 +111,7 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
         () = keep_clean(store) => {}
         () = forget_salts(store) => {}
         () = say_who_is_locked_out(&mailing) => {}
-        () = jobs::keep_doing(work) => {}
+        () = jobs::keep_doing(work, places) => {}
         () = letters.keep_sending() => {}
     }
     let (sent, refused) = tokio::join!(
