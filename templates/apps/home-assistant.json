@@ -49,6 +49,22 @@
   "provisioning": { "scim": "unknown" },
   "notes": [
     {
+      "text": "If Hallkeep is down, the first page still has Default login (username & password), for Home Assistant's own accounts. Keep one that is an owner or admin.",
+      "from": ["welcome", "tried"]
+    },
+    {
+      "text": "A certificate of an authority of your own is named with network.tls_ca_path under auth_oidc.",
+      "from": ["configuration", "tried"]
+    },
+    {
+      "text": "The version above is the integration's. It was tried in Home Assistant 2026.12.3.",
+      "from": ["tried"]
+    },
+    {
+      "text": "Hallkeep tells an app an address only when it is shown to be the person's, by a letter or a code that was sent there, or by the command hallkeep vouch.",
+      "from": ["claims"]
+    },
+    {
       "text": "An account that exists is not joined by itself. features.automatic_user_linking joins it by its username, gets past its second factor, and is for a short time only.",
       "from": ["configuration"]
     },
@@ -61,7 +77,10 @@
   "sources": [
     { "id": "readme", "url": "https://github.com/christiaangoossens/hass-oidc-auth/blob/main/README.md", "read": "2026-12-27" },
     { "id": "configuration", "url": "https://github.com/christiaangoossens/hass-oidc-auth/blob/v1.4.0/docs/configuration.md", "read": "2026-12-27" },
-    { "id": "client", "url": "https://github.com/christiaangoossens/hass-oidc-auth/blob/v1.4.0/custom_components/auth_oidc/tools/oidc_client.py", "read": "2026-12-27" }
+    { "id": "client", "url": "https://github.com/christiaangoossens/hass-oidc-auth/blob/v1.4.0/custom_components/auth_oidc/tools/oidc_client.py", "read": "2026-12-27" },
+    { "id": "welcome", "url": "https://github.com/christiaangoossens/hass-oidc-auth/blob/v1.4.0/custom_components/auth_oidc/views/templates/welcome.html", "read": "2026-12-27" },
+    { "id": "claims", "url": "https://github.com/Zabaca/hallkeep/blob/main/crates/oidc/src/claims.rs", "read": "2026-12-27" },
+    { "id": "tried", "url": "https://github.com/Zabaca/hallkeep/blob/main/tests/browser/apps/home-assistant.spec.ts", "read": "2026-12-27" }
   ],
-  "checked": { "kind": "read", "date": "2026-12-27", "version": "1.4.0" }
+  "checked": { "kind": "tried", "date": "2026-12-27", "version": "1.4.0" }
 }
