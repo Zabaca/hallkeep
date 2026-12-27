@@ -23,6 +23,7 @@ mod audit;
 #[cfg(test)]
 mod changes;
 mod codes;
+mod departures;
 mod error;
 mod explain;
 mod front_check;
@@ -51,6 +52,7 @@ mod strangers;
 pub mod testing;
 mod together;
 mod tokens;
+mod touches;
 mod tries;
 mod turns;
 mod waiting;

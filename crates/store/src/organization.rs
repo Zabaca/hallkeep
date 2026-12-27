@@ -6,12 +6,12 @@ use std::collections::{BTreeSet, HashMap};
 
 use hallkeep_core::{
     AccessId, Acting, Actor, AppId, AppRole, AppRoleChange, AppRow, Event, Failure, Given, Group,
-    GroupChange, GroupId, Has, KeyLowered, Listed, MOST_APP_ROLES, Made, Member, MembershipId,
-    MembershipRow, Mention, Method, Named, NewAppRole, OFFERS_TO_ONE, OFFERS_WAITING, Offer,
-    OfferId, Once, OpenedApp, Opening, OpeningFilter, OrganizationFailure, OrganizationId,
+    GroupChange, GroupId, Has, JOINED_LATELY, KeyLowered, Listed, MOST_APP_ROLES, Made, Member,
+    MembershipId, MembershipRow, Mention, Method, Named, NewAppRole, OFFERS_TO_ONE, OFFERS_WAITING,
+    Offer, OfferId, Once, OpenedApp, Opening, OpeningFilter, OrganizationFailure, OrganizationId,
     OrganizationRow, Organizations, Page, Permission, PersonId, Proven, REFUSED_FOR, Ref, Role,
     RoleId, Rules, RulesChange, RulesNow, Served, Settings, SettingsChange, SignedInBy, Thing,
-    Through, judge_opening, would_let_in,
+    Through, Touches, judge_opening, would_let_in,
 };
 use serde_json::Value;
 use sqlx::Row;
@@ -110,6 +110,16 @@ impl Organizations for Store {
             Ok((tx, rules, Ended::no_access()))
         })
         .await
+    }
+
+    async fn weigh_rules(
+        &self,
+        by: &Acting,
+        version: Option<i64>,
+        change: &RulesChange,
+        now: OffsetDateTime,
+    ) -> Result<Touches> {
+        self.touched_by_rules(by, version, change, now).await
     }
 
     async fn change_group(
@@ -764,15 +774,26 @@ impl Tx<InOrganization> {
 
     /// Refuses rules that would shut out the person who makes them, or every owner. What someone has
     /// to sign in with is theirs and shows in nothing but this. `role` is the one that whoever makes them
-    /// has now.
-    async fn leaves_someone_in(
+    /// has now, and `was` the rules until now: where the ways to sign in stay as they are, no owner loses
+    /// one, so none is looked at.
+    ///
+    /// Nor is an owner who joined or came back within [`JOINED_LATELY`]: by the refusal it would show
+    /// whether they were here before, and so belong to another organization. Two are all the same. One is
+    /// whoever is here longest, while the organization itself is as new, or it could not change its rules.
+    /// Later that would tell: an owner can give the role up for a moment, so that a newcomer is the one. The
+    /// other is whoever is signed in and makes them, who learns only of themselves. A key speaks for nobody
+    /// in that.
+    pub(crate) async fn leaves_someone_in(
         mut self,
         by: &Acting,
         role: Role,
+        was: &Rules,
         rules: &Rules,
         now: OffsetDateTime,
     ) -> Result<Self> {
+        let mut maker = None;
         if let Through::Session { person, session } = by.through() {
+            maker = Some(person);
             let mut own = self.as_person(person).await?;
             let row = own.session_row(session).await?;
             self = own.in_organization(by.organization()).await?;
@@ -788,9 +809,22 @@ impl Tx<InOrganization> {
                 return Ok(self);
             }
         }
-        let owners = self.owners(None).await?;
-        for owner in &owners {
-            if self.has_means(*owner, rules).await? {
+        let ways = |rules: &Rules| (rules.methods.clone(), rules.second_step);
+        // What cannot be read shows other ways than those that are stored.
+        if !was.are_unread() && ways(was) == ways(rules) {
+            return Ok(self);
+        }
+        let begun = sqlx::query_scalar("SELECT created_at FROM organizations WHERE id = $1")
+            .bind(self.organization())
+            .fetch_one(self.connection())
+            .await?;
+        let owners = self.owners_since(None).await?;
+        let is_new = |since: OffsetDateTime| since > now - JOINED_LATELY;
+        let first = owners.first().map(|(owner, _)| *owner);
+        let first = first.filter(|_| is_new(begun));
+        for (owner, since) in &owners {
+            let counts = !is_new(*since) || [first, maker].contains(&Some(*owner));
+            if counts && self.has_means(*owner, rules).await? {
                 return Ok(self);
             }
         }
@@ -893,7 +927,9 @@ impl Tx<InOrganization> {
         if changes.is_empty() {
             return Ok((self, was));
         }
-        let mut tx = self.leaves_someone_in(by, own.role(), &rules, now).await?;
+        let mut tx = self
+            .leaves_someone_in(by, own.role(), &was.rules, &rules, now)
+            .await?;
         tx.save_rules(&rules).await?;
         tx.record(by.actor(), &Event::SignInRulesChanged { changes })
             .await?;
@@ -1207,7 +1243,7 @@ impl Tx<InOrganization> {
 
     /// What was given of these apps to these people, by who and which app. Asked once for all of them:
     /// asked for each person in turn, a page of 5000 people took longer than a list may take.
-    async fn grants_of(
+    pub(crate) async fn grants_of(
         &mut self,
         people: &[Uuid],
         apps: &[Uuid],

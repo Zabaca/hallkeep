@@ -1,19 +1,25 @@
 //! The audit log. An entry is written in the transaction of what it tells of, so there is
 //! never one without the other: each `record` is on a transaction, and there is no other way.
 
+use std::collections::BTreeMap;
+
 use hallkeep_core::{
     Actor, ApprovalId, Entry as Shown, EntryActor, EntryFilter, EntryId, Event, KeyId, Listed,
-    OrganizationId, Page, Place, PlanId, Word,
+    OrganizationId, Page, Place, PlanId, Thing, Word,
 };
 use serde_json::Value;
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Postgres, QueryBuilder, Row};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::Store;
 use crate::error::{Error, Result};
-use crate::manage::{listed, rows_of};
+use crate::manage::{listed, missing, rows_of};
 use crate::scope::{AsPerson, InOrganization, ROWS_AT_ONCE, System, Tx};
+
+/// How many entries of the log are read in one transaction.
+const READ_AT_ONCE: i32 = 5000;
 
 impl Tx<InOrganization> {
     /// What a plan does is written down all at once in the end, by [`Tx::write_entries`]: a trip to the
@@ -136,43 +142,197 @@ impl Tx<InOrganization> {
         let rows = query.build().fetch_all(self.connection()).await?;
         listed(rows, page.limit, shown)
     }
+
+    pub(crate) async fn entry(&mut self, id: EntryId) -> Result<Shown> {
+        let mut query = QueryBuilder::new(SELECT_ENTRY);
+        query.push("audit_log l WHERE l.organization_id = ");
+        query.push_bind(self.organization()).push(" AND l.id = ");
+        query.push_bind(id.as_uuid());
+        let row = query.build().fetch_optional(self.connection()).await?;
+        shown(&row.ok_or(missing(Thing::Entry))?)
+    }
 }
 
 impl Store {
-    /// Removes the entries whose time is over, in each organization by what it says, and tells how
-    /// many went. Nothing else ever removes one.
+    /// Removes the entries whose time is over, in each organization by what it says, and what was made of them,
+    /// and tells how many went. Nothing else ever removes one. What goes wrong in one organization is told
+    /// after the others had their turn.
     pub async fn remove_old_entries(&self) -> Result<u64> {
         let organizations = self.system(System::Upkeep, |mut tx| async move {
             let all = sqlx::query_scalar("SELECT id FROM organizations ORDER BY id");
             let all: Vec<Uuid> = all.fetch_all(tx.connection()).await?;
             Ok((tx, all))
         });
-        let mut removed = 0;
+        let (mut removed, mut failed) = (0, None);
         for id in organizations.await? {
             let id = OrganizationId::from_uuid(id);
-            loop {
-                let some = self.in_organization(id, |mut tx| async move {
+            let entries = self.in_parts(async || {
+                self.in_organization(id, |mut tx| async move {
                     let some = purge(tx.connection()).await?;
                     Ok((tx, some))
-                });
-                match some.await? {
-                    0 => break,
-                    some => removed += some,
-                }
+                })
+                .await
+            });
+            match entries.await {
+                Ok(some) => removed += some,
+                Err(error) => failed = failed.or(Some(error)),
             }
+            let made_of_them = self.in_parts(async || {
+                self.in_organization(id, |mut tx| async move {
+                    let some = tx.forget_departures().await?;
+                    Ok((tx, some))
+                })
+                .await
+            });
+            failed = failed.or(made_of_them.await.err());
         }
         // What belongs to no organization.
-        loop {
-            let some = self.system(System::Upkeep, |mut tx| async move {
+        let of_nobody = self.in_parts(async || {
+            self.system(System::Upkeep, |mut tx| async move {
                 let some = purge(tx.connection()).await?;
                 Ok((tx, some))
-            });
-            match some.await? {
-                0 => return Ok(removed),
-                some => removed += some,
+            })
+            .await
+        });
+        removed += of_nobody.await?;
+        failed.map_or(Ok(removed), Err)
+    }
+
+    /// Does something again until nothing is left to do, and tells how much it was.
+    async fn in_parts(&self, some: impl AsyncFn() -> Result<u64>) -> Result<u64> {
+        let mut all = 0;
+        loop {
+            match some().await? {
+                0 => return Ok(all),
+                done => all += done,
             }
         }
     }
+
+    /// Reads what there is from before Hallkeep wrote it down by itself, where that is not known yet: what came
+    /// of telling apps that somebody was signed out, and from the log when each person last opened each app. In
+    /// the log it goes on where it was when the program ended.
+    pub async fn read_logs_further(&self) -> Result<()> {
+        let mut failed = self.read_told_before().await.err();
+        let organizations = self.system(System::Upkeep, |mut tx| async move {
+            let all = "SELECT organization_id FROM log_to_read ORDER BY organization_id";
+            let all: Vec<Uuid> = sqlx::query_scalar(all).fetch_all(tx.connection()).await?;
+            Ok((tx, all))
+        });
+        for id in organizations.await? {
+            let read = self.in_parts(async || {
+                self.in_organization(OrganizationId::from_uuid(id), |mut tx| async move {
+                    let is_more: bool = sqlx::query_scalar("SELECT read_log_further($1)")
+                        .bind(READ_AT_ONCE)
+                        .fetch_one(tx.connection())
+                        .await?;
+                    Ok((tx, u64::from(is_more)))
+                })
+                .await
+            });
+            failed = failed.or(read.await.err());
+        }
+        failed.map_or(Ok(()), Err)
+    }
+
+    /// All the work that is done and is kept, once and in parts. Read twice it says the same, so a program that
+    /// ends meanwhile begins again.
+    async fn read_told_before(&self) -> Result<()> {
+        let organizations = self.system(System::Upkeep, |mut tx| async move {
+            let all = "SELECT organization_id FROM told_to_read ORDER BY organization_id";
+            let all: Vec<Uuid> = sqlx::query_scalar(all).fetch_all(tx.connection()).await?;
+            Ok((tx, all))
+        });
+        let organizations = organizations.await?;
+        let mut after = (!organizations.is_empty()).then(Uuid::nil);
+        // The others have their turn when it goes wrong in one.
+        let mut failed: BTreeMap<Uuid, Error> = BTreeMap::new();
+        while let Some(last) = after {
+            let part = self.system(System::Upkeep, |mut tx| async move {
+                let part = told_after(tx.connection(), last).await?;
+                Ok((tx, part))
+            });
+            let (told, more) = part.await?;
+            for (id, told) in &told {
+                let id = *id;
+                let noted =
+                    self.in_organization(OrganizationId::from_uuid(id), |mut tx| async move {
+                        sqlx::query("SELECT note_told_before($1, $2, $3, $4)")
+                            .bind(&told.apps)
+                            .bind(&told.sign_ins)
+                            .bind(&told.done)
+                            .bind(&told.whys)
+                            .execute(tx.connection())
+                            .await?;
+                        Ok((tx, ()))
+                    });
+                if let Err(error) = noted.await {
+                    failed.insert(id, error);
+                }
+            }
+            after = more;
+        }
+        for id in organizations {
+            if failed.contains_key(&id) {
+                continue;
+            }
+            self.in_organization(OrganizationId::from_uuid(id), |mut tx| async move {
+                sqlx::query("DELETE FROM told_to_read WHERE organization_id = $1")
+                    .bind(id)
+                    .execute(tx.connection())
+                    .await?;
+                Ok((tx, ()))
+            })
+            .await?;
+        }
+        failed.into_values().next().map_or(Ok(()), Err)
+    }
+}
+
+/// Of one organization: which app was told of which sign-in, when that was done, and why it was given up if it
+/// was.
+#[derive(Default)]
+struct ToldBefore {
+    apps: Vec<Uuid>,
+    sign_ins: Vec<Uuid>,
+    done: Vec<OffsetDateTime>,
+    whys: Vec<Option<String>>,
+}
+
+/// What came of telling apps, from some of the work after this one, and the last of it. None at the end. Work
+/// that says whose sign-in it is has been noted already.
+async fn told_after(
+    connection: &mut PgConnection,
+    last: Uuid,
+) -> Result<(BTreeMap<Uuid, ToldBefore>, Option<Uuid>)> {
+    let rows = sqlx::query(
+        "SELECT id, key, organization_id, app_id, done_at, last_error, kind = 'tell_signed_out'
+                AND membership_id IS NULL AND num_nulls(organization_id, app_id) = 0 AS is_one
+        FROM jobs WHERE id > $1 AND done_at IS NOT NULL ORDER BY id LIMIT $2",
+    )
+    .bind(last)
+    .bind(READ_AT_ONCE)
+    .fetch_all(connection)
+    .await?;
+    let mut all: BTreeMap<Uuid, ToldBefore> = BTreeMap::new();
+    for row in &rows {
+        if !row.try_get("is_one")? {
+            continue;
+        }
+        // What the work needed is forgotten once it is done, but not what it is called.
+        let key: &str = row.try_get("key")?;
+        let sign_in = key.strip_prefix("signed_out ").map(Uuid::parse_str);
+        let Some(Ok(sign_in)) = sign_in else {
+            continue;
+        };
+        let told = all.entry(row.try_get("organization_id")?).or_default();
+        told.apps.push(row.try_get("app_id")?);
+        told.sign_ins.push(sign_in);
+        told.done.push(row.try_get("done_at")?);
+        told.whys.push(row.try_get("last_error")?);
+    }
+    let last = rows.last().map(|row| row.try_get("id")).transpose()?;
+    Ok((all, last))
 }
 
 /// Removes some of the old entries of the scope that it is in. None when there are no others.
@@ -183,6 +343,11 @@ async fn purge(connection: &mut PgConnection) -> Result<u64> {
     Ok(gone.unsigned_abs())
 }
 
+const SELECT_ENTRY: &str =
+    "SELECT l.id, l.at, l.kind, l.actor, l.actor_id, l.actor_name, l.reference,
+        l.details::text, l.key_id, l.plan_id, l.approval_id
+    FROM ";
+
 /// Only what is asked for is in the query, so that Postgres reads along the index for it, which has the
 /// entries in this order. `before` goes in front, to have the query explained.
 fn select_entries(
@@ -192,11 +357,7 @@ fn select_entries(
     page: Page<EntryId>,
 ) -> QueryBuilder<Postgres> {
     let mut query = QueryBuilder::new(before);
-    query.push(
-        "SELECT l.id, l.at, l.kind, l.actor, l.actor_id, l.actor_name, l.reference,
-            l.details::text, l.key_id, l.plan_id, l.approval_id
-        FROM ",
-    );
+    query.push(SELECT_ENTRY);
     // What names something is found first, and then each entry, never the other way around.
     let (at, id) = if let Some(about) = filter.about {
         query.push(

@@ -15,7 +15,7 @@ You build one ticket, prove it, and open a pull request. The ticket is the spec.
 4. Commit at every working step. An agent can be lost at any moment, and only commits survive.
 5. Run `scripts/check` until it is clean. Then use what you built the way its user would: start the program, call the API, open the page. Tests alone do not show that something works.
 6. Read your own diff once as a hostile reviewer.
-7. Add **Result** to your ticket: what was built, what you measured, what was left and why, and any decision you made that the ticket did not. Push, and open a pull request with `gh pr create --draft`. Wait for CI and fix what fails. Report. When the lead says that it is your turn, `gh pr ready`, which starts the mutants, and wait for those: only one pull request gets them at a time. For a round of fixes make it a draft again (`gh pr ready --undo`) until the last push.
+7. Add **Result** to your ticket: what was built, what you measured, what was left and why, and any decision you made that the ticket did not. Push, and open a pull request with `gh pr create --draft`. Wait for CI and fix what fails. Report. It stays a draft; the lead merges it.
 
 ## Rules
 
@@ -29,7 +29,7 @@ You build one ticket, prove it, and open a pull request. The ticket is the spec.
 - Never print a secret. Never publish, release or spend.
 - One plain command per Bash call: no loops, `$(...)` or heredocs. Write files with the file tools.
 - Wait for your own long commands in the foreground (up to ten minutes a call). You are not woken by a background job.
-- Mutants run in CI. On your machine try only the few lines you doubt: a run that is stopped leaves gigabytes behind in the temporary folder (`cargo-mutants-<worktree>-*.tmp`), so remove those with your worktree's name when you finish.
+- Mutants run each night on `main`, not on your pull request. On your machine try the lines that decide who gets in, and the few that you doubt, and name them in your report: a run that is stopped leaves gigabytes behind in the temporary folder (`cargo-mutants-<worktree>-*.tmp`), so remove those with your worktree's name when you finish.
 - The test Postgres is shared by every worktree on the machine and has 6 GB, in memory (at 2 it filled up on 2026-12-26 and ended everybody's runs). Mutants, floods, repeated runs under load and anything that fills in more than 200 MB get a container of your own (`docker create` as in `scripts/test-postgres`, named `hallkeep-<ticket>-postgres`, with `HALLKEEP_TEST_DATABASE_URL` set to it), removed when you finish. A test that is killed leaves its database behind, and a full server fails everybody's tests, or lets a mutant look caught that nobody judged. A flood of more than 500 connections at once runs with server, Postgres and client in containers on a network of their own: on the Mac itself it uses up the local ports, and then nothing else on it can connect, the owner's own work included.
 - A loop in a test has an end of its own (`for _ in 0..1000`, then a panic), above all one that goes on until something is refused: with its guard broken, by hand or as a mutant, it never ends. On 2026-12-26 such a test took 180 GB and the machine crashed. On a Mac `scripts/guarded` now ends a test above 4 GiB, and the largest while all take more than 30 (`/tmp/hallkeep-memory-guard.log`). Cargo and nextest start it; for a test program that you start yourself, put `scripts/guarded` before it.
 - A `target` folder grows past 20 GB in a day. Once your last push waits only for CI or a review, `rm -rf target` in your worktree: building it again costs less than a full disk.
@@ -38,3 +38,5 @@ You build one ticket, prove it, and open a pull request. The ticket is the spec.
 ## Report
 
 Under 300 words, to whoever started you: branch and pull request; what works now that did not; what you ran to know it, with the numbers; what is weak or left; what you touched outside your files. Say "not checked" where that is so.
+
+When the report has gone to the lead by message, end with one line. The whole report a second time only costs the lead room.

@@ -96,6 +96,7 @@ mod access;
 mod address;
 mod approvals;
 mod audit;
+mod departure;
 mod explain;
 mod front_check;
 mod id;
@@ -113,6 +114,7 @@ mod rules;
 mod session;
 mod signin;
 mod tokens;
+mod touches;
 mod tries;
 mod waiting;
 
@@ -154,6 +156,7 @@ pub use signin::{
 
 pub use address::*;
 pub use approvals::*;
+pub use departure::*;
 pub use explain::*;
 pub use front_check::*;
 pub use invitations::*;
@@ -163,6 +166,7 @@ pub use means::*;
 pub use organization::*;
 pub use plans::*;
 pub use tokens::*;
+pub use touches::{GetIn, JOINED_LATELY, Touches, Weighing, Worse};
 pub use tries::*;
 pub use waiting::*;
 

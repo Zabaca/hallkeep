@@ -6,9 +6,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use hallkeep_core::{
-    Actor, Attempt, Decision, Failure, Invitations, Jobs, JustShown, KeyId, Made, Maker,
-    Management, MemberKnown, NewInvitation, NewKey, NewLink, NewPasskey, Proven, RecoveryNeeds,
-    Role, Sessions, SignInRefusal, SignIns, Try, Whose, Work, decide_access,
+    Actor, Attempt, Decision, Departures, Failure, Invitations, Jobs, JustShown, KeyId, Made,
+    Maker, Management, MemberKnown, NewInvitation, NewKey, NewLink, NewPasskey, Proven,
+    RecoveryNeeds, Role, Sessions, SignInRefusal, SignIns, Try, Whose, Work, decide_access,
     decide_fully_signed_in, decide_inside, decide_key,
 };
 use sqlx::{AssertSqlSafe, Executor};

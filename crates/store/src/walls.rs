@@ -30,6 +30,8 @@ audit_log         | si   | i    | i    |      | operator si, upkeep si
 audit_log_about   | si   | i    | i    |      |
 auth_codes        | su   | siu  | su   |      | find_token s
 created_once      | siud |      |      |      |
+departure_apps    | si   |      |      |      |
+departures        | si   |      |      |      |
 email_codes       |      |      |      |      | sign_in siu
 first_steps       |      |      |      |      | sign_in sid
 front_checks      | siud |      |      |      | find_app s
@@ -44,11 +46,17 @@ kept_hosts        |      |      |      |      | operator sid, upkeep s
 key_apps          | siud |      |      |      |
 key_ring_checks   |      |      |      |      | signing siud
 keys              | siud |      |      |      | find_key s
+known_files       | siud |      |      |      |
+last_opened       | s    |      |      |      |
+last_told         | s    |      |      |      |
 last_turns        |      |      |      |      | jobs siud
+log_to_read       | s    |      |      |      | upkeep s
 mail_settings     | siud |      |      |      | jobs s
 managed           | siud |      |      |      |
 membership_roles  | siud | s    |      |      | operator s
 memberships       | su   | s    | s    | i    | operator s
+named_in_files    | siud |      |      |      |
+named_in_plans    | siud |      |      |      |
 not_told          | siud |      |      |      | jobs s
 oidc_connections  | siud |      |      |      | find_app s
 organizations     | su   | s    |      |      | setup si, operator si, upkeep s
@@ -71,6 +79,7 @@ setup_links       |      |      |      |      | setup siu
 signing_keys      |      |      |      |      | signing siud
 silent_lines      |      |      |      |      | jobs siud
 subjects          | s    | si   | s    |      |
+told_to_read      | sd   |      |      |      | upkeep s
 tries             |      |      |      |      | tries siud
 ";
 
@@ -576,7 +585,10 @@ async fn what_happened_stays_so_on_every_table() {
     )
     .await;
     // Nothing in these ever changes.
-    assert_eq!(without, ["audit_log", "audit_log_about", "subjects"]);
+    assert_eq!(
+        without,
+        ["audit_log", "audit_log_about", "departures", "subjects"]
+    );
 }
 
 #[tokio::test]

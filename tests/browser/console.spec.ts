@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
 import { addPeople, ask, beside, northwind, pictures, title } from "./console.ts";
 import { type Device, expect, type Hallkeep, setUp, test } from "./hallkeep.ts";
 
@@ -656,6 +656,56 @@ test("a server that is away, and one that was updated", async ({
   await page.unroute("**/_assets/AddGroup*");
   await page.getByRole("button", { name: "Load the page again" }).click();
   await expect(page.getByLabel("What people call it")).toBeVisible();
+});
+
+// Firefox and Safari drop what is loading as soon as somebody goes elsewhere, and Chromium when the
+// network changes just then.
+test("whoever leaves while a screen loads gets where they were going", async ({
+  hallkeep,
+  device: _,
+  page,
+  complaints,
+}) => {
+  await setUp(hallkeep, page);
+  await page.clock.install();
+  const part = "**/_assets/Groups-*.js";
+  const apps = `${hallkeep.address}/apps`;
+  const held = new Map<string, Route>();
+  for (const what of [part, apps]) await page.route(what, (route) => void held.set(what, route));
+  const isHeld = (what: string) => expect.poll(() => held.has(what)).toBe(true);
+  const leaves = async () => {
+    await page.getByRole("button", { name: "Robin Vega" }).click();
+    // It waits for the page that it leads to.
+    await page.getByRole("menuitem", { name: "My apps, and signing out" }).click();
+  };
+  const loads: string[] = [];
+  const loses = async () => {
+    const lost = page.waitForEvent("requestfailed", (one) => one.url().includes("/_assets/Groups-"));
+    await held.get(part)?.abort();
+    await lost;
+  };
+
+  await page.goto(`${hallkeep.address}/console`);
+  page.on("request", (one) => {
+    if (one.isNavigationRequest()) loads.push(new URL(one.url()).pathname);
+  });
+  await page.getByRole("link", { name: "Groups", exact: true }).click();
+  await isHeld(part);
+  const left = leaves();
+  await isHeld(apps);
+  await loses();
+  // Nothing comes of it, so they stay, are told, and can go on.
+  await held.get(apps)?.fulfill({ status: 204 });
+  await left;
+  await page.clock.runFor(15_000);
+  await expect(page.getByRole("button", { name: "Load the page again" })).toBeVisible();
+  expect(complaints.splice(0).join()).toContain("A part of the console did not arrive");
+  expect(loads).toEqual(["/apps"]);
+
+  await page.unroute(apps);
+  await page.getByRole("button", { name: "Robin Vega" }).click();
+  await page.getByRole("menuitem", { name: "My apps, and signing out" }).click();
+  await expect(page).toHaveURL(apps);
 });
 
 test("going back and forth with the browser, and with the keyboard", async ({

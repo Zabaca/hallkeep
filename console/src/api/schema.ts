@@ -425,6 +425,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{organization}/audit-log/{entry}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Shows one entry of the audit log.
+         * @description An entry stays as long as the organization keeps its log, and never changes. Needs the permission `read_audit_log`.
+         */
+        get: operations["get_audit_entry"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{organization}/explanation": {
         parameters: {
             query?: never;
@@ -701,6 +721,26 @@ export interface paths {
         patch: operations["change_mail"];
         trace?: never;
     };
+    "/api/v1/organizations/{organization}/mail/failed-letters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lists the letters that did not go out lately, the newest first: to whom, why, and whether each is tried again.
+         * @description These are the letters with invitations, also of those that were accepted or ended since. One that was sent in the end is not among them, and each goes with its invitation, three weeks after its last day. To send one again, send its invitation again. What becomes of a recovery or a code by mail is told to nobody here: it would show what somebody did to sign in. That a mail server took a letter does not say that it arrived. Needs the permission `read`.
+         */
+        get: operations["list_failed_letters"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{organization}/mail/test": {
         parameters: {
             query?: never;
@@ -816,8 +856,8 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Ends a person's place in the organization.
-         * @description They are signed out of its apps, lose their roles, groups and access, and the keys that they made stop working. The answer lists those keys. The last owner cannot leave. To have them back, invite them again: they begin with nothing but what that invitation gives. Needs the permission `manage_people`.
+         * Ends a person's place in the organization, and answers with the report on it.
+         * @description They are signed out of its apps, lose their roles, groups and access, and the keys that they made stop working. Look at `apps` for what is left to do by hand: Hallkeep sees no account inside an app. The report can be read again with "GET .../departure", where it also says whether each app has been told by then. The last owner cannot leave. To have them back, invite them again: they begin with nothing but what that invitation gives. Needs the permission `manage_people`.
          */
         delete: operations["end_membership"];
         options?: never;
@@ -841,6 +881,26 @@ export interface paths {
          * @description This asks the same decision that a sign-in asks, as for someone who has just proven all that the sign-in rules want. What belongs to the person alone is not told here: that whoever runs Hallkeep has disabled them, or how they last signed in. Needs the permission `read`.
          */
         get: operations["what_opens"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization}/people/{person}/departure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Shows the report on a person who left, or with "before" what would end if they did.
+         * @description It was made when they left, and names everything as it was called then. What has become of telling the apps since, and which files still name them, is as it is now. Whoever left twice has the report on the last time. With "before=true" nothing is changed, and it is refused with the same words as "DELETE" would be; that takes the right to manage people. Needs the permission `read_audit_log`.
+         */
+        get: operations["get_departure"];
         put?: never;
         post?: never;
         delete?: never;
@@ -992,9 +1052,29 @@ export interface paths {
         head?: never;
         /**
          * Changes what is sent of the sign-in rules, and leaves the rest as it is.
-         * @description They count at once, also for those who are signed in: whoever does not meet them has to sign in again. Rules that nobody can meet are refused, and so are rules that would shut out whoever sends this or every owner. The version is that of the organization. Needs the permission `change_organization`.
+         * @description They count at once, also for those who are signed in: whoever does not meet them has to sign in again. Rules that nobody can meet are refused, and so are rules that would shut out whoever sends this or every owner. An owner who joined or came back within the last seven days does not count there, unless they send this themselves, signed in, or are the first owner of an organization that is as new: otherwise the refusal would tell what somebody new has set up. The version is that of the organization. Needs the permission `change_organization`.
          */
         patch: operations["change_rules"];
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization}/rules/touches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Says whom a change of the sign-in rules would touch, in counts, and changes nothing.
+         * @description Send what you would send to change them. What would be refused then is refused here in the same words. Who it is that a count speaks of is never told: what somebody has set up is theirs. How many are signed in and would have to sign in again is not told either: it would show when somebody did. Ask again just before the change, since people come, go and set things up meanwhile. Needs the permission `change_organization`.
+         */
+        post: operations["weigh_rules"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
 }
@@ -1069,6 +1149,12 @@ export interface components {
              */
             role?: string;
         };
+        /**
+         * @description More of these will come. Take one that you do not know for a reason to look in the app.
+         * @example by_hand
+         * @enum {string}
+         */
+        AccountLeft: "by_hand";
         /** @description Who did something. */
         Actor: {
             /**
@@ -1208,6 +1294,38 @@ export interface components {
             /** @description What is still to be done, or to be known. */
             notes: components["schemas"]["Note"][];
             settings: components["schemas"]["Settings"];
+        };
+        /** @description An app of somebody who left. */
+        AppLeftShown: components["schemas"]["Short"] & {
+            /** @description Each access that they had. Empty when it was taken from them before, unless `unread` has `access`. */
+            access: components["schemas"]["AccessThrough"][];
+            /** @description What becomes of their account inside the app. */
+            account: components["schemas"]["AccountLeft"];
+            /**
+             * @description Whether a proxy asks Hallkeep about each request to the app. Then it turns them away at the next one,
+             *     whatever `sign_ins` says. Null when `unread` has `sign_ins`.
+             * @example false
+             */
+            front_check: boolean | null;
+            /**
+             * @description Whether the app was open to this organization. If not, it is called what it was called when they last
+             *     opened it. Null when `unread` has `access`.
+             * @example true
+             */
+            is_here: boolean | null;
+            /**
+             * Format: date-time
+             * @description When they last signed in to it from here. Null when the log has no sign-in since `log_since`,
+             *     or when `unread` has `apps_opened`.
+             * @example 2027-01-08T09:30:00Z
+             */
+            last_opened_at: string | null;
+            /**
+             * @description Where people start it.
+             * @example https://wiki.example.com
+             */
+            launch_address: string | null;
+            sign_ins: components["schemas"]["SignInsShown"];
         };
         /** @description An app, with how signing in to it goes. */
         AppListed: components["schemas"]["App"] & {
@@ -1668,7 +1786,72 @@ export interface components {
          * @description Every code there is. A code never changes, so programs decide by it and not by the words.
          * @enum {string}
          */
-        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "key_maker_gone" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "own_recovery" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "already_member" | "already_invited" | "invitation_accepted" | "too_many_invitations" | "too_many_letters" | "no_mail_server" | "no_own_mail_server" | "password_needed_again" | "external_id_taken" | "already_has_role" | "role_not_held" | "too_many_exports" | "log_shortened_by_owner" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "opening_not_found" | "several_apps" | "front_check_not_found" | "front_check_exists" | "host_taken" | "too_many_app_roles" | "file_wrong" | "file_too_long" | "file_not_toml" | "setting_unknown" | "setting_missing" | "named_twice" | "secret_in_file" | "secret_not_sent" | "other_organization" | "several_people" | "owner_by_address" | "owner_came_back" | "group_goes" | "set_by_another_file" | "nothing_to_rename" | "never_changes" | "plan_applied" | "plan_outdated" | "plan_too_long" | "plan_too_large" | "plans_busy";
+        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "key_maker_gone" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "own_recovery" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "entry_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "departure_not_found" | "departure_not_written" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "already_member" | "already_invited" | "invitation_accepted" | "too_many_invitations" | "too_many_letters" | "no_mail_server" | "no_own_mail_server" | "password_needed_again" | "external_id_taken" | "already_has_role" | "role_not_held" | "too_many_exports" | "log_shortened_by_owner" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "opening_not_found" | "several_apps" | "front_check_not_found" | "front_check_exists" | "host_taken" | "too_many_app_roles" | "file_wrong" | "file_too_long" | "file_not_toml" | "setting_unknown" | "setting_missing" | "named_twice" | "secret_in_file" | "secret_not_sent" | "other_organization" | "several_people" | "owner_by_address" | "owner_came_back" | "group_goes" | "set_by_another_file" | "nothing_to_rename" | "never_changes" | "plan_applied" | "plan_outdated" | "plan_too_long" | "plan_too_large" | "plans_busy";
+        /** @description The report on somebody who left, or on what would end if they did. */
+        Departure: {
+            /** @description Every app that they could open, or that they opened as far as the audit log goes. Never a page of them. */
+            apps: components["schemas"]["AppLeftShown"][];
+            /**
+             * Format: date-time
+             * @description When they left. Null before that.
+             * @example 2027-01-10T14:03:11Z
+             */
+            at: string | null;
+            by: components["schemas"]["Actor"] | null;
+            /** @description The configuration files that name them. */
+            files: components["schemas"]["FileNames"][];
+            /**
+             * @description The files that set something here and of which no plan was applied since Hallkeep keeps whom they name.
+             *     Look in each. While there is one, `unread` has `files`.
+             * @example []
+             */
+            files_unknown: string[];
+            groups: components["schemas"]["Short"][];
+            /**
+             * @description The open invitations that they sent, themselves or with a key of theirs. They do nothing until somebody
+             *     sends them again.
+             */
+            invitations: components["schemas"]["InvitationLeft"][];
+            /**
+             * Format: date-time
+             * @description How long the report can be read: as long as the audit log is kept. Null before they left. Null as well
+             *     when it could not be written down as they left: then this answer is the only one, so keep it.
+             * @example 2028-01-10T14:03:11Z
+             */
+            kept_until: string | null;
+            /** @description The keys that they made, or that were made with one of those, and that work no more. */
+            keys: components["schemas"]["KeyLeft"][];
+            /**
+             * Format: date-time
+             * @description From when on every sign-in to an app is known here. What they opened before that does not show. It is
+             *     when the audit log begins. While `unread` has `apps_opened`, it is how far back the log has been read by
+             *     now, and null when it could not be read at all.
+             * @example 2026-01-10T00:00:00Z
+             */
+            log_since: string | null;
+            person: components["schemas"]["PersonLeft"];
+            /** @description What they were inside Hallkeep. Empty for a member. */
+            roles: components["schemas"]["Role"][];
+            /**
+             * @description Whether the key that you ask with is one of them. It is known also when `unread` has `keys`.
+             * @example false
+             */
+            stops_your_key: boolean;
+            /**
+             * Format: date-time
+             * @description An app that checks tokens by itself may accept theirs until then. Null before they left.
+             * @example 2027-01-10T14:08:11Z
+             */
+            tokens_until: string | null;
+            /** @description What is not known, and is missing here. Empty when the report is complete. */
+            unread: components["schemas"]["DeparturePart"][];
+        };
+        /**
+         * @description A part of the report.
+         * @example apps_opened
+         * @enum {string}
+         */
+        DeparturePart: "apps_opened" | "access" | "sign_ins" | "keys" | "invitations" | "files";
         /** @description What a plan means for the people who can open an app. */
         EffectShown: {
             /**
@@ -1753,6 +1936,65 @@ export interface components {
              */
             text: string;
         };
+        /** @description A letter that did not go out the last time that it was tried. */
+        FailedLetter: {
+            /** @example robin@example.com */
+            address: string;
+            /**
+             * Format: date-time
+             * @description When. Null when it is not, and when it waits for the mail server to answer at all, which is asked
+             *     again every quarter of an hour at least.
+             * @example 2027-01-10T10:30:00Z
+             */
+            again_at: string | null;
+            /**
+             * Format: date-time
+             * @description When it was given up. Null while it is tried again.
+             * @example null
+             */
+            given_up_at: string | null;
+            /**
+             * Format: uuid
+             * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+             */
+            id: string;
+            /**
+             * Format: uuid
+             * @description The invitation whose link it brings.
+             * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5f
+             */
+            invitation: string;
+            /**
+             * @description Whether it is tried again by itself.
+             * @example true
+             */
+            is_tried_again: boolean;
+            /**
+             * @description Null when the invitation names nobody.
+             * @example Robin Vega
+             */
+            name: string | null;
+            /**
+             * @description What went wrong the last time, with what to do about it. What the organization's own mail server
+             *     answered is in its words.
+             * @example The mail server answered 550: no such mailbox.
+             */
+            why: string;
+            /**
+             * Format: date-time
+             * @example 2027-01-10T09:30:00Z
+             */
+            written_at: string;
+        };
+        /** @description Part of a list. */
+        FailedLetterList: {
+            items: components["schemas"]["FailedLetter"][];
+            /**
+             * @description Send this as `after`, just as it is, to go on. Null when there is nothing after these.
+             * @example null
+             */
+            next: string | null;
+        };
         /** @description One thing that is wrong with what was sent. */
         Fault: {
             code: components["schemas"]["Code"];
@@ -1776,6 +2018,23 @@ export interface components {
              * @description In a configuration file, the line where it stands, counted from 1.
              */
             line?: number;
+        };
+        /** @description A configuration file that names them. */
+        FileNames: {
+            /** @example hallkeep.toml */
+            file: string;
+            /**
+             * @description Whether the plan of it that was applied last names them. Then the next plan is refused as a whole until
+             *     they are out of it. If not, a text of it names them that was planned since and not applied.
+             * @example true
+             */
+            in_effect: boolean;
+            /**
+             * Format: date-time
+             * @description When a text that names them was last planned, if none is in effect. Null if one is.
+             * @example null
+             */
+            planned_at: string | null;
         };
         FillIn: {
             /**
@@ -2001,6 +2260,16 @@ export interface components {
              */
             why: string | null;
         };
+        /** @description An invitation that does nothing until it is sent again. */
+        InvitationLeft: {
+            /** @example sam@example.com */
+            address: string;
+            /**
+             * Format: uuid
+             * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+             */
+            id: string;
+        };
         /**
          * @description Part of a list that is sorted by name, without regard to capitals or to marks on letters, and then by
          *     address.
@@ -2068,6 +2337,20 @@ export interface components {
             made_by: components["schemas"]["Actor"];
             role: components["schemas"]["Role"];
             state: components["schemas"]["KeyState"];
+        };
+        /** @description A key that works no more. */
+        KeyLeft: {
+            agent: components["schemas"]["Who"];
+            /**
+             * Format: uuid
+             * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+             */
+            id: string;
+            /**
+             * @description Whether you ask with this one. Then it is the last that you do with it.
+             * @example false
+             */
+            is_yours: boolean;
         };
         /** @description Part of a list. */
         KeyList: {
@@ -2526,6 +2809,11 @@ export interface components {
             id: string;
             /** @example northwind */
             name: string;
+            /**
+             * @description The configuration file that sets these. Null when none does.
+             * @example hallkeep.toml
+             */
+            set_by_file: string | null;
             /** @example Northwind Dental */
             title: string;
             /**
@@ -2560,6 +2848,34 @@ export interface components {
          * @enum {string}
          */
         Outcome: "opened" | "stopped" | "would_open" | "would_stop";
+        /** @description How many people get in by some rules. Each who did not join lately is in one of these four. */
+        PeopleByRules: {
+            /**
+             * Format: int64
+             * @description They get in, and have to set up something else first, such as a passkey.
+             * @example 1
+             */
+            another_way: number;
+            /**
+             * Format: int64
+             * @description Nothing that they have gets them in, so they need a recovery. Without a mail server that includes
+             *     whoever has a password alone and is asked for a second step: they could show nothing else.
+             * @example 3
+             */
+            no_way: number;
+            /**
+             * Format: int64
+             * @description They have what the rules want.
+             * @example 32
+             */
+            ready: number;
+            /**
+             * Format: int64
+             * @description They get in, and are asked to set up a second step first.
+             * @example 4
+             */
+            second_step: number;
+        };
         /** @description Some people. */
         PeopleShown: {
             /** @example 1 */
@@ -2569,6 +2885,30 @@ export interface components {
              *     apps, and `count` is more than there are here.
              */
             who: components["schemas"]["WhoShown"][];
+        };
+        /**
+         * @description How many people get in less easily by the new rules than by those of now. Each is in one of these, by
+         *     where they would stand then.
+         */
+        PeopleWorseOff: {
+            /**
+             * Format: int64
+             * @description They would have to set up something else first, such as a passkey.
+             * @example 0
+             */
+            another_way: number;
+            /**
+             * Format: int64
+             * @description They would not get in any more, and need a recovery.
+             * @example 0
+             */
+            no_way: number;
+            /**
+             * Format: int64
+             * @description They would be asked to set up a second step.
+             * @example 4
+             */
+            second_step: number;
         };
         /** @description A person, as this organization knows them. */
         Person: {
@@ -2626,6 +2966,34 @@ export interface components {
              */
             at: string;
             by: components["schemas"]["Actor"];
+        };
+        /** @description Whoever left, as the organization knew them. */
+        PersonLeft: {
+            /** @example robin@example.com */
+            address: string;
+            /**
+             * Format: date-time
+             * @description When they came back, if they had left before and belong here now. Null otherwise.
+             * @example null
+             */
+            back_since: string | null;
+            /**
+             * Format: uuid
+             * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+             */
+            id: string;
+            /**
+             * @description Whether they belong here now. Of somebody who came back, the rest is about the time before.
+             * @example false
+             */
+            is_here: boolean;
+            /**
+             * @description Whether it is you who asks. Then what ends is your own.
+             * @example false
+             */
+            is_you: boolean;
+            /** @example Robin Vega */
+            name: string;
         };
         /**
          * @description Part of a list that is sorted by name, without regard to capitals or to marks on letters, and then by
@@ -2988,6 +3356,27 @@ export interface components {
             methods?: components["schemas"]["SignInMethod"][];
             second_step?: boolean;
         };
+        /** @description Whom a change of the sign-in rules would touch. */
+        RulesTouches: {
+            /**
+             * Format: int64
+             * @description Of them, who joined or came back within the last seven days. They are in none of the other counts,
+             *     since what somebody new has set up would tell whether they were here before.
+             * @example 2
+             */
+            joined_lately: number;
+            /** @description By the rules as they are now. */
+            now: components["schemas"]["PeopleByRules"];
+            /**
+             * Format: int64
+             * @description All who belong to the organization.
+             * @example 42
+             */
+            people: number;
+            /** @description By the rules as they would be. */
+            then: components["schemas"]["PeopleByRules"];
+            worse: components["schemas"]["PeopleWorseOff"];
+        };
         /** @description A setting that changes. A secret is never among them. */
         SettingShown: {
             /** @example title */
@@ -3123,6 +3512,11 @@ export interface components {
              */
             second_step: boolean;
             /**
+             * @description The configuration file that sets these. Null when none does.
+             * @example hallkeep.toml
+             */
+            set_by_file: string | null;
+            /**
              * Format: int64
              * @description That of the organization, which goes up with each change of its settings too.
              * @example 1
@@ -3135,6 +3529,26 @@ export interface components {
             state: components["schemas"]["State"];
             step: components["schemas"]["StepName"];
         };
+        /** @description What became of the person's sign-ins to an app, and of nobody else's. */
+        SignInsShown: {
+            /**
+             * Format: date-time
+             * @description When the app was told, or when telling it was given up.
+             * @example 2027-01-10T14:03:14Z
+             */
+            at: string | null;
+            state: components["schemas"]["SignInsState"];
+            /**
+             * @description Why the app could not be told, so far or for good.
+             * @example null
+             */
+            why: string | null;
+        };
+        /**
+         * @example told
+         * @enum {string}
+         */
+        SignInsState: "unknown" | "none" | "open" | "ended" | "telling" | "told" | "not_told";
         /**
          * @example done
          * @enum {string}
@@ -3230,12 +3644,15 @@ export interface components {
          *     | `access_not_found` | 404 | There is no such access here |
          *     | `key_not_found` | 404 | There is no such key here |
          *     | `invitation_not_found` | 404 | There is no such invitation here |
+         *     | `entry_not_found` | 404 | There is no such entry here |
          *     | `role_not_found` | 404 | The app has no such role |
          *     | `offer_not_found` | 404 | There is no such offer here |
          *     | `plan_not_found` | 404 | There is no such plan here |
          *     | `agent_not_found` | 404 | There is no such agent here |
          *     | `approval_not_found` | 404 | There is no such approval here |
          *     | `sign_in_not_found` | 404 | There is no such sign-in here |
+         *     | `departure_not_found` | 404 | There is no report on them |
+         *     | `departure_not_written` | 404 | The report on them was not written |
          *     | `content_type_wrong` | 415 | The body has to be JSON |
          *     | `body_too_long` | 413 | The body is too long |
          *     | `body_unreadable` | 400 | The body is not JSON |
@@ -3281,7 +3698,7 @@ export interface components {
          *     | `rules_nobody_meets` | 422 | Nobody could sign in by these rules |
          *     | `rules_unreadable` | 409 | The stored rules cannot be read |
          *     | `rules_shut_out_maker` | 409 | These rules would shut out whoever makes them |
-         *     | `rules_shut_out_owners` | 409 | These rules would shut out every owner |
+         *     | `rules_shut_out_owners` | 409 | These rules would shut out every owner who counts |
          *     | `rules_first` | 409 | The sign-in rules have to be mended first |
          *     | `nobody_to_offer` | 422 | There is no organization with this id |
          *     | `already_offered` | 409 | The app was offered before |
@@ -3434,6 +3851,7 @@ export interface operations {
                      *       "created_at": "2027-01-10T09:30:00Z",
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "name": "northwind",
+                     *       "set_by_file": "hallkeep.toml",
                      *       "title": "Northwind Dental",
                      *       "version": 1
                      *     }
@@ -3489,6 +3907,7 @@ export interface operations {
                      *       "created_at": "2027-01-10T09:30:00Z",
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "name": "northwind",
+                     *       "set_by_file": "hallkeep.toml",
                      *       "title": "Northwind Dental",
                      *       "version": 1
                      *     }
@@ -5548,6 +5967,56 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    get_audit_entry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The entry's id, from the audit log. */
+                entry: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "actor": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5f",
+                     *         "kind": "agent",
+                     *         "name": "deploy-agent"
+                     *       },
+                     *       "approval": null,
+                     *       "at": "2027-01-10T09:30:00Z",
+                     *       "details": {
+                     *         "app": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d60",
+                     *           "name": "grafana-prod",
+                     *           "title": "Grafana"
+                     *         }
+                     *       },
+                     *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *       "kind": "app_added",
+                     *       "plan": null,
+                     *       "reference": null,
+                     *       "sentence": "deploy-agent added the app Grafana."
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AuditEntry"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
     explain_sign_in: {
         parameters: {
             query?: {
@@ -6948,6 +7417,59 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    list_failed_letters: {
+        parameters: {
+            query?: {
+                /**
+                 * @description How many to give, from 1 to 200. Without it, 50.
+                 * @example 50
+                 */
+                limit?: number;
+                /**
+                 * @description Where to go on: `next` of the answer before, just as it is. Without it, the list begins at its beginning.
+                 * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+                 */
+                after?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "address": "robin@example.com",
+                     *           "again_at": "2027-01-10T10:30:00Z",
+                     *           "given_up_at": null,
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "invitation": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5f",
+                     *           "is_tried_again": true,
+                     *           "name": "Robin Vega",
+                     *           "why": "The mail server answered 550: no such mailbox.",
+                     *           "written_at": "2027-01-10T09:30:00Z"
+                     *         }
+                     *       ],
+                     *       "next": null
+                     *     }
+                     */
+                    "application/json": components["schemas"]["FailedLetterList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
     test_mail: {
         parameters: {
             query?: never;
@@ -7298,17 +7820,48 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "address": "robin@example.com",
-                     *       "changed": {
-                     *         "at": "2027-01-10T09:30:00Z",
-                     *         "by": {
+                     *       "apps": [
+                     *         {
+                     *           "access": [
+                     *             {
+                     *               "group": {
+                     *                 "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *                 "name": "staff",
+                     *                 "title": "Staff"
+                     *               },
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "role": null
+                     *             }
+                     *           ],
+                     *           "account": "by_hand",
+                     *           "front_check": false,
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                     *           "kind": "agent",
-                     *           "name": "deploy-agent"
+                     *           "is_here": true,
+                     *           "last_opened_at": "2027-01-08T09:30:00Z",
+                     *           "launch_address": "https://wiki.example.com",
+                     *           "name": "staff",
+                     *           "sign_ins": {
+                     *             "at": "2027-01-10T14:03:14Z",
+                     *             "state": "told",
+                     *             "why": null
+                     *           },
+                     *           "title": "Staff"
                      *         }
+                     *       ],
+                     *       "at": "2027-01-10T14:03:11Z",
+                     *       "by": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "kind": "agent",
+                     *         "name": "deploy-agent"
                      *       },
-                     *       "ended_at": null,
-                     *       "external_id": "e-1042",
+                     *       "files": [
+                     *         {
+                     *           "file": "hallkeep.toml",
+                     *           "in_effect": true,
+                     *           "planned_at": null
+                     *         }
+                     *       ],
+                     *       "files_unknown": [],
                      *       "groups": [
                      *         {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -7316,8 +7869,13 @@ export interface operations {
                      *           "title": "Staff"
                      *         }
                      *       ],
-                     *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                     *       "joined_at": "2027-01-10T09:30:00Z",
+                     *       "invitations": [
+                     *         {
+                     *           "address": "sam@example.com",
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                     *         }
+                     *       ],
+                     *       "kept_until": "2028-01-10T14:03:11Z",
                      *       "keys": [
                      *         {
                      *           "agent": {
@@ -7325,17 +7883,29 @@ export interface operations {
                      *             "name": "Robin Vega"
                      *           },
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                     *           "role": "admin"
+                     *           "is_yours": false
                      *         }
                      *       ],
-                     *       "name": "Robin Vega",
+                     *       "log_since": "2026-01-10T00:00:00Z",
+                     *       "person": {
+                     *         "address": "robin@example.com",
+                     *         "back_since": null,
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "is_here": false,
+                     *         "is_you": false,
+                     *         "name": "Robin Vega"
+                     *       },
                      *       "roles": [
                      *         "admin"
                      *       ],
-                     *       "version": 1
+                     *       "stops_your_key": false,
+                     *       "tokens_until": "2027-01-10T14:08:11Z",
+                     *       "unread": [
+                     *         "apps_opened"
+                     *       ]
                      *     }
                      */
-                    "application/json": components["schemas"]["PersonLowered"];
+                    "application/json": components["schemas"]["Departure"];
                 };
             };
             default: components["responses"]["Problem"];
@@ -7499,6 +8069,125 @@ export interface operations {
                      *     }
                      */
                     "application/json": components["schemas"]["AppOpeningList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    get_departure: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Send true for what would end if they left now.
+                 * @example true
+                 */
+                before?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The person's id, from the list of people. */
+                person: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "apps": [
+                     *         {
+                     *           "access": [
+                     *             {
+                     *               "group": {
+                     *                 "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *                 "name": "staff",
+                     *                 "title": "Staff"
+                     *               },
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "role": null
+                     *             }
+                     *           ],
+                     *           "account": "by_hand",
+                     *           "front_check": false,
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "is_here": true,
+                     *           "last_opened_at": "2027-01-08T09:30:00Z",
+                     *           "launch_address": "https://wiki.example.com",
+                     *           "name": "staff",
+                     *           "sign_ins": {
+                     *             "at": "2027-01-10T14:03:14Z",
+                     *             "state": "told",
+                     *             "why": null
+                     *           },
+                     *           "title": "Staff"
+                     *         }
+                     *       ],
+                     *       "at": "2027-01-10T14:03:11Z",
+                     *       "by": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "kind": "agent",
+                     *         "name": "deploy-agent"
+                     *       },
+                     *       "files": [
+                     *         {
+                     *           "file": "hallkeep.toml",
+                     *           "in_effect": true,
+                     *           "planned_at": null
+                     *         }
+                     *       ],
+                     *       "files_unknown": [],
+                     *       "groups": [
+                     *         {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "staff",
+                     *           "title": "Staff"
+                     *         }
+                     *       ],
+                     *       "invitations": [
+                     *         {
+                     *           "address": "sam@example.com",
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                     *         }
+                     *       ],
+                     *       "kept_until": "2028-01-10T14:03:11Z",
+                     *       "keys": [
+                     *         {
+                     *           "agent": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "is_yours": false
+                     *         }
+                     *       ],
+                     *       "log_since": "2026-01-10T00:00:00Z",
+                     *       "person": {
+                     *         "address": "robin@example.com",
+                     *         "back_since": null,
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "is_here": false,
+                     *         "is_you": false,
+                     *         "name": "Robin Vega"
+                     *       },
+                     *       "roles": [
+                     *         "admin"
+                     *       ],
+                     *       "stops_your_key": false,
+                     *       "tokens_until": "2027-01-10T14:08:11Z",
+                     *       "unread": [
+                     *         "apps_opened"
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Departure"];
                 };
             };
             default: components["responses"]["Problem"];
@@ -8175,6 +8864,7 @@ export interface operations {
                      *         }
                      *       ],
                      *       "second_step": true,
+                     *       "set_by_file": "hallkeep.toml",
                      *       "version": 1
                      *     }
                      */
@@ -8240,10 +8930,76 @@ export interface operations {
                      *         }
                      *       ],
                      *       "second_step": true,
+                     *       "set_by_file": "hallkeep.toml",
                      *       "version": 1
                      *     }
                      */
                     "application/json": components["schemas"]["SignInRules"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    weigh_rules: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @example "3"
+                 */
+                "If-Match"?: string;
+            };
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "longest_hours": 24,
+                 *       "methods": [
+                 *         "passkey"
+                 *       ]
+                 *     }
+                 */
+                "application/json": components["schemas"]["RulesToChange"];
+            };
+        };
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "joined_lately": 2,
+                     *       "now": {
+                     *         "another_way": 1,
+                     *         "no_way": 3,
+                     *         "ready": 32,
+                     *         "second_step": 4
+                     *       },
+                     *       "people": 42,
+                     *       "then": {
+                     *         "another_way": 1,
+                     *         "no_way": 3,
+                     *         "ready": 32,
+                     *         "second_step": 4
+                     *       },
+                     *       "worse": {
+                     *         "another_way": 0,
+                     *         "no_way": 0,
+                     *         "second_step": 4
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["RulesTouches"];
                 };
             };
             default: components["responses"]["Problem"];

@@ -11,7 +11,7 @@ use crate::manage::Setter;
 use crate::{
     AccessId, Acting, AppId, Change, Group, GroupId, KeyLowered, Listed, Made, Member,
     MembershipId, Mention, Method, Missing, Named, OfferId, Once, OrganizationId, Page, Reason,
-    Ref, Role, RoleId, Rules, RulesFault, SessionRow, Storage, Words,
+    Ref, Role, RoleId, Rules, RulesFault, SessionRow, Storage, Touches, Words,
 };
 
 /// How long the audit log is kept, in days: what an organization may choose.
@@ -196,7 +196,7 @@ impl AppRole {
 }
 
 /// One time that access was given, as one of the people it reaches has it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Given {
     pub id: AccessId,
     /// The group they have it through. None when it was given to them.
@@ -286,6 +286,16 @@ pub trait Organizations: Storage {
         change: &RulesChange,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<RulesNow, Self::Error>> + Send;
+
+    /// Whom a change of the rules would touch, in counts. It changes nothing, and is refused as
+    /// [`Organizations::change_rules`] is.
+    fn weigh_rules(
+        &self,
+        by: &Acting,
+        version: Option<i64>,
+        change: &RulesChange,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Touches, Self::Error>> + Send;
 
     fn change_group(
         &self,

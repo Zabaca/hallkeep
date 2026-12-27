@@ -577,6 +577,7 @@ async fn side(
     for one in [&admin, &ordinary, &shared, &ended] {
         sign_in(db, &place, one).await;
     }
+    let left = Uuid::now_v7();
     // With what the job does that this queues.
     for sql in [
         "UPDATE memberships SET ended_at = now() WHERE id = $1",
@@ -584,6 +585,23 @@ async fn side(
         "DELETE FROM jobs WHERE kind = 'end_sign_ins_to_app' AND $1::uuid IS NOT NULL",
     ] {
         insert(db, sqlx::query(sql).bind(ended.membership.as_uuid())).await;
+    }
+
+    for sql in [
+        "INSERT INTO departures (id, organization_id, membership_id, at, report) VALUES ($1, $2, $3, now(), '{}')",
+        "INSERT INTO departure_apps (organization_id, departure_id, app_id) VALUES ($2, $3, $1)",
+    ] {
+        let of = if sql.contains("_apps") {
+            app.as_uuid()
+        } else {
+            left
+        };
+        let to = if sql.contains("_apps") {
+            left
+        } else {
+            ended.membership.as_uuid()
+        };
+        insert(db, sqlx::query(sql).bind(of).bind(id).bind(to)).await;
     }
 
     // Proven by a login of this organization's own, which counts nowhere else.
@@ -650,6 +668,13 @@ async fn side(
         "INSERT INTO managed (organization_id, kind, object_id, file) VALUES ($1, 'app', $2, 'main')",
         "INSERT INTO approvals (id, organization_id, agent_id, key_id, kind, change, expires_at) VALUES (gen_random_uuid(), $1, $3, $4, 'key_made', '{}', now() + interval '1 day')",
         "INSERT INTO key_apps (organization_id, key_id, app_id) VALUES ($1, $4, $2)",
+        "INSERT INTO known_files (organization_id, file) VALUES ($1, 'main')",
+        "INSERT INTO named_in_files (organization_id, file, membership_id) VALUES ($1, 'main', $7)",
+        "INSERT INTO named_in_plans (organization_id, file, membership_id, planned_at) VALUES ($1, 'main', $7, '2026-01-01')",
+        "INSERT INTO told_to_read (organization_id) VALUES ($1)",
+        "INSERT INTO last_told (organization_id, membership_id, app_id, told_at) VALUES ($1, $7, $2, now())",
+        "INSERT INTO log_to_read (organization_id, known_since) VALUES ($1, '2026-01-01')",
+        "INSERT INTO last_opened (organization_id, membership_id, app_id, at, name, title) VALUES ($1, $7, $2, now(), 'wiki', 'Wiki')",
         "INSERT INTO apps_that_worked (organization_id, app_id) VALUES ($1, $2)",
         "INSERT INTO not_told (organization_id, app_id, app, job_id, why, since, given_up_at, count) VALUES ($1, gen_random_uuid(), '{\"id\": \"00000000-0000-0000-0000-000000000001\", \"name\": \"gone\", \"title\": \"Gone\"}', gen_random_uuid(), 'It is silent.', now(), 'infinity', 1)",
     ] {

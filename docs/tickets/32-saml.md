@@ -6,6 +6,10 @@
 
 **Owns:** `crates/saml`, its modules in `store`, `api` and `console`; new rows in `docs/refusals.md`.
 
+## 32a, ahead of 31
+
+The crate alone, since it needs nothing of the others: reading a request, making and signing an answer, our metadata, reading the app's metadata, every duty of ADR 0009, with its fuzzing and `xmlsec1` in CI. No database, no pages, no route: what the rest has to give it is an argument. 31 then finds a crate that works, and this ticket goes on with storing, pages and whole sign-ins.
+
 ## Build
 
 - **Signing in** started by the app (redirect and POST) and started from my apps, through `decide_access` like every other way. The answer goes only to a registered address, never to the one in the request unless it is that one.

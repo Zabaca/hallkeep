@@ -165,9 +165,12 @@ impl Role {
     }
 
     /// For a transaction, whatever the connection was left with.
+    ///
+    /// Every statement here is short, and to compile one takes most of a second. Postgres does that when it
+    /// counts on a long one, which an old count is enough for.
     pub(crate) fn set_local(self) -> String {
         format!(
-            "SET LOCAL ROLE {}; SET LOCAL search_path = hallkeep, pg_temp",
+            "SET LOCAL ROLE {}; SET LOCAL search_path = hallkeep, pg_temp; SET LOCAL jit = off",
             self.name()
         )
     }
@@ -617,15 +620,16 @@ async fn bring_up_to_date(
         .await
         .map_err(refused)?;
     let looks = !done.iter().any(|(version, _)| *version == PLAIN_ADDRESSES);
+    keep_tidying_away(connection).await.map_err(refused)?;
+    let mut first = Vec::new();
     for tried in 1.. {
         // Undone as a whole, it holds none of the tables any more, and still the lock of `prepare`.
         let mut part = connection.begin().await.map_err(refused)?;
         let limits = limits(GIVES_WAY_AFTER, SETUP_IDLE);
         part.execute(AssertSqlSafe(limits)).await.map_err(refused)?;
-        // This too takes tables that somebody who signs in may have.
-        let found = match looks {
-            true => addresses_to_change(&mut part).await,
-            false => Ok(String::new()),
+        let found = match take_tables(&mut part, &mut first).await {
+            Ok(()) if looks => addresses_to_change(&mut part).await,
+            taken => taken.map(|()| String::new()),
         };
         let ran = match found {
             Ok(changes) if changes.is_empty() => migrations.run(&mut *part).await,
@@ -657,6 +661,63 @@ async fn bring_up_to_date(
         .map_err(refused)?;
     give_rights(connection, role).await.map_err(refused)?;
     Ok(wanted.len().saturating_sub(done.len()))
+}
+
+/// Postgres tidies a large table for minutes, and nothing can change one meanwhile. It stops for whoever has
+/// waited a second, which [`GIVES_WAY_AFTER`] does not. This lock waits that long, nobody who reads or writes
+/// waits for it, and as long as it is held no more tidying begins.
+async fn keep_tidying_away(connection: &mut PgConnection) -> Result<(), sqlx::Error> {
+    let take = "DO $$ DECLARE one name; BEGIN
+        FOR one IN SELECT relname FROM pg_class
+            WHERE relnamespace = 'hallkeep'::regnamespace AND relkind = 'r' ORDER BY relname
+        LOOP
+            EXECUTE format('LOCK TABLE hallkeep.%I IN SHARE UPDATE EXCLUSIVE MODE', one);
+        END LOOP;
+    END $$";
+    connection.execute(take).await.map(|_| ())
+}
+
+/// Takes every table there is before anything is done, so that a migration never waits for one while it has
+/// changed another. All of it takes no longer than [`GIVES_WAY_AFTER`], or is given back.
+///
+/// Postgres takes them one by one, and those who sign in at another copy do it in an order of their own. Whoever
+/// has one that is still to come and wants one that is taken here stands still, and so does this. So the one that
+/// it was given up for is noted in `first` and is the first to be taken the next time: then they wait there
+/// before they have anything.
+async fn take_tables(
+    connection: &mut PgConnection,
+    first: &mut Vec<String>,
+) -> Result<(), sqlx::Error> {
+    let order: Vec<_> = first.iter().map(|table| in_plain_sql(table)).collect();
+    let take = format!(
+        "DO $$ DECLARE
+            taken name;
+            until timestamptz := clock_timestamp() + interval '{wait} ms';
+        BEGIN
+            FOR taken IN SELECT relname FROM pg_class
+                WHERE relnamespace = 'hallkeep'::regnamespace AND relkind = 'r'
+                ORDER BY array_position(ARRAY[{order}]::name[], relname), relname
+            LOOP
+                -- None would be no limit.
+                PERFORM set_config('lock_timeout', greatest(1,
+                    ceil(extract(milliseconds FROM until - clock_timestamp())))::int::text, true);
+                EXECUTE format('LOCK TABLE hallkeep.%I IN ACCESS EXCLUSIVE MODE', taken);
+            END LOOP;
+            PERFORM set_config('lock_timeout', '{wait}', true);
+        EXCEPTION WHEN lock_not_available OR deadlock_detected THEN
+            RAISE lock_not_available USING TABLE = taken;
+        END $$",
+        wait = GIVES_WAY_AFTER.as_millis(),
+        order = order.join(", "),
+    );
+    let taken = connection.execute(AssertSqlSafe(take)).await;
+    if let Err(sqlx::Error::Database(error)) = &taken
+        && let Some(table) = error.table()
+    {
+        first.retain(|one| one != table);
+        first.insert(0, table.to_owned());
+    }
+    taken.map(|_| ())
 }
 
 /// What to say to the database so that it holds no address that [`PLAIN_ADDRESSES`] refuses. It is told at
@@ -1132,18 +1193,16 @@ mod tests {
         assert_eq!((&*left.0, &*left.1, &*left.2, left.3), clean);
     }
 
-    /// Someone signs in at a copy of the version before, and takes two tables in the other order. The
-    /// migration gives way, whichever of the two finds out first, and nobody who signs in is cut off.
+    /// Someone signs in at a copy of the version before, and takes two tables in the other order. The setup
+    /// gives way, whichever of the two finds out first, and nobody who signs in is cut off.
     #[tokio::test]
     async fn a_migration_gives_way_to_who_signs_in_and_begins_again() {
-        // The look for addresses that are not plain takes tables before the first migration does.
-        let look = (PLAIN_ADDRESSES, "person_emails", "memberships");
-        let migration = (21, "app_sessions", "apps");
-        for ((version, first, second), finds_out_by_itself) in [
-            (migration, false),
-            (migration, true),
-            (look, false),
-            (look, true),
+        // The look for addresses that are not plain is not made after that migration.
+        for (version, finds_out_by_itself) in [
+            (PLAIN_ADDRESSES, false),
+            (PLAIN_ADDRESSES, true),
+            (21, false),
+            (21, true),
         ] {
             let database = TestDatabase::create().await;
             migrate_before(version, &database.url()).await;
@@ -1154,22 +1213,102 @@ mod tests {
                 superuser(&database, soon.to_owned()).await;
             }
             let mut signs_in = database.superuser().await;
-            let holds = format!(
-                "SET deadlock_timeout = '1min'; SET search_path = hallkeep; BEGIN;
-                LOCK TABLE {first} IN ROW EXCLUSIVE MODE"
-            );
-            signs_in.execute(AssertSqlSafe(holds)).await.unwrap();
+            let holds = "SET deadlock_timeout = '1min'; SET search_path = hallkeep; BEGIN;
+                LOCK TABLE sessions IN ROW EXCLUSIVE MODE";
+            signs_in.execute(holds).await.unwrap();
             let goes_on = async {
                 database.until_one_waits().await;
-                // The migration has this one already.
-                let takes = format!("LOCK TABLE {second} IN ROW EXCLUSIVE MODE; COMMIT");
-                signs_in.execute(AssertSqlSafe(takes)).await.map(|_| ())
+                // The setup has this one already.
+                let takes = "LOCK TABLE people IN ROW EXCLUSIVE MODE; COMMIT";
+                signs_in.execute(takes).await.map(|_| ())
             };
             let url = database.url();
             let (opened, signed_in) = tokio::join!(open(&url), goes_on);
             assert!(signed_in.is_ok(), "{signed_in:?}");
             assert!(opened.is_ok(), "{:?}", opened.err());
         }
+    }
+
+    /// Of two tables that somebody takes in the other order, the one that it was given up for comes first the
+    /// next time, and what it has is all of them or none.
+    #[tokio::test]
+    async fn all_tables_are_taken_or_none_and_the_one_it_waited_for_comes_first_the_next_time() {
+        let database = TestDatabase::create().await;
+        open(&database.url()).await.unwrap();
+        let mut other = database.superuser().await;
+        let hold = async |table: &str, other: &mut PgConnection| {
+            let hold = format!("BEGIN; LOCK TABLE hallkeep.{table} IN ACCESS SHARE MODE");
+            other.execute(AssertSqlSafe(hold)).await.unwrap();
+        };
+        let mut connection = connect(&options(&database.url()).unwrap(), PATIENCE)
+            .await
+            .unwrap();
+        let mut first = Vec::new();
+        for (table, then) in [
+            ("sessions", vec!["sessions"]),
+            ("people", vec!["people", "sessions"]),
+            ("sessions", vec!["sessions", "people"]),
+        ] {
+            hold(table, &mut other).await;
+            let mut part = connection.begin().await.unwrap();
+            let begun = Instant::now();
+            let refused = take_tables(&mut part, &mut first).await.unwrap_err();
+            assert!(
+                begun.elapsed() < GIVES_WAY_AFTER * 5,
+                "{:?}",
+                begun.elapsed()
+            );
+            assert!(has_state(&refused, &["55P03"]), "{refused:?}");
+            assert_eq!(first, then);
+            part.rollback().await.unwrap();
+            other.execute("ROLLBACK").await.unwrap();
+        }
+        let mut part = connection.begin().await.unwrap();
+        take_tables(&mut part, &mut first).await.unwrap();
+        let free = "SELECT count(*) FROM pg_class c
+            WHERE relnamespace = 'hallkeep'::regnamespace AND relkind = 'r' AND NOT EXISTS (
+                SELECT FROM pg_locks WHERE relation = c.oid AND mode = 'AccessExclusiveLock' AND granted)";
+        assert_eq!(database.value(free).await, "0");
+        let wait: String = sqlx::query_scalar("SELECT current_setting('lock_timeout')")
+            .fetch_one(&mut *part)
+            .await
+            .unwrap();
+        assert_eq!(wait, "100ms");
+    }
+
+    /// Postgres stops tidying a table only for whoever waits for it longer than the setup waits for those who
+    /// sign in, and they do not wait behind it.
+    #[tokio::test]
+    async fn the_setup_waits_for_a_table_that_is_tidied_and_holds_nobody_up() {
+        let database = TestDatabase::create().await;
+        migrate_before(21, &database.url()).await;
+        let mut tidies = database.superuser().await;
+        // The lock that this takes.
+        let holds = "BEGIN; LOCK TABLE hallkeep.audit_log IN SHARE UPDATE EXCLUSIVE MODE";
+        tidies.execute(holds).await.unwrap();
+        let meanwhile = async {
+            database.until_one_waits().await;
+            let waits = "SELECT string_agg(relation::regclass::text || ' ' || mode || ' ' || waitstart, ',')
+                FROM pg_locks WHERE NOT granted
+                    AND database = (SELECT oid FROM pg_database WHERE datname = current_database())";
+            let at_first = database.value(waits).await;
+            assert!(
+                at_first.contains("audit_log ShareUpdateExclusiveLock"),
+                "{at_first}"
+            );
+            sleep(Duration::from_millis(1500)).await;
+            assert_eq!(database.value(waits).await, at_first, "it still waits");
+            let all = "SET lock_timeout = 1000; DO $$ DECLARE one regclass; BEGIN
+                FOR one IN SELECT oid FROM pg_class
+                    WHERE relnamespace = 'hallkeep'::regnamespace AND relkind = 'r'
+                LOOP EXECUTE format('LOCK TABLE %s IN ROW EXCLUSIVE MODE', one); END LOOP;
+            END $$";
+            superuser(&database, all.to_owned()).await;
+            tidies.execute("ROLLBACK").await.unwrap();
+        };
+        let url = database.url();
+        let (opened, ()) = tokio::join!(open(&url), meanwhile);
+        assert!(opened.is_ok(), "{:?}", opened.err());
     }
 
     #[tokio::test]
@@ -1248,6 +1387,55 @@ mod tests {
             .await;
     }
 
+    /// Whoever had come back before this was written down counts as somebody who did, since a while ago.
+    #[tokio::test]
+    async fn who_came_back_before_it_was_written_down_did_so_at_their_last_change() {
+        let login = TestLogin::create("").await;
+        let database = TestDatabase::create_for(&login).await;
+        let url = database.url_as(&login);
+        migrate_before(23, &url).await;
+        let organization = uuid::Uuid::now_v7();
+        let mut rows = format!(
+            "SET search_path = hallkeep;
+            INSERT INTO organizations (id, name, title) VALUES ('{organization}', 'org', 'Org');"
+        );
+        for (name, then) in [
+            ("stayed", ""),
+            (
+                "left",
+                "UPDATE memberships SET ended_at = '2026-02-01Z' WHERE name = 'left';",
+            ),
+            (
+                "back",
+                "UPDATE memberships SET ended_at = '2026-02-01Z' WHERE name = 'back';
+                UPDATE memberships SET ended_at = NULL, last_ended_at = '2026-02-01Z',
+                    changed_at = '2026-03-01Z' WHERE name = 'back';",
+            ),
+            (
+                "back unchanged",
+                "UPDATE memberships SET ended_at = '2026-02-01Z' WHERE name = 'back unchanged';
+                UPDATE memberships SET ended_at = NULL, last_ended_at = '2026-02-01Z'
+                    WHERE name = 'back unchanged';",
+            ),
+        ] {
+            let person = uuid::Uuid::now_v7();
+            rows += &format!(
+                "INSERT INTO people (id, name) VALUES ('{person}', 'Robin');
+                INSERT INTO memberships (id, organization_id, person_id, name, address)
+                VALUES (gen_random_uuid(), '{organization}', '{person}', '{name}', 'a@example.com');
+                SELECT set_config('hallkeep.organization', '{organization}', false),
+                    set_config('hallkeep.person', '{person}', false); {then}"
+            );
+        }
+        superuser(&database, rows).await;
+        open(&url).await.unwrap();
+        let back =
+            "SELECT string_agg(concat_ws(' ', name, (came_back_at AT TIME ZONE 'UTC')::date),
+            ', ' ORDER BY name) FROM memberships";
+        let expected = "back 2026-03-01, back unchanged 2026-02-01, left, stayed";
+        assert_eq!(database.value(back).await, expected);
+    }
+
     #[test]
     fn a_text_for_a_statement_ends_where_it_should() {
         for (text, quoted) in [
@@ -1301,6 +1489,73 @@ mod tests {
         let kept = "SELECT string_agg(address, ' ' ORDER BY address) FROM person_emails";
         let expected = "o'neil@xn--xample-2of.com sam@example.com";
         assert_eq!(database.value(kept).await, expected);
+    }
+
+    /// The log from before is read after the start, in parts, and until then it is said since when all is known.
+    /// Whoever signs in meanwhile loses nothing by it, nor does one of two copies that read at once.
+    #[tokio::test]
+    async fn the_log_from_before_is_read_after_the_start() {
+        let login = TestLogin::create("").await;
+        let database = TestDatabase::create_for(&login).await;
+        let url = database.url_as(&login);
+        migrate_before(22, &url).await;
+        let rows = r#"SET search_path = hallkeep;
+            INSERT INTO people (id, name) VALUES (md5('sam')::uuid, 'Sam');
+            INSERT INTO organizations (id, name, title) VALUES (md5('org')::uuid, 'org', 'Org');
+            INSERT INTO memberships (id, organization_id, person_id, name, address)
+                VALUES (md5('here')::uuid, md5('org')::uuid, md5('sam')::uuid, 'Sam', 'sam@example.com');
+            INSERT INTO audit_log (id, organization_id, at, kind, actor, actor_id, details)
+                SELECT gen_random_uuid(), md5('org')::uuid, now() - make_interval(days => days), 'app_opened', 'person',
+                    md5('here')::uuid, jsonb_build_object('app', jsonb_build_object(
+                        'id', md5(app)::uuid, 'name', app, 'title', app || ' ' || days))
+                FROM (VALUES ('wiki', 9), ('wiki', 2), ('wiki', 5), ('crm', 7), ('old', 4000)) AS opened (app, days)
+                UNION ALL SELECT gen_random_uuid(), md5('org')::uuid, now() - interval '3 days', 'group_added',
+                    'system', NULL, '{}' FROM generate_series(1, 4)"#;
+        superuser(&database, rows.to_owned()).await;
+        let store = open(&url).await.unwrap();
+        let known = "SELECT coalesce(string_agg(title, ', ' ORDER BY name), '-') FROM last_opened";
+        assert_eq!(database.value(known).await, "-", "a start reads no log");
+        let since = "SELECT coalesce((SELECT extract(day FROM now() - known_since)::text FROM log_to_read), '-')";
+        assert_eq!(database.value(since).await, "0");
+        let here = OrganizationId::from_uuid(
+            database
+                .value("SELECT id FROM organizations")
+                .await
+                .parse()
+                .unwrap(),
+        );
+        let part = |up_to: i32| {
+            store.in_organization(here, move |mut tx| async move {
+                let more: bool = sqlx::query_scalar("SELECT read_log_further($1)")
+                    .bind(up_to)
+                    .fetch_one(tx.connection())
+                    .await?;
+                Ok((tx, more))
+            })
+        };
+        assert!(part(2).await.unwrap());
+        assert_eq!(database.value(known).await, "wiki 2");
+        assert_eq!(database.value(since).await, "3");
+        // They open it again before the rest is read.
+        let again = r#"INSERT INTO audit_log (id, organization_id, kind, actor, actor_id, details)
+            SELECT gen_random_uuid(), organization_id, kind, actor, actor_id, details || '{"app": {"name": "crm", "title": "crm now"}}'::jsonb
+                || jsonb_build_object('app', details -> 'app' || '{"title": "crm now"}')
+            FROM audit_log WHERE details #>> '{app,title}' = 'crm 7'"#;
+        database.run(again).await;
+        assert_eq!(database.value(known).await, "crm now, wiki 2");
+        // Another copy is at it, and one that is stopped in the middle leaves it as it was.
+        let mut other = database.superuser().await;
+        other
+            .execute("BEGIN; SELECT FROM log_to_read FOR UPDATE")
+            .await
+            .unwrap();
+        assert!(!part(2).await.unwrap());
+        other.execute("ROLLBACK").await.unwrap();
+        assert_eq!(database.value(since).await, "3");
+        store.read_logs_further().await.unwrap();
+        assert_eq!(database.value(known).await, "crm now, wiki 2");
+        assert_eq!(database.value(since).await, "-", "all of it is known");
+        store.read_logs_further().await.unwrap();
     }
 
     /// Someone replaced an app's list of redirect addresses, and what its front check needs was in it.
@@ -1800,6 +2055,20 @@ mod tests {
             assert!(error.to_string().contains("this is why"), "{error}");
             assert!(!format!("{error} {error:?}").contains("hunter2"));
         }
+    }
+
+    /// To compile a statement takes most of a second, and an old count is enough to set it off. PgBouncer
+    /// gives each transaction another connection, so each says it for itself.
+    #[tokio::test]
+    async fn no_transaction_compiles_its_statements() {
+        let database = TestDatabase::create().await;
+        let store = open(&database.url()).await.unwrap();
+        let ask = "SHOW jit";
+        let outside = sqlx::query_scalar::<_, String>(ask).fetch_one(&store.pool);
+        assert_eq!(outside.await.unwrap(), "on");
+        let mut tx = store.begin(Settings::default()).await.unwrap();
+        let inside = sqlx::query_scalar::<_, String>(ask).fetch_one(tx.connection());
+        assert_eq!(inside.await.unwrap(), "off");
     }
 
     #[tokio::test]

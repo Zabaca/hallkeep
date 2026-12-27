@@ -4,14 +4,14 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use hallkeep_core::{
-    Accepted, Acting, Actor, ByName, Event, Failure, FullySignedIn, GroupId, INVITATION_LASTS,
-    Invitation, InvitationFailure, InvitationFilter, InvitationId, InvitationState, Invitations,
-    Invited, InvitedAs, JobId, Keeps, KeyId, KeyLowered, LETTERS_TO_ONE_IN_A_DAY, Made, MailRoute,
-    Member, MemberChange, MembershipId, Mention, Named, NewInvitation, NewLink, NewMeans,
-    NewPasskey, NewPerson, NotAllowed, NotSentWhy, OPEN_INVITATIONS, OWN_LOGIN_GONE,
-    OWN_SERVER_GONE, Once, Opens, OrganizationId, Page, Permission, PersonId, Place, ProofRow,
-    Role, SENT_AGAIN_AFTER, Sending, SessionId, Sorted, Thing, Through, ToJoin, highest,
-    may_invite, still_invites, within_makers,
+    Accepted, Acting, Actor, ByName, Event, FailedLetter, Failure, FullySignedIn, GroupId,
+    INVITATION_LASTS, Invitation, InvitationFailure, InvitationFilter, InvitationId,
+    InvitationState, Invitations, Invited, InvitedAs, JobId, Keeps, KeyId, LETTERS_TO_ONE_IN_A_DAY,
+    Listed, Made, MailRoute, Member, MemberChange, MembershipId, Mention, Named, NewInvitation,
+    NewLink, NewMeans, NewPasskey, NewPerson, NotAllowed, NotSentWhy, OPEN_INVITATIONS,
+    OWN_LOGIN_GONE, OWN_SERVER_GONE, Once, Opens, OrganizationId, Page, Permission, PersonId,
+    Place, ProofRow, Role, SENT_AGAIN_AFTER, Sending, SessionId, Sorted, Thing, Through, ToJoin,
+    highest, may_invite, still_invites, within_makers,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -23,7 +23,7 @@ use crate::Store;
 use crate::access::role;
 use crate::error::{Error, Result, Taken};
 use crate::keys::made_by;
-use crate::manage::{before, missing, role_in, rows_of, sorted};
+use crate::manage::{before, listed, missing, role_in, rows_of, sorted};
 use crate::organization::expected;
 use crate::scope::{AsPerson, InOrganization, Joining, System, Tx};
 use crate::sessions::hold;
@@ -53,6 +53,19 @@ impl Invitations for Store {
         self.read(by, |mut tx| async move {
             let invitations = tx.invitations(filter, page, now).await?;
             Ok((tx, invitations))
+        })
+        .await
+    }
+
+    async fn failed_letters(
+        &self,
+        by: &Acting,
+        page: Page<JobId>,
+        now: OffsetDateTime,
+    ) -> Result<Listed<FailedLetter>> {
+        self.read(by, |mut tx| async move {
+            let letters = tx.failed_letters(page, now).await?;
+            Ok((tx, letters))
         })
         .await
     }
@@ -200,35 +213,6 @@ impl Invitations for Store {
             tx.record(by.actor(), &event).await?;
             let is = tx.person_here(id).await?;
             Ok((tx, is))
-        })
-        .await
-    }
-
-    async fn end_membership(
-        &self,
-        by: &Acting,
-        id: MembershipId,
-        now: OffsetDateTime,
-    ) -> Result<(Member, Vec<KeyLowered>)> {
-        self.take_away(by, Permission::ManagePeople, |mut tx, taking| async move {
-            tx.person_now(id).await?;
-            let was = tx.person_here(id).await?;
-            // One who may not is refused by this.
-            let (mut tx, keys, ended) = tx.end_membership(&taking, by, id, now).await?;
-            // They could come back at once by one that waited for them under this address.
-            let open = InvitationFilter {
-                state: Some(hallkeep_core::InvitationKind::Open),
-                address: Some(was.address),
-            };
-            let first = Page {
-                after: None,
-                limit: 100,
-            };
-            for one in tx.invitations(&open, &first, now).await?.items {
-                tx.end_one(by, &one, now).await?;
-            }
-            let is = tx.person_here(id).await?;
-            Ok((tx, (is, keys), ended))
         })
         .await
     }
@@ -485,6 +469,7 @@ macro_rules! select_invitations {
                     WHERE n.organization_id = i.organization_id AND n.invitation_id = i.id
                 ) AS groups,
                 j.done_at AS letter_done_at, j.last_error AS letter_error,
+                j.created_at AS letter_created_at, j.next_at AS letter_next_at,
                 j.refusals > 0 AS letter_refused, j.unsure > 0 AS letter_unsure
             FROM invitations i
             JOIN roles r ON r.organization_id = i.organization_id AND r.id = i.role_id
@@ -623,7 +608,7 @@ impl Store {
 }
 
 impl Tx<InOrganization> {
-    async fn invitations(
+    pub(crate) async fn invitations(
         &mut self,
         filter: &InvitationFilter,
         page: &Page<ByName>,
@@ -670,6 +655,38 @@ impl Tx<InOrganization> {
             next: rows.next,
             total: rows.total,
         })
+    }
+
+    async fn failed_letters(
+        &mut self,
+        page: Page<JobId>,
+        now: OffsetDateTime,
+    ) -> Result<Listed<FailedLetter>> {
+        // The letters are found first, and then the invitation of each. A letter outlives its invitation by
+        // some days, and then nobody can say any more whom it was for.
+        let rows = sqlx::query(select_invitations!(
+            "AND i.letter_id = ANY (ARRAY(
+                SELECT f.id FROM jobs f
+                WHERE f.organization_id = $1 AND f.kind IN ('send_mail', 'send_own_mail')
+                    AND f.last_error IS NOT NULL AND f.last_error <> $4
+                    AND ($2::uuid IS NULL OR f.id < $2)
+                    AND EXISTS (SELECT FROM invitations o
+                        WHERE o.organization_id = $1 AND o.letter_id = f.id)
+                ORDER BY f.id DESC LIMIT $3))
+            ORDER BY i.letter_id DESC"
+        ))
+        .bind(self.organization())
+        .bind(page.after.map(JobId::as_uuid))
+        .bind(rows_of(&page))
+        .bind(NOT_NEEDED)
+        .fetch_all(self.connection())
+        .await?;
+        let mut letters = listed(rows, page.limit, failed_letter)?;
+        for letter in &mut letters.items {
+            // Its turn has come already, and what it goes to does not answer.
+            letter.again_at = letter.again_at.filter(|at| *at > now);
+        }
+        Ok(letters)
     }
 
     pub(crate) async fn invitation(
@@ -1034,7 +1051,12 @@ impl Tx<InOrganization> {
 
     /// Ends one whose link works, or would if whoever invited could still do so. One that is over
     /// already stays as it is.
-    async fn end_one(&mut self, by: &Acting, was: &Invitation, now: OffsetDateTime) -> Result<()> {
+    pub(crate) async fn end_one(
+        &mut self,
+        by: &Acting,
+        was: &Invitation,
+        now: OffsetDateTime,
+    ) -> Result<()> {
         match was.state {
             InvitationState::Accepted(_) => return Err(InvitationFailure::AcceptedAlready.into()),
             InvitationState::Ended(_) | InvitationState::Expired => return Ok(()),
@@ -1231,6 +1253,21 @@ impl Tx<InOrganization> {
         };
         Ok((own.in_organization(organization).await?, joins))
     }
+}
+
+fn failed_letter(row: &PgRow) -> Result<FailedLetter> {
+    let given_up_at: Option<OffsetDateTime> = row.try_get("letter_done_at")?;
+    let next_at: Option<OffsetDateTime> = row.try_get("letter_next_at")?;
+    Ok(FailedLetter {
+        id: JobId::from_uuid(row.try_get("letter_id")?),
+        invitation: InvitationId::from_uuid(row.try_get("id")?),
+        address: row.try_get("address")?,
+        name: row.try_get("name")?,
+        written_at: row.try_get("letter_created_at")?,
+        sending: sending(row)?,
+        again_at: next_at.filter(|_| given_up_at.is_none()),
+        given_up_at,
+    })
 }
 
 fn read(row: &PgRow) -> Result<Invitation> {
@@ -1461,8 +1498,8 @@ impl Tx<Joining> {
         let (organization, person) = self.both();
         sqlx::query(
             "UPDATE memberships SET ended_at = NULL, external_id = NULL, name = $4, address = $5,
-                version = version + 1, changed_at = clock_timestamp(),
-                changed_by_membership = $6, changed_by_agent = $7
+                version = version + 1, back_since = clock_timestamp(),
+                changed_at = clock_timestamp(), changed_by_membership = $6, changed_by_agent = $7
             WHERE organization_id = $1 AND person_id = $2 AND id = $3",
         )
         .bind(organization)
@@ -1551,19 +1588,19 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
     let done = store.join(own_link, &full, &keeps, None, now).await;
     walk.did("join", accepted(done)).await;
 
-    let done = store.end_membership(by, member, now).await;
+    let done = hallkeep_core::Departures::end_membership(store, by, member, now).await;
     walk.did("end_membership", done).await;
 }
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::Means;
     use hallkeep_core::{
         Changed, CodeFor, Decision, Doing, Job, Jobs, JustShown, LETTERS_IN_A_DAY, Letter,
         MailedCode, Mailing, Management, MeansChange, MeansVersion, Met, NewJob, NewKey,
         Organizations, Proven, SecondStep, Sessions, SignInRefusal, SignIns, SignedInBy, Whose,
         Work, decide_access, decide_fully_signed_in, decide_inside, decide_key,
     };
+    use hallkeep_core::{Departures, Means};
     use sqlx::{AssertSqlSafe, Executor};
     use std::sync::Arc;
 
@@ -2413,10 +2450,12 @@ mod tests {
         let known_as = fixture.database.value(&*subject).await;
 
         let ended = store.end_membership(&operator, robin.membership, now());
-        let (was, keys) = ended.await.unwrap();
+        let report = ended.await.unwrap();
+        let was = store.person(&operator, robin.membership).await.unwrap();
         assert!(was.ended_at.is_some());
         assert_eq!((was.roles.len(), was.groups.len()), (0, 0));
-        let keys: Vec<_> = keys
+        let keys: Vec<_> = report
+            .keys
             .iter()
             .map(|key| (&*key.agent.name, key.role))
             .collect();
@@ -2451,6 +2490,12 @@ mod tests {
         assert_eq!(is.roles, BTreeSet::from([Role::Helper]));
         assert_eq!((is.groups, is.external_id), (vec![], None));
         assert_eq!(is.address, "back@example.com");
+        let reported = store.departure(&operator, robin.membership, now()).await;
+        let Ok(hallkeep_core::Reported::Of(report)) = reported else {
+            panic!("{reported:?}");
+        };
+        let ago = now() - report.back_since.unwrap();
+        assert!(report.is_here && ago.abs() < Duration::MINUTE, "{ago}");
         let wrote = is.changed.unwrap().by;
         assert!(matches!(wrote, hallkeep_core::Maker::Person(one) if one.id == other));
         assert_eq!(fixture.database.value(&*subject).await, known_as);
@@ -2695,6 +2740,127 @@ mod tests {
         assert_eq!(sending(ids[3]).await, Sending::Waiting { why: None });
         let hand = invite(store, &by, &tests_hand()).await;
         assert_eq!(hand.sending, Sending::ByHand);
+    }
+
+    #[tokio::test]
+    async fn letters_that_failed_are_told_whatever_became_of_their_invitations() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let by = inside(store, a, &a.admin).await;
+        let mut ids = Vec::new();
+        for number in 1..=8 {
+            let route = match number {
+                2 => MailRoute::Organization,
+                _ => MailRoute::Installation,
+            };
+            let letter = NewInvitation {
+                link: by_mail(hash(number), a.organization, route),
+                ..new(&format!("robin-{number}@example.com"), hash(number))
+            };
+            ids.push(invite(store, &by, &letter).await.id);
+        }
+        let at = time::macros::datetime!(2027-01-01 0:00 UTC);
+        for (index, set) in [
+            // Refused, and asked again at a time that is known.
+            (
+                0,
+                "last_error = 'It said no.', refusals = 1, next_at = '2027-01-01 01:00Z'",
+            ),
+            // The own mail server does not answer, so nobody can say when.
+            (
+                1,
+                "last_error = 'It said nothing.', next_at = '2027-01-01 00:00Z'",
+            ),
+            // Given up, and the invitation has ended since.
+            (
+                2,
+                "last_error = 'No such mailbox.', refusals = 1, done_at = '2027-01-01'",
+            ),
+            // These did not fail.
+            (3, "last_error = NULL, done_at = '2027-01-01'"),
+            (4, "last_error = NULL"),
+        ] {
+            let sql = format!(
+                "UPDATE jobs SET {set} WHERE id = (SELECT letter_id FROM invitations WHERE id = '{}')",
+                ids[index].as_uuid()
+            );
+            fixture.database.run(sql).await;
+        }
+        let ended = format!(
+            "UPDATE invitations SET revoked_at = now() WHERE id = '{}'",
+            ids[2].as_uuid()
+        );
+        fixture.database.run(ended).await;
+        // Nobody needs this one any more, which is no failure. Nor is it one that an app was not told.
+        store.end_invitation(&by, ids[5], now()).await.unwrap();
+        let of_others = format!(
+            "INSERT INTO jobs (id, organization_id, kind, key, last_error)
+            VALUES (gen_random_uuid(), '{}', 'tell_signed_out', 'told', 'It said no.');
+            INSERT INTO jobs (id, kind, key, last_error)
+            VALUES (gen_random_uuid(), 'send_recovery', 'recovery', 'It said no.');
+            INSERT INTO jobs (id, organization_id, kind, key, last_error)
+            VALUES (gen_random_uuid(), '{0}', 'send_mail', 'its invitation went', 'It said no.')",
+            a.organization
+        );
+        fixture.database.run(of_others).await;
+
+        let ask = async |by: &Acting, after, limit| {
+            let found = store.failed_letters(by, Page { after, limit }, at).await;
+            let found = found.unwrap();
+            (found.items, found.more)
+        };
+        let (all, more) = ask(&by, None, 50).await;
+        assert!(!more);
+        let said = |why: &str| Some(NotSentWhy::Said(why.to_owned()));
+        let told: Vec<_> = all
+            .iter()
+            .map(|one| {
+                (
+                    one.invitation,
+                    one.sending.clone(),
+                    one.again_at,
+                    one.given_up_at,
+                )
+            })
+            .collect();
+        let refused = Some(NotSentWhy::InstallationRefused);
+        assert_eq!(
+            told,
+            [
+                (
+                    ids[2],
+                    Sending::NotSent {
+                        why: refused.clone()
+                    },
+                    None,
+                    Some(at)
+                ),
+                (
+                    ids[1],
+                    Sending::Waiting {
+                        why: said("It said nothing.")
+                    },
+                    None,
+                    None
+                ),
+                (
+                    ids[0],
+                    Sending::Waiting { why: refused },
+                    Some(at + Duration::HOUR),
+                    None
+                ),
+            ]
+        );
+        assert_eq!(all[0].address, "robin-3@example.com");
+        // Page by page.
+        let (first, more) = ask(&by, None, 2).await;
+        assert!(more && first == all[..2]);
+        let (rest, more) = ask(&by, Some(first[1].id), 2).await;
+        assert!(!more && rest == all[2..]);
+        assert_eq!(
+            ask(&Acting::operator(b.organization), None, 50).await,
+            (vec![], false)
+        );
     }
 
     /// Every letter that can go out now, each taken by nobody else.

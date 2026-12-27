@@ -1,0 +1,48 @@
+// Docker for tests with a browser on the same machine.
+
+import { execFileSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+
+const addresses = "/proc/net/if_inet6";
+const settings = "/proc/sys/net/ipv6/conf";
+/** An address that is still being tried out, among the flags of `addresses`. */
+const TRIED_OUT = 0x40;
+
+/** The ends of containers on this machine that have no address yet, though they will get one. */
+function withoutAddress(): string[] {
+  const ready = readFileSync(addresses, "utf8")
+    .split("\n")
+    .map((line) => line.trim().split(/\s+/))
+    .filter(([, , , , flags]) => flags !== undefined && (Number.parseInt(flags, 16) & TRIED_OUT) === 0)
+    .map((words) => words[5]);
+  const takesNone = (name: string) => {
+    const setting = `${settings}/${name}/disable_ipv6`;
+    // It can be gone by now.
+    return !existsSync(setting) || readFileSync(setting, "utf8").trim() === "1";
+  };
+  return readdirSync("/sys/class/net").filter(
+    (name) => name.startsWith("veth") && !ready.includes(name) && !takesNone(name),
+  );
+}
+
+/**
+ * Waits after containers were started until the machine's network stays as it is. Linux gives each of them
+ * an address about a second after Docker has said that it runs, and Chromium then gives up on every page
+ * that is just loading (ERR_NETWORK_CHANGED). Where Docker runs in a machine of its own, as on a Mac, no
+ * browser sees any of it.
+ */
+function networkIsStill(): void {
+  if (process.platform !== "linux" || !existsSync(addresses)) return;
+  const until = Date.now() + 20_000;
+  for (let left = withoutAddress(); left.length > 0; left = withoutAddress()) {
+    if (Date.now() > until) throw new Error(`No address after 20 seconds: ${left.join(", ")}`);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+  }
+}
+
+/** `docker compose` in this folder. When it has started something, a browser can be sent there at once. */
+export function compose(cwd: string, words: string[], env = process.env): string {
+  const said = execFileSync("docker", ["compose", ...words], { cwd, env, encoding: "utf8" });
+  if (["up", "start", "restart"].some((word) => words.includes(word))) networkIsStill();
+  return said;
+}

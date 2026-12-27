@@ -591,9 +591,22 @@ pub struct Planned {
     pub made: Vec<AppMade>,
     /// What this file sets from then on.
     pub marks: BTreeSet<Mark>,
+    /// Whom it names.
+    pub named: BTreeSet<MembershipId>,
     /// Everything that was looked at to work it out, by its place in the file, as it was. It can hold
     /// the hash of a secret, so it is saved as a hash itself.
     pub seen: BTreeMap<String, String>,
+}
+
+/// How those whom a text names stand to those of the text of that file that was applied last.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NamesThen {
+    #[default]
+    Same,
+    Others,
+    /// Hallkeep knows of none that was applied, as of a file from before it kept that.
+    New,
 }
 
 /// What a plan says of itself, which is saved, and has to be the same again when it is applied.
@@ -628,6 +641,10 @@ pub struct Tells {
     /// Apps that get a secret which nobody knows, and their front checks a key.
     pub without_secret: Vec<String>,
     pub without_proxy_key: Vec<String>,
+    /// Whether whom the file names is written down only once this is applied. It has nothing to do with what the
+    /// plan changes.
+    #[serde(default)]
+    pub names: NamesThen,
     /// Whether only an owner can apply it.
     pub needs_owner: bool,
     /// Whether it takes something away from someone, or something that an app could do before stops.
