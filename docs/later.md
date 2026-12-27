@@ -42,6 +42,8 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Listening over days tells whether an address is known: a letter for somebody costs a TLS handshake with the mail server, one for nobody none (61.8 of 100 with STARTTLS, 49.6 without TLS) | Way to mend it: the same connection and login for nobody, then the end without a letter; look first at what that lets a stranger do to the mail server | letters-alike |
 | Hallkeep ends sign-ins at an app one by one, so an app can miss one | A logout token with `sub` and no `sid` when a membership ends would close all at once, for apps that support it; an idea, not tried | PR 71 |
 | Nobody can mark a missed end at an app as dealt with by hand | The report says "NOT told" for as long as the log is kept | PR 71 |
+| Two admins name the same mail server for the first time: the second reads "This is not the name of a mail server" under a right name | Saving again works | 24b |
+| Somebody else signs in from another tab, and the first page is not looked at again before Save: what stood there is saved as the newcomer's change | The log names the wrong person; what is saved is what was meant | 24b, older than it |
 | **Tests** | | |
 | No test of the walls notices when `person_groups()` itself is wrong; a second wall holds it | A mistake there would be seen only by the time it takes | PR 63 |
 | No test notices when `forget_departures` finds its rows with `IN` again | It would be slow by an old count | PR 52 |
