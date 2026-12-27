@@ -980,6 +980,38 @@ async fn set_roles(fixture: &Fixture, side: &Side, who: MembershipId, roles: &[&
     fixture.database.run(sql).await;
 }
 
+/// A file that names the ways in as they are, and shorter sign-ins, is not refused for an owner whom those
+/// ways shut out already.
+#[tokio::test]
+async fn a_file_that_leaves_the_ways_in_alone_is_not_refused_for_an_owner() {
+    let fixture = unmanaged().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    set_roles(&fixture, a, a.admin.membership, &["owner"]).await;
+    let sql = format!(
+        "UPDATE organizations SET rules = '{{\"methods\": [\"password\"], \"second_step\": false}}';
+        DELETE FROM passwords WHERE person_id = '{}'",
+        a.admin.person.as_uuid()
+    );
+    fixture.database.run(sql).await;
+    let by_key = agent(store, a, "pipeline", [9; 32]).await.0;
+    let wanted = |second_step| Wanted {
+        rules: Some(rules(RulesChange {
+            methods: Some([Method::Password].into()),
+            second_step: Some(second_step),
+            longest_hours: Some(3),
+            ..RulesChange::default()
+        })),
+        ..file("a.toml")
+    };
+    let apply = async |wanted: &Wanted| {
+        let made = store.make_plan(&by_key, wanted, now()).await.unwrap();
+        store.apply_plan(&by_key, made.id, now()).await.map(drop)
+    };
+    let shut_out = Failure::Organization(OrganizationFailure::RulesShutOutOwners);
+    assert_eq!(apply(&wanted(true)).await, Err(Error::Management(shut_out)));
+    assert_eq!(apply(&wanted(false)).await, Ok(()));
+}
+
 /// Refusal: nobody is shut out by a plan who would not be by the same changes one by one, and what is
 /// good only in the end is not refused for its middle.
 #[tokio::test]

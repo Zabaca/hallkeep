@@ -11,6 +11,7 @@ POST   /api/v1/organizations/{organization}/invitations/{invitation}/send-again 
 DELETE /api/v1/organizations/{organization}/invitations/{invitation}      manage_people
 PATCH  /api/v1/organizations/{organization}/people/{person}               manage_people
 DELETE /api/v1/organizations/{organization}/people/{person}               manage_people
+GET    /api/v1/organizations/{organization}/mail/failed-letters           read
 GET    /api/v1/organizations/{organization}/mail                          read
 PATCH  /api/v1/organizations/{organization}/mail                          change_organization
 POST   /api/v1/organizations/{organization}/mail/test                     change_organization

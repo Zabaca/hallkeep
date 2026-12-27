@@ -17,6 +17,7 @@ After a compaction, or in a new session: read `CLAUDE.md`, this file, `docs/plan
 |---|---|---|
 | `docs/plan.md` | Stages and tickets, order, status | At each merge |
 | `docs/now.md` | In flight: ticket, branch, worktree, agent, next step; what waits on the owner. Under 60 lines, rewritten, never appended to | Before each spawn, after each merge |
+| `docs/later.md` | What was found, does not block and is not mended | At each merge |
 | `docs/tickets/NN-slug.md` | The spec, then the result and what was left | You write the spec, the builder adds the result |
 
 These commits go straight to `main`. They name no person, company or host.
@@ -31,7 +32,15 @@ These commits go straight to `main`. They name no person, company or host.
 6. Merge with green CI, mutants included, which a draft does not get (`gh pr merge --merge --delete-branch`), then remove the worktree. Only one pull request at a time gets its mutants, the next to be merged; the others stay drafts, since all of the owner's repositories share GitHub's twenty machines. Mutants of a head that will change are wasted: cancel them. One full run in which every shard judged all of its mutants is enough: what survived or ran out of time there is dealt with in one push as a draft, and the builder shows each of those caught on its own machine, with the mutants of any program code that push changed.
 7. When the wave is in, run the whole thing and look at it as a stranger would. Tests that pass side by side can be wrong together.
 
-Findings that do not block are fixed in the next ticket that touches the file, and listed in that ticket.
+Findings that do not block go on one list, `docs/later.md`, and are fixed in stage 6, or in the next ticket that touches the file. They get no round of their own and no change to a pull request that is cleared.
+
+## Size and joins
+
+Measured on 2026-12-27 over 54 merged pull requests: CI takes 22 minutes and a review about as long, and neither is what a piece waits for. Pull requests under 800 lines took about an hour from the first commit to `main`. The large ones of stage 2 took 16 to 26 hours, with up to 72 commits and 14 joins of `main`.
+
+- **A pull request does one thing and stays under about 1,500 lines** without tests and made files. A larger ticket is cut before it begins, so that each part can go to `main` alone.
+- **A cleared pull request goes in at once.** Nothing is added to it: what turns up is a new one.
+- **`main` is joined once,** when the review has cleared it and it is next, not each time that `main` moves.
 
 ## Sending an agent
 

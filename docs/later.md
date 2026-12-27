@@ -1,0 +1,29 @@
+# Later
+
+The one list of what reviews and builders found and nobody has mended. Nothing here lets the wrong person in, crosses organizations, leaks a secret or loses data: that is mended before a piece goes in. Stage 6 works through it.
+
+- The lead adds a line when a finding does not block, in the commit that takes the piece in, and deletes it when it is mended.
+- What is decided and stays as it is stands in [the honest list](tickets/60-hand-over.md), not here. What a ticket has still to build stands in the ticket.
+
+| What | What it costs whoever meets it | Found in |
+|---|---|---|
+| **Slow or stuck** | | |
+| Keys that a copy has not seen since its start are looked up in one question for all of them | An organization whose look-up always took too long would shut out every such key. No question that slow is known | PR 54 |
+| Upkeep stops its round at one lock that it does not get within 10 s | What comes after that part stays until the next round | PR 54 |
+| A whole group is taken away in one statement: 5,000 people with 40 apps take 3.4 of the 4 s | Larger ones are refused, and the advice ("leave the others in the file") does not help with one group | PR 61 |
+| A plan that ran into its limit is told to take a part, also when the database only stood still for a moment | Somebody cuts a plan that would have gone through | PR 61 |
+| Deciding who gets in reads the roles of all members | 14 of 17 ms at 50,000 people, and it grows with them | PR 63 |
+| By some old counts the list of 5,000 people passes 15 s, and that of 50,000 grants takes 4 to 7 s | The page fails until Postgres has counted anew | PR 63 |
+| 1,000,000 entries that Postgres never counted take 52 s to read after an update | Until then the report on somebody who leaves says since when the log is known | PR 52 |
+| Under full load an update can run out of its minute | It changes nothing and is started again | PR 52 |
+| **Words and small gaps** | | |
+| The command cannot start or stop somebody's recovery | It takes the console or the API | 12 |
+| The settings of the mail server are not part of a configuration file | Two installations are kept alike by hand | 13 |
+| A letter can outlast two days when Hallkeep was off for days, and stopping the recovery then writes no entry | The link ends all the same | PR 56 |
+| A newer text of a file that was refused is not kept | The report on somebody who leaves does not say that it names them | PR 52 |
+| "If you were changing something" is shown to whoever pressed Join or Sign out | They may not think of that as a change | PR 54 |
+| **Tests** | | |
+| No test of the walls notices when `person_groups()` itself is wrong; a second wall holds it | A mistake there would be seen only by the time it takes | PR 63 |
+| The source test for `IN` does not see `AND id IN (SELECT` or `NOT IN (SELECT` | A slow statement could come in unnoticed | PR 54 |
+| `console.spec.ts:558` and `a_code_that_cannot_be_sent...` failed once each on a busy machine, cause unknown | A red run that says nothing | 12 |
+| Not judged by mutants: what 12 changed since bf4b03e | A line there may have no test | 12 |

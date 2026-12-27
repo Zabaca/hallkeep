@@ -51,6 +51,7 @@ mod strangers;
 pub mod testing;
 mod together;
 mod tokens;
+mod touches;
 mod tries;
 mod turns;
 mod waiting;
