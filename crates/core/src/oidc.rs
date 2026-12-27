@@ -66,7 +66,10 @@ pub struct ConnectedApp {
     pub redirect_addresses: Vec<String>,
     /// Where someone may be sent back to who signed out by way of the app.
     pub logout_addresses: Vec<String>,
+    /// Whether the scopes for groups and roles count for the ID token too, and not only for userinfo.
     pub groups_in_id_token: bool,
+    /// The same for the scopes `profile` and `email`.
+    pub profile_in_id_token: bool,
     /// Whether it gets a refresh token when it asks for the scope `offline_access`.
     pub offline_access: bool,
 }
@@ -213,6 +216,8 @@ pub struct KnownSignIn {
     /// The session that it hangs on, or hung on when it ended. None when that is gone.
     pub session: Option<SessionId>,
     pub profile: Profile,
+    /// Whether the app came to userinfo with a token of it. None when nobody looked.
+    pub asked_userinfo: Option<bool>,
 }
 
 /// What an app can be told of a person beside their groups and roles.
@@ -310,6 +315,14 @@ pub trait Connections: AccessStorage {
         sid: Uuid,
         owner: OrganizationId,
     ) -> impl Future<Output = Result<Option<KnownSignIn>, Self::Error>> + Send;
+
+    /// Notes that the app came to userinfo with a token of this sign-in, which is told to whoever wonders
+    /// why the app knows no address: see [`Attempted::asked_userinfo`](crate::Attempted).
+    fn asked_userinfo(
+        &self,
+        person: PersonId,
+        app_session: AppSessionId,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
     /// Who someone is to the apps of `owner`, before it is decided through which organization they come. So
     /// there is no address in it yet.

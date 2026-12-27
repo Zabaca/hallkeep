@@ -20,6 +20,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::Store;
+use crate::called::{Called, written};
 use crate::error::Result;
 use crate::manage::mention;
 use crate::plans::broken;
@@ -189,6 +190,11 @@ impl Tx<InOrganization> {
             let read = self.keys_lowered(whom, None).await;
             keys = self.ends(on, Part::Keys, read).await?;
         }
+        let mut requests = Vec::new();
+        if self.begins(on, Part::Requests).await? {
+            let read = self.requests_from(id).await;
+            requests = self.ends(on, Part::Requests, read).await?;
+        }
         let mut apps: BTreeMap<AppId, AppLeft> = BTreeMap::new();
         let mut opened = None;
         if self.begins(on, Part::AppsOpened).await? {
@@ -291,6 +297,7 @@ impl Tx<InOrganization> {
             groups,
             apps,
             keys,
+            requests,
             invitations,
             files,
             files_unknown,
@@ -669,7 +676,7 @@ impl Tx<InOrganization> {
         let name = format!("SELECT name::text FROM {table} WHERE organization_id = $1 AND id = $2");
         let name = sqlx::query_scalar(AssertSqlSafe(name));
         let name = name.bind(self.organization()).bind(id);
-        let name = name.fetch_one(self.connection()).await?;
+        let Called(name) = name.fetch_one(self.connection()).await?;
         Ok(match actor {
             Actor::Agent(id) => Maker::Agent(Named { id, name }),
             _ => Maker::Person(Named {
@@ -708,8 +715,8 @@ impl Tx<InOrganization> {
         if row.try_get("is_old")? {
             return Ok(Reported::TooLongAgo);
         }
-        let mut report: Departure =
-            serde_json::from_value(row.try_get("report")?).map_err(|_| broken("decode"))?;
+        let mut report: Departure = serde_json::from_value(written(row.try_get("report")?))
+            .map_err(|_| broken("decode"))?;
         if let Some(left) = &mut report.left {
             // It is the length that counts now, and that can have been changed.
             left.kept_until = Some(left.at + self.log_is_kept_for().await?);

@@ -287,6 +287,7 @@ fn given(field: &str) -> String {
         "oidc.logout_addresses" => "--logout",
         "oidc.pkce_required" => "PKCE",
         "oidc.groups_in_id_token" => "--groups-in-id-token",
+        "oidc.profile_in_id_token" => "--profile-in-id-token",
         "oidc.offline_access" => "--offline-access",
         "oidc.outlasts_sign_out" => "--outlasts-sign-out",
         "oidc.tell_sign_out_address" => "--tell-sign-out",
@@ -378,7 +379,10 @@ fn command_for(request: &str) -> Option<String> {
     ) {
         return Some(given(request));
     }
-    if matches!(request, "redirect_addresses" | "logout_addresses") {
+    if matches!(
+        request,
+        "redirect_addresses" | "logout_addresses" | "profile_in_id_token"
+    ) {
         return Some(given(&format!("oidc.{request}")));
     }
     let (method, path) = request.split_once(' ')?;

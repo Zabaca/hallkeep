@@ -56,6 +56,9 @@ Each goes to `main` alone and in this order, after 17. **Nothing can make a SAML
 - **32d:** limits (`Conditions`) and a set of attributes that the app asks for are left to us by the standard. The person is let in, and an admin is told that they are not kept.
 - **32d:** the address and access are looked at again after the person signed in. An id is taken once.
 - **32d:** over about 3,000 groups there is no answer (`TooMuchToSay`): a sentence for the person, and one for the admin that says to send fewer.
+- **32e, from the review of 32b:** the next key is opened before it is let sign, since one that was sealed with a lost ring could be let and then signs nothing. `docs/signing-key.md` names SAML where a ring is lost.
+- **32e:** a key for one app cannot make an organization's first SAML key, so it cannot turn its own app to SAML. That stays so, and the refusal says what to do: a person, or an agent for all apps, makes the key once.
+- **32g, from the review of 32b:** after a theft the old key is to be ended at once, since the metadata names its certificate until then: the page says so where the change is made.
 - **32e, 32g:** an app whose requests are to be checked has to send them by redirect. Slack's page says that it posts, so its check stays off, and the setting says why.
 
 **First and last name:** Slack, Notion, Figma, Linear, Zoom and Atlassian take a first and a last name. We keep one name, and nobody can split it rightly. Both are asked for as fields of their own in [35c](35c-first-and-last-name.md). Until then these attributes are not offered.

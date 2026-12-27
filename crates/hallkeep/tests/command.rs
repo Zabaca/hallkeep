@@ -1261,6 +1261,11 @@ async fn whoever_asked_for_access_is_answered_with_the_command() {
         list.contains("For the wiki") && list.contains("For the notes"),
         "{list}"
     );
+    let line = list.lines().nth(1).unwrap();
+    assert!(
+        line.starts_with("Sam Whitlock  sam@example.com  address not shown to be theirs  "),
+        "{list}"
+    );
     let id = async |app: &str| {
         let sql = format!(
             "SELECT r.id FROM access_requests r JOIN apps p ON p.id = r.app_id WHERE p.name = '{app}'"
@@ -1291,7 +1296,7 @@ async fn whoever_asked_for_access_is_answered_with_the_command() {
     assert!(said.contains("one line"), "{said}");
     let said = owner.types(&decline).good();
     assert!(
-        said.contains("Sam Whitlock is told that the answer for notes is no"),
+        said.contains("Sam Whitlock (sam@example.com) is told that the answer for notes is no"),
         "{said}"
     );
     owner.types(&decline).bad(5, "access_request_not_found");

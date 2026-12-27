@@ -46,6 +46,7 @@ redirect_addresses = ["https://grafana.example.com/login/generic_oauth"]
 logout_addresses = []              # Where people may be sent after they signed out.
 pkce_required = true               # Only turn it off for an app that cannot do PKCE.
 groups_in_id_token = false         # For an app that reads groups and roles only there.
+profile_in_id_token = false        # For an app that reads the name and the address only there.
 offline_access = false             # Whether it gets a refresh token when it asks for one.
 outlasts_sign_out = false          # Whether that goes on working when the person signs out.
 tell_sign_out_address = ""         # Where it is told of a sign-out (back-channel logout). "" for none.

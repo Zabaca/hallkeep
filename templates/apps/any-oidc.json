@@ -68,7 +68,7 @@
       "from": ["addresses"]
     },
     {
-      "text": "The claims that the scopes profile and email ask for come from userinfo, not in the ID token. An app that reads only the ID token finds no address there unless it asks for it by name with the parameter claims.",
+      "text": "The claims that the scopes profile and email ask for come from userinfo, not in the ID token. For an app that reads only the ID token, turn on profile_in_id_token.",
       "from": ["core", "claims"]
     },
     {
