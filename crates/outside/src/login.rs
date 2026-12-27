@@ -243,13 +243,16 @@ pub struct Server {
     keys_at: Option<Url>,
     keys: Vec<Key>,
     keys_read_at: OffsetDateTime,
+    /// When it was last asked for a key that nobody knew.
+    asked_again_at: Option<OffsetDateTime>,
     algorithms: Vec<Algorithm>,
     pub(crate) secret_in: SecretIn,
     pub(crate) names_itself: bool,
     read_at: OffsetDateTime,
 }
 
-/// How long to wait before a key that nobody knows has a server asked for its keys once more.
+/// How long to wait before another key that nobody knows has a server asked for its keys again. The first one
+/// waits for nothing: Keycloak makes a key when it first signs with it, just after it was looked up.
 const ASKED_AGAIN_AFTER: Duration = Duration::minutes(1);
 
 /// Whether what was read then still counts. From the future is wrong too: a clock was set back.
@@ -268,6 +271,7 @@ impl Server {
             keys_at: None,
             keys: Vec::new(),
             keys_read_at: now,
+            asked_again_at: None,
             algorithms: Vec::new(),
             secret_in: SecretIn::Form,
             names_itself: false,
@@ -324,6 +328,7 @@ impl Server {
             keys_at: Some(at("jwks_uri")?.ok_or(Fault::CannotDo)?),
             keys: Vec::new(),
             keys_read_at: now,
+            asked_again_at: None,
             algorithms,
             secret_in,
             names_itself: document.is_true("authorization_response_iss_parameter_supported"),
@@ -347,7 +352,7 @@ impl Server {
     }
 
     /// What a token says that one of this server's keys signed. The server is asked for its keys once more
-    /// when these are old, or when the token names another and nobody asked just now.
+    /// when these are old, or when the token names another and nobody asked for one just now.
     pub(crate) async fn signed(
         &mut self,
         token: &str,
@@ -359,7 +364,9 @@ impl Server {
         }
         let mut claims = signature::claims(token, &self.keys);
         let is_unknown = matches!(claims, Err(NotSigned::UnknownKey));
-        if is_unknown && !counts(self.keys_read_at, ASKED_AGAIN_AFTER, now) {
+        let just_now = |at| counts(at, ASKED_AGAIN_AFTER, now);
+        if is_unknown && !self.asked_again_at.is_some_and(just_now) {
+            self.asked_again_at = Some(now);
             self.read_keys(sends, now).await?;
             claims = signature::claims(token, &self.keys);
         }

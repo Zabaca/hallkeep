@@ -21,6 +21,8 @@ zeroize = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]
 proptest.workspace = true
+# For `tests/keycloak.rs`. The crate itself reaches no network.
+reqwest.workspace = true
 tokio.workspace = true
 
 [lints]

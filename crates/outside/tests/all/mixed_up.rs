@@ -10,7 +10,7 @@ use time::Duration;
 use url::Url;
 
 use crate::fake::{
-    A_STRANGERS, BROWSER, Fake, ISSUER, NOW, OUR_SECRET, RETURNS_TO, Signs, THEIRS, US, shown,
+    A_STRANGERS, BROWSER, Fake, ISSUER, NOW, OUR_SECRET, RETURNS_TO, Signs, US, shown,
 };
 
 fn nothing() -> Asked {
@@ -184,17 +184,10 @@ async fn keys_are_asked_for_again_when_they_are_old_or_not_known() {
             .filter(|path| *path == "/keys")
             .count()
     };
-    for (what, later, new_key, asked, fault) in [
-        ("known", Duration::minutes(9), false, 1, None),
-        ("a new one", Duration::minutes(9), true, 2, None),
-        // Whoever makes up names of keys does not have us ask for each.
-        (
-            "a new one, just after",
-            Duration::seconds(59),
-            true,
-            1,
-            Some(Fault::NotSigned),
-        ),
+    for (what, later, new_key, asked) in [
+        ("known", Duration::minutes(9), false, 1),
+        ("a new one", Duration::minutes(9), true, 2),
+        ("a new one, at once", Duration::ZERO, true, 2),
     ] {
         let mut fake = Fake::honest();
         let mut trip = fake.sets_off(&login, nothing()).await.unwrap();
@@ -213,8 +206,25 @@ async fn keys_are_asked_for_again_when_they_are_old_or_not_known() {
             fake.claims[claim] = json!(at);
         }
         let said = back.finish(&fake, &mut trip.server, NOW + later).await;
-        assert_eq!(said.err(), fault, "{what}");
+        assert_eq!(said.err(), None, "{what}");
         assert_eq!(keys(&fake), asked, "{what}");
+    }
+
+    // Whoever makes up names of keys does not have us ask for each.
+    let mut fake = Fake::honest();
+    fake.header["kid"] = json!("made up");
+    let mut server = login.look_up(&fake, NOW).await.unwrap();
+    for (later, asked) in [(0, 2), (1, 2), (59, 2), (60, 3), (61, 3)] {
+        let trip = fake.goes(&login, server.clone(), nothing()).unwrap();
+        let returned = Returned::read(&trip.query()).unwrap();
+        let back = trip
+            .begun
+            .back(returned, &login, &server, BROWSER, NOW)
+            .unwrap();
+        let later = NOW + Duration::seconds(later);
+        let said = back.finish(&fake, &mut server, later).await;
+        assert_eq!(said.err(), Some(Fault::NotSigned));
+        assert_eq!(keys(&fake), asked, "{later}");
     }
 
     // The document was kept for an hour, and its keys with it: the old one is gone by then.
@@ -231,7 +241,6 @@ async fn keys_are_asked_for_again_when_they_are_old_or_not_known() {
         .unwrap();
     let said = back.finish(&fake, &mut trip.server, NOW).await;
     assert_eq!(said.err(), Some(Fault::NotSigned));
-    let _ = &THEIRS;
 }
 
 /// Refusal R12: what somebody is known by, and what is only claimed.
