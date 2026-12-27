@@ -91,7 +91,7 @@ test("a press made again while the line is slow sends one change", async ({
     // Again, by the mouse and by the keyboard, as whoever sees nothing happen does.
     await button.click({ force: true, timeout: 500 }).catch(() => {});
     await button.press("Enter", { timeout: 500 }).catch(() => {});
-    await expect(page.getByText(came)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(came).first()).toBeVisible({ timeout: 15_000 });
     return changes.splice(0).map((path) => path.split("/").at(-1));
   };
 

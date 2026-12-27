@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useId } from "react";
+import { type ComponentProps, type ReactNode, useEffect, useId } from "react";
 import { useOrganization } from "../api/organization.ts";
 import { Beside } from "../frame/Beside.tsx";
 import { NotAllowed } from "../frame/States.tsx";
@@ -59,10 +59,24 @@ export const Page = ({
   );
 };
 
+/**
+ * The heading of a page's list. A page has one first heading, which says which page it is: while
+ * something is open beside the list, that is the name of what is open, and this one is a second.
+ */
+export const ListHeading = ({ className, ...props }: ComponentProps<"h1">) => {
+  const beside = useOpen().open !== undefined;
+  return beside ? (
+    // It looks the same either way.
+    <h2 {...props} className={className === undefined ? "as-h1" : `as-h1 ${className}`} />
+  ) : (
+    <h1 {...props} className={className} />
+  );
+};
+
 /** The top of a page's list, with the button of what is done there most. */
 export const PageHead = ({ title, children }: { title: string; children?: ReactNode }) => (
   <header className="section-head">
-    <h1>{title}</h1>
+    <ListHeading>{title}</ListHeading>
     {children}
   </header>
 );
