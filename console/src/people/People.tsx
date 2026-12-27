@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { Answer } from "../api/client.ts";
 import { useOrganization } from "../api/organization.ts";
 import { useList, useRead } from "../api/read.ts";
@@ -116,6 +116,7 @@ export default function People() {
         ...person.roles.filter((role) => role !== "member").map((role) => shared.roles[role]),
       ].join(" · "),
       state: stateOfPerson(person),
+      gone: person.ended_at !== null,
     }));
   };
 
@@ -124,6 +125,9 @@ export default function People() {
       ? [...waiting.load.value, ...ranOut.load.value].filter((one) => isCalled(one, search))
       : [];
   const stillOpen = waiting.load.state === "ready" ? waiting.load.value.length : 0;
+  /** Whether all that stands on the page has come once: later it changes as it is asked to. */
+  const came = useRef(false);
+  if ([people, waiting, ranOut].every((one) => one.load.state !== "loading")) came.current = true;
   const { load, total } = people;
   const alone = search === "" && !withLeft && total === 1 && invitations.length === 0;
   // What the list holds now, in words. While it is being read, and when nobody fits, its name.
@@ -159,6 +163,7 @@ export default function People() {
             </Button>
           )}
         </PageHead>
+        {!came.current && <span data-coming hidden />}
         {alone && organization.may("manage_people") && <p>{words.alone}</p>}
         {stillOpen > 0 && search === "" && <p>{words.waiting(waiting.total ?? stillOpen)}</p>}
         {!alone && <Field name="search" label={words.find} value={typed} onChange={setTyped} />}

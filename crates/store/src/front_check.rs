@@ -241,10 +241,12 @@ impl Tx<InOrganization> {
         new: &[(Mention<AppId>, &NewFrontCheck)],
     ) -> Result<()> {
         self.create_front_checks(new).await?;
-        for (app, _) in new {
-            let app = app.clone();
-            self.record(by.actor(), &Event::FrontCheckAdded { app })
-                .await?;
+        for (app, new) in new {
+            let event = Event::FrontCheckAdded {
+                app: app.clone(),
+                host: new.host.clone(),
+            };
+            self.record(by.actor(), &event).await?;
         }
         Ok(())
     }

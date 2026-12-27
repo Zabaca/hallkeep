@@ -1,6 +1,7 @@
 //! An app as it is set up, and the one way to an address that an answer may go to.
 
 use std::collections::HashSet;
+use std::fmt;
 
 use crate::{Certificate, Refusal, library, text};
 
@@ -18,13 +19,30 @@ pub const MOST_ADDRESSES: usize = 100;
 /// Certificates that one app signs with. Each request, by anybody, is tried against all of them.
 pub const MOST_CERTIFICATES: usize = 10;
 
-/// Where an app asks to be answered.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Where an app asks to be answered. It holds what was sent, whoever sent it. `Display` is what a log
+/// and an admin are shown of it, and `Debug` is the same.
+#[derive(Clone, PartialEq, Eq)]
 pub enum AnswerAt {
     /// It does not say, so at its first address.
     First,
     Address(String),
     Number(u16),
+}
+
+impl fmt::Display for AnswerAt {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::First => f.write_str("its first address"),
+            Self::Address(address) => f.write_str(&text::shown_address(address)),
+            Self::Number(number) => write!(f, "its address number {number}"),
+        }
+    }
+}
+
+impl fmt::Debug for AnswerAt {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
 }
 
 /// What is done about signatures on an app's requests.

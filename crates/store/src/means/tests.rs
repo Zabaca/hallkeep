@@ -1792,6 +1792,8 @@ async fn nobody_stops_the_recovery_of_someone_with_more_to_say() {
         expires_at: now() + Duration::DAY,
         hash: [1; 32],
         may_end_sooner: false,
+        apps: None,
+        read_only: false,
     };
     let by = acting(store, a, &a.admin).await;
     store.add_key(&by, &new, None, now()).await.unwrap();
@@ -1928,6 +1930,8 @@ async fn make_key(store: &Store, by: &Acting, agent: &str, number: u8) -> Result
         expires_at: now() + Duration::DAY - Duration::minutes(number.into()),
         hash: [number; 32],
         may_end_sooner: false,
+        apps: None,
+        read_only: false,
     };
     let made = store.add_key(by, &key, None, now()).await?;
     Ok(match made {
@@ -1951,6 +1955,7 @@ const EVERYONE_IS_ADMIN: &str = "INSERT INTO membership_roles
 async fn keys_that_go_back_to_them_end_with_what_they_had() {
     for keeps_old in [true, false] {
         let fixture = Fixture::create().await;
+        fixture.agents_need_no_approval().await;
         let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
         fixture.database.run(EVERYONE_IS_ADMIN).await;
         let (here, there) = (
@@ -2033,6 +2038,7 @@ async fn no_key_that_is_made_meanwhile_outlasts_a_recovery() {
     const THIEVES: u8 = 6;
     const EACH: u8 = 20;
     let fixture = Fixture::create().await;
+    fixture.agents_need_no_approval().await;
     let (store, a) = (&fixture.store, &fixture.a);
     fixture.database.run(EVERYONE_IS_ADMIN).await;
     let person = a.member.person;
@@ -2126,6 +2132,7 @@ async fn whoever_is_looked_up_by_an_address_is_found_without_reading_everybody()
         link: NewLink {
             hash: LINK,
             letter: None,
+            handed: false,
         },
     };
     for what in [

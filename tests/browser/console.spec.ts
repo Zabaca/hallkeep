@@ -20,7 +20,8 @@ test("from an empty database to Home, a group and out again", async ({
   await page.getByRole("button", { name: "Make your passkey" }).click();
 
   await expect(page).toHaveURL(`${hallkeep.address}/console/northwind-dental`);
-  await expect(title(page)).toHaveText(/^\w+ things? happened today$/);
+  // What is theirs to do stands under the title, which says so.
+  await expect(title(page)).toHaveText("Two things to do");
   await expect(page).toHaveTitle("Home · Northwind Dental");
   const log = await ask<{ items: object[] }>(page, hallkeep, "GET", "/audit-log");
   await expect(page.locator(".log li")).toHaveCount(log.items.length);
@@ -433,6 +434,20 @@ test("the line finds anyone among 5,000 people, and what can be done", async ({
   await expect(page.getByLabel("What people call it")).toBeVisible();
   await line.fill("zzzz");
   await expect(page.getByText("Nothing here is called that")).toBeVisible();
+  // A question is no name. What it names that is there is offered in the log, and nothing else is.
+  await line.fill("who let Ana into Grafana");
+  const log = page.getByRole("option", { name: /Ana Duarte|Grafana/ });
+  await expect(log).toHaveText([
+    "What happened about Ana Duarte and Grafana",
+    "What Ana Duarte did about Grafana",
+    "What happened about Ana Duarte",
+    "What happened about Grafana",
+  ]);
+  await line.fill("who let qqq into zzz");
+  await expect(page.getByText("Nothing here is called that")).toBeVisible();
+  await line.fill("who let Ana into Grafana");
+  await page.getByRole("option", { name: "What happened about Ana Duarte and Grafana" }).click();
+  await expect(page).toHaveURL(/\/audit-log\?about=person\.[0-9a-f-]+&about=app\.[0-9a-f-]+$/);
 });
 
 test("a refused sign-in is found by the number that was shown", async ({

@@ -142,6 +142,9 @@ impl<'a> Api<'a> {
     }
 
     async fn guard_at(&self, name: &str, host: &str) -> Guarded {
+        // Whether a front check waits for a person's word is a test of approvals.
+        let alone = "UPDATE organizations SET agents_need_approval = false";
+        self.server.database.run(alone).await;
         let app = json!({ "name": name, "oidc": { "public": true } });
         let app = self.ask(Method::POST, "/apps", app).await;
         self.let_in(name).await;

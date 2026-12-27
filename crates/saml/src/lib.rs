@@ -105,7 +105,7 @@ pub enum Refusal {
     UnfitAddress,
     #[error("Two addresses of the app have the same number.")]
     NumberTwice,
-    #[error("The app has more than {MOST_ADDRESSES} addresses.")]
+    #[error("The app has more than {MOST_ADDRESSES} addresses. Leave out those it no longer uses.")]
     TooManyAddresses,
     #[error("The app has more than {MOST_CERTIFICATES} certificates. Leave out the old ones.")]
     TooManyCertificates,

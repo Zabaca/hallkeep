@@ -167,7 +167,12 @@ impl World {
         let (browser, passkey) = server.set_up().await;
         let colleague = colleague(&server).await;
         Self {
-            helper: Helper::owner(&server),
+            helper: {
+                // What of it waits for a person is a test of approvals.
+                let alone = "UPDATE organizations SET agents_need_approval = false";
+                server.database.run(alone).await;
+                Helper::owner(&server)
+            },
             wiki: connect_offline(&server, "Wiki", true).await,
             crm: connect_offline(&server, "Crm", true).await,
             server,

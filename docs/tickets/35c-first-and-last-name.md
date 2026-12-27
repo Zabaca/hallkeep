@@ -4,7 +4,7 @@
 
 **Why:** Slack, Notion, Figma, Linear, Zoom and Atlassian take them (35a). Hallkeep keeps one name, and nobody can split "Ana María de la Cruz" or "Nguyễn Văn An" by a rule.
 
-**After:** 32e, before the rest of 35. Migration 0036.
+**After:** 32c, before the rest of 35. Migration 0036.
 
 **Owns:** the two fields in `people.rs` of `store`, `api` and `cli`, in `config`, in `claims.rs` of `oidc`, and on the pages where a person or an admin changes a name.
 
