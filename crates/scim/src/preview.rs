@@ -80,9 +80,9 @@ impl Step {
     }
 
     /// Whether nothing in the account says that it is theirs, though the app could say so: it has no id of
-    /// ours, and only an address leads to it, or an id of the app's that was kept and that says no more. After the first preview
-    /// nobody looks at each step any more, so whoever takes them by itself lets one like this wait for a
-    /// person.
+    /// ours, and only an address leads to it, or an id of the app's that was kept and that no longer counts.
+    /// After the first preview nobody looks at each step any more, so whoever takes them by itself lets one
+    /// like this wait for a person.
     pub fn is_new_to_us(&self) -> bool {
         match self {
             Self::Matched { by, .. } | Self::Change { by, .. } | Self::Close { by, .. } => {

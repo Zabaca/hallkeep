@@ -86,7 +86,9 @@ async fn a_yes_ends_when_nothing_in_the_account_is_theirs_any_more() {
         let there = peer.put_there(account(ROBIN, "Robin Vega")).await;
         let robin = has(ROBIN, "Robin Vega");
         let step = app.look_up(&peer, &robin, NOW).await.unwrap();
-        let robin = taken(&robin, step.account().unwrap());
+        let mut robin = taken(&robin, step.account().unwrap());
+        // What an app does not say fits nobody.
+        robin.known_as.push(String::new());
         let gone = left(&robin);
         let close = app.look_up(&peer, &gone, NOW).await.unwrap();
         assert!(matches!(
@@ -226,6 +228,27 @@ async fn a_yes_is_to_the_account_as_it_was_seen() {
         assert_eq!(peer.writes(), 0);
     }
 
+    // By now they have the address of another account, and the yes was not to that one.
+    let peer = StandIn::new(STRICT);
+    let app = app(&peer, &Ways::default(), Closing::Deactivate);
+    peer.put_there(from_another_system()).await;
+    let kims = json!({ "externalId": "other-system-9" });
+    peer.put_there(with(account(KIM, "Kim Lee"), kims)).await;
+    let step = app.look_up(&peer, &robin, NOW).await.unwrap();
+    let Step::Unclear(Unclear::AnotherId(seen)) = &step else {
+        panic!("{step:?}")
+    };
+    let moved = Person {
+        should: has(KIM, "Robin Vega").should,
+        ..robin.clone()
+    };
+    let taken = app.take_over(&peer, &moved, seen, NOW).await;
+    assert_eq!((taken, peer.writes()), (Err(Fault::Different), 0));
+}
+
+#[tokio::test]
+async fn two_people_who_lead_to_one_account_are_both_said() {
+    let robin = has(ROBIN, "Robin Vega");
     // Two people here lead to it, which is said before anybody is asked for a yes.
     let peer = StandIn::new(STRICT);
     let app = app(&peer, &Ways::default(), Closing::Deactivate);

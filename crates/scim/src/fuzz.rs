@@ -14,9 +14,9 @@ use uuid::Uuid;
 
 use crate::matching::{self, Whose};
 use crate::{
-    AccountId, Answer, App, AppAccount, Changes, Closing, ExternalIds, Fault, FindsByAddress,
+    AccountId, Answer, App, AppAccount, By, Changes, Closing, ExternalIds, Fault, FindsByAddress,
     Listing, Method, Names, NotSent, Person, Preview, Profile, Request, Sends, Should, Step, Token,
-    Ways,
+    Unclear, Ways,
 };
 
 const TOKEN: &str = "the-token-of-this-app";
@@ -196,6 +196,14 @@ async fn held(app: &App, sends: &Anything<'_>, should: Should, is_over: &Cell<bo
     }
     steps.extend(app.look_up(sends, &person, now).await);
     for step in steps {
+        // What a person's yes leads to is ours afterwards, whatever the app answered.
+        if let Step::Unclear(Unclear::AnotherId(seen)) = &step
+            && let Ok(after) = app.take_over(sends, &person, seen, now).await
+        {
+            is_fit(&after);
+            let whose = matching::whose(&person, &after, app.ways());
+            assert_eq!(whose, Whose::Theirs(By::ExternalId));
+        }
         if let Some(account) = step.account() {
             is_fit(account);
             // Nobody else's account is ever closed.
