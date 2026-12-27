@@ -118,6 +118,7 @@ export function addApp(person: Person): Added {
   if (add.public) words.push("--public");
   else if (!add.pkce_required) words.push("--no-pkce");
   if (add.groups_in_id_token) words.push("--groups-in-id-token");
+  if (add.profile_in_id_token) words.push("--profile-in-id-token");
   if (add.offline_access) words.push("--offline-access");
   if (add.tell_sign_out_address) words.push("--tell-sign-out", own(add.tell_sign_out_address));
   const values: Record<string, string | null> = { ...JSON.parse(hk(...words)).settings, app_url: appUrl };

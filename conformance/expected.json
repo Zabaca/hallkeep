@@ -140,6 +140,166 @@
     "oidcc-refresh-token": "PASSED",
     "oidcc-ensure-request-with-valid-pkce-succeeds": "PASSED"
   },
+  "oidcc-basic-certification-test-plan, profile_in_id_token": {
+    "oidcc-server": {
+      "result": "WARNING",
+      "lines": [
+        {
+          "result": "WARNING",
+          "src": "EnsureIdTokenDoesNotContainNonRequestedClaims",
+          "msg": "id_token contains non-requested claim 'organization'"
+        },
+        {
+          "result": "WARNING",
+          "src": "EnsureIdTokenDoesNotContainNonRequestedClaims",
+          "msg": "id_token contains non-requested claims. This may indicate the authorization server is returning data about the user that it should not, or that a specification has been wrongly implemented, or that it implements an extension the conformance suite is currently aware of.",
+          "requested_scope": "openid",
+          "supplied": [
+            "acr",
+            "amr",
+            "at_hash",
+            "aud",
+            "auth_time",
+            "exp",
+            "iat",
+            "iss",
+            "nonce",
+            "organization",
+            "sid",
+            "sub"
+          ]
+        }
+      ],
+      "why": "Every app is told through which organization someone came, without asking, so that one that is open to several does not show the people of one what is another's (ADR 0007). The standard lets an ID token have other claims (OpenID Connect Core, 2), and an app passes over those it does not know."
+    },
+    "oidcc-response-type-missing": "PASSED",
+    "oidcc-userinfo-get": "PASSED",
+    "oidcc-userinfo-post-header": "PASSED",
+    "oidcc-userinfo-post-body": "PASSED",
+    "oidcc-ensure-request-without-nonce-succeeds-for-code-flow": "PASSED",
+    "oidcc-scope-profile": {
+      "result": "WARNING",
+      "lines": [
+        {
+          "result": "WARNING",
+          "src": "VerifyScopesReturnedInUserInfoClaims",
+          "msg": "'claims' in userinfo doesn't contain all scope items of scope in authorization request(corresponds to scope standard claims)",
+          "missing_items": [
+            "birthdate",
+            "family_name",
+            "gender",
+            "given_name",
+            "locale",
+            "middle_name",
+            "nickname",
+            "picture",
+            "preferred_username",
+            "profile",
+            "updated_at",
+            "website",
+            "zoneinfo"
+          ],
+          "expected_scope_items": [
+            "birthdate",
+            "family_name",
+            "gender",
+            "given_name",
+            "locale",
+            "middle_name",
+            "name",
+            "nickname",
+            "picture",
+            "preferred_username",
+            "profile",
+            "sub",
+            "updated_at",
+            "website",
+            "zoneinfo"
+          ],
+          "actual_scope_items": ["name", "organization", "sub"]
+        }
+      ],
+      "why": "The scope profile can stand for 14 claims, and Hallkeep tells `name`. It keeps a person's name as they write it and knows none of the others (first and last name apart, birthdate, website and so on). The standard lets a server leave out what it has no value for (OpenID Connect Core, 5.3.2), and discovery names only what there is."
+    },
+    "oidcc-scope-email": {
+      "result": "WARNING",
+      "lines": [
+        {
+          "result": "WARNING",
+          "src": "EnsureIdTokenDoesNotContainEmailForScopeEmail",
+          "msg": "Unexpectedly found email in id_token. The conformance suite did not request the 'email' claim is returned in the id_token and hence did not expect the server to include it; as per the spec link for this response_type scope=email is a short hand for 'please give me access to the user's email address in the userinfo response'. Technically returning unrequested claims does not violate the specifications but it could be a bug in the server and may result in user data being exposed in unintended ways if the relying party did not expect the email to be in the id_token, and then uses the id_token to provide proof of the authentication event to other parties.",
+          "email": "robin@example.com"
+        }
+      ],
+      "why": "That is what the setting profile_in_id_token is for: the app was set by hand to get the address there, since some read it nowhere else. It is off at first, and then this module passes, as in the plan above. The suite says itself that the standard allows it."
+    },
+    "oidcc-scope-address": {
+      "result": "SKIPPED",
+      "why": "Hallkeep keeps no postal address, and does not offer the scope in discovery."
+    },
+    "oidcc-scope-phone": {
+      "result": "SKIPPED",
+      "why": "Hallkeep keeps no phone number, and does not offer the scope in discovery."
+    },
+    "oidcc-scope-all": {
+      "result": "SKIPPED",
+      "why": "It asks for address and phone too, which Hallkeep does not offer. profile and email have modules of their own."
+    },
+    "oidcc-alternate-happy-flow": {
+      "result": "WARNING",
+      "lines": [
+        {
+          "result": "WARNING",
+          "src": "EnsureIdTokenDoesNotContainEmailForScopeEmail",
+          "msg": "Unexpectedly found email in id_token. The conformance suite did not request the 'email' claim is returned in the id_token and hence did not expect the server to include it; as per the spec link for this response_type scope=email is a short hand for 'please give me access to the user's email address in the userinfo response'. Technically returning unrequested claims does not violate the specifications but it could be a bug in the server and may result in user data being exposed in unintended ways if the relying party did not expect the email to be in the id_token, and then uses the id_token to provide proof of the authentication event to other parties.",
+          "email": "robin@example.com"
+        }
+      ],
+      "why": "That is what the setting profile_in_id_token is for: the app was set by hand to get the address there, since some read it nowhere else. It is off at first, and then this module passes, as in the plan above. The suite says itself that the standard allows it."
+    },
+    "oidcc-display-page": "PASSED",
+    "oidcc-display-popup": "PASSED",
+    "oidcc-prompt-login": {
+      "result": "REVIEW",
+      "shows": "Sign in to open first",
+      "why": "A person has to look at the picture. It was taken after the suite sent the browser a second time, and is of the page that asks for the passkey."
+    },
+    "oidcc-prompt-none-not-logged-in": "PASSED",
+    "oidcc-prompt-none-logged-in": "PASSED",
+    "oidcc-max-age-1": {
+      "result": "REVIEW",
+      "shows": "Sign in to open first",
+      "why": "A person has to look at the picture. It was taken after the suite sent the browser a second time, and is of the page that asks for the passkey."
+    },
+    "oidcc-max-age-10000": "PASSED",
+    "oidcc-ensure-request-with-unknown-parameter-succeeds": "PASSED",
+    "oidcc-id-token-hint": "PASSED",
+    "oidcc-login-hint": "PASSED",
+    "oidcc-ui-locales": "PASSED",
+    "oidcc-claims-locales": "PASSED",
+    "oidcc-ensure-request-with-acr-values-succeeds": "PASSED",
+    "oidcc-codereuse": "PASSED",
+    "oidcc-codereuse-30seconds": "PASSED",
+    "oidcc-ensure-registered-redirect-uri": {
+      "result": "REVIEW",
+      "shows": "This app cannot sign you in yet",
+      "why": "A person has to look at the picture. It is of the page that says the address is not set up for the app, and the browser went nowhere from it."
+    },
+    "oidcc-ensure-post-request-succeeds": "PASSED",
+    "oidcc-server-client-secret-post": "PASSED",
+    "oidcc-unsigned-request-object-supported-correctly-or-rejected-as-unsupported": {
+      "result": "SKIPPED",
+      "why": "Hallkeep takes no request objects. It answers request_not_supported, as the standard asks, and with that the suite is done."
+    },
+    "oidcc-claims-essential": "PASSED",
+    "oidcc-ensure-request-object-with-redirect-uri": {
+      "result": "REVIEW",
+      "shows": "This app cannot sign you in yet",
+      "why": "A person has to look at the picture. The registered address is only inside a request object, which Hallkeep does not take, and the one outside it is not registered. So it is the same page."
+    },
+    "oidcc-refresh-token": "PASSED",
+    "oidcc-ensure-request-with-valid-pkce-succeeds": "PASSED"
+  },
   "oidcc-rp-initiated-logout-certification-test-plan": {
     "oidcc-rp-initiated-logout-discovery-endpoint-verification": "PASSED",
     "oidcc-rp-initiated-logout": "PASSED",

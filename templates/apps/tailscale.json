@@ -20,12 +20,13 @@
     {
       "type": "oidc",
       "hallkeep": "ready",
-      "why": "Signing in may fail: Tailscale's pages do not say whether it reads the address from userinfo or only from the ID token, where Hallkeep puts none until ticket 35b. They do not say that it sends PKCE either, so the app is added without requiring it.",
+      "why": "Tailscale's pages do not say whether it reads the address from userinfo or only from the ID token, so the app is added with profile_in_id_token and gets it in both. They do not say that it sends PKCE either, so the app is added without requiring it.",
       "pkce": "unknown",
       "add": {
         "redirect_addresses": ["https://login.tailscale.com/a/oauth_response"],
         "public": false,
-        "pkce_required": false
+        "pkce_required": false,
+        "profile_in_id_token": true
       },
       "where": {
         "text": "Sign up with OIDC, on the sign-up page or in the admin console. Do the WebFinger setting first.",
@@ -65,7 +66,7 @@
     { "what": "How somebody gets into the network when Hallkeep is down.", "looked": ["custom-oidc"] },
     { "what": "Whether Tailscale sends PKCE, so it is left off.", "looked": ["custom-oidc"] },
     {
-      "what": "Whether Tailscale reads the address from userinfo. Hallkeep puts none in the ID token unless an app asks for it by name, so if it reads only the ID token, signing in fails.",
+      "what": "Whether Tailscale reads the address from userinfo. If it does, profile_in_id_token can be off.",
       "looked": ["custom-oidc"]
     }
   ],

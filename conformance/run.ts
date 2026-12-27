@@ -8,6 +8,7 @@ import {
   go,
   ISSUER,
   openBrowser,
+  putProfileInIdToken,
   type Shown,
   SUITE,
   setUp,
@@ -21,6 +22,13 @@ const PLANS = [
   {
     name: "oidcc-basic-certification-test-plan",
     variant: { server_metadata: "discovery", client_registration: "static_client" },
+  },
+  // Once more, with that setting of both apps on.
+  {
+    name: "oidcc-basic-certification-test-plan",
+    called: "oidcc-basic-certification-test-plan, profile_in_id_token",
+    variant: { server_metadata: "discovery", client_registration: "static_client" },
+    profile: true,
   },
   {
     name: "oidcc-rp-initiated-logout-certification-test-plan",
@@ -60,7 +68,7 @@ async function run(page: Page, plan: string, module: suite.Module): Promise<Omit
   }
   const result = state.status === "FINISHED" ? (state.result ?? "") : state.status;
   const log = await suite.log(id);
-  await writeFile(`${RESULTS}/${name}.json`, JSON.stringify(log, null, 2));
+  await writeFile(`${RESULTS}/${name}-${id}.json`, JSON.stringify(log, null, 2));
   return { module: name, result, log, pictures };
 }
 
@@ -91,15 +99,17 @@ const config = {
 };
 
 const ran: Ran[] = [];
-for (const { name, variant, told } of PLANS) {
+for (const { name, called = name, variant, told, profile } of PLANS) {
+  if (profile) putProfileInIdToken(true);
   if (told) tellSignOut(`${BASE}/backchannel_logout`);
   const plan = await suite.makePlan(name, variant, config);
   for (const module of plan.modules) {
     if (!module.testModule.includes(only)) continue;
     const one = await run(page, plan.id, module);
     console.log(`${one.module}: ${one.result}`);
-    ran.push({ plan: name, ...one });
+    ran.push({ plan: called, ...one });
   }
+  if (profile) putProfileInIdToken(false);
 }
 await browser.close();
 

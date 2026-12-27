@@ -1319,7 +1319,7 @@ export interface components {
              * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
              */
             id: string;
-            person: components["schemas"]["Who"];
+            person: components["schemas"]["Asker"];
             /**
              * @description Why they need it, in their own words. Null when they said nothing. It is what somebody typed, and says
              *     nothing about what is true.
@@ -1959,6 +1959,34 @@ export interface components {
          * @enum {string}
          */
         ApprovalState: "waits" | "approved" | "refused" | "expired" | "outdated" | "agent_gone";
+        /** @description Whoever asks. Two people can have the same name, and whoever joins types their own: go by the address. */
+        Asker: {
+            /**
+             * @description The email address the organization wrote down.
+             * @example robin@example.com
+             */
+            address: string;
+            /**
+             * @description Whether they have shown that the address is theirs. False also when the name or the address was changed
+             *     here after they joined: whether they have shown such a one is not told.
+             * @example true
+             */
+            address_is_verified: boolean;
+            /**
+             * Format: uuid
+             * @description Of their place in this organization.
+             * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+             */
+            id: string;
+            /** @example Robin Vega */
+            name: string;
+            /**
+             * @description Whether somebody else who belongs to the organization has the same name, but for capitals and marks on
+             *     letters.
+             * @example false
+             */
+            name_is_shared: boolean;
+        };
         /** @description Where each kind of proxy asks, at the address by which it reaches Hallkeep. */
         AsksAt: {
             /** @example /front-check/caddy */
@@ -3172,6 +3200,13 @@ export interface components {
             /** @example true */
             pkce_required: boolean;
             /**
+             * @description Whether the ID token has the person's name and address too, as far as the app asks for them, for
+             *     an app that reads them only there. A change counts from the next sign-in to the app: one that is
+             *     signed in gets what it got before at each refresh, until that sign-in ends.
+             * @example false
+             */
+            profile_in_id_token: boolean;
+            /**
              * @description Whether the app cannot keep a secret, as in a browser or on a phone, and so has none.
              * @example false
              */
@@ -3208,6 +3243,11 @@ export interface components {
             /** @description Turn it off only for an app that cannot do PKCE. Without this, true. */
             pkce_required?: boolean;
             /**
+             * @description Whether the ID token has the person's name and address too, as far as the app asks for them, for
+             *     an app that reads them only there. Without this, false.
+             */
+            profile_in_id_token?: boolean;
+            /**
              * @description Whether the app cannot keep a secret, as in a browser or on a phone. It then gets none, and
              *     has to use PKCE. Without this, false.
              */
@@ -3230,6 +3270,11 @@ export interface components {
             /** @description For those who sign in to the app from then on. Whoever signed in before keeps what counted then. */
             outlasts_sign_out?: boolean;
             pkce_required?: boolean;
+            /**
+             * @description Counts from the next sign-in to the app: one that is signed in gets what it got before at each
+             *     refresh, until that sign-in ends.
+             */
+            profile_in_id_token?: boolean;
             /**
              * @description All of them: those that are left out stop working. That of the app's front check is not among
              *     them and stays. Only with a front check can the list be empty.
@@ -3515,8 +3560,8 @@ export interface components {
          */
         PersonToChange: {
             /**
-             * @description Apps are told it once the person has shown that it is theirs. Until then they are told the first
-             *     address that the person has shown, or none. A domain in another alphabet is kept and shown as `xn--`.
+             * @description Apps are told it once the person has shown that it is theirs, and until then they are told none.
+             *     A domain in another alphabet is kept and shown as `xn--`.
              */
             address?: string;
             /** @description It is what apps are told when somebody comes to them through this organization. */
@@ -4777,8 +4822,11 @@ export interface operations {
                      *           "expires_at": "2027-02-09T09:30:00Z",
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "person": {
+                     *             "address": "robin@example.com",
+                     *             "address_is_verified": true,
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                     *             "name": "Robin Vega"
+                     *             "name": "Robin Vega",
+                     *             "name_is_shared": false
                      *           },
                      *           "why": "For the month's end."
                      *         }
@@ -4823,8 +4871,11 @@ export interface operations {
                      *       "expires_at": "2027-02-09T09:30:00Z",
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "person": {
+                     *         "address": "robin@example.com",
+                     *         "address_is_verified": true,
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                     *         "name": "Robin Vega"
+                     *         "name": "Robin Vega",
+                     *         "name_is_shared": false
                      *       },
                      *       "why": "For the month's end."
                      *     }
@@ -4978,8 +5029,11 @@ export interface operations {
                      *       "expires_at": "2027-02-09T09:30:00Z",
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "person": {
+                     *         "address": "robin@example.com",
+                     *         "address_is_verified": true,
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                     *         "name": "Robin Vega"
+                     *         "name": "Robin Vega",
+                     *         "name_is_shared": false
                      *       },
                      *       "why": "For the month's end."
                      *     }
@@ -5607,6 +5661,7 @@ export interface operations {
                      *             "offline_access": false,
                      *             "outlasts_sign_out": false,
                      *             "pkce_required": true,
+                     *             "profile_in_id_token": false,
                      *             "public": false,
                      *             "redirect_addresses": [
                      *               "https://grafana.example.com/login/generic_oauth"
@@ -5708,6 +5763,7 @@ export interface operations {
                      *         "offline_access": false,
                      *         "outlasts_sign_out": false,
                      *         "pkce_required": true,
+                     *         "profile_in_id_token": false,
                      *         "public": false,
                      *         "redirect_addresses": [
                      *           "https://grafana.example.com/login/generic_oauth"
@@ -5779,6 +5835,7 @@ export interface operations {
                      *         "offline_access": false,
                      *         "outlasts_sign_out": false,
                      *         "pkce_required": true,
+                     *         "profile_in_id_token": false,
                      *         "public": false,
                      *         "redirect_addresses": [
                      *           "https://grafana.example.com/login/generic_oauth"
@@ -6045,6 +6102,7 @@ export interface operations {
                      *         "offline_access": false,
                      *         "outlasts_sign_out": false,
                      *         "pkce_required": true,
+                     *         "profile_in_id_token": false,
                      *         "public": false,
                      *         "redirect_addresses": [
                      *           "https://grafana.example.com/login/generic_oauth"
@@ -6138,6 +6196,7 @@ export interface operations {
                      *         "offline_access": false,
                      *         "outlasts_sign_out": false,
                      *         "pkce_required": true,
+                     *         "profile_in_id_token": false,
                      *         "public": false,
                      *         "redirect_addresses": [
                      *           "https://grafana.example.com/login/generic_oauth"
@@ -6266,6 +6325,7 @@ export interface operations {
                      *         "offline_access": false,
                      *         "outlasts_sign_out": false,
                      *         "pkce_required": true,
+                     *         "profile_in_id_token": false,
                      *         "public": false,
                      *         "redirect_addresses": [
                      *           "https://grafana.example.com/login/generic_oauth"
@@ -7770,6 +7830,7 @@ export interface operations {
                      *         "offline_access": false,
                      *         "outlasts_sign_out": false,
                      *         "pkce_required": true,
+                     *         "profile_in_id_token": false,
                      *         "public": false,
                      *         "redirect_addresses": [
                      *           "https://grafana.example.com/login/generic_oauth"

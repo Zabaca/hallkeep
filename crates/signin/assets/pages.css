@@ -416,6 +416,19 @@ noscript .trouble {
   display: block;
   margin-top: var(--space-2);
   overflow-wrap: anywhere;
+  /* One touch takes all of it. */
+  user-select: all;
+}
+/* For a phone or a tablet, where the app is likely on the same device as the page. */
+.by-touch {
+  display: none;
+  gap: var(--space-3);
+  margin-bottom: var(--space-5);
+}
+@media (pointer: coarse) {
+  .by-touch {
+    display: grid;
+  }
 }
 .codes {
   display: grid;

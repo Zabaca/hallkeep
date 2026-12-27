@@ -157,6 +157,9 @@ pub struct Attempted {
     /// When the app was given a code for the same sign-in, and what the person had proven.
     pub opened: Option<(OffsetDateTime, Vec<Proven>)>,
     pub fetched: Fetched,
+    /// Whether the app came to userinfo with a token of it, however that was answered. None when that is not
+    /// known.
+    pub asked_userinfo: Option<bool>,
     /// What had ended the sign-in, and when, for an app that came once it was over. None when the log
     /// does not say.
     pub ended: Option<(OffsetDateTime, EndedBy)>,
