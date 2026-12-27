@@ -62,12 +62,12 @@ async fn a_match_that_lost_our_id_is_no_match_any_more() {
         .put_there(with(account(ROBIN, "Robin Vega"), ours(&robin)))
         .await;
     let step = app.look_up(&peer, &robin, NOW).await.unwrap();
-    assert!(matches!(step, Step::Matched { .. }) && !step.is_new_to_us());
+    assert!(matches!(step, Step::Matched { .. }) && !step.waits_for_a_person());
     peer.alter(&a1, json!({ "externalId": null })).await;
     let taken = app.take(&peer, &robin, &step, NOW).await;
     assert_eq!(taken, Err(Fault::Different));
     let step = app.look_up(&peer, &robin, NOW).await.unwrap();
-    assert!(matches!(step, Step::Matched { .. }) && step.is_new_to_us());
+    assert!(matches!(step, Step::Matched { .. }) && step.waits_for_a_person());
 }
 
 /// The whole list of a large app is read when it has to be, and not for each change.

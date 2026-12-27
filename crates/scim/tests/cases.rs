@@ -219,15 +219,15 @@ async fn a_first_connection(peer: &impl Peer, ways: &Ways) {
             .iter()
             .any(|one| of_address.contains(&one.field))
     );
-    assert!(steps[0].is_new_to_us());
-    assert!(matches!(steps[1], Step::Make(_)) && !steps[1].is_new_to_us());
+    assert!(steps[0].waits_for_a_person());
+    assert!(matches!(steps[1], Step::Make(_)) && !steps[1].waits_for_a_person());
     let Step::Unclear(Unclear::SeveralAccounts(several)) = steps[2] else {
         panic!("{:?}", steps[2])
     };
     let mut several: Vec<_> = several.iter().map(|id| id.as_str().to_owned()).collect();
     several.sort();
     assert_eq!(several, lees);
-    assert!(matches!(steps[3], Step::Close { .. }) && !steps[3].is_new_to_us());
+    assert!(matches!(steps[3], Step::Close { .. }) && !steps[3].waits_for_a_person());
 
     for (person, (_, step)) in people.iter_mut().zip(&first.steps) {
         // The same alone as in the whole list.
@@ -374,7 +374,7 @@ async fn a_closed_account_opens_again(peer: &impl Peer, ways: &Ways) {
     if ways.closed_holds_address {
         assert_eq!(all.len(), 1);
         if ways.external_ids == ExternalIds::NotKept {
-            assert!(step.is_new_to_us(), "{step:?}");
+            assert!(step.waits_for_a_person(), "{step:?}");
         } else {
             let Step::Unclear(Unclear::AnotherId(there)) = step else {
                 panic!("{step:?}")

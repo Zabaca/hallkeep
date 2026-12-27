@@ -25,6 +25,12 @@ fn is_open_question(fault: Fault) -> bool {
     matches!(fault, Fault::NoAnswer | Fault::TooMuch | Fault::NotScim)
 }
 
+/// Whether a yes to the account as it was seen is one to the account as it is. Where our id does not say
+/// whose it is, somebody in the app can have given it to another person in between.
+fn is_as_seen(by: By, seen: &AppAccount, now: &AppAccount) -> bool {
+    by == By::ExternalId || matching::is_same_persons(seen, now)
+}
+
 impl App {
     /// Does what a step says for this person, if it still says that. [`Fault::Different`] means that it
     /// would be another step by now.
@@ -44,7 +50,10 @@ impl App {
                 let there = self.read_again(sends, person, account, now).await?;
                 let there = there.ok_or(Fault::Different)?.account;
                 match self.step_now(person, &there) {
-                    Step::Matched { account, by: now } if now == *by => Ok(Some(account)),
+                    Step::Matched {
+                        account: is,
+                        by: now,
+                    } if now == *by && is_as_seen(now, account, &is) => Ok(Some(is)),
                     _ => Err(Fault::Different),
                 }
             }
@@ -203,9 +212,16 @@ impl App {
         let written = self.write(sends, &seen.id, there, changed, now).await;
         let (after, fault) = self.after(sends, person, seen, written, now).await?;
         let after = after.ok_or(Fault::Different)?;
+        let has_theirs = matching::has_their_address(person, &after, self.ways());
         match (self.step_now(person, &after), fault) {
             // It was to be opened again, and the app did not.
             (Step::Change { account, .. }, None) if !account.is_open => Err(Fault::NotSure),
+            // The caller would keep what it says by now as theirs.
+            (Step::Change { account, by, .. }, None)
+                if !has_theirs && !is_as_seen(by, seen, &account) =>
+            {
+                Err(Fault::Different)
+            }
             (Step::Matched { account, .. }, _) | (Step::Change { account, .. }, None) => {
                 Ok(account)
             }
@@ -227,18 +243,15 @@ impl App {
         let Some(there) = self.read_again(sends, person, seen, now).await? else {
             return Ok(());
         };
-        let now_is = self.step_now(person, &there.account);
-        if matches!(now_is, Step::Unclear(Unclear::NoLongerFits(_))) {
-            return Err(Fault::NotSure);
-        }
         if !there.account.is_open {
             return Ok(());
         }
-        // Whose it is has to be the same. What else changed about it is no reason to leave it open, unless
-        // the account does not say whose it is: then a person said yes to it as they saw it.
-        let is_theirs = match &now_is {
-            Step::Close { by, .. } if *by == By::Address => there.account == *seen,
-            Step::Close { .. } => there.account.external_id == seen.external_id,
+        // Whose it is has to be the same. What else changed about it is no reason to leave it open.
+        let is_theirs = match self.step_now(person, &there.account) {
+            Step::Close { by, .. } => {
+                is_as_seen(by, seen, &there.account)
+                    && there.account.external_id == seen.external_id
+            }
             _ => false,
         };
         if !is_theirs {

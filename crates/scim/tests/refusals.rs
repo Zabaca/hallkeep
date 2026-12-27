@@ -323,6 +323,7 @@ async fn nobody_is_closed_by_an_address() {
     let step = Step::Close {
         account,
         by: By::Account,
+        address_of: Vec::new(),
     };
     assert_eq!(
         app.take(&peer, &gone, &step, NOW).await,
@@ -449,6 +450,7 @@ async fn an_answer_about_somebody_else_is_not_taken() {
         }))
         .unwrap(),
         by: By::Account,
+        address_of: Vec::new(),
     };
     let taken = usual().take(&other, &left(&theirs), &step, NOW).await;
     assert_eq!(taken, Err(Fault::NotScim));
@@ -690,7 +692,7 @@ async fn what_an_app_does_not_keep_is_no_difference() {
             ..
         }
     ));
-    assert!(second[0].is_new_to_us());
+    assert!(second[0].waits_for_a_person());
 }
 
 /// What is unclear is not done, and is not called done.
@@ -742,7 +744,7 @@ async fn an_account_that_went_to_somebody_else_is_not_closed_for_who_had_it() {
     assert_eq!(job(&app, &peer, &kim).await, Err(Fault::Unclear));
     let made = there["id"].as_str().unwrap();
     peer.alter(made, json!({ "externalId": null })).await;
-    assert!(job(&app, &peer, &kim).await.unwrap().is_new_to_us());
+    assert!(job(&app, &peer, &kim).await.unwrap().waits_for_a_person());
     let kims = peer.all().await;
     assert_eq!(kims[0]["active"], true);
     let again = app.look_up(&peer, &left(&robin), NOW).await.unwrap();

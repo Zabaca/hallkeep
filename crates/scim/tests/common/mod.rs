@@ -160,6 +160,12 @@ impl StandIn {
         }
     }
 
+    /// As somebody in the app does it.
+    pub fn removes(&self, id: &str) {
+        let mut state = self.state.lock().unwrap();
+        state.accounts.retain(|one| one["id"] != id);
+    }
+
     /// How often something was changed, or asked to be.
     pub fn writes(&self) -> usize {
         self.state.lock().unwrap().writes

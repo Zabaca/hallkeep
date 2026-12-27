@@ -19,11 +19,11 @@ pub struct Preview {
     /// Accounts that its list leaves out, and that are there when they are asked for by their id. Such a
     /// list may leave out others too.
     pub left_out: Vec<AccountId>,
-    /// Of the app's address, its ways, what closing is, the people and the accounts.
+    /// Of all that stands here, the app's address, its ways and what closing is.
     pub print: Print,
 }
 
-/// What a preview was worked out from, as SHA-256. Whoever says yes says it to this.
+/// What a preview says, as SHA-256. Whoever says yes says it to this.
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Print(pub(crate) [u8; 32]);
 
@@ -46,10 +46,7 @@ impl fmt::Debug for Print {
 pub enum Step {
     /// The account is as it should be. `by` says how it is known. Taking it reads the account once more,
     /// and the caller keeps its id.
-    Matched {
-        account: AppAccount,
-        by: By,
-    },
+    Matched { account: AppAccount, by: By },
     /// There is none.
     Make(Profile),
     Change {
@@ -61,6 +58,9 @@ pub enum Step {
     Close {
         account: AppAccount,
         by: By,
+        /// Others here who should have an account and whose address this one has, where it does not say
+        /// itself whose it is. It may be theirs by now.
+        address_of: Vec<MembershipId>,
     },
     /// They should have none, and none that is open is known.
     Nothing,
@@ -79,15 +79,14 @@ impl Step {
         }
     }
 
-    /// Whether nothing in the account says that it is theirs, though the app could say so: it has no id of
-    /// ours, and only an address leads to it, or an id of the app's that was kept and that no longer counts.
-    /// After the first preview nobody looks at each step any more, so whoever takes them by itself lets one
-    /// like this wait for a person.
-    pub fn is_new_to_us(&self) -> bool {
+    /// Whether a person has to say yes to this step by itself: nothing in the account says that it is theirs,
+    /// or somebody else who works here has its address. The first is one that has no id of ours, and to which
+    /// only an address leads, or an id of the app's that was kept and that no longer counts. After the first
+    /// preview nobody looks at each step any more, so whoever takes them by itself asks this first.
+    pub fn waits_for_a_person(&self) -> bool {
         match self {
-            Self::Matched { by, .. } | Self::Change { by, .. } | Self::Close { by, .. } => {
-                *by == By::Address
-            }
+            Self::Matched { by, .. } | Self::Change { by, .. } => *by == By::Address,
+            Self::Close { by, address_of, .. } => *by == By::Address || !address_of.is_empty(),
             Self::Make(_) | Self::Nothing | Self::Unclear(_) => false,
         }
     }

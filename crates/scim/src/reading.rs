@@ -199,7 +199,11 @@ fn account(raw: &Map<String, Value>, token: &Token) -> Option<AppAccount> {
     emails.sort_by_key(|(is_main, _)| !is_main);
     Some(AppAccount {
         id: AccountId::try_from(id).ok()?,
-        external_id: read(raw, "externalId"),
+        // One that is no text of ours is somebody's all the same.
+        external_id: match field(raw, "externalId") {
+            Some(id) if text(id).is_none() => Some(kept(&id.to_string(), token)),
+            _ => read(raw, "externalId"),
+        },
         user_name: read(raw, "userName").unwrap_or_default(),
         addresses: emails.into_iter().map(|(_, value)| value).collect(),
         name: read(raw, "displayName").or_else(|| of_name("formatted")),

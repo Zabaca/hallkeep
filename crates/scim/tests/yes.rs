@@ -6,8 +6,8 @@ mod common;
 
 use common::*;
 use hallkeep_scim::{
-    AppAccount, By, Changes, Closing, ExternalIds, Fault, Field, FindsByAddress, Person, Step,
-    Unclear, Ways,
+    Answer, AppAccount, By, Changes, Closing, ExternalIds, Fault, Field, FindsByAddress, Listing,
+    Method, NotSent, Person, Request, Sends, Step, Unclear, Ways,
 };
 use serde_json::{Value, json};
 
@@ -53,7 +53,7 @@ async fn the_first_yes_counts_for_good_where_an_app_never_takes_our_id() {
         peer.put_there(account(ROBIN, "Robin Old")).await;
         let robin = has(ROBIN, "Robin Vega");
         let first = app.look_up(&peer, &robin, NOW).await.unwrap();
-        assert!(first.is_new_to_us());
+        assert!(first.waits_for_a_person());
         let account = app.take(&peer, &robin, &first, NOW).await.unwrap();
         let mut robin = taken(&robin, &account.unwrap());
 
@@ -67,11 +67,11 @@ async fn the_first_yes_counts_for_good_where_an_app_never_takes_our_id() {
                 ..
             }
         );
-        assert!(by_account && !change.is_new_to_us(), "{change:?}");
+        assert!(by_account && !change.waits_for_a_person(), "{change:?}");
         app.take(&peer, &robin, &change, NOW).await.unwrap();
         let gone = left(&robin);
         let close = app.look_up(&peer, &gone, NOW).await.unwrap();
-        assert!(matches!(close, Step::Close { .. }) && !close.is_new_to_us());
+        assert!(matches!(close, Step::Close { .. }) && !close.waits_for_a_person());
         assert_eq!(app.take(&peer, &gone, &close, NOW).await, Ok(None));
         assert_eq!(peer.all().await[0]["active"], false);
     }
@@ -125,20 +125,20 @@ async fn a_yes_ends_when_nothing_in_the_account_is_theirs_any_more() {
                 matches!(step, Step::Unclear(Unclear::NoLongerFits(_))),
                 "{step:?}"
             );
-            for step in [&step, &close] {
-                let taken = app.take(&peer, &gone, step, NOW).await;
-                assert_eq!(taken, Err(Fault::NotSure));
+            // A yes from before is one to another account, and nobody can say of this one that it is closed.
+            for (step, why) in [(&step, Fault::NotSure), (&close, Fault::Different)] {
+                assert_eq!(app.take(&peer, &gone, step, NOW).await, Err(why));
             }
             // Who should have one gets it only with another yes, and Kim is not kept from it.
             let again = app.look_up(&peer, &robin, NOW).await.unwrap();
-            assert!(again.is_new_to_us(), "{again:?}");
+            assert!(again.waits_for_a_person(), "{again:?}");
             let kim = has(KIM, "Kim Lee");
             let both = preview(&app, &peer, &[gone.clone(), kim]).await;
             assert!(matches!(
                 both.steps[0].1,
                 Step::Unclear(Unclear::NoLongerFits(_))
             ));
-            assert!(both.steps[1].1.account().is_some() && both.steps[1].1.is_new_to_us());
+            assert!(both.steps[1].1.account().is_some() && both.steps[1].1.waits_for_a_person());
             assert_eq!((peer.writes(), peer.all().await), (0, before));
         }
     }
@@ -150,7 +150,7 @@ async fn a_yes_ends_when_nothing_in_the_account_is_theirs_any_more() {
     let step = app.look_up(&peer, &robin, NOW).await.unwrap();
     let gone = left(&taken(&robin, step.account().unwrap()));
     let close = app.look_up(&peer, &gone, NOW).await.unwrap();
-    assert!(matches!(close, Step::Close { .. }) && close.is_new_to_us());
+    assert!(matches!(close, Step::Close { .. }) && close.waits_for_a_person());
 }
 
 fn from_another_system() -> Value {
@@ -246,29 +246,413 @@ async fn a_yes_is_to_the_account_as_it_was_seen() {
     assert_eq!((taken, peer.writes()), (Err(Fault::Different), 0));
 }
 
-/// Between the yes and the closing, the app gave the id to somebody else, and says whose it is of neither.
+/// What somebody in the app does to the account between the yes and the doing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Since {
+    Nothing,
+    /// The addresses, the user name and the name are Kim's.
+    IsKims,
+    /// Kim's address stands beside theirs.
+    HasKimsToo,
+    UserName,
+    Name,
+    IsClosed,
+    IsGone,
+    HasAnotherId,
+    HasOurId,
+    LostOurId,
+}
+
+const SINCE: [Since; 10] = [
+    Since::Nothing,
+    Since::IsKims,
+    Since::HasKimsToo,
+    Since::UserName,
+    Since::Name,
+    Since::IsClosed,
+    Since::IsGone,
+    Since::HasAnotherId,
+    Since::HasOurId,
+    Since::LostOurId,
+];
+
+async fn happens(since: Since, peer: &StandIn, at: &str, robin: &Person) {
+    let to = match since {
+        Since::Nothing => return,
+        Since::IsGone => return peer.removes(at),
+        Since::IsKims => account(KIM, "Kim Lee"),
+        Since::HasKimsToo => {
+            json!({ "emails": [{ "value": ROBIN, "primary": true }, { "value": KIM }] })
+        }
+        Since::UserName => json!({ "userName": "kim" }),
+        Since::Name => json!({ "displayName": "Kim Lee" }),
+        Since::IsClosed => json!({ "active": false }),
+        Since::HasAnotherId => json!({ "externalId": "other-system-7" }),
+        Since::HasOurId => json!({ "externalId": id(robin) }),
+        Since::LostOurId => json!({ "externalId": null }),
+    };
+    peer.alter(at, to).await;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Doing {
+    Keep,
+    Change,
+    Close,
+}
+
+/// The table of ticket 33, "Between the yes and the doing". A yes to one account does nothing to an account
+/// that is somebody else's by then.
 #[tokio::test]
-async fn a_yes_to_close_one_account_closes_nobody_elses() {
+async fn a_yes_does_nothing_to_what_is_somebody_elses_by_then() {
+    let [as_made, not] = never_take_ours();
+    let kept = (STRICT, Ways::default());
+    let mut tried = 0;
+    for ((quirks, ways), by) in [
+        (kept.clone(), By::ExternalId),
+        (kept, By::Address),
+        (as_made.clone(), By::ExternalId),
+        (as_made.clone(), By::Account),
+        (as_made, By::Address),
+        (not.clone(), By::Account),
+        (not, By::Address),
+    ] {
+        for doing in [Doing::Keep, Doing::Change, Doing::Close] {
+            let is_kept = ways.external_ids == ExternalIds::Kept;
+            let is_no_step = match doing {
+                // It lacks our id, which is a difference.
+                Doing::Keep => is_kept && by == By::Address,
+                Doing::Change => false,
+                // Nobody is closed by an address.
+                Doing::Close => !is_kept && by == By::Address,
+            };
+            if is_no_step {
+                continue;
+            }
+            for since in SINCE {
+                let is_told = ways.external_ids != ExternalIds::NotKept;
+                let is_no_case = match since {
+                    Since::HasAnotherId => !is_told,
+                    Since::HasOurId => !is_told || by == By::ExternalId,
+                    Since::LostOurId => by != By::ExternalId,
+                    _ => false,
+                };
+                if is_no_case {
+                    continue;
+                }
+                for closing in [Closing::Deactivate, Closing::Delete] {
+                    let peer = StandIn::new(Quirks {
+                        deletes: Deletes::Yes,
+                        ..quirks
+                    });
+                    let app = app(&peer, &ways, closing);
+                    let name = if doing == Doing::Change {
+                        "Robin Roy"
+                    } else {
+                        "Robin Vega"
+                    };
+                    let mut robin = has(ROBIN, name);
+                    let mut there = account(ROBIN, "Robin Vega");
+                    if by == By::ExternalId {
+                        there = with(there, json!({ "externalId": id(&robin) }));
+                    }
+                    let at = peer.put_there(there).await;
+                    if by != By::Address || is_kept {
+                        let step = app.look_up(&peer, &robin, NOW).await.unwrap();
+                        robin = taken(&robin, step.account().unwrap());
+                    }
+                    if doing == Doing::Close {
+                        robin = left(&robin);
+                    }
+                    let step = app.look_up(&peer, &robin, NOW).await.unwrap();
+                    let case = format!("{doing:?} {by:?} {since:?} {closing:?} {ways:?}");
+                    let is_so = match (&step, doing) {
+                        (Step::Matched { by: is, .. }, Doing::Keep)
+                        | (Step::Change { by: is, .. }, Doing::Change)
+                        | (Step::Close { by: is, .. }, Doing::Close) => *is == by,
+                        _ => false,
+                    };
+                    assert!(is_so, "{case} {step:?}");
+
+                    happens(since, &peer, &at, &robin).await;
+                    let before = peer.all().await;
+                    let done = app.take(&peer, &robin, &step, NOW).await;
+                    let says_whose = by == By::ExternalId;
+                    let is_done = match (doing, since) {
+                        (_, Since::Nothing) => true,
+                        (Doing::Close, Since::IsKims | Since::HasKimsToo | Since::UserName)
+                        | (Doing::Keep, Since::HasKimsToo) => says_whose,
+                        (Doing::Keep, Since::UserName) => says_whose && !ways.keeps_user_name,
+                        (Doing::Close, Since::Name | Since::IsClosed | Since::IsGone) => true,
+                        _ => false,
+                    };
+                    tried += 1;
+                    if !is_done {
+                        assert_eq!(done, Err(Fault::Different), "{case}");
+                        assert_eq!((peer.writes(), peer.all().await), (0, before), "{case}");
+                        continue;
+                    }
+                    assert!(done.is_ok(), "{case} {done:?}");
+                    let is_there = matches!(since, Since::IsClosed | Since::IsGone);
+                    let writes = usize::from(doing != Doing::Keep && !is_there);
+                    assert_eq!(peer.writes(), writes, "{case}");
+                    let all = peer.all().await;
+                    let is_open = all.iter().any(|one| one["active"] == true);
+                    assert_eq!(is_open, doing != Doing::Close, "{case}");
+                }
+            }
+        }
+    }
+    assert_eq!(tried, 304);
+}
+
+/// One that says neither an address nor a user name is told apart by its name, and only such a one.
+#[tokio::test]
+async fn an_account_that_says_only_a_name_is_closed_under_that_name() {
     let robin = has(ROBIN, "Robin Vega");
-    for closing in [Closing::Deactivate, Closing::Delete] {
+    let different = Err(Fault::Different);
+    for (more, since, expected) in [
+        (json!({}), "Robin Vega", Ok(None)),
+        (json!({}), "Kim Lee", different.clone()),
+        (
+            json!({ "emails": [{ "value": ROBIN }] }),
+            "Kim Lee",
+            Ok(None),
+        ),
+        (json!({ "userName": "robin" }), "Kim Lee", Ok(None)),
+    ] {
         let peer = StandIn::new(STRICT);
-        let app = app(&peer, &Ways::default(), closing);
-        let there = peer.put_there(account(ROBIN, "Robin Vega")).await;
+        let app = app(&peer, &Ways::default(), Closing::Delete);
+        let bare = json!({ "displayName": "Robin Vega", "active": true });
+        let at = peer.put_there(with(bare, more)).await;
+        let mut gone = left(&robin);
+        gone.account = Some(at.clone().try_into().unwrap());
+        let close = app.look_up(&peer, &gone, NOW).await.unwrap();
+        assert!(matches!(close, Step::Close { .. }) && close.waits_for_a_person());
+        peer.alter(&at, json!({ "displayName": since })).await;
+        assert_eq!(app.take(&peer, &gone, &close, NOW).await, expected);
+        assert_eq!(peer.all().await.len(), usize::from(expected == different));
+    }
+}
+
+/// The app takes a change, and right after it the account is like this.
+struct Then<'a>(&'a StandIn, &'a str, Value);
+
+impl Sends for Then<'_> {
+    async fn send(&self, request: Request) -> Result<Answer, NotSent> {
+        let is_change = request.method == Method::Patch;
+        let answered = self.0.send(request).await?;
+        if is_change {
+            self.0.alter(self.1, self.2.clone()).await;
+        }
+        Ok(answered)
+    }
+}
+
+/// What `take` gives back is kept as theirs, so it is never somebody else's.
+#[tokio::test]
+async fn an_account_that_went_to_somebody_else_is_not_given_back() {
+    for (quirks, mut ways) in never_take_ours() {
+        ways.changes = Changes::Patch;
+        for (then, is_theirs) in [
+            (account(KIM, "Kim Lee"), false),
+            // The app writes the name in its own way, or keeps the address that it had.
+            (json!({ "displayName": "VEGA, Robin" }), true),
+            (account(ROBIN, "Robin Vega"), true),
+        ] {
+            let peer = StandIn::new(quirks);
+            let app = app(&peer, &ways, Closing::Deactivate);
+            let at = peer.put_there(account(ROBIN, "Robin Old")).await;
+            let mut robin = has(ROBIN, "Robin Vega");
+            let step = app.look_up(&peer, &robin, NOW).await.unwrap();
+            robin = taken(&robin, step.account().unwrap());
+            robin.should = has("robin.roy@example.com", "Robin Vega").should;
+            let step = app.look_up(&peer, &robin, NOW).await.unwrap();
+            let sends = Then(&peer, &at, then.clone());
+            let done = app.take(&sends, &robin, &step, NOW).await;
+            if is_theirs {
+                assert_eq!(done.unwrap().unwrap().id.as_str(), at, "{then}");
+            } else {
+                assert_eq!(done, Err(Fault::Different));
+            }
+            assert_eq!(peer.writes(), 1);
+        }
+    }
+}
+
+/// Robin left. The account under the id that was kept has the address of Kim, who works here.
+#[tokio::test]
+async fn an_account_with_the_address_of_somebody_who_works_here_waits_for_a_person() {
+    for (quirks, ways) in never_take_ours() {
+        let peer = StandIn::new(quirks);
+        let app = app(&peer, &ways, Closing::Deactivate);
+        let at = peer.put_there(account(ROBIN, "Robin Vega")).await;
+        let robin = has(ROBIN, "Robin Vega");
         let step = app.look_up(&peer, &robin, NOW).await.unwrap();
         let gone = left(&taken(&robin, step.account().unwrap()));
-        let close = app.look_up(&peer, &gone, NOW).await.unwrap();
-        assert!(matches!(close, Step::Close { .. }) && close.is_new_to_us());
+        let kims = json!({ "emails": [{ "value": KIM, "primary": true }] });
+        peer.alter(&at, kims).await;
+        let people = [
+            gone.clone(),
+            has(KIM, "Kim Lee"),
+            has("lee@example.com", "Lee Park"),
+        ];
 
-        peer.alter(&there, account(KIM, "Kim Lee")).await;
-        let before = peer.all().await;
-        let taken = app.take(&peer, &gone, &close, NOW).await;
-        assert_eq!(taken, Err(Fault::Different));
-        assert_eq!((peer.writes(), peer.all().await), (0, before));
+        let whole = preview(&app, &peer, &people).await;
+        let step = &whole.steps[0].1;
+        let Step::Close { by, address_of, .. } = step else {
+            panic!("{step:?}")
+        };
+        assert_eq!((*by, address_of), (By::Account, &vec![people[1].id]));
+        assert!(step.waits_for_a_person());
+        assert_eq!(
+            whole.steps[1].1,
+            Step::Unclear(Unclear::SomebodyElses(gone.id))
+        );
+        // One who is looked up alone is held against the others.
+        let alone = app.look_up(&peer, &gone, NOW).await.unwrap();
+        assert!(!alone.waits_for_a_person());
+        assert_eq!(app.beside(&gone, &alone, &people), *step);
+        assert_eq!(app.beside(&gone, &alone, &people[2..]), alone);
+        assert_eq!(peer.writes(), 0);
+        // A person read both names and said yes.
+        assert_eq!(app.take(&peer, &gone, step, NOW).await, Ok(None));
+        assert_eq!(peer.all().await[0]["active"], false);
+    }
 
-        // As it was seen, it is closed.
-        peer.alter(&there, account(ROBIN, "Robin Vega")).await;
-        assert_eq!(app.take(&peer, &gone, &close, NOW).await, Ok(None));
-        assert_eq!(peer.writes(), 1);
+    // With our id in it, it says itself whose it is.
+    let peer = StandIn::new(STRICT);
+    let app = app(&peer, &Ways::default(), Closing::Deactivate);
+    let robin = has(ROBIN, "Robin Vega");
+    peer.put_there(with(
+        account(KIM, "Kim Lee"),
+        json!({ "externalId": id(&robin) }),
+    ))
+    .await;
+    let people = [left(&robin), has(KIM, "Kim Lee")];
+    let step = preview(&app, &peer, &people).await.steps[0].1.clone();
+    assert!(matches!(step, Step::Close { .. }) && !step.waits_for_a_person());
+}
+
+/// An id from elsewhere that is no text we read is still one.
+#[tokio::test]
+async fn an_id_that_does_not_read_is_not_none() {
+    let robin = has(ROBIN, "Robin Vega");
+    for foreign in [
+        json!(12345678901234567890123.0),
+        json!({ "value": "x" }),
+        json!(["x"]),
+        json!(true),
+    ] {
+        let peer = StandIn::new(STRICT);
+        let theirs = with(
+            account(ROBIN, "Robin Vega"),
+            json!({ "externalId": foreign }),
+        );
+        peer.put_there(theirs).await;
+        let app = app(&peer, &Ways::default(), Closing::Deactivate);
+        let step = app.look_up(&peer, &robin, NOW).await.unwrap();
+        let Step::Unclear(Unclear::AnotherId(there)) = &step else {
+            panic!("{foreign} {step:?}")
+        };
+        // A person is shown what stands there.
+        assert_eq!(there.external_id, Some(foreign.to_string()));
+    }
+    // One that says nothing is none.
+    for nothing in [json!(null), json!(""), json!(" ")] {
+        let peer = StandIn::new(STRICT);
+        let theirs = with(
+            account(ROBIN, "Robin Vega"),
+            json!({ "externalId": nothing }),
+        );
+        peer.put_there(theirs).await;
+        let app = app(&peer, &Ways::default(), Closing::Deactivate);
+        let step = app.look_up(&peer, &robin, NOW).await.unwrap();
+        assert!(
+            matches!(
+                step,
+                Step::Change {
+                    by: By::Address,
+                    ..
+                }
+            ),
+            "{step:?}"
+        );
+    }
+}
+
+/// Two previews that say something else have two prints, and the order of an app's list says nothing.
+#[tokio::test]
+async fn a_print_is_of_what_was_shown() {
+    let peer = StandIn::new(STRICT);
+    let app = app(&peer, &Ways::default(), Closing::Deactivate);
+    let mut robin = has(ROBIN, "Robin Vega");
+    robin.account = Some("gone".to_owned().try_into().unwrap());
+    let people = [robin];
+    let mut listing = Listing::new();
+    app.read_on(&peer, &mut listing, NOW).await.unwrap();
+    let one = app.preview(&people, &listing).unwrap();
+    app.ask_for(&peer, &people, &mut listing, NOW)
+        .await
+        .unwrap();
+    let two = app.preview(&people, &listing).unwrap();
+    assert_ne!(one.steps, two.steps);
+    assert_ne!(one.print, two.print);
+
+    let people = [has(ROBIN, "Robin Vega")];
+    let twice = [
+        with(account(ROBIN, "Robin Vega"), json!({ "id": "a" })),
+        with(account(ROBIN, "Robin Roy"), json!({ "id": "b" })),
+    ];
+    let mut said = Vec::new();
+    for order in [[0, 1], [1, 0]] {
+        let peer = Shows(order.map(|at| twice[at].clone()).to_vec());
+        let mut listing = Listing::new();
+        app.read_on(&peer, &mut listing, NOW).await.unwrap();
+        said.push(app.preview(&people, &listing).unwrap());
+    }
+    assert!(matches!(
+        said[0].steps[0].1,
+        Step::Unclear(Unclear::SeveralAccounts(_))
+    ));
+    assert_eq!(
+        (&said[0].steps, said[0].print),
+        (&said[1].steps, said[1].print)
+    );
+}
+
+/// An app whose list is this one, in this order.
+struct Shows(Vec<Value>);
+
+impl Sends for Shows {
+    async fn send(&self, _: Request) -> Result<Answer, NotSent> {
+        let list = json!({ "totalResults": self.0.len(), "Resources": self.0 });
+        Ok(Answer {
+            status: 200,
+            retry_after: None,
+            body: list.to_string().into_bytes(),
+        })
+    }
+}
+
+/// An id of ours whose person has left is another id like any, and so is one that does not read.
+#[tokio::test]
+async fn an_id_of_somebody_who_left_gives_way_to_a_yes_too() {
+    let robin = has(ROBIN, "Robin Vega");
+    for theirs in [json!(id(&has(KIM, "Kim Lee"))), json!({ "value": 1 })] {
+        let peer = StandIn::new(STRICT);
+        let app = app(&peer, &Ways::default(), Closing::Deactivate);
+        peer.put_there(with(
+            account(ROBIN, "Kim Lee"),
+            json!({ "externalId": theirs }),
+        ))
+        .await;
+        let step = app.look_up(&peer, &robin, NOW).await.unwrap();
+        let Step::Unclear(Unclear::AnotherId(seen)) = &step else {
+            panic!("{step:?}")
+        };
+        let after = app.take_over(&peer, &robin, seen, NOW).await.unwrap();
+        assert_eq!(after.external_id, Some(id(&robin)));
     }
 }
 

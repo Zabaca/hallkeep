@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::fmt;
 
 use aws_lc_rs::digest::{Context, SHA256};
+use hallkeep_core::MembershipId;
 use serde::Serialize;
 use time::OffsetDateTime;
 use url::{Host, Url};
@@ -247,40 +248,47 @@ impl App {
                 *step = Step::Unclear(Unclear::LeftOut);
             }
         }
-        Some(Preview {
+        let mut preview = Preview {
             steps,
             not_known,
             unread: listing.unread(),
             left_out: listing.left_out.clone(),
-            print: self.print(people, listing)?,
-        })
+            print: Print([0; 32]),
+        };
+        preview.print = self.print(&preview)?;
+        Some(preview)
     }
 
-    /// The order in which people and accounts came is not part of it.
-    fn print(&self, people: &[Person], listing: &Listing) -> Option<Print> {
+    /// Of everything that is shown, so that two previews that say something else have two prints. The order
+    /// in which people and accounts came is not part of it.
+    fn print(&self, preview: &Preview) -> Option<Print> {
         #[derive(Serialize)]
-        struct WorkedOutFrom<'a> {
+        struct Shown<'a> {
             address: &'a str,
             ways: &'a Ways,
             closing: Closing,
-            people: Vec<&'a Person>,
-            accounts: Vec<&'a AppAccount>,
+            steps: Vec<&'a (MembershipId, Step)>,
+            not_known: Vec<&'a AppAccount>,
             unread: usize,
+            left_out: Vec<&'a AccountId>,
         }
-        let mut people: Vec<_> = people.iter().collect();
-        people.sort_by_key(|person| person.id);
-        let mut accounts: Vec<_> = listing.accounts.iter().collect();
-        accounts.sort_by(|one, other| one.id.cmp(&other.id));
-        let from = WorkedOutFrom {
+        let mut steps: Vec<_> = preview.steps.iter().collect();
+        steps.sort_by_key(|(person, _)| *person);
+        let mut not_known: Vec<_> = preview.not_known.iter().collect();
+        not_known.sort_by(|one, other| one.id.cmp(&other.id));
+        let mut left_out: Vec<_> = preview.left_out.iter().collect();
+        left_out.sort_unstable();
+        let shown = Shown {
             address: self.address.as_str(),
             ways: &self.ways,
             closing: self.closing,
-            people,
-            accounts,
-            unread: listing.unread(),
+            steps,
+            not_known,
+            unread: preview.unread,
+            left_out,
         };
         let mut hash = Context::new(&SHA256);
-        hash.update(&serde_json::to_vec(&from).ok()?);
+        hash.update(&serde_json::to_vec(&shown).ok()?);
         hash.finish().as_ref().try_into().ok().map(Print)
     }
 
@@ -345,7 +353,8 @@ impl App {
 
     /// The step of one person who was looked up alone, with others here beside them: whoever has the same
     /// address, one of those that lead to the account ([`AppAccount::leads_from`]), or the id of it. When it
-    /// is just as much theirs, or theirs alone, the step is [`Step::Unclear`].
+    /// is just as much theirs, or theirs alone, the step is [`Step::Unclear`], and a closing says whose address
+    /// the account has.
     pub fn beside(&self, person: &Person, step: &Step, others: &[Person]) -> Step {
         let account = match step {
             Step::Unclear(Unclear::AnotherId(account)) => Some(account),
@@ -357,7 +366,7 @@ impl App {
         let account = account.map(std::slice::from_ref);
         let (steps, _) = matching::steps(&people, account.unwrap_or_default(), &self.ways);
         match steps.into_iter().next() {
-            Some((_, unclear @ Step::Unclear(_))) => unclear,
+            Some((_, among @ (Step::Unclear(_) | Step::Close { .. }))) => among,
             _ => step.clone(),
         }
     }
