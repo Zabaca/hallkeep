@@ -5,10 +5,11 @@ use std::collections::BTreeMap;
 
 use hallkeep_core::{
     Actor, ApprovalId, Entry as Shown, EntryActor, EntryFilter, EntryId, Event, KeyId, Listed,
-    OrganizationId, Page, Place, PlanId, Thing, Word,
+    MembershipId, Named, OrganizationId, Page, Place, PlanId, Thing, Word,
 };
 use serde_json::Value;
 use sqlx::postgres::PgRow;
+use sqlx::types::Json;
 use sqlx::{PgConnection, Postgres, QueryBuilder, Row};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -25,6 +26,7 @@ impl Tx<InOrganization> {
     /// What a plan does is written down all at once in the end, by [`Tx::write_entries`]: a trip to the
     /// database for each took longer than a large plan may.
     pub async fn record(&mut self, actor: Actor, event: &Event) -> Result<()> {
+        self.watched.saw(event);
         if self.word.plan.is_some() {
             self.entries.push((actor, event.clone()));
             return Ok(());
@@ -91,6 +93,35 @@ impl Tx<InOrganization> {
             ..Entry::by(Actor::System, event)
         };
         entry.write(self.connection()).await
+    }
+
+    /// Whoever allowed a change says so, in the log of the change itself.
+    pub(crate) async fn record_answer(
+        &mut self,
+        by: Actor,
+        approval: ApprovalId,
+        event: &Event,
+    ) -> Result<()> {
+        let entry = Entry {
+            organization: Some(self.organization()),
+            word: Word {
+                approval: Some(approval),
+                ..Word::default()
+            },
+            ..Entry::by(by, event)
+        };
+        entry.write(self.connection()).await
+    }
+
+    /// [`Tx::record_there`] for what gives an app to their people, or takes it from them. That is
+    /// weighed with the rest of the change.
+    pub(crate) async fn record_elsewhere(
+        &mut self,
+        what: &[(OrganizationId, Event)],
+        gain: bool,
+    ) -> Result<()> {
+        self.watched.saw_elsewhere(what, gain);
+        self.record_there(what).await
     }
 
     /// Writes in the logs of other organizations what this one did to each, such as closing an app that
@@ -345,7 +376,14 @@ async fn purge(connection: &mut PgConnection) -> Result<u64> {
 
 const SELECT_ENTRY: &str =
     "SELECT l.id, l.at, l.kind, l.actor, l.actor_id, l.actor_name, l.reference,
-        l.details::text, l.key_id, l.plan_id, l.approval_id
+        l.details::text, l.key_id, l.plan_id, l.approval_id,
+        (SELECT jsonb_build_array(m.id, m.name)
+            FROM keys k JOIN memberships m ON m.organization_id = k.organization_id
+                AND m.id = coalesce(k.made_by_membership, k.goes_back_to)
+            WHERE k.organization_id = l.organization_id AND k.id = l.key_id) AS on_word_of,
+        (SELECT jsonb_build_array(a.actor_id, a.actor_name) FROM audit_log a
+            WHERE a.organization_id = l.organization_id AND a.approval_id = l.approval_id
+                AND a.kind = 'approval_answered' LIMIT 1) AS allowed_by
     FROM ";
 
 /// Only what is asked for is in the query, so that Postgres reads along the index for it, which has the
@@ -357,9 +395,21 @@ fn select_entries(
     page: Page<EntryId>,
 ) -> QueryBuilder<Postgres> {
     let mut query = QueryBuilder::new(before);
+    let both = filter.about.zip(filter.also_about);
+    if let Some(both) = both {
+        with_both(&mut query, organization, both, filter, &page);
+    }
     query.push(SELECT_ENTRY);
     // What names something is found first, and then each entry, never the other way around.
-    let (at, id) = if let Some(about) = filter.about {
+    let (at, id) = if both.is_some() {
+        query.push(
+            "found o CROSS JOIN LATERAL (
+                SELECT * FROM audit_log WHERE organization_id = o.organization_id AND id = o.entry_id
+                OFFSET 0) l
+            WHERE o.is_one",
+        );
+        ("o.at", "o.entry_id")
+    } else if let Some(about) = filter.about {
         query.push(
             "audit_log_about o CROSS JOIN LATERAL (
                 SELECT * FROM audit_log WHERE id = o.entry_id OFFSET 0) l
@@ -375,6 +425,17 @@ fn select_entries(
         query.push_bind(organization);
         ("l.at", "l.id")
     };
+    if both.is_none() {
+        push_what(&mut query, filter);
+        push_when(&mut query, (at, id), organization, filter, &page);
+    }
+    query.push(format!(" ORDER BY {at} DESC, {id} DESC LIMIT "));
+    query.push_bind(rows_of(&page));
+    query
+}
+
+/// Only what is of this kind, by them and with this reference.
+fn push_what(query: &mut QueryBuilder<Postgres>, filter: &EntryFilter) {
     if let Some(kind) = &filter.kind {
         query.push(" AND l.kind = ").push_bind(kind.clone());
     }
@@ -386,6 +447,16 @@ fn select_entries(
             .push(" AND l.reference = ")
             .push_bind(reference.clone());
     }
+}
+
+/// Only what is of the time that is asked for, and comes after the page before.
+fn push_when(
+    query: &mut QueryBuilder<Postgres>,
+    (at, id): (&str, &str),
+    organization: Uuid,
+    filter: &EntryFilter,
+    page: &Page<EntryId>,
+) {
     if let Some(from) = filter.from {
         query.push(format!(" AND {at} >= ")).push_bind(from);
     }
@@ -403,9 +474,64 @@ fn select_entries(
             .push_bind(after)
             .push(")");
     }
-    query.push(format!(" ORDER BY {at} DESC, {id} DESC LIMIT "));
-    query.push_bind(rows_of(&page));
-    query
+}
+
+/// `found` has what names both, for a page. A person is named in some entries and an app in very many, or
+/// the other way around, and nobody knows beforehand which. So it goes back in time from one that names
+/// the first to the next one that names the second, from there to the next that names the first, and so on:
+/// it reads no more than two for each that names the rarer. Where it comes to the same one twice, that names
+/// both.
+fn with_both(
+    query: &mut QueryBuilder<Postgres>,
+    organization: Uuid,
+    (one, other): (Uuid, Uuid),
+    filter: &EntryFilter,
+    page: &Page<EntryId>,
+) {
+    query.push(
+        "WITH RECURSIVE found AS (
+            (SELECT o.organization_id, o.at, o.entry_id, ",
+    );
+    query.push_bind(one).push("::uuid AS this, ");
+    query.push_bind(other).push(
+        "::uuid AS other, false AS is_both, false AS is_one, 0::bigint AS so_far
+            FROM audit_log_about o WHERE o.about = ",
+    );
+    query.push_bind(one).push(" AND o.organization_id = ");
+    query.push_bind(organization);
+    push_when(query, ("o.at", "o.entry_id"), organization, filter, page);
+    query.push(
+        " ORDER BY o.at DESC, o.entry_id DESC LIMIT 1)
+            UNION ALL
+            SELECT f.organization_id, o.at, o.entry_id, f.other, f.this, b.is_both, b.is_one,
+                f.so_far + b.is_one::int
+            FROM found f CROSS JOIN LATERAL (
+                SELECT at, entry_id FROM audit_log_about
+                WHERE organization_id = f.organization_id AND about = f.other
+                    AND (at, entry_id) <= (f.at, f.entry_id)
+                    AND NOT (f.is_both AND entry_id = f.entry_id)",
+    );
+    if let Some(from) = filter.from {
+        query.push(" AND at >= ").push_bind(from);
+    }
+    query.push(
+        " ORDER BY at DESC, entry_id DESC LIMIT 1) o
+            CROSS JOIN LATERAL (
+                SELECT s.is_both, s.is_both",
+    );
+    if filter.kind.is_some() || filter.actor.is_some() || filter.reference.is_some() {
+        query.push(
+            " AND EXISTS (SELECT FROM audit_log l
+                    WHERE l.organization_id = f.organization_id AND l.id = o.entry_id",
+        );
+        push_what(query, filter);
+        query.push(")");
+    }
+    query.push(
+        " AS is_one FROM (SELECT o.entry_id = f.entry_id AS is_both) s) b
+            WHERE f.so_far < ",
+    );
+    query.push_bind(rows_of(page)).push(") ");
 }
 
 fn shown(row: &PgRow) -> Result<Shown> {
@@ -429,7 +555,17 @@ fn shown(row: &PgRow) -> Result<Shown> {
                 .try_get::<Option<_>, _>("approval_id")?
                 .map(ApprovalId::from_uuid),
         },
+        on_word_of: named(row, "on_word_of")?,
+        allowed_by: named(row, "allowed_by")?,
     })
+}
+
+fn named(row: &PgRow, at: &str) -> Result<Option<Named<MembershipId>>> {
+    let found: Option<Json<(Uuid, String)>> = row.try_get(at)?;
+    Ok(found.map(|Json((id, name))| Named {
+        id: MembershipId::from_uuid(id),
+        name,
+    }))
 }
 
 impl Tx<AsPerson> {
@@ -795,6 +931,91 @@ mod tests {
             }
             assert_eq!(seen.len(), 25);
             assert!(seen.is_sorted_by(|one, next| one > next));
+        }
+    }
+
+    /// What names two things is found by the one that is named less often, whichever is given first.
+    #[tokio::test]
+    async fn what_names_both_of_two_is_read_by_the_rarer() {
+        let fixture = Fixture::create().await;
+        let a = &fixture.a;
+        let [app, group, person, nobody] = [(); 4].map(|()| Uuid::now_v7());
+        let mut superuser = fixture.database.superuser().await;
+        // The app in 5,000 entries and the group in as many others, by turns. The person in 50, of which
+        // 25 name the app too, five each at one moment.
+        let fill = format!(
+            r#"INSERT INTO audit_log (id, organization_id, at, kind, actor, details)
+            SELECT gen_random_uuid(), '{0}', '2026-01-01'::timestamptz + n * interval '1 minute',
+                'app_changed', 'system', jsonb_build_object('one', CASE n % 2 WHEN 0 THEN '{app}' ELSE '{group}' END)
+            FROM generate_series(1, 10000) n;
+            INSERT INTO audit_log (id, organization_id, at, kind, actor, details)
+            SELECT gen_random_uuid(), '{0}', '2026-01-02'::timestamptz + n / 5 * interval '1 day',
+                CASE WHEN n % 2 = 0 THEN 'access_given' ELSE 'access_removed' END, 'system',
+                jsonb_build_object('one', '{person}', 'other', CASE WHEN n < 25 THEN '{app}' END)
+            FROM generate_series(0, 49) n;
+            ANALYZE audit_log; ANALYZE audit_log_about"#,
+            a.organization
+        );
+        superuser.execute(AssertSqlSafe(fill)).await.unwrap();
+        // All pages of what fits, and how often the busiest part of a question was done.
+        let ask = async |filter: &EntryFilter, limit: u16| {
+            let (mut seen, mut after, mut most) = (Vec::new(), None, 0);
+            for _ in 0..1_000 {
+                let page = Page { after, limit };
+                let scope = InOrganization::from(a.organization);
+                let mut tx = fixture.store.begin(scope).await.unwrap();
+                let whose = a.organization.as_uuid();
+                let mut explained = select_entries("EXPLAIN (ANALYZE) ", whose, filter, page);
+                let plan = explained.build_query_scalar::<String>();
+                let plan = plan.fetch_all(tx.connection()).await.unwrap().join("\n");
+                assert!(!plan.contains("Seq Scan"), "{plan}");
+                let times = plan.split("loops=").skip(1);
+                let times = times.filter_map(|at| at.split(')').next()?.parse::<usize>().ok());
+                most = most.max(times.max().unwrap());
+                let found = tx.entries(filter, page).await.unwrap();
+                seen.extend(
+                    found
+                        .items
+                        .iter()
+                        .map(|entry| (entry.at, entry.id.as_uuid())),
+                );
+                after = found.items.last().map(|entry| entry.id);
+                if !found.more {
+                    assert!(seen.is_sorted_by(|one, next| one > next));
+                    return (seen.len(), most);
+                }
+            }
+            panic!("the list never ends");
+        };
+        let day = |day| {
+            let begin = OffsetDateTime::from_unix_timestamp(1_767_225_600).unwrap();
+            Some(begin + time::Duration::days(day))
+        };
+        let both = |one, other| EntryFilter {
+            about: Some(one),
+            also_about: Some(other),
+            ..EntryFilter::default()
+        };
+        for (one, other) in [(app, person), (person, app)] {
+            for limit in [3, 200] {
+                let (count, most) = ask(&both(one, other), limit).await;
+                assert_eq!(count, 25);
+                assert!(most <= 102, "{most} at {limit}");
+            }
+            let given = EntryFilter {
+                kind: Some("access_given".to_owned()),
+                ..both(one, other)
+            };
+            assert_eq!(ask(&given, 3).await.0, 13);
+            let lately = EntryFilter {
+                from: day(2),
+                until: day(4),
+                ..both(one, other)
+            };
+            assert_eq!(ask(&lately, 3).await.0, 10);
+            assert_eq!(ask(&both(one, nobody), 3).await, (0, 1));
+            assert_eq!(ask(&both(nobody, other), 3).await.0, 0);
+            assert_eq!(ask(&both(group, person), 3).await.0, 0);
         }
     }
 

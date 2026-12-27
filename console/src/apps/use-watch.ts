@@ -49,7 +49,7 @@ export const useWatch = (app: string) => {
    */
   const refused = useCallback(
     async (signal: AbortSignal) => {
-      const { value } = await api.get("/audit-log", {}, { about: app, limit: 50 }, { signal });
+      const { value } = await api.get("/audit-log", {}, { about: [app], limit: 50 }, { signal });
       return value.items.find(
         (one) => one.kind === "app_request_refused" && one.actor.id === caller.id,
       );
@@ -76,7 +76,7 @@ export const useWatch = (app: string) => {
    */
   const through = useCallback(
     async (signal: AbortSignal) => {
-      const { value } = await api.get("/audit-log", {}, { about: app, limit: 50 }, { signal });
+      const { value } = await api.get("/audit-log", {}, { about: [app], limit: 50 }, { signal });
       const since = before.current;
       for (const one of value.items) {
         if (since !== null && Date.parse(one.at) <= Date.parse(since)) return undefined;

@@ -31,7 +31,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<DepartureShown>(),
             end_membership,
         )
-        .more("They are signed out of its apps, lose their roles, groups and access, and the keys that they made stop working. Look at `apps` for what is left to do by hand: Hallkeep sees no account inside an app. The report can be read again with \"GET .../departure\", where it also says whether each app has been told by then. The last owner cannot leave. To have them back, invite them again: they begin with nothing but what that invitation gives."),
+        .more("They are signed out of its apps, lose their roles, groups and access, and the keys that they made stop working. What was asked for with those and still waits for a yes is over. What they said yes to themselves was done then, and stays. Look at `apps` for what is left to do by hand: Hallkeep sees no account inside an app. The report can be read again with \"GET .../departure\", where it also says whether each app has been told by then. The last owner cannot leave. To have them back, invite them again: they begin with nothing but what that invitation gives."),
         Route::inside(
             Method::GET,
             "/people/{person}/departure",
@@ -72,7 +72,8 @@ pub struct DepartureShown {
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, required = true, format = DateTime, example = "2027-01-10T14:08:11Z")]
     tokens_until: Option<OffsetDateTime>,
-    /// The keys that they made, or that were made with one of those, and that work no more.
+    /// The keys that they made, or that were made with one of those, and that work no more. What waits for a yes and was
+    /// asked for with one of them is over, and is not listed here.
     keys: Vec<KeyLeft>,
     /// Whether the key that you ask with is one of them. It is known also when `unread` has `keys`.
     #[schema(example = false)]

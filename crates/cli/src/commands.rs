@@ -514,8 +514,17 @@ pub enum KeyCommand<M: Args> {
     /// Make a key for an agent, and the agent too when it is not there yet. Prints the key, once. It never
     /// does more than you may, also later.
     Create(KeyToCreate<M>),
-    /// List the keys, also those that have ended.
+    /// List the keys, also those that have ended. DOES is the role that each acts with now, which is less
+    /// than its agent's when whoever made it may do less.
     List,
+    /// Make another key for the same agent that is good for the same, on your word. The one before goes on
+    /// until you end it. Prints the new key, once.
+    Renew {
+        /// Its id, from "hallkeep key list". This is not the key itself
+        id: String,
+        #[command(flatten)]
+        once: Once,
+    },
     /// End a key. It stops working at once.
     End {
         /// Its id, from "hallkeep key list". This is not the key itself
@@ -537,6 +546,13 @@ pub struct KeyToCreate<M: Args> {
     /// or until that key ends
     #[arg(long)]
     pub days: Option<u16>,
+    /// A key that only reads, whatever the agent's role
+    #[arg(long, conflicts_with = "owner")]
+    pub read_only: bool,
+    /// A key that changes something of this app alone: its short name or its id. Repeat it for more. It
+    /// reads all that its role does
+    #[arg(long = "app", value_name = "APP", conflicts_with = "owner")]
+    pub apps: Vec<String>,
     #[command(flatten)]
     pub once: Once,
     /// Make a key that may do everything, at the machine Hallkeep runs on and without another key.
@@ -562,9 +578,10 @@ pub struct AuditFilter {
     /// Only what this person or agent did: their id
     #[arg(long, value_name = "ID")]
     pub actor: Option<String>,
-    /// Only what names this app, group, person, agent or key: its id
+    /// Only what names this app, group, person, agent or key: its id. Given twice, only what names both,
+    /// such as an app and the person who was let into it
     #[arg(long, value_name = "ID")]
-    pub about: Option<String>,
+    pub about: Vec<String>,
     /// Only what a person was shown this reference for, when something went wrong for them
     #[arg(long)]
     pub reference: Option<String>,

@@ -35,8 +35,14 @@ const Who = ({ actor }: { actor: Schemas["Actor"] }) => {
   if (kind === "operator") return words.operator;
   if (kind === "system") return words.system;
   if (id === caller.id) return words.you;
-  return id === null || name === null ? (
-    (name ?? words.someone)
+  if (id === null || name === null) return name ?? words.someone;
+  // An agent is called what it is: one called "owner" would read like a person.
+  return kind === "agent" ? (
+    <>
+      {/* The mark says it where it is read aloud, so it is not said twice. */}
+      <span aria-hidden="true">{words.theAgent} </span>
+      <Handle kind={kind} id={id} name={name} />
+    </>
   ) : (
     <Handle kind={kind} id={id} name={name} />
   );
@@ -85,7 +91,12 @@ export const Sentence = ({ entry }: { entry: AuditEntry }) => {
   const told = sentences[gaveUp ? up : entry.kind];
   const parts = told === undefined ? undefined : fill(told, namedIn(entry.details, entry.actor.id));
   // The API has a sentence for each kind, also for those of a later version.
-  if (parts === undefined) return entry.sentence.replace(/\.$/, "");
+  if (parts === undefined) {
+    const said = entry.sentence.replace(/\.$/, "");
+    const { kind, name } = entry.actor;
+    const bare = kind === "agent" && name !== null && said.startsWith(name);
+    return bare ? `${words.theAgent} ${said}` : said;
+  }
   return (
     <>
       <Who actor={entry.actor} />{" "}

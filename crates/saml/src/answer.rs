@@ -93,8 +93,6 @@ pub enum WhyNot {
     AnotherWay,
     /// The app asked for another kind of name than the one it is set up to get.
     AnotherName,
-    /// The app asked for something else that is not done here.
-    NotDoneHere,
     /// Something failed here.
     Failed,
 }

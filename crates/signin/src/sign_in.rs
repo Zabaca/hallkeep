@@ -7,7 +7,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form};
 use hallkeep_core::{
     FirstStep, JustShown, OrganizationId, PendingRequest, PersonId, RequestId, SignInRefusal,
-    SignedInBy, Try,
+    SignedInBy, Try, Visitor,
 };
 use hallkeep_keys::{TokenKind, new_reference};
 use serde::Deserialize;
@@ -130,7 +130,11 @@ impl Asked {
 /// The way to where someone was going, with the organization that they chose to go through.
 pub fn onward(path: &str, request: RequestId, through: Option<OrganizationId>) -> String {
     let through = through.map(|id| format!("&through={id}"));
-    format!("{path}?request={request}{}", through.unwrap_or_default())
+    let and = if path.contains('?') { '&' } else { '?' };
+    format!(
+        "{path}{and}request={request}{}",
+        through.unwrap_or_default()
+    )
 }
 
 impl<S: Storage> App<S> {
@@ -148,6 +152,30 @@ impl<S: Storage> App<S> {
         Ok(found
             .map_err(Problem::stored::<S>)?
             .map(|request| (id, request)))
+    }
+
+    /// Keeps where someone comes back to once they have signed in. That page finds `data` in the request.
+    pub async fn comes_back(
+        &self,
+        here: &Here,
+        continue_at: &str,
+        data: String,
+    ) -> Result<RequestId, Problem> {
+        self.may_try(here.attempt(Try::SignInBegun, None)).await?;
+        let back = PendingRequest {
+            app: None,
+            continue_at: continue_at.to_owned(),
+            data,
+        };
+        let now = OffsetDateTime::now_utc();
+        let visitor = Visitor {
+            browser: here.browser(),
+            also: &[],
+            from: here.from,
+            person: here.session(self).await?.map(|session| session.person),
+        };
+        let kept = self.storage.keep_request(visitor, &back, now);
+        kept.await.map_err(Problem::stored::<S>)
     }
 
     /// Where someone goes once they have shown what they were asked for.

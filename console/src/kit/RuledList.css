@@ -49,6 +49,9 @@ button.row:hover {
   color: var(--name);
   margin-inline-end: 0.6em;
 }
+.row-name.gone .icon {
+  color: var(--ink-soft);
+}
 .row-meta {
   grid-area: meta;
   color: var(--ink-soft);

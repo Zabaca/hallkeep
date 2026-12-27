@@ -181,7 +181,7 @@ fn an_app_has_only_so_many_addresses_and_certificates() {
         Refusal::TooManyAddresses,
         Refusal::TooManyCertificates
     );
-    assert!(said.contains("more than 100") && said.contains("more than 10 "));
+    assert!(said.contains("more than 100 addresses. Leave out") && said.contains("more than 10 "));
 }
 
 #[test]
@@ -345,9 +345,18 @@ fn metadata_that_would_set_up_something_else_is_refused() {
     let many = format!(
         r#"<md:EntitiesDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata">{good}</md:EntitiesDescriptor>"#
     );
-    assert_eq!(refused(&many), Some(Refusal::SeveralApps));
+    // One app is found, also beside login servers and in a list within the list.
+    let server = ours.write().unwrap();
+    let server = server.split_once("?>").map_or(&*server, |(_, rest)| rest);
+    let beside = many.replace(&good, &format!("{server}{many}"));
+    for one in [&many, &beside] {
+        assert_eq!(AppMetadata::read(one).unwrap().id, WIKI);
+    }
+    let none = many.replace(&good, server);
+    assert_eq!(refused(&none), Some(Refusal::NotAnApp));
     let deep = many.replace(&good, &format!("{many}{good}"));
     assert_eq!(refused(&deep), Some(Refusal::SeveralApps));
+    assert_eq!(refused(&many.replace(&good, "")), Some(Refusal::NotAnApp));
     let said = Refusal::SeveralApps.to_string();
     assert!(said.contains("type its id and address"));
     for bad in [

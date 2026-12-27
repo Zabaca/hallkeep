@@ -5,7 +5,7 @@ use std::fmt;
 use serde_json::{Value, json};
 
 use crate::departures::departure;
-use crate::shown::clean;
+use crate::shown::{clean, items};
 
 /// What a program sees of a command that failed. The numbers never change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +25,8 @@ pub enum Exit {
     Refused = 7,
     /// Nothing was done, and the same can be tried again later.
     Later = 8,
+    /// Nothing is wrong, and a person has to allow it first.
+    Waits = 9,
 }
 
 pub const EXIT_CODES: &str = "\
@@ -38,9 +40,11 @@ Exit codes:
   6  It does not go with what is there: a name in use, or a version that is old.
   7  A value that was given cannot be taken.
   8  Nothing was done. Try the same again later.
+  9  A person has to allow it first. Nothing was done yet, and nothing is to be sent again.
 
 With --json an error is an object on standard error. Decide by its \"code\", which never changes. When
-something was done all the same, \"done\" in it says what.";
+something was done all the same, \"done\" in it says what. With 9 the object is on standard output, because it
+is no error.";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Problem {
@@ -150,6 +154,40 @@ impl Problem {
         })
     }
 
+    /// The server keeps the change until a person allows it. It is no error, and whoever asked still has to
+    /// learn that it was not done.
+    pub(crate) fn waits(mut said: Value) -> Self {
+        in_commands(&mut said);
+        Self {
+            exit: Exit::Waits,
+            code: "waits_for_approval".to_owned(),
+            said,
+            by_flags: false,
+        }
+    }
+
+    /// What waits, for people.
+    fn told(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "{}", self.text("detail"))?;
+        for one in items(&self.said, "/approval/says") {
+            write!(f, "\n  {}", clean(one.as_str().unwrap_or_default()))?;
+        }
+        let page = crate::shown::text(&self.said, "/approval/page");
+        write!(
+            f,
+            "\n\nThe page to allow it on:\n\n  {page}\n\n{}",
+            self.text("fix")
+        )?;
+        let secret = self.text("secret");
+        if !secret.is_empty() {
+            write!(
+                f,
+                "\n\nThis is shown once, and works from the moment that a person allows it:\n\n  {secret}"
+            )?;
+        }
+        Ok(())
+    }
+
     pub fn code(&self) -> &str {
         &self.code
     }
@@ -170,6 +208,9 @@ fn text(value: &Value, name: &str) -> String {
 
 impl fmt::Display for Problem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.exit == Exit::Waits {
+            return self.told(f);
+        }
         let faults = self.said.get("faults").and_then(Value::as_array);
         let faults = faults.map(Vec::as_slice).unwrap_or_default();
         let code = clean(&self.code);
@@ -262,6 +303,8 @@ fn given(field: &str) -> String {
         "sender_name" => "--sender-name",
         "proxy_networks" => "--network",
         "expires_in_days" => "--days",
+        "apps" => "--app",
+        "read_only" => "--read-only",
         "to" => "--to",
         "external_id" => "--external-id",
         "methods" => "--method",
@@ -300,7 +343,7 @@ pub(crate) fn with_commands(text: &str) -> String {
     {
         return format!("{before}--if-version {version}{after}");
     }
-    let text = text.replace("\"send\": false", "\"--by-hand\"");
+    let text = text.replace("\"hand_me_the_link\": true", "\"--hand-me-the-link\"");
     let text = text.replace("\"login\": null", "--login \"\"");
     let parts: Vec<_> = text
         .split('"')
@@ -397,6 +440,11 @@ fn command_for(request: &str) -> Option<String> {
         ("POST", ["plans"]) => "hallkeep plan FILE".to_owned(),
         ("GET", ["audit-log", "export"]) => "hallkeep audit --export FILE".to_owned(),
         ("GET", ["keys"]) => "hallkeep key list".to_owned(),
+        ("POST", ["keys"]) => "hallkeep key create".to_owned(),
+        ("GET", ["approvals?waiting=true"]) => "hallkeep approval list".to_owned(),
+        ("GET", ["approvals"]) => "hallkeep approval list --all".to_owned(),
+        ("GET", ["approvals", approval]) => format!("hallkeep approval show {approval}"),
+        ("GET", ["agents", agent]) => format!("hallkeep agent show {agent}"),
         ("POST", ["access"]) => "hallkeep access grant".to_owned(),
         ("POST", ["apps", app, "secret"]) => format!("hallkeep app new-secret {app}"),
         ("POST", ["apps", app, "front-check"]) => {
@@ -457,8 +505,8 @@ mod tests {
                 "\"hallkeep app show APP\" shows it.",
             ),
             (
-                "Pass it on with \"send\": false, or send \"login\": null and \"password\".",
-                "Pass it on with \"--by-hand\", or send --login \"\" and \"--password-file\".",
+                "Pass it on with \"hand_me_the_link\": true, or send \"login\": null and \"password\".",
+                "Pass it on with \"--hand-me-the-link\", or send --login \"\" and \"--password-file\".",
             ),
             (
                 "Use \"POST /api/v1/organizations/northwind/people/0193/roles\" and the role owner.",

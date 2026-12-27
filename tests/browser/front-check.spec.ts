@@ -128,12 +128,13 @@ test.beforeAll(async ({ browser }) => {
   // As docs/front-check says.
   const made = compose(..."exec -T hallkeep hallkeep key create --owner --json".split(" "));
   key = JSON.parse(made).secret;
-  for (const app of ["wiki", "notes"]) {
-    command(`app add ${app} --public`);
-    command(`access grant --app ${app} --person robin@example.com`);
-  }
+  for (const app of ["wiki", "notes"]) command(`app add ${app} --public`);
   const guarded = JSON.parse(command(`front-check add wiki --host ${host} --json`));
   env.HALLKEEP_PROXY_KEY = guarded.proxy_key;
+  // Last, since once somebody has the app a front check on a new host waits for a person.
+  for (const app of ["wiki", "notes"]) {
+    command(`access grant --app ${app} --person robin@example.com`);
+  }
   sql(`UPDATE memberships SET name = '${name}'; UPDATE person_emails SET verified_at = now()`);
   compose("--profile", "proxies", "up", "--detach", "--wait", "--quiet-pull");
 });
@@ -504,8 +505,8 @@ test("another organization's front check opens nothing behind this one's proxy",
   key = JSON.parse(compose(...made.split(" "))).secret;
   const theirs = `${host}:8443`;
   command(`app add wiki --public --redirect https://${theirs}/callback`);
-  command("access grant --app wiki --person sam@example.com");
   const proxyKey = JSON.parse(command(`front-check add wiki --host ${theirs} --json`)).proxy_key;
+  command("access grant --app wiki --person sam@example.com");
   key = ours;
   const said = { "x-forwarded-host": theirs, "x-forwarded-proto": "https", "hallkeep-proxy-key": proxyKey };
   const get = (path: string, headers: Record<string, string>) =>

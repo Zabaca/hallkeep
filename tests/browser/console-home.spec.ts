@@ -116,6 +116,7 @@ test("on a phone no link of Home moves once it is there to be pressed", async ({
   await expect(link).toBeVisible();
   const at = await link.boundingBox();
   await page.waitForLoadState("networkidle");
-  await expect(title(page)).toHaveText(/happened today$/);
+  // What stands under it is theirs to do, and it says so.
+  await expect(title(page)).toHaveText(/to do$/);
   expect(await link.boundingBox()).toEqual(at);
 });

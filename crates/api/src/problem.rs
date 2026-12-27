@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use hallkeep_core::{
-    Failure, KeyRefused, LETTERS_TO_ONE_IN_A_DAY, MOST_KEYS, MOST_KEYS_OF_AGENT, Missing,
-    NotAllowed, Permission, Reason, Role, Thing,
+    ApprovalFailure, Failure, KeyRefused, LETTERS_TO_ONE_IN_A_DAY, MOST_KEYS, MOST_KEYS_OF_AGENT,
+    Missing, NotAllowed, Permission, Reason, Role, Thing,
 };
 use serde::Serialize;
 use time::OffsetDateTime;
@@ -186,6 +186,13 @@ codes! {
     PlansBusy "plans_busy" SERVICE_UNAVAILABLE "Other files are being worked on",
 
     // 17
+    WaitsForApproval "waits_for_approval" CONFLICT "The change waits for a person",
+    TooManyWait "too_many_wait" CONFLICT "Too many changes wait for a person",
+    NoLongerWaits "no_longer_waits" CONFLICT "It does not wait any more",
+    ChangedMeanwhile "changed_meanwhile" CONFLICT "It would do something else by now",
+    SignInAgain "sign_in_again" FORBIDDEN "This takes a sign-in from the last minutes",
+    ForPeople "for_people" FORBIDDEN "Only a person can do this",
+    OtherApps "other_apps" FORBIDDEN "The key is for other apps",
 
     // 18
 
@@ -229,6 +236,8 @@ pub struct Problem {
     pub faults: Vec<Fault>,
     /// After how many seconds to try again.
     pub retry_after: Option<u64>,
+    /// What the approval of a change has to do with it. It is never shown as it is.
+    pub approval: Option<Box<ApprovalFailure>>,
 }
 
 /// An error, as `application/problem+json`. Decide by `code`. `fix` says what to do.
@@ -309,6 +318,7 @@ impl Problem {
             fix: fix.into(),
             faults: Vec::new(),
             retry_after: None,
+            approval: None,
         }
     }
 
@@ -380,6 +390,13 @@ impl Problem {
                 Code::PlanNotFound,
                 "The organization has no plan with this id. One is there for an hour, and a new one can have taken its place.",
                 "Make it again from the file, with \"POST /api/v1/organizations/{organization}/plans\", and apply that.",
+            );
+        }
+        if thing == Thing::Agent {
+            return Self::new(
+                Code::AgentNotFound,
+                "The organization has no agent with this id, and none that works with this short name.",
+                "\"GET /api/v1/organizations/{organization}/keys\" lists every key with its agent. Use the agent's id or name from there.",
             );
         }
         if thing == Thing::AccessRequest {
@@ -539,7 +556,7 @@ impl From<NotAllowed> for Problem {
             ),
             NotAllowed::OwnRecovery => Self::new(
                 Code::OwnRecovery,
-                "Starting a recovery says that someone else knows the person, and takes the place of their second step. A key counts as whoever made it.",
+                "Starting a recovery says that someone else knows the person, and takes the place of their second step. A key counts as whoever made it, and what an agent asks for also as whoever says yes to it.",
                 "Ask another admin of the organization to start it. If there is none, whoever runs Hallkeep can make a link for an owner with \"hallkeep recover-owner\".",
             ),
         }
