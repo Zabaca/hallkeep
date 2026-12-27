@@ -4,7 +4,7 @@
 
 **Why:** 35a found it. The Cloudflare dashboard reads the address from the ID token alone. Google Workspace, Tailscale and 1Password do not say where they read it. Hallkeep puts it there only when the app asks by the parameter `claims`.
 
-**After:** 17, since both touch the app's settings everywhere. Migration 0030.
+**After:** 17, since both touch the app's settings everywhere. Migration 0031.
 
 ## Decided
 

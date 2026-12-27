@@ -11,7 +11,7 @@
 <main id="main" class="leaves">
 <section class="leaf">
 <h1>{{ self.title() }}</h1>
-{% if let Some(said) = said %}<p class="lede" role="status">{{ said }}</p>
+{% if let Some(said) = said %}<p class="lede" role="status" tabindex="-1" autofocus>{{ said }}</p>
 {% endif %}{% if means.has.passkeys == 1 && means.has.password_since.is_none() %}<p class="lede">Add a second one, so that you still get in when you lose the first.</p>
 {% endif %}{% if let Some(day) = recovered %}{% include "came_back.html" %}
 {% endif %}</section>

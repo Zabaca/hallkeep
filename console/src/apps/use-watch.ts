@@ -72,12 +72,17 @@ export const useWatch = (app: string) => {
         setSince(undefined);
         return;
       }
+      // An answer that was on its way when something was mended must not bring back what was mended:
+      // this effect is cleared only a moment after.
+      const press = presses.current;
+      const over = () => press !== presses.current;
       ask(stop.signal)
         .then(async (latest) => {
-          if (latest.at === null || latest.at === before.current) return;
+          if (over() || latest.at === null || latest.at === before.current) return;
           // Anybody's link can be stopped right after they got in: that says nothing of them.
           if (OF_A_LINK.has(latest.code)) {
             const at = await through(stop.signal);
+            if (over()) return;
             if (at !== undefined) {
               setSeen(undefined);
               setGotIn(at);

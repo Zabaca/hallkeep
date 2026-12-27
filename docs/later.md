@@ -30,7 +30,6 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Two words in the log: "Tried again today at 23:32" is about a time to come; a day in the address that cannot be read is shown, and the list holds everything | Reads wrong, hides nothing | 24a |
 | An address typed into a sign-in page stays in that browser's cookie for 15 minutes, also after signing in or out | At a shared computer the next person can learn whose it was; taking the cookie away at both ends most of it | 25 |
 | An app that outlasts signing out is in no list once the sign-in it was opened from has ended | Whoever lost a device cannot see or end it from their own page; an admin can | 25 |
-| On a narrow phone (360 px) the organization's mark lies over "Home" in the console's bar when it has five places | It looks broken; both can still be pressed | 23 |
 | Before a passkey or a password is removed or changed, and in recovery and its letter, the pages say "you are signed out everywhere else" | Not so for apps that go on; after the press the page says it right. The same sentence belongs in all of them | 25 |
 | Whoever ends their own membership, belongs to another organization too, and got a report that could not be written, loses its only copy when the window is looked at again | Three rare things at once; their groups, access and apps are still in the log | 23 |
 | A membership ended, but reading the person right after it fails: the page asks once more whether to end it, and does not say that it ended | Pressing again says that there is no such person | 23 |
@@ -44,6 +43,15 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Somebody else signs in from another tab, and the first page is not looked at again before Save: what stood there is saved as the newcomer's change | The log names the wrong person; what is saved is what was meant | 24b, older than it |
 | The report on somebody who leaves does not list the requests of their agents that ended with them | They are over, and nobody can say yes to them; only the report is silent | 17, comes with `agents-list` |
 | An app that was removed reads "An admin turned Payroll off" to whoever asks for it | Not so, and nobody acts on it | `who-asks` |
+| An old `hallkeep` command against a newer server prints "A key for the agent , with the role ." for a key that still waits for a yes | It ends as if it had worked, and no key is there | PR 36 |
+| An app that ten people or fewer can open can be removed by an agent and made again under its name with another address, without a yes | It is a new app with a new client ID, so the old one does not open; it can mislead people | PR 36 |
+| The report on somebody who leaves holds the program's clock against the database's: an app told within their difference after it was opened is said not to be told | On the careful side, a sign-out by hand too many; one clock takes a migration | PR 80 |
+| The console shows the reader's own time, letters and the sign-in pages say UTC | Eight hours apart to look at, though each says which it is | 26, first look |
+| Whoever asked for an app gets no letter when the answer is yes | They see it when they look | 26, first look |
+| The API's answers are not compressed | Only lists of 200 names would be felt: 66 KB, about 0.3 s on a slow phone | 26, for stage 6 |
+| **Before the first real mail server:** a letter that failed once waits for as long as a flood brings 25 new ones a second | A mail server that turns first tries away keeps codes from everybody during a flood, unless they ask again. One or two places a second for such letters would end it, but must not tell whether an address is known | PR 62 |
+| A copy of the program that stands still while it gives turns holds up the letters of all copies for 5 s | Rare, and it ends by itself | PR 62 |
+| Behind one address (an office, a proxy that is not named) somebody who asks for 450 codes holds up their neighbours' for 18 s, after 500 the answer is 429 for them too | Others are not touched; name the proxy | PR 62 |
 | **Tests** | | |
 | No test notices when `forget_departures` finds its rows with `IN` again | It would be slow by an old count | PR 52 |
 | The source test for `IN` does not see one behind a table's short name (`m.person_id IN (`, in `people.rs`) | A slow statement could come in unnoticed | PR 70 |

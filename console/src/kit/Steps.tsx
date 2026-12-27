@@ -39,14 +39,20 @@ export const Steps = ({
 }) => (
   <Loaded of={of} what={words.what} empty={empty} rows={4}>
     {(steps) => (
-      <ol className="steps" aria-label={words.what}>
+      <ol className="steps" aria-label={words.label}>
         {steps.map((step) => (
           <li key={step.id} className="step" data-state={step.state}>
             <Icon name={icons[step.state]} />
             <div>
               <p>
-                <span className="visually-hidden">{words.state[step.state]}: </span>
-                {step.state === "not" ? words.notReached(step.text) : step.text}
+                {step.state === "not" ? (
+                  words.notReached(step.text)
+                ) : (
+                  <>
+                    <span className="visually-hidden">{words.state[step.state]}: </span>
+                    {step.text}
+                  </>
+                )}
               </p>
               {step.problem !== undefined && <ProblemView problem={step.problem} />}
               {(step.sent !== undefined || step.received !== undefined) && (
