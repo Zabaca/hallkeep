@@ -560,3 +560,731 @@ impl Answers for Store {
         .await
     }
 }
+
+/// This part's share of the changes that [`crate::changes`] makes.
+#[cfg(test)]
+pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
+    let now = OffsetDateTime::now_utc();
+    let first = Page {
+        after: None,
+        limit: 100,
+    };
+    let operator = Acting::operator(walk.side.organization);
+    let filter = AccessRequestFilter::default();
+    let all = walk.store.access_requests(&operator, &filter, first, now);
+    let all = all.await.unwrap().items;
+    let of = |member: MembershipId| all.iter().find(|one| one.person.id == member).unwrap().id;
+    let yes = Answer::Yes {
+        group: None,
+        role: None,
+    };
+    let (member, shared) = (walk.side.member.membership, walk.side.shared.membership);
+    let done = walk
+        .store
+        .answer_access_request(walk.by, of(member), &yes, now);
+    walk.did("answer_access_request yes", done.await).await;
+    let no = Answer::No { reason: None };
+    let done = walk
+        .store
+        .answer_access_request(walk.by, of(shared), &no, now);
+    walk.did("answer_access_request no", done.await).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use hallkeep_core::{
+        AskedState, Decision, GrantFilter, GroupId, Management, NotAllowed, Role, decide_access,
+    };
+    use time::Duration;
+
+    use super::*;
+    use crate::manage::tests::{agent, inside, key_by};
+    use crate::testing::{Fixture, Member, Side};
+
+    fn now() -> OffsetDateTime {
+        OffsetDateTime::now_utc()
+    }
+
+    const YES: Answer = Answer::Yes {
+        group: None,
+        role: None,
+    };
+
+    fn no(reason: &str) -> Answer {
+        Answer::No {
+            reason: Some(reason.to_owned()),
+        }
+    }
+
+    /// Another app of A, which nobody has access to. What the fixture has of asking is gone.
+    async fn payroll(fixture: &Fixture) -> AppId {
+        let (app, own) = (AppId::new(), fixture.a.organization);
+        let sql = format!(
+            "DELETE FROM asked_access; DELETE FROM access_requests; DELETE FROM jobs;
+            INSERT INTO apps (id, organization_id, issuer_id, name, title)
+            VALUES ('{app}', '{own}', '{}', 'payroll', 'Payroll')",
+            fixture.issuer
+        );
+        fixture.database.run(sql).await;
+        fixture.open_app(app, own, own).await;
+        app
+    }
+
+    async fn ask(fixture: &Fixture, who: &Member, app: AppId, now: OffsetDateTime) {
+        let store = &fixture.store;
+        let why = Some("For the month's end.");
+        let asked = store.ask_for_access(who.person, app, "Payroll", why, now);
+        asked.await.unwrap();
+    }
+
+    /// Does what waits to be passed on.
+    async fn pass_on(fixture: &Fixture, now: OffsetDateTime) {
+        let sql = "SELECT coalesce(string_agg(person_id || ' ' || (data ->> 'asked'), ',' ORDER BY id), '')
+            FROM jobs WHERE kind = 'pass_on_asking' AND done_at IS NULL";
+        let jobs = fixture.database.value(sql).await;
+        for job in jobs.split(',').filter(|job| !job.is_empty()) {
+            let (person, asked) = job.split_once(' ').unwrap();
+            let person = PersonId::from_uuid(person.parse().unwrap());
+            let done = fixture
+                .store
+                .pass_on_asking(person, asked.parse().unwrap(), now);
+            done.await.unwrap();
+        }
+        let done =
+            "UPDATE jobs SET done_at = now() WHERE done_at IS NULL AND kind = 'pass_on_asking'";
+        fixture.database.run(done).await;
+    }
+
+    async fn waiting(fixture: &Fixture, side: &Side) -> Vec<AccessRequest> {
+        let by = Acting::operator(side.organization);
+        let page = Page {
+            after: None,
+            limit: 100,
+        };
+        let filter = AccessRequestFilter::default();
+        let all = fixture.store.access_requests(&by, &filter, page, now());
+        all.await.unwrap().items
+    }
+
+    async fn one(fixture: &Fixture, side: &Side) -> AccessRequest {
+        let mut all = waiting(fixture, side).await;
+        assert_eq!(all.len(), 1, "{all:?}");
+        all.remove(0)
+    }
+
+    /// Where somebody stands with the only thing that they asked for.
+    async fn state(fixture: &Fixture, who: &Member) -> Option<(AskedState, Option<String>)> {
+        let all = fixture.store.asked_for(who.person).await.unwrap();
+        assert!(all.len() < 2, "{all:?}");
+        let one = all.first()?;
+        let reason = one.no.as_ref().and_then(|no| no.reason.clone());
+        Some((one.state(now()), reason))
+    }
+
+    const WAITS: Option<(AskedState, Option<String>)> = Some((AskedState::Waits, None));
+
+    /// The kinds of the log's newest entries about asking and access, with who did it and to whom.
+    async fn noted(fixture: &Fixture, side: &Side) -> String {
+        let sql = format!(
+            "SELECT coalesce(string_agg(concat_ws(' ', kind, actor, actor_name,
+                details #>> '{{member,name}}', details #>> '{{app,name}}'), ', ' ORDER BY id), '')
+            FROM audit_log WHERE organization_id = '{}' AND kind LIKE 'access_%'",
+            side.organization
+        );
+        fixture.database.value(sql).await
+    }
+
+    /// Refusal R73: whoever is turned away learns the same whatever the reason was. Only one of these can
+    /// be let in by an admin, and what is kept for them, what is queued and what they see is the same.
+    #[tokio::test]
+    async fn asking_leaves_the_same_whatever_the_reason_was() {
+        let fixture = Fixture::create().await;
+        let (store, database, a, b) = (&fixture.store, &fixture.database, &fixture.a, &fixture.b);
+        let app = payroll(&fixture).await;
+        let disable = format!(
+            "UPDATE people SET disabled_at = now() WHERE id = '{}'; DELETE FROM jobs",
+            a.shared.person.as_uuid()
+        );
+        database.run(disable).await;
+        let everyone = [&a.member, &b.member, &a.ended, &a.shared];
+        let at = now();
+        for who in everyone {
+            ask(&fixture, who, app, at).await;
+        }
+        // But for whose it is, and the id of what they asked.
+        let kept =
+            "SELECT count(DISTINCT to_jsonb(q) - '{person_id,id,passed_on_at}'::text[]) || ' of '
+            || count(*) || ', ' || count(passed_on_at) FROM asked_access q";
+        let queued = "SELECT count(DISTINCT (to_jsonb(j) #- '{data,asked}') - '{id,person_id,key,line,created_at,
+                next_at}'::text[]) || ' of ' || count(*) || ' ' || min(kind) || ' '
+                || bool_and(key = data ->> 'asked' AND sealed IS NULL) FROM jobs j";
+        assert_eq!(database.value(kept).await, "1 of 4, 0");
+        assert_eq!(database.value(queued).await, "1 of 4 pass_on_asking true");
+        let see = async |who: &Member| {
+            let mut all = store.asked_for(who.person).await.unwrap();
+            assert_eq!(all.len(), 1);
+            all[0].id = AskedId::from_uuid(Uuid::nil());
+            all.remove(0)
+        };
+        let before = see(&a.member).await;
+        assert_eq!(before.state(at), AskedState::Waits);
+        for _ in 0..2 {
+            for who in everyone {
+                assert_eq!(see(who).await, before);
+            }
+            // And after somebody has looked, the first alone waits for an admin.
+            pass_on(&fixture, at).await;
+        }
+        assert_eq!(database.value(kept).await, "1 of 4, 4");
+        assert_eq!(one(&fixture, a).await.person.id, a.member.membership);
+        assert_eq!(waiting(&fixture, b).await, []);
+        assert_eq!(
+            noted(&fixture, a).await,
+            "access_asked person member member payroll"
+        );
+        assert_eq!(noted(&fixture, b).await, "");
+    }
+
+    /// Nothing that changes at the organization changes what they see, but an admin's no.
+    #[tokio::test]
+    async fn what_someone_sees_says_nothing_of_their_organization() {
+        let fixture = Fixture::create().await;
+        let (database, a) = (&fixture.database, &fixture.a);
+        let app = payroll(&fixture).await;
+        ask(&fixture, &a.member, app, now()).await;
+        pass_on(&fixture, now()).await;
+        let closed = format!("DELETE FROM app_organizations WHERE app_id = '{app}'");
+        for change in [
+            format!("UPDATE apps SET title = 'Wages', name = 'wages' WHERE id = '{app}'"),
+            format!("UPDATE apps SET disabled_at = now() WHERE id = '{app}'"),
+            closed,
+        ] {
+            assert_eq!(waiting(&fixture, a).await.len(), 1, "{change}");
+            database.run(change).await;
+            let seen = fixture.store.asked_for(a.member.person).await.unwrap();
+            assert_eq!(seen[0].title, "Payroll");
+            assert_eq!(state(&fixture, &a.member).await, WAITS);
+        }
+        assert_eq!(waiting(&fixture, a).await, []);
+        // The app itself is gone.
+        database
+            .run(format!("DELETE FROM apps WHERE id = '{app}'"))
+            .await;
+        assert_eq!(state(&fixture, &a.member).await, None);
+
+        // They leave.
+        let app = payroll(&fixture).await;
+        ask(&fixture, &a.member, app, now()).await;
+        pass_on(&fixture, now()).await;
+        assert_eq!(waiting(&fixture, a).await.len(), 1);
+        let by = Acting::operator(a.organization);
+        let left = hallkeep_core::Invitations::end_membership(
+            &fixture.store,
+            &by,
+            a.member.membership,
+            now(),
+        );
+        left.await.unwrap();
+        assert_eq!(waiting(&fixture, a).await, []);
+        assert_eq!(state(&fixture, &a.member).await, WAITS);
+    }
+
+    #[tokio::test]
+    async fn asking_twice_is_asking_once_until_it_is_answered() {
+        let fixture = Fixture::create().await;
+        let (store, database, a) = (&fixture.store, &fixture.database, &fixture.a);
+        let app = payroll(&fixture).await;
+        let start = now();
+        let (one_of, two_of) = (
+            store.ask_for_access(a.member.person, app, "Payroll", Some("one"), start),
+            store.ask_for_access(a.member.person, app, "Payroll", Some("two"), start),
+        );
+        let (first, second) = tokio::join!(one_of, two_of);
+        assert_eq!((first, second), (Ok(()), Ok(())));
+        assert_eq!(database.value("SELECT count(*) FROM jobs").await, "1");
+        pass_on(&fixture, start).await;
+        ask(&fixture, &a.member, app, start).await;
+        let request = one(&fixture, a).await;
+        assert!(["one", "two"].contains(&request.why.as_deref().unwrap()));
+        // The job is done again when its copy stopped before saying so.
+        let again = "UPDATE jobs SET done_at = NULL WHERE kind = 'pass_on_asking'";
+        let again = format!("SET session_replication_role = replica; {again}");
+        database.run(again.clone()).await;
+        pass_on(&fixture, start).await;
+        assert_eq!(one(&fixture, a).await, request);
+
+        let by = inside(store, a, &a.admin).await;
+        let answer = no("The office does that.");
+        let done = store.answer_access_request(&by, request.id, &answer, start);
+        assert_eq!(done.await, Ok((request, None)));
+        database.run(again).await;
+        pass_on(&fixture, start).await;
+        assert_eq!(waiting(&fixture, a).await, []);
+        let again_from = Some(start + Duration::days(7));
+        let refused = state(&fixture, &a.member).await.unwrap();
+        // Postgres keeps microseconds.
+        let AskedState::No { again_from: found } = refused.0 else {
+            panic!("{refused:?}");
+        };
+        let apart = found.unwrap() - again_from.unwrap();
+        assert!(apart.abs() < Duration::MILLISECOND);
+        assert_eq!(refused.1.as_deref(), Some("The office does that."));
+        // Not before the week is over.
+        ask(&fixture, &a.member, app, start + Duration::days(6)).await;
+        assert_eq!(state(&fixture, &a.member).await, Some(refused));
+        ask(&fixture, &a.member, app, start + Duration::days(7)).await;
+        assert_eq!(state(&fixture, &a.member).await, WAITS);
+        pass_on(&fixture, start + Duration::days(7)).await;
+        assert_eq!(waiting(&fixture, a).await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn nobody_waits_for_more_than_ten_apps_or_longer_than_30_days() {
+        let fixture = Fixture::create().await;
+        let (store, database, a) = (&fixture.store, &fixture.database, &fixture.a);
+        let app = payroll(&fixture).await;
+        let many = format!(
+            "INSERT INTO apps (id, organization_id, issuer_id, name, title)
+            SELECT gen_random_uuid(), '{}', '{}', 'app' || n, 'App' FROM generate_series(1, 10) n",
+            a.organization, fixture.issuer
+        );
+        database.run(many).await;
+        let ids = "SELECT string_agg(id::text, ' ') FROM apps WHERE name LIKE 'app%'";
+        let start = now();
+        for id in database.value(ids).await.split(' ') {
+            ask(&fixture, &a.member, id.parse().unwrap(), start).await;
+        }
+        ask(&fixture, &a.member, app, start).await;
+        let asked = async || store.asked_for(a.member.person).await.unwrap();
+        assert_eq!(asked().await.len(), 10);
+        assert_eq!(database.value("SELECT count(*) FROM jobs").await, "10");
+        // Somebody else's do not count.
+        ask(&fixture, &a.shared, app, start).await;
+        assert_eq!(state(&fixture, &a.shared).await, WAITS);
+
+        // Each goes by itself, first where an admin sees it.
+        pass_on(&fixture, start).await;
+        let request = one(&fixture, a).await;
+        assert_eq!(request.expires_at - request.created_at, Duration::days(30));
+        let earlier = |days: i32| {
+            format!(
+                "SET session_replication_role = replica;
+                UPDATE access_requests SET created_at = created_at - interval '{days} days',
+                    expires_at = expires_at - interval '{days} days';
+                UPDATE asked_access SET created_at = created_at - interval '{days} days',
+                    expires_at = expires_at - interval '{days} days'"
+            )
+        };
+        database.run(earlier(30)).await;
+        assert_eq!(waiting(&fixture, a).await, []);
+        let by = Acting::operator(a.organization);
+        let late = store.answer_access_request(&by, request.id, &YES, now());
+        assert_eq!(late.await, Err(missing(Thing::AccessRequest)));
+        let unanswered = Some((AskedState::Unanswered, None));
+        assert_eq!(state(&fixture, &a.shared).await, unanswered);
+        assert_eq!(asked().await.len(), 10);
+        let there = "SELECT (SELECT count(*) FROM access_requests) || ' '
+            || (SELECT count(*) FROM asked_access)";
+        store.remove_expired().await.unwrap();
+        assert_eq!(database.value(there).await, "0 11");
+        database.run(earlier(7)).await;
+        assert_eq!(asked().await, []);
+        store.remove_expired().await.unwrap();
+        assert_eq!(database.value(there).await, "0 0");
+    }
+
+    /// Whoever gives access by hand has said yes too, and what they see says so only once it opens.
+    #[tokio::test]
+    async fn getting_in_any_way_is_a_yes_and_shows_when_it_opens() {
+        for way in [
+            "to them",
+            "to their group",
+            "into a group with access",
+            "by a yes",
+        ] {
+            let fixture = Fixture::create().await;
+            let (store, database, a) = (&fixture.store, &fixture.database, &fixture.a);
+            let app = payroll(&fixture).await;
+            let by = inside(store, a, &a.admin).await;
+            let sales = GroupId::new();
+            let group = format!(
+                "INSERT INTO groups (id, organization_id, name, title)
+                VALUES ('{sales}', '{0}', 'sales', 'Sales');
+                INSERT INTO access (id, organization_id, app_id, group_id)
+                VALUES (gen_random_uuid(), '{0}', '{app}', '{sales}')",
+                a.organization
+            );
+            database.run(group).await;
+            // Another one asks too, whom none of it lets in. They are not in the group.
+            let leaves = format!(
+                "DELETE FROM group_members WHERE membership_id = '{}'",
+                a.shared.membership
+            );
+            database.run(leaves).await;
+            ask(&fixture, &a.shared, app, now()).await;
+            ask(&fixture, &a.member, app, now()).await;
+            pass_on(&fixture, now()).await;
+            let mut all = waiting(&fixture, a).await;
+            assert_eq!(all.len(), 2, "{way}");
+            let theirs = all.pop().unwrap();
+            let (app_ref, member) = (Ref::Id(app), a.member.membership);
+            let to = |to: Holder<_, _>| (app_ref.clone(), to);
+            match way {
+                "to them" => {
+                    let (app, to) = to(Holder::Person(member));
+                    drop(
+                        store
+                            .grant(&by, &app, &to, None, None, now())
+                            .await
+                            .unwrap(),
+                    );
+                }
+                "to their group" => {
+                    let (app, to) = to(Holder::Group(Ref::Id(a.group)));
+                    drop(
+                        store
+                            .grant(&by, &app, &to, None, None, now())
+                            .await
+                            .unwrap(),
+                    );
+                }
+                "into a group with access" => {
+                    let group = Ref::Id(sales);
+                    drop(store.add_to_group(&by, &group, member).await.unwrap());
+                }
+                _ => {
+                    let done = store.answer_access_request(&by, theirs.id, &YES, now());
+                    let (request, grant) = done.await.unwrap();
+                    assert_eq!((request.id, grant.unwrap().app.id), (theirs.id, app));
+                }
+            }
+            let left = one(&fixture, a).await;
+            assert_eq!(left.person.id, a.shared.membership, "{way}");
+            // It opens, so it is with their apps.
+            assert_eq!(state(&fixture, &a.member).await, None, "{way}");
+            // Before they looked it is taken again: nobody tells them that there was a yes.
+            let taken = format!(
+                "DELETE FROM access WHERE app_id = '{app}' AND organization_id = '{}'",
+                a.organization
+            );
+            database.run(taken).await;
+            assert_eq!(state(&fixture, &a.member).await, WAITS, "{way}");
+            // Once they were in, there is nothing left that they wait for.
+            let given = format!(
+                "INSERT INTO access (id, organization_id, app_id, membership_id)
+                VALUES (gen_random_uuid(), '{0}', '{app}', '{member}');
+                INSERT INTO app_sessions (id, organization_id, app_id, membership_id, person_id,
+                    issuer_id, auth_time, methods)
+                SELECT gen_random_uuid(), '{0}', '{app}', membership_id, person_id, issuer_id,
+                    now(), methods
+                FROM app_sessions WHERE id = '{1}';
+                DELETE FROM access WHERE app_id = '{app}'",
+                a.organization, a.member.app_session
+            );
+            database.run(given).await;
+            assert_eq!(state(&fixture, &a.member).await, None, "{way}");
+            assert_eq!(state(&fixture, &a.shared).await, WAITS, "{way}");
+        }
+    }
+
+    /// Two organizations use the app. Neither learns of the other, and whoever asked hears no when both have
+    /// said it.
+    #[tokio::test]
+    async fn each_organization_answers_for_itself_and_sees_no_other() {
+        let fixture = Fixture::create().await;
+        let (store, database, a, b) = (&fixture.store, &fixture.database, &fixture.a, &fixture.b);
+        for at_once in [false, true] {
+            let app = AppId::new();
+            let sql = format!(
+                "DELETE FROM asked_access; DELETE FROM access_requests;
+                INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                VALUES ('{app}', '{}', '{}', 'payroll-{at_once}', 'Payroll')",
+                a.organization, fixture.issuer
+            );
+            database.run(sql).await;
+            for side in [a, b] {
+                fixture
+                    .open_app(app, a.organization, side.organization)
+                    .await;
+            }
+            ask(&fixture, &a.shared, app, now()).await;
+            pass_on(&fixture, now()).await;
+            let (here, there) = (one(&fixture, a).await, one(&fixture, b).await);
+            let at_a = Acting::operator(a.organization);
+            let at_b = Acting::operator(b.organization);
+            // One organization's request is nothing in the other.
+            for answer in [&YES, &no("")] {
+                let wrong = store.answer_access_request(&at_b, here.id, answer, now());
+                assert_eq!(wrong.await, Err(missing(Thing::AccessRequest)));
+            }
+            let wrong = store.access_request(&at_b, here.id, now()).await;
+            assert_eq!(wrong, Err(missing(Thing::AccessRequest)));
+            // Nor is the other named anywhere.
+            let other = b.organization.to_string();
+            let log = format!(
+                "SELECT string_agg(to_jsonb(l)::text, ' ') FROM audit_log l
+                WHERE organization_id = '{}' AND kind LIKE 'access_%'",
+                a.organization
+            );
+            let log = database.value(log).await;
+            assert!(!format!("{here:?}{log}").contains(&other));
+
+            let (not_here, nor_here) = (no("Not here."), no("Nor here."));
+            let (at_a, at_b) = (
+                store.answer_access_request(&at_a, here.id, &not_here, now()),
+                store.answer_access_request(&at_b, there.id, &nor_here, now()),
+            );
+            if at_once {
+                let (one, two) = tokio::join!(at_a, at_b);
+                assert!(one.is_ok() && two.is_ok());
+            } else {
+                assert!(at_a.await.is_ok());
+                assert_eq!(state(&fixture, &a.shared).await, WAITS);
+                assert!(at_b.await.is_ok());
+            }
+            let (state, reason) = state(&fixture, &a.shared).await.unwrap();
+            assert!(
+                matches!(
+                    state,
+                    AskedState::No {
+                        again_from: Some(_)
+                    }
+                ),
+                "{state:?}"
+            );
+            let reason = reason.unwrap();
+            assert!(if at_once {
+                reason.ends_with("here.")
+            } else {
+                reason == "Nor here."
+            });
+        }
+    }
+
+    #[tokio::test]
+    async fn only_who_may_give_access_answers_and_nobody_for_themselves() {
+        let fixture = Fixture::create().await;
+        let (store, database, a) = (&fixture.store, &fixture.database, &fixture.a);
+        let app = payroll(&fixture).await;
+        let role = |member: &Member, role: Role| {
+            format!(
+                "INSERT INTO membership_roles (organization_id, membership_id, role_id)
+                SELECT '{0}', '{1}', id FROM roles WHERE organization_id = '{0}' AND key = '{2}'
+                    AND app_id IS NULL",
+                a.organization,
+                member.membership,
+                role.as_str()
+            )
+        };
+        ask(&fixture, &a.member, app, now()).await;
+        ask(&fixture, &a.admin, app, now()).await;
+        pass_on(&fixture, now()).await;
+        let all = waiting(&fixture, a).await;
+        let of = |member: &Member| {
+            let is_theirs = |one: &&AccessRequest| one.person.id == member.membership;
+            all.iter().find(is_theirs).unwrap().id
+        };
+        let answers = async |by: &Acting, id, answer: &Answer| {
+            let done = store.answer_access_request(by, id, answer, now()).await;
+            done.map(|(_, grant)| grant.is_some())
+        };
+        // Whoever only reads.
+        for (reader, name) in [(Role::Auditor, "reads"), (Role::Helper, "helps")] {
+            database.run(role(&a.shared, reader)).await;
+            let by = inside(store, a, &a.shared).await;
+            assert_eq!(by.role(), reader, "{name}");
+            for answer in [&YES, &no("")] {
+                let refused = Err(Error::NotAllowed(NotAllowed::Permission));
+                assert_eq!(answers(&by, of(&a.member), answer).await, refused, "{name}");
+            }
+        }
+        // Their own, also with a key that they made.
+        let admin = inside(store, a, &a.admin).await;
+        let (key, _) = key_by(store, &admin, "own", [7; 32]).await;
+        let own: Error = AskingFailure::Own.into();
+        for by in [&admin, &key] {
+            for answer in [&YES, &no("")] {
+                assert_eq!(answers(by, of(&a.admin), answer).await, Err(own.clone()));
+            }
+        }
+        assert_eq!(waiting(&fixture, a).await.len(), 2);
+        // The machine's own key goes back to nobody, and an agent's answer is one like any other.
+        let (agent, _) = agent(store, a, "ops", [8; 32]).await;
+        assert_eq!(
+            answers(&agent, of(&a.admin), &no("Not now.")).await,
+            Ok(false)
+        );
+        assert_eq!(answers(&key, of(&a.member), &YES).await, Ok(true));
+        assert_eq!(waiting(&fixture, a).await, []);
+        assert_eq!(
+            noted(&fixture, a).await,
+            "access_asked person member member payroll, access_asked person admin admin payroll, \
+             access_declined agent ops admin payroll, access_given agent own payroll"
+        );
+        let decided = decide_access(store, a.member.person, app, None, a.member.session, now());
+        assert!(matches!(decided.await.unwrap(), Decision::Granted(_)));
+    }
+
+    /// Of two who answer at once one does, and the other hears that it is over.
+    #[tokio::test]
+    async fn two_answers_at_once_are_one() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let app = payroll(&fixture).await;
+        ask(&fixture, &a.member, app, now()).await;
+        pass_on(&fixture, now()).await;
+        let id = one(&fixture, a).await.id;
+        let by = Acting::operator(a.organization);
+        let answer = no("No.");
+        let (yes, no) = tokio::join!(
+            store.answer_access_request(&by, id, &YES, now()),
+            store.answer_access_request(&by, id, &answer, now()),
+        );
+        let gone = Err(missing(Thing::AccessRequest));
+        let filter = GrantFilter {
+            app: Some(app),
+            ..GrantFilter::default()
+        };
+        let page = Page {
+            after: None,
+            limit: 10,
+        };
+        let grants = store.grants(&by, &filter, page).await.unwrap().items.len();
+        if yes.is_ok() {
+            assert_eq!((no, grants), (gone, 1));
+        } else {
+            assert_eq!((yes, grants), (gone, 0));
+            assert!(no.is_ok());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_yes_can_be_for_a_group_that_they_are_in() {
+        let fixture = Fixture::create().await;
+        let (store, database, a) = (&fixture.store, &fixture.database, &fixture.a);
+        let app = payroll(&fixture).await;
+        let other = format!(
+            "INSERT INTO groups (id, organization_id, name, title)
+            VALUES (gen_random_uuid(), '{}', 'sales', 'Sales')",
+            a.organization
+        );
+        database.run(other).await;
+        ask(&fixture, &a.member, app, now()).await;
+        pass_on(&fixture, now()).await;
+        let id = one(&fixture, a).await.id;
+        let by = Acting::operator(a.organization);
+        let to = |name: &str, role: Option<&str>| Answer::Yes {
+            group: Some(Ref::Name(name.to_owned())),
+            role: role.map(|role| Ref::Name(role.to_owned())),
+        };
+        for (answer, refused) in [
+            (to("sales", None), Failure::NotInGroup),
+            (to("none", None), Failure::NotFound(Thing::Group)),
+            (to("staff", Some("editor")), Failure::NotFound(Thing::Role)),
+        ] {
+            let done = store.answer_access_request(&by, id, &answer, now()).await;
+            assert_eq!(done.unwrap_err(), refused.into());
+        }
+        assert_eq!(state(&fixture, &a.member).await, WAITS);
+        let answer = to("staff", None);
+        let done = store.answer_access_request(&by, id, &answer, now()).await;
+        let grant = done.unwrap().1.unwrap();
+        assert!(matches!(grant.to, Holder::Group(group) if group.id == a.group));
+        assert_eq!(state(&fixture, &a.member).await, None);
+    }
+
+    /// Whom there is a letter for, by their names.
+    async fn letters(fixture: &Fixture, side: &Side) -> String {
+        let sql = format!(
+            "SELECT coalesce(string_agg(m.name, ' ' ORDER BY m.name), '') FROM jobs j
+            JOIN memberships m ON m.id::text = j.data ->> 'admin'
+            WHERE j.kind = 'tell_who_waits' AND j.done_at IS NULL AND j.organization_id = '{}'",
+            side.organization
+        );
+        fixture.database.value(sql).await
+    }
+
+    #[tokio::test]
+    async fn admins_get_one_letter_when_the_first_one_waits() {
+        let fixture = Fixture::create().await;
+        let (store, database, a) = (&fixture.store, &fixture.database, &fixture.a);
+        let app = payroll(&fixture).await;
+        let owner = format!(
+            "INSERT INTO membership_roles (organization_id, membership_id, role_id)
+            VALUES ('{}', '{}', '{}')",
+            a.organization, a.shared.membership, a.roles.owner
+        );
+        database.run(owner).await;
+        // An admin's own is nothing that they can answer.
+        ask(&fixture, &a.admin, app, now()).await;
+        pass_on(&fixture, now()).await;
+        assert_eq!(letters(&fixture, a).await, "shared");
+        let sent = "UPDATE jobs SET done_at = now() WHERE done_at IS NULL";
+        database.run(sent).await;
+        ask(&fixture, &a.member, app, now()).await;
+        pass_on(&fixture, now()).await;
+        assert_eq!(letters(&fixture, a).await, "admin");
+        let shown = |address: &str| {
+            format!("UPDATE memberships SET address = '{address}' WHERE name = 'admin'")
+        };
+        database.run(shown("admin-a@example.com")).await;
+        let tell = async |who: &Member| {
+            let told = store.who_waits(a.organization, who.membership, now());
+            told.await.unwrap()
+        };
+        let told = tell(&a.admin).await.unwrap();
+        assert_eq!(
+            (told.waiting, told.first.person.name.as_str()),
+            (1, "member")
+        );
+        assert_eq!(told.organization, "Organization a");
+        assert_eq!(told.admin.address, "admin-a@example.com");
+        assert_eq!(tell(&a.shared).await.unwrap().waiting, 2);
+        assert_eq!(tell(&a.member).await, None);
+        // An address that somebody typed for them may be a stranger's.
+        database.run(shown("typed@example.com")).await;
+        assert_eq!(tell(&a.admin).await, None);
+        database.run(shown("admin-a@example.com")).await;
+        assert_eq!(tell(&a.admin).await.unwrap().waiting, 1);
+        // When all are answered nobody is told of them any more, and the next is a first one again.
+        let by = Acting::operator(a.organization);
+        for one in waiting(&fixture, a).await {
+            let answer = no("No.");
+            let done = store.answer_access_request(&by, one.id, &answer, now());
+            done.await.unwrap();
+        }
+        assert_eq!(tell(&a.shared).await, None);
+        database.run(sent).await;
+        // Without a mail server there is none.
+        database.run("DELETE FROM asked_access").await;
+        for (sends_mail, own_server, expected) in [
+            (false, false, ""),
+            (false, true, "admin shared"),
+            (true, false, "admin shared"),
+        ] {
+            database
+                .run("DELETE FROM asked_access; DELETE FROM access_requests; DELETE FROM jobs")
+                .await;
+            if own_server {
+                let server = format!(
+                    "INSERT INTO mail_settings (organization_id, host, port, sender)
+                    VALUES ('{}', 'mail.example.com', 587, 'login@example.com')
+                    ON CONFLICT DO NOTHING",
+                    a.organization
+                );
+                database.run(server).await;
+            } else {
+                database.run("DELETE FROM mail_settings").await;
+            }
+            ask(&fixture, &a.member, app, now()).await;
+            let asked = "SELECT person_id || ' ' || id FROM asked_access";
+            let asked = database.value(asked).await;
+            let (person, asked) = asked.split_once(' ').unwrap();
+            let person = PersonId::from_uuid(person.parse().unwrap());
+            let store = store.clone().with_mail(sends_mail);
+            let done = store.pass_on_asking(person, asked.parse().unwrap(), now());
+            done.await.unwrap();
+            assert_eq!(letters(&fixture, a).await, expected);
+        }
+    }
+}

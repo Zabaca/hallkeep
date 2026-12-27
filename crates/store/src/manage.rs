@@ -1028,7 +1028,12 @@ pub(crate) mod tests {
     }
 
     /// The same by someone, or by another key.
-    async fn key_by(store: &Store, by: &Acting, name: &str, hash: [u8; 32]) -> (Acting, KeyId) {
+    pub(crate) async fn key_by(
+        store: &Store,
+        by: &Acting,
+        name: &str,
+        hash: [u8; 32],
+    ) -> (Acting, KeyId) {
         let now = OffsetDateTime::now_utc();
         let mut new = key(name, hash);
         new.may_end_sooner = true;
