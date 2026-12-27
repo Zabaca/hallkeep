@@ -58,6 +58,8 @@ Each goes to `main` alone and in this order, after 17. **Nothing can make a SAML
 - **32d:** the address and access are looked at again after the person signed in. An id is taken once.
 - **32d:** over about 3,000 groups there is no answer (`TooMuchToSay`): a sentence for the person, and one for the admin that says to send fewer.
 - **32e:** the first key is made with the first SAML app, in the same transaction: `Tx::begin_saml`. The key itself is made before that, since it can take a second on a slow machine. `docs/signing-key.md` gets what to do about a key for SAML that does not open, and `docs/approval/README.md` that another key waits.
+- **32e, from the review of 32b:** the next key is opened before it is let sign, since one that was sealed with a lost ring could be let and then signs nothing. The approval says whether it goes to the next key or back. `docs/signing-key.md` names SAML where a ring is lost.
+- **32g, from the review of 32b:** after a theft the old key is to be ended at once, since the metadata names its certificate until then: the page says so where the change is made.
 - **32e, 32g:** an app whose requests are to be checked has to send them by redirect. Slack's page says that it posts, so its check stays off, and the setting says why.
 
 **First and last name:** Slack, Notion, Figma, Linear, Zoom and Atlassian take a first and a last name. We keep one name, and nobody can split it rightly. Both are asked for as fields of their own in [35c](35c-first-and-last-name.md). Until then these attributes are not offered.
