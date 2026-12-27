@@ -107,6 +107,16 @@ GitHub's page also says "If your IdP signs the assertion, GitHub will ignore the
 
 For the Google template: send no attributes unless asked, since groups alone can pass 2 kB.
 
+## 6. Looked at again before ticket 32
+
+On 2026-12-27, as ADR 0009 asks. **Nothing changes the choice: `=0.1.0` stands.**
+
+- **Releases:** 0.1.0, of December 21, is still the newest on crates.io and is not withdrawn. Its crate begins with the checksum `d7baff14`. GitHub shows no releases and no tags.
+- **Code:** the last commit is `6dc6505f2`, of December 21, which is the one tried here. Six days without a commit say nothing either way.
+- **Issues and pull requests:** none open. None was opened, closed or changed after December 17.
+- **Vulnerabilities:** none listed for `samael` in RustSec, in OSV or on GitHub, so the two of November 29 still have none. Of what it brings in, `quick-xml` is at 0.43, and RUSTSEC-2026-0194 and 0195 are fixed in 0.41.
+- **Wiping a key is not complete**, and its README says so: `rsa` 0.10.0 leaves one of the numbers worked out from the key, and what it needs while it signs, in memory that is not wiped. What we hold ourselves we can wipe.
+
 ## To repeat it
 
 **Dependency:** `samael = { version = "=0.1.0", default-features = false, features = ["idp"] }`
