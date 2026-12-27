@@ -5,6 +5,9 @@
 #   cargo +nightly fuzz run oidc_authorize
 #   cargo +nightly fuzz run oidc_token
 #   cargo +nightly fuzz run oidc_sign_out
+#   cargo +nightly fuzz run outside_coming_back
+#   cargo +nightly fuzz run outside_told
+#   cargo +nightly fuzz run outside_id_token
 #   cargo +nightly fuzz run saml_request
 #   cargo +nightly fuzz run saml_bytes
 #   cargo +nightly fuzz run saml_metadata
@@ -21,6 +24,7 @@ cargo-fuzz = true
 
 [dependencies]
 hallkeep-oidc = { path = "../crates/oidc", features = ["fuzz"] }
+hallkeep-outside = { path = "../crates/outside", features = ["fuzz"] }
 hallkeep-saml = { path = "../crates/saml", features = ["fuzz"] }
 hallkeep-scim = { path = "../crates/scim", features = ["fuzz"] }
 libfuzzer-sys = "0.4.13"
@@ -42,6 +46,27 @@ bench = false
 [[bin]]
 name = "oidc_sign_out"
 path = "fuzz_targets/oidc_sign_out.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "outside_coming_back"
+path = "fuzz_targets/outside_coming_back.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "outside_told"
+path = "fuzz_targets/outside_told.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "outside_id_token"
+path = "fuzz_targets/outside_id_token.rs"
 test = false
 doc = false
 bench = false
