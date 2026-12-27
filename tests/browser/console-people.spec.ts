@@ -611,6 +611,13 @@ test("the report says all that Hallkeep does, also what it could not read or do"
       ...unused,
     ],
     keys: [{ id: crypto.randomUUID(), agent: { id: crypto.randomUUID(), name: "deployer" } }],
+    requests: [
+      {
+        id: crypto.randomUUID(),
+        agent: { id: crypto.randomUUID(), name: "deployer" },
+        asked_at: now,
+      },
+    ],
     invitations: [{ id: crypto.randomUUID(), address: "sam@example.com" }],
     files: [{ file: "hallkeep.toml", in_effect: true, planned_at: null }],
     files_unknown: ["old.toml"],
@@ -626,6 +633,7 @@ test("the report says all that Hallkeep does, also what it could not read or do"
   await expect(page_).toContainText(
     "Hallkeep could not read which keys stop and a part of this in time, so there may be more.",
   );
+  await expect(page_).toContainText("1 request of deployer that waits for a yes is over.");
   await expect(page_).toContainText("Making new keys for what runs with those of deployer.");
   await expect(page_).toContainText("Taking them out of hallkeep.toml");
   await expect(page_).toContainText("Looking in old.toml for them");
@@ -647,6 +655,7 @@ test("the report says all that Hallkeep does, also what it could not read or do"
   await expect(page_).toContainText("Hallkeep does not know who is named in old.toml. Look in it.");
   await expect(page_).toContainText("The invitation they sent to sam@example.com");
   await expect(page_).toContainText("Keys that they made, of deployer, no longer work.");
+  await expect(page_).toContainText("1 request of deployer that still waited for a yes. Nothing");
   // It is read again while an app is being told, and says how that went.
   await expect(waiting).toContainText("Hallkeep told it today at", { timeout: 15_000 });
   await expect(waiting).not.toContainText("still telling");

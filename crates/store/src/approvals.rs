@@ -7,12 +7,12 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use hallkeep_core::{
-    APPROVAL_LASTS, Acting, Actor, Agent, AgentId, AppId, Approval, ApprovalFailure,
-    ApprovalFilter, ApprovalId, ApprovalState, Approvals, Asked, Before, Came, Did, Event, Failure,
-    InvitedBy, KeyId, KeysOf, Known, KnownKind, LEADS, Listed, MOST_NAMED, MOST_WAIT,
-    MOST_WAIT_OF_AGENT, MembershipId, NAMES_TOLD, Named, NotAllowed, OrganizationId, OwnKey, Page,
-    Permission, PersonId, PlanId, Reach, Ref, Risk, Role, SessionId, Thing, Through, ToAsk, Yes,
-    judge_key, origins_in, signed_in_lately,
+    APPROVAL_LASTS, Acting, Actor, Agent, AgentFilter, AgentId, AgentListed, AppId, Approval,
+    ApprovalFailure, ApprovalFilter, ApprovalId, ApprovalState, Approvals, Asked, Before, ByName,
+    Came, Did, Event, Failure, InvitedBy, KeyId, KeysOf, Known, KnownKind, LEADS, Listed,
+    MOST_NAMED, MOST_WAIT, MOST_WAIT_OF_AGENT, MembershipId, NAMES_TOLD, Named, NotAllowed,
+    OrganizationId, OwnKey, Page, Permission, PersonId, PlanId, Reach, Ref, RequestLeft, Risk,
+    Role, SessionId, Sorted, Thing, Through, ToAsk, Yes, judge_key, origins_in, signed_in_lately,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -1295,6 +1295,38 @@ impl Tx<InOrganization> {
         })
     }
 
+    /// What waits and was asked for with a key that goes back to this person, and stops when they leave. As
+    /// with [`Tx::keys_lowered`], nothing here says whether they are disabled.
+    pub(crate) async fn requests_from(&mut self, id: MembershipId) -> Result<Vec<RequestLeft>> {
+        let rows = sqlx::query(
+            "SELECT p.id, p.created_at, a.id AS agent_id, a.name::text AS agent_name
+            FROM approvals p
+            JOIN keys k ON k.organization_id = p.organization_id AND k.id = p.key_id
+            JOIN agents a ON a.organization_id = k.organization_id AND a.id = k.agent_id
+            JOIN memberships m ON m.organization_id = k.organization_id AND m.id = $2
+            WHERE p.organization_id = $1 AND coalesce(k.made_by_membership, k.goes_back_to) = $2
+                AND p.answered_at IS NULL AND p.outdated_at IS NULL AND p.expires_at > clock_timestamp()
+                AND k.ended_at IS NULL AND k.expires_at > clock_timestamp() AND a.ended_at IS NULL
+                AND k.created_at > coalesce(m.last_ended_at, '-infinity')
+            ORDER BY p.id",
+        )
+        .bind(self.organization())
+        .bind(id.as_uuid())
+        .fetch_all(self.connection())
+        .await?;
+        let read = |row: &PgRow| {
+            Ok(RequestLeft {
+                id: ApprovalId::from_uuid(row.try_get("id")?),
+                agent: Named {
+                    id: AgentId::from_uuid(row.try_get("agent_id")?),
+                    name: row.try_get("agent_name")?,
+                },
+                asked_at: row.try_get("created_at")?,
+            })
+        };
+        rows.iter().map(read).collect()
+    }
+
     /// The keys of an agent that work, and those that one of its keys made, whether that works or not,
     /// and so on.
     async fn keys_from(
@@ -1461,6 +1493,20 @@ impl Approvals for Store {
             }
             let ended = tx.end_each(keys, by.actor(), now).await?;
             Ok((tx, ended, Ended::no_access()))
+        })
+        .await
+    }
+
+    async fn agents(
+        &self,
+        by: &Acting,
+        filter: &AgentFilter,
+        page: &Page<ByName>,
+        now: OffsetDateTime,
+    ) -> Result<Sorted<AgentListed>> {
+        self.read(by, |mut tx| async move {
+            let agents = tx.agents(filter, page, now).await?;
+            Ok((tx, agents))
         })
         .await
     }

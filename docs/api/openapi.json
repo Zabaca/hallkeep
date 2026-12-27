@@ -408,6 +408,103 @@
         ],
         "type": "object"
       },
+      "AgentInList": {
+        "description": "An agent as it stands in the list of them.",
+        "properties": {
+          "created_at": {
+            "example": "2027-01-10T09:30:00Z",
+            "format": "date-time",
+            "type": "string"
+          },
+          "ended_at": {
+            "example": null,
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+            "format": "uuid",
+            "type": "string"
+          },
+          "key": {
+            "$ref": "#/components/schemas/Key",
+            "description": "Of the keys that work the one that does the most now, and of several such the newest. When none\nworks, the newest of all."
+          },
+          "keys_that_work": {
+            "example": 1,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "last_used_at": {
+            "description": "With any of its keys, to within a few minutes. Null when none was ever used.",
+            "example": null,
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "made_by": {
+            "$ref": "#/components/schemas/Actor",
+            "description": "Who made it, with its first key. Its keys now can be somebody else's: see `made_by` in `key`."
+          },
+          "name": {
+            "example": "deploy-agent",
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role",
+            "description": "The most that a key can give it. What it does now is in `key`, as `does`."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "role",
+          "created_at",
+          "ended_at",
+          "made_by",
+          "last_used_at",
+          "keys_that_work",
+          "key"
+        ],
+        "type": "object"
+      },
+      "AgentInListList": {
+        "description": "Part of a list that is sorted by name, without regard to capitals or to marks on letters, and then by\naddress.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AgentInList"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Send this as `after`, just as it is, to go on. Null when there is nothing after these. Somebody whose\nname is changed while you go through the pages can be in two of them or in none.",
+            "example": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "total": {
+            "description": "How many there are in all that fit what was asked for, on every page.",
+            "example": 1,
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "next",
+          "total"
+        ],
+        "type": "object"
+      },
       "AgentRole": {
         "description": "What an agent can be.",
         "enum": [
@@ -1998,7 +2095,7 @@
             ]
           },
           "keys": {
-            "description": "The keys that they made, or that were made with one of those, and that work no more. What waits for a yes and was\nasked for with one of them is over, and is not listed here.",
+            "description": "The keys that they made, or that were made with one of those, and that work no more.",
             "items": {
               "$ref": "#/components/schemas/KeyLeft"
             },
@@ -2015,6 +2112,13 @@
           },
           "person": {
             "$ref": "#/components/schemas/PersonLeft"
+          },
+          "requests": {
+            "description": "What was asked for with those keys and still waited for a yes. It is over, and nothing of it was done.\nIn a report from before Hallkeep kept these there are none.",
+            "items": {
+              "$ref": "#/components/schemas/RequestLeft"
+            },
+            "type": "array"
           },
           "roles": {
             "description": "What they were inside Hallkeep. Empty for a member.",
@@ -2054,6 +2158,7 @@
           "apps",
           "tokens_until",
           "keys",
+          "requests",
           "stops_your_key",
           "invitations",
           "files",
@@ -2071,6 +2176,7 @@
           "access",
           "sign_ins",
           "keys",
+          "requests",
           "invitations",
           "files"
         ],
@@ -4883,6 +4989,31 @@
         ],
         "type": "object"
       },
+      "RequestLeft": {
+        "description": "What an agent asked for and nobody has answered.",
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/Who"
+          },
+          "asked_at": {
+            "example": "2027-01-10T09:30:00Z",
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "description": "With it \"GET .../approvals/{approval}\" says what it was, for about a week.",
+            "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "agent",
+          "asked_at"
+        ],
+        "type": "object"
+      },
       "RequestToAccept": {
         "description": "How to say yes. With nothing in it, access is given to them alone.",
         "example": {
@@ -6571,6 +6702,123 @@
           }
         },
         "summary": "Takes away access that was given."
+      }
+    },
+    "/api/v1/organizations/{organization}/agents": {
+      "get": {
+        "description": "What an agent did is in the audit log, by its id as `actor`. Needs the permission `read`.",
+        "operationId": "list_agents",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only those whose name has each of these words somewhere in it, in capitals or not.",
+            "example": "deploy",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Send true to also see those that have ended.",
+            "example": true,
+            "in": "query",
+            "name": "ended",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "How many to give, from 1 to 200. Without it, 50.",
+            "example": 50,
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Where to go on: `next` of the answer before, just as it is. Without it, the list begins at its beginning.",
+            "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "items": [
+                    {
+                      "created_at": "2027-01-10T09:30:00Z",
+                      "ended_at": null,
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "key": {
+                        "agent": {
+                          "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                          "name": "Robin Vega"
+                        },
+                        "apps": null,
+                        "created_at": "2027-01-10T09:30:00Z",
+                        "does": "admin",
+                        "ended_at": null,
+                        "expires_at": "2027-04-10T09:30:00Z",
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "last_used_at": null,
+                        "made_by": {
+                          "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                          "kind": "agent",
+                          "name": "deploy-agent"
+                        },
+                        "read_only": false,
+                        "role": "admin",
+                        "state": "works"
+                      },
+                      "keys_that_work": 1,
+                      "last_used_at": null,
+                      "made_by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "kind": "agent",
+                        "name": "deploy-agent"
+                      },
+                      "name": "deploy-agent",
+                      "role": "admin"
+                    }
+                  ],
+                  "next": null,
+                  "total": 1
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/AgentInListList"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Lists the agents by name, each with what it can do now."
       }
     },
     "/api/v1/organizations/{organization}/agents/{agent}": {
@@ -13488,6 +13736,16 @@
                     "is_you": false,
                     "name": "Robin Vega"
                   },
+                  "requests": [
+                    {
+                      "agent": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "asked_at": "2027-01-10T09:30:00Z",
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                    }
+                  ],
                   "roles": [
                     "admin"
                   ],
@@ -14026,6 +14284,16 @@
                     "is_you": false,
                     "name": "Robin Vega"
                   },
+                  "requests": [
+                    {
+                      "agent": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "name": "Robin Vega"
+                      },
+                      "asked_at": "2027-01-10T09:30:00Z",
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                    }
+                  ],
                   "roles": [
                     "admin"
                   ],
