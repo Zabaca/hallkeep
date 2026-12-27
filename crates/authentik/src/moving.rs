@@ -230,10 +230,11 @@ impl Moving {
         differences
     }
 
-    /// What has to be settled in authentik before anything can come: two people with one address.
+    /// What somebody has to settle in authentik before anything can come: two people with one address, and
+    /// groups that would have one name.
     pub fn stopped_by(&self) -> impl Iterator<Item = &Left> {
         let left = self.left.iter();
-        left.filter(|left| matches!(left.why, Why::SameAddress(_)))
+        left.filter(|left| matches!(left.why, Why::SameAddress(_) | Why::SameName(_)))
     }
 }
 

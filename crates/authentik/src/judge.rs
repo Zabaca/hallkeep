@@ -19,6 +19,8 @@ use crate::{
 /// person is one for each app that names them. 5,000 people and 200 apps that are open to all are half of
 /// this. What is meant to do harm can ask for thousands of millions.
 const MOST_STEPS: usize = 2_000_000;
+/// Of many groups that would have one name, so many are named.
+const NAMED: usize = 5;
 
 pub(crate) fn judge(theirs: &Theirs, yes: &[String]) -> Result<Moving, NotRead> {
     Judge::new(theirs)?.moving(yes)
@@ -169,13 +171,29 @@ impl<'a> Judge<'a> {
             let owner = nearest.and_then(|nearest| owners.get(&nearest).copied());
             let owner = owner.and_then(|owner| self.group_names.get(&owner.0));
             let why = Why::NewName {
+                there: seen(there),
                 here: here.clone(),
                 taken_by: owner.map(|owner| seen(owner)),
             };
             left.push((About::Group(*id), there, why));
         }
+        let mut alike: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+        for (id, group) in &self.groups {
+            let there = self.group_names.get(&id.0).copied().unwrap_or_default();
+            let nearest = values::as_name(&group.title);
+            alike
+                .entry(nearest.unwrap_or_default())
+                .or_default()
+                .push(there);
+        }
         for (about, called, why) in left {
             self.leave(about, called, why);
+        }
+        for (name, all) in alike {
+            if !name.is_empty() && all.len() > 1 && !all.contains(&name.as_str()) {
+                let some = all.into_iter().take(NAMED).map(seen).collect();
+                self.leave(About::Installation, &name, Why::SameName(some));
+            }
         }
     }
 
@@ -263,12 +281,15 @@ impl<'a> Judge<'a> {
             }
         }
         let mut apps = BTreeMap::new();
+        let mut used = BTreeSet::new();
         for app in &self.theirs.applications {
             is_slug(&app.slug, "core/applications")?;
             let id = TheirApp(app.slug.clone());
             let mut closed_by = Vec::new();
             let mut let_past = Vec::new();
-            for flow in self.on_the_way(app)? {
+            let (flows, no_way_in) = self.way_in(app)?;
+            for flow in flows {
+                used.insert(flow.pk);
                 let Some(gate) = gates.get_mut(&flow.pk) else {
                     continue;
                 };
@@ -281,7 +302,7 @@ impl<'a> Judge<'a> {
                     });
                 }
             }
-            let access = self.access(app, closed_by)?;
+            let access = self.access(app, no_way_in, closed_by)?;
             let (connection, known_by) = self.connection(app)?;
             // It can have a place in it for somebody's name there, and leads nowhere without.
             let is_plain = !app.meta_launch_url.contains("%(");
@@ -310,7 +331,7 @@ impl<'a> Judge<'a> {
         if let Some(name) = yes.iter().find(|name| !asks(name)) {
             return Err(NotRead::NoSuchGate(seen(name)));
         }
-        self.installation(&gates);
+        self.installation(&gates, &used);
         Ok(Moving {
             version: seen(&self.theirs.version),
             people: self.people,
@@ -322,13 +343,15 @@ impl<'a> Judge<'a> {
     }
 
     /// The flows that people go through before they are in an app: the one to sign in with, unless they
-    /// are, and the app's own.
-    fn on_the_way(&self, app: &Application) -> Result<Vec<&'a Flow>, NotRead> {
+    /// are, and the app's own. And why nobody gets in there at all, which authentik's answer on who can open
+    /// an app does not say.
+    fn way_in(&self, app: &Application) -> Result<(Vec<&'a Flow>, Vec<Condition>), NotRead> {
         // A link asks for nothing.
         let Some(provider) = &app.provider_obj else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), Vec::new()));
         };
-        let mut ids = BTreeSet::from_iter(provider.authorization_flow);
+        let mut none = Vec::new();
+        let mut ids = BTreeSet::new();
         match provider.authentication_flow {
             Some(own) => {
                 ids.insert(own);
@@ -347,9 +370,43 @@ impl<'a> Judge<'a> {
                 }
             }
         }
+        if ids.is_empty() || provider.authorization_flow.is_none() {
+            none.push(Condition::NoFlow);
+        }
+        ids.extend(provider.authorization_flow);
+        match provider.meta_model_name.as_str() {
+            "authentik_providers_oauth2.oauth2provider" => {
+                let found = self.oauth2.get(&provider.pk).copied();
+                let found = found.ok_or(NotRead::Changed)?;
+                let mut back = found.redirect_uris.iter();
+                if !back.any(|uri| uri.redirect_uri_type == "authorization") {
+                    none.push(Condition::NoRedirect);
+                }
+                let has = |grant: &str| found.grant_types.iter().any(|one| one == grant);
+                if !["authorization_code", "implicit", "hybrid"]
+                    .into_iter()
+                    .any(has)
+                {
+                    none.push(if has("urn:ietf:params:oauth:grant-type:device_code") {
+                        Condition::DeviceCode
+                    } else {
+                        let grants = found.grant_types.iter().take(NAMED);
+                        Condition::NoGrant(grants.map(|one| seen(one)).collect())
+                    });
+                }
+            }
+            "authentik_providers_proxy.proxyprovider" => {
+                let found = self.proxies.get(&provider.pk).copied();
+                if found.ok_or(NotRead::Changed)?.outpost_set.is_empty() {
+                    none.push(Condition::NoOutpost);
+                }
+            }
+            _ => {}
+        }
         self.count(ids.len())?;
         let flows = ids.iter().map(|id| self.flows.get(id).copied());
-        flows.map(|flow| flow.ok_or(NotRead::Changed)).collect()
+        let flows: Result<_, _> = flows.map(|flow| flow.ok_or(NotRead::Changed)).collect();
+        Ok((flows?, none))
     }
 
     /// What in a flow can keep somebody from getting to its end. What only asks for a proof, such as a
@@ -450,14 +507,19 @@ impl<'a> Judge<'a> {
         ))
     }
 
-    /// Who can open an app. `closed_by` is what is known by now to be in the way.
-    fn access(&mut self, app: &Application, closed_by: Vec<Condition>) -> Result<Access, NotRead> {
+    /// Who can open an app. `no_way_in` is why nobody can there, and `closed_by` the flows in the way.
+    fn access(
+        &mut self,
+        app: &Application,
+        no_way_in: Vec<Condition>,
+        closed_by: Vec<Condition>,
+    ) -> Result<Access, NotRead> {
+        let some_get_in = no_way_in.is_empty();
         let id = TheirApp(app.slug.clone());
         let bound = self.bound_to([app.pk, app.pbm_uuid]);
-        let mut not_understood: Vec<Condition> = app
-            .unknown()
-            .map(|field| Condition::Unknown(seen(field)))
-            .collect();
+        let mut not_understood = no_way_in;
+        let unknown = app.unknown();
+        not_understood.extend(unknown.map(|field| Condition::Unknown(seen(field))));
         // Those that say yes to somebody by themselves, whatever the others say.
         let mut names = BTreeSet::new();
         for binding in &bound {
@@ -484,7 +546,11 @@ impl<'a> Judge<'a> {
         }
         let because = [not_understood, closed_by].concat();
         if !because.is_empty() {
-            let surely = if any { names } else { BTreeSet::new() };
+            let surely = if any && some_get_in {
+                names
+            } else {
+                BTreeSet::new()
+            };
             return Ok(Access::Nobody { because, surely });
         }
         // Everybody is held against each binding.
@@ -629,7 +695,22 @@ impl<'a> Judge<'a> {
                 let found = self.saml.get(&provider.pk).copied();
                 let found = found.ok_or(NotRead::Changed)?;
                 self.told(app, &provider.property_mappings);
-                self.leave(id, &app.name, Why::Saml);
+                self.leave(id.clone(), &app.name, Why::Saml);
+                self.settings(
+                    id,
+                    &app.name,
+                    &[
+                        (found.signing_kp.is_some(), "the signature of its answers"),
+                        (
+                            found.verification_kp.is_some(),
+                            "the check of its requests' signature",
+                        ),
+                        (
+                            found.encryption_kp.is_some(),
+                            "the encryption of its answers",
+                        ),
+                    ],
+                );
                 let saml = Saml {
                     app_id: Some(seen(&found.audience)).filter(|id| !id.is_empty()),
                     answer_at: seen(&found.acs_url),
@@ -642,6 +723,14 @@ impl<'a> Judge<'a> {
                 if !found.skip_path_regex.trim().is_empty() {
                     self.leave(id.clone(), &app.name, Why::OpenPaths);
                 }
+                self.settings(
+                    id.clone(),
+                    &app.name,
+                    &[(
+                        found.basic_auth_enabled,
+                        "the name and password it is sent for each person (basic auth)",
+                    )],
+                );
                 let host = values::host_of(&found.external_host)
                     .and_then(|host| values::host(&host, None).ok());
                 let host = host.filter(|_| found.mode != "forward_domain");
@@ -658,6 +747,18 @@ impl<'a> Judge<'a> {
                 self.leave(id, &app.name, other);
                 Ok((Connection::None, None))
             }
+        }
+    }
+
+    /// Names those of an app's settings that are on and that Hallkeep has not.
+    fn settings(&mut self, about: About, called: &str, all: &[(bool, &'static str)]) {
+        let on: Vec<_> = all
+            .iter()
+            .filter(|(on, _)| *on)
+            .map(|(_, what)| *what)
+            .collect();
+        if !on.is_empty() {
+            self.leave(about, called, Why::Settings(on));
         }
     }
 
@@ -697,6 +798,34 @@ impl<'a> Judge<'a> {
         if secret.is_none() && !public {
             self.leave(about.clone(), &app.name, Why::SecretNotSeen);
         }
+        let has = |grant: &str| found.grant_types.iter().any(|one| one == grant);
+        if !has("authorization_code") && (has("implicit") || has("hybrid")) {
+            self.leave(about.clone(), &app.name, Why::TokensInBrowser);
+        }
+        let federated =
+            !found.jwt_federation_sources.is_empty() || !found.jwt_federation_providers.is_empty();
+        self.settings(
+            about.clone(),
+            &app.name,
+            &[
+                (
+                    found.encryption_key.is_some(),
+                    "the encryption of its ID token",
+                ),
+                (
+                    found.signing_key.is_none(),
+                    "the signature of its ID token with its secret (HS256)",
+                ),
+                (
+                    found.issuer_mode != "per_provider",
+                    "one issuer for all apps",
+                ),
+                (
+                    federated,
+                    "tokens of other issuers that it may come with (JWT federation)",
+                ),
+            ],
+        );
         let mut patterns = Vec::new();
         let mut not_taken = Vec::new();
         let mut redirect_addresses = Vec::new();
@@ -767,11 +896,26 @@ impl<'a> Judge<'a> {
     }
 
     /// What belongs to no app: once each, and not what every authentik has from the beginning.
-    fn installation(&mut self, gates: &BTreeMap<Uuid, Gate>) {
+    /// `used` are the flows that lead to an app.
+    fn installation(&mut self, gates: &BTreeMap<Uuid, Gate>, used: &BTreeSet<Uuid>) {
         let ours = |slug: &str| slug.starts_with("default-") || slug == "initial-setup";
         for flow in &self.theirs.flows {
             if !gates.contains_key(&flow.pk) && !ours(&flow.slug) {
                 self.leave(About::Installation, &flow.name, Why::Flow);
+            }
+        }
+        for flow in self
+            .theirs
+            .flows
+            .iter()
+            .filter(|flow| used.contains(&flow.pk))
+        {
+            let mut stages = self.stages.get(&flow.pk).into_iter().flatten();
+            let for_all = |stage: &&StageBinding| {
+                self.without_second_step.get(&stage.stage) == Some(&"configure")
+            };
+            if stages.any(for_all) {
+                self.leave(About::Installation, &flow.name, Why::SecondStep);
             }
         }
         if self.theirs.flows.iter().any(|flow| ours(&flow.slug)) {

@@ -3,12 +3,13 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write;
 
-use hallkeep_config::values;
 use hallkeep_config::write::{list, quoted, variable};
+use hallkeep_config::{LONGEST, values};
 use hallkeep_core::Holder;
 
 use crate::{
-    Access, App, Connection, Frozen, Group, Moving, Secret, TheirApp, TheirGroup, TheirPerson, Why,
+    Access, App, Connection, Difference, Differs, Frozen, Group, Moving, Said, Secret, TheirApp,
+    TheirGroup, TheirPerson, Why,
 };
 
 /// A file and what it does not say itself.
@@ -20,6 +21,42 @@ pub struct File {
     pub secrets: BTreeMap<String, Secret>,
     /// The apps that no file can set as they are. The text names them too.
     pub without: Vec<TheirApp>,
+}
+
+/// Why there is no file.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum NoFile {
+    /// It must never be, and is a fault of Hallkeep or a change there in between.
+    #[error("Somebody could open an app here and not there: {} in all, the first of them in {}.", .0.len(), .0.first().map(|one| one.app.0.as_str()).unwrap_or_default())]
+    GetsIn(Vec<Difference>),
+    #[error("Several groups would have the same name here: {}.", .0.join(", "))]
+    SameName(Vec<String>),
+    #[error("The file would be {0} bytes long, and a plan reads {LONGEST}.")]
+    TooLong(usize),
+}
+
+impl NoFile {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::GetsIn(_) => "authentik_gets_in",
+            Self::SameName(_) => "authentik_same_name",
+            Self::TooLong(_) => "authentik_file_too_long",
+        }
+    }
+
+    pub fn fix(&self) -> &'static str {
+        match self {
+            Self::GetsIn(_) => {
+                "Read it again when nobody works on authentik. If it stays, tell us what that app's access is."
+            }
+            Self::SameName(_) => {
+                "Give all but one of them another name in authentik, and read it again. The report says which they are."
+            }
+            Self::TooLong(_) => {
+                "Give an app that is open to everybody but some, or to whoever is in several groups, to one group in authentik first. Then the file does not need a list of people for it."
+            }
+        }
+    }
 }
 
 /// Short names that are given out once each.
@@ -161,7 +198,23 @@ fn made(apps: &BTreeMap<TheirApp, App>) -> Vec<Made<'_>> {
 impl Moving {
     /// For the organization of this short name. The people have to be members of it before, by the addresses
     /// that they have here: a file makes nobody. Whoever has no address of their own is not in it.
-    pub fn file(&self, organization: &str) -> File {
+    ///
+    /// There is none when somebody could open an app here whom authentik itself turns away, so it takes its
+    /// answer ([`crate::Authentik::says`]).
+    pub fn file(&self, organization: &str, said: &Said) -> Result<File, NoFile> {
+        let gets_in = self.against(said).into_iter();
+        let gets_in: Vec<_> = gets_in.filter(|one| one.is == Differs::GetsIn).collect();
+        if !gets_in.is_empty() {
+            return Err(NoFile::GetsIn(gets_in));
+        }
+        let alike = self
+            .left
+            .iter()
+            .filter(|left| matches!(left.why, Why::SameName(_)));
+        let alike: Vec<_> = alike.map(|left| left.called.clone()).take(5).collect();
+        if !alike.is_empty() {
+            return Err(NoFile::SameName(alike));
+        }
         let shared: BTreeSet<_> = self
             .left
             .iter()
@@ -190,7 +243,11 @@ impl Moving {
                 .collect(),
             made,
         };
-        writer.file(organization)
+        let file = writer.file(organization);
+        if file.text.len() > LONGEST {
+            return Err(NoFile::TooLong(file.text.len()));
+        }
+        Ok(file)
     }
 }
 

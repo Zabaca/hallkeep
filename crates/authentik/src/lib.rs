@@ -14,7 +14,9 @@
 //!
 //! **authentik's own answer is not the whole truth** ([`Said`]). It is asked for every person and app, and
 //! says yes for somebody disabled, who cannot sign in, and for an app whose flow lets nobody through. It
-//! is the most that somebody could open, and what comes here is never more than that.
+//! is the most that somebody could open, and what comes here is never more than that: without it there is
+//! no file, nor when it says no to somebody who would get in here ([`NoFile::GetsIn`]). What it leaves out,
+//! such as a connection that brings nobody in, is read and judged here.
 
 mod client;
 mod file;
@@ -25,7 +27,7 @@ mod secret;
 mod theirs;
 
 pub use client::Authentik;
-pub use file::File;
+pub use file::{File, NoFile};
 pub use left::{About, Condition, Gate, Left, NotRead, Turns, Why, seen};
 pub use moving::{
     Access, App, Connection, Difference, Differs, Frozen, Group, KnownAs, KnownBy, Moving, Oidc,

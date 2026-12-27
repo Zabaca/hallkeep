@@ -91,7 +91,9 @@ fn theirs() -> Theirs {
             "matching_mode": "strict", "url": "https://app.example.com/in", "redirect_uri_type": "authorization",
         }],
         "sub_mode": "hashed_user_id", "logout_uri": "", "logout_method": "backchannel",
-        "include_claims_in_id_token": true,
+        "include_claims_in_id_token": true, "grant_types": ["authorization_code", "refresh_token"],
+        "signing_key": id(1), "encryption_key": null, "issuer_mode": "per_provider",
+        "jwt_federation_sources": [], "jwt_federation_providers": [],
     });
     Theirs {
         version: "2026.11.1".to_owned(),
@@ -617,6 +619,7 @@ fn a_front_check_is_for_one_host() {
             read(provider("authentik_providers_proxy.proxyprovider"));
         theirs.proxies = vec![read(json!({
             "pk": 1, "mode": mode, "external_host": "https://Rota.example.com/", "skip_path_regex": paths,
+            "basic_auth_enabled": false, "outpost_set": ["Outpost"],
         }))];
         let moving = judged(&theirs);
         let connection = moving.apps[&TheirApp("app0".to_owned())].connection.clone();
@@ -828,6 +831,7 @@ fn a_saml_app_comes_with_its_addresses_and_is_named() {
     for (audience, app_id) in [("https://ledger.example.com", true), ("", false)] {
         theirs.saml = vec![read(json!({
             "pk": 1, "acs_url": "https://ledger.example.com/saml", "audience": audience,
+            "signing_kp": null, "verification_kp": null, "encryption_kp": null,
         }))];
         let moving = judged(&theirs);
         let Connection::Saml(saml) = &moving.apps[&TheirApp("app0".to_owned())].connection else {
@@ -885,7 +889,8 @@ fn the_rest_of_an_app_is_kept_or_named() {
         address(values::MOST_ADDRESSES + 1),
         [Why::NotTaken(vec!["https://a.example.com/50".to_owned()])]
     );
-    assert_eq!(address(0), [Why::NoWayBack]);
+    let closed = Why::ForNobody(Condition::NoRedirect);
+    assert_eq!(address(0), [closed, Why::NoWayBack]);
     // It has no secret, and needs none.
     let mut theirs = behind_flows();
     theirs.oauth2[0].client_type = "public".to_owned();
@@ -1046,7 +1051,7 @@ fn every_group_that_gets_another_name_is_named() {
         .collect();
     let renamed = |moving: &Moving| -> Vec<_> {
         let left = moving.left.iter().filter_map(|left| match &left.why {
-            Why::NewName { here, taken_by } => {
+            Why::NewName { here, taken_by, .. } => {
                 Some((left.called.clone(), here.clone(), taken_by.clone()))
             }
             _ => None,
@@ -1083,4 +1088,245 @@ fn whoever_runs_authentik_is_named() {
             .collect::<Vec<_>>()
     };
     assert_eq!(superusers(judged(&theirs)), ["Group 1"]);
+}
+
+/// authentik's own answer is yes for each of these, and its sign-in page lets nobody through.
+#[test]
+fn an_app_that_nobody_can_sign_in_to_there_is_for_nobody() {
+    let device = "urn:ietf:params:oauth:grant-type:device_code";
+    let no_grant =
+        |some: &[&str]| Condition::NoGrant(some.iter().map(|one| (*one).to_owned()).collect());
+    let cases = [
+        (vec![], no_grant(&[])),
+        (
+            vec!["client_credentials"],
+            no_grant(&["client_credentials"]),
+        ),
+        (
+            vec!["refresh_token", "password"],
+            no_grant(&["refresh_token", "password"]),
+        ),
+        (vec![device, "refresh_token"], Condition::DeviceCode),
+    ];
+    let mut theirs = behind_flows();
+    let with = |theirs: &mut Theirs, grants: Vec<&str>| {
+        theirs.oauth2[0].grant_types = grants.into_iter().map(str::to_owned).collect();
+    };
+    for (grants, condition) in cases {
+        // Also for whoever it was given to by name, who is not said to be sure of it.
+        for bound in [vec![], vec![binding(1, APP, &json!({ "user": 1 }))]] {
+            with(&mut theirs, grants.clone());
+            theirs.bindings = bound;
+            let moving = judged(&theirs);
+            let access = Access::Nobody {
+                because: vec![condition.clone()],
+                surely: BTreeSet::new(),
+            };
+            assert_eq!(moving.apps[&TheirApp("app0".to_owned())].access, access);
+            assert!(whys(&moving).contains(&Why::ForNobody(condition.clone())));
+        }
+    }
+    theirs.bindings.clear();
+    for grant in ["authorization_code", "implicit", "hybrid"] {
+        with(&mut theirs, vec!["client_credentials", grant]);
+        let moving = judged(&theirs);
+        assert_eq!(who(&moving, "app0"), [1, 2, 3, 4], "{grant}");
+        let in_browser = whys(&moving).contains(&Why::TokensInBrowser);
+        assert_eq!(in_browser, grant != "authorization_code");
+    }
+    // An address to go to after signing out is no way in.
+    theirs.oauth2[0].redirect_uris[0].redirect_uri_type = "logout".to_owned();
+    assert_eq!(because(&judged(&theirs), "app0"), [Condition::NoRedirect]);
+}
+
+#[test]
+fn an_app_without_a_flow_is_for_nobody() {
+    let mut theirs = behind_flows();
+    let provider = |theirs: &mut Theirs, change: fn(&mut crate::theirs::Provider)| {
+        change(theirs.applications[0].provider_obj.as_mut().unwrap());
+    };
+    provider(&mut theirs, |one| one.authorization_flow = None);
+    assert_eq!(because(&judged(&theirs), "app0"), [Condition::NoFlow]);
+    // Nothing signs anybody in, and no brand says what would.
+    let mut theirs = behind_flows();
+    theirs.brands.clear();
+    theirs
+        .flows
+        .retain(|flow| flow.designation != "authentication");
+    assert_eq!(because(&judged(&theirs), "app0"), [Condition::NoFlow]);
+}
+
+/// An app can have a flow of its own to sign in with, which counts instead of the brand's.
+#[test]
+fn an_apps_own_sign_in_flow_closes_it() {
+    let mut theirs = behind_flows();
+    theirs
+        .flows
+        .push(flow(902, "own", "authentication", "none"));
+    let steps = [
+        "identification.identificationstage",
+        "user_login.userloginstage",
+    ];
+    let steps = (20..)
+        .zip(steps)
+        .map(|(number, kind)| stage(number, 902, &format!("authentik_stages_{kind}")));
+    theirs.stages.extend(steps);
+    theirs.applications[0]
+        .provider_obj
+        .as_mut()
+        .unwrap()
+        .authentication_flow = Some(Uuid::from_u128(902));
+    assert_eq!(who(&judged(&theirs), "app0"), [1, 2, 3, 4]);
+    let by = |target| vec![binding(1, target, &json!({ "group": id(1) }))];
+    // The brand's flow is not asked, so what closes it closes nothing here.
+    theirs.bindings = by(SIGN_IN);
+    assert_eq!(who(&judged(&theirs), "app0"), [1, 2, 3, 4]);
+    for target in [902, 6021] {
+        theirs.bindings = by(target);
+        let flow = "own".to_owned();
+        assert_eq!(
+            because(&judged(&theirs), "app0"),
+            [Condition::Flow { flow }]
+        );
+    }
+}
+
+#[test]
+fn a_front_check_needs_an_outpost_there() {
+    let mut theirs = behind_flows();
+    theirs.applications[0].provider_obj = read(provider("authentik_providers_proxy.proxyprovider"));
+    let proxy = |outposts: Value| {
+        vec![read(json!({
+            "pk": 1, "mode": "forward_single", "external_host": "https://rota.example.com", "skip_path_regex": "",
+            "basic_auth_enabled": true, "outpost_set": outposts,
+        }))]
+    };
+    theirs.proxies = proxy(json!(["Outpost"]));
+    let moving = judged(&theirs);
+    assert_eq!(who(&moving, "app0"), [1, 2, 3, 4]);
+    assert!(matches!(whys(&moving)[..], [Why::Settings(_)]));
+    theirs.proxies = proxy(json!([]));
+    assert_eq!(because(&judged(&theirs), "app0"), [Condition::NoOutpost]);
+}
+
+#[test]
+fn what_a_connection_has_and_hallkeep_has_not_is_named_when_it_is_on() {
+    let settings = |theirs: &Theirs| {
+        let whys = whys(&judged(theirs)).into_iter();
+        whys.filter_map(|why| match why {
+            Why::Settings(all) => Some(all.join("; ")),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+    };
+    let mut theirs = behind_flows();
+    assert!(settings(&theirs).is_empty());
+    theirs.oauth2[0].signing_key = None;
+    assert_eq!(
+        settings(&theirs),
+        ["the signature of its ID token with its secret (HS256)"]
+    );
+    let one = &mut theirs.oauth2[0];
+    one.encryption_key = Some(Uuid::from_u128(1));
+    one.issuer_mode = "global".to_owned();
+    one.jwt_federation_providers = vec![serde::de::IgnoredAny];
+    let all = settings(&theirs);
+    assert_eq!(all[0].split("; ").count(), 4, "{all:?}");
+    theirs.oauth2[0].jwt_federation_providers.clear();
+    theirs.oauth2[0].jwt_federation_sources = vec![serde::de::IgnoredAny];
+    assert_eq!(settings(&theirs), all);
+
+    theirs.applications[0].provider_obj = read(provider("authentik_providers_saml.samlprovider"));
+    let saml = |key: Value| {
+        vec![read(json!({
+            "pk": 1, "acs_url": "https://ledger.example.com/saml", "audience": "",
+            "signing_kp": key, "verification_kp": key, "encryption_kp": key,
+        }))]
+    };
+    theirs.saml = saml(json!(null));
+    assert!(settings(&theirs).is_empty());
+    theirs.saml = saml(id(1));
+    assert_eq!(settings(&theirs)[0].split("; ").count(), 3);
+}
+
+#[test]
+fn a_second_step_that_everybody_has_to_have_is_named() {
+    let mut theirs = behind_flows();
+    let named = |theirs: &Theirs| {
+        let left = judged(theirs).left.into_iter();
+        left.filter(|left| left.why == Why::SecondStep)
+            .map(|left| left.called)
+            .collect::<Vec<_>>()
+    };
+    assert!(named(&theirs).is_empty());
+    theirs.validate[0].not_configured_action = "configure".to_owned();
+    assert_eq!(named(&theirs), ["sign-in"]);
+    assert_eq!(who(&judged(&theirs), "app0"), [1, 2, 3, 4]);
+    // No app is behind it.
+    theirs.applications.clear();
+    assert!(named(&theirs).is_empty());
+}
+
+/// None is called exactly that, so nobody can say which of them an app means that is told `admins`.
+#[test]
+fn groups_that_would_have_one_name_stop_the_move() {
+    let mut theirs = three_deep();
+    for (group, name) in theirs.groups.iter_mut().zip(["Admins", "ADMINS", "Staff"]) {
+        group.name = name.to_owned();
+    }
+    let moving = judged(&theirs);
+    let stops: Vec<_> = moving.stopped_by().collect();
+    assert_eq!(stops.len(), 1);
+    assert_eq!(stops[0].called, "admins");
+    assert_eq!(
+        stops[0].why,
+        Why::SameName(vec!["Admins".to_owned(), "ADMINS".to_owned()])
+    );
+    let no_file = moving
+        .file("northwind", &crate::Said::default())
+        .unwrap_err();
+    assert_eq!(no_file, crate::NoFile::SameName(vec!["admins".to_owned()]));
+    // One that has it keeps it, and the other has a number: that is said and stops nothing.
+    theirs.groups[1].name = "admins".to_owned();
+    assert_eq!(judged(&theirs).stopped_by().count(), 0);
+}
+
+/// Null says something. A field that is not there says nothing, and must not be taken for null.
+#[test]
+fn a_field_that_is_missing_stops_the_reading() {
+    fn needs<T: serde::de::DeserializeOwned>(whole: &Value, fields: &[&str]) {
+        assert!(serde_json::from_value::<T>(whole.clone()).is_ok());
+        for field in fields {
+            let mut without = whole.clone();
+            assert!(
+                without.as_object_mut().unwrap().remove(*field).is_some(),
+                "{field}"
+            );
+            assert!(serde_json::from_value::<T>(without).is_err(), "{field}");
+        }
+    }
+    let whole = provider("authentik_providers_oauth2.oauth2provider");
+    needs::<crate::theirs::Provider>(&whole, &["authentication_flow", "authorization_flow"]);
+    let whole = json!({ "brand_uuid": id(1), "default": true, "flow_authentication": null });
+    needs::<crate::theirs::Brand>(&whole, &["default", "flow_authentication"]);
+    let whole = json!({
+        "pk": 1, "client_type": "public", "client_id": "", "client_secret": "", "redirect_uris": [],
+        "sub_mode": "", "logout_uri": "", "logout_method": "", "include_claims_in_id_token": true,
+        "grant_types": [], "signing_key": null, "encryption_key": null, "issuer_mode": "",
+        "jwt_federation_sources": [], "jwt_federation_providers": [],
+    });
+    needs::<OAuth2>(
+        &whole,
+        &[
+            "grant_types",
+            "redirect_uris",
+            "signing_key",
+            "encryption_key",
+        ],
+    );
+    let whole = json!({
+        "pk": id(1), "target": id(1), "policy": null, "group": null, "user": null, "negate": false,
+        "enabled": true, "expiring": false, "expires": null,
+    });
+    needs::<Binding>(&whole, &["negate", "enabled", "expiring", "expires"]);
 }

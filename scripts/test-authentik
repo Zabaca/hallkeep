@@ -75,6 +75,8 @@ END
   done
   HALLKEEP_TEST_AUTHENTIK="http://$(docker port "$name-server" 9000/tcp | head -n 1)"
   export HALLKEEP_TEST_AUTHENTIK
+  # Its sign-in page is asked from inside, since nobody here has a password.
+  export HALLKEEP_TEST_AUTHENTIK_SERVER="$name-server"
 
   echo "authentik $release"
   cargo test --quiet --locked --package hallkeep-authentik --test real -- --ignored --nocapture

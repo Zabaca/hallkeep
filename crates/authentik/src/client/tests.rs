@@ -23,7 +23,7 @@ const SMALL: Limits = Limits {
     pairs: 1000,
     one: Duration::from_millis(1500),
     pause: Duration::from_millis(5),
-    whole: Duration::from_secs(4),
+    whole: Duration::from_secs(6),
 };
 
 /// A server that answers by this, and how often it was asked. It goes with the test.
@@ -352,7 +352,7 @@ async fn all_of_it_together_has_an_end() {
     let authentik = Authentik::within(&at, token, false, SMALL).unwrap();
     let began = Instant::now();
     assert_eq!(authentik.read(&[]).await.unwrap_err(), NotRead::TooLong);
-    assert!(began.elapsed() < Duration::from_secs(8));
+    assert!(began.elapsed() < Duration::from_secs(10));
 }
 
 #[tokio::test]
@@ -504,6 +504,21 @@ async fn a_moment_without_an_answer_does_not_end_it() {
     let starting = StatusCode::SERVICE_UNAVAILABLE;
     assert_eq!(asked(starting, 4).await, (Ok(()), 5));
     assert_eq!(asked(starting, 5).await, (Err(NotRead::Unreachable), 5));
+    // One that ends in the middle is asked once more.
+    let breaks_off = |times: u32| async move {
+        let asked = AtomicU32::new(0);
+        let answer = empty_but(move |path, _| {
+            let breaks = path == "core/groups/" && asked.fetch_add(1, Ordering::Relaxed) < times;
+            let parts = [
+                Ok(Bytes::from_static(b"{")),
+                Err(std::io::Error::other("gone")),
+            ];
+            breaks.then(|| Body::from_stream(futures_util::stream::iter(parts)).into_response())
+        });
+        server(answer).await.0.read(&[]).await.map(|_| ())
+    };
+    assert_eq!(breaks_off(1).await, Ok(()));
+    assert_eq!(breaks_off(2).await, Err(NotRead::Unreachable));
     // Something that is wrong stays so.
     let broken = StatusCode::INTERNAL_SERVER_ERROR;
     assert_eq!(asked(broken, 1).await, (Err(NotRead::Unreachable), 1));

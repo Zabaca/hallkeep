@@ -263,22 +263,45 @@ impl Authentik {
     }
 
     /// Under load authentik changes its workers every few hundred answers, and says 503 for a moment
-    /// meanwhile: 3 times in 20,000. A question changes nothing there, so it is asked again.
-    async fn ask(&self, url: &Url) -> Result<reqwest::Response, NotRead> {
+    /// meanwhile: 3 times in 20,000. A question changes nothing there, so it is asked again. One that got no
+    /// answer at all is asked once more, and not again and again: each time can take as long as the first.
+    async fn ask(&self, url: &Url) -> Result<(StatusCode, Vec<u8>), NotRead> {
         let mut pause = self.limits.pause;
         let mut tries = 1;
+        let mut broke_off = false;
         loop {
-            let request = self.http.get(url.clone()).bearer_auth(self.token.show());
-            let request = request.header(reqwest::header::ACCEPT, "application/json");
-            let answer = request.send().await.map_err(|_| NotRead::Unreachable)?;
-            let for_a_moment = matches!(answer.status().as_u16(), 502..=504);
-            if !for_a_moment || tries == TRIES {
-                return Ok(answer);
+            match self.once(url).await {
+                Ok((status, _)) if matches!(status.as_u16(), 502..=504) && tries < TRIES => {}
+                Err(NotRead::Unreachable) if !broke_off => broke_off = true,
+                answer => return answer,
             }
             tokio::time::sleep(pause).await;
             pause *= 2;
             tries += 1;
         }
+    }
+
+    /// The body only of an answer that is one.
+    async fn once(&self, url: &Url) -> Result<(StatusCode, Vec<u8>), NotRead> {
+        let request = self.http.get(url.clone()).bearer_auth(self.token.show());
+        let request = request.header(reqwest::header::ACCEPT, "application/json");
+        let mut answer = request.send().await.map_err(|_| NotRead::Unreachable)?;
+        let status = answer.status();
+        let mut body = Vec::new();
+        if status != StatusCode::OK {
+            return Ok((status, body));
+        }
+        while let Some(part) = answer.chunk().await.map_err(|_| NotRead::Unreachable)? {
+            let all = self.read.fetch_add(part.len(), Ordering::Relaxed);
+            if body.len().saturating_add(part.len()) > self.limits.answer {
+                return Err(NotRead::TooMuch("bytes in one answer"));
+            }
+            if all.saturating_add(part.len()) > self.limits.all {
+                return Err(NotRead::TooMuch("bytes"));
+            }
+            body.extend_from_slice(&part);
+        }
+        Ok((status, body))
     }
 
     async fn get<T: DeserializeOwned>(
@@ -299,25 +322,14 @@ impl Authentik {
         if query.is_empty() {
             url.set_query(None);
         }
-        let mut answer = self.ask(&url).await?;
-        match answer.status() {
+        let (status, body) = self.ask(&url).await?;
+        match status {
             StatusCode::OK => {}
             StatusCode::UNAUTHORIZED => return Err(NotRead::TokenRefused),
             StatusCode::FORBIDDEN => return Err(NotRead::NeedsSuperuser),
             status if status.is_redirection() => return Err(NotRead::SendsOn),
             status if status.is_server_error() => return Err(NotRead::Unreachable),
             _ => return Err(NotRead::Unreadable(shown)),
-        }
-        let mut body = Vec::new();
-        while let Some(part) = answer.chunk().await.map_err(|_| NotRead::Unreachable)? {
-            let all = self.read.fetch_add(part.len(), Ordering::Relaxed);
-            if body.len().saturating_add(part.len()) > self.limits.answer {
-                return Err(NotRead::TooMuch("bytes in one answer"));
-            }
-            if all.saturating_add(part.len()) > self.limits.all {
-                return Err(NotRead::TooMuch("bytes"));
-            }
-            body.extend_from_slice(&part);
         }
         // Why it does not read is not told: the reason can quote what stands there, a secret too.
         serde_json::from_slice(&body).map_err(|_| NotRead::Unreadable(shown))

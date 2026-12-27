@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 use filled::{APPS, Authentik, Person, company};
 use hallkeep_authentik::{
-    Connection, Differs, KnownBy, Moving, NotRead, Secret, TheirApp, TheirPerson, Why,
+    Condition, Connection, Differs, KnownBy, Moving, NotRead, Secret, TheirApp, TheirPerson, Why,
 };
 use serde_json::json;
 
@@ -40,10 +40,12 @@ async fn a_real_one_is_read_and_nobody_gets_in_who_could_not() {
     let moving = reader.read(&[]).await.unwrap();
 
     access(&authentik, &reader, &moving, &ids).await;
+    its_sign_in_page_lets_in_whoever_gets_in(&authentik, &moving);
+    what_ends_is_for_nobody(&authentik, &reader, &moving).await;
     a_yes_to_one_flow(&reader, &ids).await;
     what_does_not_come(&moving, &ids);
     each_app_knows_them_by_what_it_did(&authentik, &moving, &ids).await;
-    the_plan_reads_the_file(&moving);
+    the_plan_reads_the_file(&reader, &moving).await;
     a_setting_closes_what_is_given_to_nobody(&authentik, &reader, &moving).await;
     let another = as_reader(&authentik, &authentik.token_of_another().await);
     let refused = another.read(&[]).await.unwrap_err();
@@ -87,6 +89,45 @@ async fn access(
                 .any(|app| app.name == one.app.0 && app.for_nobody)
         );
     }
+}
+
+/// The page that people meet, and not only what the API says of it.
+fn its_sign_in_page_lets_in_whoever_gets_in(authentik: &Authentik, moving: &Moving) {
+    let lets_in = authentik.lets_in();
+    assert_eq!(lets_in.len(), 10, "{:?}", lets_in.keys());
+    for (name, page) in &lets_in {
+        let page: BTreeSet<_> = page.iter().copied().map(TheirPerson).collect();
+        // Nobody else comes, a program for one.
+        let page = page
+            .into_iter()
+            .filter(|person| moving.people.contains_key(person));
+        let page: BTreeSet<_> = page.collect();
+        let app = APPS.iter().find(|app| app.name == name).unwrap();
+        let ours = who(moving, name);
+        if app.for_nobody {
+            assert!(ours.is_empty(), "{name}");
+        } else {
+            let differs: Vec<_> = ours.symmetric_difference(&page).collect();
+            assert!(differs.is_empty(), "{name}: {differs:?}");
+        }
+        let turns_all_away = ["courier", "kiosk", "vault"].contains(&app.name);
+        assert_eq!(page.is_empty(), turns_all_away, "{name}");
+    }
+}
+
+async fn what_ends_is_for_nobody(
+    authentik: &Authentik,
+    reader: &hallkeep_authentik::Authentik,
+    before: &Moving,
+) {
+    authentik.give_until_tomorrow("wiki", "Contractors");
+    let moving = reader.read(&[]).await.unwrap();
+    assert!(who(&moving, "wiki").is_empty());
+    let named = |left: &hallkeep_authentik::Left| left.why == Why::ForNobody(Condition::Ends);
+    assert_eq!(moving.left.iter().filter(|left| named(left)).count(), 1);
+    authentik.take_what_ends();
+    let moving = reader.read(&[]).await.unwrap();
+    assert_eq!(who(&moving, "wiki"), who(before, "wiki"));
 }
 
 async fn a_yes_to_one_flow(reader: &hallkeep_authentik::Authentik, ids: &[(&Person, TheirPerson)]) {
@@ -182,15 +223,16 @@ async fn each_app_knows_them_by_what_it_did(
     assert_eq!(ways.len(), 6);
 }
 
-fn the_plan_reads_the_file(moving: &Moving) {
-    let file = moving.file("northwind");
+async fn the_plan_reads_the_file(reader: &hallkeep_authentik::Authentik, moving: &Moving) {
+    let said = reader.says(moving).await.unwrap();
+    let file = moving.file("northwind", &said).unwrap();
     let read = hallkeep_config::read(&file.text, "authentik.toml", None);
     let read = read.unwrap_or_else(|faults| panic!("{faults:?}\n{}", file.text));
     let without: Vec<_> = file.without.iter().map(|app| app.0.as_str()).collect();
     assert_eq!(without, ["ledger", "lounge", "scanner"]);
-    assert_eq!(read.wanted.apps.len(), 9);
+    assert_eq!(read.wanted.apps.len(), 11);
     assert_eq!(read.secrets.len(), file.secrets.len());
-    assert_eq!(file.secrets.len(), 8);
+    assert_eq!(file.secrets.len(), 10);
     for (name, secret) in &file.secrets {
         assert!(secret.show().len() > 20, "{name} is empty");
         assert!(!file.text.contains(secret.show()));

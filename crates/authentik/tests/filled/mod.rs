@@ -1,4 +1,4 @@
-//! A company as an authentik may hold it: 200 people, groups in groups, 12 apps, and what is awkward to
+//! A company as an authentik may hold it: 200 people, groups in groups, 14 apps, and what is awkward to
 //! move. All of it is made over authentik's own API.
 
 use std::collections::BTreeMap;
@@ -83,6 +83,8 @@ enum Connection {
     None,
     /// How it knows people, and where they are sent back to, some of it as a pattern.
     Oidc(&'static str, &'static [(&'static str, &'static str)]),
+    /// OpenID Connect that may be used for these grants alone, none of which is a page to sign in on.
+    Grants(&'static [&'static str]),
     /// Through a flow that turns everybody away.
     Guarded,
     Saml,
@@ -109,7 +111,7 @@ fn is_even(person: &Person) -> bool {
     person.login.ends_with(['0', '2', '4', '6', '8'])
 }
 
-pub const APPS: [App; 12] = [
+pub const APPS: [App; 14] = [
     App {
         name: "wiki",
         mode: "any",
@@ -207,6 +209,23 @@ pub const APPS: [App; 12] = [
         authentik_says: |person| person.is_in("Staff"),
         for_nobody: true,
     },
+    // authentik says yes to everybody, and its sign-in page no.
+    App {
+        name: "courier",
+        mode: "any",
+        connection: Connection::Grants(&["client_credentials"]),
+        bound: &[],
+        authentik_says: |_| true,
+        for_nobody: true,
+    },
+    App {
+        name: "kiosk",
+        mode: "any",
+        connection: Connection::Grants(&["urn:ietf:params:oauth:grant-type:device_code"]),
+        bound: &[Bound::Group("Office")],
+        authentik_says: |person| person.is_in("Office"),
+        for_nobody: true,
+    },
     App {
         name: "scanner",
         mode: "any",
@@ -227,6 +246,20 @@ pub const APPS: [App; 12] = [
         for_nobody: true,
     },
 ];
+
+/// What a program says that runs inside authentik.
+fn inside(program: &str) -> String {
+    let server = std::env::var("HALLKEEP_TEST_AUTHENTIK_SERVER").expect("the script sets this");
+    let ran = std::process::Command::new("docker")
+        .args(["exec", &server, "ak", "shell", "-c", program])
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&ran.stdout).into_owned();
+    let last = String::from_utf8_lossy(&ran.stderr);
+    let last: Vec<_> = last.lines().rev().take(20).collect();
+    assert!(ran.status.success(), "{said} {last:?}");
+    said
+}
 
 /// The authentik that scripts/test-authentik started, with the right to do everything.
 pub struct Authentik {
@@ -429,12 +462,20 @@ impl Authentik {
             Connection::None => return Value::Null,
             Connection::Oidc(known_by, back) => {
                 body["sub_mode"] = json!(known_by);
+                body["grant_types"] = json!(["authorization_code", "refresh_token"]);
                 let address =
                     |(mode, url): &(&str, &str)| json!({ "matching_mode": mode, "url": url });
                 body["redirect_uris"] = back.iter().map(address).collect();
                 "oauth2"
             }
+            Connection::Grants(grants) => {
+                body["grant_types"] = json!(grants);
+                let back = format!("https://{}.example.com/in", app.name);
+                body["redirect_uris"] = json!([{ "matching_mode": "strict", "url": back }]);
+                "oauth2"
+            }
             Connection::Guarded => {
+                body["grant_types"] = json!(["authorization_code"]);
                 body["authorization_flow"] = self.guarded(app).await;
                 let back = "https://vault.example.com/in";
                 body["redirect_uris"] = json!([{ "matching_mode": "strict", "url": back }]);
@@ -455,7 +496,43 @@ impl Authentik {
                 "ldap"
             }
         };
-        self.make(&format!("providers/{kind}/"), body).await["pk"].clone()
+        let made = self.make(&format!("providers/{kind}/"), body).await["pk"].clone();
+        if kind == "proxy" {
+            let host = "http://authentik.example.com";
+            let outpost = json!({
+                "name": "Outpost", "type": "proxy", "providers": [made], "config": { "authentik_host": host },
+            });
+            self.make("outposts/instances/", outpost).await;
+        }
+        made
+    }
+
+    /// Who comes back from its own sign-in page with a code, by app: each person who can sign in, and each
+    /// app that is connected by OpenID Connect.
+    pub fn lets_in(&self) -> BTreeMap<String, Vec<i64>> {
+        let said = inside(include_str!("authorize.py"));
+        let opens = said.lines().find_map(|line| line.strip_prefix("OPENS "));
+        serde_json::from_str(opens.unwrap_or_else(|| panic!("{said}"))).unwrap()
+    }
+
+    /// Gives a group an app until tomorrow. Over the API that takes a licence of theirs.
+    pub fn give_until_tomorrow(&self, app: &str, group: &str) {
+        let said = inside(&format!(
+            "from datetime import timedelta\nfrom django.utils.timezone import now\n\
+            from authentik.core.models import Application, Group\nfrom authentik.policies.models import PolicyBinding\n\
+            app, group = Application.objects.get(slug='{app}'), Group.objects.get(name='{group}')\n\
+            PolicyBinding.objects.create(target=app, group=group, order=9, expiring=True, expires=now() + timedelta(days=1))\n\
+            print('GIVEN')"
+        ));
+        assert!(said.lines().any(|line| line == "GIVEN"), "{said}");
+    }
+
+    pub fn take_what_ends(&self) {
+        let said = inside(
+            "from authentik.policies.models import PolicyBinding\n\
+            print('TAKEN', PolicyBinding.objects.filter(expiring=True).delete()[0] > 0)",
+        );
+        assert!(said.lines().any(|line| line == "TAKEN True"), "{said}");
     }
 
     async fn has_dry_runs(&self) -> bool {

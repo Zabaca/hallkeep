@@ -72,6 +72,21 @@ fn to_staff_and(number: i64) -> Access {
     ]))
 }
 
+/// The file, when authentik says of everybody who gets in that they could there.
+fn file(moving: &Moving) -> File {
+    moving.file("northwind", &said(moving)).unwrap()
+}
+
+fn said(moving: &Moving) -> Said {
+    let opens = moving
+        .apps
+        .iter()
+        .map(|(id, app)| (id.clone(), app.access.who(&moving.groups)));
+    Said {
+        opens: opens.collect(),
+    }
+}
+
 /// The file as the plan reads it.
 fn read(file: &File) -> hallkeep_config::File {
     let read = hallkeep_config::read(&file.text, "authentik.toml", None);
@@ -123,13 +138,12 @@ fn the_plan_reads_the_file_as_it_was_meant() {
         because: vec![Condition::Ends],
         surely: BTreeSet::from([Holder::Person(TheirPerson(1))]),
     };
-    let file = moving(vec![
+    let file = file(&moving(vec![
         ("wiki", app("Wiki", to_staff_and(3))),
         ("rota", proxied),
         ("Hand_Book", app("Handbook", made)),
         ("payroll", app("Payroll", nobody)),
-    ])
-    .file("northwind");
+    ]));
     let wanted = read(&file).wanted;
     assert_eq!(wanted.organization.unwrap().name.unwrap().is, "northwind");
     assert_eq!(opens(&file, "wiki"), addresses(&[1, 2, 3]));
@@ -154,13 +168,12 @@ fn the_plan_reads_the_file_as_it_was_meant() {
 
 #[test]
 fn a_secret_is_named_and_never_written() {
-    let file = moving(vec![
+    let file = file(&moving(vec![
         ("wiki", app("Wiki", to_staff_and(3))),
         // Both would be APP_1_SECRET.
         ("1", app("One", to_staff_and(3))),
         ("app-1", app("Another", to_staff_and(3))),
-    ])
-    .file("northwind");
+    ]));
     assert!(!file.text.contains("sesame") && !format!("{file:?}").contains("sesame"));
     let named: BTreeSet<_> = read(&file)
         .secrets
@@ -186,7 +199,7 @@ fn whoever_shares_an_address_is_not_in_it() {
         called: "robin@example.com".to_owned(),
         why: Why::SameAddress(vec![TheirPerson(2), TheirPerson(3)]),
     });
-    let file = moving.file("northwind");
+    let file = file(&moving);
     assert_eq!(opens(&file, "wiki"), addresses(&[1]));
     assert!(!file.text.contains("robin"));
 }
@@ -209,14 +222,13 @@ fn what_no_file_can_set_is_named() {
     if let Connection::Oidc(oidc) = &mut nowhere.connection {
         oidc.redirect_addresses.clear();
     }
-    let file = moving(vec![
+    let file = file(&moving(vec![
         ("ledger", saml),
         ("lounge", link),
         ("nowhere", nowhere),
         ("rota", first),
         ("rota-2", second),
-    ])
-    .file("northwind");
+    ]));
     let without: Vec<_> = file.without.iter().map(|app| app.0.as_str()).collect();
     assert_eq!(without, ["ledger", "lounge", "nowhere", "rota-2"]);
     assert_eq!(read(&file).wanted.apps.len(), 1);
@@ -275,7 +287,7 @@ fn a_title_cannot_write_into_the_file() {
             called: crate::seen(title),
             why: Why::Flow,
         });
-        let file = moving.file("northwind");
+        let file = file(&moving);
         let wanted = read(&file).wanted;
         assert!(wanted.roles.is_empty(), "{title}");
         assert_eq!((wanted.groups.len(), wanted.apps.len()), (40, 2), "{title}");
@@ -296,7 +308,7 @@ fn a_group_whose_name_is_a_short_name_keeps_it() {
         let id = Uuid::from_u128(number.unsigned_abs().into());
         moving.groups.insert(TheirGroup(id), group);
     }
-    let wanted = read(&moving.file("northwind")).wanted;
+    let wanted = read(&file(&moving)).wanted;
     let admins = wanted.groups.iter().find(|group| group.name == "admins");
     assert_eq!(admins.unwrap().title.as_deref(), Some("admins"));
 }
@@ -330,11 +342,82 @@ fn apps_that_are_open_to_everybody_share_a_group() {
         members: BTreeSet::new(),
     };
     moving.groups.insert(TheirGroup(Uuid::from_u128(7)), group);
-    let file = moving.file("northwind");
+    let file = file(&moving);
     let wanted = read(&file).wanted;
     assert_eq!(wanted.groups.len(), 4);
     for app in ["a", "b", "c"] {
         assert_eq!(opens(&file, app).len(), 5000);
     }
     assert!(file.text.contains("# Made for a, b. "));
+}
+
+/// Whatever goes wrong before it: whoever authentik turns away is in no file.
+#[test]
+fn there_is_no_file_when_somebody_gets_in() {
+    let moving = moving(vec![
+        ("rota", app("Rota", to_staff_and(1))),
+        ("wiki", app("Wiki", to_staff_and(3))),
+    ]);
+    let mut said = said(&moving);
+    let wiki = TheirApp("wiki".to_owned());
+    said.opens.get_mut(&wiki).unwrap().remove(&TheirPerson(3));
+    let gets_in = Difference {
+        app: wiki.clone(),
+        person: TheirPerson(3),
+        is: Differs::GetsIn,
+    };
+    assert_eq!(
+        moving.file("northwind", &said).unwrap_err(),
+        NoFile::GetsIn(vec![gets_in])
+    );
+    // An app that it was not asked about, and none at all.
+    said.opens.remove(&wiki);
+    for said in [said, Said::default()] {
+        assert!(matches!(
+            moving.file("northwind", &said),
+            Err(NoFile::GetsIn(_))
+        ));
+    }
+}
+
+#[test]
+fn a_file_that_no_plan_reads_is_not_written() {
+    let everybody: BTreeSet<_> = (1..=9000).map(TheirPerson).collect();
+    let some = |title: &str| {
+        app(
+            title,
+            Access::Made {
+                who: everybody.clone(),
+                from: Frozen::AllBut,
+            },
+        )
+    };
+    let apps = ["a", "b", "c", "d", "e"].map(|name| (name, some(name)));
+    let mut moving = moving(apps.to_vec());
+    moving.people = (1..=9000)
+        .map(|number| (TheirPerson(number), person(number)))
+        .collect();
+    let too_long = moving.file("northwind", &said(&moving)).unwrap_err();
+    assert!(
+        matches!(too_long, NoFile::TooLong(bytes) if bytes > LONGEST),
+        "{too_long:?}"
+    );
+    moving.apps.pop_last();
+    moving.apps.pop_last();
+    file(&moving);
+}
+
+#[test]
+fn every_way_to_no_file_says_what_to_do() {
+    for (no_file, code) in [
+        (NoFile::GetsIn(Vec::new()), "authentik_gets_in"),
+        (
+            NoFile::SameName(vec!["admins".to_owned()]),
+            "authentik_same_name",
+        ),
+        (NoFile::TooLong(1), "authentik_file_too_long"),
+    ] {
+        assert_eq!(no_file.code(), code);
+        assert!(no_file.to_string().ends_with('.') && no_file.fix().ends_with('.'));
+    }
 }

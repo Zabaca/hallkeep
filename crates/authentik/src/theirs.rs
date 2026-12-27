@@ -3,12 +3,17 @@
 
 use std::collections::BTreeMap;
 
-use serde::Deserialize;
 use serde::de::IgnoredAny;
+use serde::{Deserialize, Deserializer};
 use uuid::Uuid;
 
 /// Fields that stand there beside those that are read.
 pub type Rest = BTreeMap<String, IgnoredAny>;
+
+/// For what may be null and has to be there: without this, a field that is missing reads as null.
+fn there<'de, T: Deserialize<'de>, D: Deserializer<'de>>(from: D) -> Result<Option<T>, D::Error> {
+    Option::deserialize(from)
+}
 
 /// Something in a list, by what tells it apart from the others.
 pub trait Listed {
@@ -151,7 +156,9 @@ pub struct Provider {
     pub verbose_name: String,
     /// Such as `authentik_providers_oauth2.oauth2provider`.
     pub meta_model_name: String,
+    #[serde(deserialize_with = "there")]
     pub authentication_flow: Option<Uuid>,
+    #[serde(deserialize_with = "there")]
     pub authorization_flow: Option<Uuid>,
     pub property_mappings: Vec<Uuid>,
 }
@@ -169,6 +176,7 @@ pub struct Binding {
     #[serde(default)]
     pub dry_run: bool,
     pub expiring: bool,
+    #[serde(deserialize_with = "there")]
     pub expires: Option<IgnoredAny>,
     #[serde(flatten)]
     pub rest: Rest,
@@ -185,6 +193,8 @@ pub struct Policy {
 pub struct OAuth2 {
     pub pk: i64,
     pub client_type: String,
+    /// What it may ask for. Its sign-in page refuses everybody when that is not in here.
+    pub grant_types: Vec<String>,
     pub client_id: String,
     /// Empty when the token may not see it.
     pub client_secret: Option<crate::Secret>,
@@ -193,6 +203,13 @@ pub struct OAuth2 {
     pub logout_uri: Option<String>,
     pub logout_method: String,
     pub include_claims_in_id_token: bool,
+    #[serde(deserialize_with = "there")]
+    pub signing_key: Option<Uuid>,
+    #[serde(deserialize_with = "there")]
+    pub encryption_key: Option<Uuid>,
+    pub issuer_mode: String,
+    pub jwt_federation_sources: Vec<IgnoredAny>,
+    pub jwt_federation_providers: Vec<IgnoredAny>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -207,6 +224,12 @@ pub struct Saml {
     pub pk: i64,
     pub acs_url: String,
     pub audience: String,
+    #[serde(deserialize_with = "there")]
+    pub signing_kp: Option<Uuid>,
+    #[serde(deserialize_with = "there")]
+    pub verification_kp: Option<Uuid>,
+    #[serde(deserialize_with = "there")]
+    pub encryption_kp: Option<Uuid>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -215,6 +238,9 @@ pub struct Proxy {
     pub mode: String,
     pub external_host: String,
     pub skip_path_regex: String,
+    pub basic_auth_enabled: bool,
+    /// The outposts that serve it.
+    pub outpost_set: Vec<IgnoredAny>,
 }
 
 #[derive(Debug, PartialEq, Deserialize)]
@@ -265,6 +291,7 @@ pub struct Brand {
     pub brand_uuid: Uuid,
     /// The one for every address that no other is for.
     pub default: bool,
+    #[serde(deserialize_with = "there")]
     pub flow_authentication: Option<Uuid>,
 }
 

@@ -46,6 +46,19 @@ pub enum Condition {
     /// authentik says the same: a setting of it closes such apps, where they are open to all otherwise.
     #[error("it is given to nobody there, and that authentik is set to keep such apps closed")]
     NotGiven,
+    // Nobody gets in there either, though authentik's own answer on who can open it says yes.
+    #[error("nobody can sign in to it there: it may use {}, and none of these brings people in", if .0.is_empty() { "no grant".to_owned() } else { quoted(.0) })]
+    NoGrant(Vec<String>),
+    #[error(
+        "people come in to it there by a code on another device alone (device_code), which Hallkeep has not"
+    )]
+    DeviceCode,
+    #[error("it has no redirect address there, so nobody can sign in to it")]
+    NoRedirect,
+    #[error("no outpost serves it there, so nobody can sign in to it")]
+    NoOutpost,
+    #[error("no flow there signs people in to it")]
+    NoFlow,
     #[error("its access has \"{0}\" in it, which this Hallkeep does not know")]
     Unknown(String),
 }
@@ -132,12 +145,16 @@ pub enum Why {
     #[error("It is below {} there. Here a group is in no other: its members keep the apps they could open by it, and get none that is given to the other group later.", quoted(.0))]
     Below(Vec<String>),
     /// An app that makes something of a group's name looks for the one that it had.
-    #[error("Apps are told \"{here}\" for it, and not its name there.{}", .taken_by.as_ref().map(|other| format!(" The nearest name went to \"{other}\".")).unwrap_or_default())]
+    #[error("Its name is \"{there}\" there and \"{here}\" here. An app may give rights by a group's name.{}", .taken_by.as_ref().map(|other| format!(" The nearest name went to \"{other}\".")).unwrap_or_default())]
     NewName {
+        there: String,
         here: String,
         /// The group that has the short name which this one would have had.
         taken_by: Option<String>,
     },
+    /// Nothing says which of them an app means that is told the name.
+    #[error("The groups {} would all have this name here, and none is called exactly that.", quoted(.0))]
+    SameName(Vec<String>),
     #[error("Whoever is in it runs that authentik. Here they are people like all others.")]
     Superusers,
 
@@ -172,6 +189,12 @@ pub enum Why {
     ToldInBrowser,
     #[error("It has no redirect address, so nobody can sign in to it.")]
     NoWayBack,
+    #[error(
+        "It asks for tokens in the browser there (implicit or hybrid). Hallkeep gives a code alone."
+    )]
+    TokensInBrowser,
+    #[error("This of its connection does not come: {}.", .0.join(", "))]
+    Settings(Vec<&'static str>),
     #[error("The token may not see its secret.")]
     SecretNotSeen,
     #[error(
@@ -190,6 +213,10 @@ pub enum Why {
         "The flows that every authentik has do not come either, nor what was changed in them. One that can turn people away is named with the apps behind it."
     )]
     OwnFlows,
+    #[error(
+        "It has everybody set up a second step. Hallkeep asks for one when the organization's rules say so."
+    )]
+    SecondStep,
     #[error("People sign in there through this other login.")]
     Source,
     #[error("An outpost does not come. Your own proxy asks Hallkeep.")]
@@ -229,6 +256,9 @@ impl Why {
             Self::NewName { .. } => {
                 "Where an app has the name of a group in its settings, write the new one there."
             }
+            Self::SameName(_) => {
+                "Give all but one of them another name in authentik, and read it again."
+            }
             Self::Superusers => "Give a role to whoever is to manage Hallkeep.",
             Self::ForNobody(_) => "Decide who is to open it, and give it to a group or to people.",
             Self::Frozen(_) => {
@@ -248,6 +278,8 @@ impl Why {
                 "Give the address where its server is told (back-channel), if it has one."
             }
             Self::NoWayBack => "Give the address where the app takes people back.",
+            Self::TokensInBrowser => "Set the app to the authorization code flow.",
+            Self::Settings(_) => "See in the app's own settings whether it needs any of this.",
             Self::SecretNotSeen => {
                 "Read it with a token that may change OAuth2 providers, or give the app a new secret."
             }
@@ -260,6 +292,7 @@ impl Why {
             Self::OwnFlows => {
                 "If you changed one, see whether the organization's rules say the same."
             }
+            Self::SecondStep => "Set the rule for a second step.",
             Self::Source => "They sign in with a passkey or a password of their own here.",
             Self::Outpost => "Set up your proxy as docs/front-check says.",
         }
@@ -383,7 +416,13 @@ mod tests {
             Why::Below(names()),
             Why::ForNobody(policy),
             Why::Frozen(Frozen::OpenToAll),
+            Why::SameName(names()),
+            Why::TokensInBrowser,
+            Why::Settings(vec!["the encryption of its ID token"]),
+            Why::SecondStep,
+            Why::ForNobody(Condition::NoGrant(Vec::new())),
             Why::NewName {
+                there: "Admins!".to_owned(),
                 here: "admins-2".to_owned(),
                 taken_by: Some("admins".to_owned()),
             },
