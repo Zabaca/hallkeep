@@ -2,6 +2,7 @@
 //! people on, until a page is shown or an app is reached.
 
 #![cfg(test)]
+#![allow(clippy::string_slice, reason = "a test may panic")]
 
 mod support;
 

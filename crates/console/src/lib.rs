@@ -11,7 +11,8 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use hallkeep_core::{Sessions, SignIns, Tries, Waiting};
+use hallkeep_core::{Outage, Sessions, SignIns, Tries, Waiting};
+use time::Duration;
 
 mod signing_in;
 
@@ -19,6 +20,26 @@ mod signing_in;
 pub trait Storage: SignIns + Waiting + Sessions + Tries + Clone + 'static {}
 
 impl<S: SignIns + Waiting + Sessions + Tries + Clone + 'static> Storage for S {}
+
+/// What a person can be told on the way to the sign-in page, which is drawn elsewhere so that all of
+/// Hallkeep's look the same. `asked` is the headers of whoever is to read it.
+pub trait Pages: Clone + Send + Sync + 'static {
+    fn too_many_tries(&self, wait: Duration, asked: &HeaderMap) -> Response;
+
+    /// Something of ours did not work. The reference finds the line in the log that says what it was.
+    fn failed(
+        &self,
+        outage: Option<Outage>,
+        reference: Option<String>,
+        asked: &HeaderMap,
+    ) -> Response;
+}
+
+#[derive(Clone)]
+struct App<S, P> {
+    storage: S,
+    pages: P,
+}
 
 /// A file of the console, as it is and compressed.
 struct File {
@@ -35,16 +56,16 @@ static FILES: &[File] = include!(concat!(env!("OUT_DIR"), "/files.rs"));
 /// Said in its place. The styles are those of the sign-in pages.
 const NOT_INCLUDED: &str = include_str!("../assets/not_included.html");
 
-pub fn routes<S: Storage>(storage: S) -> Router {
+pub fn routes<S: Storage, P: Pages>(storage: S, pages: P) -> Router {
     Router::new()
         .route("/console", get(page))
         .route("/console/", get(page))
         .route("/console/{*path}", get(page))
         .route("/console/_assets/{file}", get(asset))
-        .route("/console/_sign-in", get(signing_in::go::<S>))
-        .route("/console/_back", get(signing_in::back::<S>))
+        .route("/console/_sign-in", get(signing_in::go::<S, P>))
+        .route("/console/_back", get(signing_in::back::<S, P>))
         .layer(from_fn(protect))
-        .with_state(storage)
+        .with_state(App { storage, pages })
 }
 
 /// The same for every address: which page it is, and that there is none, the console says itself.
