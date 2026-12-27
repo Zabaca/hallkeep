@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use hallkeep_core::{
     Acting, Actor, Event, GroupId, Invitation, InvitationId, Listed, Member, MemberChanged,
     MemberFilter, MembershipId, Mention, Named, NewLink, OrganizationId, Page, PersonId, Role,
-    Thing, Through, Whoami,
+    Thing, Through, Whoami, plain_part,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -462,14 +462,19 @@ impl Tx<InOrganization> {
         filter: &MemberFilter,
         page: Page<MembershipId>,
     ) -> Result<Listed<Member>> {
+        let words = filter.search.as_ref().map(|words| &words.0);
+        // A name is as it was typed, and an address is in plain letters.
+        let plain: Option<Vec<_>> =
+            words.map(|all| all.iter().map(|one| plain_part(one)).collect());
         let rows = sqlx::query(select_members!(
             "AND ($2::uuid IS NULL OR m.id > $2)
             AND ($4::text IS NULL OR m.address_key = lower($4 COLLATE \"C\"))
             AND ($5::uuid IS NULL OR EXISTS (SELECT FROM group_members i
                 WHERE i.organization_id = $1 AND i.group_id = $5 AND i.membership_id = m.id))
             AND ($6 OR m.ended_at IS NULL)
-            AND NOT EXISTS (SELECT FROM unnest($7::text[]) word
-                WHERE strpos(lower(m.name || ' ' || m.address), lower(word)) = 0)
+            AND NOT EXISTS (SELECT FROM unnest($7::text[], $8::text[]) words (word, plain)
+                WHERE strpos(lower(m.name || ' ' || m.address), lower(word)) = 0
+                    AND strpos(lower(m.address), lower(plain)) = 0)
             ORDER BY m.id LIMIT $3"
         ))
         .bind(self.organization())
@@ -478,7 +483,8 @@ impl Tx<InOrganization> {
         .bind(&filter.address)
         .bind(filter.group.map(GroupId::as_uuid))
         .bind(filter.ended)
-        .bind(filter.search.as_ref().map(|words| &words.0))
+        .bind(words)
+        .bind(plain)
         .fetch_all(self.connection())
         .await?;
         listed(rows, page.limit, read)
