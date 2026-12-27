@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use time::{Duration, OffsetDateTime};
 
-use crate::claims::{self, ACR_VALUES, OFFLINE, SCOPES, with_groups};
+use crate::claims::{self, ACR_VALUES, OFFLINE, SCOPES, with_scopes};
 use crate::parameters::Parameters;
 use crate::problem::Wrong;
 
@@ -266,7 +266,10 @@ impl Wanted {
     pub fn claims_for(&self, app: &ConnectedApp) -> ClaimsAsked {
         let mut claims = self.claims.clone();
         if app.groups_in_id_token {
-            claims.id_token = with_groups(claims.id_token, &self.scopes);
+            claims.id_token = with_scopes(claims.id_token, &self.scopes, &["groups", "roles"]);
+        }
+        if app.profile_in_id_token {
+            claims.id_token = with_scopes(claims.id_token, &self.scopes, &["profile", "email"]);
         }
         claims
     }
@@ -498,6 +501,7 @@ mod tests {
             redirect_addresses: Vec::new(),
             logout_addresses: Vec::new(),
             groups_in_id_token: false,
+            profile_in_id_token: false,
             offline_access: false,
         }
     }

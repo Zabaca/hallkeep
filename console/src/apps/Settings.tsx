@@ -22,10 +22,10 @@ const KNOWN = [
   ...["client_id", "public", "pkce_required", "redirect_addresses", "logout_addresses"].map(
     (name) => `oidc.${name}`,
   ),
-  ...["front_check_address", "groups_in_id_token", "offline_access", "outlasts_sign_out"].map(
+  ...["front_check_address", "groups_in_id_token", "profile_in_id_token"].map(
     (name) => `oidc.${name}`,
   ),
-  "oidc.tell_sign_out_address",
+  ...["offline_access", "outlasts_sign_out", "tell_sign_out_address"].map((name) => `oidc.${name}`),
   "launch_address",
   "set_by_file",
   "sign_ins",
@@ -45,6 +45,7 @@ const fieldsOf = ({ title, name, launch_address, oidc }: AppInFull) => ({
   "oidc.tell_sign_out_address": oidc.tell_sign_out_address ?? "",
   "oidc.pkce_required": oidc.pkce_required,
   "oidc.groups_in_id_token": oidc.groups_in_id_token,
+  "oidc.profile_in_id_token": oidc.profile_in_id_token,
   "oidc.offline_access": oidc.offline_access,
   "oidc.outlasts_sign_out": oidc.outlasts_sign_out,
 });
@@ -59,6 +60,7 @@ const unusualOf = (app: AppInFull, check: Check | undefined): number =>
   [
     !app.oidc.pkce_required,
     app.oidc.groups_in_id_token,
+    app.oidc.profile_in_id_token,
     app.oidc.offline_access,
     app.oidc.outlasts_sign_out,
     app.oidc.logout_addresses.length > 0,
@@ -167,6 +169,7 @@ const AppSettings = ({ read, app }: { read: Read<AppInFull>; app: AppInFull }) =
     name:
       | "oidc.pkce_required"
       | "oidc.groups_in_id_token"
+      | "oidc.profile_in_id_token"
       | "oidc.offline_access"
       | "oidc.outlasts_sign_out",
   ) => <Tick {...saving.field(name)} label={words.labels[name]} note={words.help[name]} />;
@@ -192,6 +195,7 @@ const AppSettings = ({ read, app }: { read: Read<AppInFull>; app: AppInFull }) =
         {text("launch_address")}
         {tick("oidc.pkce_required")}
         {tick("oidc.groups_in_id_token")}
+        {tick("oidc.profile_in_id_token")}
         {tick("oidc.offline_access")}
         {tick("oidc.outlasts_sign_out")}
         <AddressList

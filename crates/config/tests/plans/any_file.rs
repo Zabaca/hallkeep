@@ -135,6 +135,7 @@ fn app(
     for flag in [
         "enabled",
         "groups_in_id_token",
+        "profile_in_id_token",
         "offline_access",
         "outlasts_sign_out",
     ] {
@@ -449,6 +450,7 @@ fn stops_something(was: &hallkeep_core::Setup, is: &hallkeep_core::Setup) -> boo
             || !kept(&was.logout_addresses, &is.logout_addresses)
             || (was.offline_access && !is.offline_access)
             || (was.groups_in_id_token && !is.groups_in_id_token)
+            || (was.profile_in_id_token && !is.profile_in_id_token)
             || (was.tell_sign_out_address.is_some() && is.tell_sign_out_address.is_none())
             || (!was.pkce_required && is.pkce_required)
     })
