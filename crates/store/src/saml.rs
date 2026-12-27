@@ -391,8 +391,6 @@ impl Tx<InOrganization> {
     /// The connection as it becomes. Its addresses go first, or those that it had would meet those of an app
     /// with the id that it gets.
     async fn save_saml_connection(&mut self, app: AppId, is: &SamlConnection) -> Result<()> {
-        // Of two that get one id at once, the second has to see the first.
-        self.hold_saml("id", &is.id).await?;
         sqlx::query("DELETE FROM saml_addresses WHERE organization_id = $1 AND app_id = $2")
             .bind(self.organization())
             .bind(app.as_uuid())

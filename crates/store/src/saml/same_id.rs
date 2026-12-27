@@ -13,20 +13,6 @@ use crate::manage::{each, mention};
 use crate::scope::{InOrganization, Tx};
 
 impl Tx<InOrganization> {
-    /// Until this transaction ends, nobody else does something about the same id or name in the organization.
-    pub(super) async fn hold_saml(&mut self, what: &str, which: &str) -> Result<()> {
-        sqlx::query(
-            "SELECT pg_advisory_xact_lock(hashtextextended(
-                concat_ws(' ', 'saml', $2, $1::uuid::text, saml_fold($3)), 0))",
-        )
-        .bind(self.organization())
-        .bind(what)
-        .bind(which)
-        .execute(self.connection())
-        .await?;
-        Ok(())
-    }
-
     /// From now on the app is another account at its service than those that have or had its id until now. Says
     /// whether that is news.
     pub(super) async fn say_another_account(&mut self, app: AppId) -> Result<bool> {
@@ -366,6 +352,8 @@ mod tests {
         });
         let second = add(&allowed, &robot, &second).await.unwrap().app.id;
         boss(&robot, second, me, &[]).await.unwrap();
+        // Nor does the first one hear of it: whoever is the boss there still is.
+        boss(&robot, first.id, sam, &[]).await.unwrap();
 
         // It does not pass to a third one, nor is it said of one.
         let third = new("third", connection(ID, "https://notes.example.com/third"));
@@ -399,24 +387,28 @@ mod tests {
         boss(&robot, third, a.shared.membership, &[]).await.unwrap();
     }
 
-    /// Neither has seen the other when they begin.
+    /// Neither has seen the other when they begin. Changes of one organization wait for each other.
     #[tokio::test]
     async fn of_two_that_get_one_id_at_once_one_waits() {
         let fixture = shown().await;
         let a = &fixture.a;
         let_agents(&fixture, true).await;
         let robot = agent(&fixture.store, a, "caller", [5; 32]).await.0;
+        let another = agent(&fixture.store, a, "another", [6; 32]).await.0;
         let other = open(&fixture.database.url()).await;
         for pair in 0..20 {
             let together = Barrier::new(2);
-            let adds = async |store: &Store, which: &str| {
+            let adds = async |store: &Store, by: &Acting, which: &str| {
                 let id = format!("https://pair-{pair}.example.com");
                 let answers = format!("{id}/{which}");
                 let new = new(&format!("{which}-{pair}"), connection(&id, &answers));
                 together.wait().await;
-                add(store, &robot, &new).await
+                add(store, by, &new).await
             };
-            let (one, two) = tokio::join!(adds(&fixture.store, "one"), adds(&other, "two"));
+            let (one, two) = tokio::join!(
+                adds(&fixture.store, &robot, "one"),
+                adds(&other, &another, "two")
+            );
             let done = [one.is_ok(), two.is_ok()]
                 .into_iter()
                 .collect::<BTreeSet<_>>();

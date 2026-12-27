@@ -87,6 +87,20 @@ impl Tx<InOrganization> {
         Ok((whose, turns))
     }
 
+    /// Until this transaction ends, nobody else gets this name in the organization, at whichever app. Whoever
+    /// comes to an app does not wait for changes of the organization, so those two meet here.
+    async fn hold_saml_name(&mut self, name: &str) -> Result<()> {
+        sqlx::query(
+            "SELECT pg_advisory_xact_lock(hashtextextended(
+                concat_ws(' ', 'saml name', $1::uuid::text, saml_fold($2)), 0))",
+        )
+        .bind(self.organization())
+        .bind(name)
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
     /// The next turn is this person's at each of these apps, or whoever had it last at another one would still
     /// come under it there. Whoever calls this holds the name, and has read the turns since.
     async fn add_saml_name(
@@ -179,7 +193,7 @@ impl Tx<InOrganization> {
         .bind(until_now)
         .fetch_one(self.connection())
         .await?;
-        self.hold_saml("name", name).await?;
+        self.hold_saml_name(name).await?;
         let (whose, turns) = self.saml_name_of(app, name, person).await?;
         if whose == NameOf::Theirs && is_own {
             return Ok(Vec::new());
@@ -203,7 +217,7 @@ impl Tx<InOrganization> {
         name: &str,
         person: Uuid,
     ) -> Result<bool> {
-        self.hold_saml("name", name).await?;
+        self.hold_saml_name(name).await?;
         let (whose, mut turns) = self.saml_name_of(app, name, person).await?;
         if whose == NameOf::Nobody {
             turns.retain(|(one, _)| *one == app.as_uuid());

@@ -231,7 +231,7 @@ Built 2026-12-27: the memory of names, and nothing yet of the way in, which is 3
 - **The log of another organization** hears that its person was not let in, and not whose the name was. The app's own organization hears nothing of that.
 - **An organization that is removed:** no version removes one. One that does takes along the names of its own apps. Its people keep theirs at the apps of others.
 
-**Tried:** 30 pairs under one new name, and 30 times an admin giving a name to somebody while another comes under it, each over two copies; that a name is found by the index among 20,000; five ways of putting another app in the place of the first, each with agents that need a yes and that need none; 20 pairs of apps that get one id at once, and 30 pairs of people who come under one name at two apps with one id; two apps that each had somebody of a name before they had one id; four faults put in by hand, of which two were seen by no test and are now.
+**Tried:** 30 pairs under one new name, and 30 times an admin giving a name to somebody while another comes under it, each over two copies; that a name is found by the index among 20,000; five ways of putting another app in the place of the first, each with agents that need a yes and that need none; 20 pairs of apps that get one id at once, and 30 pairs of people who come under one name at two apps with one id; two apps that each had somebody of a name before they had one id; six faults put in by hand, of which three were seen by no test: two are now, and the third was a lock that nothing needed.
 
 **Not checked:** the mutants of the new file, since the machine was busy.
 
