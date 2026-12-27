@@ -199,6 +199,12 @@ codes! {
     // 25b
     OwnRequest "own_request" FORBIDDEN "Nobody answers what they asked for themselves",
 
+    // 32b
+    SamlKeyNotFound "saml_key_not_found" NOT_FOUND "There is no such key for SAML here",
+    SamlKeyExists "saml_key_exists" CONFLICT "There is a second key for SAML already",
+    SamlKeySigns "saml_key_signs" CONFLICT "The key for SAML is in use",
+    SamlKeyOver "saml_key_over" CONFLICT "The certificate has ended",
+
     // The end.
 }
 
@@ -767,6 +773,7 @@ impl From<Failure> for Problem {
             Failure::Approval(why) => why.into(),
             Failure::Explain(why) => why.into(),
             Failure::Asking(why) => why.into(),
+            Failure::SamlKey(why) => why.into(),
         }
     }
 }

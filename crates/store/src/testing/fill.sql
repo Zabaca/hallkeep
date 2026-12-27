@@ -6,8 +6,10 @@ BEGIN
     SET LOCAL session_replication_role = replica;
     SET LOCAL search_path = hallkeep, public;
     FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = 'hallkeep'
-        -- There is one installation, and a file manages only so much.
-        AND tablename NOT IN ('issuers', 'key_ring_checks', 'signing_keys', '_sqlx_migrations', 'managed')
+        -- There is one installation, a file manages only so much, and an organization has two keys for SAML
+        -- at most.
+        AND tablename NOT IN ('issuers', 'key_ring_checks', 'signing_keys', '_sqlx_migrations', 'managed',
+            'saml_keys')
     LOOP
         SELECT string_agg(quote_ident(a.attname), ', '), string_agg(
             -- Whose a row is stays as it is, unless nothing else tells it from the others.
