@@ -1,5 +1,7 @@
 //! Keys for SAML through the whole of it: made and sealed, stored, read again and opened (ticket 32b).
 
+#![cfg(test)]
+
 use hallkeep_core::{Acting, OrganizationId, SamlLogins, SamlSigning, SealedSamlKey};
 use hallkeep_keys::{KeyRing, OpenError};
 use hallkeep_saml_sign_in::{KeyError, metadata, new_key, open};
