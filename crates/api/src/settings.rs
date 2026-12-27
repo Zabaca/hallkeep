@@ -57,6 +57,24 @@ fn one(change: &Change) -> (String, Option<String>) {
         }
         NEED_APPROVAL if on => return alone("Agents ask a person before a risky change."),
         NEED_APPROVAL => return alone("Agents make risky changes without asking anyone."),
+        "saml.attribute" => return told(from, to),
+        "saml.name_from" => {
+            let now = format!("It knows people by {}.", source(to));
+            return (now, Some(source(from)));
+        }
+        "saml.signed" => {
+            let now = format!("What it is told is signed: {}.", signed(to));
+            return (now, Some(signed(from)));
+        }
+        "saml.person_id" => "What they are called there",
+        "saml.id" => "What it calls itself",
+        "saml.addresses" => "Where people are sent after signing in",
+        "saml.address_numbers" => "The numbers of these addresses",
+        "saml.certificates" => "The certificates that it signs its requests with",
+        "saml.checks_requests" => "A request that it did not sign is refused",
+        "saml.name_format" => "The kind of name that it is told people have",
+        "saml.name_within" => "Within what a name stands for one person",
+        "saml.name_meant_for" => "For whom the names are",
         "enabled" if on => return alone("It is turned on."),
         "enabled" => return alone("It is turned off, so nobody can open it."),
         "pkce_required" => "It has to prove that it began the sign-in itself (PKCE)",
@@ -84,6 +102,39 @@ fn one(change: &Change) -> (String, Option<String>) {
         }
     };
     (format!("{begins}: {}.", value(to)), Some(value(from)))
+}
+
+/// An attribute, as `name=source`. What it is called is up to the app, and no source has a `=` in it.
+fn told(from: &str, to: &str) -> (String, Option<String>) {
+    let name = |one: &str| one.rsplit_once('=').map_or("", |(name, _)| name).to_owned();
+    let of = |one: &str| one.rsplit_once('=').map(|(_, of)| source(of));
+    let before = of(from).unwrap_or_else(|| "nothing".to_owned());
+    let now = match of(to) {
+        Some(now) => format!("It is told {now} as {}.", quoted(&name(to))),
+        None => format!("It is told nothing as {} any more.", quoted(&name(from))),
+    };
+    (now, Some(before))
+}
+
+/// What of a person an app that uses SAML is told.
+fn source(word: &str) -> String {
+    match word {
+        "permanent_id" => "an id that never changes".to_owned(),
+        "address" => "their address".to_owned(),
+        "name" => "their name".to_owned(),
+        "groups" => "their groups".to_owned(),
+        "roles" => "their roles in it".to_owned(),
+        other => quoted(other),
+    }
+}
+
+fn signed(word: &str) -> String {
+    match word {
+        "both" => "the answer and what it says of the person".to_owned(),
+        "answer" => "the answer".to_owned(),
+        "assertion" => "what it says of the person".to_owned(),
+        other => quoted(other),
+    }
 }
 
 /// A sentence that says by itself what it was before.
@@ -164,6 +215,48 @@ mod tests {
             let in_file = said(name, "true", "false");
             assert_eq!(said(&format!("oidc.{name}"), "true", "false"), in_file);
             assert!(!in_file.starts_with(&name.replace('_', " ")), "{in_file}");
+        }
+    }
+
+    /// Every word that the core has for something of SAML is said, and none as it is written there.
+    #[test]
+    fn what_an_app_with_saml_is_told_is_said_in_words() {
+        for one in hallkeep_core::SamlSource::ALL {
+            assert!(!source(one.as_str()).starts_with('"'), "{one:?}");
+        }
+        for one in hallkeep_core::SamlNameFrom::ALL {
+            assert!(!source(one.as_str()).starts_with('"'), "{one:?}");
+        }
+        for one in hallkeep_core::SamlSigned::ALL {
+            assert!(!signed(one.as_str()).starts_with('"'), "{one:?}");
+        }
+        for (field, from, to, words) in [
+            (
+                "saml.attribute",
+                "urn:a=b=name",
+                "urn:a=b=groups",
+                "It is told their groups as \"urn:a=b\". Before: their name.",
+            ),
+            (
+                "saml.attribute",
+                "mail=address",
+                "",
+                "It is told nothing as \"mail\" any more. Before: their address.",
+            ),
+            (
+                "saml.name_from",
+                "address",
+                "permanent_id",
+                "It knows people by an id that never changes. Before: their address.",
+            ),
+            (
+                "saml.checks_requests",
+                "true",
+                "false",
+                "A request that it did not sign is refused: no. Before: yes.",
+            ),
+        ] {
+            assert_eq!(said(field, from, to), words);
         }
     }
 

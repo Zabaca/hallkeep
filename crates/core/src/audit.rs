@@ -506,13 +506,12 @@ pub enum Event {
     },
 
     // 32c
-    /// What the person is called at an app that uses SAML, where it is not what everybody is called. Without a
-    /// `from` or a `to` it is that.
+    /// What the person is called at an app that uses SAML, where it is not what everybody is called. Its one
+    /// change has nothing where it is that.
     SamlPersonIdChanged {
         app: Mention<AppId>,
         member: Named<MembershipId>,
-        from: Option<String>,
-        to: Option<String>,
+        changes: Vec<Change>,
     },
 }
 
@@ -1447,12 +1446,15 @@ mod tests {
                 Event::SamlPersonIdChanged {
                     app: app.clone(),
                     member: member.clone(),
-                    from: None,
-                    to: Some("robin-7".to_owned()),
+                    changes: vec![Change {
+                        field: "saml.person_id".to_owned(),
+                        from: String::new(),
+                        to: "robin-7".to_owned(),
+                    }],
                 },
                 json!({
-                    "kind": "saml_person_id_changed", "app": wiki, "member": robin, "from": null,
-                    "to": "robin-7",
+                    "kind": "saml_person_id_changed", "app": wiki, "member": robin,
+                    "changes": [{ "field": "saml.person_id", "from": "", "to": "robin-7" }],
                 }),
             ),
         ] {

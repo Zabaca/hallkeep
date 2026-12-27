@@ -320,6 +320,17 @@ pub struct SamlPersonId {
     pub id: String,
 }
 
+impl SamlPersonId {
+    /// As it is written down. Whoever has none of their own is called nothing here.
+    pub fn change(from: Option<String>, to: Option<&str>) -> Change {
+        Change {
+            field: "saml.person_id".to_owned(),
+            from: from.unwrap_or_default(),
+            to: to.unwrap_or_default().to_owned(),
+        }
+    }
+}
+
 /// Why something was not done with an app that uses SAML. Its words are in `api`'s module of the same name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SamlFailure {

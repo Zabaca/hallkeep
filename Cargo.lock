@@ -1545,6 +1545,7 @@ dependencies = [
  "hallkeep-core",
  "proptest",
  "samael",
+ "serde",
  "serde_json",
  "thiserror 2.0.24",
  "time",
@@ -1559,6 +1560,8 @@ dependencies = [
  "hallkeep-core",
  "hallkeep-keys",
  "hallkeep-saml",
+ "serde",
+ "serde_json",
  "thiserror 2.0.24",
  "time",
 ]

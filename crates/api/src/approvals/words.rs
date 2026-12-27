@@ -104,9 +104,20 @@ fn in_short(event: &Event, risk: Risk) -> String {
         Event::FrontCheckEnded { app } => {
             format!("End the front check of {}", short(&app.title))
         }
-        Event::AppChanged { app, .. } => {
+        Event::AppChanged { app, .. } if risk == Risk::ChangesWhoIsWho => {
+            format!("Change who people are in {}", short(&app.title))
+        }
+        Event::AppChanged { app, .. } if event.replaces_every_address() => {
             format!("Replace every address of {}", short(&app.title))
         }
+        Event::AppChanged { app, .. } => {
+            format!("Change how people sign in to {}", short(&app.title))
+        }
+        Event::SamlPersonIdChanged { app, member, .. } => format!(
+            "Change who {} is in {}",
+            short(&member.name),
+            short(&app.title)
+        ),
         Event::MemberChanged { member, .. } => {
             format!("Change the address of {}", short(&member.name))
         }
@@ -519,13 +530,20 @@ fn will(event: &Event) -> String {
             }
             [only] if only.field == "enabled" => format!("Turn on the app {} again.", of(app)),
             _ => {
-                let stops = if event.stops_sign_in() {
+                let stops = if event.replaces_every_address() {
                     " None of the addresses that it had is left, so nobody can sign in to it until it uses one of the new ones."
+                } else if event.stops_sign_in() {
+                    " Nobody may be able to sign in to it until the same is changed at the app."
+                } else {
+                    ""
+                };
+                let who = if event.changes_who_is_who() {
+                    " Whoever opens it can be somebody else there after this, or be allowed something else."
                 } else {
                     ""
                 };
                 format!(
-                    "Change the app {}. {}{stops}",
+                    "Change the app {}. {}{who}{stops}",
                     of(app),
                     settings::say(changes)
                 )
@@ -686,6 +704,27 @@ fn will(event: &Event) -> String {
         Event::FrontCheckEnded { app } => format!("End the front check of the app {}.", of(app)),
         Event::SamlKeyActivated { .. } => {
             "Sign in to every app that uses SAML with another certificate. An app that was not given the new one lets nobody in until it is.".to_owned()
+        }
+        Event::SamlPersonIdChanged {
+            app,
+            member,
+            changes,
+        } => {
+            let (app, who) = (of(app), who(member));
+            let each = changes.iter().map(|change| {
+                let before = if change.from.is_empty() {
+                    String::new()
+                } else {
+                    format!(" Until now they were {} there.", quoted(&change.from))
+                };
+                if change.to.is_empty() {
+                    format!("Let the app {app} know {who} by what it knows everybody by.{before} What belongs to that name there is theirs no more.")
+                } else {
+                    let to = quoted(&change.to);
+                    format!("Let the app {app} take {who} for {to}.{before} Whatever belongs to that name there is theirs from then on.")
+                }
+            });
+            each.collect::<Vec<_>>().join(" ")
         }
         Event::PlanApplied { file, .. } => {
             format!("Apply the configuration file {}.", quoted(file))
@@ -939,6 +978,77 @@ mod tests {
                 "Sign in to every app that uses SAML with another certificate. An app that was not given the new one lets nobody in until it is."
             ]
         );
+    }
+
+    #[test]
+    fn who_somebody_is_in_an_app_is_told_by_what_they_get() {
+        let robin = || Named {
+            id: MembershipId::new(),
+            name: "Robin".to_owned(),
+        };
+        let called = |from: Option<&str>, to: Option<&str>| Event::SamlPersonIdChanged {
+            app: app("Wiki"),
+            member: robin(),
+            changes: vec![hallkeep_core::SamlPersonId::change(
+                from.map(str::to_owned),
+                to,
+            )],
+        };
+        let first = asked(vec![called(None, Some("boss"))]);
+        assert_eq!(title(&first), "Change who \"Robin\" is in \"Wiki\"");
+        for (event, words) in [
+            (
+                called(None, Some("boss")),
+                "Let the app \"Wiki\" (wiki) take \"Robin\" for \"boss\". Whatever belongs to that name there is theirs from then on.",
+            ),
+            (
+                called(Some("r"), Some("boss")),
+                "Let the app \"Wiki\" (wiki) take \"Robin\" for \"boss\". Until now they were \"r\" there. Whatever belongs to that name there is theirs from then on.",
+            ),
+            (
+                called(Some("r"), None),
+                "Let the app \"Wiki\" (wiki) know \"Robin\" by what it knows everybody by. Until now they were \"r\" there. What belongs to that name there is theirs no more.",
+            ),
+        ] {
+            assert_eq!(will(&event), words);
+        }
+
+        let changed = |field: &str, from: &str, to: &str| {
+            let changes = vec![Change {
+                field: field.to_owned(),
+                from: from.to_owned(),
+                to: to.to_owned(),
+            }];
+            Event::AppChanged {
+                app: app("Wiki"),
+                changes,
+            }
+        };
+        let here = "https://wiki.example.com/saml";
+        let there = "https://wiki.example.com/two";
+        for (event, risk, short, words) in [
+            (
+                changed("saml.attribute", "", "groups=name"),
+                Risk::ChangesWhoIsWho,
+                "Change who people are in \"Wiki\"",
+                "Change the app \"Wiki\" (wiki). It is told their name as \"groups\". Before: nothing. Whoever opens it can be somebody else there after this, or be allowed something else.",
+            ),
+            (
+                changed("saml.signed", "both", "answer"),
+                Risk::StopsSignIn,
+                "Change how people sign in to \"Wiki\"",
+                "Change the app \"Wiki\" (wiki). What it is told is signed: the answer. Before: the answer and what it says of the person. Nobody may be able to sign in to it until the same is changed at the app.",
+            ),
+            (
+                changed("saml.addresses", here, there),
+                Risk::StopsSignIn,
+                "Replace every address of \"Wiki\"",
+                "Change the app \"Wiki\" (wiki). Where people are sent after signing in: \"https://wiki.example.com/two\". Before: \"https://wiki.example.com/saml\". None of the addresses that it had is left, so nobody can sign in to it until it uses one of the new ones.",
+            ),
+        ] {
+            assert_eq!(in_short(&event, risk), short);
+            assert_eq!(will(&event), words);
+        }
     }
 
     #[test]

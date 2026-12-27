@@ -595,6 +595,10 @@ pub fn did(event: &Event) -> String {
         Event::SamlKeyAdded { .. } => "added a key for SAML".to_owned(),
         Event::SamlKeyActivated { .. } => "began to sign with another key for SAML".to_owned(),
         Event::SamlKeyEnded { .. } => "ended a key for SAML".to_owned(),
+        // 32c
+        Event::SamlPersonIdChanged { app, member, .. } => {
+            format!("changed who {} is in the app {}", member.name, app.title)
+        }
         // 10b
         Event::TriesRefused {
             what,

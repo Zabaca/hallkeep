@@ -10,9 +10,9 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::{
-    Acting, AgentId, AppId, ApprovalId, Event, GroupId, Holder, Key, KeyId, Listed, Management,
-    MembershipId, Mention, Named, OrganizationId, Page, PlanId, Ref, Role, Rules, SessionRow,
-    origin_of,
+    Acting, AgentId, AppId, ApprovalId, Change, Event, GroupId, Holder, Key, KeyId, Listed,
+    Management, MembershipId, Mention, Named, OrganizationId, Page, PlanId, Ref, Role, Rules,
+    SessionRow, origin_of,
     saml::{decides_otherwise, field as saml},
 };
 
@@ -289,6 +289,19 @@ impl Event {
         })
     }
 
+    /// Whether an app takes sign-ins at none of the addresses where it did.
+    pub fn replaces_every_address(&self) -> bool {
+        let Self::AppChanged { changes, .. } = self else {
+            return false;
+        };
+        changes.iter().any(|change| {
+            let kept = |to| change.from.split(' ').any(|from| from == to);
+            [REDIRECTS, saml::ADDRESSES].contains(&change.field.as_str())
+                && !change.from.is_empty()
+                && !change.to.split(' ').any(kept)
+        })
+    }
+
     /// Whether nobody can sign in to the app with this until something is changed at the app too: it has
     /// another secret or key, or none of the addresses that it had, or with SAML something else that the app
     /// holds an answer against.
@@ -297,13 +310,10 @@ impl Event {
             Self::AppSecretMade { .. }
             | Self::ProxyKeyMade { .. }
             | Self::FrontCheckEnded { .. } => true,
-            Self::AppChanged { changes, .. } => changes.iter().any(|change| {
-                let kept = |to| change.from.split(' ').any(|from| from == to);
-                [REDIRECTS, saml::ADDRESSES].contains(&change.field.as_str())
-                    && !change.from.is_empty()
-                    && !change.to.split(' ').any(kept)
-                    || saml::HELD.contains(&change.field.as_str())
-            }),
+            Self::AppChanged { changes, .. } => {
+                let held = |change: &Change| saml::HELD.contains(&change.field.as_str());
+                self.replaces_every_address() || changes.iter().any(held)
+            }
             _ => false,
         }
     }
@@ -1001,7 +1011,7 @@ pub fn signed_in_lately(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Change, GroupId, InvitationId, Mention, ProofRow, Proven, SignedInBy};
+    use crate::{GroupId, InvitationId, Mention, ProofRow, Proven, SignedInBy};
 
     fn at<I>(id: I) -> Mention<I> {
         Mention {
@@ -1189,11 +1199,10 @@ mod tests {
             },
             other => other,
         };
-        let called = |from: Option<&str>, to: Option<&str>| Event::SamlPersonIdChanged {
+        let called = |from: &str, to: &str| Event::SamlPersonIdChanged {
             app: app(),
             member: member(),
-            from: from.map(str::to_owned),
-            to: to.map(str::to_owned),
+            changes: vec![change("saml.person_id", from, to)],
         };
         let kept = "audit_kept_days";
         let saml = crate::SamlKeyId::new();
@@ -1246,8 +1255,8 @@ mod tests {
                 admin,
             ),
             (Event::SamlKeyEnded { key: saml }, None, admin),
-            (called(None, Some("r")), Some(Risk::ChangesWhoIsWho), admin),
-            (called(Some("r"), None), Some(Risk::ChangesWhoIsWho), admin),
+            (called("", "r"), Some(Risk::ChangesWhoIsWho), admin),
+            (called("r", ""), Some(Risk::ChangesWhoIsWho), admin),
             (setting(kept, "90", "89"), Some(Risk::ShortensLog), owner),
             (setting(kept, "90", "90"), None, admin),
             (setting(kept, "90", "91"), None, admin),
@@ -1343,7 +1352,7 @@ mod tests {
         }
     }
 
-    /// Refusal R39.
+    /// Refusal R26.
     #[test]
     fn what_waits_of_an_app_with_saml() {
         let app = at(AppId::new());
@@ -1441,8 +1450,7 @@ mod tests {
         let called = Event::SamlPersonIdChanged {
             app: app.clone(),
             member: who_is(),
-            from: None,
-            to: Some("robin".to_owned()),
+            changes: vec![change("saml.person_id", "", "robin")],
         };
         assert_eq!(given(0, false).risk_of(&called), who);
         assert!(called.changes_who_is_who());

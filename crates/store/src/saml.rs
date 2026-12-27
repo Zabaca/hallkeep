@@ -268,12 +268,11 @@ impl SamlApps for Store {
                     id: member,
                     name: whom.name,
                 };
-                let to = id.map(str::to_owned);
+                let changes = vec![SamlPersonId::change(from, id)];
                 let event = Event::SamlPersonIdChanged {
                     app,
                     member,
-                    from,
-                    to,
+                    changes,
                 };
                 tx.record(by.actor(), &event).await?;
             }
@@ -727,13 +726,14 @@ mod tests {
             address: "https://notes.example.com/two".to_owned(),
             number: Some(7),
         });
-        // By the library that `saml` uses: `hallkeep`'s tests hold the two against each other.
-        let fingerprint = |hex: &str| {
-            let mut all = [0; 32];
-            for (at, byte) in all.iter_mut().enumerate() {
-                *byte = u8::from_str_radix(&hex[2 * at..2 * at + 2], 16).unwrap();
-            }
-            all
+        // What Postgres makes of them has to be SHA-256 as everybody knows it.
+        let fingerprint = |hex: &str| -> [u8; 32] {
+            let two = hex.as_bytes().chunks(2);
+            let two = two.map(|two| std::str::from_utf8(two).unwrap());
+            let bytes: Vec<_> = two
+                .map(|two| u8::from_str_radix(two, 16).unwrap())
+                .collect();
+            bytes.try_into().unwrap()
         };
         let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
         let nothing = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
@@ -820,7 +820,7 @@ mod tests {
         assert_eq!(other, Err(SamlFailure::AnotherWay.into()));
     }
 
-    /// Refusal R39.
+    /// Refusal R34.
     #[tokio::test]
     async fn two_apps_with_one_id_have_no_address_in_common() {
         let fixture = Fixture::create().await;
@@ -924,7 +924,7 @@ mod tests {
         assert_eq!(store.saml_keys(&by).await, Ok(Some(keys)));
     }
 
-    /// Refusal R39.
+    /// Refusal R36.
     #[tokio::test]
     async fn nobody_is_called_what_an_app_could_take_for_somebody_else() {
         let fixture = Fixture::create().await;
@@ -1195,7 +1195,7 @@ mod tests {
         set(me, None).await;
         assert_eq!(name(opened(store, a.app, me).await), subject);
 
-        // Refusal R39. Somebody else was given it before this person had it: nobody could say so then.
+        // Refusal R36. Somebody else was given it before this person had it: nobody could say so then.
         let theirs = format!(
             "INSERT INTO saml_person_ids (organization_id, app_id, membership_id, called)
             VALUES ('{}', '{}', '{}', upper('{subject}'))",
@@ -1205,7 +1205,7 @@ mod tests {
         assert_eq!(opened(store, a.app, me).await, SamlOpened::AnothersName);
     }
 
-    /// Refusal R40.
+    /// Refusals R34 and R36.
     #[tokio::test]
     async fn nothing_is_told_where_it_should_not_be() {
         let fixture = shown().await;
@@ -1263,7 +1263,7 @@ mod tests {
         assert_eq!(over, Ok(SamlOpened::SessionOver));
     }
 
-    /// Refusal R40. Whether they come to one server or to two.
+    /// Refusal R35. Whether they come to one server or to two.
     #[tokio::test]
     async fn of_20_answers_to_one_request_at_once_one_is_given() {
         let fixture = shown().await;

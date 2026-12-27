@@ -58,6 +58,8 @@ Each goes to `main` alone and in this order, after 17. **Nothing can make a SAML
 - **32d:** the address and access are looked at again after the person signed in. An id is taken once.
 - **32d:** over about 3,000 groups there is no answer (`TooMuchToSay`): a sentence for the person, and one for the admin that says to send fewer.
 - **32e:** the first key is made with the first SAML app, in the same transaction: `Tx::begin_saml`. The key itself is made before that, since it can take a second on a slow machine. `docs/signing-key.md` gets what to do about a key for SAML that does not open, and `docs/approval/README.md` that another key waits.
+- **32e, from 32c:** `App` still has an OIDC connection and nothing else, so an app with SAML is in no list of the API, and cannot be renamed, turned off or removed. The first step is an `App` with either connection. Before it is saved, `saml_sign_in::fits` has to have said yes, and `is_person_id` for a person's id: the store knows neither. A plan reads every app that there is and has to pass over these, or have them too. The console's `area.words.ts` gets the names of the settings (`saml.*`).
+- **32g, from 32c:** when the names come from another place, whoever has an id from elsewhere keeps it. The page says how many do.
 - **32e, from the review of 32b:** the next key is opened before it is let sign, since one that was sealed with a lost ring could be let and then signs nothing. The approval says whether it goes to the next key or back. `docs/signing-key.md` names SAML where a ring is lost.
 - **32g, from the review of 32b:** after a theft the old key is to be ended at once, since the metadata names its certificate until then: the page says so where the change is made.
 - **32f:** going over is offered only with the sentence that each app has to have the new certificate first, and names the apps that somebody was given.
@@ -148,3 +150,29 @@ Built 2026-12-27. Nothing calls it on `main` until 32e, so nobody can have such 
 
 - The words for the API's four new codes name no address yet, since the routes come with 32e.
 - A sealed key names its ring key like everything that is sealed. A ring key that was taken out of the ring closes it, and the way on is another key: tested.
+
+## Result of 32c
+
+Built 2026-12-27. Nothing makes such an app on `main` until 32e.
+
+**What there is**
+
+| | |
+|---|---|
+| An app's connection | `SamlApps` in `core` and the store: found by the organization and its id (together with whatever strangers ask at that moment), added with the organization's first key in one transaction, changed as a whole. `saml-sign-in`: `fits` before it is saved, `app` for `saml`, `from_which` for a request |
+| A person's id from elsewhere | One for each app. It goes before whatever everybody is called by there |
+| Opening an app | `open_by_saml` does all of it in one transaction and says who the person is at the app. Whatever can turn out to be over comes first, so a refusal uses nothing up, but for one: a request that was answered before ends what waited here with it |
+| A request that waits | `KeptRequest`, with all that the app asked for. A field that this version does not know makes it unreadable, so nothing that a newer one kept is passed over |
+
+**Decided here**
+
+- **More about attributes waits than the table above says.** An agent could fill `groups` from a display name, and the app would take somebody's name for their rights. What an app gives rights by only the app knows. So any attribute that is new or filled from something else waits, once somebody was given the app. One that is taken away waits when it had groups or roles.
+- **This is a reason of its own to wait,** `changes_who_is_who`, so that whoever is asked reads that people can become somebody else, and not that addresses change.
+- **An id from elsewhere stays with whoever had it when they leave,** or the next one to get it would be them at the app. Somebody can take it from them by hand.
+- **An owner's id takes an owner,** like everything that makes somebody else an owner somewhere.
+- **The clash is looked for twice.** When an id is saved: against the other ids of the app, and every member's address and permanent id. And when somebody opens the app: against the ids, because they can have got their address since, or come from another organization. Whoever has the id is let in, and the other one is not.
+- **The id of a request is kept for 70 minutes, not for ten.** A person has an hour to sign in, and one request can be sent twice before that.
+- **Several apps with one id and a request with a number:** refused like one without an address, since each app counts for itself.
+- **An id or an address of an app has up to 1024 bytes,** where the standard says letters, because one index holds both.
+
+**Tried:** the whole way with a real certificate, through the store and back (`hallkeep` `saml_apps`); 20 answers to one request at once over two copies.
