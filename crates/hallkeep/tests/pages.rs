@@ -701,6 +701,144 @@ async fn whoever_asks_for_access_learns_nothing_of_why_they_were_turned_away() {
     }
 }
 
+/// The page that turned them away promises the answer there and with their apps. A yes stands in both, with the
+/// way into the app, until they open it.
+#[tokio::test]
+async fn a_yes_stands_where_it_was_promised_until_the_app_is_opened() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let payroll = app(&server, "Payroll").await;
+    let id = pending(&server, &mut browser, Some(payroll.clone())).await;
+    let path = format!("/no-access?request={id}");
+    let form = browser.get(&path).await.form_token();
+    let fields = format!("form={form}&request={id}");
+    let asked = browser.submit("/no-access/ask", fields).await;
+    assert_eq!(asked.onward(), path);
+    let page = browser.get(&path).await;
+    assert!(
+        page.body
+            .contains("The answer will be here and with your apps.")
+    );
+
+    let give = format!(
+        "INSERT INTO access (id, organization_id, app_id, membership_id)
+        SELECT gen_random_uuid(), organization_id, '{}', id FROM memberships",
+        payroll.id
+    );
+    let shown = "UPDATE person_emails SET verified_at = now()";
+    server.database.run(shown).await;
+    server.database.run(give).await;
+    // Nothing sends mail here. So there is no letter, and that is no fault that anybody has to look at.
+    let letter = "SELECT coalesce(max(CASE WHEN done_at IS NOT NULL OR last_error IS NOT NULL
+        THEN concat('over ', last_error) END), 'waits') FROM jobs WHERE kind = 'tell_answer'";
+    let mut tries = 0;
+    while server.database.value(letter).await == "waits" {
+        tries += 1;
+        assert!(tries < 300, "nobody looks after the letter");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(server.database.value(letter).await, "over ");
+    let run = async |sql: &str| server.database.run(sql).await;
+    let onward = format!("/continue?request={id}\">Open Payroll</a>");
+    let says = "You asked for Payroll, and the answer is yes.";
+    for _ in 0..2 {
+        let page = browser.get(&path).await;
+        assert_eq!(page.status, 200);
+        assert!(page.body.contains("<h1>Payroll is open to you</h1>"));
+        assert!(
+            page.body.contains(says) && page.body.contains(&onward),
+            "{}",
+            page.body
+        );
+    }
+    let yes = "You asked for <b>Payroll</b>, and the answer is yes: it is open to you.";
+    let apps = browser.get("/apps").await.body;
+    assert!(
+        apps.contains(&format!("{yes} You open it at its own address.</p>")),
+        "{apps}"
+    );
+    assert!(!apps.contains("Ask for Payroll"), "{apps}");
+    run("UPDATE apps SET launch_address = 'https://payroll.example.com/'").await;
+    let apps = browser.get("/apps").await.body;
+    let way = "<a class=\"b\" href=\"https://payroll.example.com/\">Open Payroll</a>";
+    assert!(apps.contains(&format!("{yes}</p>\n{way}")), "{apps}");
+
+    // It is open to them, and asks for something else.
+    run(r#"UPDATE organizations SET rules = '{"methods": ["outside_login"]}'"#).await;
+    let page = browser.get(&path).await.body;
+    assert!(
+        page.contains("Payroll asks for another way to sign in") && page.contains(says),
+        "{page}"
+    );
+    run("UPDATE organizations SET rules = '{}'; UPDATE apps SET disabled_at = now()").await;
+    let page = browser.get(&path).await.body;
+    assert!(
+        page.contains("Payroll is turned off") && !page.contains("the answer"),
+        "{page}"
+    );
+    assert!(!browser.get("/apps").await.body.contains("You asked for"));
+    run("UPDATE apps SET disabled_at = NULL").await;
+
+    // What was opened goes from there with the first sign-in to it: the store's tests see to that.
+    run("DELETE FROM asked_access").await;
+    let to = browser.get(&path).await.onward();
+    assert_eq!(to, format!("/continue?request={id}"));
+    assert!(!browser.get("/apps").await.body.contains("You asked for"));
+}
+
+/// The app opens for two of their organizations, and only the other one than they came through said yes.
+#[tokio::test]
+async fn a_yes_in_another_organization_is_said_and_leads_there() {
+    const SOUTH: &str = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d09";
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let payroll = app(&server, "Payroll").await;
+    let north = "SELECT id FROM organizations";
+    let north = server.database.value(north).await;
+    let another = format!(
+        "INSERT INTO organizations (id, name, title) VALUES ('{SOUTH}', 'southwind', 'Southwind');
+        INSERT INTO memberships (id, organization_id, person_id, name, address)
+        SELECT gen_random_uuid(), '{SOUTH}', id, name, 'robin@example.com' FROM people"
+    );
+    server.database.run(another).await;
+    let opens = format!(
+        "INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+        SELECT organization_id, id, '{SOUTH}' FROM apps"
+    );
+    server.database.run(opens).await;
+    let id = pending(&server, &mut browser, Some(payroll.clone())).await;
+    let path = format!("/no-access?request={id}&through={north}");
+    let page = browser.get(&path).await;
+    let fields = format!("form={}&request={id}&through={north}", page.form_token());
+    browser.submit("/no-access/ask", fields.clone()).await;
+    let give = format!(
+        "INSERT INTO access (id, organization_id, app_id, membership_id)
+        SELECT gen_random_uuid(), organization_id, '{}', id FROM memberships
+        WHERE organization_id = '{SOUTH}'",
+        payroll.id
+    );
+    server.database.run(give).await;
+    let kept = "SELECT to_jsonb(q)::text FROM asked_access q";
+    let was = server.database.value(kept).await;
+    for _ in 0..2 {
+        let page = browser.get(&path).await.body;
+        assert!(page.contains("<h1>Payroll is open to you</h1>"), "{page}");
+        assert!(page.contains("the answer is yes") && !page.contains("Ask for access"));
+        // Not through the one that said nothing.
+        let onward = format!("/continue?request={id}\">Open Payroll</a>");
+        assert!(page.contains(&onward), "{page}");
+        // Nor does a press on a page from before take the yes away.
+        let pressed = browser.submit("/no-access/ask", fields.clone()).await;
+        assert_eq!((pressed.status, pressed.onward()), (303, path.clone()));
+        assert_eq!(server.database.value(kept).await, was);
+    }
+    let apps = browser.get("/apps").await.body;
+    assert!(apps.contains("You asked for <b>Payroll</b>, and the answer is yes"));
+    // The way that the button leads is open.
+    let page = browser.get(&format!("/no-access?request={id}")).await;
+    assert!(page.body.contains("<h1>Payroll is open to you</h1>"));
+}
+
 #[tokio::test]
 async fn the_page_about_no_access_decides_again() {
     let server = Server::start().await;

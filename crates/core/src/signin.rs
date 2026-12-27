@@ -73,6 +73,7 @@ pub struct ToShow {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HomeApp {
+    pub id: AppId,
     pub title: String,
     /// Where it is opened. Without one it is not on the page, once that has links (ticket 14).
     pub launch_address: Option<String>,

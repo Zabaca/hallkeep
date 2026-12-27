@@ -315,6 +315,12 @@ async fn do_one(with: &With, job: &Job) -> Result<(), NotDone> {
             (Work::TellWhoWaits { .. }, _) => {
                 Err(NotDone::silence("It does not say where somebody waits."))
             }
+            (Work::TellAnswer { asked, member }, Whose::Organization(id)) => {
+                asking::tell_answer(with, id, *member, *asked).await
+            }
+            (Work::TellAnswer { .. }, _) => {
+                Err(NotDone::silence("It does not say where it was answered."))
+            }
             (Work::SendRecovery { .. } | Work::SendCode { .. }, _) => {
                 Err(NotDone::silence("It is taken by the clock."))
             }
@@ -410,6 +416,10 @@ fn what(work: &Work) -> (&'static str, Option<&str>) {
         Work::PassOnAsking { .. } => ("What somebody asked for could not be passed on", None),
         Work::TellWhoWaits { .. } => (
             "An admin could not be told that somebody waits for access",
+            None,
+        ),
+        Work::TellAnswer { .. } => (
+            "Whoever asked for access could not be told the answer",
             None,
         ),
         Work::SendMail | Work::SendOwnMail => ("A letter could not be sent", None),

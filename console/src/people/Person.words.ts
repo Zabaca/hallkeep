@@ -47,7 +47,10 @@ export const words = {
       `The last app they opened was ${app}, ${when}, after signing in with ${means}.`,
     nothingYet: "No app opened by them is in the log.",
     noAddress: (app: string) =>
-      `${app} was not told an address for them then: they had not shown one to be theirs. Some apps let nobody in without one.`,
+      `${app} was told no address for them then: they had not shown that the one here is theirs. Some apps let nobody in without one.`,
+    // The same whether it was told or not: else whoever may write an address would learn whose it is.
+    notSaid: (app: string) =>
+      `Whether ${app} was told an address for them is not said here. That can show which addresses somebody has elsewhere.`,
     means: {
       passkey: "a passkey",
       password: "a password",
