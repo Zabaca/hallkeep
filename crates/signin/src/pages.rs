@@ -6,7 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use askama::Template;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
-use hallkeep_core::{Has, Home, Method, Next, OwnKey, OwnMeans, RecoveryNeeds, SetUp, ToShow};
+use hallkeep_core::{
+    Has, Home, Method, Next, OwnKey, OwnMeans, OwnSession, OwnSessions, RecoveryNeeds, SessionId,
+    SetUp, SignedInBy, ToShow, day_and_time,
+};
 use time::{OffsetDateTime, UtcOffset};
 
 use crate::assets;
@@ -192,6 +195,8 @@ pub struct SignInPage {
 pub struct PasswordPage {
     pub frame: Frame,
     pub asked: Asked,
+    /// Where "I cannot get in" leads.
+    pub recover: String,
     pub address: String,
     pub wrong_address: Option<Cow<'static, str>>,
     pub wrong: Option<Wrong>,
@@ -296,6 +301,9 @@ pub struct WaysInPage {
     pub takes_step: bool,
     pub sends_mail: bool,
     pub means: OwnMeans,
+    pub signed_in: OwnSessions,
+    /// The session that the page is looked at in.
+    pub current: SessionId,
 }
 
 impl WaysInPage {
@@ -323,6 +331,52 @@ impl WaysInPage {
             format!("{title} then asks you to {what} before it lets you in.")
         };
         asks.into_iter().map(sentence).collect()
+    }
+
+    /// Whether they are signed in anywhere but here.
+    fn is_signed_in_elsewhere(&self) -> bool {
+        let sessions = &self.signed_in.sessions;
+        self.signed_in.has_more || sessions.iter().any(|one| one.id != self.current)
+    }
+
+    /// Such as "Signed in with a passkey on 6 January 2027 at 23:30 UTC".
+    fn signed_in_on(session: &OwnSession) -> String {
+        let by = match session.signed_in_by {
+            SignedInBy::Passkey => "a passkey",
+            SignedInBy::Password => "your password",
+            SignedInBy::EmailCode => "a code by email",
+            SignedInBy::OutsideLogin(_) => "your organization's own login",
+        };
+        let on = day_and_time(session.signed_in_at);
+        format!("Signed in with {by} on {on}.")
+    }
+
+    fn moment(at: &OffsetDateTime) -> String {
+        day_and_time(*at)
+    }
+
+    /// The apps that were opened from a session, and those of them that stay when it is signed out.
+    fn opened(session: &OwnSession, staying: bool) -> Option<String> {
+        let apps = session.apps.iter();
+        let apps = apps.filter(|app| !staying || app.stays);
+        let titles: Vec<&str> = apps.map(|app| app.title.as_str()).collect();
+        (!titles.is_empty()).then(|| listed(&titles))
+    }
+
+    /// What signing out a session leaves: an app that was opened from it may go on.
+    fn left_after(session: &OwnSession) -> Option<String> {
+        Self::opened(session, false)?;
+        let Some(staying) = Self::opened(session, true) else {
+            // Of one whose time is up that is said already.
+            let may = "Apps opened from it may go on until you sign out in them.";
+            return session.is_open.then(|| may.to_owned());
+        };
+        let goes = match session.apps.iter().filter(|app| app.stays).count() {
+            1 => "goes on by itself",
+            _ => "go on by themselves",
+        };
+        let others = "The others may too, until you sign out in them.";
+        Some(format!("{staying} {goes}. {others}"))
     }
 
     fn without_a_passkey(&self) -> Vec<String> {
@@ -614,6 +668,8 @@ mod tests {
                 codes_made_at: None,
                 recovered_at: None,
             },
+            signed_in: OwnSessions::default(),
+            current: SessionId::new(),
         }
     }
 
