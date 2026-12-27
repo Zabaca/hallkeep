@@ -7,9 +7,10 @@ const containers = process.env.CONTAINERS !== undefined;
 
 export default defineConfig({
   testDir: ".",
+  // The journeys have a config of their own, for three browsers: journeys.config.ts.
   testIgnore: containers
-    ? undefined
-    : ["grafana.spec.ts", "front-check.spec.ts", "console-apps-grafana.spec.ts"],
+    ? ["journeys/**"]
+    : ["journeys/**", "grafana.spec.ts", "front-check.spec.ts", "console-apps-grafana.spec.ts"],
   timeout: containers ? 8 * 60_000 : 30_000,
   expect: { timeout: containers ? 20_000 : 5_000 },
   fullyParallel: true,
