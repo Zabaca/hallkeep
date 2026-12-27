@@ -105,6 +105,4 @@ What an agent wrote stands on these pages only as names of things, each as a han
 
 Changed outside `console/src/agents`: what stands beside a secret that is shown once (`kit/SecretOnce.tsx`, `save/`), what `Advanced` says when it holds no settings, a note in `Confirm`, and `save/kept.ts` for the look at the name.
 
-The key that a new one starts as is read from the list of agents, found by name. When `GET /agents/{agent}` gives it, that is one read less.
-
 No line for programs that speak MCP: 17b is not on main.

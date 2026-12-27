@@ -1,14 +1,12 @@
 import { useRef, useState } from "react";
 import type { Answer } from "../api/client.ts";
 import { useApi, useOrganization } from "../api/organization.ts";
-import { useList, useRead } from "../api/read.ts";
+import { useRead } from "../api/read.ts";
 import { thingId } from "../app/areas.ts";
 import { Thing } from "../app/Page.tsx";
 import { Choice } from "../apps/Choice.tsx";
 import { theDate } from "../apps/when.ts";
 import { useOpen } from "../frame/use-open.ts";
-import { Loaded } from "../kit/Loaded.tsx";
-import { ready } from "../lib/load.ts";
 import { say } from "../lib/say.ts";
 import { inReach } from "../people/roles.ts";
 import { SavingForm } from "../save/SavingForm.tsx";
@@ -37,35 +35,19 @@ const Ready = ({ agent }: { agent: Agent }) => {
   const organization = useOrganization();
   if (agent.ended_at !== null) return <p>{words.over}</p>;
   if (!inReach(organization.role, [agent.role])) return <p>{words.above}</p>;
-  return <Found agent={agent} />;
+  return <Form agent={agent} />;
 };
 
-/**
- * The key that the new one starts as: the one that does the most now, else the newest, also when it
- * no longer works. The list of agents gives it, and the agent by itself does not.
- */
-const Found = ({ agent }: { agent: Agent }) => {
-  const found = useList("/agents", {}, { search: agent.name });
-  const load =
-    found.load.state === "ready"
-      ? ready({ like: found.load.value.find((one) => one.id === agent.id)?.key })
-      : found.load;
-  return (
-    <Loaded of={load} what={words.label}>
-      {({ like }) => <Form agent={agent} like={like} />}
-    </Loaded>
-  );
-};
-
-const Form = ({ agent, like }: { agent: Agent; like: Key | undefined }) => {
+const Form = ({ agent }: { agent: Agent }) => {
   const api = useApi();
   const { show } = useOpen();
   const own = agent.keys.filter((key) => key.agent.id === agent.id);
   const working = own.filter((key) => key.does !== null).length;
   const reads = agent.role === "auditor";
-  // What it started as, for as long as the form is there: a key that is made meanwhile is another.
-  const [start] = useState<Start>(() => startsAs(like, USUAL_DAYS));
-  const [from] = useState(like);
+  // The key that the new one starts as: the one that does the most now, else the newest, also when it
+  // no longer works. It stays that one for as long as the form is there.
+  const [from] = useState<Key>(agent.key);
+  const [start] = useState<Start>(() => startsAs(from));
   const adding = useAdding({
     name: `new-key.${agent.id}`,
     empty: { may: start.may, apps: start.apps, days: start.days },
@@ -114,7 +96,7 @@ const Form = ({ agent, like }: { agent: Agent; like: Key | undefined }) => {
         </div>
       }
     >
-      {from !== undefined && <From of={from} change={change} />}
+      <From of={from} change={change} />
       {reads ? (
         <p>{words.note.auditor}</p>
       ) : (
@@ -124,7 +106,7 @@ const Form = ({ agent, like }: { agent: Agent; like: Key | undefined }) => {
           options={[
             {
               id: "agent",
-              label: from !== undefined && appsGone(from) ? words.inEveryApp : words.asAgent,
+              label: appsGone(from) ? words.inEveryApp : words.asAgent,
             },
             { id: "reads", label: words.role.auditor },
           ]}

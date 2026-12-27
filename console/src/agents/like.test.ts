@@ -15,8 +15,8 @@ const key = (more: object = {}) => ({
 const admin = { name: "deploy", role: "admin" };
 
 /** What the form asks for when nothing on it is touched. */
-const untouched = (like: ReturnType<typeof key> | undefined, agent = admin) =>
-  askedFor(agent, like, startsAs(like, "90"));
+const untouched = (like: ReturnType<typeof key>, agent = admin) =>
+  askedFor(agent, like, startsAs(like));
 
 describe("a new key, with nothing chosen on the form", () => {
   test.each([
@@ -34,14 +34,6 @@ describe("a new key, with nothing chosen on the form", () => {
     expect(untouched(key({ expires_at: "2027-01-10T09:00:01Z" })).expires_in_days).toBe(1);
   });
 
-  test("only reads when there is no key to go by", () => {
-    expect(untouched(undefined)).toEqual({
-      agent: "deploy",
-      expires_in_days: 90,
-      read_only: true,
-    });
-  });
-
   test("of an agent that only reads says nothing about reading", () => {
     const agent = { name: "look", role: "auditor" };
     expect(untouched(key({ role: "auditor" }), agent)).toEqual({
@@ -54,7 +46,7 @@ describe("a new key, with nothing chosen on the form", () => {
 describe("what is chosen on the form", () => {
   test("every app, where the apps are gone and changing is chosen", () => {
     const like = key({ apps: [] });
-    const chosen = { ...startsAs(like, "90"), may: "agent" as const };
+    const chosen = { ...startsAs(like), may: "agent" as const };
     expect(askedFor(admin, like, chosen)).toEqual({ agent: "deploy", expires_in_days: 90 });
   });
 });
