@@ -46,6 +46,14 @@
   "provisioning": { "scim": "unknown" },
   "notes": [
     {
+      "text": "Hallkeep's tokens last five minutes, which the Bitwarden apps take for nearly over: they renew before about every request, and Vaultwarden's log warns of it. Signing in and staying in worked. SSO_AUTH_ONLY_NOT_SESSION=true gives sessions of Vaultwarden's own instead, which do not end when access is taken away in Hallkeep.",
+      "from": ["auth", "tokens", "sso", "tried"]
+    },
+    {
+      "text": "Hallkeep tells an app an address only when it is shown to be the person's, by a letter or a code that was sent there, or by the command hallkeep vouch.",
+      "from": ["claims"]
+    },
+    {
       "text": "Single sign-on does not replace the master password: each person still sets one and types it to open the vault.",
       "from": ["sso"]
     },
@@ -63,7 +71,11 @@
     { "id": "env", "url": "https://github.com/dani-garcia/vaultwarden/blob/1.38.0/.env.template", "read": "2026-12-27" },
     { "id": "code", "url": "https://github.com/dani-garcia/vaultwarden/blob/1.38.0/src/sso.rs", "read": "2026-12-27" },
     { "id": "login", "url": "https://github.com/dani-garcia/vaultwarden/blob/1.38.0/src/api/identity.rs", "read": "2026-12-27" },
-    { "id": "license", "url": "https://github.com/dani-garcia/vaultwarden/blob/1.38.0/LICENSE.txt", "read": "2026-12-27" }
+    { "id": "license", "url": "https://github.com/dani-garcia/vaultwarden/blob/1.38.0/LICENSE.txt", "read": "2026-12-27" },
+    { "id": "auth", "url": "https://github.com/dani-garcia/vaultwarden/blob/1.38.0/src/auth.rs", "read": "2026-12-27" },
+    { "id": "tokens", "url": "https://github.com/Zabaca/hallkeep/blob/main/crates/core/src/departure.rs", "read": "2026-12-27" },
+    { "id": "claims", "url": "https://github.com/Zabaca/hallkeep/blob/main/crates/oidc/src/claims.rs", "read": "2026-12-27" },
+    { "id": "tried", "url": "https://github.com/Zabaca/hallkeep/blob/main/tests/browser/apps/vaultwarden.spec.ts", "read": "2026-12-27" }
   ],
-  "checked": { "kind": "read", "date": "2026-12-27", "version": "1.38.0" }
+  "checked": { "kind": "tried", "date": "2026-12-27", "version": "1.38.0" }
 }
