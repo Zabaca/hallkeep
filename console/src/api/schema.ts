@@ -1957,6 +1957,14 @@ export interface components {
              * @example yes
              */
             they_may_allow: string;
+            /**
+             * @description Whether the caller can answer it now: `yes`, `sign_in_again` when their sign-in is too long ago for a
+             *     yes, `only_no` when they can take it back and somebody else has to allow it, `about_you` when it is
+             *     about them and somebody else answers it, or `no`, also for each agent and for one that waits no more.
+             *     It is judged again when they answer.
+             * @example no
+             */
+            you_may_answer: string;
         };
         /** @description Part of a list. */
         ApprovalList: {
@@ -4575,7 +4583,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -4812,7 +4821,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -5042,7 +5052,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -5154,7 +5165,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -5259,7 +5271,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -5562,7 +5575,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -5651,7 +5665,8 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
-                     *           "they_may_allow": "yes"
+                     *           "they_may_allow": "yes",
+                     *           "you_may_answer": "no"
                      *         }
                      *       ],
                      *       "next": null
@@ -5722,7 +5737,8 @@ export interface operations {
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "name": "Robin Vega"
                      *       },
-                     *       "they_may_allow": "yes"
+                     *       "they_may_allow": "yes",
+                     *       "you_may_answer": "no"
                      *     }
                      */
                     "application/json": components["schemas"]["Approval"];
@@ -6041,7 +6057,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -6184,7 +6201,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -6400,7 +6418,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -6575,7 +6594,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -6826,7 +6846,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -6946,7 +6967,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -7082,7 +7104,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -7207,7 +7230,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -7343,7 +7367,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -7488,7 +7513,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -7773,7 +7799,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -7917,7 +7944,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -8032,7 +8060,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -8184,7 +8213,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -8768,7 +8798,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -8903,7 +8934,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -9017,7 +9049,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -9210,7 +9243,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -9324,7 +9358,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -9595,7 +9630,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -9764,7 +9800,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -9890,7 +9927,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -10127,7 +10165,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -10233,7 +10272,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -10398,7 +10438,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -10561,7 +10602,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -10687,7 +10729,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -10840,7 +10883,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -10987,7 +11031,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -11080,7 +11125,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -11424,7 +11470,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -11563,7 +11610,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -11866,7 +11914,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -11954,7 +12003,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -12075,7 +12125,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -12199,7 +12250,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -12692,7 +12744,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -12863,7 +12916,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -12985,7 +13039,8 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
-                     *         "they_may_allow": "yes"
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",

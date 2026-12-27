@@ -1305,7 +1305,7 @@ mod tests {
                 assert_eq!(answers(&by, of(&a.member), answer).await, refused, "{name}");
             }
         }
-        // Their own, also with a key that they made.
+        // Their own, also with a key that they made, and though nobody else here could answer it now.
         let admin = inside(store, a, &a.admin).await;
         let (key, _) = key_by(store, &admin, "own", [7; 32]).await;
         let own: Error = AskingFailure::Own.into();
@@ -1325,6 +1325,12 @@ mod tests {
                 seen: to_ask.asked.seen.clone(),
             })
         };
+        // Their yes would count for what is about them while nobody else can answer, and not for this.
+        for answer in [&YES, &no("")] {
+            let store = allowed_by(&admin);
+            let done = store.answer_access_request(&agent, of(&a.admin), answer, now());
+            assert_eq!(done.await.map(drop), Err(own.clone()));
+        }
         database.run(role(&a.shared, Role::Admin)).await;
         let other = inside(store, a, &a.shared).await;
         for answer in [&YES, &no("Not now.")] {

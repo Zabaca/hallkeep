@@ -781,6 +781,8 @@ pub struct Approval {
     pub on_word_of: Option<Named<MembershipId>>,
     /// Whether that person can allow it themselves.
     pub may_allow: MayAllow,
+    /// Of whoever reads it.
+    pub can: CanAnswer,
     pub asked: Asked,
     pub state: ApprovalState,
     pub created_at: OffsetDateTime,
@@ -794,6 +796,39 @@ pub struct Approval {
     pub done_already: bool,
     /// Who did it meanwhile, as they were called then. None when the audit log does not say that one alone did.
     pub done_by: Option<EntryActor>,
+}
+
+/// What whoever reads an approval can do about it, by the check that their yes goes through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CanAnswer {
+    Yes,
+    /// Once they have signed in again. They can say no as they are.
+    SignInAgain,
+    /// The agent works for them, and their role does not reach so far. They can only say no.
+    OnlyRefuse,
+    /// It is a recovery of theirs, and nobody else could answer it. Still they do not say who they are, and can
+    /// only say no.
+    OwnRecovery,
+    /// It cannot be shown here, so nobody can say yes to it.
+    Unreadable,
+    /// It is about them, so somebody else answers it.
+    IsAboutThem,
+    /// Their role does not reach that far, or they are an agent.
+    Look,
+    /// It is over.
+    Nothing,
+}
+
+impl CanAnswer {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Yes => "yes",
+            Self::SignInAgain => "sign_in_again",
+            Self::OnlyRefuse | Self::OwnRecovery | Self::Unreadable => "only_no",
+            Self::IsAboutThem => "about_you",
+            Self::Look | Self::Nothing => "no",
+        }
+    }
 }
 
 /// Why a change that waits is waited for no longer, without an answer.

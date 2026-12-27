@@ -11,7 +11,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
 use axum::{Extension, Form, Router};
 use hallkeep_core::{
-    Acting, Approval, ApprovalFailure, ApprovalFilter, ApprovalId, ApprovalState, Approves,
+    Acting, Actor, Approval, ApprovalFilter, ApprovalId, ApprovalState, Approves, CanAnswer,
     Failure, MembershipId, Mention, Named, NotAllowed, NotDone, OrganizationId, Page, Permission,
     Role, Session, Told, decide_inside,
 };
@@ -144,15 +144,8 @@ async fn list<S: Storage, A: Approves>(
         // One whose agent works for somebody who is disabled is listed as over.
         for approval in found.filter(|one| one.state == ApprovalState::Waits) {
             // What is about them is not theirs to answer, unless there is nobody else.
-            let is_about_them = matches!(by.actor(), hallkeep_core::Actor::Person(member)
-                if approval.asked.about().contains(&member));
-            if is_about_them {
-                let may = app.storage.may_allow(&by, approval.id).await;
-                if let Err(Failure::Approval(ApprovalFailure::AboutThemselves)) =
-                    may.map_err(Into::into)
-                {
-                    continue;
-                }
+            if approval.can == CanAnswer::IsAboutThem {
+                continue;
             }
             let told = approver.told(&by, &approval).await;
             waiting.push(Waiting {
@@ -172,26 +165,6 @@ async fn list<S: Storage, A: Approves>(
     })
 }
 
-/// What whoever looks can do about it.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Can {
-    Answer,
-    /// Once they have signed in again.
-    SignInAgain,
-    /// The agent works for them, and their role does not reach so far.
-    OnlyRefuse,
-    /// It is a recovery of theirs, and nobody else could answer it. Still they do not say who they are.
-    OwnRecovery,
-    /// It cannot be shown here, so nobody can say yes to it.
-    Unreadable,
-    /// It is about them, so somebody else answers it.
-    IsAboutThem,
-    /// Their role does not reach that far.
-    Look,
-    /// It is over.
-    Nothing,
-}
-
 #[derive(Template)]
 #[template(path = "approval.html")]
 struct ApprovalPage {
@@ -203,8 +176,10 @@ struct ApprovalPage {
     organization: String,
     approval: Approval,
     told: Told,
-    can: Can,
+    can: CanAnswer,
     own: bool,
+    /// It is about them, and still theirs to answer: nobody else can.
+    about_them: bool,
     /// What became of the answer that was just given.
     trouble: Option<(String, String)>,
     now: OffsetDateTime,
@@ -344,26 +319,12 @@ impl<S: Storage> App<S> {
         let now = OffsetDateTime::now_utc();
         let approval = self.storage.approval(&seen.by, seen.approval, now).await;
         let approval = approval.map_err(|error| stored_or_missing::<S>(error))?;
+        let is_them = |who: &MembershipId| seen.by.actor() == Actor::Person(*who);
         let own = approval
             .on_word_of
             .as_ref()
-            .is_some_and(|word| seen.by.actor() == hallkeep_core::Actor::Person(word.id));
-        let may = self.storage.may_allow(&seen.by, seen.approval).await;
-        let can = match may.map_err(Into::into) {
-            Ok(()) | Err(Failure::Approval(ApprovalFailure::SignInAgain))
-                if !approval.asked.is_readable() =>
-            {
-                Can::Unreadable
-            }
-            Ok(()) => Can::Answer,
-            Err(Failure::Approval(ApprovalFailure::SignInAgain)) => Can::SignInAgain,
-            Err(Failure::Approval(ApprovalFailure::NoLongerWaits(_))) => Can::Nothing,
-            Err(Failure::Approval(ApprovalFailure::AboutThemselves)) => Can::IsAboutThem,
-            Err(Failure::NotAllowed(NotAllowed::OwnRecovery)) => Can::OwnRecovery,
-            Err(Failure::NotAllowed(_)) if own => Can::OnlyRefuse,
-            Err(Failure::NotAllowed(_)) => Can::Look,
-            Err(error) => return Err(failed(error)),
-        };
+            .is_some_and(|word| is_them(&word.id));
+        let about_them = approval.asked.about().iter().any(is_them);
         let told = approver.told(&seen.by, &approval).await;
         let told = told.unwrap_or_else(|not| Told {
             title: "Change something".to_owned(),
@@ -378,10 +339,11 @@ impl<S: Storage> App<S> {
             here: here.link(&path),
             console: here.link(&format!("/console/{}", seen.organization.name)),
             organization: seen.organization.title,
+            can: approval.can,
             approval,
             told,
-            can,
             own,
+            about_them,
             trouble,
             now,
         })

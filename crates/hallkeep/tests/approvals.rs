@@ -849,6 +849,166 @@ async fn nobody_answers_what_is_about_themselves() {
     assert_eq!(log["items"][0]["approved_by"]["name"], "member", "{log}");
 }
 
+/// The page of a request and the API say the same of what whoever looks can do about it, in the list too.
+#[tokio::test]
+async fn an_approval_says_whether_the_caller_can_answer_it() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    let (admin, member) = (&place.a.admin, &place.a.member);
+    let to_member = format!("/people/{}/roles", member.membership);
+    let asked = place
+        .post(&to_member, json!({ "role": "admin" }), &agent)
+        .await;
+    assert_eq!(asked.body["approval"]["you_may_answer"], "no");
+    let looks = async |browser: &mut Browser, asked: &Said, says: &str, on_the_page: &str| {
+        let id = asked.body["approval"]["id"].as_str().unwrap();
+        let all = "/api/v1/organizations/org-a/approvals";
+        let one = browser.get(&format!("{all}/{id}")).await;
+        assert_eq!(one.json()["you_may_answer"], says, "{}", one.body);
+        let list = browser.get(all).await;
+        assert_eq!(
+            list.json()["items"][0]["you_may_answer"],
+            says,
+            "{}",
+            list.body
+        );
+        let page = browser.get(&asked.page()).await;
+        assert!(
+            page.body.contains(on_the_page),
+            "{on_the_page}: {}",
+            page.body
+        );
+        assert_eq!(
+            page.body.contains("value=\"yes\""),
+            says == "yes",
+            "{}",
+            page.body
+        );
+    };
+    let mut boss = place.signed_in(admin.person).await;
+    looks(&mut boss, &asked, "yes", "Say yes only if you know why").await;
+    place.signed_in_before(16).await;
+    looks(
+        &mut boss,
+        &asked,
+        "sign_in_again",
+        "To say yes, sign in again first",
+    )
+    .await;
+
+    // It is about them, whatever they may do here.
+    let role = |role: &str| {
+        format!(
+            "DELETE FROM membership_roles WHERE membership_id = '{}';
+            INSERT INTO membership_roles (organization_id, membership_id, role_id)
+            SELECT '{}', '{}', id FROM roles
+            WHERE organization_id = '{1}' AND app_id IS NULL AND key = '{role}'",
+            member.membership, place.a.organization, member.membership
+        )
+    };
+    place.server.database.run(role("admin")).await;
+    let mut other = place.signed_in(member.person).await;
+    looks(
+        &mut other,
+        &asked,
+        "about_you",
+        "This is about you, so somebody else answers it",
+    )
+    .await;
+    place.server.database.run(role("auditor")).await;
+    looks(&mut other, &asked, "no", "You can only read it.").await;
+
+    // Their own agent asked, and their role does not reach so far any more: they can only take it back, unless it is
+    // about them too.
+    place.server.database.run(role("admin")).await;
+    let by = place.acting(&other, member.person).await;
+    let theirs = place.key(&by, "theirs", Role::Admin).await.1;
+    let new = json!({ "address": "new@example.com", "role": "admin" });
+    let invited = place.post("/invitations", new, &theirs).await;
+    let own = format!("/people/{}", member.membership);
+    let address = json!({ "address": "another@example.com" });
+    let about_them = place.ask(Method::PATCH, &own, Some(address), &theirs).await;
+    place.server.database.run(role("auditor")).await;
+    looks(
+        &mut other,
+        &about_them,
+        "about_you",
+        "This is about you, so somebody else answers it",
+    )
+    .await;
+    let drop_it = format!(
+        "DELETE FROM approvals WHERE id = '{}'",
+        about_them.body["approval"]["id"].as_str().unwrap()
+    );
+    place.server.database.run(drop_it).await;
+    looks(
+        &mut other,
+        &invited,
+        "only_no",
+        "somebody else has to say yes",
+    )
+    .await;
+    let drop_it = format!(
+        "DELETE FROM approvals WHERE id = '{}'",
+        invited.body["approval"]["id"].as_str().unwrap()
+    );
+    place.server.database.run(drop_it).await;
+
+    let mut boss = place.signed_in(admin.person).await;
+    let page = boss.get(&asked.page()).await;
+    boss.submit(&asked.page(), sends(&page, "no")).await;
+    looks(&mut boss, &asked, "no", "said no just now").await;
+}
+
+/// Refusal: an only admin is asked about themselves, and the page says why. Whether nobody else can is judged
+/// again with their yes: by then somebody else is there, so it is not theirs any more.
+#[tokio::test]
+async fn whoever_it_is_about_answers_only_while_nobody_else_can() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    let (admin, member) = (&place.a.admin, &place.a.member);
+    let own = format!("/people/{}", admin.membership);
+    let address = json!({ "address": "another@example.com" });
+    let asked = place.ask(Method::PATCH, &own, Some(address), &agent).await;
+    let path = asked.page();
+    let mut only = place.signed_in(admin.person).await;
+    let page = only.get(&path).await;
+    let why = "This is about you. You are asked because nobody else here can answer it now.";
+    assert!(page.body.contains(why), "{}", page.body);
+    assert!(page.body.contains("value=\"yes\""), "{}", page.body);
+
+    place.make_admin(member.membership.as_uuid()).await;
+    let refused = only.submit(&path, sends(&page, "yes")).await;
+    let others = "This is about you, so somebody else answers it";
+    assert!(refused.body.contains(others), "{}", refused.body);
+    let address = format!(
+        "SELECT address FROM memberships WHERE id = '{}'",
+        admin.membership
+    );
+    let is = place.server.database.value(&address).await;
+    assert_ne!(is, "another@example.com");
+
+    // The other one is not asked for that reason.
+    let mut other = place.signed_in(member.person).await;
+    let page = other.get(&path).await;
+    assert!(!page.body.contains("This is about you"), "{}", page.body);
+    // And with nobody else once more, it is theirs again.
+    let gone = format!(
+        "DELETE FROM membership_roles WHERE membership_id = '{}'",
+        member.membership
+    );
+    place
+        .server
+        .database
+        .run(format!("SET session_replication_role = replica; {gone}"))
+        .await;
+    assert_eq!(answers(&mut only, &path, "yes").await.status, 303);
+    assert_eq!(
+        place.server.database.value(&address).await,
+        "another@example.com"
+    );
+}
+
 /// Whoever a change is about can end the agent that asked for it, as any admin can. That is not done quietly:
 /// the page says who it was and leads to doing it by hand, and so does the list, also when its day is over.
 #[tokio::test]

@@ -9,11 +9,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use hallkeep_core::{
     APPROVAL_LASTS, Acting, Actor, Agent, AgentFilter, AgentId, AgentListed, AppId, Approval,
     ApprovalFailure, ApprovalFilter, ApprovalId, ApprovalState, Approvals, Asked, Before, ByName,
-    Came, Did, EntryActor, Event, Failure, InvitedBy, Key, KeyId, KeysOf, Known, KnownKind, LEADS,
-    Listed, MOST_NAMED, MOST_WAIT, MOST_WAIT_OF_AGENT, MayAllow, MembershipId, NAMES_TOLD, Named,
-    NotAllowed, OrganizationId, Over, OwnKey, Page, Permission, PersonId, PlanId, Reach, Ref,
-    RequestLeft, Risk, Role, SessionId, Sorted, Thing, Through, ToAsk, Yes, judge_key, origins_in,
-    signed_in_lately, title_shown,
+    Came, CanAnswer, Did, EntryActor, Event, Failure, InvitedBy, Key, KeyId, KeysOf, Known,
+    KnownKind, LEADS, Listed, MOST_NAMED, MOST_WAIT, MOST_WAIT_OF_AGENT, MayAllow, MembershipId,
+    NAMES_TOLD, Named, NotAllowed, OrganizationId, Over, OwnKey, Page, Permission, PersonId,
+    PlanId, Reach, Ref, RequestLeft, Risk, Role, SessionId, Sorted, Thing, Through, ToAsk, Yes,
+    judge_key, origins_in, signed_in_lately, title_shown,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -333,27 +333,89 @@ impl Tx<InOrganization> {
 
     /// The change that waits, when someone with this role is the one to answer it now.
     async fn may_answer(&mut self, by: &Acting, role: Role, id: ApprovalId) -> Result<Approval> {
+        let now = OffsetDateTime::now_utc();
+        let waits = self.approval_that_waits(id, now).await?;
+        self.may_answer_this(by, role, &waits, &mut None, now)
+            .await?;
+        Ok(waits)
+    }
+
+    /// `lately` is whether they signed in within the last minutes, once it was looked up.
+    async fn may_answer_this(
+        &mut self,
+        by: &Acting,
+        role: Role,
+        waits: &Approval,
+        lately: &mut Option<bool>,
+        now: OffsetDateTime,
+    ) -> Result<()> {
         let (Actor::Person(member), Through::Session { person, session }) =
             (by.actor(), by.through())
         else {
             return Err(ApprovalFailure::ForPeople.into());
         };
-        let now = OffsetDateTime::now_utc();
-        let waits = self.approval_that_waits(id, now).await?;
         if !role.reaches(waits.asked.needs) {
             return Err(NotAllowed::AboveOwnRole.into());
         }
-        self.answered_by_others(&waits, by).await?;
+        self.answered_by_others(waits, by).await?;
         // Nobody else can answer it then, and still nobody says who they are themselves.
         if waits.asked.recovers(member) {
             return Err(NotAllowed::OwnRecovery.into());
         }
         // Also whoever the agent works for: they could make the change themselves, so it is their word all
         // the same, with a sign-in from now, and the log says whose it was.
-        if !self.signed_in_lately(person, session, now).await? {
+        let lately = match *lately {
+            Some(known) => known,
+            None => *lately.insert(self.signed_in_lately(person, session, now).await?),
+        };
+        if !lately {
             return Err(ApprovalFailure::SignInAgain.into());
         }
-        Ok(waits)
+        Ok(())
+    }
+
+    /// What whoever reads these can do about each.
+    async fn tell_who_can(
+        &mut self,
+        by: &Acting,
+        all: &mut [Approval],
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        let mut lately = None;
+        for one in all {
+            if one.state != ApprovalState::Waits {
+                continue;
+            }
+            let may = self.may_answer_this(by, by.role(), one, &mut lately, now);
+            let may = may.await;
+            let is_own = |word: &Named<MembershipId>| by.actor() == Actor::Person(word.id);
+            one.can = match may {
+                Ok(())
+                | Err(Error::Management(Failure::Approval(ApprovalFailure::SignInAgain)))
+                    if !one.asked.is_readable() =>
+                {
+                    CanAnswer::Unreadable
+                }
+                Ok(()) => CanAnswer::Yes,
+                Err(Error::Management(Failure::Approval(why))) => match why {
+                    ApprovalFailure::SignInAgain => CanAnswer::SignInAgain,
+                    ApprovalFailure::AboutThemselves => CanAnswer::IsAboutThem,
+                    _ => CanAnswer::Look,
+                },
+                Err(Error::NotAllowed(NotAllowed::OwnRecovery)) => CanAnswer::OwnRecovery,
+                // Who may take it back has to be another one as well.
+                Err(Error::NotAllowed(_)) if one.on_word_of.as_ref().is_some_and(is_own) => {
+                    match self.answered_by_others(one, by).await {
+                        Ok(()) => CanAnswer::OnlyRefuse,
+                        Err(Error::Management(Failure::Approval(_))) => CanAnswer::IsAboutThem,
+                        Err(error) => return Err(error),
+                    }
+                }
+                Err(Error::NotAllowed(_)) => CanAnswer::Look,
+                Err(error) => return Err(error),
+            };
+        }
+        Ok(())
     }
 
     /// Refuses whoever the change is about, as long as somebody else is there who can answer it. Otherwise
@@ -1317,6 +1379,11 @@ fn read_approval(row: &PgRow) -> Result<Approval> {
         key: KeyId::from_uuid(row.try_get("key_id")?),
         on_word_of,
         may_allow,
+        can: if state == ApprovalState::Waits {
+            CanAnswer::Look
+        } else {
+            CanAnswer::Nothing
+        },
         asked,
         state,
         created_at: row.try_get("created_at")?,
@@ -1361,6 +1428,7 @@ impl Tx<InOrganization> {
         for (one, person) in waits {
             if !enabled.contains(&person) {
                 one.state = ApprovalState::AgentGone;
+                one.can = CanAnswer::Nothing;
             }
         }
         Ok(())
@@ -1931,6 +1999,7 @@ impl Approvals for Store {
             let words: Vec<Option<Uuid>> = words.collect::<Result<_, _>>()?;
             let mut approvals = listed(rows, page.limit, read_approval)?;
             tx.end_with_disabled(&words, &mut approvals.items).await?;
+            tx.tell_who_can(by, &mut approvals.items, now).await?;
             Ok((tx, approvals))
         })
         .await
@@ -1938,7 +2007,9 @@ impl Approvals for Store {
 
     async fn approval(&self, by: &Acting, id: ApprovalId, now: OffsetDateTime) -> Result<Approval> {
         self.read(by, |mut tx| async move {
-            let approval = tx.approval(id, now).await?;
+            let mut approval = [tx.approval(id, now).await?];
+            tx.tell_who_can(by, &mut approval, now).await?;
+            let [approval] = approval;
             Ok((tx, approval))
         })
         .await

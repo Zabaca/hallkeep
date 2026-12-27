@@ -242,6 +242,12 @@ pub struct ApprovalShown {
     /// `about_themselves` when it is about them and somebody else has to, or `nobody`.
     #[schema(example = "yes")]
     they_may_allow: &'static str,
+    /// Whether the caller can answer it now: `yes`, `sign_in_again` when their sign-in is too long ago for a
+    /// yes, `only_no` when they can take it back and somebody else has to allow it, `about_you` when it is
+    /// about them and somebody else answers it, or `no`, also for each agent and for one that waits no more.
+    /// It is judged again when they answer.
+    #[schema(example = "no")]
+    you_may_answer: &'static str,
     /// The plan that it applies.
     #[schema(required = true, example = json!(null))]
     plan: Option<Uuid>,
@@ -290,6 +296,7 @@ impl ApprovalShown {
             key: approval.key.as_uuid(),
             on_word_of: approval.on_word_of.map(of_person),
             they_may_allow: approval.may_allow.as_str(),
+            you_may_answer: approval.can.as_str(),
             plan: approval.asked.plan.map(PlanId::as_uuid),
             created_at: approval.created_at,
             expires_at: approval.expires_at,
