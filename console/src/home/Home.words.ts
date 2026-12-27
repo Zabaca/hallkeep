@@ -11,5 +11,8 @@ export const words = {
     return `${numbers[n] ?? n} ${n === 1 ? "thing" : "things"} happened today`;
   },
   jobs: "What you can do",
+  unverified:
+    "No app is told your address yet, because nothing has shown that it is yours. Some apps, Grafana among them, let nobody in without one.",
+  verify: "Show that it is yours",
   happened: "What happened",
 } as const;

@@ -776,6 +776,55 @@ mod tests {
     /// Whoever was let in and finds the app gone before they have the code is told that something changed,
     /// whichever of the two is first and however close they are. It is no fault of ours. The app is the
     /// only one that its owner has open to them, so the owner is nobody to them once it is gone.
+    /// Only what an app does with the code of a sign-in to it says that it gets nobody in.
+    #[test]
+    fn an_app_fails_with_a_code_and_with_nothing_else() {
+        let app = Mention {
+            id: AppId::new(),
+            name: "wiki".to_owned(),
+            title: "Wiki".to_owned(),
+        };
+        let (sign_in, token) = (Some(Uuid::now_v7()), Some(AskedAt::Token));
+        for (app, why, sign_in, asked_at, fails) in [
+            (Some(&app), RequestFault::AppNotProven, sign_in, token, true),
+            (
+                Some(&app),
+                RequestFault::VerifierWrong,
+                sign_in,
+                token,
+                true,
+            ),
+            (Some(&app), RequestFault::CodeUsed, sign_in, token, false),
+            (Some(&app), RequestFault::CodeOver, sign_in, token, false),
+            // Whoever knows its client_id can send any secret, and has no code.
+            (Some(&app), RequestFault::AppNotProven, None, token, false),
+            // With a refresh token of somebody who is in.
+            (
+                Some(&app),
+                RequestFault::AppNotProven,
+                sign_in,
+                Some(AskedAt::Refresh),
+                false,
+            ),
+            (Some(&app), RequestFault::AppNotProven, sign_in, None, false),
+            (None, RequestFault::AppNotProven, sign_in, token, false),
+        ] {
+            let event = Event::AppRequestRefused {
+                app: app.cloned(),
+                why,
+                sign_in,
+                sent: None,
+                allowed: Vec::new(),
+                asked_at,
+                told_app: None,
+            };
+            let expected = app.filter(|_| fails).map(|app| app.id);
+            assert_eq!(failed_with_a_code(&event), expected, "{event:?}");
+        }
+        let refused = Event::RefreshReplayed { app, sign_in };
+        assert_eq!(failed_with_a_code(&refused), None);
+    }
+
     #[tokio::test]
     async fn an_app_that_is_removed_while_someone_opens_it_is_no_fault() {
         let fixture = Fixture::create().await;

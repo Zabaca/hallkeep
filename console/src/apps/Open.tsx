@@ -1,8 +1,9 @@
 import type { MouseEvent } from "react";
 import { buttonClass } from "../kit/Button.tsx";
+import { words } from "./Open.words.ts";
 
 /** For so long the new tab waits for what is noted first, and then it goes without. */
-const LONGEST = 3_000;
+export const WAITS = 3_000;
 
 /**
  * The app in a new tab, to sign in to it. A press first notes what there is before the app is
@@ -12,12 +13,15 @@ export const Open = ({
   address,
   label,
   waits,
+  unnoted,
   onPress,
 }: {
   address: string | undefined;
   label: string;
   /** Whether this is what there is to do now. */
   waits: boolean;
+  /** Whether it was opened the last time without what there was before being noted. */
+  unnoted: boolean;
   /** Done when the app may be opened. */
   onPress: () => Promise<void>;
 }) => {
@@ -32,20 +36,23 @@ export const Open = ({
     }
     event.preventDefault();
     tab.opener = null;
-    const late = new Promise((go) => setTimeout(go, LONGEST));
+    const late = new Promise((go) => setTimeout(go, WAITS));
     Promise.race([onPress(), late]).finally(() => tab.location.replace(address));
   };
   return (
-    <div className="buttons">
-      <a
-        className={buttonClass(waits ? "go" : "main")}
-        href={address}
-        target="_blank"
-        rel="noopener"
-        onClick={press}
-      >
-        {label}
-      </a>
-    </div>
+    <>
+      <div className="buttons">
+        <a
+          className={buttonClass(waits ? "go" : "main")}
+          href={address}
+          target="_blank"
+          rel="noopener"
+          onClick={press}
+        >
+          {label}
+        </a>
+      </div>
+      {unnoted && <p role="status">{words.unnoted}</p>}
+    </>
   );
 };

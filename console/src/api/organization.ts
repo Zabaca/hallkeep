@@ -9,6 +9,8 @@ export interface Organization {
   title: string;
   /** The reader's place in it. */
   caller: { id: string; name: string };
+  /** Nothing has shown yet that the reader's address is theirs, so no app is told it. */
+  unverified: boolean;
   role: NonNullable<MyOrganization["role"]>;
   may: (permission: Permission) => boolean;
 }
@@ -18,7 +20,8 @@ export const organizationOf = (mine: MyOrganization): Organization | undefined =
   const { id, name, title, caller_id, caller_name, role, permissions } = mine;
   if (role === null || caller_id === null) return undefined;
   const caller = { id: caller_id, name: caller_name ?? "" };
-  return { id, name, title, caller, role, may: (one) => permissions.includes(one) };
+  const unverified = mine.address_is_verified === false;
+  return { id, name, title, caller, unverified, role, may: (one) => permissions.includes(one) };
 };
 
 export const OrganizationContext = createContext<Organization | undefined>(undefined);

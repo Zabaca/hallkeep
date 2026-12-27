@@ -18,6 +18,7 @@ const organization: Organization = {
   name: "northwind-dental",
   title: "Northwind Dental",
   caller: { id: "mara", name: "Mara Lindqvist" },
+  unverified: false,
   role: "owner",
   may: () => true,
 };
