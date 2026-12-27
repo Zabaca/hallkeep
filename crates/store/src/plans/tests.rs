@@ -257,34 +257,13 @@ async fn a_plan_takes_much_from_people_who_opened_many_apps() {
         let mut fixture = unmanaged().await;
         let a = &fixture.a;
         let (own, staff) = (a.organization, a.group.as_uuid());
-        let many = format!(
-            "SET session_replication_role = replica;
-            CREATE TABLE public.many AS SELECT n, gen_random_uuid() AS member,
-                gen_random_uuid() AS person FROM generate_series(1, {PEOPLE}) n;
-            CREATE TABLE public.opened AS SELECT n, gen_random_uuid() AS app
-                FROM generate_series(1, {APPS}) n;
-            INSERT INTO people (id, name) SELECT person, 'Many' FROM public.many;
-            INSERT INTO memberships (id, organization_id, person_id, name, address)
-                SELECT member, '{own}', person, 'Many', 'many@example.com' FROM public.many;
-            INSERT INTO group_members (organization_id, group_id, membership_id)
-                SELECT '{own}', '{staff}', member FROM public.many;
-            INSERT INTO apps (id, organization_id, issuer_id, name, title)
-                SELECT app, '{own}', '{issuer}', 'app' || n, 'App' FROM public.opened;
-            INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
-                SELECT '{own}', app, '{own}' FROM public.opened;
-            INSERT INTO access (id, organization_id, app_id, group_id)
-                SELECT gen_random_uuid(), '{own}', app, '{staff}' FROM public.opened;
-            INSERT INTO admissions (id, organization_id, app_id, membership_id, person_id, ground)
-                SELECT gen_random_uuid(), '{own}', app, member, person, ground(app, '{own}')
-                FROM public.opened, public.many;
-            CREATE TABLE public.gone (at timestamptz);
+        fixture.many_open_many(PEOPLE, APPS).await;
+        let goes = "CREATE TABLE public.gone (at timestamptz);
             CREATE FUNCTION public.goes() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
                 INSERT INTO public.gone VALUES (statement_timestamp()); RETURN NULL; END $$;
             CREATE TRIGGER goes AFTER DELETE ON group_members
-                FOR EACH ROW EXECUTE FUNCTION public.goes()",
-            issuer = fixture.issuer.as_uuid(),
-        );
-        fixture.database.run(many).await;
+                FOR EACH ROW EXECUTE FUNCTION public.goes()";
+        fixture.database.run(goes).await;
         fixture.count_as(rows, pages, of_indexes).await;
         let stay = format!(
             "SELECT string_agg(membership_id::text, ' ') FROM group_members WHERE group_id = '{staff}'
@@ -324,19 +303,51 @@ async fn a_plan_takes_much_from_people_who_opened_many_apps() {
     }
 }
 
-/// One statement of a plan that runs into its limit would do so again, so nobody is told to try again.
+/// One statement of a plan that runs into its limit would do so again, so nobody is told to try again, no
+/// more than when all of them together take too long. Whoever only takes something away hears how much that
+/// is, since there is nothing else to do first.
 #[tokio::test]
-async fn a_plan_with_a_statement_that_is_too_long_is_too_long() {
-    let fixture = unmanaged().await;
-    let made = plan(&fixture, &titled("New")).await;
-    let slow = "CREATE FUNCTION public.slow() RETURNS trigger LANGUAGE plpgsql AS
-            $$ BEGIN PERFORM pg_sleep(60); RETURN NULL; END $$;
-        CREATE TRIGGER slow_groups AFTER UPDATE ON groups
-            FOR EACH STATEMENT EXECUTE FUNCTION public.slow()";
-    fixture.database.run(slow).await;
-    let by = Acting::operator(fixture.a.organization);
-    let applied = fixture.store.apply_plan(&by, made.id, now()).await;
-    assert_eq!(applied.err(), Some(PlanFailure::TooLong.into()));
+async fn a_plan_that_is_too_long_says_what_it_takes() {
+    let staff = |title: Option<&str>, stay: &[MembershipId]| {
+        of_group(WantedGroup {
+            title: title.map(str::to_owned),
+            members: Some(stay.iter().map(|id| at(Who::Id(*id))).collect()),
+            ..group("staff")
+        })
+    };
+    let one_statement =
+        ["AFTER INSERT ON audit_log FOR EACH STATEMENT EXECUTE FUNCTION public.slow(60)"];
+    let of = async |wanted: Wanted, slow: &[&str], why: PlanFailure| {
+        let fixture = unmanaged().await;
+        let made = plan(&fixture, &wanted).await;
+        let sleeps = "CREATE FUNCTION public.slow() RETURNS trigger LANGUAGE plpgsql AS
+            $$ BEGIN PERFORM pg_sleep(TG_ARGV[0]::float); RETURN NULL; END $$";
+        fixture.database.run(sleeps).await;
+        for (n, slow) in slow.iter().enumerate() {
+            let slow = format!("CREATE TRIGGER slow{n} {slow}");
+            fixture.database.run(slow).await;
+        }
+        let by = Acting::operator(fixture.a.organization);
+        let applied = fixture.store.apply_plan(&by, made.id, now()).await;
+        assert_eq!(applied.err(), Some(why.into()));
+    };
+    let takes = |ways, lose| PlanFailure::TakesTooLong { ways, lose };
+    // None of these is too long by itself.
+    let all_together = [
+        "BEFORE DELETE ON group_members FOR EACH STATEMENT EXECUTE FUNCTION public.slow(1.7)",
+        "AFTER INSERT ON managed FOR EACH STATEMENT EXECUTE FUNCTION public.slow(3)",
+        "AFTER INSERT ON audit_log FOR EACH STATEMENT EXECUTE FUNCTION public.slow(3)",
+    ];
+    tokio::join!(
+        of(staff(None, &[]), &one_statement, takes(2, 2)),
+        of(staff(None, &[]), &all_together, takes(2, 2)),
+        of(
+            staff(Some("New"), &[]),
+            &one_statement,
+            PlanFailure::TooLong
+        ),
+        of(titled("New"), &one_statement, PlanFailure::TooLong),
+    );
 }
 
 fn group(name: &str) -> WantedGroup {

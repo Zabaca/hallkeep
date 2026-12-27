@@ -138,9 +138,9 @@ impl Plans for Store {
         if matches!(tells, Err(Error::Reference)) {
             tells = self.do_plan(by, permission, takes_away, &work).await;
         }
-        // Another try would take as long, and a part of the file does not.
-        if matches!(tells, Err(Error::TooLong)) {
-            return Err(PlanFailure::TooLong.into());
+        // One statement or all of them: another try would take as long, and a part of it does not.
+        if tells == Err(Error::TooLong) || tells == Err(PlanFailure::TooLong.into()) {
+            return Err(plan.tells.took_too_long().into());
         }
         Ok(Plan {
             tells: tells?,
