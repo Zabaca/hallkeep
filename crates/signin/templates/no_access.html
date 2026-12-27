@@ -1,5 +1,5 @@
 {% extends "door.html" %}
-{% block script %}{% endblock %}
+{% block script %}{% include "times.html" %}{% endblock %}
 {% block title %}{{ app }} does not open{% endblock %}
 {% block question %}{% match why %}{% when NoAccess::NotGiven %}You do not have access to {{ app }}{% when NoAccess::AppOff %}{{ app }} is turned off{% when NoAccess::AppGone %}{{ app }} is not here any more{% when NoAccess::Next(_, _) %}{{ app }} asks for a little more{% when NoAccess::AnotherProof %}{{ app }} asks for another way to sign in{% endmatch %}{% endblock %}
 {% block note %}If you ask someone for help, give them this number: {{ reference }}.{% endblock %}

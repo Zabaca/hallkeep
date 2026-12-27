@@ -38,6 +38,7 @@ pub fn departure(report: &Value) -> String {
     parts.extend(files(report));
     parts.extend(invitations(report));
     parts.extend(keys(report));
+    parts.extend(requests(report));
     let groups = items(report, "/groups").iter();
     let groups: Vec<_> = groups.map(|group| text(group, "/title")).collect();
     for (what, all) in [
@@ -82,6 +83,7 @@ fn said(part: &str) -> String {
         "access" => "what they had access to, nor their groups",
         "sign_ins" => "what became of each sign-in of theirs",
         "keys" => "which keys they made",
+        "requests" => "what their agents still waited for",
         "invitations" => "which invitations they sent",
         "files" => "whom every configuration file names",
         other => other,
@@ -295,6 +297,25 @@ fn keys(report: &Value) -> Option<String> {
     })
 }
 
+fn requests(report: &Value) -> Option<String> {
+    let rows: Vec<_> = items(report, "/requests")
+        .iter()
+        .map(|one| {
+            [
+                text(one, "/agent/name"),
+                time(one, "/asked_at"),
+                text(one, "/id"),
+            ]
+        })
+        .collect();
+    (!rows.is_empty()).then(|| {
+        format!(
+            "What was asked for with those keys and still waits for a yes is over with them. For about a week \"hallkeep approval show\" says what it was. What is still wanted has to be asked for again.\n\n{}",
+            table(["AGENT", "ASKED", "ID"], rows)
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -334,6 +355,7 @@ mod tests {
             ],
             "tokens_until": "2027-01-10T14:08:11Z",
             "keys": [{ "id": "a-key", "agent": { "name": "deploy" } }],
+            "requests": [{ "id": "a-request", "agent": { "name": "deploy" }, "asked_at": "2027-01-10T09:30:00Z" }],
             "invitations": [{ "id": "an-invitation", "address": "sam@example.com" }],
             "files": [
                 { "file": "hallkeep.toml", "in_effect": true, "planned_at": null },
@@ -375,6 +397,11 @@ Keys that they made stop working. Where an agent is still needed, make it a new 
 
 AGENT   KEY
 deploy  a-key
+
+What was asked for with those keys and still waits for a yes is over with them. For about a week \"hallkeep approval show\" says what it was. What is still wanted has to be asked for again.
+
+AGENT   ASKED                 ID
+deploy  2027-01-10 09:30 UTC  a-request
 
 They had the groups Staff, Office.
 

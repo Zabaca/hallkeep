@@ -221,6 +221,8 @@ async fn what_an_agent_asks_for_is_shown_in_words_and_made_by_a_persons_yes() {
     let after = admin.get(&path).await;
     assert!(after.body.contains("said yes just now. It is done."));
     assert!(!after.body.contains("name=\"answer\""), "{}", after.body);
+    let back = "/console/org-a\">Back to the console</a>";
+    assert!(after.body.contains(back), "{}", after.body);
     // The page as it was before says what has become of it, and does nothing.
     let twice = admin.submit(&path, sends(&page, "yes")).await;
     assert_eq!(twice.status, 200);
@@ -372,6 +374,80 @@ async fn whoever_an_agent_works_for_can_allow_what_it_asked_for() {
         place.role_of(place.a.organization, member).await,
         "admin member"
     );
+}
+
+/// The console opens for whoever does something in an organization, and nobody else is sent there.
+#[tokio::test]
+async fn whoever_has_nothing_to_look_after_is_led_back_to_their_apps() {
+    let place = Place::new().await;
+    for (person, to) in [
+        (place.a.admin.person, "/console\">Back to the console</a>"),
+        (place.a.member.person, "/apps\">Back to your apps</a>"),
+    ] {
+        let list = place.signed_in(person).await.get("/approvals").await;
+        assert!(list.body.contains(to), "{to}: {}", list.body);
+        assert_eq!(list.body.matches("Back to ").count(), 1, "{}", list.body);
+    }
+}
+
+#[tokio::test]
+async fn the_agents_are_listed_with_what_each_can_do_now() {
+    let place = Place::new().await;
+    let admin = place.agent(Role::Admin).await;
+    let auditor = place.agent(Role::Auditor).await;
+    let first = place.get("/agents?limit=2", &auditor).await;
+    let names = |page: &Value| {
+        let items = page["items"].as_array().unwrap().iter();
+        items.map(|one| one["name"].clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(names(&first), ["ops-admin", "ops-agent"]);
+    assert_eq!(first["total"], 3);
+    let next = first["next"].as_str().unwrap();
+    let next = format!("/agents?limit=2&after={next}");
+    assert_eq!(names(&place.get(&next, &auditor).await), ["ops-auditor"]);
+
+    let one = place.get("/agents?search=ops+auditor", &auditor).await;
+    let one = &one["items"][0];
+    assert_eq!(
+        (&one["role"], &one["keys_that_work"]),
+        (&json!("auditor"), &json!(1))
+    );
+    assert_eq!(one["made_by"]["kind"], "operator");
+    assert_eq!(
+        (&one["key"]["does"], &one["key"]["state"]),
+        (&json!("auditor"), &json!("works"))
+    );
+    assert!(one["key"]["expires_at"].is_string() && one["ended_at"].is_null());
+
+    let ended = place
+        .ask(Method::DELETE, "/agents/ops-auditor", None, &admin)
+        .await;
+    assert_eq!(ended.status, 200, "{}", ended.body);
+    assert_eq!(
+        names(&place.get("/agents", &admin).await),
+        ["ops-admin", "ops-agent"]
+    );
+    let all = place.get("/agents?ended=true&search=auditor", &admin).await;
+    let one = &all["items"][0];
+    assert!(
+        one["ended_at"].is_string() && one["key"]["does"].is_null(),
+        "{one}"
+    );
+    assert_eq!(
+        (&one["keys_that_work"], &one["key"]["state"]),
+        (&json!(0), &json!("ended"))
+    );
+    let alone = format!("/agents/{}", one["id"].as_str().unwrap());
+    let alone = place.get(&alone, &admin).await;
+    assert_eq!(
+        (&alone["key"], &alone["keys"]),
+        (&one["key"], &json!([])),
+        "{alone}"
+    );
+    for wrong in ["/agents?ended=perhaps", "/agents?search=", "/agents?name=x"] {
+        let said = place.ask(Method::GET, wrong, None, &admin).await;
+        assert_eq!(said.status, 422, "{wrong}: {}", said.body);
+    }
 }
 
 /// A key does nothing while the person is disabled whom it goes back to. So the page of what it asked for says that

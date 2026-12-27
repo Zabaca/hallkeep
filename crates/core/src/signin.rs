@@ -5,7 +5,9 @@ use std::future::Future;
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
-use crate::{AppId, FullySignedIn, MeansVersion, Mention, PersonId, Role, Session, Storage, Takes};
+use crate::{
+    AppId, FullySignedIn, MeansVersion, Mention, PersonId, RequestId, Role, Session, Storage, Takes,
+};
 
 /// How long a link from the machine itself is good for.
 pub const LINK_LASTS: Duration = Duration::hours(1);
@@ -180,12 +182,19 @@ pub trait SignIns: Storage {
     /// where it is about none, in no organization's. Where it is the app's owner that can mend it, it
     /// is in the owner's log too, without who it was. `sign_in` is the one that the app had, as it
     /// knows it. When someone was refused too often, it is only counted.
+    ///
+    /// `visit` is the request that was turned away, where a page says so that can be loaded again. What is
+    /// the same as the last that was written of it is not written again.
     fn app_refused(
         &self,
         person: PersonId,
         app: &Mention<AppId>,
         refused: &crate::Refused,
         sign_in: Option<uuid::Uuid>,
+        visit: Option<RequestId>,
         reference: &str,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+
+    /// The app of this visit opens now. If it is turned away once more, that is written again.
+    fn app_opens(&self, visit: RequestId) -> impl Future<Output = Result<(), Self::Error>> + Send;
 }

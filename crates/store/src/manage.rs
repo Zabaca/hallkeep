@@ -1033,6 +1033,7 @@ pub(crate) mod tests {
             redirect_addresses: vec!["https://wiki.example.com/callback".to_owned()],
             logout_addresses: Vec::new(),
             groups_in_id_token: false,
+            profile_in_id_token: false,
             launch_address: Some("https://notes.example.com/".to_owned()),
             offline_access: false,
             outlasts_sign_out: false,

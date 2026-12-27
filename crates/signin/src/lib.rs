@@ -41,6 +41,7 @@ mod site;
 mod steps;
 mod trial;
 mod tries;
+mod when;
 
 pub use address::{BadAddress, PublicAddress};
 pub use pages::ChoosePage;

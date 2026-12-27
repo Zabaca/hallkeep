@@ -110,6 +110,7 @@ impl Explains for Store {
                 event: entry.event,
                 opened: None,
                 fetched: Fetched::NotKnown,
+                asked_userinfo: None,
                 ended: None,
             });
             let (mut tx, works) = tx.works(&app).await?;
@@ -921,6 +922,10 @@ impl Tx<InOrganization> {
             }
             _ => None,
         };
+        let asked_userinfo = match sign_in {
+            Some(sign_in) => self.asked_userinfo(sign_in).await?,
+            None => None,
+        };
         let was_over = matches!(
             entry.event,
             Event::AppRequestRefused {
@@ -941,6 +946,7 @@ impl Tx<InOrganization> {
             event: entry.event,
             opened,
             fetched: fetched.unwrap_or(Fetched::NotKnown),
+            asked_userinfo,
             ended,
         })
     }
@@ -1034,6 +1040,18 @@ impl Tx<InOrganization> {
             Event::AppOpened { with, .. } => Some((entry.at, with)),
             _ => None,
         }))
+    }
+
+    /// None for a sign-in that is gone, too.
+    async fn asked_userinfo(&mut self, sign_in: Uuid) -> Result<Option<bool>> {
+        let asked: Option<Option<bool>> = sqlx::query_scalar(
+            "SELECT asked_userinfo FROM app_sessions WHERE organization_id = $1 AND sid = $2",
+        )
+        .bind(self.organization())
+        .bind(sign_in)
+        .fetch_optional(self.connection())
+        .await?;
+        Ok(asked.flatten())
     }
 
     /// Whether the app came for each of these sign-ins, which began then.
@@ -1562,6 +1580,11 @@ mod tests {
             (
                 "oidc_connections",
                 "groups_in_id_token = NOT groups_in_id_token",
+                false,
+            ),
+            (
+                "oidc_connections",
+                "profile_in_id_token = NOT profile_in_id_token",
                 false,
             ),
             (

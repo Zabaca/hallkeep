@@ -11,18 +11,19 @@ use hallkeep_core::{
     Proven, Reason, Refused, Role, Session, SetUp, Show, SignedInBy, Takes, Try, decide_access,
     decide_inside, recovered_lately,
 };
-use hallkeep_keys::new_reference;
+use hallkeep_keys::reference_of;
 use serde::Deserialize;
 use time::OffsetDateTime;
 use webauthn_rs::prelude::RegisterPublicKeyCredential;
 
 use crate::means::{Said, fresh, fresh_to_change, next_shown, page_for};
-use crate::pages::{AppsPage, Frame, NoAccess, NoAccessPage, PasskeyPage, YesPage, day, show};
+use crate::pages::{AppsPage, Frame, NoAccess, NoAccessPage, PasskeyPage, YesPage, show};
 use crate::problem::{Problem, WrongField};
 use crate::setup::typed_title;
 use crate::sign_in::{Asked, Own, onward};
 use crate::site::{Here, secret_value};
 use crate::steps::{Answer, Posted, Sent, Step, go};
+use crate::when::day;
 use crate::{App, Storage};
 
 /// How many of a person's organizations are asked whether they let them in, on the first page.
@@ -322,6 +323,10 @@ pub async fn no_access<S: Storage>(
         .any(|one| one.app == wanted.id && one.yes.is_some());
     let refused = match decided {
         Decision::Granted(_) | Decision::Choose(_) => {
+            app.storage
+                .app_opens(id)
+                .await
+                .map_err(Problem::stored::<S>)?;
             let onward = onward(&request.continue_at, id, through);
             if !said_yes {
                 return to(&onward);
@@ -354,10 +359,12 @@ pub async fn no_access<S: Storage>(
     };
     let is_not_given = why == NoAccess::NotGiven;
     let ask = is_not_given.then(|| App::<S>::ask_for(&session, &all, &wanted, &asked, now));
-    let reference = new_reference().map_err(Problem::failed)?;
+    // One visit has one number and one entry, however often this page is loaded, as it is after they asked. It
+    // is the same whatever the reason: another one would tell them that the reason has changed.
+    let reference = reference_of(&format!("{id} {}", person.as_uuid()));
     let noted = app
         .storage
-        .app_refused(person, &wanted, &refused, None, &reference);
+        .app_refused(person, &wanted, &refused, None, Some(id), &reference);
     noted.await.map_err(Problem::stored::<S>)?;
     let home = app
         .storage

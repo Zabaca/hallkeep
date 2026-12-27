@@ -430,6 +430,8 @@ const HELD: &[(&str, Held)] = &[
     ),
     ("means::add_link_to_send", Not("the program itself")),
     ("means::add_no_link", Not("the program itself")),
+    ("signin::app_refused", Not("someone who is signed in")),
+    ("signin::app_opens", Not("someone who is signed in")),
     ("signin::add_setup_link", Not("the machine itself")),
     ("signin::add_recovery_link", Not("the machine itself")),
     ("signin::remove_all", Not("the program itself")),

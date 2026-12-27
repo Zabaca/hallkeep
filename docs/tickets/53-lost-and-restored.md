@@ -8,6 +8,7 @@
 - **Rehearsed by a script:** database gone; restored from an hour ago (codes used since then, sessions ended since then, people offboarded since then: what comes back to life, and how it is ended again); key ring lost; one copy of the program killed while it writes; clock wrong by five minutes; disk full.
 - **After a restore** the program can be told so: all sessions, codes and refresh tokens end, and Home lists what the audit log's copy knows was done since.
 - **Upgrades:** each migration runs while the old version serves; the old version still runs after it, for one version back. A test does it with load on.
+- **A key for SAML that was replaced since the backup** signs again after a restore, and neither the page nor the restored log can know it. Apps that dropped its certificate let nobody in, and whoever stole it can sign in as anybody at those that still have it. The guide says how to look (the certificate that an app has against the one that signs) and to end it again.
 - Changing the key ring and the signing keys, under load.
 - **From 03, `first-key`:** a command for a signing key that does not open, and for a key ring that is lost for good. Today `docs/signing-key.md` has SQL for both, which `hallkeep` `keys::the_guide_leads_from_a_lost_key_ring_to_a_new_signing_key` runs. The command says what stops (whatever was signed for apps so far; with the ring also what else was sealed with it), asks first, takes the sealed values out that nothing opens any more, and writes to the audit log. It has to work while `serve` does not start.
 

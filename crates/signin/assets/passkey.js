@@ -1,4 +1,4 @@
-// The only script of the sign-in pages: browsers offer passkeys to scripts and to nothing else.
+// Makes and uses passkeys, which browsers offer to scripts and to nothing else.
 // A form says with data-passkey whether a new one is made or one is used, and with data-steps where
 // the two steps are. What goes wrong is said on the page, beside the field it is about.
 

@@ -675,7 +675,7 @@ impl<'a> Entry<'a> {
 }
 
 /// The kind has a column of its own, to filter by, and the rest is the details.
-fn stored(event: &Event) -> Result<(String, Value)> {
+pub(crate) fn stored(event: &Event) -> Result<(String, Value)> {
     if let Ok(Value::Object(mut details)) = serde_json::to_value(event)
         && let Some(Value::String(kind)) = details.remove("kind")
     {

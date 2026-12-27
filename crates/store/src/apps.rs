@@ -23,6 +23,7 @@ macro_rules! select_apps {
             "SELECT a.id, a.name::text, a.title::text, a.disabled_at IS NULL AS enabled, a.version,
                 a.created_at, c.client_id, c.client_secret_hash IS NULL AS public, c.pkce_required,
                 c.redirect_addresses, c.logout_addresses, c.groups_in_id_token,
+                c.profile_in_id_token,
                 a.launch_address, c.offline_access, c.outlasts_sign_out, c.tell_sign_out_address,
                 (SELECT f.host FROM front_checks f
                     WHERE f.organization_id = a.organization_id AND f.app_id = a.id) AS front_host,
@@ -60,6 +61,7 @@ pub(crate) fn read_app(row: &PgRow) -> Result<App> {
                 .map(back_address),
             logout_addresses: row.try_get("logout_addresses")?,
             groups_in_id_token: row.try_get("groups_in_id_token")?,
+            profile_in_id_token: row.try_get("profile_in_id_token")?,
             offline_access: row.try_get("offline_access")?,
             outlasts_sign_out: row.try_get("outlasts_sign_out")?,
             tell_sign_out_address: row.try_get("tell_sign_out_address")?,
@@ -199,14 +201,15 @@ impl Tx<InOrganization> {
         sqlx::query(
             "INSERT INTO oidc_connections (organization_id, app_id, client_id, client_secret_hash,
                 pkce_required, redirect_addresses, logout_addresses, groups_in_id_token,
-                offline_access, outlasts_sign_out, tell_sign_out_address)
+                profile_in_id_token, offline_access, outlasts_sign_out, tell_sign_out_address)
             SELECT $1, id, id::text, secret, pkce,
                 ARRAY(SELECT jsonb_array_elements_text(redirect)),
                 ARRAY(SELECT jsonb_array_elements_text(logout)),
-                groups, offline, outlasts, tell
+                groups, profile, offline, outlasts, tell
             FROM unnest($2::uuid[], $3::bytea[], $4::bool[], $5::jsonb[], $6::jsonb[], $7::bool[],
-                    $8::bool[], $9::bool[], $10::text[])
-                AS new (id, secret, pkce, redirect, logout, groups, offline, outlasts, tell)",
+                    $8::bool[], $9::bool[], $10::bool[], $11::text[])
+                AS new (id, secret, pkce, redirect, logout, groups, profile, offline, outlasts,
+                    tell)",
         )
         .bind(self.organization())
         .bind(&ids)
@@ -215,6 +218,7 @@ impl Tx<InOrganization> {
         .bind(each(&new, |new| Json(new.redirect_addresses.clone())))
         .bind(each(&new, |new| Json(new.logout_addresses.clone())))
         .bind(each(&new, |new| new.groups_in_id_token))
+        .bind(each(&new, |new| new.profile_in_id_token))
         .bind(each(&new, |new| new.offline_access))
         .bind(each(&new, |new| new.outlasts_sign_out))
         .bind(each(&new, |new| new.tell_sign_out_address.clone()))
@@ -259,8 +263,8 @@ impl Tx<InOrganization> {
         }
         sqlx::query(
             "UPDATE oidc_connections SET pkce_required = $3, redirect_addresses = $4,
-                logout_addresses = $5, groups_in_id_token = $6, offline_access = $7,
-                outlasts_sign_out = $8, tell_sign_out_address = $9
+                logout_addresses = $5, groups_in_id_token = $6, profile_in_id_token = $7,
+                offline_access = $8, outlasts_sign_out = $9, tell_sign_out_address = $10
             WHERE organization_id = $1 AND app_id = $2",
         )
         .bind(self.organization())
@@ -269,6 +273,7 @@ impl Tx<InOrganization> {
         .bind(&app.oidc.redirect_addresses)
         .bind(&app.oidc.logout_addresses)
         .bind(app.oidc.groups_in_id_token)
+        .bind(app.oidc.profile_in_id_token)
         .bind(app.oidc.offline_access)
         .bind(app.oidc.outlasts_sign_out)
         .bind(&app.oidc.tell_sign_out_address)

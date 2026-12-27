@@ -1,6 +1,6 @@
 {% extends "door.html" %}
 {% macro same() %}<input type="hidden" name="session" value="{{ session }}">{% for name in &fields %}<input type="hidden" name="{{ name }}" value="yes">{% endfor %}{% endmacro %}
-{% block script %}{% if makes_passkey %}<script src="/assets/{{ frame.assets }}/scripts/passkey.js" defer></script>{% endif %}{% endblock %}
+{% block script %}{% include "times.html" %}{% if makes_passkey %}<script src="/assets/{{ frame.assets }}/scripts/passkey.js" defer></script>{% endif %}{% endblock %}
 {% block title %}{% if stops.is_empty() %}Make a passkey to join{% else %}This stops working{% endif %}{% endblock %}
 {% block question %}{% if stops.is_empty() %}Make a passkey to join{% else %}This stops working{% endif %}{% endblock %}
 {% block note %}You have not joined {{ invited.to }} yet, and nothing was changed.{% endblock %}

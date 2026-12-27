@@ -1,5 +1,5 @@
 use hallkeep_core::{
-    AppId, AppSessionId, AppSessionRow, Changed, Event, FullySignedIn, Granted, JustShown,
+    AppId, AppSessionId, AppSessionRow, Changed, Event, FullySignedIn, Granted, JustShown, Method,
     OrganizationId, OwnSession, OwnSessions, PersonId, ProofRow, Proven, RulesRow, SecondStep,
     SeenRow, Session, SessionId, SessionRow, Sessions, SignInRefusal, SignedInApp, SignedInBy,
     ToSignOut, session_ends_at,
@@ -103,6 +103,7 @@ impl Sessions for Store {
                 return Ok((tx, Err(SignInRefusal::NotAMember)));
             }
             let new = New {
+                opened: Some((by, now)),
                 proofs: vec![tx.new_proof(proven, passkey, now).await?],
                 belongs_to,
                 replaces: None,
@@ -157,6 +158,7 @@ impl Sessions for Store {
             // In another tab it may have been replaced already, and then that one is.
             let last = tx.last_session(before).await?;
             let new = New {
+                opened: Some((by, now)),
                 proofs: vec![tx.new_proof(proven, passkey, now).await?],
                 belongs_to,
                 replaces: last,
@@ -197,6 +199,7 @@ impl Sessions for Store {
             };
             let proof = tx.new_proof(proven, passkey, now).await?;
             let new = New {
+                opened: None,
                 proofs: old.stepped_up(proof, &belongs_to, now),
                 belongs_to,
                 replaces: Some(session),
@@ -367,6 +370,8 @@ impl Tx<System> {
 
 /// A session to create.
 struct New {
+    /// None when more was proven, in the session that this one replaces: that was opened already.
+    opened: Option<(SignedInBy, OffsetDateTime)>,
     proofs: Vec<ProofRow>,
     belongs_to: Vec<RulesRow>,
     replaces: Option<SessionId>,
@@ -506,8 +511,8 @@ impl Tx<AsPerson> {
         let id = AppSessionId::new();
         let sid = sqlx::query_scalar(
             "INSERT INTO app_sessions (id, organization_id, app_id, membership_id, person_id,
-                session_id, issuer_id, auth_time, methods)
-            SELECT $1, $2, id, $4, $5, $6, issuer_id, $7, $8 FROM apps WHERE id = $3
+                session_id, issuer_id, auth_time, methods, asked_userinfo)
+            SELECT $1, $2, id, $4, $5, $6, issuer_id, $7, $8, false FROM apps WHERE id = $3
             RETURNING sid",
         )
         .bind(id.as_uuid())
@@ -647,8 +652,8 @@ impl Tx<AsPerson> {
     /// The person's sessions of which something is left, the latest first.
     async fn own_sessions(&mut self, now: OffsetDateTime) -> Result<OwnSessions> {
         // One whose time is up is left when an app was opened from it, which may go on still.
-        let ids: Vec<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM sessions s WHERE person_id = $1 AND revoked_at IS NULL
+        let ids: Vec<(Uuid, Option<String>, Option<OffsetDateTime>)> = sqlx::query_as(
+            "SELECT id, opened_by, opened_at FROM sessions s WHERE person_id = $1 AND revoked_at IS NULL
                 AND (expires_at > $2 OR EXISTS (
                     SELECT FROM app_sessions a
                     WHERE a.person_id = $1 AND a.session_id = s.id AND a.ended_at IS NULL))
@@ -662,7 +667,7 @@ impl Tx<AsPerson> {
         let has_more = ids.len() as i64 > MOST_LISTED;
         let belongs_to = self.belongs_to().await?;
         let mut sessions = Vec::new();
-        for id in ids.into_iter().take(MOST_LISTED as usize) {
+        for (id, opened_by, opened_at) in ids.into_iter().take(MOST_LISTED as usize) {
             let id = SessionId::from_uuid(id);
             let Some(row) = self.session_row(id).await? else {
                 continue;
@@ -672,10 +677,14 @@ impl Tx<AsPerson> {
                 continue;
             }
             let signed_in = row.proofs.iter().filter_map(|proof| match proof.proven {
-                Proven::SignIn(by) => Some((proof.at, by)),
+                Proven::SignIn(by) => Some((proof.at, by.method())),
                 Proven::SecondStep(_) => None,
             });
-            let Some((signed_in_at, signed_in_by)) = signed_in.max_by_key(|(at, _)| *at) else {
+            // Nothing is written down of one that an earlier version began.
+            let opened_by = opened_by.as_deref().map(way_in).transpose()?;
+            let opened = opened_at.zip(opened_by);
+            let first = || signed_in.min_by_key(|(at, _)| *at);
+            let Some((signed_in_at, signed_in_by)) = opened.or_else(first) else {
                 continue;
             };
             let seen_in = row.seen_in.iter().map(|seen| seen.last_seen_at);
@@ -771,10 +780,13 @@ impl Tx<AsPerson> {
         now: OffsetDateTime,
     ) -> Result<SessionId> {
         let id = SessionId::new();
+        let (opened_by, opened_at) = new.opened.unzip();
         sqlx::query(
             "INSERT INTO sessions
-                (id, person_id, cookie_hash, created_at, last_seen_at, expires_at, replaces)
-            VALUES ($1, $2, $3, $4, $4, $5, $6)",
+                (id, person_id, cookie_hash, created_at, last_seen_at, expires_at, replaces, opened_by,
+                    opened_at)
+            SELECT $1, $2, $3, $4, $4, $5, $6, coalesce($7, old.opened_by), coalesce($8, old.opened_at)
+            FROM (SELECT) one LEFT JOIN sessions old ON old.person_id = $2 AND old.id = $6",
         )
         .bind(id.as_uuid())
         .bind(self.person())
@@ -783,6 +795,8 @@ impl Tx<AsPerson> {
         // Without a sign-in among the proofs it is over as it begins.
         .bind(session_ends_at(&new.proofs, &new.belongs_to).unwrap_or(now))
         .bind(new.replaces.map(SessionId::as_uuid))
+        .bind(opened_by.map(|by| method(Proven::SignIn(by)).0))
+        .bind(opened_at)
         .execute(self.connection())
         .await?;
         for proof in &new.proofs {
@@ -1051,6 +1065,17 @@ fn proven(name: &str, organization: Option<OrganizationId>) -> Result<Proven, Sq
         ("totp", None) => Proven::SecondStep(SecondStep::Totp),
         ("recovery_code", None) => Proven::SecondStep(SecondStep::RecoveryCode),
         _ => return Err(SqlError::Decode("a proof that is not known".into())),
+    })
+}
+
+/// As [`method`] names it.
+fn way_in(name: &str) -> Result<Method, SqlError> {
+    Ok(match name {
+        "passkey" => Method::Passkey,
+        "password" => Method::Password,
+        "email_code" => Method::EmailCode,
+        "outside_login" => Method::OutsideLogin,
+        _ => return Err(SqlError::Decode("a way in that is not known".into())),
     })
 }
 
@@ -1647,6 +1672,7 @@ mod tests {
         let mut tx = store.begin(AsPerson::new(person)).await.unwrap();
         assert!(tx.hold_enabled().await.unwrap());
         let new = New {
+            opened: None,
             proofs: vec![ProofRow::new(PASSKEY, now)],
             belongs_to: tx.belongs_to().await.unwrap(),
             replaces: None,
@@ -1852,6 +1878,7 @@ mod tests {
         let begin = async {
             fixture.database.until_one_waits().await;
             let new = New {
+                opened: None,
                 proofs: vec![ProofRow::new(Proven::SignIn(SignedInBy::Passkey), now)],
                 belongs_to: tx.belongs_to().await.unwrap(),
                 replaces: None,
