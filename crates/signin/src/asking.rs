@@ -56,7 +56,7 @@ impl Ask {
             title: before.map_or(title, |one| &one.title).to_owned(),
             asked_on: before.map(|one| day(&one.asked_at)),
             no: no.map(|no| (day(&no.at), no.reason.clone())),
-            may: state.is_open() && state != AskedState::Yes && !most,
+            may: state.is_open() && !most,
             waits_for_most: state.is_open() && most,
             state,
             fields,
@@ -83,9 +83,7 @@ impl<S: Storage> App<S> {
         if !session.has_own_sign_in() {
             return None;
         }
-        // A yes is not for the way on which they were turned away now.
         let before = all.iter().find(|one| one.app == app.id);
-        let before = before.filter(|one| one.yes.is_none());
         Some(Ask::of(&app.title, before, all, asked.fields(), now))
     }
 

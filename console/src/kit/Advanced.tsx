@@ -10,8 +10,11 @@ export const Advanced = ({
   count,
   unusual = 0,
   open,
+  holds,
   children,
 }: {
+  /** What is in it, where that is not settings: "2 keys". Said in place of the count of them. */
+  holds?: string | undefined;
   count: number;
   unusual?: number;
   /** Open from the start, as when something in it was filled in and not saved. */
@@ -22,8 +25,12 @@ export const Advanced = ({
     <summary>
       <b>{words.title}</b>
       <span className="advanced-count">
-        {words.count(count)},{" "}
-        <span data-unusual={unusual > 0 || undefined}>{words.unusual(unusual)}</span>
+        {holds ?? (
+          <>
+            {words.count(count)},{" "}
+            <span data-unusual={unusual > 0 || undefined}>{words.unusual(unusual)}</span>
+          </>
+        )}
       </span>
       <span className="advanced-toggle" aria-hidden="true">
         <span className="when-closed">{words.open}</span>

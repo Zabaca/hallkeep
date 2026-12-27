@@ -1,7 +1,7 @@
 //! The decision on who gets in, which is made here and nowhere else (ADR 0007). How it is asked, and
 //! what keeps a check from being left out, is in the crate's own documentation.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 
 use serde::{Deserialize, Serialize};
@@ -445,6 +445,18 @@ pub async fn decide_inside<S: AccessStorage>(
     Ok(judge_inside(organization, through, rows, now))
 }
 
+/// [`decide_inside`] for every organization that they belong or belonged to, all from one moment and one look.
+pub async fn decide_inside_each<S: AccessStorage>(
+    storage: &S,
+    person: PersonId,
+    session: SessionId,
+    now: OffsetDateTime,
+) -> Result<BTreeMap<OrganizationId, Result<Acting, Refused>>, S::Error> {
+    let rows = storage.access_rows(person, session, None).await?;
+    let through = Through::Session { person, session };
+    Ok(judge_inside_each(through, rows, now))
+}
+
 /// Someone who has just shown all that it takes to be them, by means of their own. See
 /// [`decide_fully_signed_in`].
 #[derive(Debug)]
@@ -775,6 +787,27 @@ fn judge_inside(
         through,
         role.unwrap_or(Role::Member),
     ))
+}
+
+/// Each is judged with only the memberships in it, so that many of them cost no more than they have to.
+fn judge_inside_each(
+    through: Through,
+    rows: AccessRows,
+    now: OffsetDateTime,
+) -> BTreeMap<OrganizationId, Result<Acting, Refused>> {
+    let mut each = BTreeMap::<_, Vec<_>>::new();
+    for row in rows.memberships {
+        each.entry(row.organization).or_default().push(row);
+    }
+    let judged = each.into_iter().map(|(organization, memberships)| {
+        let rows = AccessRows {
+            session: rows.session.clone(),
+            memberships,
+            app: None,
+        };
+        (organization, judge_inside(organization, through, rows, now))
+    });
+    judged.collect()
 }
 
 fn judge_fully_signed_in(
@@ -1314,6 +1347,18 @@ mod tests {
                     let elsewhere = refused.places.iter().any(|at| at.organization != organization);
                     prop_assert!(!elsewhere);
                 }
+            }
+        }
+
+        #[test]
+        fn all_organizations_at_once_are_judged_like_each_alone(rows in rows()) {
+            let through = through();
+            let each = judge_inside_each(through, rows.clone(), NOW);
+            let theirs: BTreeSet<_> = rows.memberships.iter().map(|row| row.organization).collect();
+            prop_assert!(each.keys().eq(&theirs));
+            for (organization, judged) in each {
+                let alone = judge_inside(organization, through, rows.clone(), NOW);
+                prop_assert_eq!(format!("{judged:?}"), format!("{alone:?}"));
             }
         }
 

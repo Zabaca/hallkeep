@@ -91,10 +91,8 @@ impl AskedState {
     /// Whether this app can be asked for, if there are not too many already.
     pub fn is_open(&self) -> bool {
         match self {
-            // Whoever is turned away nevertheless came through another organization than the one that it is
-            // open to.
-            Self::Never | Self::Unanswered | Self::Yes => true,
-            Self::Waits => false,
+            Self::Never | Self::Unanswered => true,
+            Self::Waits | Self::Yes => false,
             Self::No { again_from } => again_from.is_none(),
         }
     }
@@ -201,11 +199,13 @@ pub struct ToTell {
 }
 
 /// Who gets the letter with the answer, and what it says. It says no more than their pages do: which organization
-/// answered is not in it, nor is that there were others.
+/// answered is not in it, nor is that there were others. So the address and the name are none that an organization
+/// has for them, or one letter told apart from another would say it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AnswerToTell {
-    /// The address that the organization has for them, which they have shown to be theirs.
+    /// Of those that they have shown to be theirs, the oldest.
     pub to: String,
+    /// What they call themselves.
     pub name: String,
     /// What the app was called when they asked.
     pub app: String,

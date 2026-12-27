@@ -292,6 +292,8 @@ const AddForm = ({ address, draft }: { address: string; draft: string }) => {
               <Field {...addresses} label={words.addresses} help={words.addressesHelp} multiline />
               {groups.load.state === "failed" && <ProblemView problem={groups.load.problem} />}
               {opens.problem !== undefined && <ProblemView problem={opens.problem} />}
+              {/* Without it, "Send" would promise a letter that there may be nothing to send. */}
+              {mail.load.state === "failed" && <ProblemView problem={mail.load.problem} />}
               {groups.load.state === "ready" && groups.load.value.length > 0 && (
                 <Checks
                   {...chosen}

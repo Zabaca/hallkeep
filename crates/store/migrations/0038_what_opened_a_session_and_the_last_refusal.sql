@@ -5,7 +5,7 @@
 -- of the two is a proof of its own, though nobody signed in with it. A session that replaces another because
 -- more was proven takes this along.
 --
--- Empty for what an earlier version began. The page then goes by the oldest proof there is.
+-- Empty for what an earlier version began, before this or beside it. The page then says only when.
 ALTER TABLE sessions
     ADD COLUMN opened_by text CHECK (opened_by IN ('passkey', 'password', 'email_code', 'outside_login')),
     ADD COLUMN opened_at timestamptz,

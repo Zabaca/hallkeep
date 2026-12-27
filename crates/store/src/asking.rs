@@ -206,7 +206,6 @@ impl Tx<AsPerson> {
     async fn answer_to_tell(
         &mut self,
         asked: AskedId,
-        (name, to): (String, String),
         now: OffsetDateTime,
     ) -> Result<Option<AnswerToTell>> {
         let all = self.asked_for().await?;
@@ -220,12 +219,17 @@ impl Tx<AsPerson> {
             },
             AskedState::Never | AskedState::Waits | AskedState::Unanswered => return Ok(None),
         };
-        let is_theirs: bool = sqlx::query_scalar(IS_THEIRS)
-            .bind(self.person())
-            .bind(&to)
-            .fetch_one(self.connection())
-            .await?;
-        Ok(is_theirs.then_some(AnswerToTell {
+        // Not the address and the name that the organization has which answered: they may have another of each
+        // elsewhere, and would read from where the letter goes who it was (refusal R33).
+        let to: Option<(String, Called)> = sqlx::query_as(
+            "SELECT e.address::text, p.name::text FROM person_emails e JOIN people p ON p.id = e.person_id
+            WHERE e.person_id = $1 AND e.verified_at IS NOT NULL AND p.disabled_at IS NULL
+            ORDER BY e.verified_at, e.id LIMIT 1",
+        )
+        .bind(self.person())
+        .fetch_optional(self.connection())
+        .await?;
+        Ok(to.map(|(to, Called(name))| AnswerToTell {
             to,
             name,
             app: one.title,
@@ -294,19 +298,19 @@ impl PassesOn for Store {
         now: OffsetDateTime,
     ) -> Result<Option<AnswerToTell>> {
         self.in_organization(organization, |mut tx| async move {
-            let found: Option<(Uuid, Called, String)> = sqlx::query_as(
-                "SELECT person_id, name::text, address::text FROM memberships
-                WHERE organization_id = $1 AND id = $2 AND ended_at IS NULL",
+            // Only whose it is. The answer is theirs also when they have left since.
+            let found: Option<Uuid> = sqlx::query_scalar(
+                "SELECT person_id FROM memberships WHERE organization_id = $1 AND id = $2",
             )
             .bind(tx.organization())
             .bind(member.as_uuid())
             .fetch_optional(tx.connection())
             .await?;
-            let Some((person, Called(name), to)) = found else {
+            let Some(person) = found else {
                 return Ok((tx.anywhere(), None));
             };
             let mut own = tx.as_person(PersonId::from_uuid(person)).await?;
-            let answer = own.answer_to_tell(asked, (name, to), now).await?;
+            let answer = own.answer_to_tell(asked, now).await?;
             Ok((own.anywhere(), answer))
         })
         .await
@@ -1334,6 +1338,16 @@ mod tests {
             )
         };
         ask(&fixture, &a.member, app, now()).await;
+        // By when it was given, and not by when what was asked for is over.
+        database.run(earlier("1 day")).await;
+        database.run(give.clone()).await;
+        database.run(earlier("6 days 23 hours")).await;
+        assert_eq!(state(&fixture, &a.member).await, SAID_YES);
+        database.run(earlier("2 hours")).await;
+        assert_eq!(state(&fixture, &a.member).await, None);
+        let again = "DELETE FROM asked_access; DELETE FROM jobs; DELETE FROM access WHERE app_id =";
+        database.run(format!("{again} '{app}'")).await;
+        ask(&fixture, &a.member, app, now()).await;
         // On the last day that they wait.
         database.run(earlier("29 days 23 hours")).await;
         database.run(give.clone()).await;
@@ -1353,8 +1367,6 @@ mod tests {
                 "unanswered",
             ),
         ] {
-            let again =
-                "DELETE FROM asked_access; DELETE FROM jobs; DELETE FROM access WHERE app_id =";
             database.run(format!("{again} '{app}'")).await;
             ask(&fixture, &a.member, app, now()).await;
             let over = format!("UPDATE asked_access SET {over}");
@@ -1386,12 +1398,14 @@ mod tests {
             let sql = format!("SET session_replication_role = replica; {sql}");
             database.run(sql).await;
         };
-        let has = |address: &str| {
-            format!(
-                "UPDATE memberships SET address = '{address}', changed_at = now() WHERE id = '{member}'"
-            )
-        };
-        run(has("member-a@example.com")).await;
+        // The organization has another name and address for them, also one that is theirs.
+        run(format!(
+            "UPDATE memberships SET address = 'later@example.com', name = 'Staff-7' WHERE id = '{member}';
+            INSERT INTO person_emails (id, person_id, address, verified_at) VALUES
+                (gen_random_uuid(), '{person}', 'typed@example.com', NULL),
+                (gen_random_uuid(), '{person}', 'later@example.com', now() + interval '1 second')"
+        ))
+        .await;
         ask(&fixture, &a.member, app, now()).await;
         pass_on(&fixture, now()).await;
         assert_eq!(tell().await, None);
@@ -1403,18 +1417,28 @@ mod tests {
         run("UPDATE apps SET title = 'Wages' WHERE name = 'payroll'".to_owned()).await;
         let yes = AnswerToTell {
             to: "member-a@example.com".to_owned(),
-            name: "member".to_owned(),
+            name: "member-a".to_owned(),
             app: "Payroll".to_owned(),
             said: Said::Yes,
         };
         assert_eq!(tell().await, Some(yes.clone()));
 
-        // One that somebody typed for them may be a stranger's, and so may another person's.
-        for address in ["typed@example.com", "admin-a@example.com"] {
-            run(has(address)).await;
-            assert_eq!(tell().await, None, "{address}");
-        }
-        run(has("member-a@example.com")).await;
+        // One that nobody has shown to be theirs may be a stranger's, and none is as good.
+        let shown = |address: &str, at: &str| {
+            format!(
+                "UPDATE person_emails SET verified_at = {at}
+                WHERE person_id = '{person}' AND address = '{address}'"
+            )
+        };
+        run(shown("member-a@example.com", "NULL")).await;
+        let later = AnswerToTell {
+            to: "later@example.com".to_owned(),
+            ..yes.clone()
+        };
+        assert_eq!(tell().await, Some(later));
+        run(shown("later@example.com", "NULL")).await;
+        assert_eq!(tell().await, None);
+        run(shown("member-a@example.com", "now()")).await;
         let disabled =
             |at: &str| format!("UPDATE people SET disabled_at = {at} WHERE id = '{person}'");
         let ended =
@@ -1441,16 +1465,65 @@ mod tests {
             };
             let done = store.answer_access_request(&by, request, &answer, now());
             done.await.unwrap();
-            assert_eq!(answers(&fixture).await, "member");
+            assert_eq!(answers(&fixture).await, "Staff-7");
             let said = Said::No { with_a_reason };
-            assert_eq!(
-                tell().await,
-                Some(AnswerToTell {
-                    said,
-                    ..yes.clone()
-                })
-            );
+            let told = Some(AnswerToTell {
+                said,
+                ..yes.clone()
+            });
+            assert_eq!(tell().await, told);
+            // It is still what their page says when they have left.
+            run(ended("now()")).await;
+            assert_eq!(tell().await, told);
+            run(ended("NULL")).await;
         }
+    }
+
+    /// Each organization has another name and another address for them, both of which are theirs. Whichever it
+    /// was that answered, the letter is the same.
+    #[tokio::test]
+    async fn the_letter_with_the_answer_does_not_tell_which_organization_it_is_from() {
+        let fixture = Fixture::create().await;
+        let (store, database, a, b) = (&fixture.store, &fixture.database, &fixture.a, &fixture.b);
+        let person = a.shared.person.as_uuid();
+        for side in [a, b] {
+            database
+                .run(format!(
+                    "UPDATE memberships SET name = 'At ' || organization_id, address = right(id::text, 8) || '@example.com'
+                        WHERE id = '{0}';
+                    INSERT INTO person_emails (id, person_id, address, verified_at)
+                    SELECT gen_random_uuid(), '{person}', address, now() FROM memberships WHERE id = '{0}'",
+                    side.shared.membership
+                ))
+                .await;
+        }
+        let app = payroll(&fixture).await;
+        fixture.open_app(app, a.organization, b.organization).await;
+        let mut all = Vec::new();
+        for (last, first) in [(a, b), (b, a)] {
+            for answer in [&YES, &no("Not here.")] {
+                database
+                    .run(format!(
+                        "DELETE FROM asked_access; DELETE FROM access_requests; DELETE FROM jobs;
+                        DELETE FROM access WHERE app_id = '{app}'"
+                    ))
+                    .await;
+                ask(&fixture, &a.shared, app, now()).await;
+                pass_on(&fixture, now()).await;
+                for (side, answer) in [(first, &no("")), (last, answer)] {
+                    let request = one(&fixture, side).await.id;
+                    let by = Acting::operator(side.organization);
+                    let done = store.answer_access_request(&by, request, answer, now());
+                    done.await.unwrap();
+                }
+                let asked = database.value("SELECT id FROM asked_access").await;
+                let (from, member) = (last.organization, last.shared.membership);
+                let told = store.answer_to_tell(from, member, asked.parse().unwrap(), now());
+                all.push(told.await.unwrap().unwrap());
+            }
+        }
+        assert_eq!(all[..2], all[2..]);
+        assert_ne!(all[0], all[1]);
     }
 
     /// Only the functions of migration 0037 go by this name, and it opens nothing more than they need.
@@ -1513,6 +1586,29 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(seen, (noted, 0));
+        }
+        // And in another scope, that one is what they go back to.
+        let given = "DELETE FROM access WHERE membership_id IS NOT NULL";
+        let given = format!("{given} AND organization_id = '{own}' AND app_id = '{app}'");
+        let left = format!("DELETE FROM group_members WHERE organization_id = '{own}'");
+        let gives = format!(
+            "INSERT INTO access (id, organization_id, app_id, membership_id)
+            VALUES (gen_random_uuid(), '{own}', '{app}', '{member}')"
+        );
+        let joins = format!(
+            "INSERT INTO group_members (organization_id, group_id, membership_id)
+            VALUES ('{own}', '{}', '{member}')",
+            fixture.a.group
+        );
+        for (before, answers) in [(given, gives), (left, joins)] {
+            let scope = "SELECT set_config('hallkeep.system', 'find_person', true)";
+            for what in [&before, scope, &answers] {
+                let what = sqlx::AssertSqlSafe(what.to_owned());
+                tx.connection().execute(what).await.unwrap();
+            }
+            let now = "SELECT current_setting('hallkeep.system')";
+            let now = sqlx::query_scalar::<_, String>(now).fetch_one(tx.connection());
+            assert_eq!(now.await.unwrap(), "find_person", "{answers}");
         }
     }
 
