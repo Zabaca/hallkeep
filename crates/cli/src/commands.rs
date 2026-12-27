@@ -308,7 +308,8 @@ pub struct AppToChange {
     /// Whether the ID token names the person's groups and roles too
     #[arg(long, value_name = "true|false")]
     pub groups_in_id_token: Option<bool>,
-    /// Whether the ID token has the person's name and address too
+    /// Whether the ID token has the person's name and address too. Counts from the next sign-in to the
+    /// app: one that is signed in gets what it got before at each refresh, until that sign-in ends
     #[arg(long, value_name = "true|false")]
     pub profile_in_id_token: Option<bool>,
     /// Where the page with a person's apps leads. With empty text the app is named there and is no

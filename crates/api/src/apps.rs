@@ -150,7 +150,8 @@ pub struct Oidc {
     #[schema(example = false)]
     groups_in_id_token: bool,
     /// Whether the ID token has the person's name and address too, as far as the app asks for them, for
-    /// an app that reads them only there.
+    /// an app that reads them only there. A change counts from the next sign-in to the app: one that is
+    /// signed in gets what it got before at each refresh, until that sign-in ends.
     #[schema(example = false)]
     profile_in_id_token: bool,
     /// Whether the app gets a refresh token when it asks for one (`offline_access`).
@@ -550,6 +551,8 @@ pub struct OidcToChange {
     pkce_required: Option<bool>,
     #[schema(nullable = false)]
     groups_in_id_token: Option<bool>,
+    /// Counts from the next sign-in to the app: one that is signed in gets what it got before at each
+    /// refresh, until that sign-in ends.
     #[schema(nullable = false)]
     profile_in_id_token: Option<bool>,
     #[schema(nullable = false)]

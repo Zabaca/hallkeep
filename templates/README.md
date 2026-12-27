@@ -28,7 +28,7 @@ A setting is needed unless it says `optional`. Needed are the fewest that somebo
 - Write settings in the product's words, and the rest in ours ([`CONTEXT.md`](../CONTEXT.md)).
 - Whatever turns the product's old way of signing in off comes last, says that it does, and says the way back.
 - Where signing in sets a person's role or groups anew each time, say what is taken away.
-- Before `ready`, find out where the product reads the address. Hallkeep's ID token holds none unless the product asks for it by name (the parameter `claims`); userinfo does. When that is not to be found, say so in `unknown`.
+- Before `ready`, find out where the product reads the address. Userinfo has it. Hallkeep's ID token has it only when the product asks for it by name (the parameter `claims`) or the app has `profile_in_id_token` on. Set that when the product reads only the ID token, or does not say where it reads; in the second case say so in `unknown` too.
 
 `scripts/try-app <name>` connects one app, in containers, by what its template says, and signs in with a real browser: the owner gets in, somebody who was not chosen is kept out, and an admin of the app gets back in while Hallkeep is stopped. It is run by hand. A template that it passed says `tried`, with the version and the day; what the try needed beyond the template is written into the template. A try makes its certificates from an authority of its own, and the files of each try say how its app was told of that authority.
 

@@ -28,7 +28,8 @@ export const words = {
     "oidc.tell_sign_out_address": "Its settings call this back-channel logout.",
     "oidc.pkce_required": "Turn off only for an app that cannot do PKCE.",
     "oidc.groups_in_id_token": "Only for an app that looks for them there.",
-    "oidc.profile_in_id_token": "Only for an app that looks for them there.",
+    "oidc.profile_in_id_token":
+      "Only for an app that looks for them there. Turned on or off, it counts from the next sign-in to the app: until then the app gets what it got before, also when it refreshes.",
     "oidc.offline_access": "So that it can work while nobody is there.",
     "oidc.outlasts_sign_out": "Only together with refresh tokens.",
     host: "Such as wiki.example.com. With another host everyone signs in anew.",

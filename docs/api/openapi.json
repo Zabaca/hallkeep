@@ -3809,7 +3809,7 @@
             "type": "boolean"
           },
           "profile_in_id_token": {
-            "description": "Whether the ID token has the person's name and address too, as far as the app asks for them, for\nan app that reads them only there.",
+            "description": "Whether the ID token has the person's name and address too, as far as the app asks for them, for\nan app that reads them only there. A change counts from the next sign-in to the app: one that is\nsigned in gets what it got before at each refresh, until that sign-in ends.",
             "example": false,
             "type": "boolean"
           },
@@ -3929,6 +3929,7 @@
             "type": "boolean"
           },
           "profile_in_id_token": {
+            "description": "Counts from the next sign-in to the app: one that is signed in gets what it got before at each\nrefresh, until that sign-in ends.",
             "type": "boolean"
           },
           "redirect_addresses": {

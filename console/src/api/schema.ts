@@ -3087,7 +3087,8 @@ export interface components {
             pkce_required: boolean;
             /**
              * @description Whether the ID token has the person's name and address too, as far as the app asks for them, for
-             *     an app that reads them only there.
+             *     an app that reads them only there. A change counts from the next sign-in to the app: one that is
+             *     signed in gets what it got before at each refresh, until that sign-in ends.
              * @example false
              */
             profile_in_id_token: boolean;
@@ -3155,6 +3156,10 @@ export interface components {
             /** @description For those who sign in to the app from then on. Whoever signed in before keeps what counted then. */
             outlasts_sign_out?: boolean;
             pkce_required?: boolean;
+            /**
+             * @description Counts from the next sign-in to the app: one that is signed in gets what it got before at each
+             *     refresh, until that sign-in ends.
+             */
             profile_in_id_token?: boolean;
             /**
              * @description All of them: those that are left out stop working. That of the app's front check is not among
