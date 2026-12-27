@@ -37,7 +37,7 @@ export const AgentAsk = ({ of }: { of: Approval }) => {
               words.atTheMachine
             ) : (
               <>
-                {words.onWordOf} <Handle kind="person" id={person.id} name={person.name} />.
+                <Handle kind="person" id={person.id} name={person.name} /> {words.answersFor}
               </>
             )}{" "}
             {words.open(until(of.expires_at))}

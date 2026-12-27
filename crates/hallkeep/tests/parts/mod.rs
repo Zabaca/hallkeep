@@ -9,6 +9,7 @@ mod mail_and_invitations;
 mod of_nobody;
 mod organization;
 mod plans;
+mod saml_keys;
 
 pub struct Part {
     /// Each route with the permission it needs, in the order in which the API lists them.
@@ -60,4 +61,5 @@ pub const PARTS: &[Part] = &[
     explain::PART,
     of_nobody::PART,
     asking::PART,
+    saml_keys::PART,
 ];

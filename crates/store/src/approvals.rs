@@ -82,6 +82,11 @@ struct Allowed {
 }
 
 impl Watched {
+    /// Whether a person said yes to this, and is told what became of it.
+    pub(crate) fn is_allowed(&self) -> bool {
+        self.allowed.is_some()
+    }
+
     pub(crate) fn saw(&mut self, event: &Event) {
         if self.who.is_some() {
             self.did.events.push(event.clone());

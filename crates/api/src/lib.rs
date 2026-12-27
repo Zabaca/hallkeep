@@ -53,6 +53,7 @@ mod problem;
 mod recovery;
 mod route;
 mod rules;
+mod saml_keys;
 mod secrets;
 mod settings;
 mod shown;

@@ -1,8 +1,9 @@
-//! The letter that tells an admin that somebody waits for access (ticket 25b).
+//! The letter that tells an admin that somebody waits for access (ticket 25b), and the one that tells whoever
+//! asked what the answer is (26b).
 
 use hallkeep_core::{
-    Mail, Mailing, MembershipId, OrganizationId, PassesOn, SignIns, ToTell, could_be_a_link,
-    greeting,
+    AnswerToTell, AskedId, Mail, Mailing, MembershipId, OrganizationId, PassesOn, Said, SignIns,
+    ToTell, could_be_a_link, greeting,
 };
 use time::OffsetDateTime;
 
@@ -22,11 +23,7 @@ pub async fn tell(
     let Some(waits) = waits.map_err(NotDone::silence)? else {
         return Ok(());
     };
-    let installation = with.store.installation().await;
-    let installation = installation
-        .map_err(NotDone::silence)?
-        .ok_or_else(|| NotDone::silence("Hallkeep is not set up yet."))?;
-    let mail = letter(&waits, &installation.issuer);
+    let mail = letter(&waits, &issuer(with).await?);
     let own = with.store.mail_server_of(organization).await;
     match own.map_err(NotDone::silence)? {
         Some(own) => {
@@ -34,6 +31,74 @@ pub async fn tell(
             Ok(with.mailer.send_through(&own, &mail, PATIENT).await?)
         }
         None => Ok(with.mailer.send(&mail).await?),
+    }
+}
+
+async fn issuer(with: &With) -> Result<String, NotDone> {
+    let installation = with.store.installation().await;
+    let installation = installation.map_err(NotDone::silence)?;
+    let installation =
+        installation.ok_or_else(|| NotDone::silence("Hallkeep is not set up yet."))?;
+    Ok(installation.issuer)
+}
+
+/// Only through the installation's mail server, like the codes that a person asks for. Through an organization's
+/// own, whoever runs that would read from a letter coming whether an address that an admin wrote is theirs, and
+/// they would read which of their organizations answered. Without one they read the answer on their page.
+pub async fn tell_answer(
+    with: &With,
+    organization: OrganizationId,
+    member: MembershipId,
+    asked: AskedId,
+) -> Result<(), NotDone> {
+    if !with.mailer.has_server() {
+        return Ok(());
+    }
+    let now = OffsetDateTime::now_utc();
+    let answer = with.store.answer_to_tell(organization, member, asked, now);
+    let Some(answer) = answer.await.map_err(NotDone::silence)? else {
+        return Ok(());
+    };
+    let mail = answer_letter(&answer, &issuer(with).await?);
+    Ok(with.mailer.send(&mail).await?)
+}
+
+/// Without the reason of a no: that is on the page, in the admin's words.
+fn answer_letter(answer: &AnswerToTell, issuer: &str) -> Mail {
+    let hello = greeting(&answer.name);
+    let app = if could_be_a_link(&answer.app) {
+        "an app"
+    } else {
+        &answer.app
+    };
+    let (subject, says, press) = match answer.said {
+        Said::Yes => (
+            "You can open what you asked for",
+            "The answer is yes: it is open to you.",
+            "Open it from your apps",
+        ),
+        Said::No {
+            with_a_reason: true,
+        } => (
+            "The answer is no",
+            "The answer is no. The reason is with your apps, and so is the day from which you can ask again.",
+            "Read the reason",
+        ),
+        Said::No {
+            with_a_reason: false,
+        } => (
+            "The answer is no",
+            "The answer is no. The day from which you can ask again is with your apps.",
+            "See your apps",
+        ),
+    };
+    Mail {
+        to: answer.to.clone(),
+        subject: subject.to_owned(),
+        text: format!("{hello}\n\nYou asked for access to {app}. {says}"),
+        code: None,
+        link: Some((press.to_owned(), format!("{issuer}/apps"))),
+        good_until: None,
     }
 }
 
@@ -136,6 +201,36 @@ mod tests {
             },
             waiting,
         }
+    }
+
+    #[test]
+    fn whoever_asked_reads_the_answer_and_nothing_that_an_admin_wrote() {
+        let letter = |app: &str, said| {
+            let answer = AnswerToTell {
+                to: "sam@example.com".to_owned(),
+                name: "Sam".to_owned(),
+                app: app.to_owned(),
+                said,
+            };
+            answer_letter(&answer, "https://login.example.com")
+        };
+        let mail = letter("Payroll", Said::Yes);
+        assert_eq!(
+            mail.text,
+            "Hello Sam,\n\nYou asked for access to Payroll. The answer is yes: it is open to you."
+        );
+        let (_, link) = mail.link.unwrap();
+        assert_eq!(link, "https://login.example.com/apps");
+        for (with_a_reason, says) in [
+            (true, "The answer is no. The reason is with your apps,"),
+            (false, "The answer is no. The day from which"),
+        ] {
+            let mail = letter("Payroll", Said::No { with_a_reason });
+            assert!(mail.text.contains(says), "{}", mail.text);
+        }
+        let mail = letter("pay.example.com", Said::Yes);
+        assert!(!mail.text.contains("pay.example"), "{}", mail.text);
+        assert!(mail.text.contains("access to an app. "));
     }
 
     #[test]

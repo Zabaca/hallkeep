@@ -54,8 +54,8 @@ pub enum Risk {
     TakesFromMany,
     /// People of another organization cannot open an app any more. How many is not known here.
     TakesFromOthers,
-    /// Nobody can sign in to an app that more than [`MOST_LOSE_ACCESS`] people have, until something is
-    /// changed at the app too.
+    /// Nobody can sign in to an app that more than [`MOST_LOSE_ACCESS`] people have, or to any app that uses
+    /// SAML, until something is changed at the app too.
     StopsSignIn,
     /// Whoever opens an app is sent, signed in, to a host that it did not have before.
     SendsElsewhere,
@@ -169,6 +169,8 @@ impl Event {
                 address.then_some(Risk::ChangesWayIn)
             }
             Self::RecoveryStarted { .. } => Some(Risk::ChangesWayIn),
+            // Each app has the certificate, and not every one is known to have the next.
+            Self::SamlKeyActivated { .. } => Some(Risk::StopsSignIn),
             Self::OrganizationChanged { changes } => {
                 let shorter = |from: &str, to: &str| match (from.parse(), to.parse::<u32>()) {
                     (Ok(from), Ok(to)) => to < from,
@@ -243,7 +245,10 @@ impl Event {
             | Self::AccessDeclined { .. }
             | Self::ApprovalAsked { .. }
             | Self::ApprovalAnswered { .. }
-            | Self::AgentEnded { .. } => None,
+            | Self::AgentEnded { .. }
+            // Nothing is signed with either.
+            | Self::SamlKeyAdded { .. }
+            | Self::SamlKeyEnded { .. } => None,
         }
     }
 
@@ -1180,6 +1185,7 @@ mod tests {
             other => other,
         };
         let kept = "audit_kept_days";
+        let saml = crate::SamlKeyId::new();
         let (owner, admin) = (Role::Owner, Role::Admin);
         for (event, risk, needs) in [
             (given(owner), Some(Risk::MakesOwner), owner),
@@ -1222,6 +1228,19 @@ mod tests {
             (answered(false), None, admin),
             (mail, Some(Risk::ChangesMail), admin),
             (Event::MailSettingsRemoved, Some(Risk::ChangesMail), admin),
+            (Event::SamlKeyAdded { key: saml }, None, admin),
+            (
+                Event::SamlKeyActivated {
+                    key: saml,
+                    fingerprint: "AB:CD".to_owned(),
+                    expires_at: OffsetDateTime::UNIX_EPOCH,
+                    back: false,
+                    since: OffsetDateTime::UNIX_EPOCH,
+                },
+                Some(Risk::StopsSignIn),
+                admin,
+            ),
+            (Event::SamlKeyEnded { key: saml }, None, admin),
             (setting(kept, "90", "89"), Some(Risk::ShortensLog), owner),
             (setting(kept, "90", "90"), None, admin),
             (setting(kept, "90", "91"), None, admin),

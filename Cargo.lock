@@ -1354,6 +1354,7 @@ dependencies = [
  "hallkeep-keys",
  "hallkeep-mcp",
  "hallkeep-oidc",
+ "hallkeep-saml-sign-in",
  "hallkeep-signin",
  "hallkeep-store",
  "hyper",
@@ -1549,6 +1550,18 @@ dependencies = [
  "thiserror 2.0.24",
  "time",
  "zeroize",
+]
+
+[[package]]
+name = "hallkeep-saml-sign-in"
+version = "0.0.0"
+dependencies = [
+ "base64 0.23.1",
+ "hallkeep-core",
+ "hallkeep-keys",
+ "hallkeep-saml",
+ "thiserror 2.0.24",
+ "time",
 ]
 
 [[package]]
