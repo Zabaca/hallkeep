@@ -13,6 +13,8 @@ export interface Row extends Named {
   id: string;
   meta?: string | undefined;
   state?: State | undefined;
+  /** What is not there any more: its mark is not in the colour of those that are. */
+  gone?: boolean | undefined;
 }
 
 export const StateText = ({ tone, text }: State) => (
@@ -42,7 +44,7 @@ export const RuledList = ({
         {rows.map((row) => {
           const inside = (
             <>
-              <span className="row-name">
+              <span className={row.gone === true ? "row-name gone" : "row-name"}>
                 <Name kind={row.kind} name={row.name} />
               </span>
               {row.meta !== undefined && <span className="row-meta">{row.meta}</span>}
