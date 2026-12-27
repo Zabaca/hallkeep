@@ -2,7 +2,7 @@
 //! without the lie signs somebody in, so what is refused is the lie.
 
 use aws_lc_rs::signature::KeyPair;
-use hallkeep_outside::{Asked, Fault, LONGEST_ANSWER, Login, NotSent, OnlyWith};
+use hallkeep_outside::{Asked, Fault, LONGEST_ANSWER, Login, MOST_KEYS, NotSent, OnlyWith};
 use serde_json::{Value, json};
 use time::Duration;
 
@@ -184,6 +184,11 @@ async fn what_a_server_says_of_itself_is_held_against_where_it_was_asked() {
             "3: wants a signed request",
             |fake| fake.document["require_signed_request_object"] = json!(true),
             Fault::CannotDo,
+        ),
+        (
+            "away",
+            |fake| instead(fake, DOCUMENT, 503, String::new()),
+            Fault::NoAnswer,
         ),
         (
             "no document",
@@ -555,6 +560,25 @@ async fn only_what_the_servers_own_key_signed_is_believed() {
             Fault::NotSigned,
         ),
         (
+            "a curve that it calls another",
+            |fake| {
+                fake.signs = Signs::OfACurve(&OF_A_CURVE);
+                fake.header["alg"] = json!("ES256");
+                fake.keys["keys"] = json!([shown_of_a_curve(&OF_A_CURVE, "P-384", "first")]);
+            },
+            Fault::NotSigned,
+        ),
+        (
+            "a curve's key for another algorithm",
+            |fake| {
+                fake.signs = Signs::OfACurve(&OF_A_CURVE);
+                fake.header["alg"] = json!("ES256");
+                fake.keys["keys"] = json!([shown_of_a_curve(&OF_A_CURVE, "P-256", "first")]);
+                fake.keys["keys"][0]["alg"] = json!("ES384");
+            },
+            Fault::NotSigned,
+        ),
+        (
             "a curve by another name",
             |fake| {
                 fake.signs = Signs::OfACurve(&OF_ANOTHER_CURVE);
@@ -752,6 +776,9 @@ async fn a_token_is_of_now() {
         ("a minute ahead, from then on", |fake| {
             fake.claims["nbf"] = json!(seconds(NOW) + 60)
         }),
+        ("signed in a minute ahead", |fake| {
+            fake.claims["auth_time"] = json!(seconds(NOW) + 60);
+        }),
         ("a fraction", |fake| {
             fake.claims["exp"] = json!(seconds(NOW) as f64 + 0.5)
         }),
@@ -867,6 +894,11 @@ async fn somebody_has_one_id_that_can_be_kept() {
             Fault::Unreadable,
         ),
         (
+            "an access token without an end",
+            |fake| fake.exchanged.1["access_token"] = json!("a".repeat(16 * 1024 + 1)),
+            Fault::Unreadable,
+        ),
+        (
             "a line's end in the access token",
             |fake| fake.exchanged.1["access_token"] = json!("a\r\nHost: b"),
             Fault::Unreadable,
@@ -948,6 +980,57 @@ async fn more_about_the_person_is_about_the_same_one_or_ends_it() {
     let said = silent.signs_in(&Fake::login(), nothing()).await.unwrap();
     let claims = said.claims().unwrap();
     assert!(claims.name.is_none() && claims.addresses.is_empty());
+}
+
+/// The server is asked for more only when something is missing, and what is signed goes first.
+#[tokio::test]
+async fn more_is_asked_only_for_what_the_token_has_not() {
+    for (missing, name, address, asked) in [
+        (&[][..], "Robin Vega", "robin@example.com", 0),
+        (&["name"], "Robin of userinfo", "robin@example.com", 1),
+        (&["email"], "Robin Vega", "robin@elsewhere.example", 1),
+        (
+            &["name", "email"],
+            "Robin of userinfo",
+            "robin@elsewhere.example",
+            1,
+        ),
+    ] {
+        let mut fake = Fake::honest();
+        for name in missing {
+            fake.claims[name] = Value::Null;
+        }
+        let said = fake.signs_in(&Fake::login(), nothing()).await.unwrap();
+        let claims = said.claims().unwrap();
+        assert_eq!(claims.name.as_ref().unwrap().as_they_say(), name);
+        assert_eq!(claims.addresses[0].as_they_say().address, address);
+        let went = fake.was_asked();
+        let more = went.iter().filter(|path| *path == "/userinfo").count();
+        assert_eq!(more, asked, "{missing:?}");
+    }
+    // What is no name to show is none.
+    let mut fake = Fake::honest();
+    fake.claims["name"] = json!("Robin\u{1b}[2J");
+    fake.claims["email"] = json!("a".repeat(321));
+    let said = fake.signs_in(&Fake::login(), nothing()).await.unwrap();
+    let address = said.claims().unwrap().addresses[0].as_they_say();
+    assert_eq!(address.address, "robin@elsewhere.example");
+}
+
+#[tokio::test]
+async fn how_somebody_signed_in_there_is_told_as_their_word() {
+    let mut fake = Fake::honest();
+    fake.claims["acr"] = json!("two");
+    fake.claims["amr"] = json!(["pwd", 7, "mfa"]);
+    let said = fake.signs_in(&Fake::login(), nothing()).await.unwrap();
+    assert_eq!(said.how().level.as_ref().unwrap().as_they_say(), "two");
+    let methods: Vec<_> = said
+        .how()
+        .methods
+        .iter()
+        .map(|one| one.as_they_say())
+        .collect();
+    assert_eq!(methods, ["pwd", "mfa"]);
 }
 
 /// Lie 20.
@@ -1039,6 +1122,26 @@ async fn what_an_honest_server_may_do_is_taken() {
             fake.header["alg"] = json!("ES256");
             fake.keys["keys"] = json!([shown_of_a_curve(&OF_A_CURVE, "P-256", "first")]);
         }),
+        ("a curve's key that says its algorithm", |fake| {
+            fake.signs = Signs::OfACurve(&OF_A_CURVE);
+            fake.header["alg"] = json!("ES256");
+            fake.keys["keys"] = json!([shown_of_a_curve(&OF_A_CURVE, "P-256", "first")]);
+            fake.keys["keys"][0]["alg"] = json!("ES256");
+        }),
+        ("PS256 by a key that says so", |fake| {
+            fake.signs = Signs::PS256;
+            fake.header["alg"] = json!("PS256");
+            fake.keys["keys"][0]["alg"] = json!("PS256");
+        }),
+        ("as many keys as are read", |fake| {
+            let keys = fake.keys["keys"].as_array_mut().unwrap();
+            keys.resize(MOST_KEYS, json!({ "kty": "something new" }));
+        }),
+        ("an access token as long as can be", |fake| {
+            fake.document["userinfo_endpoint"] = Value::Null;
+            fake.claims["at_hash"] = Value::Null;
+            fake.exchanged.1["access_token"] = json!("a".repeat(16 * 1024));
+        }),
         ("a key that does not say its algorithm", |fake| {
             fake.keys["keys"][0]["alg"] = Value::Null
         }),
@@ -1063,6 +1166,11 @@ async fn what_an_honest_server_may_do_is_taken() {
         }),
         ("no name for itself, and it says so", |fake| {
             fake.document["authorization_response_iss_parameter_supported"] = json!(false)
+        }),
+        ("an answer as long as is read", |fake| {
+            let document = fake.document.to_string();
+            let room = LONGEST_ANSWER - document.len();
+            instead(fake, DOCUMENT, 200, document + &" ".repeat(room));
         }),
         ("no more than the token has", |fake| {
             fake.document["userinfo_endpoint"] = Value::Null

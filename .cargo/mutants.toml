@@ -11,6 +11,7 @@ examine_globs = [
     "crates/hallkeep/src/ready.rs",
     "crates/keys/**",
     "crates/oidc/**",
+    "crates/outside/**",
     "crates/saml/**",
     "crates/signin/**",
     "crates/store/**",

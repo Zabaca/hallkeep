@@ -145,12 +145,18 @@ impl<'de> Visitor<'de> for Level {
 
 #[cfg(test)]
 mod tests {
+    use serde::de::Expected;
+    use serde_json::json;
+
     use super::*;
 
     #[test]
     fn a_name_that_is_there_twice_does_not_read_at_any_depth() {
         let good = Object::read(br#"{"a": [1, -2, 1.5, true, null, {"b": "c"}], "d": {"a": 1}}"#);
-        assert_eq!(good.unwrap().list("a").unwrap().len(), 6);
+        let good = good.unwrap();
+        let expected = json!([1, -2, 1.5, true, null, {"b": "c"}]);
+        assert_eq!(good.list("a").unwrap(), expected.as_array().unwrap());
+        assert!(good.get("d").is_some());
         for twice in [
             r#"{"sub": "one", "sub": "two"}"#,
             r#"{"sub": "one", "s\u0075b": "one"}"#,
@@ -164,6 +170,8 @@ mod tests {
         assert!(list(br#"[1] 2"#).is_none());
         assert!(list(br#"{"a": 1}"#).is_none());
         assert!(Object::read(b"[1]").is_none());
+        let wanted: &dyn Expected = &Level(0);
+        assert_eq!(wanted.to_string(), "JSON with each name once");
         assert!(Object::read(br#"{"a": 1} 2"#).is_none());
     }
 

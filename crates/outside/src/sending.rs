@@ -188,5 +188,11 @@ mod tests {
         );
         assert_eq!(request(ShownBy::Nothing).authorization(), None);
         assert_eq!(format!("{us:?} {person:?}"), "Post /token Post /token");
+        let answer = Answer {
+            status: 200,
+            body: Zeroizing::new(b"their-token".to_vec()),
+        };
+        let shown = format!("{answer:?} {:?}", Secret::new("a"));
+        assert_eq!(shown, "Answer 200 Secret");
     }
 }

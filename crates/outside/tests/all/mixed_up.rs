@@ -279,13 +279,24 @@ async fn nothing_of_a_sign_in_is_in_a_log() {
     let kept = trip.begun.text().unwrap();
     let returned = Returned::read(&trip.query()).unwrap();
     let mut shown = format!("{login:?} {:?} {returned:?} {:?}", trip.begun, trip.server);
+    let names = "Login https://login.example.com/of/northwind Begun Returned";
+    assert!(shown.starts_with(names), "{shown}");
+    assert!(shown.contains("Key [Rs256]"), "{shown}");
     let begun = Begun::read(&kept).unwrap();
     let back = begun
         .back(returned, &login, &trip.server, BROWSER, NOW)
         .unwrap();
-    shown += &format!("{back:?} {BROWSER:?}");
+    let coming = format!("{back:?} {BROWSER:?}");
+    assert_eq!(
+        coming,
+        "Back from https://login.example.com/of/northwind Browser"
+    );
+    shown += &coming;
     let said = fake.signs_in(&login, nothing()).await.unwrap();
-    shown += &format!("{said:?}");
+    let said = format!("{said:?}");
+    assert!(said.contains("Outsider of https://login.example.com/of/northwind"));
+    assert!(said.contains("name: Some(Claimed)"), "{said}");
+    shown += &said;
     let sent = trip.address.query_pairs();
     let secrets = sent.filter(|(name, _)| ["state", "nonce", "code_challenge"].contains(&&**name));
     let mut secrets: Vec<String> = secrets.map(|(_, value)| value.into_owned()).collect();
@@ -295,6 +306,16 @@ async fn nothing_of_a_sign_in_is_in_a_log() {
         assert!(!shown.contains(&secret), "{secret} is in {shown}");
     }
     assert!(Begun::read("{}").is_err() && Begun::read("").is_err());
+}
+
+#[test]
+fn as_much_is_read_of_what_came_back_as_there_may_be() {
+    let query = |length: usize| {
+        let begins = "state=a&code=";
+        begins.to_owned() + &"b".repeat(length - begins.len())
+    };
+    assert!(Returned::read(&query(8192)).is_ok());
+    assert_eq!(Returned::read(&query(8193)).err(), Some(Fault::TooMuch));
 }
 
 #[test]
