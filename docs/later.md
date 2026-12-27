@@ -67,6 +67,9 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Letters to admins that are on their way when a copy stops go out again, up to ten for each copy at each update; invitations probably too | Somebody gets the same letter twice. The clock's letters are written down at the end, these are not | PR 92 |
 | With `HALLKEEP_LETTERS_AT_ONCE=2` and a mail server that takes 3 to 4 s a letter, a second try can wait about two minutes in a flood | Slow, and nothing is lost | PR 92 |
 | "Only these apps" on the pages of agents offers the first page of apps, with no way to the rest | Whoever has more than 200 apps narrows a key by the command line | PR 103 |
+| Beside an agent's key for some apps, one whose maker is only a helper by now can still start a recovery, and "What it may do" does not say so; the line of that key does | A recovery waits for a person where approval is on | PR 103 |
+| Whoever is signed in and signs in again in the same browser with a password keeps the old line under "How you sign in" ("Signed in with a passkey on ...") | The password is added to the session that is there. With a passkey the line is new | PR 95 |
+| Turning off the address in the ID token does not reach an app that somebody is signed in to until that sign-in ends | It is said at the setting. The same holds for groups | PR 104 |
 | **Tests** | | |
 | `whoever_comes_back_begins_with_nothing...` finds two clocks put back in only 2 of 20 runs, since both often fall in the same microsecond (83) | Low: a failure would only hide an address that was shown | Have the test set the two times apart by hand |
 | The browser test "turning off, removing and a new secret" was red once in a full local run, and green 16 times of 16 alone | Cause not found; read the trace if CI shows it | PR 84 |
