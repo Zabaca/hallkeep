@@ -1,19 +1,19 @@
 {% extends "door.html" %}
 {% block script %}{% endblock %}
 {% block title %}Is this address yours?{% endblock %}
-{% block question %}Is <span class="address">{{ address }}</span> yours?{% endblock %}
-{% block more %}<p class="lede">{{ organization }} shows it as your address.</p>{% endblock %}
+{% block question %}Is this address yours?{% endblock %}
+{% block more %}<p class="lede"><b class="address">{{ address }}</b></p>{% endblock %}
 {% block note %}If it is not yours, tell an admin of {{ organization }}.{% endblock %}
 {% block answer %}
-<p class="big">{% if let Some(app) = app %}{{ app }} asks for your address. {% endif %}If it is yours, the apps that you open through {{ organization }} are told it from now on.</p>
-{% match says_so %}{% when SaysSo::AtOnce %}{% when SaysSo::ByCode %}<p>A code that is sent there shows that it is yours.</p>
-{% when SaysSo::SignsInFirst(_) %}<p>To say so, sign in again first, so that it is surely you. You come back to this page.</p>
-{% when SaysSo::NeedsHelp %}<p>To say so takes two things that show it is you, and you have only one of them here. Ask an admin of {{ organization }} to start a recovery for you.</p>
-{% when SaysSo::ByTheOperator %}<p>That has to be shown first, and this Hallkeep sends no mail for it. Whoever runs it can vouch that the address is yours. Then come back here.</p>
+<p class="big">{{ organization }} shows it as yours{% if let Some(app) = app %}, and {{ app }} asks for it{% endif %}. Say that it is, and the apps that you open through {{ organization }} are told it from now on.</p>
+{% match says_so %}{% when SaysSo::AtOnce %}{% when SaysSo::ByCode %}<p class="asked">A code that is sent there shows that it is yours.</p>
+{% when SaysSo::SignsInFirst(_) %}<p class="asked">To say so, sign in again first, so that it is surely you. You come back to this page.</p>
+{% when SaysSo::NeedsHelp %}<p class="asked">To say so takes two things that show it is you, and you have only one of them here. Ask an admin of {{ organization }} to start a recovery for you.</p>
+{% when SaysSo::ByTheOperator %}<p class="asked">That has to be shown first, and this Hallkeep sends no mail for it. Whoever runs it can vouch that the address is yours. Then come back here.</p>
 {% endmatch %}<div class="stack">
 {% if let Some(button) = says_so.button() %}<form method="post" action="{{ frame.issuer }}/address"><input type="hidden" name="form" value="{{ frame.form }}">{% include "going.html" %}<input type="hidden" name="address" value="{{ address }}"><button class="b yes">{{ button }}</button></form>
 {% else if let SaysSo::SignsInFirst(to) = says_so %}<a class="b yes" href="{{ to }}">Sign in again</a>
 {% endif %}<a class="b" href="{{ without }}">Not now</a>
 </div>
-{% if let Some(app) = app %}<p>Without it {{ app }} is told no address. Some apps let nobody in then.</p>
+{% if let Some(app) = app %}<p class="other">Without it {{ app }} is told no address. Some apps let nobody in then.</p>
 {% endif %}{% endblock %}

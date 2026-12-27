@@ -50,6 +50,14 @@ export interface MadeSecret {
   done: () => void;
   /** What is needed along with it, and shown only as long as it is. */
   beside?: ReactNode;
+  /** What is shown first and large in place of the bare secret, which it holds. */
+  first?: SecretFirst | undefined;
+}
+
+export interface SecretFirst {
+  heading: string;
+  value: string;
+  what: string;
 }
 
 const useDraft = (name: string) => {
@@ -188,6 +196,7 @@ export const useAdding = <T extends Fields, Made>({
     another: (made: Made) => Promise<Made>;
     /** What else is needed to use it, such as where to send it. */
     beside?: (made: Made) => ReactNode;
+    first?: (made: Made) => SecretFirst | undefined;
   };
 }): Saving<T> => {
   const organization = useOrganization();
@@ -254,6 +263,7 @@ export const useAdding = <T extends Fields, Made>({
             },
             done: () => onMade(made.it),
             beside: secret.beside?.(made.it),
+            first: secret.first?.(made.it),
           },
   };
 };

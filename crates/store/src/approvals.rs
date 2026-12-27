@@ -844,7 +844,6 @@ impl Tx<InOrganization> {
         // By an old count it would go through all that it found for each of them.
         self.loops(false).await?;
         let rows: Vec<CameRow> = sqlx::query_as(
-            concat!(
             "WITH joined AS (
                 SELECT DISTINCT ON (l.details #>> '{member,id}') l.details #>> '{member,id}' AS member,
                     l.details ->> 'invitation' AS invitation, l.at
@@ -884,8 +883,7 @@ impl Tx<InOrganization> {
             FROM memberships m
             LEFT JOIN joined j ON j.member = m.id::text
             LEFT JOIN invited i ON i.invitation = j.invitation
-            WHERE m.organization_id = $1 AND m.id = ANY($2)"
-            ),
+            WHERE m.organization_id = $1 AND m.id = ANY($2)",
         )
         .bind(self.organization())
         .bind(&people)

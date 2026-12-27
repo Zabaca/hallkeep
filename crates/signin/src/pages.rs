@@ -65,6 +65,16 @@ pub fn show_as(status: StatusCode, page: &impl Template) -> Result<Response, Pro
     Ok(response)
 }
 
+/// Between a form and the app that it leads to.
+#[derive(Template)]
+#[template(path = "going_on.html")]
+pub struct GoingOnPage {
+    pub frame: Frame,
+    /// The app's title.
+    pub app: String,
+    pub to: String,
+}
+
 #[derive(Template)]
 #[template(path = "setup.html")]
 pub struct SetupPage {

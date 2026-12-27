@@ -12,7 +12,7 @@ use crate::means::code::code_to_show;
 use crate::means::own::{NotFresh, Said, change, who_is_fresh};
 use crate::pages::{AddressPage, Frame, SaysSo, show};
 use crate::problem::Problem;
-use crate::sign_in::{Asked, Own, onward};
+use crate::sign_in::{Asked, Onward, Own, onward};
 use crate::site::Here;
 use crate::steps::Posted;
 use crate::{App, Storage};
@@ -52,7 +52,7 @@ async fn session_of_their_own<S: Storage>(
     }))
 }
 
-/// Where they go on to when there is nothing to ask.
+/// Where they go on to when there is nothing to ask. They can come here from a form that they signed in with.
 async fn onwards<S: Storage>(
     app: &App<S>,
     here: &Here,
@@ -61,9 +61,9 @@ async fn onwards<S: Storage>(
     let to = if asked.is_on_the_way() {
         app.goes_to(here, asked).await?
     } else {
-        here.link("/apps")
+        Onward::here(here.link("/apps"))
     };
-    Ok(Redirect::to(&to).into_response())
+    to.answer(here)
 }
 
 pub async fn page<S: Storage>(
@@ -138,5 +138,5 @@ pub async fn yes<S: Storage>(
     let address = one.address;
     change(&app, &full, &MeansChange::SayAddress { address, to }).await?;
     let to = Said::AddressShown.then_on(&app, &here, &asked).await?;
-    Ok(Redirect::to(&to).into_response())
+    to.answer(&here)
 }

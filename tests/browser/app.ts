@@ -37,6 +37,8 @@ export class App {
   deaf = false;
   /** While true it knows of people only what the ID token says, and never asks userinfo. */
   asksNothing = false;
+  /** What it was told of the last who signed in, when it asked. */
+  told: Record<string, unknown> = {};
   /** Of the last who signed in. */
   private idToken = "";
   private refreshToken = "";
@@ -179,6 +181,7 @@ export class App {
     const headers = { authorization: `Bearer ${access_token}` };
     const told = await (await fetch(userinfo_endpoint, { headers })).json();
     if (told.sub !== claims.sub) throw new Error("someone else's userinfo");
+    this.told = told;
     return `Hello ${told.name}, on the ${state.split(".")[0]} page.`;
   }
 

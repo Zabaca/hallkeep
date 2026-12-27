@@ -17,7 +17,7 @@ use crate::means::{GONE, LAST_WAY_IN, NOT_ENOUGH, TAKEN};
 use crate::pages::{Frame, WaysInPage, show};
 use crate::problem::{Problem, WrongField};
 use crate::setup::typed_title;
-use crate::sign_in::{Asked, Own};
+use crate::sign_in::{Asked, Onward, Own};
 use crate::site::{Here, Part};
 use crate::steps::{Nothing, Posted};
 use crate::when::day;
@@ -236,11 +236,11 @@ impl Said {
         app: &App<S>,
         here: &Here,
         asked: &Asked,
-    ) -> Result<String, Problem> {
+    ) -> Result<Onward, Problem> {
         if asked.is_on_the_way() {
             app.goes_to(here, asked).await
         } else {
-            Ok(self.page(here))
+            Ok(Onward::here(self.page(here)))
         }
     }
 }

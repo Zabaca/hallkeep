@@ -289,5 +289,5 @@ pub async fn verified<S: Storage>(
     let shown = MeansChange::VerifyAddress { address, to };
     change(&app, &full, &shown).await?;
     let to = Said::AddressShown.then_on(&app, &here, &asked).await?;
-    Ok(Redirect::to(&to).into_response())
+    to.answer(&here)
 }

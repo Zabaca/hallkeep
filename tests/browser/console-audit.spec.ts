@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { beside, held, listTitle, northwind, pictures, title } from "./console.ts";
+import { ask, beside, held, listTitle, northwind, pictures, title } from "./console.ts";
 import { expect, test } from "./hallkeep.ts";
 
 /** With SHOTS=1, what is on the screen now at both widths, light and dark, held to the rules. */
@@ -145,6 +145,23 @@ pictures(async ({ look, groups }) => {
   await look("audit-filtered", `/audit-log?about=group.${groups.get("front-desk")}`);
 });
 
+test("a word of a line finds the lines of its kind", async ({ hallkeep, device: _, page }) => {
+  const { home, people } = await northwind(hallkeep, page);
+  await ask(page, hallkeep, "POST", `/people/${people.get("Ana Duarte")}/roles`, { role: "admin" });
+  await page.goto(`${home}/audit-log`);
+  const find = page.getByLabel("Find in the log");
+  const offers = page.getByRole("list", { name: "What can be looked for" });
+  // "gave Ana Duarte the role admin": no kind is called so.
+  await find.fill("admin");
+  await offers.getByRole("button", { name: "roles given" }).click();
+  await expect(page.locator(".entries")).toContainText("the role admin");
+  // Of a kind that is only told, too.
+  await page.getByRole("button", { name: "Remove the filter roles given" }).click();
+  await find.fill("approved");
+  await offers.getByRole("button", { name: "A yes or no was given" }).click();
+  await expect(page).toHaveURL(/what=approval_answered/);
+});
+
 test("two words name who and what, and what names nothing shows nothing", async ({
   hallkeep,
   device: _,
@@ -156,7 +173,7 @@ test("two words name who and what, and what names nothing shows nothing", async 
   const entries = page.locator(".entries");
   await expect(entries).toBeVisible();
   await find.fill("qqq zzz");
-  await expect(page.getByText("Nothing here is called that.")).toBeVisible();
+  await expect(page.getByText("The lines themselves are not searched.")).toBeVisible();
   await expect(entries).toHaveCount(0);
   await find.fill("Ana Grafana");
   // What names both stands first, and what one did to the other after it.

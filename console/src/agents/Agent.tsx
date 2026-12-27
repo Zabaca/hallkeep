@@ -13,7 +13,9 @@ import { inReach } from "../people/roles.ts";
 import { words } from "./Agent.words.ts";
 import { AppList } from "./AppList.tsx";
 import { words as area } from "./area.words.ts";
-import { doing, endsSoon, type Key, lessened, mostOf } from "./does.ts";
+import { doing, endsSoon, type Key, lessened, mostOf, sameReach, working } from "./does.ts";
+import { madeInPlace } from "./keys.ts";
+import { whenUsed } from "./used.ts";
 import "./agents.css";
 
 type Shown = Answer<"get", "/agents/{agent}">;
@@ -34,6 +36,7 @@ export default function Agent({ id }: { id: string }) {
     >
       {(it) => (
         <>
+          {it.ended_at === null && <Older agent={it} />}
           <Did id={it.id} />
           {it.ended_at === null ? <Live agent={it} /> : <Over at={it.ended_at} />}
         </>
@@ -43,6 +46,62 @@ export default function Agent({ id }: { id: string }) {
 }
 
 const ownKeys = (of: Shown): Key[] => of.keys.filter((key) => key.agent.id === of.id);
+
+/** Nobody changes an agent whose role is above their own, such as an owner's when they are no owner. */
+const useMayChange = (agent: Shown): boolean => {
+  const organization = useOrganization();
+  return organization.may("manage_agents") && inReach(organization.role, [agent.role]);
+};
+
+/** The keys that were made with these, for other agents: they go on when one of these is ended. */
+const madeMore = (agent: Shown): boolean => agent.keys.length > ownKeys(agent).length;
+
+/**
+ * The keys that the newest one was made to take the place of and that still work, with the way to end
+ * them. Whoever has just made a new one, for a key that leaked as for any, sees this first and need not
+ * know where keys are.
+ */
+const Older = ({ agent }: { agent: Shown }) => {
+  const api = useApi();
+  const may = useMayChange(agent);
+  const [newest, ...rest] = working(ownKeys(agent));
+  if (!may || newest === undefined) return null;
+  const older = madeInPlace.has(newest.id) ? rest : rest.filter((key) => sameReach(key, newest));
+  const [one] = older;
+  if (one === undefined) return null;
+  const n = older.length;
+  const when = inASentence(one.created_at);
+  return (
+    <Section title={words.old.title(n)}>
+      <p>{words.old.next(agent.name, n)}</p>
+      {older.map((key) => (
+        <p key={key.id} className="soft">
+          {words.old.which(
+            inASentence(key.created_at),
+            key.last_used_at === null ? null : whenUsed(key.last_used_at),
+          )}
+        </p>
+      ))}
+      <div className="buttons">
+        <Confirm
+          trigger={words.old.end(n)}
+          title={n === 1 ? words.endKey.ask(when, false) : words.old.ask(n)}
+          lost={[n === 1 ? words.endKey.stops : words.old.stops]}
+          note={madeMore(agent) ? words.endKey.others : undefined}
+          no={words.old.no(n)}
+          yes={{
+            label: words.old.yes(n),
+            busyLabel: words.endKey.busy,
+            action: async () => {
+              for (const key of older) await api.remove("/keys/{key}", { key: key.id });
+              await readAgain();
+            },
+          }}
+        />
+      </div>
+    </Section>
+  );
+};
 
 const Did = ({ id }: { id: string }) =>
   useOrganization().may("read_audit_log") ? <Lately id={id} /> : null;
@@ -79,13 +138,23 @@ const Over = ({ at }: { at: string }) => {
 
 const Live = ({ agent }: { agent: Shown }) => {
   const organization = useOrganization();
-  // Nobody changes an agent whose role is above their own, such as an owner's when they are no owner.
   const manages = organization.may("manage_agents");
-  const may = manages && inReach(organization.role, [agent.role]);
+  const may = useMayChange(agent);
   const own = ownKeys(agent);
   const most = mostOf(own);
-  // Keys of others that were made with these: they go on when one of these is ended.
-  const made = agent.keys.length > own.length;
+  const made = madeMore(agent);
+  const works = working(own);
+  const several = works.length > 1;
+  const newest = several ? works[0] : undefined;
+  const keys = (
+    <ul className="keys">
+      {own.map((key) => (
+        <li key={key.id}>
+          <OneKey of={key} may={may} made={made} newest={key.id === newest?.id} />
+        </li>
+      ))}
+    </ul>
+  );
   return (
     <>
       <Section title={words.may}>
@@ -93,17 +162,19 @@ const Live = ({ agent }: { agent: Shown }) => {
         <Health own={own} most={most} />
         {!may && <p className="soft">{manages ? words.above : words.only}</p>}
         {may && <NewKeyButton id={agent.id} />}
-        {own.length > 0 && (
-          <Advanced count={own.length} holds={words.held(own.length)}>
+        {/* More than one that works is nothing to fold away. */}
+        {several ? (
+          <>
             <h3>{words.keys}</h3>
-            <ul className="keys">
-              {own.map((key) => (
-                <li key={key.id}>
-                  <OneKey of={key} may={may} made={made} />
-                </li>
-              ))}
-            </ul>
-          </Advanced>
+            {keys}
+          </>
+        ) : (
+          own.length > 0 && (
+            <Advanced count={own.length} holds={words.held(own.length)}>
+              <h3>{words.keys}</h3>
+              {keys}
+            </Advanced>
+          )
         )}
       </Section>
       {may && <End agent={agent} />}
@@ -199,36 +270,44 @@ const Health = ({ own, most }: { own: readonly Key[]; most: Key | undefined }) =
       </>
     );
   }
-  const date = theDate(most.expires_at);
-  const working = own.filter((key) => key.does !== null).length;
+  const works = working(own);
+  const count = works.length;
+  // With several, each has its date in the list, and the newest is the one that is meant to stay.
+  const last = count > 1 ? (works[0] ?? most) : most;
+  const date = theDate(last.expires_at);
   return (
     <>
-      <p>{used === undefined ? words.never : words.used(inASentence(used))}</p>
-      <p>
-        {working > 1
-          ? words.several(working, date)
-          : endsSoon(most.expires_at)
-            ? words.soon(date)
-            : words.ends(date)}
-      </p>
+      <p>{used === undefined ? words.never : words.used(whenUsed(used))}</p>
+      {count > 1 && <p>{words.several(count)}</p>}
+      {count === 1 && !endsSoon(last.expires_at) && <p>{words.ends(date)}</p>}
+      {endsSoon(last.expires_at) && <p>{count > 1 ? words.newestSoon(date) : words.soon(date)}</p>}
     </>
   );
 };
 
-const OneKey = ({ of, may, made }: { of: Key; may: boolean; made: boolean }) => {
+const OneKey = ({
+  of,
+  may,
+  made,
+  newest,
+}: {
+  of: Key;
+  may: boolean;
+  made: boolean;
+  newest: boolean;
+}) => {
   const api = useApi();
+  const when = inASentence(of.created_at);
   const line = [
     area.short[doing(of)],
     words.keyLine.ends(theDate(of.expires_at)),
-    of.last_used_at === null
-      ? words.keyLine.never
-      : words.keyLine.used(inASentence(of.last_used_at)),
+    of.last_used_at === null ? words.keyLine.never : words.keyLine.used(whenUsed(of.last_used_at)),
   ].join(" · ");
   const narrows = !of.read_only && of.role !== "auditor";
   return (
     <div className="stack-tight">
       <div>
-        <p>{words.key(theDate(of.created_at))}</p>
+        <p>{words.key(when, newest)}</p>
         <p className="soft">{line}</p>
         {of.made_by.name === null ? (
           <p className="soft">{words.keyLine.operator}</p>
@@ -250,7 +329,7 @@ const OneKey = ({ of, may, made }: { of: Key; may: boolean; made: boolean }) => 
         <div className="buttons">
           <Confirm
             trigger={words.endKey.trigger}
-            title={words.endKey.ask}
+            title={words.endKey.ask(when, newest)}
             lost={[words.endKey.stops]}
             note={made ? words.endKey.others : undefined}
             no={words.endKey.no}
