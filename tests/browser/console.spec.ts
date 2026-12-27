@@ -695,7 +695,7 @@ test("whoever leaves while a screen loads gets where they were going", async ({
   page.on("request", (one) => {
     if (one.isNavigationRequest()) loads.push(new URL(one.url()).pathname);
   });
-  await page.getByRole("link", { name: "Groups", exact: true }).click();
+  await toGroups(page);
   await isHeld(part);
   const left = leaves();
   await isHeld(apps);
