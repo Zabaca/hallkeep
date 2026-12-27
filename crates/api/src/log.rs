@@ -591,6 +591,10 @@ pub fn did(event: &Event) -> String {
         Event::SigningKeyActivated { .. } => "began to sign with another signing key".to_owned(),
         Event::SigningKeyRetired { .. } => "stopped signing with a signing key".to_owned(),
         Event::SigningKeyRemoved { .. } => "removed a signing key".to_owned(),
+        // 32b
+        Event::SamlKeyAdded { .. } => "added a key for SAML".to_owned(),
+        Event::SamlKeyActivated { .. } => "began to sign with another key for SAML".to_owned(),
+        Event::SamlKeyEnded { .. } => "ended a key for SAML".to_owned(),
         // 10b
         Event::TriesRefused {
             what,

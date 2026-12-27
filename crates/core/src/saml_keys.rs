@@ -1,0 +1,247 @@
+//! What an organization signs its SAML answers with (ticket 32).
+//!
+//! Every app that signs people in by SAML knows the organization's login by an id and a certificate, and
+//! somebody typed both into it. So the id never changes, and a certificate is changed in three steps that
+//! an admin takes when they like: another key is made ready beside the one that signs, the apps are told
+//! of its certificate, and then it signs. The one before stays beside it, so that there is a way back,
+//! until somebody ends it.
+
+use std::fmt;
+use std::future::Future;
+
+use time::{Duration, OffsetDateTime};
+
+use crate::{Acting, OrganizationId, SamlKeyId, Storage};
+
+/// So long before a certificate ends, somebody is told. Each app has to be told of the next one by hand.
+pub const SAML_KEY_TOLD_AHEAD: Duration = Duration::days(60);
+
+/// What a key is for at this moment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SamlKeyState {
+    /// It signs.
+    Active,
+    /// It has signed nothing yet.
+    Next,
+    /// It signed before, and can again.
+    Former,
+}
+
+/// The public half of a key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SamlKey {
+    pub id: SamlKeyId,
+    pub state: SamlKeyState,
+    /// When it entered its state.
+    pub since: OffsetDateTime,
+    /// As DER.
+    pub certificate: Vec<u8>,
+    /// The last second that the certificate counts.
+    pub ends_at: OffsetDateTime,
+}
+
+/// The private half, sealed with the key ring for this organization and this key alone.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SealedSamlKey(pub Vec<u8>);
+
+impl fmt::Debug for SealedSamlKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SealedSamlKey")
+    }
+}
+
+/// What apps know an organization's login by, all of it from one moment. The store puts it together from
+/// one organization's rows, and nobody can exchange a part of it afterwards.
+///
+/// ```compile_fail,E0451
+/// # use hallkeep_core::SamlKeys;
+/// fn with_the_id_of_another(own: SamlKeys, other: SamlKeys) -> SamlKeys {
+///     SamlKeys { id: other.id().to_owned(), ..own }
+/// }
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SamlKeys {
+    organization: OrganizationId,
+    id: String,
+    active: SamlKey,
+    beside: Option<SamlKey>,
+}
+
+impl SamlKeys {
+    /// `origin` is the installation's. The id is made from the organization, for which the private half is
+    /// sealed as well: with another organization's id, it does not open.
+    pub fn new(
+        origin: &str,
+        organization: OrganizationId,
+        active: SamlKey,
+        beside: Option<SamlKey>,
+    ) -> Self {
+        Self {
+            organization,
+            id: format!("{origin}/saml/{organization}"),
+            active,
+            beside,
+        }
+    }
+
+    pub fn organization(&self) -> OrganizationId {
+        self.organization
+    }
+
+    /// What SAML calls the entity id. It is an address with nothing in it that an admin can change.
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// The one that signs.
+    pub fn active(&self) -> &SamlKey {
+        &self.active
+    }
+
+    /// The one that is to sign after it, or that did before. Apps are told of it too.
+    pub fn beside(&self) -> Option<&SamlKey> {
+        self.beside.as_ref()
+    }
+
+    /// Whether it is time to go over to another key, or past it. Apps that look at the certificate let
+    /// nobody in once it has ended.
+    pub fn ends_soon(&self, now: OffsetDateTime) -> bool {
+        self.active.ends_at - now <= SAML_KEY_TOLD_AHEAD
+    }
+}
+
+/// The same with what signs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SamlSigning {
+    pub keys: SamlKeys,
+    /// The private half of [`SamlKeys::active`].
+    pub private_key: SealedSamlKey,
+}
+
+/// A key that was just made, and is good for this organization alone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewSamlKey {
+    pub organization: OrganizationId,
+    pub id: SamlKeyId,
+    pub certificate: Vec<u8>,
+    pub ends_at: OffsetDateTime,
+    pub private_key: SealedSamlKey,
+}
+
+/// Why something was not done with a key. Its words are in `api`'s module of the same name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SamlKeyFailure {
+    /// The organization has no app that signs people in by SAML, and never had one.
+    NoneYet,
+    /// It has no such key, or no more.
+    NotThere,
+    /// There is one beside the one that signs already.
+    AlreadyBeside,
+    /// It is the one that signs.
+    Signs,
+    /// Its certificate has ended.
+    Over,
+}
+
+/// The keys that organizations sign with, as the store keeps them.
+pub trait SamlLogins: Storage {
+    /// None while there is no key.
+    fn saml_keys(
+        &self,
+        by: &Acting,
+    ) -> impl Future<Output = Result<Option<SamlKeys>, Self::Error>> + Send;
+
+    /// To sign in the name of this organization.
+    fn saml_signing(
+        &self,
+        organization: OrganizationId,
+    ) -> impl Future<Output = Result<Option<SamlSigning>, Self::Error>> + Send;
+
+    /// Takes the organization's first key, which signs at once. When there is one, `new` is dropped.
+    fn begin_saml(
+        &self,
+        by: &Acting,
+        new: &NewSamlKey,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<SamlKeys, Self::Error>> + Send;
+
+    /// Puts a key beside the one that signs.
+    fn add_next_saml_key(
+        &self,
+        by: &Acting,
+        new: &NewSamlKey,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<SamlKeys, Self::Error>> + Send;
+
+    /// From now on this key signs, and the one that did stays beside it. Nothing happens when it signs
+    /// already.
+    fn sign_with_saml_key(
+        &self,
+        by: &Acting,
+        key: SamlKeyId,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<SamlKeys, Self::Error>> + Send;
+
+    /// Removes the key beside the one that signs, for good.
+    fn end_saml_key(
+        &self,
+        by: &Acting,
+        key: SamlKeyId,
+    ) -> impl Future<Output = Result<SamlKeys, Self::Error>> + Send;
+}
+
+#[cfg(test)]
+mod tests {
+    use time::macros::datetime;
+
+    use super::*;
+
+    fn key(ends_at: OffsetDateTime) -> SamlKey {
+        SamlKey {
+            id: SamlKeyId::new(),
+            state: SamlKeyState::Active,
+            since: datetime!(2027-01-10 12:00 UTC),
+            certificate: vec![1],
+            ends_at,
+        }
+    }
+
+    #[test]
+    fn a_certificate_that_ends_is_told_of_sixty_days_ahead_and_until_it_is_changed() {
+        let ends_at = datetime!(2032-01-09 12:00 UTC);
+        let keys = |active, beside| {
+            SamlKeys::new(
+                "https://login.example.com",
+                OrganizationId::new(),
+                active,
+                beside,
+            )
+        };
+        let one = keys(key(ends_at), None);
+        let second = Duration::SECOND;
+        assert!(!one.ends_soon(ends_at - SAML_KEY_TOLD_AHEAD - second));
+        assert!(one.ends_soon(ends_at - SAML_KEY_TOLD_AHEAD));
+        assert!(one.ends_soon(ends_at + second));
+        // One that is ready changes nothing until it signs, and one that signed before is no matter.
+        let later = ends_at + Duration::days(1000);
+        assert!(keys(key(ends_at), Some(key(later))).ends_soon(ends_at));
+        assert!(!keys(key(later), Some(key(ends_at))).ends_soon(ends_at));
+    }
+
+    #[test]
+    fn an_organization_is_known_by_an_id_of_its_own() {
+        let of = |organization| {
+            let active = key(datetime!(2032-01-09 12:00 UTC));
+            SamlKeys::new("https://login.example.com", organization, active, None)
+        };
+        let (a, b) = (OrganizationId::new(), OrganizationId::new());
+        assert_eq!(of(a).id(), format!("https://login.example.com/saml/{a}"));
+        assert_ne!(of(a).id(), of(b).id());
+        assert_eq!(of(a).organization(), a);
+    }
+
+    #[test]
+    fn a_sealed_key_is_not_printed() {
+        assert_eq!(format!("{:?}", SealedSamlKey(vec![77; 3])), "SealedSamlKey");
+    }
+}

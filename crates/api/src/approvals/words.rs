@@ -120,6 +120,7 @@ fn in_short(event: &Event, risk: Risk) -> String {
             "Remove old entries of the audit log".to_owned()
         }
         Event::OrganizationChanged { .. } => "Change what agents may do alone".to_owned(),
+        Event::SamlKeyActivated { .. } => "Change the certificate for SAML".to_owned(),
         // None of these is risky by itself.
         _ => "Change something".to_owned(),
     }
@@ -683,6 +684,9 @@ fn will(event: &Event) -> String {
             of(app)
         ),
         Event::FrontCheckEnded { app } => format!("End the front check of the app {}.", of(app)),
+        Event::SamlKeyActivated { .. } => {
+            "Sign in to every app that uses SAML with another certificate. An app that was not given the new one lets nobody in until it is.".to_owned()
+        }
         Event::PlanApplied { file, .. } => {
             format!("Apply the configuration file {}.", quoted(file))
         }

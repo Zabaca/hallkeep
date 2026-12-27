@@ -120,7 +120,8 @@ pub enum RiskShown {
     /// People of another organization lose an app.
     TakesFromOthers,
     /// An app that more than ten people have gets another secret, another key for its proxy or only new
-    /// addresses, or its front check ends. Nobody can sign in to it until it has been told.
+    /// addresses, or its front check ends. Nobody can sign in to it until it has been told. Or another key
+    /// signs for every app that uses SAML.
     StopsSignIn,
     /// An app gets an address on a host that it did not have, to which people are sent signed in.
     SendsElsewhere,

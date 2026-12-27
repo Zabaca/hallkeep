@@ -8,7 +8,8 @@ use uuid::Uuid;
 
 use crate::{
     AgentId, AppId, ApprovalId, AskedAt, EntryId, GroupId, Holder, InvitationId, KeyId,
-    MembershipId, Mention, OrganizationId, PlanId, Proven, Reason, Role, SignInRefusal, SignedInBy,
+    MembershipId, Mention, OrganizationId, PlanId, Proven, Reason, Role, SamlKeyId, SignInRefusal,
+    SignedInBy,
 };
 
 /// Who did something.
@@ -490,6 +491,19 @@ pub enum Event {
         member: Named<MembershipId>,
         app: Mention<AppId>,
     },
+
+    // 32b
+    /// The first signs at once, and every other one waits beside the one that does.
+    SamlKeyAdded {
+        key: SamlKeyId,
+    },
+    /// From then on it signed every answer, and the one before did no more.
+    SamlKeyActivated {
+        key: SamlKeyId,
+    },
+    SamlKeyEnded {
+        key: SamlKeyId,
+    },
 }
 
 /// Why somebody's recovery codes stopped working.
@@ -618,6 +632,9 @@ impl Event {
             | Self::HostFreed { .. }
             // 17
             | Self::AgentEnded { .. }
+            // 32b. The one before signs no more.
+            | Self::SamlKeyActivated { .. }
+            | Self::SamlKeyEnded { .. }
             // 12
             | Self::RecoveryStopped { .. } => true,
             Self::SessionStarted { .. }
@@ -669,7 +686,9 @@ impl Event {
             | Self::ApprovalAsked { .. }
             // 25b. Nobody had anything yet.
             | Self::AccessAsked { .. }
-            | Self::AccessDeclined { .. } => false,
+            | Self::AccessDeclined { .. }
+            // 32b
+            | Self::SamlKeyAdded { .. } => false,
         }
     }
 
@@ -759,6 +778,10 @@ impl Event {
         // 25b
         "access_asked",
         "access_declined",
+        // 32b
+        "saml_key_added",
+        "saml_key_activated",
+        "saml_key_ended",
     ];
 }
 
@@ -784,6 +807,7 @@ mod tests {
             name: "wiki".to_owned(),
             title: "Wiki".to_owned(),
         };
+        let saml = SamlKeyId::from_uuid(id);
         let robin = json!({ "id": id, "name": "Robin" });
         let wiki = json!({ "id": id, "name": "wiki", "title": "Wiki" });
         let refused = |reason| Event::AppRefused {
@@ -1391,6 +1415,19 @@ mod tests {
                 },
                 json!({ "kind": "access_declined", "member": robin, "app": wiki }),
             ),
+            // 32b
+            (
+                Event::SamlKeyAdded { key: saml },
+                json!({ "kind": "saml_key_added", "key": id }),
+            ),
+            (
+                Event::SamlKeyActivated { key: saml },
+                json!({ "kind": "saml_key_activated", "key": id }),
+            ),
+            (
+                Event::SamlKeyEnded { key: saml },
+                json!({ "kind": "saml_key_ended", "key": id }),
+            ),
         ] {
             assert_eq!(serde_json::to_value(&event).unwrap(), stored);
             kinds.push(stored["kind"].as_str().unwrap().to_owned());
@@ -1524,6 +1561,8 @@ mod tests {
                 json!({ "approval": id, "approved": false }),
             ),
             ("agent_ended", json!({ "agent": named })),
+            ("saml_key_activated", json!({ "key": id })),
+            ("saml_key_ended", json!({ "key": id })),
         ] {
             assert!(ends(kind, told), "{kind}");
         }

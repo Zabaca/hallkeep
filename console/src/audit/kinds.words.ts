@@ -176,4 +176,7 @@ export const kinds: Record<string, Kind> = {
   approval_asked: told("A yes was asked for"),
   approval_answered: told("A yes or no was given"),
   agent_ended: told("An agent was ended"),
+  saml_key_added: told("A key for SAML was added"),
+  saml_key_activated: told("Another key for SAML began to sign"),
+  saml_key_ended: told("A key for SAML was ended"),
 };
