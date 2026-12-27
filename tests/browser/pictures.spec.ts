@@ -40,7 +40,24 @@ for (const colorScheme of ["light", "dark"] as const) {
         await page.keyboard.press("Tab");
         for (let tabs = 0; tabs < 6; tabs++) await page.keyboard.press("Tab");
         await look("apps-keyboard");
-        await page.getByRole("button", { name: "Sign out" }).click();
+        // Another browser, with two apps opened from it.
+        await db`INSERT INTO sessions (id, person_id, cookie_hash, expires_at, created_at, last_seen_at)
+          SELECT uuidv7(), person_id, decode(repeat('ab', 32), 'hex'), now() + interval '1 day',
+            now() - interval '3 days', now() - interval '2 days'
+          FROM memberships WHERE id = ${robin?.id}`;
+        await db`INSERT INTO session_proofs (id, session_id, person_id, method, proven_at)
+          SELECT gen_random_uuid(), id, person_id, 'password', created_at FROM sessions
+          WHERE cookie_hash = decode(repeat('ab', 32), 'hex')`;
+        await db`INSERT INTO app_sessions (id, organization_id, app_id, membership_id, person_id,
+            session_id, issuer_id, auth_time, methods)
+          SELECT gen_random_uuid(), m.organization_id, a.id, m.id, m.person_id, s.id, a.issuer_id,
+            s.created_at, '{password}'
+          FROM sessions s JOIN memberships m ON m.person_id = s.person_id
+          JOIN apps a ON a.organization_id = m.organization_id AND a.name IN ('nextcloud', 'wiki')
+          WHERE s.cookie_hash = decode(repeat('ab', 32), 'hex')`;
+        await page.goto(`${hallkeep.address}/ways-in`);
+        await look("signed-in-places");
+        await page.getByRole("button", { name: "Sign out", exact: true }).click();
         await look("signed-out");
         await page.getByText("Another way", { exact: true }).click();
         await look("sign-in-another-way");

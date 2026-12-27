@@ -473,6 +473,9 @@ noscript .trouble {
 .ways li {
   padding: var(--space-3) 0;
 }
+.ways form + ul {
+  margin-top: var(--space-3);
+}
 .ways p + p,
 .ways li .b,
 .ways ul + p {

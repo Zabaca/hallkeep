@@ -55,7 +55,19 @@
 {% else %}<p class="soft small">Not yet shown to be yours. That takes a letter, and this Hallkeep sends no mail.</p>
 {% endif %}</li>
 {% endfor %}</ul>
-</section>
+<h2>Where you are signed in</h2>
+{% if self.is_signed_in_elsewhere() %}<form method="post" action="{{ frame.issuer }}/ways-in/sessions/end-others"><input type="hidden" name="form" value="{{ frame.form }}"><button class="b">Sign out everywhere else</button></form>
+{% endif %}<ul>
+{% for session in &signed_in.sessions %}<li><strong>{% if session.id == current %}This browser{% else %}Another browser{% endif %}</strong>
+<p class="soft small">{{ Self::signed_in_on(session) }}{% if session.id != current %} Last here on {{ Self::moment(session.last_seen_at) }}.{% endif %}</p>
+{% if !session.is_open %}<p class="soft small">Its time at Hallkeep is up. Apps opened from it may still have you signed in.</p>
+{% endif %}{% if let Some(apps) = Self::opened(session, false) %}<p class="soft small">Opened from it: {{ apps }}.</p>
+{% endif %}{% if session.id != current %}{% if let Some(apps) = Self::opened(session, true) %}<p class="soft small">Stays signed in after signing out there: {{ apps }}.</p>
+{% endif %}<form method="post" action="{{ frame.issuer }}/ways-in/sessions/end"><input type="hidden" name="form" value="{{ frame.form }}"><input type="hidden" name="session" value="{{ session.id.as_uuid() }}"><button class="b">Sign out there<span class="unseen"> (signed in on {{ Self::moment(session.signed_in_at) }})</span></button></form>
+{% endif %}</li>
+{% endfor %}</ul>
+{% if signed_in.has_more %}<p class="soft small">There are more. Signing out everywhere else ends them all.</p>
+{% endif %}</section>
 </main>
 </body>
 </html>

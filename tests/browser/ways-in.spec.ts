@@ -1,6 +1,7 @@
 // Passwords, codes by email, second steps and getting back in, as a person goes through them, with the
 // wrong turns they take.
 
+import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
 import { expect, type Hallkeep, setUp, test } from "./hallkeep.ts";
 import { digitsOf } from "./post.ts";
@@ -250,4 +251,32 @@ test("after a while, how one signs in is changed only by signing in once more", 
   await page.getByRole("link", { name: "Go to how I sign in" }).click();
   await press(page, "Use your passkey");
   await expect(page).toHaveURL(`${hallkeep.address}/ways-in`);
+});
+
+test("another browser is seen, and signed out from here, on a phone too", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  await setUp(hallkeep, page);
+  const db = hallkeep.database;
+  await db`INSERT INTO sessions (id, person_id, cookie_hash, expires_at)
+    SELECT uuidv7(), person_id, decode(repeat('ab', 32), 'hex'), now() + interval '1 day'
+    FROM memberships`;
+  await db`INSERT INTO session_proofs (id, session_id, person_id, method, proven_at)
+    SELECT gen_random_uuid(), id, person_id, 'password', created_at FROM sessions
+    WHERE cookie_hash = decode(repeat('ab', 32), 'hex')`;
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto(`${hallkeep.address}/ways-in`);
+  await expect(page.getByText("Another browser")).toBeVisible();
+  const { violations } = await new AxeBuilder({ page }).analyze();
+  expect(violations).toEqual([]);
+  const over = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(over).toBe(0);
+  await page.getByRole("button", { name: /^Sign out there/ }).click();
+  await expect(page.getByRole("status")).toHaveText("You are signed out there.");
+  await expect(page.getByText("Another browser")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Sign out everywhere else" })).toHaveCount(0);
 });

@@ -1284,7 +1284,7 @@ async fn no_form_about_a_way_in_is_taken_from_elsewhere() {
     let form = place.browser.get("/ways-in").await.form_token();
     let others = place.server.browser().get("/sign-in").await.form_token();
     let filled_in = format!(
-        "address={ROBIN}&password=eight+red+kites+here&old=remove&name=Mine&id={nobody}&code=000000"
+        "address={ROBIN}&password=eight+red+kites+here&old=remove&name=Mine&id={nobody}&code=000000&session={nobody}"
     );
     let before = "SELECT concat(max(hash), max(name), count(*)) FROM passwords, passkeys";
     let had = place.value(before).await;
@@ -1304,6 +1304,8 @@ async fn no_form_about_a_way_in_is_taken_from_elsewhere() {
         "/ways-in/second-step".to_owned(),
         "/ways-in/second-step/remove".to_owned(),
         "/ways-in/recovery-codes".to_owned(),
+        "/ways-in/sessions/end".to_owned(),
+        "/ways-in/sessions/end-others".to_owned(),
         format!("/ways-in/addresses/{email}"),
         format!("/ways-in/codes/{nobody}"),
     ] {
@@ -1322,6 +1324,73 @@ async fn no_form_about_a_way_in_is_taken_from_elsewhere() {
     }
     assert_eq!(place.value(before).await, had);
     assert_eq!(place.value("SELECT count(*) FROM email_codes").await, "0");
+}
+
+/// Where someone is signed in is on their own page, with the two ways to end it. Another person's
+/// session is not there for them, whatever they send.
+#[tokio::test]
+async fn a_person_signs_out_their_other_browsers_from_their_page() {
+    let mut place = Place::with_a_password().await;
+    place.kim().await;
+    let mut kims = place.server.browser();
+    password(&mut kims, KIM, PASSWORD).await.onward();
+    let newest = "SELECT max(id::text) FROM sessions";
+    let kims_session = place.value(newest).await;
+    let mut laptop = place.server.browser();
+    password(&mut laptop, ROBIN, PASSWORD).await.onward();
+    let mut phone = place.server.browser();
+    password(&mut phone, ROBIN, PASSWORD).await.onward();
+    let phones_session = place.value(newest).await;
+
+    let page = place.browser.get("/ways-in").await;
+    assert!(
+        page.body.contains("Where you are signed in"),
+        "{}",
+        page.body
+    );
+    assert_eq!(page.body.matches("This browser").count(), 1);
+    assert_eq!(page.body.matches("Another browser").count(), 2);
+    assert!(page.body.contains("Signed in with your password on "));
+    assert!(!page.body.contains(&kims_session));
+    let form = page.form_token();
+    let end = |id: &str| format!("form={form}&session={id}");
+
+    // As one that is not there.
+    for id in [&kims_session, "00000000-0000-7000-8000-000000000000"] {
+        let page = place.browser.submit("/ways-in/sessions/end", end(id)).await;
+        assert_eq!(page.onward(), "/ways-in");
+    }
+    assert_eq!(kims.get("/apps").await.status, 200);
+
+    let done = place
+        .browser
+        .submit("/ways-in/sessions/end", end(&phones_session));
+    assert_eq!(done.await.onward(), "/ways-in?said=signed-out-there");
+    assert_ne!(phone.get("/apps").await.status, 200);
+    assert_eq!(laptop.get("/apps").await.status, 200);
+
+    let all = format!("form={form}");
+    let done = place
+        .browser
+        .submit("/ways-in/sessions/end-others", all.clone());
+    assert_eq!(done.await.onward(), "/ways-in?said=signed-out-elsewhere");
+    assert_ne!(laptop.get("/apps").await.status, 200);
+    assert_eq!(kims.get("/apps").await.status, 200);
+    let page = place.browser.get("/ways-in").await;
+    assert!(!page.body.contains("Another browser"), "{}", page.body);
+    assert!(!page.body.contains("Sign out everywhere else"));
+
+    // Whoever finds a browser left open later signs nobody out from it.
+    password(&mut laptop, ROBIN, PASSWORD).await.onward();
+    place
+        .run("UPDATE session_proofs SET proven_at = now() - interval '1 hour'")
+        .await;
+    let page = place
+        .browser
+        .submit("/ways-in/sessions/end-others", all)
+        .await;
+    assert!(page.body.contains("Sign in again first"), "{}", page.body);
+    assert_eq!(laptop.get("/apps").await.status, 200);
 }
 
 /// Refusal R25: guessing gets slow, and whoever guesses is in nobody's way but their own.
