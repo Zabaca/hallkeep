@@ -1,6 +1,10 @@
 //! What may stand in a document, before it is signed.
 
 use hallkeep_core::is_unseen;
+use hallkeep_core::{CUT, LEFT_OUT};
+
+/// Letters that are shown of what somebody else wrote.
+const SHOWN: usize = 300;
 
 /// Letters in the id of an app or of an organization here, which the standard sets.
 const LONGEST_URI: usize = 1024;
@@ -47,6 +51,37 @@ pub fn is_name(text: &str) -> bool {
 /// Whether it can be the id of an app, or of an organization here.
 pub fn is_entity_id(text: &str) -> bool {
     is_plain(text) && !text.contains(' ') && text.chars().count() <= LONGEST_URI
+}
+
+/// No more of it than a line in a log can have.
+pub fn cut(text: &str) -> String {
+    match text.char_indices().nth(SHOWN) {
+        Some((ends, _)) => format!("{}{CUT}", text.split_at(ends).0),
+        None => text.to_owned(),
+    }
+}
+
+/// An address that anybody may have written, for a log and for a page: letters that no address has are
+/// written as numbers (`%0A`), so nothing turns the writing around or ends the line. What stands
+/// behind `?` or `#` is left out, since it can be a secret.
+pub fn shown_address(sent: &str) -> String {
+    let (kept, left_out) = match sent.find(['?', '#']) {
+        Some(at) => (sent.split_at(at + 1).0, LEFT_OUT),
+        None => (sent, ""),
+    };
+    let mut shown = String::new();
+    // Each letter becomes one or more, so no more of them can be needed.
+    for letter in kept.chars().take(SHOWN + 1) {
+        if letter.is_ascii_graphic() && !"<>\"'`\\{}|^".contains(letter) {
+            shown.push(letter);
+        } else {
+            let mut bytes = [0; 4];
+            for byte in letter.encode_utf8(&mut bytes).bytes() {
+                shown.push_str(&format!("%{byte:02X}"));
+            }
+        }
+    }
+    cut(&format!("{shown}{left_out}"))
 }
 
 #[cfg(test)]
@@ -114,7 +149,43 @@ mod tests {
         assert!(!is_entity_id(""));
     }
 
+    #[test]
+    fn an_address_that_anybody_wrote_is_shown_short_and_plain() {
+        for (sent, shown) in [
+            (
+                "https://wiki.example.com/saml/%61",
+                "https://wiki.example.com/saml/%61",
+            ),
+            (
+                "https://wikí.example.com/",
+                "https://wik%C3%AD.example.com/",
+            ),
+            ("https://a/\r\nb c", "https://a/%0D%0Ab%20c"),
+            ("https://a/\u{202e}b", "https://a/%E2%80%AEb"),
+            ("https://a/<script>\"'`", "https://a/%3Cscript%3E%22%27%60"),
+            ("https://a/b?key=secret#c", "https://a/b?..."),
+            ("https://a/b#key=secret?", "https://a/b#..."),
+            ("", ""),
+        ] {
+            assert_eq!(shown_address(sent), shown);
+        }
+        let long = "a".repeat(SHOWN);
+        assert_eq!(shown_address(&long), long);
+        for longer in [format!("{long}a"), "a".repeat(64 * 1024)] {
+            assert_eq!(shown_address(&longer), format!("{long}{CUT}"));
+        }
+        assert_eq!(cut(&"é".repeat(SHOWN + 1)), "é".repeat(SHOWN) + CUT);
+    }
+
     proptest! {
+        #[test]
+        fn whatever_is_shown_of_an_address_is_one_short_line(sent in any::<String>()) {
+            let shown = shown_address(&sent);
+            prop_assert!(shown.bytes().all(|byte| byte.is_ascii_graphic() || byte == b' '));
+            prop_assert!(!shown.contains(['<', '>', '"', '\'']));
+            prop_assert!(shown.len() <= SHOWN + CUT.len());
+        }
+
         #[test]
         fn cleaning_twice_changes_nothing_more(sent in any::<String>()) {
             let clean = cleaned(&sent);
