@@ -27,7 +27,7 @@
         { "name": "profilePhoto", "value": "picture", "required": false }
       ],
       "where": {
-        "text": "Settings, Identity (Business) or the organization's General tab (Enterprise). Verify a domain, then turn on Enable SAML SSO."
+        "text": "Settings, Identity (Business) or the organization's General tab (Enterprise). Verify a domain, then turn on Enable SAML SSO with the Login method Any method. Only SAML SSO comes last, once you have signed in through Hallkeep: it signs members out and turns every other way off for them. An owner can still sign in with email and password, and turn it off."
       },
       "settings": [
         { "field": "IdP metadata URL", "value": "{saml_metadata_address}" }

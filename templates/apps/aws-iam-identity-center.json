@@ -20,7 +20,7 @@
       },
       "attributes": [],
       "where": {
-        "text": "In the IAM Identity Center console: Settings, the Identity source tab, Actions, Change identity source, External identity provider.",
+        "text": "In the IAM Identity Center console: Settings, the Identity source tab, Actions, Change identity source, External identity provider. Confirming the change comes last: it changes how everybody signs in to IAM Identity Center. Keep first a way into the AWS account that does not go through it, to change the source back.",
         "address": "https://console.aws.amazon.com/singlesignon/"
       },
       "settings": [
@@ -51,6 +51,7 @@
     }
   ],
   "unknown": [
+    { "what": "What changing the identity source back restores.", "looked": ["connect"] },
     {
       "what": "The ACS URL and the entity ID. AWS gives them in the metadata file that you download while setting this up.",
       "looked": ["connect"]

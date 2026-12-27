@@ -68,6 +68,16 @@ const isAddress = (at: string) =>
   /\/(redirect_addresses|logout_addresses)\/\d+$|\/tell_sign_out_address$|\/where\/address$|\/app\/\w+$/.test(at) &&
   !at.endsWith("/app/entity_id");
 
+/** Hallkeep's own values that are a whole address. */
+const ADDRESSES = [...OF_OIDC.filter((name) => !name.startsWith("client_")), "saml_sso_address", "saml_metadata_address"];
+
+/** What would make a value in a host name lead to another host. */
+const LEADS_AWAY = ["a/b", "a@b", "a?b", "a#b", "a\\b", "a b", "a%2fb"];
+
+/** Whether the blank stands where a host name is: after https:// and before a path, or as a front check's host. */
+const inHost = (at: string, text: string, name: string) =>
+  new RegExp(`https://[^/\\s"']*\\{${name}\\}`).test(text) || (at.endsWith("/host") && text.includes(`{${name}}`));
+
 export function problems(fileName: string, file: Json): string[] {
   if (!fits(file)) {
     return (fits.errors ?? []).map((e) => `${e.instancePath || "/"} ${e.message} ${JSON.stringify(e.params)}`);
@@ -100,13 +110,30 @@ export function problems(fileName: string, file: Json): string[] {
     }
   });
   for (const name of blanks) if (!filled.has(name)) say(`blank "${name}" is used nowhere`);
-  for (const { example } of f.blanks) {
+  for (const { name, example, pattern } of f.blanks) {
     if (example.includes("://") && !/^https:\/\/([a-z0-9-]+\.)*example\.(com|org)(:\d+)?(\/|$)/.test(example)) {
       say(`a blank's example has to be at example.com, not ${example}`);
     }
+    if (pattern !== undefined) {
+      const fitting = new RegExp(pattern);
+      if (!fitting.test(example)) say(`blank "${name}": its example does not match its pattern`);
+      const lets = LEADS_AWAY.filter((value) => fitting.test(value));
+      if (lets.length > 0) say(`blank "${name}": its pattern lets ${lets.join(", ")} through`);
+    } else if (texts(f).some(([at, text]) => inHost(at, text, name))) {
+      say(`blank "${name}" stands in a host name, and has no pattern`);
+    }
   }
 
+  const whole = [
+    ...f.blanks.filter((blank: Json) => blank.example.includes("://")).map((blank: Json) => blank.name),
+    ...ADDRESSES,
+  ];
+  const begins = new RegExp(`^\\{(${whole.join("|")})\\}(?!/|$)`);
+
   for (const [at, text] of texts(f)) {
+    if ((isAddress(at) || at.endsWith("/value") || at.endsWith("/app/entity_id")) && begins.test(text)) {
+      say(`${at}: after a whole address comes only / or nothing, not "${text}"`);
+    }
     if (/[\u2013\u2014]/.test(text)) say(`${at}: has a long dash`);
     if (!isName(at) && text.replaceAll(ISSUER_REL, "").includes("http://")) say(`${at}: has http:// in it`);
     if (isAddress(at) && !/^(https:\/\/|\{[a-z][a-z0-9_]*\}|[a-z][a-z0-9+.-]*:)/.test(text)) {

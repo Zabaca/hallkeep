@@ -29,7 +29,7 @@
         { "field": "Client secret", "value": "{client_secret}" },
         { "field": "Discovery endpoint", "value": "{discovery_address}" },
         { "field": "Scope", "value": "openid email profile" },
-        { "field": "Use group provisioning.", "value": "On", "optional": true, "note": "Nextcloud then makes and keeps its groups by the person's groups in Hallkeep." }
+        { "field": "Use group provisioning.", "value": "On", "optional": true, "note": "Nextcloud then makes its groups by the person's groups in Hallkeep. At each sign-in it also takes them out of every group that did not come from Hallkeep, its own admin group too, unless Group whitelist regex says which groups it may touch." }
       ],
       "scopes": ["openid", "email", "profile"],
       "reads": [
@@ -40,7 +40,7 @@
         { "claim": "quota", "for": "The storage quota. Hallkeep sends none.", "required": false }
       ],
       "roles": "Rights come from groups in Nextcloud. Signing in makes nobody an admin by itself.",
-      "from": ["oidc-readme", "oidc-login", "oidc-routes", "oidc-form", "pretty-urls"]
+      "from": ["oidc-readme", "oidc-login", "oidc-routes", "oidc-form", "pretty-urls", "oidc-provisioning"]
     },
     {
       "type": "saml",
@@ -53,14 +53,14 @@
         "sign_out_address": "{app_url}/apps/user_saml/saml/sls"
       },
       "attributes": [],
-      "where": { "text": "The app SSO & SAML authentication (user_saml). The names below are those of `occ saml:config:set`. Without pretty URLs each address has /index.php before /apps." },
+      "where": { "text": "The app SSO & SAML authentication (user_saml). The names below are those of `occ saml:config:set`. Without pretty URLs each address has /index.php before /apps. Configure it last: once it is set up, the login page sends people to the SAML sign-in. The login address with ?direct=1 after it still shows Nextcloud's own form, which is the way back." },
       "settings": [
         { "field": "idp-entityId", "value": "{saml_issuer}" },
         { "field": "idp-singleSignOnService.url", "value": "{saml_sso_address}" },
         { "field": "idp-x509cert", "value": "{saml_certificate}" },
         { "field": "general-uid_mapping", "value": "The name of the attribute that holds the user id.", "note": "It is required." }
       ],
-      "from": ["saml-routes", "saml-settings", "saml-command"]
+      "from": ["saml-routes", "saml-settings", "saml-command", "saml-app"]
     }
   ],
   "provisioning": { "scim": "unknown" },
@@ -84,10 +84,12 @@
     { "id": "oidc-login", "url": "https://github.com/nextcloud/user_oidc/blob/v8.13.0/lib/Controller/LoginController.php", "read": "2026-12-27" },
     { "id": "oidc-routes", "url": "https://github.com/nextcloud/user_oidc/blob/v8.13.0/appinfo/routes.php", "read": "2026-12-27" },
     { "id": "oidc-form", "url": "https://github.com/nextcloud/user_oidc/blob/v8.13.0/src/components/SettingsForm.vue", "read": "2026-12-27" },
+    { "id": "oidc-provisioning", "url": "https://github.com/nextcloud/user_oidc/blob/v8.13.0/lib/Service/ProvisioningService.php", "read": "2026-12-27" },
     { "id": "pretty-urls", "url": "https://docs.nextcloud.com/server/latest/admin_manual/installation/source_installation.html", "read": "2026-12-27" },
     { "id": "saml-routes", "url": "https://github.com/nextcloud/user_saml/blob/v8.6.0/appinfo/routes.php", "read": "2026-12-27" },
     { "id": "saml-settings", "url": "https://github.com/nextcloud/user_saml/blob/v8.6.0/lib/SAMLSettings.php", "read": "2026-12-27" },
-    { "id": "saml-command", "url": "https://github.com/nextcloud/user_saml/blob/v8.6.0/lib/Command/ConfigSet.php", "read": "2026-12-27" }
+    { "id": "saml-command", "url": "https://github.com/nextcloud/user_saml/blob/v8.6.0/lib/Command/ConfigSet.php", "read": "2026-12-27" },
+    { "id": "saml-app", "url": "https://github.com/nextcloud/user_saml/blob/v8.6.0/lib/AppInfo/Application.php", "read": "2026-12-27" }
   ],
   "checked": { "kind": "read", "date": "2026-12-27", "version": "35.0.4" }
 }

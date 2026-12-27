@@ -12,14 +12,15 @@
       "name": "email_domain",
       "title": "Your email domain",
       "find": "What stands after the @ in the addresses of the people of your network.",
-      "example": "example.com"
+      "example": "example.com",
+      "pattern": "^[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+(:[0-9]+)?$"
     }
   ],
   "connections": [
     {
       "type": "oidc",
       "hallkeep": "ready",
-      "why": "Tailscale's pages do not say that it sends PKCE, so the app is added without requiring it.",
+      "why": "Signing in may fail: Tailscale's pages do not say whether it reads the address from userinfo or only from the ID token, where Hallkeep puts none until ticket 35b. They do not say that it sends PKCE either, so the app is added without requiring it.",
       "pkce": "unknown",
       "add": {
         "redirect_addresses": ["https://login.tailscale.com/a/oauth_response"],
@@ -56,11 +57,12 @@
       "from": ["custom-oidc"]
     },
     {
-      "text": "A network that exists can be moved to Hallkeep if its domain is your own.",
+      "text": "A network that exists can be moved to Hallkeep if its domain is your own. Moving comes last, once Hallkeep and WebFinger are seen to answer: everybody at one domain uses one identity provider, so it turns the old way off for all of them. The page read does not say how to get back in when Hallkeep is down.",
       "from": ["custom-oidc"]
     }
   ],
   "unknown": [
+    { "what": "How somebody gets into the network when Hallkeep is down.", "looked": ["custom-oidc"] },
     { "what": "Whether Tailscale sends PKCE, so it is left off.", "looked": ["custom-oidc"] },
     {
       "what": "Whether Tailscale reads the address from userinfo. Hallkeep puts none in the ID token unless an app asks for it by name, so if it reads only the ID token, signing in fails.",

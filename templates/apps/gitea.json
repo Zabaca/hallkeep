@@ -68,7 +68,7 @@
           "field": "Group Claim value for administrator users",
           "value": "git-admins",
           "optional": true,
-          "note": "The short name of a group of yours whose people are admins here."
+          "note": "The short name of a group of yours whose people are admins here. Each sign-in sets the role anew: whoever is not in the group loses admin, except the last admin."
         },
         {
           "field": "ENABLE_AUTO_REGISTRATION",
@@ -122,7 +122,9 @@
         "command-line",
         "routes",
         "provider",
-        "goth"
+        "goth",
+        "role-sync",
+        "last-admin"
       ]
     }
   ],
@@ -176,6 +178,16 @@
     {
       "id": "provider",
       "url": "https://github.com/go-gitea/gitea/blob/v28.5.0/services/auth/source/oauth2/providers_openid.go",
+      "read": "2026-12-27"
+    },
+    {
+      "id": "role-sync",
+      "url": "https://github.com/go-gitea/gitea/blob/v28.5.0/routers/web/auth/oauth_signin_sync.go",
+      "read": "2026-12-27"
+    },
+    {
+      "id": "last-admin",
+      "url": "https://github.com/go-gitea/gitea/blob/v28.5.0/services/user/update.go",
       "read": "2026-12-27"
     },
     {

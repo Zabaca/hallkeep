@@ -38,7 +38,7 @@
         { "field": "args.client_options.redirect_uri", "value": "{app_url}/users/auth/openid_connect/callback" },
         { "field": "omniauth_allow_single_sign_on", "value": "['openid_connect']", "optional": true, "note": "Makes accounts at the first sign-in. Without it each one has to exist and be connected by its owner." },
         { "field": "omniauth_block_auto_created_users", "value": "false", "optional": true, "note": "Otherwise an admin has to approve each new account. Who may sign in is then decided in Hallkeep alone." },
-        { "field": "omniauth_auto_link_user", "value": "['openid_connect']", "optional": true, "note": "Joins somebody to the account with the same address." }
+        { "field": "omniauth_auto_link_user", "value": "['openid_connect']", "optional": true, "note": "Joins somebody to the account with the same address, without asking them. Whoever gets the address of somebody who left gets that account. Without it, GitLab 19.4 and later asks them to sign in to the old account once and join it themselves, which GitLab's page calls more secure." }
       ],
       "scopes": ["openid", "profile", "email"],
       "reads": [

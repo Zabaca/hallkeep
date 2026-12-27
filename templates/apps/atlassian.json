@@ -21,7 +21,7 @@
         { "name": "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/surname", "value": "last_name", "required": false }
       ],
       "where": {
-        "text": "Atlassian Administration > Security > User security > Identity providers, your directory, Set up SAML single sign-on. Then copy the two service provider addresses back, and turn on Enforce single sign-on in an authentication policy."
+        "text": "Atlassian Administration > Security > User security > Identity providers, your directory, Set up SAML single sign-on. Then copy the two service provider addresses back. Turning on Enforce single sign-on in an authentication policy comes last, once you have signed in through Hallkeep. If Hallkeep is down, an organization admin whose address is at a domain you have not verified gets in and turns it off."
       },
       "settings": [
         { "field": "Identity provider Entity ID", "value": "{saml_issuer}" },

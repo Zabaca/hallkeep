@@ -15,7 +15,7 @@
     {
       "type": "oidc",
       "hallkeep": "ready",
-      "why": "Google's pages do not say that it sends PKCE, so the app is added without requiring it.",
+      "why": "Signing in may fail: Google's pages do not say whether it reads the address from userinfo or only from the ID token, where Hallkeep puts none until ticket 35b. They do not say that it sends PKCE either, so the app is added without requiring it.",
       "pkce": "unknown",
       "add": {
         "redirect_addresses": ["{redirect_uri}"],
@@ -23,17 +23,18 @@
         "pkce_required": false
       },
       "where": {
-        "text": "Admin console, Security, Authentication, SSO with third party IdP, Add OIDC profile. Save it, give Hallkeep the redirect URI it shows, then assign the profile to organizational units or groups.",
+        "text": "Admin console, Security, Authentication, SSO with third party IdP, Add OIDC profile. Save it and give Hallkeep the redirect URI it shows. Assigning the profile to organizational units or groups comes last, since those people then sign in through Hallkeep: try it on one unit or group with one person first. To go back, a super admin turns SSO off for that unit or group: Google's page gives single sign-on for super admins with its legacy profile only.",
         "address": "https://admin.google.com/ac/security/sso"
       },
       "settings": [
         { "field": "Client ID", "value": "{client_id}" },
         { "field": "Issuer URL", "value": "{issuer}" },
-        { "field": "Client secret", "value": "{client_secret}" }
+        { "field": "Client secret", "value": "{client_secret}" },
+        { "field": "Change password URL", "value": "{issuer}/ways-in/password", "note": "Google asks for one, where people change their password. This is Hallkeep's page for that." }
       ],
       "scopes": ["openid", "email"],
       "reads": [{ "claim": "email", "for": "Has to be the person's primary address in Google.", "required": true }],
-      "from": ["setup"]
+      "from": ["setup", "password-page"]
     },
     {
       "type": "saml",
@@ -46,15 +47,16 @@
       },
       "attributes": [],
       "where": {
-        "text": "Admin console, Security, Authentication, SSO with third party IdP, Add SAML profile. Copy the Entity ID and ACS URL from its SP details.",
+        "text": "Admin console, Security, Authentication, SSO with third party IdP, Add SAML profile. Copy the Entity ID and ACS URL from its SP details. Assigning the profile to organizational units or groups comes last: try it on one unit or group with one person first. To go back, a super admin turns SSO off for that unit or group: Google's page gives single sign-on for super admins with its legacy profile only.",
         "address": "https://admin.google.com/ac/security/sso"
       },
       "settings": [
         { "field": "IDP entity ID", "value": "{saml_issuer}" },
         { "field": "Sign-in page URL", "value": "{saml_sso_address}" },
-        { "field": "Upload certificate", "value": "{saml_certificate}" }
+        { "field": "Upload certificate", "value": "{saml_certificate}" },
+        { "field": "Change password URL", "value": "The address of Hallkeep's page /ways-in/password.", "note": "Where people change their password." }
       ],
-      "from": ["setup", "assertion"]
+      "from": ["setup", "assertion", "password-page"]
     }
   ],
   "provisioning": { "scim": "unknown" },
@@ -69,6 +71,7 @@
     }
   ],
   "unknown": [
+    { "what": "Which scopes Google asks for. Its page names none. openid and email are what OpenID Connect itself has for signing in with an address.", "looked": ["setup"] },
     { "what": "Whether Google sends PKCE, so it is left off.", "looked": ["setup"] },
     {
       "what": "Whether Google reads the address from userinfo. Hallkeep puts none in the ID token unless an app asks for it by name, so if it reads only the ID token, signing in fails.",
@@ -79,7 +82,8 @@
   ],
   "sources": [
     { "id": "setup", "url": "https://support.google.com/a/answer/12032922", "read": "2026-12-27" },
-    { "id": "assertion", "url": "https://support.google.com/a/answer/6330801", "read": "2026-12-27" }
+    { "id": "assertion", "url": "https://support.google.com/a/answer/6330801", "read": "2026-12-27" },
+    { "id": "password-page", "url": "https://github.com/Zabaca/hallkeep/blob/main/crates/signin/src/means.rs", "read": "2026-12-27" }
   ],
   "checked": { "kind": "read", "date": "2026-12-27", "version": null }
 }

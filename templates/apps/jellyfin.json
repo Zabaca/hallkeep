@@ -18,7 +18,8 @@
       "name": "app_host",
       "title": "Its host",
       "find": "The same address without https:// and without a path.",
-      "example": "jellyfin.example.com"
+      "example": "jellyfin.example.com",
+      "pattern": "^[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+(:[0-9]+)?$"
     }
   ],
   "connections": [

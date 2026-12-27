@@ -27,7 +27,7 @@
       },
       "attributes": [],
       "where": {
-        "text": "On the organization: Settings > Authentication security, under SAML single sign-on, select Enable SAML authentication."
+        "text": "On the organization: Settings > Authentication security, under SAML single sign-on, select Enable SAML authentication, and download the recovery codes: they get an owner in when Hallkeep is down. Require SAML SSO authentication comes last, once people have signed in through Hallkeep, because it removes the members who have not."
       },
       "settings": [
         { "field": "Sign on URL", "value": "{saml_sso_address}" },
@@ -35,7 +35,7 @@
         { "field": "Public Certificate", "value": "{saml_certificate}" },
         { "field": "Signature Method and Digest Method", "value": "Those that the certificate's signatures use.", "note": "Press Test SAML configuration before saving: it must succeed." }
       ],
-      "from": ["org-saml", "saml-reference"]
+      "from": ["org-saml", "saml-reference", "recovery"]
     }
   ],
   "provisioning": {
@@ -72,6 +72,11 @@
     {
       "id": "saml-reference",
       "url": "https://docs.github.com/en/enterprise-cloud@latest/admin/managing-iam/iam-configuration-reference/saml-configuration-reference",
+      "read": "2026-12-27"
+    },
+    {
+      "id": "recovery",
+      "url": "https://docs.github.com/en/enterprise-cloud@latest/organizations/managing-saml-single-sign-on-for-your-organization/downloading-your-organizations-saml-single-sign-on-recovery-codes",
       "read": "2026-12-27"
     },
     {

@@ -96,6 +96,26 @@ const refused: [string, RegExp, (file: Template, connection: Template) => void][
     c.add.public = true;
     c.settings.push({ field: "Secret", value: "{client_secret}" });
   }],
+  [
+    "a whole address that goes on as another host",
+    /only \/ or nothing/,
+    (_, c) => (c.add.redirect_addresses = ["{app_url}.evil.example.net/login"]),
+  ],
+  [
+    "a whole address that turns into a user name",
+    /only \/ or nothing/,
+    (_, c) => (c.add.redirect_addresses = ["{app_url}@evil.example.net/login"]),
+  ],
+  ["a setting that goes on after a whole address", /only \/ or nothing/, (_, c) =>
+    c.settings.push({ field: "Issuer", value: "{issuer}.evil.example.net" }),
+  ],
+  ["a blank in a host without a pattern", /has no pattern/, (file, c) => {
+    file.blanks.push({ name: "team", title: "Team", find: "In its address.", example: "northwind" });
+    c.add.redirect_addresses = ["https://{team}.example.com/callback"];
+  }],
+  ["a pattern that lets another host in", /lets a\/b/, (file) => (file.blanks[0].pattern = "^.+$")],
+  ["a pattern that is not anchored", /pattern/, (file) => (file.blanks[0].pattern = "[a-z]+")],
+  ["an example that its own pattern refuses", /does not match/, (file) => (file.blanks[0].pattern = "^[a-z]+$")],
   ["not ready without saying why", /why/, (_, c) => (c.hallkeep = "no")],
   ["an em dash", /dash/, (file) => (file.title = "Wiki \u2014 the best")],
 ];
@@ -118,6 +138,13 @@ test("a SAML name that looks like an address is a name", () => {
     settings: [{ field: "Sign-in address", value: "{saml_sso_address}" }],
     from: ["docs"],
   });
+  expect(problems("wiki", file)).toEqual([]);
+});
+
+test("a blank in a host with a pattern is taken", () => {
+  const file = good();
+  file.blanks.push({ name: "team", title: "Team", find: "In its address.", example: "northwind", pattern: "^[a-z-]+$" });
+  file.connections[0].add.redirect_addresses.push("https://{team}.example.com/callback");
   expect(problems("wiki", file)).toEqual([]);
 });
 

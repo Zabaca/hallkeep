@@ -12,7 +12,8 @@
       "name": "vanity",
       "title": "Your vanity URL's first part",
       "find": "It is what stands before .zoom.us in the address that Zoom approved for your account, shown in your Account Profile.",
-      "example": "northwind-dental"
+      "example": "northwind-dental",
+      "pattern": "^[A-Za-z0-9-]+$"
     }
   ],
   "connections": [

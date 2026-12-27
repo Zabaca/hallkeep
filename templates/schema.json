@@ -44,7 +44,12 @@
           "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
           "title": { "$ref": "#/$defs/text" },
           "find": { "description": "One sentence that says where to find it.", "$ref": "#/$defs/text" },
-          "example": { "$ref": "#/$defs/text" }
+          "example": { "$ref": "#/$defs/text" },
+          "pattern": {
+            "description": "A regular expression that the whole value has to match. A blank that stands in a host name has one, so that the value cannot name another host.",
+            "type": "string",
+            "pattern": "^\\^.*\\$$"
+          }
         }
       }
     },

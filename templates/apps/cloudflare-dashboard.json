@@ -12,7 +12,8 @@
       "name": "team_name",
       "title": "Your Zero Trust team name",
       "find": "In the Cloudflare dashboard under Zero Trust, Settings, Team name and domain.",
-      "example": "northwind-dental"
+      "example": "northwind-dental",
+      "pattern": "^[A-Za-z0-9-]+$"
     }
   ],
   "connections": [
@@ -27,7 +28,7 @@
         "pkce_required": true
       },
       "where": {
-        "text": "Zero Trust, Integrations, Identity providers, Add new identity provider, OpenID Connect. Then turn on dashboard SSO for your domain under Members.",
+        "text": "Zero Trust, Integrations, Identity providers, Add new identity provider, OpenID Connect. Turning on dashboard SSO for your domain under Members comes last, once you have tested the provider: it holds for everybody at the domain. First make an API token with the role SSO Connector Edit and keep it: with it you turn dashboard SSO off again when you cannot sign in.",
         "address": "https://dash.cloudflare.com/"
       },
       "settings": [

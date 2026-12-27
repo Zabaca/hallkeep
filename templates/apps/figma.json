@@ -25,7 +25,7 @@
         { "name": "title", "value": "title", "required": false }
       ],
       "where": {
-        "text": "Admin in the file browser, then Settings, and SAML SSO under Log in and provisioning. Choose Other as the identity provider. Register each of your email domains first."
+        "text": "Admin in the file browser, then Settings, and SAML SSO under Log in and provisioning. Choose Other as the identity provider. Register each of your email domains first. Let members log in by any method while you set it up: making SAML SSO mandatory comes last, once you have signed in through Hallkeep."
       },
       "settings": [
         { "field": "IdP Entity ID", "value": "{saml_issuer}" },
@@ -55,6 +55,7 @@
     }
   ],
   "unknown": [
+    { "what": "How somebody gets back in when SAML SSO is mandatory and Hallkeep is down.", "looked": ["guide", "custom-saml"] },
     {
       "what": "The SP entity ID and ACS URL. Figma shows them under Your configuration details.",
       "looked": ["custom-saml"]

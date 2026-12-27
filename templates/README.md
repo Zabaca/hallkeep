@@ -15,6 +15,8 @@ A file says, in the order in which somebody needs it:
 
 In a value, `{name}` is a blank of the file or one of Hallkeep's own: `{issuer}`, `{client_id}`, `{client_secret}`, `{discovery_address}`, `{authorization_address}`, `{token_address}`, `{userinfo_address}`, `{keys_address}`, `{sign_out_address}`, and for SAML, which is still to come, `{saml_sso_address}`, `{saml_issuer}`, `{saml_certificate}`, `{saml_metadata_address}`.
 
+A blank that stands in a host name has a `pattern`, which the whole value has to match, so that no value can name another host. After a blank that is a whole address comes only `/` or nothing.
+
 A setting is needed unless it says `optional`. Needed are the fewest that somebody has to fill in for signing in to work; what the product already has right, and what is only nicer, is optional. A picker shows the needed ones first.
 
 `hallkeep` in a connection is `ready`, `not_yet` (it waits for something planned, such as SAML) or `no` (Hallkeep cannot do something that the product needs, and `why` says what). A product that sends no PKCE is `ready` all the same: it is added with `pkce_required` false, and `why` says so. `ready` means that by what was read nothing is missing. It does not mean that somebody tried it: `checked.kind` says `tried` only for a template that somebody signed in with.
@@ -24,6 +26,8 @@ A setting is needed unless it says `optional`. Needed are the fewest that somebo
 - **Invent nothing.** Every path, name and label comes from the product's own documentation or source, with its address in `sources`. What you did not find goes into `unknown`, with where you looked. A wrong redirect address costs somebody an hour, a missing one a minute.
 - **Nothing is taken from another login server's** documentation or code, and there are no logos or pictures.
 - Write settings in the product's words, and the rest in ours ([`CONTEXT.md`](../CONTEXT.md)).
+- Whatever turns the product's old way of signing in off comes last, says that it does, and says the way back.
+- Where signing in sets a person's role or groups anew each time, say what is taken away.
 - Before `ready`, find out where the product reads the address. Hallkeep's ID token holds none unless the product asks for it by name (the parameter `claims`); userinfo does. When that is not to be found, say so in `unknown`.
 
 `scripts/test-templates` checks every file, without the network, and is part of `scripts/check`. `scripts/template-links` asks whether the sources are still there; it runs every week, and by hand.

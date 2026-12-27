@@ -21,7 +21,7 @@
         { "name": "lastName", "value": "last_name", "required": false }
       ],
       "where": {
-        "text": "Settings > Administration > Security, under Authentication methods, Configure next to SAML & SCIM. Then add your email domain and prove it with a TXT record."
+        "text": "Settings > Administration > Security, under Authentication methods, Configure next to SAML & SCIM. Adding your email domain and proving it with a TXT record comes last: from then on members at that domain sign in through Hallkeep. Admins and owners may keep another way in, by the workspace's authentication settings: see first that one of yours has it, since that is the way back."
       },
       "settings": [
         { "field": "Metadata URL", "value": "{saml_metadata_address}", "note": "The XML itself can be pasted instead." }

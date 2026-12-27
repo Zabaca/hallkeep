@@ -12,7 +12,8 @@
       "name": "workspace",
       "title": "Your workspace's name in its address",
       "find": "It is the part before .slack.com in the address of your workspace.",
-      "example": "northwind-dental"
+      "example": "northwind-dental",
+      "pattern": "^[A-Za-z0-9-]+$"
     }
   ],
   "connections": [
@@ -36,7 +37,7 @@
         { "name": "last_name", "value": "last_name", "required": false }
       ],
       "where": {
-        "text": "In the admin pages of a workspace: Workspace settings > Security > SSO & authentication, then Configure SAML. With Enterprise, an owner of the whole organization does it under Organization settings > Security > SSO Settings."
+        "text": "In the admin pages of a workspace: Workspace settings > Security > SSO & authentication, then Configure SAML. With Enterprise, an owner of the whole organization does it under Organization settings > Security > SSO Settings. Owners can still sign in with their address and password, which is the way back if it breaks."
       },
       "settings": [
         { "field": "SAML 2.0 Endpoint URL", "value": "{saml_sso_address}" },

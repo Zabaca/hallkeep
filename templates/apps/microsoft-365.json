@@ -27,7 +27,7 @@
       },
       "attributes": [{ "name": "IDPEmail", "value": "The person's userPrincipalName, which is in the form of an email address.", "required": true }],
       "where": {
-        "text": "Microsoft Graph PowerShell, New-MgDomainFederationConfiguration, for the domain."
+        "text": "Microsoft Graph PowerShell, New-MgDomainFederationConfiguration, for the domain. Running it comes last: from then on everybody at the domain signs in through Hallkeep. Keep first an admin whose address ends in onmicrosoft.com, which cannot be turned over. That admin goes back with Remove-MgDomainFederationConfiguration, which takes up to two hours and means a new password for every person."
       },
       "settings": [
         { "field": "DomainId", "value": "{domain}" },

@@ -22,7 +22,7 @@
         "public": false,
         "pkce_required": false
       },
-      "where": { "text": "Settings > Authentication, the method OAuth, then the provider Custom." },
+      "where": { "text": "Settings > Authentication, the method OAuth, then the provider Custom. Saving comes last, and turns password sign-in off for everybody but the first admin account, so know that password first. If Hallkeep is down, that admin signs in with it and can set the method back." },
       "settings": [
         { "field": "Client ID", "value": "{client_id}" },
         { "field": "Client secret", "value": "{client_secret}" },

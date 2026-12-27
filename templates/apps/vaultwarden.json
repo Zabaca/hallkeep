@@ -31,7 +31,7 @@
         { "field": "SSO_CLIENT_SECRET", "value": "{client_secret}" },
         { "field": "SSO_SCOPES", "value": "email profile offline_access", "note": "openid is added by itself. Without offline_access a session lasts no longer than the access token." },
         { "field": "SSO_PKCE", "value": "true", "optional": true, "note": "This is what it is unless somebody changed it." },
-        { "field": "SSO_ONLY", "value": "true", "optional": true, "note": "Turns off signing in with the address and master password alone." }
+        { "field": "SSO_ONLY", "value": "true", "optional": true, "note": "Do this last, and only once you have signed in through Hallkeep: it turns off signing in with the address and master password alone, for everybody, also when another value here is wrong. To get back, set it to false and start Vaultwarden again. A value saved on the admin page, in config.json, counts before this one." }
       ],
       "scopes": ["openid", "email", "profile", "offline_access"],
       "reads": [
@@ -40,7 +40,7 @@
         { "claim": "email_verified", "for": "A new account is refused without it, unless SSO_ALLOW_UNKNOWN_EMAIL_VERIFICATION is on.", "required": true },
         { "claim": "preferred_username", "for": "A new account's name. Hallkeep sends none.", "required": false }
       ],
-      "from": ["sso", "env", "code"]
+      "from": ["sso", "env", "code", "login"]
     }
   ],
   "provisioning": { "scim": "unknown" },
@@ -62,6 +62,7 @@
     { "id": "sso", "url": "https://github.com/dani-garcia/vaultwarden/wiki/Enabling-SSO-support-using-OpenId-Connect", "read": "2026-12-27" },
     { "id": "env", "url": "https://github.com/dani-garcia/vaultwarden/blob/1.38.0/.env.template", "read": "2026-12-27" },
     { "id": "code", "url": "https://github.com/dani-garcia/vaultwarden/blob/1.38.0/src/sso.rs", "read": "2026-12-27" },
+    { "id": "login", "url": "https://github.com/dani-garcia/vaultwarden/blob/1.38.0/src/api/identity.rs", "read": "2026-12-27" },
     { "id": "license", "url": "https://github.com/dani-garcia/vaultwarden/blob/1.38.0/LICENSE.txt", "read": "2026-12-27" }
   ],
   "checked": { "kind": "read", "date": "2026-12-27", "version": "1.38.0" }

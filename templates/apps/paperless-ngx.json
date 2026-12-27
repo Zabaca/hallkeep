@@ -31,7 +31,7 @@
           "note": "The provider_id stands in the redirect address: change both or neither."
         },
         { "field": "PAPERLESS_SOCIAL_AUTO_SIGNUP", "value": "true", "optional": true, "note": "Makes the account from what Hallkeep says, without a form to fill in." },
-        { "field": "PAPERLESS_DISABLE_REGULAR_LOGIN", "value": "true", "optional": true, "note": "Only once you have signed in through Hallkeep." }
+        { "field": "PAPERLESS_DISABLE_REGULAR_LOGIN", "value": "true", "optional": true, "note": "Do this last, and only once you have signed in through Hallkeep: it takes the password form away. To get it back, take this out and start Paperless-ngx again." }
       ],
       "scopes": ["openid", "profile", "email"],
       "reads": [
@@ -41,8 +41,8 @@
         { "claim": "name", "for": "The person's name.", "required": false },
         { "claim": "preferred_username", "for": "The username of a new account. Hallkeep sends none.", "required": false }
       ],
-      "roles": "Nobody gets rights from signing in. With PAPERLESS_SOCIAL_ACCOUNT_SYNC_GROUPS set to true, and a SCOPE with groups beside APPS in the JSON, groups of the same name in Paperless-ngx follow Hallkeep's, and PAPERLESS_SOCIAL_ACCOUNT_SYNC_SUPERUSER_GROUP names the group of its admins.",
-      "from": ["advanced", "configuration", "allauth-oidc", "allauth-provider"]
+      "roles": "Nobody gets rights from signing in. With PAPERLESS_SOCIAL_ACCOUNT_SYNC_GROUPS set to true, and a SCOPE with groups beside APPS in the JSON, groups of the same name in Paperless-ngx follow Hallkeep's, and PAPERLESS_SOCIAL_ACCOUNT_SYNC_SUPERUSER_GROUP names the group of its admins. With that last one set, a sign-in through Hallkeep takes admin from whoever is not in the group, the last admin too.",
+      "from": ["advanced", "configuration", "allauth-oidc", "allauth-provider", "role-sync"]
     }
   ],
   "provisioning": { "scim": "unknown" },
@@ -62,6 +62,7 @@
     { "id": "configuration", "url": "https://github.com/paperless-ngx/paperless-ngx/blob/v3.6.3/docs/configuration.md", "read": "2026-12-27" },
     { "id": "allauth-oidc", "url": "https://github.com/pennersr/django-allauth/blob/65.21.1/docs/socialaccount/providers/openid_connect.rst", "read": "2026-12-27" },
     { "id": "allauth-provider", "url": "https://github.com/pennersr/django-allauth/blob/65.21.1/allauth/socialaccount/providers/openid_connect/provider.py", "read": "2026-12-27" },
+    { "id": "role-sync", "url": "https://github.com/paperless-ngx/paperless-ngx/blob/v3.6.3/src/paperless/signals.py", "read": "2026-12-27" },
     { "id": "license", "url": "https://github.com/paperless-ngx/paperless-ngx/blob/v3.6.3/LICENSE", "read": "2026-12-27" }
   ],
   "checked": { "kind": "read", "date": "2026-12-27", "version": "3.6.3" }
