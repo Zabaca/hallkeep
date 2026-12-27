@@ -62,6 +62,7 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | What moves on a console page only after a press or a change of a filter was not looked at | The pages were watched as they load, once each | 26b, PR 93 |
 | The letter about who waits for access goes to an admin only if they have shown the address that stands there. Whoever runs the organization's own mail server can try addresses of another admin, one a letter, and see which one they have shown (83, by reading) | Low: it takes the mail server and an admin's rights | Send it whenever the address is as they joined, and never otherwise |
 | A mail server's login with a mark in it that nobody sees is shown without the mark and kept with it (83) | Low: signing in to the mail server fails and the page does not show why | Refuse the mark where the login is typed |
+| The list under the find line was not tried on a real phone with its keyboard up, nor with a screen reader by ear, nor Escape on its "try again" button (102) | It rests on how React Aria places and closes a list | In the trial, with a phone |
 | **Tests** | | |
 | `whoever_comes_back_begins_with_nothing...` finds two clocks put back in only 2 of 20 runs, since both often fall in the same microsecond (83) | Low: a failure would only hide an address that was shown | Have the test set the two times apart by hand |
 | The browser test "turning off, removing and a new secret" was red once in a full local run, and green 16 times of 16 alone | Cause not found; read the trace if CI shows it | PR 84 |
