@@ -242,7 +242,8 @@ impl PassesOn for Store {
 
 /// $1 is the organization, and $2 is now. Whether one is over is asked in a way for which there is no index:
 /// with old counts, Postgres would go through all of everybody's that are not, to find a few by both. For the
-/// same reason each of those who ask is looked up by itself.
+/// same reason each of those who ask is looked up by itself, and whoever has the same name by that alone: the
+/// organization is in `name_here`.
 macro_rules! select_requests {
     ($rest:literal) => {
         concat!(
@@ -251,8 +252,8 @@ macro_rules! select_requests {
                 ",
             as_they_joined!(),
             " AS address_is_as_they_joined,
-                EXISTS (SELECT FROM memberships o WHERE o.organization_id = $1
-                    AND o.name_key = m.name_key AND o.id <> m.id AND o.ended_at IS NULL)
+                EXISTS (SELECT FROM memberships o
+                    WHERE o.name_here = m.name_here AND o.id <> m.id AND o.ended_at IS NULL)
                     AS name_is_shared,
                 p.id AS app_id, p.name::text AS app_name, p.title::text AS app_title
             FROM access_requests r
@@ -862,8 +863,13 @@ mod tests {
         let there = fixture.b.member.membership.as_uuid();
         database.run(named(there, "Zo\u{eb} Park")).await;
         assert!(!is().await.2);
-        database.run(named(admin, "zoe park")).await;
-        assert!(is().await.2);
+        // The last has a Cyrillic letter, a space without width and two spaces.
+        for reads_the_same in ["zoe park", "Z\u{43e}\u{eb}\u{200b}  Park"] {
+            database.run(named(admin, "Robin Vega")).await;
+            assert!(!is().await.2);
+            database.run(named(admin, reads_the_same)).await;
+            assert!(is().await.2, "{reads_the_same:?}");
+        }
     }
 
     /// A name from before there was a rule for them is read without what nobody sees.

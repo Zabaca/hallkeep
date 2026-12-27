@@ -124,8 +124,8 @@ pub struct Asker {
     /// here after they joined: whether they have shown such a one is not told.
     #[schema(example = true)]
     address_is_verified: bool,
-    /// Whether somebody else who belongs to the organization has the same name, but for capitals and marks on
-    /// letters.
+    /// Whether somebody else who belongs to the organization has a name that reads the same: without regard to
+    /// capitals, marks on letters, letters of another alphabet that are drawn alike and what nobody sees.
     #[schema(example = false)]
     name_is_shared: bool,
 }

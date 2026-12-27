@@ -1463,7 +1463,7 @@
             "type": "string"
           },
           "name_is_shared": {
-            "description": "Whether somebody else who belongs to the organization has the same name, but for capitals and marks on\nletters.",
+            "description": "Whether somebody else who belongs to the organization has a name that reads the same: without regard to\ncapitals, marks on letters, letters of another alphabet that are drawn alike and what nobody sees.",
             "example": false,
             "type": "boolean"
           }

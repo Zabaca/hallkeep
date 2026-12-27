@@ -1051,17 +1051,17 @@ impl Tx<InOrganization> {
                 WHERE l.organization_id = $1 AND l.kind = 'invitation_made'
                     AND l.details ->> 'invitation' IN (SELECT invitation FROM joined)),
             them AS (
-                SELECT id, as_read(name) AS name, lower(address COLLATE \"C\") AS address
+                SELECT id, name_here, address_key
                 FROM memberships WHERE organization_id = $1 AND id = ANY($2)),
             others AS (
-                SELECT id, name, as_read(name) AS as_read, lower(address COLLATE \"C\") AS address, ended_at
+                SELECT id, name, name_here, address_key, ended_at
                 FROM memberships WHERE organization_id = $1
                     AND (ended_at IS NULL OR ended_at > now() - make_interval(secs => $3))),
             alike AS (
                 SELECT t.id AS member, o.id, o.name, o.ended_at FROM them t
-                    JOIN others o ON o.as_read = t.name AND o.id <> t.id
+                    JOIN others o ON o.name_here = t.name_here AND o.id <> t.id
                 UNION SELECT t.id, o.id, o.name, o.ended_at FROM them t
-                    JOIN others o ON o.address = t.address AND o.id <> t.id),
+                    JOIN others o ON o.address_key = t.address_key AND o.id <> t.id),
             first_alike AS (
                 SELECT *, row_number() OVER (PARTITION BY member ORDER BY ended_at DESC, id) AS place
                 FROM alike)

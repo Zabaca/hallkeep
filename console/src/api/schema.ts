@@ -2003,8 +2003,8 @@ export interface components {
             /** @example Robin Vega */
             name: string;
             /**
-             * @description Whether somebody else who belongs to the organization has the same name, but for capitals and marks on
-             *     letters.
+             * @description Whether somebody else who belongs to the organization has a name that reads the same: without regard to
+             *     capitals, marks on letters, letters of another alphabet that are drawn alike and what nobody sees.
              * @example false
              */
             name_is_shared: boolean;

@@ -67,7 +67,7 @@ macro_rules! members_like {
         AND ($3::uuid IS NULL OR EXISTS (SELECT FROM group_members i
             WHERE i.organization_id = $1 AND i.group_id = $3 AND i.membership_id = m.id))
         AND ($4 OR m.ended_at IS NULL)
-        AND ($7::text IS NULL OR as_read(m.name) = as_read($7))
+        AND ($7::text IS NULL OR m.name_here = name_here($1, $7))
         AND ",
             is_called!("$5", "$6")
         )
@@ -745,6 +745,68 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(not, Vec::<String>::new());
+    }
+
+    /// What `core` leaves out of a name because nobody sees it is not in the way here, and every space is one.
+    #[tokio::test]
+    async fn a_name_is_read_without_what_nobody_sees() {
+        let fixture = Fixture::create().await;
+        let read = |name: String| format!("a{name}b");
+        let unseen = ('\u{1}'..=char::MAX)
+            .filter(|one| hallkeep_core::is_unseen(*one) || one.is_control())
+            .chain([
+                '\u{e000}',
+                '\u{f8ff}',
+                '\u{fff9}',
+                '\u{f0000}',
+                '\u{10ffff}',
+            ]);
+        let (names, shown): (Vec<_>, Vec<_>) = unseen
+            .map(|one| {
+                // A joiner can do something between two letters, and does nothing between these.
+                let name = read(one.to_string());
+                let shown = hallkeep_core::title_shown(&name);
+                (name, shown)
+            })
+            .unzip();
+        assert!(names.len() > 4000, "{}", names.len());
+        let sql = "SELECT name FROM unnest($1::text[], $2::text[]) AS a (name, shown)
+            WHERE hallkeep.as_read(name) <> shown";
+        let not: Vec<String> = sqlx::query_scalar(sql)
+            .bind(names)
+            .bind(shown)
+            .fetch_all(fixture.database.pool())
+            .await
+            .unwrap();
+        assert_eq!(not, Vec::<String>::new());
+    }
+
+    /// There is one way to compare two names, and it is the stricter one: marks, capitals, letters of another
+    /// alphabet and what nobody sees make no other name of it, wherever it is asked.
+    #[tokio::test]
+    async fn two_names_that_read_the_same_are_the_same_everywhere() {
+        let fixture = Fixture::create().await;
+        let (a, store) = (&fixture.a, &fixture.store);
+        let by = Acting::operator(a.organization);
+        for name in [
+            "Eva Lind",
+            "ÉVA  LIND",
+            "Еva Lind",
+            "E\u{200b}va\u{a0}Lind",
+            "Ｅｖａ Lind",
+        ] {
+            let sql = format!(
+                "UPDATE memberships SET name = '{name}' WHERE id = '{}'",
+                a.member.membership
+            );
+            fixture.database.run(sql).await;
+            let filter = MemberFilter {
+                called: Some("Eva Lind".to_owned()),
+                ..MemberFilter::default()
+            };
+            let found = store.people(&by, &filter, &page(None, 10)).await.unwrap();
+            assert_eq!(found.items.len(), 1, "{name:?}");
+        }
     }
 
     /// Refusal R17: another organization's are neither among them nor in the number.
