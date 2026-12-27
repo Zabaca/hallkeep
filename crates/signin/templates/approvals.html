@@ -21,6 +21,7 @@
 {% for one in &waiting %}<li><a href="{{ one.link }}"><strong>{{ one.title }}</strong><span>The agent "{{ one.agent }}" asked {{ one.since }}{% if several %}, at {{ one.organization }}{% endif %}</span></a></li>
 {% endfor %}</ul>
 {% endif %}
+<div class="stack">{% if console %}<a class="b" href="{{ frame.issuer }}/console">Back to the console</a>{% else %}<a class="b" href="{{ frame.issuer }}/apps">Back to your apps</a>{% endif %}</div>
 </section>
 </main>
 </body>

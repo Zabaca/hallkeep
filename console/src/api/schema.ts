@@ -169,6 +169,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{organization}/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lists the agents by name, each with what it can do now.
+         * @description What an agent did is in the audit log, by its id as `actor`. Needs the permission `read`.
+         */
+        get: operations["list_agents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{organization}/agents/{agent}": {
         parameters: {
             query?: never;
@@ -1438,6 +1458,62 @@ export interface components {
              */
             says: string;
         };
+        /** @description An agent as it stands in the list of them. */
+        AgentInList: {
+            /**
+             * Format: date-time
+             * @example 2027-01-10T09:30:00Z
+             */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @example null
+             */
+            ended_at: string | null;
+            /**
+             * Format: uuid
+             * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+             */
+            id: string;
+            /**
+             * @description Of the keys that work the one that does the most now, and of several such the newest. When none
+             *     works, the newest of all.
+             */
+            key: components["schemas"]["Key"];
+            /** @example 1 */
+            keys_that_work: number;
+            /**
+             * Format: date-time
+             * @description With any of its keys, to within a few minutes. Null when none was ever used.
+             * @example null
+             */
+            last_used_at: string | null;
+            /** @description Who made it, with its first key. Its keys now can be somebody else's: see `made_by` in `key`. */
+            made_by: components["schemas"]["Actor"];
+            /** @example deploy-agent */
+            name: string;
+            /** @description The most that a key can give it. What it does now is in `key`, as `does`. */
+            role: components["schemas"]["Role"];
+        };
+        /**
+         * @description Part of a list that is sorted by name, without regard to capitals or to marks on letters, and then by
+         *     address.
+         */
+        AgentInListList: {
+            items: components["schemas"]["AgentInList"][];
+            /**
+             * @description Send this as `after`, just as it is, to go on. Null when there is nothing after these. Somebody whose
+             *     name is changed while you go through the pages can be in two of them or in none.
+             * @example null
+             */
+            next: string | null;
+            /**
+             * Format: int64
+             * @description How many there are in all that fit what was asked for, on every page.
+             * @example 1
+             */
+            total: number;
+        };
         /**
          * @description What an agent can be.
          * @enum {string}
@@ -2160,10 +2236,7 @@ export interface components {
              * @example 2028-01-10T14:03:11Z
              */
             kept_until: string | null;
-            /**
-             * @description The keys that they made, or that were made with one of those, and that work no more. What waits for a yes and was
-             *     asked for with one of them is over, and is not listed here.
-             */
+            /** @description The keys that they made, or that were made with one of those, and that work no more. */
             keys: components["schemas"]["KeyLeft"][];
             /**
              * Format: date-time
@@ -2174,6 +2247,11 @@ export interface components {
              */
             log_since: string | null;
             person: components["schemas"]["PersonLeft"];
+            /**
+             * @description What was asked for with those keys and still waited for a yes. It is over, and nothing of it was done.
+             *     In a report from before Hallkeep kept these there are none.
+             */
+            requests: components["schemas"]["RequestLeft"][];
             /** @description What they were inside Hallkeep. Empty for a member. */
             roles: components["schemas"]["Role"][];
             /**
@@ -2195,7 +2273,7 @@ export interface components {
          * @example apps_opened
          * @enum {string}
          */
-        DeparturePart: "apps_opened" | "access" | "sign_ins" | "keys" | "invitations" | "files";
+        DeparturePart: "apps_opened" | "access" | "sign_ins" | "keys" | "requests" | "invitations" | "files";
         /** @description What a plan means for the people who can open an app. */
         EffectShown: {
             /**
@@ -3702,6 +3780,21 @@ export interface components {
              */
             until: string;
         };
+        /** @description What an agent asked for and nobody has answered. */
+        RequestLeft: {
+            agent: components["schemas"]["Who"];
+            /**
+             * Format: date-time
+             * @example 2027-01-10T09:30:00Z
+             */
+            asked_at: string;
+            /**
+             * Format: uuid
+             * @description With it "GET .../approvals/{approval}" says what it was, for about a week.
+             * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+             */
+            id: string;
+        };
         /**
          * @description How to say yes. With nothing in it, access is given to them alone.
          * @example {
@@ -5024,6 +5117,94 @@ export interface operations {
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeWaits"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    list_agents: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Only those whose name has each of these words somewhere in it, in capitals or not.
+                 * @example deploy
+                 */
+                search?: string;
+                /**
+                 * @description Send true to also see those that have ended.
+                 * @example true
+                 */
+                ended?: boolean;
+                /**
+                 * @description How many to give, from 1 to 200. Without it, 50.
+                 * @example 50
+                 */
+                limit?: number;
+                /**
+                 * @description Where to go on: `next` of the answer before, just as it is. Without it, the list begins at its beginning.
+                 * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+                 */
+                after?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "created_at": "2027-01-10T09:30:00Z",
+                     *           "ended_at": null,
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "key": {
+                     *             "agent": {
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "name": "Robin Vega"
+                     *             },
+                     *             "apps": null,
+                     *             "created_at": "2027-01-10T09:30:00Z",
+                     *             "does": "admin",
+                     *             "ended_at": null,
+                     *             "expires_at": "2027-04-10T09:30:00Z",
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "last_used_at": null,
+                     *             "made_by": {
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "kind": "agent",
+                     *               "name": "deploy-agent"
+                     *             },
+                     *             "read_only": false,
+                     *             "role": "admin",
+                     *             "state": "works"
+                     *           },
+                     *           "keys_that_work": 1,
+                     *           "last_used_at": null,
+                     *           "made_by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "kind": "agent",
+                     *             "name": "deploy-agent"
+                     *           },
+                     *           "name": "deploy-agent",
+                     *           "role": "admin"
+                     *         }
+                     *       ],
+                     *       "next": null,
+                     *       "total": 1
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AgentInListList"];
                 };
             };
             default: components["responses"]["Problem"];
@@ -10601,6 +10782,16 @@ export interface operations {
                      *         "is_you": false,
                      *         "name": "Robin Vega"
                      *       },
+                     *       "requests": [
+                     *         {
+                     *           "agent": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "asked_at": "2027-01-10T09:30:00Z",
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                     *         }
+                     *       ],
                      *       "roles": [
                      *         "admin"
                      *       ],
@@ -10975,6 +11166,16 @@ export interface operations {
                      *         "is_you": false,
                      *         "name": "Robin Vega"
                      *       },
+                     *       "requests": [
+                     *         {
+                     *           "agent": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "asked_at": "2027-01-10T09:30:00Z",
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                     *         }
+                     *       ],
                      *       "roles": [
                      *         "admin"
                      *       ],

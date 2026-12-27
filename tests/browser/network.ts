@@ -1,6 +1,6 @@
 // Docker for tests with a browser on the same machine.
 
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 
 const addresses = "/proc/net/if_inet6";
@@ -42,7 +42,14 @@ function networkIsStill(): void {
 
 /** `docker compose` in this folder. When it has started something, a browser can be sent there at once. */
 export function compose(cwd: string, words: string[], env = process.env): string {
-  const said = execFileSync("docker", ["compose", ...words], { cwd, env, encoding: "utf8" });
+  const ran = spawnSync("docker", ["compose", ...words], { cwd, env, encoding: "utf8" });
+  if (ran.error !== undefined) throw ran.error;
+  const said = ran.stdout;
+  if (ran.status !== 0) {
+    // What it said is why it failed. A key can stand in the command and in the answer, and a log is read by all.
+    const all = [`docker compose ${words.join(" ")}`, said, ran.stderr].join("\n");
+    throw new Error(all.replaceAll(/hk_[a-z]+_[\w-]+/g, "hk_..."));
+  }
   if (["up", "start", "restart"].some((word) => words.includes(word))) networkIsStill();
   return said;
 }
