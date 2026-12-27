@@ -22,3 +22,4 @@ tests/browser/shots/
 tests/browser/test-results/
 # Types made of the API's description (node_modules is above)
 tests/api-types/made/
+tests/browser/said/

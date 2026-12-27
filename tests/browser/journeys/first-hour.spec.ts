@@ -18,9 +18,9 @@ for (const { width, scheme } of WAYS) {
 
     await page.goto(await hallkeep.setupLink());
     await robin.see("setup");
-    await page.getByLabel("Your organization's name").fill("Northwind Dental");
-    await page.getByLabel("Your name").fill("Robin Vega");
-    await page.getByLabel("Your email address").fill("robin@example.com");
+    await robin.type(page.getByLabel("Your organization's name"), "Northwind Dental");
+    await robin.type(page.getByLabel("Your name"), "Robin Vega");
+    await robin.type(page.getByLabel("Your email address"), "robin@example.com");
     await robin.press(button("Make your passkey"));
     await expect(page).toHaveURL(`${hallkeep.address}/console/northwind-dental`);
     await expect(title(page)).toHaveText(/happened today$/);
@@ -29,9 +29,11 @@ for (const { width, scheme } of WAYS) {
     // What Home says is owed first.
     await robin.press(link("Show that it is yours"));
     await robin.press(button("Send a code to it"));
-    await page.getByLabel("The six digits").fill(await hallkeep.mailbox.digits("robin@example.com"));
+    await robin.type(page.getByLabel("The six digits"), await hallkeep.mailbox.digits("robin@example.com"));
     await robin.press(button("This address is mine"));
     await expect(page.getByRole("status")).toContainText("The address is yours");
+    // Said to whoever cannot see it.
+    await expect(page.getByRole("status")).toBeFocused();
     await robin.see("address");
     await robin.press(link("My apps"));
     await robin.press(link("Go to the console"));
@@ -39,7 +41,7 @@ for (const { width, scheme } of WAYS) {
 
     // Somebody to work with.
     await robin.press(link("Add someone"));
-    await page.getByLabel("Email address").fill("lena@example.com");
+    await robin.type(page.getByLabel("Email address"), "lena@example.com");
     await robin.see("add-someone");
     await robin.press(button("Send the invitation"));
     await expect(page.getByRole("heading", { name: "lena@example.com is invited" })).toBeVisible();
@@ -49,8 +51,8 @@ for (const { width, scheme } of WAYS) {
     const app = await App.listen("/login/generic_oauth");
     await page.goto(`${hallkeep.address}/console`);
     await robin.press(link("Add an app"));
-    await page.getByLabel("What is it called?").fill("Metrics");
-    await page.getByLabel("Its address").fill(app.address);
+    await robin.type(page.getByLabel("What is it called?"), "Metrics");
+    await robin.type(page.getByLabel("Its address"), app.address);
     await robin.see("add-app");
     await robin.press(button("Add the app"));
     await expect(page.getByText("Metrics is added. Now connect it.")).toBeVisible();

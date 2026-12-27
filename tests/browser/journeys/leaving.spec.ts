@@ -29,13 +29,14 @@ for (const { width, scheme } of WAYS) {
 
     await page.goto(home);
     const line = page.getByRole("combobox", { name: "Find something, or say what you want done" });
-    await line.fill("lena is leaving");
+    await robin.type(line, "lena is leaving");
     await robin.choose(page.getByRole("option", { name: /Lena Ortiz is leaving/ }));
     await expect(beside(page)).toContainText("Ends at once: their membership");
     await robin.see("what-ends");
     await robin.press(page.getByRole("button", { name: "Yes, end Lena Ortiz's membership" }));
     const report = beside(page);
     await expect(report.getByRole("heading", { level: 1 })).toHaveText("Lena Ortiz is out");
+    await expect(report.getByText("They can no longer sign in")).toBeFocused();
     await robin.see("report");
 
     // What renews for the app does not any more, and her phone is signed out.

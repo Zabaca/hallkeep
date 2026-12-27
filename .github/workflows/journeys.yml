@@ -49,6 +49,12 @@ jobs:
           bun-version-file: tests/browser/package.json
       - run: bunx playwright@1.66.1 install --with-deps chromium-headless-shell firefox webkit
       - run: scripts/test-browser -c journeys.config.ts
+      # What somebody who sees nothing is told on each journey, to be read.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: what-is-said
+          path: tests/browser/said
+          if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:

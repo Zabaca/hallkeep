@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { Answer } from "../api/client.ts";
 import { useOrganization } from "../api/organization.ts";
 import { useList } from "../api/read.ts";
@@ -43,7 +43,7 @@ const useNowAndAt = (moment: number): number => {
 export const Left = ({ person }: { person: Person }) => {
   const organization = useOrganization();
   const only = onlyOf(organization, person.id, person.ended_at);
-  const headline = <p className="told-large">{words.noMore(organization.title)}</p>;
+  const headline = <Headline>{words.noMore(organization.title)}</Headline>;
   return (
     <>
       {only !== undefined ? (
@@ -58,6 +58,25 @@ export const Left = ({ person }: { person: Person }) => {
       )}
       <Back person={person} />
     </>
+  );
+};
+
+/**
+ * How it stands, in one sentence. It takes the focus from what was opened around it, so that whoever
+ * cannot see is told that the end that they asked for happened, and not only that a person is there.
+ */
+const Headline = ({ children }: { children: ReactNode }) => {
+  const line = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    const at = document.activeElement;
+    if (at === document.body || at?.classList.contains("leaf-thing")) {
+      line.current?.focus({ preventScroll: true });
+    }
+  }, []);
+  return (
+    <p className="told-large" ref={line} tabIndex={-1}>
+      {children}
+    </p>
   );
 };
 
@@ -113,11 +132,11 @@ const Written = ({ person }: { person: Person }) => {
 
   return (
     <>
-      <p className="told-large">
+      <Headline>
         {back?.is_here === true
           ? words.back(back.back_since === null ? undefined : moment(back.back_since))
           : words.noMore(organization.title)}
-      </p>
+      </Headline>
       <Loaded of={departure.load} what={words.hand.title}>
         {(report) => <Report report={report} />}
       </Loaded>
