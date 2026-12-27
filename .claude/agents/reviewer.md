@@ -33,3 +33,5 @@ You change no code on the branch. Commit nothing.
 ## Report
 
 Verdict first: **merge** or **blocked**. Then each blocking finding: file and line, what someone does, what happens, what should happen, and the test that shows it (paste it, so the builder can use it). Then the later list. Then what you did not check. Under 500 words, plus tests.
+
+When the report has gone to the lead by message, end with one line. The whole report a second time only costs the lead room.

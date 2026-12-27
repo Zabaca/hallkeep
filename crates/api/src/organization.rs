@@ -3,7 +3,7 @@
 
 use axum::http::Method;
 use hallkeep_core::{
-    AUDIT_KEPT_DAYS, AccessId, AgentId, AppId, AppRole, AppRoleChange, GetIn, GroupId, KeyLowered,
+    AUDIT_KEPT_DAYS, AgentId, AppId, AppRole, AppRoleChange, GetIn, Given, GroupId, KeyLowered,
     MOST_APP_ROLES, Made, Member, MembershipId, Method as Way, Missing, NewAppRole, OFFERS_TO_ONE,
     OFFERS_WAITING, Offer, OfferId, OpenedApp, Opening, OpeningFilter, OrganizationFailure,
     OrganizationId, Page, Permission, Pointed, Reason, Ref, Role, RoleId, RulesChange, RulesFault,
@@ -704,6 +704,16 @@ impl From<KeyLowered> for KeyLessShown {
     }
 }
 
+impl From<Given> for AccessThrough {
+    fn from(given: Given) -> Self {
+        Self {
+            id: given.id.as_uuid(),
+            group: given.group.map(|group| Short::of(group, GroupId::as_uuid)),
+            role: given.role,
+        }
+    }
+}
+
 /// Whether a person can open an app.
 #[derive(Serialize, ToSchema)]
 pub struct PersonOpening {
@@ -747,13 +757,7 @@ impl OpeningShown {
             opens: reason.is_none(),
             roles,
             reason,
-            access: grants
-                .map(|given| AccessThrough {
-                    id: AccessId::as_uuid(given.id),
-                    group: given.group.map(|group| Short::of(group, GroupId::as_uuid)),
-                    role: given.role,
-                })
-                .collect(),
+            access: grants.map(AccessThrough::from).collect(),
         };
         (opening.what, shown)
     }

@@ -1,0 +1,463 @@
+//! What is said of somebody who leaves: before it, right after it and later.
+
+use serde_json::Value;
+
+use crate::server::Ask;
+use crate::shown::{flag, items, joined, table, text, time};
+
+/// Asks what would end if somebody left now.
+pub fn before(person: &str) -> Ask<'_> {
+    Ask::get(&["people", person, "departure"]).with("before", Some("true"))
+}
+
+/// Whether a part of the report could not be read, so that nothing is said of it as if it were known.
+fn lacks(report: &Value, part: &str) -> bool {
+    items(report, "/unread").iter().any(|one| one == part)
+}
+
+/// The whole report. What is left to do comes first, because that is what somebody has to act on.
+pub fn departure(report: &Value) -> String {
+    let had = if text(report, "/at").is_empty() {
+        "have"
+    } else {
+        "had"
+    };
+    let mut parts = vec![first(report)];
+    if flag(report, "/stops_your_key") {
+        parts.push(format!(
+            "The key that you use goes back to {}, so it {} with this.",
+            text(report, "/person/name"),
+            if had == "have" {
+                "stops working"
+            } else {
+                "stopped working"
+            }
+        ));
+    }
+    parts.push(apps(report));
+    parts.extend(files(report));
+    parts.extend(invitations(report));
+    parts.extend(keys(report));
+    let groups = items(report, "/groups").iter();
+    let groups: Vec<_> = groups.map(|group| text(group, "/title")).collect();
+    for (what, all) in [
+        ("the groups", groups.join(", ")),
+        ("the roles", joined(report, "/roles", "")),
+    ] {
+        if !all.is_empty() {
+            parts.push(format!("They {had} {what} {all}."));
+        }
+    }
+    if had == "had" {
+        parts.push(format!(
+            "An app that checks tokens by itself may accept theirs until {}.",
+            time(report, "/tokens_until")
+        ));
+        let until = time(report, "/kept_until");
+        parts.push(if until.is_empty() {
+            "This report could not be written down, and nobody can read it again. Keep what is printed here."
+                .to_owned()
+        } else {
+            format!(
+                "This report can be read until {until}, with \"hallkeep person departure {}\".",
+                text(report, "/person/id")
+            )
+        });
+    }
+    let unread = items(report, "/unread").iter();
+    let unread: Vec<_> = unread.map(|part| said(&text(part, ""))).collect();
+    if !unread.is_empty() {
+        parts.push(format!(
+            "This is not complete. Hallkeep does not know {}.",
+            unread.join(", nor ")
+        ));
+    }
+    parts.join("\n\n")
+}
+
+/// What a part is called for whoever reads the report.
+fn said(part: &str) -> String {
+    match part {
+        "apps_opened" => "every app that they opened",
+        "access" => "what they had access to, nor their groups",
+        "sign_ins" => "what became of each sign-in of theirs",
+        "keys" => "which keys they made",
+        "invitations" => "which invitations they sent",
+        "files" => "whom every configuration file names",
+        other => other,
+    }
+    .to_owned()
+}
+
+fn first(report: &Value) -> String {
+    let who = format!(
+        "{} ({})",
+        text(report, "/person/name"),
+        text(report, "/person/address")
+    );
+    let at = time(report, "/at");
+    if at.is_empty() {
+        return format!("This is what ends when {who} leaves.");
+    }
+    let by = match (text(report, "/by/kind").as_str(), text(report, "/by/name")) {
+        ("operator", _) => "Whoever runs Hallkeep".to_owned(),
+        ("person", name) => name,
+        (kind, name) => format!("The {kind} {name}"),
+    };
+    let left = format!("{who} left the organization at {at}. {by} ended it");
+    if !flag(report, "/person/is_here") {
+        return format!(
+            "{left}, and they open none of its apps any more. To have them back, invite them again."
+        );
+    }
+    let since = match time(report, "/person/back_since") {
+        unknown if unknown.is_empty() => String::new(),
+        since => format!(" since {since}"),
+    };
+    format!(
+        "{left}. They belong to it again{since}: this is about the time before, and says nothing of what they have now."
+    )
+}
+
+fn apps(report: &Value) -> String {
+    // Nothing when the log could not be read at all, and not only so far.
+    let since = time(report, "/log_since");
+    let is_before = text(report, "/at").is_empty();
+    let (opened, access) = (lacks(report, "apps_opened"), lacks(report, "access"));
+    let apps = items(report, "/apps");
+    if apps.is_empty() {
+        return match (opened, access) {
+            (false, false) => format!(
+                "They could open no app, and the log has no sign-in of theirs since {since}."
+            ),
+            (false, true) => format!(
+                "The log has no sign-in of theirs since {since}. Which apps they could open is not known."
+            ),
+            (true, false) => {
+                format!("They could open no app. {}", what_they_opened(&since, is_before))
+            }
+            (true, true) => {
+                "Which apps they could open, or opened, is not known. Look in each app for an account of theirs."
+                    .to_owned()
+            }
+        };
+    }
+    let rows = apps.iter().map(|app| {
+        let last = match time(app, "/last_opened_at") {
+            unknown if unknown.is_empty() && opened => "not known".to_owned(),
+            never if never.is_empty() => "not in the log".to_owned(),
+            last => last,
+        };
+        let through = if access {
+            "not known".to_owned()
+        } else {
+            through(app)
+        };
+        [
+            text(app, "/title"),
+            text(app, "/name"),
+            last,
+            through,
+            sign_ins(app, is_before),
+        ]
+    });
+    let known = if opened {
+        what_they_opened(&since, is_before)
+    } else {
+        format!("Sign-ins are known since {since}. That is as far as the log goes back.")
+    };
+    format!(
+        "Hallkeep sees no account inside an app. Look in each of these for theirs, and remove it there. {known}\n\n{}",
+        table(
+            ["APP", "NAME", "LAST SIGNED IN", "ACCESS", "SIGN-INS"],
+            rows.collect()
+        )
+    )
+}
+
+/// When not all of it is known.
+fn what_they_opened(since: &str, is_before: bool) -> String {
+    if since.is_empty() {
+        return "Which apps they opened could not be read, so there can be others.".to_owned();
+    }
+    let reading = if is_before {
+        "is still reading the log from before that"
+    } else {
+        "was still reading the log from before that when they left"
+    };
+    format!(
+        "Sign-ins are known since {since}. Hallkeep {reading}, so there can be others that they opened."
+    )
+}
+
+/// By what they could open it.
+fn through(app: &Value) -> String {
+    if !flag(app, "/is_here") {
+        return "not open here any more".to_owned();
+    }
+    let access = items(app, "/access").iter();
+    let mut ways: Vec<_> = access
+        .map(|one| match text(one, "/group/name") {
+            own if own.is_empty() => "own".to_owned(),
+            group => format!("group {group}"),
+        })
+        .collect();
+    ways.dedup();
+    if ways.is_empty() {
+        return "taken before".to_owned();
+    }
+    ways.join(", ")
+}
+
+fn sign_ins(app: &Value, is_before: bool) -> String {
+    let (at, why) = (time(app, "/sign_ins/at"), text(app, "/sign_ins/why"));
+    let said = match text(app, "/sign_ins/state").as_str() {
+        "unknown" => "not known".to_owned(),
+        "none" => "none".to_owned(),
+        "open" => "open".to_owned(),
+        "ended" => "ended, app is not told".to_owned(),
+        "telling" if why.is_empty() => "ended, app is being told".to_owned(),
+        "telling" => format!("ended, app is being told. So far: {why}"),
+        "told" => format!("ended, app told {at}"),
+        "not_told" => format!("ended, app NOT told {at}: {why}"),
+        other => other.to_owned(),
+    };
+    match (flag(app, "/front_check"), is_before) {
+        (false, _) => said,
+        (true, true) => format!("{said}; its proxy will turn them away"),
+        (true, false) => format!("{said}; its proxy turns them away"),
+    }
+}
+
+fn files(report: &Value) -> Option<String> {
+    let mut said = Vec::new();
+    let (applied, planned): (Vec<_>, Vec<_>) = items(report, "/files")
+        .iter()
+        .partition(|one| flag(one, "/in_effect"));
+    let applied: Vec<_> = applied.iter().map(|one| text(one, "/file")).collect();
+    if !applied.is_empty() {
+        said.push(format!(
+            "These configuration files name them, and the next plan of each is refused until they are out of it: {}.",
+            applied.join(", ")
+        ));
+    }
+    for one in planned {
+        said.push(format!(
+            "A text of {} that was planned on {} and not applied names them. Take them out of it before it is planned again.",
+            text(one, "/file"),
+            time(one, "/planned_at")
+        ));
+    }
+    let unknown = joined(report, "/files_unknown", "");
+    if !unknown.is_empty() {
+        said.push(format!(
+            "Hallkeep does not know whom these configuration files name. Look there: {unknown}."
+        ));
+    }
+    (!said.is_empty()).then(|| said.join("\n\n"))
+}
+
+fn invitations(report: &Value) -> Option<String> {
+    let invitations = items(report, "/invitations");
+    let rows: Vec<_> = invitations
+        .iter()
+        .map(|one| [text(one, "/address"), text(one, "/id")])
+        .collect();
+    (!rows.is_empty()).then(|| {
+        format!(
+            "Invitations that they sent do nothing until somebody sends them again, with \"hallkeep invitation send-again\".\n\n{}",
+            table(["TO", "ID"], rows)
+        )
+    })
+}
+
+fn keys(report: &Value) -> Option<String> {
+    let rows: Vec<_> = items(report, "/keys")
+        .iter()
+        .map(|key| [text(key, "/agent/name"), text(key, "/id")])
+        .collect();
+    (!rows.is_empty()).then(|| {
+        format!(
+            "Keys that they made stop working. Where an agent is still needed, make it a new one with \"hallkeep key create\".\n\n{}",
+            table(["AGENT", "KEY"], rows)
+        )
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    /// All that can be in one, as whoever reads it sees it.
+    #[test]
+    fn a_report_says_first_what_somebody_has_to_do() {
+        let app = |name: &str, access: Value, last: Value, state: Value, front: bool| {
+            json!({
+                "name": name.to_lowercase(), "title": name, "is_here": name != "Desk", "access": access,
+                "last_opened_at": last, "sign_ins": state, "front_check": front, "account": "by_hand",
+            })
+        };
+        let state =
+            |state: &str, at: Value, why: Value| json!({ "state": state, "at": at, "why": why });
+        let own = json!([{ "group": null, "role": null }]);
+        let group = json!([{ "group": { "name": "staff" }, "role": "editor" }]);
+        let (last, none) = (json!("2027-01-08T09:30:00Z"), Value::Null);
+        let said = "The app answered with 500.";
+        let mut report = json!({
+            "person": { "id": "an-id", "name": "Ana Duarte", "address": "ana@example.com" },
+            "at": "2027-01-10T14:03:11Z",
+            "by": { "kind": "person", "name": "Robin Vega" },
+            "roles": ["admin"],
+            "groups": [{ "title": "Staff" }, { "title": "Office" }],
+            "apps": [
+                app("Books", own.clone(), last.clone(), state("ended", none.clone(), none.clone()), false),
+                app("Crm", json!([]), last.clone(), state("none", none.clone(), none.clone()), false),
+                app("Desk", json!([]), last.clone(), state("none", none.clone(), none.clone()), false),
+                app("Forum", group.clone(), none.clone(), state("told", json!("2027-01-10T14:03:14Z"), none.clone()), false),
+                app("Mail", group.clone(), last.clone(), state("telling", none.clone(), json!(said)), false),
+                app("Shop", group.clone(), last.clone(), state("telling", none.clone(), none.clone()), false),
+                app("Status", group.clone(), last.clone(), state("ended", none.clone(), none.clone()), true),
+                app("Wiki", json!([own[0], group[0]]), last, state("not_told", json!("2027-01-11T14:03:14Z"), json!(said)), false),
+            ],
+            "tokens_until": "2027-01-10T14:08:11Z",
+            "keys": [{ "id": "a-key", "agent": { "name": "deploy" } }],
+            "invitations": [{ "id": "an-invitation", "address": "sam@example.com" }],
+            "files": [
+                { "file": "hallkeep.toml", "in_effect": true, "planned_at": null },
+                { "file": "next.toml", "in_effect": false, "planned_at": "2027-01-09T10:00:00Z" },
+            ],
+            "files_unknown": ["old.toml"],
+            "log_since": "2026-01-10T00:00:00Z",
+            "unread": ["keys", "files"],
+            "kept_until": "2028-01-10T14:03:11Z",
+        });
+        let expected = "Ana Duarte (ana@example.com) left the organization at 2027-01-10 14:03 UTC. Robin Vega ended it, and they open none of its apps any more. To have them back, invite them again.
+
+Hallkeep sees no account inside an app. Look in each of these for theirs, and remove it there. Sign-ins are known since 2026-01-10 00:00 UTC. That is as far as the log goes back.
+
+APP     NAME    LAST SIGNED IN        ACCESS                  SIGN-INS
+Books   books   2027-01-08 09:30 UTC  own                     ended, app is not told
+Crm     crm     2027-01-08 09:30 UTC  taken before            none
+Desk    desk    2027-01-08 09:30 UTC  not open here any more  none
+Forum   forum   not in the log        group staff             ended, app told 2027-01-10 14:03 UTC
+Mail    mail    2027-01-08 09:30 UTC  group staff             ended, app is being told. So far: The app answered with 500.
+Shop    shop    2027-01-08 09:30 UTC  group staff             ended, app is being told
+Status  status  2027-01-08 09:30 UTC  group staff             ended, app is not told; its proxy turns them away
+Wiki    wiki    2027-01-08 09:30 UTC  own, group staff        ended, app NOT told 2027-01-11 14:03 UTC: The app answered with 500.
+
+These configuration files name them, and the next plan of each is refused until they are out of it: hallkeep.toml.
+
+A text of next.toml that was planned on 2027-01-09 10:00 UTC and not applied names them. Take them out of it before it is planned again.
+
+Hallkeep does not know whom these configuration files name. Look there: old.toml.
+
+Invitations that they sent do nothing until somebody sends them again, with \"hallkeep invitation send-again\".
+
+TO               ID
+sam@example.com  an-invitation
+
+Keys that they made stop working. Where an agent is still needed, make it a new one with \"hallkeep key create\".
+
+AGENT   KEY
+deploy  a-key
+
+They had the groups Staff, Office.
+
+They had the roles admin.
+
+An app that checks tokens by itself may accept theirs until 2027-01-10 14:08 UTC.
+
+This report can be read until 2028-01-10 14:03 UTC, with \"hallkeep person departure an-id\".
+
+This is not complete. Hallkeep does not know which keys they made, nor whom every configuration file names.";
+        assert_eq!(departure(&report), expected);
+
+        // They are back, and the report was not kept.
+        report["person"]["is_here"] = json!(true);
+        report["person"]["back_since"] = json!("2027-02-01T08:00:00Z");
+        report["kept_until"] = Value::Null;
+        let back = departure(&report);
+        assert!(back.contains("Robin Vega ended it. They belong to it again since 2027-02-01 08:00 UTC: this is about the time before"), "{back}");
+        assert!(
+            !back.contains("invite them again") && !back.contains("none of its apps"),
+            "{back}"
+        );
+        assert!(back.contains("nobody can read it again"), "{back}");
+
+        report["at"] = Value::Null;
+        report["unread"] = json!([]);
+        report["stops_your_key"] = json!(true);
+        let wiki = |state: &str| {
+            json!([app(
+                "Wiki",
+                own.clone(),
+                Value::Null,
+                json!({ "state": state }),
+                true
+            )])
+        };
+        report["apps"] = wiki("open");
+        let before = departure(&report);
+        assert!(before.starts_with("This is what ends when Ana Duarte (ana@example.com) leaves.\n\nThe key that you use goes back to Ana Duarte, so it stops working with this."), "{before}");
+        assert!(
+            before.contains("wiki  not in the log  own     open; its proxy will turn them away"),
+            "{before}"
+        );
+        assert!(before.contains("They have the roles admin."), "{before}");
+        assert!(!before.contains("not complete") && !before.contains("can be read until"));
+
+        report["unread"] = json!(["access", "apps_opened"]);
+        report["apps"] = wiki("unknown");
+        let little = departure(&report);
+        assert!(
+            little.contains("Wiki  wiki  not known       not known  not known"),
+            "{little}"
+        );
+        assert!(
+            little.contains("Sign-ins are known since 2026-01-10 00:00 UTC. Hallkeep is still reading the log from before that"),
+            "{little}"
+        );
+        // Of what was not read then, nothing is read later.
+        report["at"] = json!("2026-01-11T00:00:00Z");
+        let after = departure(&report);
+        assert!(
+            after.contains("Hallkeep was still reading the log from before that when they left"),
+            "{after}"
+        );
+        report["at"] = Value::Null;
+        // Read not at all is not read so far.
+        report["log_since"] = Value::Null;
+        let less = departure(&report);
+        assert!(
+            less.contains("Which apps they opened could not be read")
+                && !less.contains("known since"),
+            "{less}"
+        );
+        // Nothing at all is claimed of apps when nothing could be read.
+        report["apps"] = json!([]);
+        for (unread, says) in [
+            (
+                json!([]),
+                "They could open no app, and the log has no sign-in of theirs since",
+            ),
+            (
+                json!(["access"]),
+                "Which apps they could open is not known.",
+            ),
+            (
+                json!(["apps_opened"]),
+                "They could open no app. Which apps they opened could not be read, so there can be others.",
+            ),
+            (
+                json!(["access", "apps_opened"]),
+                "Which apps they could open, or opened, is not known.",
+            ),
+        ] {
+            report["unread"] = unread;
+            let none = departure(&report);
+            assert!(none.contains(says), "{none}");
+        }
+    }
+}

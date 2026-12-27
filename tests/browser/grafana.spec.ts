@@ -6,6 +6,7 @@ import { chmodSync, existsSync, readFileSync, statSync } from "node:fs";
 import { connect } from "node:net";
 import { type Browser, expect, type Page, test } from "@playwright/test";
 import { Device, linkIn, setUpAt } from "./device.ts";
+import { compose as composeIn } from "./network.ts";
 import { Mailbox } from "./post.ts";
 
 const checkout = process.env.CHECKOUT ?? "";
@@ -18,9 +19,9 @@ function run(cwd: string, program: string, words: string[], input?: string | Buf
 }
 
 /** In the folder of the whole project. */
-const compose = (...words: string[]) => run(checkout, "docker", ["compose", ...words]);
+const compose = (...words: string[]) => composeIn(checkout, words);
 /** In the folder of the example. */
-const composeThere = (...words: string[]) => run(example, "docker", ["compose", ...words]);
+const composeThere = (...words: string[]) => composeIn(example, words);
 const container = () => compose("ps", "--quiet", "hallkeep").trim();
 const inspect = (what: string) => run(checkout, "docker", ["inspect", "-f", what, container()]);
 
