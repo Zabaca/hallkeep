@@ -72,6 +72,7 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Turning off the address in the ID token does not reach an app that somebody is signed in to until that sign-in ends | It is said at the setting. The same holds for groups | PR 104 |
 | The first page and the page to sign in take longer than in step with the number of somebody's organizations: 1,000 in 91 ms, 5,000 in 786 ms, and of 50 loads at once by such a person 40 are told to come back | Only for somebody in thousands. `judge_inside_each` copies the whole session for each organization, which is probably why (not measured apart) | PR 106 |
 | **Tests** | | |
+| The test that a request and its answer are read by one clock catches its mutant in only 2 of 20 runs | Hold the clock, or drop the test and say so | PR 83, hk-r12-1 |
 | `whoever_comes_back_begins_with_nothing...` finds two clocks put back in only 2 of 20 runs, since both often fall in the same microsecond (83) | Low: a failure would only hide an address that was shown | Have the test set the two times apart by hand |
 | The browser test "turning off, removing and a new secret" was red once in a full local run, and green 16 times of 16 alone | Cause not found; read the trace if CI shows it | PR 84 |
 | No test notices when `forget_departures` finds its rows with `IN` again | It would be slow by an old count | PR 52 |
