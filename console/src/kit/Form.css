@@ -12,6 +12,8 @@
 }
 .field > label:not(.check),
 .field legend {
+  /* A label can hold a name that others wrote. */
+  overflow-wrap: anywhere;
   font-weight: 650;
   padding: 0;
 }

@@ -542,6 +542,8 @@ test("while it is not known who is signed in, that is shown", async ({
   });
   await page.goto(home);
   await expect(page.locator(".skeleton-row").first()).toBeVisible();
+  // Said to a screen reader once it has taken a moment, in a region that was there before the words.
+  await expect(page.getByRole("log")).toHaveText("Loading the console");
   go();
   await expect(page.locator(".log li").first()).toBeVisible();
 });

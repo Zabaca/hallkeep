@@ -53,6 +53,7 @@ for (const { width, scheme } of WAYS) {
     await robin.press(link("Add an app"));
     await robin.type(page.getByLabel("What is it called?"), "Metrics");
     await robin.type(page.getByLabel("Its address"), app.address);
+    await robin.tick(page.getByLabel("Yes", { exact: true }));
     await robin.see("add-app");
     await robin.press(button("Add the app"));
     await expect(page.getByText("Metrics is added. Now connect it.")).toBeVisible();
