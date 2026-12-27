@@ -191,4 +191,6 @@ export const kinds: Record<string, Kind> = {
   saml_key_activated: told("Another key for SAML began to sign"),
   saml_key_ended: told("A key for SAML was ended"),
   saml_person_id_changed: told("Who someone is in an app was changed"),
+  saml_name_refused: told("An app knows someone else by the same name", "could not open same name"),
+  saml_id_shared: told("An app got the id of another"),
 };

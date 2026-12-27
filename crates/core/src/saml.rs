@@ -336,8 +336,8 @@ pub struct SamlIdWas {
     pub app: Mention<AppId>,
     /// Who is to have it.
     pub member: MembershipId,
-    /// Who had it last. It can be the same person.
-    pub was: SamlIdHolder,
+    /// Everybody who had it, the last one last. The same person can be among them.
+    pub was: Vec<SamlIdHolder>,
 }
 
 impl SamlPersonId {
@@ -361,9 +361,12 @@ pub enum SamlFailure {
     AddressTaken,
     /// Somebody else is called so at the app, or could be, by what an app might take for the same letters.
     PersonIdTaken,
-    /// Somebody was called so at the app until it was taken from them, and whoever asks did not say that they
-    /// know who.
+    /// Others were called so at the app before, and whoever asks did not say that they know who.
     PersonIdWas(Box<SamlIdWas>),
+    /// The app was told this of somebody of another organization, whom nobody here can see. More is not said,
+    /// to nobody, and nothing that is said back changes it. Whoever runs the app is told by it who signs in,
+    /// so they learn nothing new. It is never said of what somebody elsewhere merely has.
+    PersonIdElsewhere,
     /// Nobody can be called so.
     PersonIdUnfit,
 }
@@ -377,6 +380,8 @@ pub struct SamlOpening<'a> {
     pub request: Option<&'a str>,
     /// Where the answer goes, when the request said so.
     pub address: Option<&'a str>,
+    /// What the person is shown if they are not let in, by which the log is found.
+    pub reference: &'a str,
 }
 
 /// What came of it.
@@ -394,7 +399,8 @@ pub enum SamlOpened {
     AddressGone,
     /// They are to be called by their address, and have not shown that they have one.
     NoAddress,
-    /// Somebody else is called at the app what this person would be.
+    /// What they would be called at the app was somebody else's there. It is in the log for whoever can say
+    /// that it is theirs now, and they are told only that somebody has to.
     AnothersName,
     /// What they came by was taken away meanwhile.
     Changed,
@@ -452,15 +458,15 @@ pub trait SamlApps: Storage {
     ) -> impl Future<Output = Result<Listed<SamlPersonId>, Self::Error>> + Send;
 
     /// From now on the person is called this at the app, or again what everybody is called. `id` is one that
-    /// `saml-sign-in` finds fit. When it was taken from somebody before, whoever asks has to say from whom
-    /// in `was`, also when it was the same person: whoever has it opens there what was theirs.
+    /// `saml-sign-in` finds fit. When others were called so there before, whoever asks has to name all of them
+    /// in `was`, also when one of them is the same person: whoever has it opens there what was theirs.
     fn set_saml_person_id(
         &self,
         by: &Acting,
         app: &Ref<AppId>,
         member: MembershipId,
         id: Option<&str>,
-        was: Option<MembershipId>,
+        was: &[MembershipId],
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
     /// Writes down that somebody who was let in opens the app, and says what it is to be told of them. Of any

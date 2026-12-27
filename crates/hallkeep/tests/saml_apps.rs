@@ -110,6 +110,7 @@ async fn somebody_who_had_to_sign_in_first_comes_to_the_app_that_sent_them() {
             answers: Some((id, BROWSER)),
             request: Some(&back.id),
             address: Some(&back.address),
+            reference: "r-1",
         };
         store.open_by_saml(granted, opening, now).await.unwrap()
     };

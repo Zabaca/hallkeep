@@ -313,10 +313,18 @@ pub struct Details {
     #[schema(value_type = Option<String>, format = DateTime, nullable = false)]
     since: Option<OffsetDateTime>,
     // 32c
-    /// Who was called so at the app until it was taken from them. The member opens there what was theirs. It is
-    /// the member when they got back what they were called.
+    /// Who was called so at the app before, the last one last. The member opens there what was theirs, and is
+    /// among them when they got back what they were called. Of somebody who could not open the app, it is who
+    /// is called there what they would be.
     #[schema(nullable = false)]
-    was: Option<WasCalled>,
+    was: Option<Vec<WasCalled>>,
+    // 32d
+    /// Whether somebody of another organization is called so too, whom nobody here can see.
+    #[schema(nullable = false)]
+    elsewhere: Option<bool>,
+    /// The apps that have the same id as this one.
+    #[schema(nullable = false)]
+    others: Option<Vec<Short>>,
 }
 
 #[derive(ToSchema)]
@@ -650,15 +658,43 @@ pub fn did(event: &Event) -> String {
         Event::SamlPersonIdChanged {
             app, member, was, ..
         } => {
-            let was = match was {
-                Some(was) if was.id == member.id => ", back to who they were there".to_owned(),
-                Some(was) => format!(", to who {} was there", was.name),
-                None => String::new(),
+            let others = was.iter().filter(|was| was.id != member.id);
+            let others: Vec<_> = others.map(|was| was.name.as_str()).collect();
+            let was = if was.is_empty() {
+                String::new()
+            } else if others.is_empty() {
+                ", back to who they were there".to_owned()
+            } else {
+                format!(", to who {} was there", others.join(" and then "))
             };
             format!(
                 "changed who {} is in the app {}{was}",
                 member.name, app.title
             )
+        }
+        // 32d
+        Event::SamlNameRefused {
+            app: one,
+            was,
+            elsewhere,
+        } => {
+            let mut whose: Vec<_> = was.iter().map(|was| was.name.as_str()).collect();
+            if *elsewhere {
+                whose.push("somebody of another organization");
+            }
+            let whose = if whose.is_empty() {
+                "somebody else".to_owned()
+            } else {
+                whose.join(" and ")
+            };
+            format!(
+                "could not open {}, which knows {whose} by what they would be called there",
+                app(one)
+            )
+        }
+        Event::SamlIdShared { app: one, others } => {
+            let others: Vec<_> = others.iter().map(app).collect();
+            format!("gave {} the id that {} has", app(one), others.join(" and "))
         }
         // 10b
         Event::TriesRefused {
@@ -1139,7 +1175,7 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::AgentId;
+    use hallkeep_core::{AgentId, SamlIdHolder};
 
     use super::*;
 
@@ -1167,6 +1203,41 @@ mod tests {
         let same = new.clone();
         tell_no_more_of_the_address(&mut new);
         assert_eq!(new, same);
+    }
+
+    /// Whoever reads it is told whose name it was only where they can see them.
+    #[test]
+    fn a_name_that_was_refused_says_whose_it_was() {
+        let kim = SamlIdHolder {
+            id: MembershipId::new(),
+            name: "Kim Park".to_owned(),
+            left_at: None,
+        };
+        for (was, elsewhere, whose) in [
+            (vec![], false, "somebody else"),
+            (vec![kim.clone()], false, "Kim Park"),
+            (vec![], true, "somebody of another organization"),
+            (
+                vec![kim],
+                true,
+                "Kim Park and somebody of another organization",
+            ),
+        ] {
+            let app = Mention {
+                id: AppId::new(),
+                name: "wiki".to_owned(),
+                title: "Wiki".to_owned(),
+            };
+            let refused = Event::SamlNameRefused {
+                app,
+                was,
+                elsewhere,
+            };
+            let words = format!(
+                "could not open the app Wiki, which knows {whose} by what they would be called there"
+            );
+            assert_eq!(did(&refused), words);
+        }
     }
 
     #[test]

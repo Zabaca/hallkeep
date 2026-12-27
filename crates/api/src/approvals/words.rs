@@ -117,6 +117,9 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         Event::SamlPersonIdChanged {
             app, member: one, ..
         } => format!("Change who {} is in {}", member(one), short(&app.title)),
+        Event::SamlIdShared { app, .. } => {
+            format!("Give {} the id of another app", short(&app.title))
+        }
         Event::MemberChanged { member: one, .. } => {
             format!("Change the address of {}", member(one))
         }
@@ -454,17 +457,36 @@ pub fn can(role: Role) -> &'static str {
     }
 }
 
-/// Of an id at an app that was taken from somebody. Whoever is asked reads it, and whoever gives the id by hand.
-pub fn whose_it_was(app: &str, member: MembershipId, was: &SamlIdHolder, called: &str) -> String {
-    if was.id == member {
-        return format!(
+/// Of an id at an app that was somebody's before. Whoever is asked reads it, and whoever gives the id by hand.
+pub fn whose_it_was(
+    app: &str,
+    member: MembershipId,
+    was: &[SamlIdHolder],
+    called: impl Fn(&SamlIdHolder) -> String,
+) -> String {
+    let others = was.iter().filter(|was| was.id != member);
+    let others: Vec<_> = others
+        .map(|was| {
+            let left = was
+                .left_at
+                .map_or_else(String::new, |at| format!(", who left on {}", day(at)));
+            called(was) + &left
+        })
+        .collect();
+    let is_back = others.len() < was.len();
+    match others.as_slice() {
+        [] => format!(
             "At {app} this id was theirs before, and is theirs again. They open what they had there."
-        );
+        ),
+        [one] if !is_back => {
+            format!("At {app} this id belonged to {one}. Whoever has it opens what was theirs.")
+        }
+        some => format!(
+            "At {app} this id belonged to {}{}. Whoever has it opens what belonged to any of them.",
+            some.join(", then to "),
+            if is_back { ", and to them before" } else { "" }
+        ),
     }
-    let left = was
-        .left_at
-        .map_or_else(String::new, |at| format!(", who left on {}", day(at)));
-    format!("At {app} this id belonged to {called}{left}. Whoever has it opens what was theirs.")
 }
 
 /// Where a day is not enough to tell one from another.
@@ -766,14 +788,20 @@ fn will(event: &Event, known: &[Known]) -> String {
             changes,
         } => {
             let called = |one: &Named<MembershipId>| with_address(who(one), one, known);
-            let was = was.as_ref().map_or_else(String::new, |was| {
-                let one = Named {
-                    id: was.id,
-                    name: was.name.clone(),
+            let was = if was.is_empty() {
+                String::new()
+            } else {
+                let one = |was: &SamlIdHolder| {
+                    called(&Named {
+                        id: was.id,
+                        name: was.name.clone(),
+                    })
                 };
-                let whose = whose_it_was(&quoted(&app.title), member.id, was, &called(&one));
-                format!(" {whose}")
-            });
+                format!(
+                    " {}",
+                    whose_it_was(&quoted(&app.title), member.id, was, one)
+                )
+            };
             let (app, who) = (of(app), called(member));
             let each = changes.iter().map(|change| {
                 let before = if change.from.is_empty() {
@@ -789,6 +817,13 @@ fn will(event: &Event, known: &[Known]) -> String {
                 }
             });
             each.collect::<Vec<_>>().join(" ")
+        }
+        Event::SamlIdShared { app, others } => {
+            let others = others.iter().map(of).collect::<Vec<_>>().join(" and ");
+            format!(
+                "Let the app {} have the same id as {others}. A request to sign in to any of them that does not say where its answer goes is refused from then on, so people may not get in any more.",
+                of(app)
+            )
         }
         Event::PlanApplied { file, .. } => {
             format!("Apply the configuration file {}.", quoted(file))
@@ -1074,7 +1109,7 @@ mod tests {
         let called = |from: Option<&str>, to: Option<&str>| Event::SamlPersonIdChanged {
             app: app("Wiki"),
             member: robin(),
-            was: None,
+            was: Vec::new(),
             changes: vec![hallkeep_core::SamlPersonId::change(
                 from.map(str::to_owned),
                 to,
@@ -1099,36 +1134,58 @@ mod tests {
             assert_eq!(will(&event, &[]), words);
         }
         // Whose it was. The same is told to whoever does it by hand.
-        let from = |id: Option<MembershipId>, left_at| {
+        let from = |all: &[(Option<MembershipId>, &str, Option<OffsetDateTime>)]| {
             let mut event = called(None, Some("boss"));
             if let Event::SamlPersonIdChanged { member, was, .. } = &mut event {
-                *was = Some(SamlIdHolder {
+                let all = all.iter().map(|(id, name, left_at)| SamlIdHolder {
                     id: id.unwrap_or(member.id),
-                    name: "Kim Park".to_owned(),
-                    left_at,
+                    name: (*name).to_owned(),
+                    left_at: *left_at,
                 });
+                *was = all.collect();
             }
             will(&event, &[])
         };
         let takes = "Let the app \"Wiki\" (wiki) take \"Robin\" for \"boss\". Whatever belongs to that name there is theirs from then on.";
         let left = datetime!(2026-03-03 12:00 UTC);
-        let kim = Some(MembershipId::new());
+        let (kim, sam) = (Some(MembershipId::new()), Some(MembershipId::new()));
         for (told, words) in [
             (
-                from(kim, Some(left)),
+                from(&[(kim, "Kim Park", Some(left))]),
                 "At \"Wiki\" this id belonged to \"Kim Park\", who left on 3 March 2026. Whoever has it opens what was theirs.",
             ),
             (
-                from(kim, None),
+                from(&[(kim, "Kim Park", None)]),
                 "At \"Wiki\" this id belonged to \"Kim Park\". Whoever has it opens what was theirs.",
             ),
             (
-                from(None, None),
+                from(&[(None, "Robin", None)]),
                 "At \"Wiki\" this id was theirs before, and is theirs again. They open what they had there.",
+            ),
+            (
+                from(&[(kim, "Kim Park", Some(left)), (sam, "Sam Lind", None)]),
+                "At \"Wiki\" this id belonged to \"Kim Park\", who left on 3 March 2026, then to \"Sam Lind\". Whoever has it opens what belonged to any of them.",
+            ),
+            (
+                from(&[(None, "Robin", None), (kim, "Kim Park", None)]),
+                "At \"Wiki\" this id belonged to \"Kim Park\", and to them before. Whoever has it opens what belonged to any of them.",
             ),
         ] {
             assert_eq!(told, format!("{takes} {words}"));
         }
+
+        let shared = Event::SamlIdShared {
+            app: app("Wiki"),
+            others: vec![app("Notes")],
+        };
+        assert_eq!(
+            in_short(&shared, Risk::StopsSignIn, &[]),
+            "Give \"Wiki\" the id of another app"
+        );
+        assert_eq!(
+            will(&shared, &[]),
+            "Let the app \"Wiki\" (wiki) have the same id as \"Notes\" (wiki). A request to sign in to any of them that does not say where its answer goes is refused from then on, so people may not get in any more."
+        );
 
         let changed = |field: &str, from: &str, to: &str| {
             let changes = vec![Change {
