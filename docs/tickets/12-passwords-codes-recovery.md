@@ -62,7 +62,7 @@ Browser tests go through each path, wrong turns included. A timing test over 200
 - Giving 5,000 letters their turn takes 0.2 s in a debug build, and a second without new ones 8 ms with 20,000 waiting, whatever Postgres counted last.
 - After the mail server said nothing for a minute, with 200 codes waiting for known addresses, the next code came after 36 s (three times). The reviewer saw up to about 45 s.
 - A mail server that takes 10 connections, with the usual setting (the reviewer): it turned 240 away in 300 letters, and the last came after 62 s, 18 s before this change. None was lost or sent twice.
-- By how many requests of one's own are answered in the 1.3 s after an ask, on a debug build with a quick mail server, 300 pairs twice: right in 53.8 and 52.0 of 100 (1.6 and 0.8 standard deviations). Before it was 56 to 58. That is not to be told from chance, and does not rule out that a little is left.
+- By how many requests of one's own are answered in the 1.3 s after an ask, on a debug build with a quick mail server, 300 pairs twice: right in 53.8 and 52.0 of 100 (1.6 and 0.8 standard deviations). Before it was 56 to 58. That is not to be told from chance. In the first 50 ms something is left (below, Left).
 - A wrong password for nobody's address, a hash of ours, one of authentik and one of bcrypt. On a Mac, alone 2.003 to 2.004 s and ten at once 4.44 to 4.46 s in the middle for all four, at most 1.02 standard deviations apart. On Linux with one processor, 2.004 s and 4.22 to 4.25 s, at most 1.06 apart.
 - Someone else's try beside slow hashes from elsewhere, on that one processor: 0.18 s, and 0.13 s beside none. In two runs before it was the other way round, 0.20 and 0.24 s, 0.23 and 0.28 s. With both kinds in one line it is 0.36 s against 0.05 s on the Mac.
 - Twelve people with hashes of authentik who come at once, all with the right password: the last one is in after 0.56 s on the Mac and 1.2 s on one processor.
@@ -98,6 +98,7 @@ Browser tests go through each path, wrong turns included. A timing test over 200
 - *Someone who signs in by code alone and joins a strict organization* needs a recovery that an admin starts.
 - *Adding or changing an address* of one's own is not in this ticket.
 - *The letters tell whether an address is known while the mail server is so slow that 50 are late.* Those to somebody that it refused are tried again, which did not show (R13 in `docs/refusals.md`).
+- *Listening for days tells whether an address is known.* The handshake with the mail server, which a letter for nobody does not have, slows other answers for a moment: with five asks at once right in 61.5 of 100, some 50 tries. Borne; R13 in `docs/refusals.md` has the numbers.
 - *Up to 40 codes and 40 recovery letters to one address* go out when they are asked for from 8 networks or more, and then it is 429 (60 networks at once: 40 answers and 40 letters of each kind). That is noise for whoever has the address, and borne.
 - *Thousands of networks that are really separate,* with one ask each, are one turn, and whoever comes later waits for all of it: 117 s for 3,000. Borne.
 - *A neighbour in the same /48 of IPv6* who floods holds up the others there, by all that they asked for before: the letters of one /48 go by their time.

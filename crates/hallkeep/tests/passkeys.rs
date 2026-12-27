@@ -379,7 +379,9 @@ async fn another_passkey_is_added_by_someone_who_just_signed_in() {
     assert_eq!(to, "/sign-in?then=passkey");
     let back = browser.sign_in(&to, &mut first).await.onward();
     assert_eq!(back, "/passkeys/new");
-    assert_eq!(browser.get(&back).await.status, 200);
+    // What they typed comes back with them, once, and was in no address.
+    assert!(browser.get(&back).await.body.contains(r#"value="Phone""#));
+    assert!(!browser.get(&back).await.body.contains(r#"value="Phone""#));
     age(&server, 14).await;
     assert_eq!(browser.get("/passkeys/new").await.status, 200);
 

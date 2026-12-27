@@ -30,6 +30,11 @@
 .input.mono {
   font-size: 1.0625rem;
 }
+textarea.input {
+  padding-block: 0.75rem;
+  line-height: 1.45;
+  resize: vertical;
+}
 .input:focus {
   border-color: var(--ink);
   outline: none;

@@ -37,12 +37,12 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 21a | The console's kit: tokens, frame, parts | 20 | merged |
 | 21 | Console ground: generated client, signing in, built into the program | 21a, 05 | merged |
 | 22 | Apps and test sign-in | 21, 18 | merged |
-| 23 | People, groups, offboarding | 21, 12, 13 | doing |
-| 24a | Audit log, settings | 21, 12, 13 | doing |
-| 24b | Agents, approvals, plans | 24a, 17 | todo |
-| 25 | Sign-in pages in the chosen look, own page for a person | 20, 12 | doing |
-| 25b | Asking for access | 13, 14, 22 | doing |
-| 26 | Browser tests: passkey, phone, dark, keyboard, screen reader | 22 to 25 | todo |
+| 23 | People, groups, offboarding | 21, 12, 13 | merged |
+| 24a | Audit log, settings | 21, 12, 13 | merged |
+| 24b | Agents, approvals, plans | 24a, 17 | doing |
+| 25 | Sign-in pages in the chosen look, own page for a person | 20, 12 | merged |
+| 25b | Asking for access | 13, 14, 22 | merged |
+| 26 | Browser tests: passkey, phone, dark, keyboard, screen reader | 22 to 25 | doing |
 | 27 | Private trial with a real Grafana | 26, 15b | todo |
 | | **4. SAML, provisioning, moving in** | | |
 | 30 | SAML library decision | 00 | merged |
@@ -51,7 +51,9 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 32 | SAML sign-in, checked by outside judges | 31, 32a | todo |
 | 33 | Jobs, provisioning over SCIM, with a preview | 31 | todo |
 | 34 | Offboarding with its report | 33 | todo |
-| 35 | Templates: 25 apps and two general ones | 32 | todo |
+| 35a | The data of the templates, ahead of 35 | 22 | doing |
+| 35b | [An app can get the address in its ID token](tickets/35b-address-in-the-id-token.md) | 17, 35a | todo |
+| 35 | Templates: 25 apps and two general ones, picked and tried | 32, 35a | todo |
 | 36 | Importer from authentik | 31 | todo |
 | | **5. App login** | | |
 | 40 | Contract for stage 5 | 34 | todo |

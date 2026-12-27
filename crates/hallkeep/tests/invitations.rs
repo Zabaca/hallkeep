@@ -11,6 +11,7 @@ mod support;
 use std::time::Duration;
 
 use aws_lc_rs::digest::{SHA256, digest};
+use hallkeep_core::{AppId, Asks, PersonId};
 use hallkeep_store::testing::until;
 use mail_server::{Answers, HANGS_UP, REFUSED, Security, TestServer, UNKNOWN};
 use reqwest::Url;
@@ -2531,4 +2532,53 @@ async fn whoever_got_in_and_removed_what_they_used_does_not_come_along() {
 
     let there = thief.get("/api/v1/organizations/southwind/people").await;
     assert_ne!(there.status, 200, "asked {asked:?}: {}", there.body);
+}
+
+/// Ticket 25b. The organization has no mail server of its own, so the letter that somebody asks for access goes
+/// through that of the installation, which the program itself has to know of where it passes requests on.
+#[tokio::test]
+async fn an_admin_hears_of_who_asks_through_the_installations_mail_server() {
+    let mail = TestServer::start(Security::None, Answers::default()).await;
+    let server = Server::start_with(Some(mail.port)).await;
+    let (mut owner, _) = server.set_up().await;
+    run(&server.database, &["vouch", "robin@example.com", "--yes"]);
+    let made = json!({ "name": "wiki", "title": "Wiki",
+        "oidc": { "redirect_addresses": ["https://wiki.example.com/callback"] } });
+    let made = owner.post(&format!("{HERE}/apps"), &made).await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    let sam = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e";
+    let joins = format!(
+        "INSERT INTO people (id, name) VALUES ('{sam}', 'Sam Ito');
+        INSERT INTO memberships (id, organization_id, person_id, name, address)
+        SELECT '{sam}', id, '{sam}', 'Sam Ito', '{SAM}' FROM organizations"
+    );
+    server.database.run(joins).await;
+    let wiki = server.database.value("SELECT id FROM apps").await;
+    let (person, wiki) = (sam.parse().unwrap(), wiki.parse().unwrap());
+    let why = Some("Look at https://example.org");
+    let asked = server.store.ask_for_access(
+        PersonId::from_uuid(person),
+        AppId::from_uuid(wiki),
+        "Wiki",
+        why,
+        OffsetDateTime::now_utc(),
+    );
+    asked.await.unwrap();
+    until("the owner has the letter", async || {
+        !mail.letters().is_empty()
+    })
+    .await;
+    let letters = mail.letters();
+    let to: Vec<_> = letters.iter().map(|letter| letter.to.as_str()).collect();
+    assert_eq!(to, ["robin@example.com"]);
+    let text = &letters[0].text;
+    assert!(
+        text.contains("Sam Ito asks for access to Wiki at Northwind Dental"),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!("{ISSUER}/console/northwind-dental")),
+        "{text}"
+    );
+    assert!(!text.contains("example.org"), "{text}");
 }

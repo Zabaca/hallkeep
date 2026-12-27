@@ -57,6 +57,10 @@ pub enum Try {
 
     // 15
     ProxyKey,
+
+    // 25b
+    /// Asking for access to an app. Whatever comes of it, they get the same page.
+    AccessAsked,
 }
 
 impl Try {
@@ -78,6 +82,7 @@ impl Try {
             Self::RecoveryAsked => "recovery_asked",
             Self::PasswordSet => "password_set",
             Self::ProxyKey => "proxy_key",
+            Self::AccessAsked => "access_asked",
         }
     }
 }
@@ -158,7 +163,7 @@ impl Try {
         };
         match self {
             Self::PasskeyAsked | Self::SignInBegun => network(1000, Duration::milliseconds(200)),
-            Self::NoAccessPage => network(500, Duration::seconds(2)),
+            Self::NoAccessPage | Self::AccessAsked => network(500, Duration::seconds(2)),
             // Each that does not work is an entry in the audit log.
             Self::PasskeyAnswered => network(500, Duration::seconds(10)),
             Self::Link => network(100, Duration::seconds(10)),
@@ -279,6 +284,7 @@ mod tests {
             Try::RecoveryAsked,
             Try::PasswordSet,
             Try::ProxyKey,
+            Try::AccessAsked,
         ];
         let mut names = all.map(Try::as_str);
         names.sort_unstable();

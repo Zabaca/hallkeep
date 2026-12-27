@@ -9,6 +9,7 @@ import { Values } from "../kit/Values.tsx";
 import { ready } from "../lib/load.ts";
 import { nested } from "../save/draft.ts";
 import { NotShown, SavingForm } from "../save/SavingForm.tsx";
+import { useWasKept } from "../save/use-kept.ts";
 import { type FieldOf, useSaving } from "../save/use-saving.ts";
 import { words } from "./Settings.words.ts";
 
@@ -86,8 +87,9 @@ export const Settings = ({
   const check = front?.load.state === "ready" ? front.load.value : undefined;
   const count =
     Object.keys(fieldsOf(app)).length + (check ? Object.keys(words.frontLabels).length : 0);
+  const open = useWasKept(`app.${app.id}`, `front.${app.id}`);
   return (
-    <Advanced count={count} unusual={unusualOf(app, check)}>
+    <Advanced count={count} unusual={unusualOf(app, check)} open={open}>
       {may ? (
         <AppSettings read={read} app={app} />
       ) : (

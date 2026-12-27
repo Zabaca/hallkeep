@@ -227,6 +227,14 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
         Ok(&[|they| they.opens(&format!("/no-access?request={}", Uuid::now_v7()))]),
     ),
     (
+        "signin \"/no-access/ask\"",
+        Ok(&[|they| they.fills_in("/no-access/ask", &format!("request={}", Uuid::now_v7()))]),
+    ),
+    (
+        "signin \"/apps/ask\"",
+        Ok(&[|they| they.fills_in("/apps/ask", &format!("asked={}", Uuid::now_v7()))]),
+    ),
+    (
         "signin \"/sign-in\"",
         Ok(&[
             |they| they.opens("/sign-in"),
@@ -421,6 +429,17 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
     (
         "signin \"/ways-in\"",
         Ok(&[|they| they.opens("/ways-in?said=password-set")]),
+    ),
+    (
+        "signin \"/ways-in/sessions/end\"",
+        Ok(&[|they| {
+            let sent = format!("session={}", Uuid::now_v7());
+            they.fills_in("/ways-in/sessions/end", &sent)
+        }]),
+    ),
+    (
+        "signin \"/ways-in/sessions/end-others\"",
+        Ok(&[|they| they.fills_in("/ways-in/sessions/end-others", "")]),
     ),
     (
         "signin \"/ways-in/passkeys/{id}/name\"",
@@ -832,6 +851,7 @@ async fn use_up(store: &Store, from: CameFrom) {
         Try::RecoveryCode,
         Try::RecoveryAsked,
         Try::PasswordSet,
+        Try::AccessAsked,
     ] {
         let attempt = Attempt {
             what,

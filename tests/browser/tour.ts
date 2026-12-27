@@ -10,7 +10,12 @@ const ROBIN = "robin@example.com";
 const PASSWORD = "seven green boats";
 
 /** Starts at an installation that is set up, on a page that is signed in. Ends signed out. */
-export async function tour(hallkeep: Hallkeep, page: Page, at: (name: string) => Promise<void>) {
+export async function tour(
+  hallkeep: Hallkeep,
+  page: Page,
+  at: (name: string) => Promise<void>,
+  { script = true } = {},
+) {
   const open = (path: string) => page.goto(`${hallkeep.address}${path}`);
   const press = (name: string) => page.getByRole("button", { name }).click();
   const code = page.getByLabel(/^The six digits/);
@@ -97,9 +102,12 @@ export async function tour(hallkeep: Hallkeep, page: Page, at: (name: string) =>
   await agents("backup", "deploy");
   await press("Go on");
   await at("recover");
-  await press("Make your passkey");
-  await page.getByText("Choose one of the two.").waitFor();
-  await at("recover-mistake");
+  // A passkey takes the script.
+  if (script) {
+    await press("Make your passkey");
+    await page.getByText("Choose one of the two.").waitFor();
+    await at("recover-mistake");
+  }
   await page.getByRole("radio", { name: /^Keep it/ }).check();
   await at("recover-chosen");
   await agents("invoices", "reports", "search-index", "a-name-as-long-as-one-can-be-for-an-agent-that-works-at-night");

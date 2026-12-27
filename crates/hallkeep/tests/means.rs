@@ -11,7 +11,7 @@ mod test_server;
 use std::sync::Arc;
 use std::time::Duration;
 
-use hallkeep_core::{PersonId, Sessions, SignedInBy};
+use hallkeep_core::{AppId, Mention, PersonId, Sessions, SignedInBy};
 use hallkeep_keys::{RandomToken, TokenKind, Totp};
 use serde_json::json;
 use support::{Browser, ISSUER, Page, Passkey, SESSION, Server, altered, link_in, pending, run};
@@ -323,6 +323,39 @@ async fn a_wrong_password_and_an_unknown_address_get_the_same_answer() {
     for answer in &answers {
         assert_eq!(answer, &answers[0]);
     }
+}
+
+#[tokio::test]
+async fn an_address_that_was_typed_goes_along_in_that_browser_and_no_other() {
+    let place = Place::with_a_password().await;
+    let mut browser = place.server.browser();
+    let filled = format!(r#"value="{ROBIN}""#);
+    let page = password(&mut browser, ROBIN, "seven green goats").await;
+    assert!(
+        page.body.contains("/recover?after=password"),
+        "{}",
+        page.body
+    );
+    let on = "/recover?after=password";
+    assert!(browser.get(on).await.body.contains(&filled));
+    assert!(!browser.get("/recover").await.body.contains(&filled));
+    assert!(!place.server.browser().get(on).await.body.contains(&filled));
+
+    let code = asks_for_a_code(&mut browser, ROBIN).await;
+    let id = code.rsplit('/').next().unwrap();
+    let again = format!("/sign-in/code?after={id}");
+    assert!(browser.get(&code).await.body.contains(&again));
+    assert!(browser.get(&again).await.body.contains(&filled));
+    assert!(!browser.get("/sign-in/code").await.body.contains(&filled));
+    assert!(
+        !place
+            .server
+            .browser()
+            .get(&again)
+            .await
+            .body
+            .contains(&filled)
+    );
 }
 
 #[tokio::test]
@@ -1284,7 +1317,7 @@ async fn no_form_about_a_way_in_is_taken_from_elsewhere() {
     let form = place.browser.get("/ways-in").await.form_token();
     let others = place.server.browser().get("/sign-in").await.form_token();
     let filled_in = format!(
-        "address={ROBIN}&password=eight+red+kites+here&old=remove&name=Mine&id={nobody}&code=000000"
+        "address={ROBIN}&password=eight+red+kites+here&old=remove&name=Mine&id={nobody}&code=000000&session={nobody}"
     );
     let before = "SELECT concat(max(hash), max(name), count(*)) FROM passwords, passkeys";
     let had = place.value(before).await;
@@ -1304,6 +1337,8 @@ async fn no_form_about_a_way_in_is_taken_from_elsewhere() {
         "/ways-in/second-step".to_owned(),
         "/ways-in/second-step/remove".to_owned(),
         "/ways-in/recovery-codes".to_owned(),
+        "/ways-in/sessions/end".to_owned(),
+        "/ways-in/sessions/end-others".to_owned(),
         format!("/ways-in/addresses/{email}"),
         format!("/ways-in/codes/{nobody}"),
     ] {
@@ -1322,6 +1357,73 @@ async fn no_form_about_a_way_in_is_taken_from_elsewhere() {
     }
     assert_eq!(place.value(before).await, had);
     assert_eq!(place.value("SELECT count(*) FROM email_codes").await, "0");
+}
+
+/// Where someone is signed in is on their own page, with the two ways to end it. Another person's
+/// session is not there for them, whatever they send.
+#[tokio::test]
+async fn a_person_signs_out_their_other_browsers_from_their_page() {
+    let mut place = Place::with_a_password().await;
+    place.kim().await;
+    let mut kims = place.server.browser();
+    password(&mut kims, KIM, PASSWORD).await.onward();
+    let newest = "SELECT max(id::text) FROM sessions";
+    let kims_session = place.value(newest).await;
+    let mut laptop = place.server.browser();
+    password(&mut laptop, ROBIN, PASSWORD).await.onward();
+    let mut phone = place.server.browser();
+    password(&mut phone, ROBIN, PASSWORD).await.onward();
+    let phones_session = place.value(newest).await;
+
+    let page = place.browser.get("/ways-in").await;
+    assert!(
+        page.body.contains("Where you are signed in"),
+        "{}",
+        page.body
+    );
+    assert_eq!(page.body.matches("This browser").count(), 1);
+    assert_eq!(page.body.matches("Another sign-in").count(), 2);
+    assert!(page.body.contains("Signed in with your password on "));
+    assert!(!page.body.contains(&kims_session));
+    let form = page.form_token();
+    let end = |id: &str| format!("form={form}&session={id}");
+
+    // As one that is not there.
+    for id in [&kims_session, "00000000-0000-7000-8000-000000000000"] {
+        let page = place.browser.submit("/ways-in/sessions/end", end(id)).await;
+        assert_eq!(page.onward(), "/ways-in");
+    }
+    assert_eq!(kims.get("/apps").await.status, 200);
+
+    let done = place
+        .browser
+        .submit("/ways-in/sessions/end", end(&phones_session));
+    assert_eq!(done.await.onward(), "/ways-in?said=signed-out-there");
+    assert_ne!(phone.get("/apps").await.status, 200);
+    assert_eq!(laptop.get("/apps").await.status, 200);
+
+    let all = format!("form={form}");
+    let done = place
+        .browser
+        .submit("/ways-in/sessions/end-others", all.clone());
+    assert_eq!(done.await.onward(), "/ways-in?said=signed-out-elsewhere");
+    assert_ne!(laptop.get("/apps").await.status, 200);
+    assert_eq!(kims.get("/apps").await.status, 200);
+    let page = place.browser.get("/ways-in").await;
+    assert!(!page.body.contains("Another sign-in"), "{}", page.body);
+    assert!(!page.body.contains("Sign out everywhere else"));
+
+    // Whoever finds a browser left open later signs nobody out from it.
+    password(&mut laptop, ROBIN, PASSWORD).await.onward();
+    place
+        .run("UPDATE session_proofs SET proven_at = now() - interval '1 hour'")
+        .await;
+    let page = place
+        .browser
+        .submit("/ways-in/sessions/end-others", all)
+        .await;
+    assert!(page.body.contains("Sign in again first"), "{}", page.body);
+    assert_eq!(laptop.get("/apps").await.status, 200);
 }
 
 /// Refusal R25: guessing gets slow, and whoever guesses is in nobody's way but their own.
@@ -2360,6 +2462,112 @@ async fn ones_own_letter_tells_nothing_of_anothers() {
     let control = differ(nobody, other);
     let sure = [differ(known, nobody), differ(known, other)];
     println!("{sure:.2?} standard deviations apart, and {control:.2} where nobody is known");
+    assert!(control < 4.0, "this measured the machine: {control}");
+    assert!(
+        sure.iter().all(|sure| *sure < 4.0),
+        "{sure:?}, with {control} beside it"
+    );
+}
+
+/// Refusal R33: somebody asks for access to an app, and for a code of their own as soon as that was passed on.
+/// When the code comes says nothing of whether an admin was written to, who is only where one could say yes.
+#[tokio::test]
+async fn ones_own_letter_tells_nothing_of_whoever_could_say_yes() {
+    const EACH: usize = 12;
+    const ADMINS_KNOW: &str = "SELECT NOT EXISTS (SELECT FROM jobs
+        WHERE done_at IS NULL AND kind IN ('pass_on_asking', 'tell_who_waits'))";
+    let mut place = Place::alone().await;
+    place.rules(ONE_STEP).await;
+    known_people(&place, 3).await;
+    // Robin can say yes nowhere, and three others can in Robin's organization. Of the three apps the first
+    // is open there, and the others where nobody can.
+    let south = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d09";
+    place
+        .run(&format!(
+            "SET session_replication_role = replica;
+            DELETE FROM membership_roles;
+            INSERT INTO membership_roles (organization_id, membership_id, role_id)
+                SELECT m.organization_id, m.id, r.id FROM memberships m
+                JOIN roles r ON r.organization_id = m.organization_id AND r.key = 'admin'
+                    AND r.app_id IS NULL
+                WHERE m.name = 'Person';
+            INSERT INTO organizations (id, name, title) VALUES ('{south}', 'southwind', 'Southwind')"
+        ))
+        .await;
+    let mut waiting = Vec::new();
+    for owner in [
+        "name <> 'southwind'",
+        "name = 'southwind'",
+        "name = 'southwind'",
+    ] {
+        let app = Mention {
+            id: AppId::new(),
+            name: format!("payroll-{}", waiting.len()),
+            title: "Payroll".to_owned(),
+        };
+        place
+            .run(&format!(
+                "INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                    SELECT '{0}', o.id, i.id, '{1}', '{2}' FROM issuers i, organizations o WHERE o.{owner};
+                INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                    SELECT id, '{0}', id FROM organizations WHERE {owner}",
+                app.id, app.name, app.title
+            ))
+            .await;
+        waiting.push(pending(&place.server, &mut place.browser, Some(app)).await);
+    }
+    let page = format!("/no-access?request={}", waiting[0]);
+    let form = place.browser.get(&page).await.form_token();
+    place.mail.answer(Answers {
+        takes: Duration::from_millis(300),
+        ..Answers::default()
+    });
+    let count = |of: &str| {
+        let letters = place.mail.letters().into_iter();
+        letters.filter(|letter| letter.to.starts_with(of)).count()
+    };
+    let until = async |sql: &str| {
+        let began = Instant::now();
+        while place.value(sql).await != "true" {
+            assert!(began.elapsed().as_secs() < 60, "it never came to {sql}");
+            sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let mut seed = u64::from(std::process::id()) | 1;
+    let mut took = [const { Vec::new() }; 3];
+    for _ in 0..EACH {
+        for at in drawn(&mut seed) {
+            until(ADMINS_KNOW).await;
+            place
+                .run("DELETE FROM tries; DELETE FROM access_requests; DELETE FROM asked_access; DELETE FROM jobs")
+                .await;
+            let press = format!("form={form}&request={}&why=For+work.", waiting[at]);
+            let mut browser = place.browser.clone();
+            let asked = browser.submit("/no-access/ask", press).await;
+            assert_eq!(asked.status, 303, "{}", asked.body);
+            until("SELECT EXISTS (SELECT FROM jobs WHERE kind = 'pass_on_asking' AND done_at IS NOT NULL)").await;
+            let before = count(ROBIN);
+            let began = Instant::now();
+            let mut guest = place.server.browser();
+            let page = guest.fill_in("/sign-in/code", &[("address", ROBIN)]).await;
+            assert_eq!(page.status, 303, "{}", page.body);
+            while count(ROBIN) == before {
+                assert!(
+                    began.elapsed().as_secs() < 60,
+                    "their own letter never came"
+                );
+                sleep(Duration::from_millis(1)).await;
+            }
+            took[at].push(began.elapsed().as_secs_f64());
+        }
+    }
+    until(ADMINS_KNOW).await;
+    // Otherwise there was nothing to hear.
+    assert_eq!(count("known"), 3 * EACH);
+    let [here, elsewhere, other] = &took;
+    let control = differ(elsewhere, other);
+    let sure = [differ(here, elsewhere), differ(here, other)];
+    println!("{sure:.2?} standard deviations apart, and {control:.2} where nobody could say yes");
     assert!(control < 4.0, "this measured the machine: {control}");
     assert!(
         sure.iter().all(|sure| *sure < 4.0),

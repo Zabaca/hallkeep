@@ -2,6 +2,7 @@
 //! its own part, so that two of them do not meet in one list.
 
 mod approvals;
+mod asking;
 mod explain;
 mod front_check;
 mod mail_and_invitations;
@@ -58,4 +59,5 @@ pub const PARTS: &[Part] = &[
     approvals::PART,
     explain::PART,
     of_nobody::PART,
+    asking::PART,
 ];

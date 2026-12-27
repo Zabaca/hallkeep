@@ -1,8 +1,8 @@
 //! Access as it was given, to a person or to a group.
 
 use hallkeep_core::{
-    AccessId, AppId, Grant, GrantFilter, GroupId, Holder, Listed, MembershipId, Named, Page,
-    RoleId, Thing,
+    AccessId, Acting, AppId, Event, Grant, GrantFilter, GroupId, Holder, Listed, MembershipId,
+    Named, OrganizationFailure, Page, Ref, RoleId, Thing,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -84,6 +84,42 @@ impl Tx<InOrganization> {
             .fetch_optional(self.connection())
             .await?;
         read(&row.ok_or(missing(Thing::Access))?)
+    }
+
+    /// Lets somebody open an app, by hand or as the answer to their asking.
+    pub(crate) async fn give(
+        &mut self,
+        by: &Acting,
+        id: AccessId,
+        app: &Ref<AppId>,
+        to: &Holder<MembershipId, Ref<GroupId>>,
+        role: Option<&Ref<RoleId>>,
+    ) -> Result<Grant> {
+        let app = self.app_here(app).await?;
+        if app.serves.is_empty() {
+            return Err(OrganizationFailure::NotOpenHere.into());
+        }
+        let role = match role {
+            Some(role) => Some(self.app_role(app.name.id, role).await?),
+            None => None,
+        };
+        let to = match to {
+            Holder::Person(person) => {
+                self.person_now(*person).await?;
+                Holder::Person(*person)
+            }
+            Holder::Group(group) => Holder::Group(self.group(group).await?.id),
+        };
+        self.create_grant(id, app.name.id, &to, role.as_ref().map(|role| role.id))
+            .await?;
+        let grant = self.grant(id).await?;
+        let event = Event::AccessGiven {
+            app: app.name,
+            to: grant.to.clone(),
+            role: role.map(|role| role.name),
+        };
+        self.record(by.actor(), &event).await?;
+        Ok(grant)
     }
 
     pub(crate) async fn create_grant(

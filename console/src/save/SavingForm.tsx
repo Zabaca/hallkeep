@@ -27,8 +27,11 @@ export function SavingForm<T extends Fields>({
   labels,
   tone,
   cancel,
+  advanced,
   children,
 }: {
+  /** An `Advanced` part with its fields, below the button. */
+  advanced?: ReactNode;
   /** Of something new that can be left: "Cancel" stands in place of what is not saved. */
   cancel?: (() => void) | undefined;
   saving: Saving<T>;
@@ -59,6 +62,7 @@ export function SavingForm<T extends Fields>({
       label={label}
       submit={{ label: submit, busyLabel: busy, action: save }}
       tone={tone ?? "main"}
+      advanced={advanced}
       unsaved={unsaved && cancel === undefined}
       aside={
         cancel !== undefined ? (

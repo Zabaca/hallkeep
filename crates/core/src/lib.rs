@@ -95,6 +95,7 @@
 mod access;
 mod address;
 mod approvals;
+mod asking;
 mod audit;
 mod departure;
 mod explain;
@@ -146,8 +147,9 @@ pub use roles::{
 };
 pub use rules::{Rules, RulesFault};
 pub use session::{
-    AppSessionRow, JustShown, MeansVersion, Method, ProofRow, Proven, RulesRow, SecondStep,
-    SeenRow, Session, SessionRow, Sessions, SignedInBy, ToSignOut, session_ends_at,
+    AppSessionRow, JustShown, MeansVersion, Method, OwnSession, OwnSessions, ProofRow, Proven,
+    RulesRow, SecondStep, SeenRow, Session, SessionRow, Sessions, SignedInApp, SignedInBy,
+    ToSignOut, session_ends_at,
 };
 pub use signin::{
     Home, HomeApp, HomePlace, Installation, LINK_LASTS, NewInstallation, NewPasskey, SignInRefusal,
@@ -156,6 +158,7 @@ pub use signin::{
 
 pub use address::*;
 pub use approvals::*;
+pub use asking::*;
 pub use departure::*;
 pub use explain::*;
 pub use front_check::*;

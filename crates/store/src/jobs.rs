@@ -31,12 +31,14 @@ const COUNTED_FOR: Duration = Duration::hours(1);
 
 /// The names of [`Work`], but for the letters that anybody can ask for ([`WAITING_LETTER`]). What a later
 /// version queued is left to it.
-const KINDS: [&str; 5] = [
+const KINDS: [&str; 7] = [
     "tell_signed_out",
     "end_sign_ins_to_app",
     "end_sign_ins_of_session",
     "send_mail",
     "send_own_mail",
+    "pass_on_asking",
+    "tell_who_waits",
 ];
 
 /// A letter that anybody can ask for, as the indexes have it that they are found by.
@@ -860,7 +862,7 @@ fn job(row: &PgRow, id: JobId, work: Work, line: Line) -> Result<Job, sqlx::Erro
 mod tests {
     use std::net::IpAddr;
 
-    use hallkeep_core::{ASKED_AGAIN_AFTER, CameFrom, Means, SignedOut};
+    use hallkeep_core::{ASKED_AGAIN_AFTER, AskedId, CameFrom, Means, MembershipId, SignedOut};
 
     use super::*;
     use hallkeep_core::{Acting, Management, Ref};
@@ -2104,6 +2106,12 @@ mod tests {
             Work::SendCode { code: Uuid::nil() },
             Work::SendMail,
             Work::SendOwnMail,
+            Work::PassOnAsking {
+                asked: AskedId::new(),
+            },
+            Work::TellWhoWaits {
+                admin: MembershipId::new(),
+            },
         ] {
             // So that a new one is added here as well.
             match work {
@@ -2113,7 +2121,9 @@ mod tests {
                 | Work::SendRecovery { .. }
                 | Work::SendCode { .. }
                 | Work::SendMail
-                | Work::SendOwnMail => {}
+                | Work::SendOwnMail
+                | Work::PassOnAsking { .. }
+                | Work::TellWhoWaits { .. } => {}
             }
             let stored = serde_json::to_value(&work).unwrap();
             let kind = stored["kind"].as_str().unwrap();
