@@ -3498,6 +3498,14 @@ async fn somebody_who_leaves_is_reported_on_before_and_after() {
     );
 
     // One that was not written, or that nobody wrote yet.
+    let none = format!(
+        "DELETE FROM departures WHERE membership_id = '{}'",
+        a.ended.membership
+    );
+    api.fixture
+        .database
+        .run(format!("SET session_replication_role = replica; {none}"))
+        .await;
     let gone = format!("{HERE}/people/{}/departure", a.ended.membership);
     let said = api.get(&gone, &auditor).await;
     assert_eq!(
