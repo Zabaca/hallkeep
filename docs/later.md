@@ -26,6 +26,12 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | "If you were changing something" is shown to whoever pressed Join or Sign out | They may not think of that as a change | PR 54 |
 | In the console, a refused change of the rules stays at its field while the counts below are about what is typed now | Somebody reads two things about two changes | 24a |
 | An hour after a recovery began the console shows none, though a letter that had to wait may still go | No "Stop it" there; the API stops it | 23 |
+| Mail settings in the console: after a new sign-in in the middle the fields are empty, though the page says that what was filled in is kept | It has to be typed again | 24a |
+| Mail settings, two admins: Save is refused, the page goes on showing the old values, and what was typed goes when the window comes back | Load the page again | 24a |
+| Mail settings: a port that is emptied and saved stays as it was, though the help says "Empty: the usual one" | Type 465 or 587 | 24a |
+| The rules page offers codes by mail without a word where the installation has no mail server | Nobody gets a code; the page should say so | 24a |
+| A number of days that was typed can turn into hours when somebody else changes the unit meanwhile | The page shows it before Save | 24a |
+| Two words in the log: "Tried again today at 23:32" is about a time to come; a day in the address that cannot be read is shown, and the list holds everything | Reads wrong, hides nothing | 24a |
 | **Tests** | | |
 | No test of the walls notices when `person_groups()` itself is wrong; a second wall holds it | A mistake there would be seen only by the time it takes | PR 63 |
 | No test notices when `forget_departures` finds its rows with `IN` again | It would be slow by an old count | PR 52 |
