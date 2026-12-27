@@ -542,6 +542,7 @@ dependencies = [
 name = "hallkeep-core"
 version = "0.0.0"
 dependencies = [
+ "icu_properties",
  "serde",
  "thiserror",
  "time",
@@ -554,6 +555,7 @@ name = "hallkeep-fuzz"
 version = "0.0.0"
 dependencies = [
  "hallkeep-oidc",
+ "hallkeep-outside",
  "hallkeep-saml",
  "libfuzzer-sys",
 ]
@@ -594,6 +596,22 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "hallkeep-outside"
+version = "0.0.0"
+dependencies = [
+ "aws-lc-rs",
+ "base64",
+ "hallkeep-keys",
+ "jsonwebtoken",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "time",
+ "url",
+ "zeroize",
 ]
 
 [[package]]
@@ -2002,6 +2020,7 @@ version = "1.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
 dependencies = [
+ "serde",
  "zeroize_derive",
 ]
 
