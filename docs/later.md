@@ -36,6 +36,10 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | An app that outlasts signing out is in no list once the sign-in it was opened from has ended | Whoever lost a device cannot see or end it from their own page; an admin can | 25 |
 | On a narrow phone (360 px) the organization's mark lies over "Home" in the console's bar when it has five places | It looks broken; both can still be pressed | 23 |
 | Before a passkey or a password is removed or changed, and in recovery and its letter, the pages say "you are signed out everywhere else" | Not so for apps that go on; after the press the page says it right. The same sentence belongs in all of them | 25 |
+| Whoever ends their own membership, belongs to another organization too, and got a report that could not be written, loses its only copy when the window is looked at again | Three rare things at once; their groups, access and apps are still in the log | 23 |
+| A membership ended, but reading the person right after it fails: the page asks once more whether to end it, and does not say that it ended | Pressing again says that there is no such person | 23 |
+| A copy kept after such a failure is still shown as the only one when somebody came back, left again and that report was written | An old report in that tab until it is closed; comparing with `report.at` would end it | 23 |
+| Two admins end the same membership: the second reads that there is no such person, without a way to the report | They look it up in the log | 23 |
 | **Tests** | | |
 | No test of the walls notices when `person_groups()` itself is wrong; a second wall holds it | A mistake there would be seen only by the time it takes | PR 63 |
 | No test notices when `forget_departures` finds its rows with `IN` again | It would be slow by an old count | PR 52 |
