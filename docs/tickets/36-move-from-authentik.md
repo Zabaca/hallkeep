@@ -185,6 +185,8 @@ SAML apps come after 32e, by the ids that 32c keeps.
 
 **Tried:** both releases by `scripts/test-authentik`, with second steps, an app that is told by code, and a group whose people can change their address. `look` and `check` by hand against that authentik, and the files read by `hallkeep check`. From `look` to an applied plan and a `check` before and after somebody left: `crates/hallkeep/tests/command.rs`, against a small server that answers as authentik does.
 
+**What a red run taught.** The run for 2026.11 was red once here and once in 36a at the same line: authentik said yes for an app that a setting had closed. Each of its processes keeps the settings in memory, and one that nobody asked for a while gives its first answers by what they were then, before it reads them anew (`authentik/root/cache.py`, and seen by hand). Hallkeep reads the setting itself from its database, so nobody gets in by it. After such a setting was changed there, a few answers of `look` and `check` can be old, and a second run has the new ones. An old no at an app that is open means no files, with the advice to read it again.
+
 **Not tried:** the files of a real authentik applied to a Hallkeep, since its 200 people would have to be members first, and moving an app by the guide.
 
 ### 36c, before any code
