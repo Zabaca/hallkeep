@@ -1,4 +1,4 @@
-import { held, northwind, title } from "./console.ts";
+import { held, listTitle, northwind } from "./console.ts";
 import { expect, test } from "./hallkeep.ts";
 
 test("what happened stays as the list, and one thing after another is opened from it", async ({
@@ -22,7 +22,7 @@ test("what happened stays as the list, and one thing after another is opened fro
     await expect(opened).toHaveText(name);
     await expect(opened).toBeInViewport();
     await expect(happened).toBeVisible();
-    await expect(title(page).first()).toHaveText(/happened today$/);
+    await expect(listTitle(page)).toHaveText(/happened today$/);
   }
   // One back, and it is Home as it was.
   await page.goBack();

@@ -1,7 +1,7 @@
 import { useOrganization } from "../api/organization.ts";
 import { type ReadList, useList } from "../api/read.ts";
 import { addressIn, areas } from "../app/areas.ts";
-import { Page } from "../app/Page.tsx";
+import { ListHeading, Page } from "../app/Page.tsx";
 import { useOpen } from "../frame/use-open.ts";
 import { buttonClass } from "../kit/Button.tsx";
 import { dayName } from "../lib/time.ts";
@@ -54,9 +54,9 @@ const Shown = ({ asked }: { asked?: ReadList<AccessRequest> }) => {
         )
       }
     >
-      <h1 aria-live="polite">
+      <ListHeading aria-live="polite">
         {waits > 0 ? words.waiting(waits, asked?.more !== undefined) : happened}
-      </h1>
+      </ListHeading>
       {asked !== undefined && <Asked of={asked} />}
       {list ? (
         <div className="home-list">
