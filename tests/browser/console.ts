@@ -92,6 +92,27 @@ export async function northwind(hallkeep: Hallkeep, page: Page) {
   return { people, groups, apps, home: `${hallkeep.address}/console/northwind-dental` };
 }
 
+/**
+ * Holds what is on the screen to WCAG AA as axe reads it, and to not scrolling sideways. With
+ * SHOTS=1 a picture of it is left in shots/.
+ */
+export async function held(page: Page, name: string, at: string, fullPage = false) {
+  await expect(page.locator("[aria-busy=true]")).toHaveCount(0);
+  const { violations } = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+    // React Aria hides the rest of the page while the line's list is open: nothing in it can be
+    // reached until Tab closes the list.
+    .disableRules(name.startsWith("line") ? ["aria-hidden-focus"] : [])
+    .analyze();
+  expect(violations, name).toEqual([]);
+  const over = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(over, name).toBe(0);
+  if (process.env.SHOTS === undefined) return;
+  await page.screenshot({ path: `shots/console-${name}-${at}.png`, fullPage });
+}
+
 type Looking = Awaited<ReturnType<typeof northwind>> & {
   page: Page;
   hallkeep: Hallkeep;
@@ -114,20 +135,7 @@ export function pictures(looks: (at: Looking) => Promise<void>) {
         const look: Looking["look"] = async (name, path, act) => {
           await page.goto(filled.home + path, { waitUntil: "networkidle" });
           await act?.();
-          await expect(page.locator("[aria-busy=true]")).toHaveCount(0);
-          const { violations } = await new AxeBuilder({ page })
-            .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
-            // React Aria hides the rest of the page while the line's list is open: nothing in it can
-            // be reached until Tab closes the list.
-            .disableRules(name.startsWith("line") ? ["aria-hidden-focus"] : [])
-            .analyze();
-          expect(violations, name).toEqual([]);
-          const over = await page.evaluate(
-            () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-          );
-          expect(over, name).toBe(0);
-          if (process.env.SHOTS === undefined) return;
-          await page.screenshot({ path: `shots/console-${name}-${width}-${colorScheme}.png` });
+          await held(page, name, `${width}-${colorScheme}`);
         };
         await looks({ ...filled, page, hallkeep, look });
       });

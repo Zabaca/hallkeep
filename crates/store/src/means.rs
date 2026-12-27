@@ -1186,7 +1186,6 @@ impl Tx<AsPerson> {
                 }
                 let left = Has {
                     second_step: false,
-                    recovery_codes: 0,
                     ..has
                 };
                 if !lets_in(left) {
@@ -1483,15 +1482,12 @@ impl Tx<AsPerson> {
         Ok(printed)
     }
 
-    /// The titles of the organizations that they own and that no owner gets into, themselves with a
-    /// passkey included. With `open` each takes a passkey too from now on, by the word of whoever made
+    /// The titles of the organizations that they own and that no owner gets into, themselves included with
+    /// whatever they could set up, such as a passkey. With `open` each takes a passkey too from now on, by the word of whoever made
     /// the link at the machine. Then their organizations have to be held.
     async fn closed_to_owners(mut self, open: bool) -> Result<(Self, Vec<String>)> {
         let person = PersonId::from_uuid(self.person());
-        let has = Has {
-            passkeys: 1,
-            ..self.has().await?
-        };
+        let has = self.has().await?;
         let places = self.own_places().await?;
         let (mut tx, mut closed) = (self.anywhere(), Vec::new());
         for (organization, _, title) in places {
