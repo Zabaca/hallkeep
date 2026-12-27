@@ -57,6 +57,8 @@ export const Beside = ({
     before.current = open;
     if (was === open) return;
     if (open !== undefined) {
+      // Wide, it scrolls by itself: each thing is read from its top.
+      thing.current?.scrollTo(0, 0);
       thing.current?.focus({ preventScroll: true });
       // Narrow, the thing is over the list, so it starts at its own top.
       if (leaf.current?.offsetParent === null) window.scrollTo(0, 0);

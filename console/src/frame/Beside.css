@@ -61,6 +61,18 @@
  * runs on into the thing's leaf, and there is no need for a way back.
  */
 @media (min-width: 53.8125rem) {
+  /*
+   * What is opened from far down the list is where the reader is, and is read to its end while the
+   * list stays where it is.
+   */
+  .leaf-list ~ .leaf-thing {
+    position: sticky;
+    top: var(--head);
+    align-self: start;
+    height: calc(100vh - var(--head));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
   .leaves:not(.alone) > .leaf-list .row-meta {
     display: none;
   }
