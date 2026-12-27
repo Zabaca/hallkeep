@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 use crate::Store;
 use crate::scope::{Settings, System};
+use crate::setup;
 use crate::testing::{Fixture, Member, Side, TestDatabase, TestLogin, open};
 
 /// What each scope may do to each table: read (s), insert (i), update (u), delete (d). A trigger may
@@ -448,6 +449,140 @@ async fn no_scope_reaches_the_rows_of_another() {
     let fixture = Fixture::create().await;
     show_passwords(&fixture).await;
     assert_eq!(breaches(&fixture).await, Vec::<String>::new());
+}
+
+/// Five organizations with 40 people, each of whom belongs to some of them or did, and one who belongs to
+/// none. By chance, and the same each time. What an ended membership had is still there, which the program
+/// does not leave: the walls have to hide it by themselves.
+const MIXED: &str = "
+SET session_replication_role = replica;
+SELECT setseed(0.28);
+CREATE TABLE public.o AS SELECT n, gen_random_uuid() AS id FROM generate_series(1, 5) n;
+INSERT INTO organizations (id, name, title) SELECT id, 'mixed' || n, 'O' FROM public.o;
+CREATE TABLE public.p AS SELECT n, gen_random_uuid() AS id FROM generate_series(1, 41) n;
+INSERT INTO people (id, name) SELECT id, 'P' FROM public.p;
+CREATE TABLE public.m AS SELECT gen_random_uuid() AS id, o.id AS o, p.id AS p,
+    CASE WHEN random() < 0.3 THEN now() END AS ended
+    FROM public.o, public.p WHERE p.n <= 40 AND random() < 0.4;
+INSERT INTO memberships (id, organization_id, person_id, name, address, ended_at)
+    SELECT id, o, p, 'M', 'mixed@example.com', ended FROM public.m;
+CREATE TABLE public.g AS SELECT gen_random_uuid() AS id, o.id AS o, k AS n
+    FROM public.o, generate_series(1, 4) k;
+INSERT INTO groups (id, organization_id, name, title) SELECT id, o, 'g' || n, 'G' FROM public.g;
+INSERT INTO group_members (organization_id, group_id, membership_id)
+    SELECT g.o, g.id, m.id FROM public.g JOIN public.m USING (o) WHERE random() < 0.4;
+INSERT INTO apps (id, organization_id, issuer_id, name, title, disabled_at)
+    SELECT gen_random_uuid(), o.id, (SELECT id FROM issuers), 'app' || k, 'A',
+        CASE WHEN k = 1 THEN now() END
+    FROM public.o, generate_series(1, 3) k;
+INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+    SELECT a.organization_id, a.id, o.id FROM apps a, public.o
+    WHERE a.name LIKE 'app_' AND (a.organization_id = o.id OR random() < 0.4);
+INSERT INTO roles (id, organization_id, key, title)
+    SELECT gen_random_uuid(), id, k, 'R'
+    FROM public.o, unnest('{owner,admin,member}'::text[]) k;
+INSERT INTO roles (id, organization_id, app_id, key, title)
+    SELECT gen_random_uuid(), organization_id, id, 'in-app' || n, 'R'
+    FROM apps, generate_series(1, 4) n WHERE name LIKE 'app_';
+INSERT INTO membership_roles (organization_id, membership_id, role_id)
+    SELECT m.o, m.id, r.id FROM public.m JOIN roles r ON r.organization_id = m.o AND r.app_id IS NULL
+    WHERE random() < 0.4;
+INSERT INTO access (id, organization_id, app_id, role_id, group_id, membership_id)
+    SELECT gen_random_uuid(), s.served_organization_id, s.app_id, r.id, way.g, way.m
+    FROM (SELECT o, id AS g, NULL::uuid AS m FROM public.g UNION ALL SELECT o, NULL, id FROM public.m) way
+    JOIN app_organizations s ON s.served_organization_id = way.o
+    LEFT JOIN roles r ON r.app_id = s.app_id AND random() < 0.5
+    WHERE random() < 0.1;
+INSERT INTO admissions (id, organization_id, app_id, membership_id, person_id, ground, ended_at)
+    SELECT gen_random_uuid(), m.o, s.app_id, m.id, m.p,
+        CASE WHEN random() < 0.2 THEN gen_random_uuid() ELSE
+            coalesce(ground(s.app_id, m.o), gen_random_uuid()) END,
+        CASE WHEN random() < 0.2 THEN now() END
+    FROM public.m JOIN app_organizations s ON s.served_organization_id = m.o;
+INSERT INTO app_sessions (id, organization_id, app_id, membership_id, person_id, session_id, issuer_id,
+        auth_time, methods, admission_id, ended_at)
+    SELECT gen_random_uuid(), organization_id, app_id, membership_id, person_id, gen_random_uuid(),
+        (SELECT id FROM issuers), now(), '{passkey}', id, CASE WHEN random() < 0.2 THEN now() END
+    FROM admissions, generate_series(1, 2) WHERE organization_id IN (SELECT id FROM public.o)";
+
+/// What each function of the walls gives for a person is what a plain join finds behind the walls. They are
+/// written so that Postgres reads little, and the policies are only as right as they are.
+#[tokio::test]
+async fn what_a_person_reaches_is_what_a_plain_join_finds() {
+    let fixture = Fixture::create().await;
+    fixture.database.run(MIXED).await;
+    let member = "FROM memberships m WHERE m.person_id = p.id AND m.ended_at IS NULL";
+    let joined = "memberships m ON m.ended_at IS NULL AND m.person_id = p.id AND m.id =";
+    let plain = [
+        ("person_memberships", format!("SELECT m.id {member}")),
+        ("person_organizations", format!("SELECT m.organization_id {member}")),
+        (
+            "person_groups",
+            format!("SELECT i.group_id FROM group_members i JOIN {joined} i.membership_id"),
+        ),
+        (
+            "person_app_sessions",
+            format!(
+                "SELECT s.id FROM app_sessions s JOIN {joined} s.membership_id
+                JOIN admissions d ON d.id = s.admission_id AND d.ended_at IS NULL
+                JOIN apps a ON a.id = d.app_id AND a.disabled_at IS NULL
+                JOIN app_organizations o ON o.app_id = d.app_id
+                    AND o.served_organization_id = d.organization_id
+                WHERE s.ended_at IS NULL AND d.ground = md5(a.open_id::text || o.open_id::text)::uuid"
+            ),
+        ),
+        (
+            "person_roles",
+            format!(
+                "SELECT h.role_id FROM membership_roles h JOIN {joined} h.membership_id
+                UNION SELECT x.role_id FROM access x JOIN {joined} x.membership_id
+                    WHERE x.role_id IS NOT NULL
+                UNION SELECT x.role_id FROM access x JOIN group_members i ON i.group_id = x.group_id
+                    JOIN {joined} i.membership_id WHERE x.role_id IS NOT NULL"
+            ),
+        ),
+    ];
+    let there = "SELECT string_agg(proname, ' ' ORDER BY proname) FROM pg_proc
+        WHERE proname LIKE 'person\\_%' AND pronamespace = 'hallkeep'::regnamespace";
+    let mut names: Vec<_> = plain.iter().map(|(name, _)| *name).collect();
+    names.sort_unstable();
+    assert_eq!(fixture.database.value(there).await, names.join(" "));
+
+    let by_itself = Store {
+        role: setup::Role::Login,
+        ..fixture.store.clone()
+    };
+    let mut superuser = fixture.database.superuser().await;
+    let people = "SELECT id FROM people ORDER BY id";
+    let people: Vec<Uuid> = sqlx::query_scalar(people)
+        .fetch_all(&mut superuser)
+        .await
+        .unwrap();
+    for (name, plain) in plain {
+        let mut reach = 0;
+        for one in &people {
+            let sorted = |of: String| {
+                format!("SELECT ARRAY(SELECT DISTINCT x FROM ({of}) AS found (x) ORDER BY x)")
+            };
+            let behind = sorted(plain.clone()) + " FROM people p WHERE p.id = $1";
+            let behind: Vec<Uuid> = sqlx::query_scalar(AssertSqlSafe(behind))
+                .bind(one)
+                .fetch_one(&mut superuser)
+                .await
+                .unwrap();
+            let given = sorted(format!("SELECT {name}()"));
+            let scope = person(PersonId::from_uuid(*one));
+            // Behind the walls, and by itself: there the walls of the tables it reads hide what it forgets.
+            for store in [&fixture.store, &by_itself] {
+                let mut tx = store.begin(scope).await.unwrap();
+                let given = sqlx::query_scalar(AssertSqlSafe(given.clone()));
+                let given: Vec<Uuid> = given.fetch_one(tx.connection()).await.unwrap();
+                assert_eq!(given, behind, "{name} of {one}");
+            }
+            reach += usize::from(!behind.is_empty());
+        }
+        assert!((20..people.len()).contains(&reach), "{name}: {reach}");
+    }
 }
 
 /// Where the login owns the tables and there is no role to switch to.
