@@ -97,10 +97,10 @@ impl Has {
     }
 
     /// Whether they could show two things of theirs, which it takes to set up another. See
-    /// [`Has::two_of_theirs`], but for a password that was set a moment ago.
-    pub(crate) fn shows_two(&self) -> bool {
-        let (password, code) = (self.has_password(), self.gets_codes);
-        self.passkeys > 0 || (self.second_step && (password || code)) || (password && code)
+    /// [`Has::two_of_theirs`], but for a password that was set a moment ago. Not asked of whoever has a
+    /// second step: with a first one that is taken, they lack nothing.
+    pub(crate) fn shows_two_without_step(&self) -> bool {
+        self.passkeys > 0 || (self.has_password() && self.gets_codes)
     }
 
     /// Whether they have a password, and an address to type it with.

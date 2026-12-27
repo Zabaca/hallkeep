@@ -293,6 +293,48 @@ mod tests {
         }
     }
 
+    /// What was proven in one session counts together, and nothing of another does.
+    #[tokio::test]
+    async fn each_session_is_weighed_by_itself() {
+        let fixture = Fixture::create().await;
+        let a = &fixture.a;
+        let (person, session) = (a.member.person.as_uuid(), a.member.session.as_uuid());
+        let other = Uuid::now_v7();
+        let proof = |session: Uuid, method: &str| {
+            format!(
+                "INSERT INTO session_proofs (id, session_id, person_id, method, proven_at)
+                VALUES (gen_random_uuid(), '{session}', '{person}', '{method}', now());"
+            )
+        };
+        let sql = format!(
+            "UPDATE organizations SET rules = '{{\"second_step\": false}}';
+            DELETE FROM session_proofs WHERE person_id = '{person}'; {} {}",
+            proof(session, "password"),
+            proof(session, "totp")
+        );
+        fixture.database.run(sql).await;
+        let two_steps = RulesChange {
+            second_step: Some(true),
+            ..RulesChange::default()
+        };
+        let touches = weighed(&fixture, a, &two_steps).await;
+        assert_eq!((touches.signed_in.people, touches.signed_in.again), (3, 0));
+        let sql = format!(
+            "INSERT INTO sessions (id, person_id, cookie_hash, expires_at)
+            VALUES ('{other}', '{person}', pg_catalog.sha256('other'), now() + interval '1 day'); {}",
+            proof(other, "password")
+        );
+        fixture.database.run(sql).await;
+        let touches = weighed(&fixture, a, &two_steps).await;
+        let expected = StillIn {
+            people: 3,
+            again: 1,
+            proved_too_little: 1,
+            ..StillIn::default()
+        };
+        assert_eq!(touches.signed_in, expected);
+    }
+
     /// An address that they gave and did not show yet is something that they can still do, where a letter
     /// can go there.
     #[tokio::test]

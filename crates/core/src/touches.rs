@@ -79,7 +79,7 @@ impl Has {
             return Stands::Ready;
         }
         // Whoever sets something up has to be signed in, and to show two things of theirs.
-        if !self.signs_in_with_one_of(rules) || !self.shows_two() {
+        if !self.signs_in_with_one_of(rules) || !self.shows_two_without_step() {
             return Stands::NoWay;
         }
         match self.next_for(rules, &Missing::SignIn) {
