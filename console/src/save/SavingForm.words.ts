@@ -1,4 +1,5 @@
 export const words = {
+  cancel: "Cancel",
   undo: "Put it back as it was",
   saved: "Saved",
   meanwhile: "Someone changed this while you were at it",

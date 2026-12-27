@@ -7,6 +7,8 @@ WORKDIR /console
 COPY console/package.json console/bun.lock ./
 RUN bun install --frozen-lockfile
 COPY console ./
+# The console offers these, as they are, to whoever puts a front check before an app.
+COPY docs/front-check /docs/front-check
 RUN bun run build
 
 # The version in rust-toolchain.toml.
