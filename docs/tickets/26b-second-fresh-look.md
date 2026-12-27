@@ -36,3 +36,13 @@ The first looker reached five goals of six, connecting an app half, and 12 of 13
 
 - "Opens at its own address": the demo's apps have no address to open. Real ones get it when they are added.
 - "SSO", "OpenID", "callback URL": they are what the other app calls it, so that its settings are found.
+
+## Result: sign-in pages
+
+- **3.** Setting a password, like adding a passkey, writes a proof into the session on purpose: whoever set it knows it. How fresh a sign-in is, how long the session lasts, which organizations let it in and what apps are told go by that proof. It lets nobody do more than before: it takes a sign-in of the last 15 minutes, with which the same person could add a passkey, and it stands for no second step. So the proof stays, and only the sentence is mended: a proof that was made as the password was set or the passkey added is not what somebody signed in with.
+- **1.** `about` can be given twice, in the API and the command. The rarer of the two is read, however many entries name the other.
+- **4.** "My apps" says "You belong to no organization here any more" and what to do, to whoever signed in here themselves. Not to whoever came through an outside login alone, whose owner would learn it. The page that turns people away is as it was.
+- **12.** A small script at the head of the page puts the reader's own time in while the page is read, before it is drawn. A test looks at every frame, with the script made slow: none has UTC in it and nothing moves. Without script, and in letters, it is UTC and says so.
+- **6.** On a device that is touched there is a button that opens the authenticator app with the key in it. The key can be copied, and where a passkey is taken the page leads to one. Tried in Chromium as a phone, not on a real one with a real app.
+- **14.** "Go to the console" is on "How you sign in" for the same people who have it on "My apps".
+- **15.** The page that turns somebody away wrote an entry each time it was loaded, so also when somebody came back from asking for access. Now a visit has one number, made from the request, and its entry an id made from what it says, so the same one is not written twice, by several copies either. When the reason changes, that is another entry with the same number.

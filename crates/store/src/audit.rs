@@ -117,7 +117,7 @@ impl Tx<InOrganization> {
     }
 
     /// Something that happened to somebody. `member` is None when it is not known who, or they are
-    /// no member. `reference` is what they were shown. What is the same with the same one is one entry.
+    /// no member. `reference` is what they were shown.
     pub(crate) async fn record_for(
         &mut self,
         member: Option<Uuid>,
@@ -524,7 +524,7 @@ impl Tx<AsPerson> {
     /// Something the person did, for the log of the organization they did it in. Without a place it
     /// goes to no organization's log, and only an operator reads it.
     ///
-    /// `reference` is what the person was shown to quote. What is the same with the same one is one entry.
+    /// `reference` is what the person was shown to quote.
     pub async fn record(
         &mut self,
         place: Option<Place>,
@@ -600,12 +600,13 @@ impl<'a> Entry<'a> {
     async fn write(self, connection: &mut PgConnection) -> Result<()> {
         let (kind, details) = stored(self.event)?;
         sqlx::query(
-            // The id of one that somebody was shown a reference for is made of what it says, so that they
-            // can load the page again. Whoever writes may not read the log, and need not here.
+            // The page that turned somebody away can be loaded again. So the id of that entry is made of what
+            // it says, and the same one is not written twice. Whoever writes may not read the log, and need
+            // not here.
             "INSERT INTO audit_log
                 (id, organization_id, person_id, actor, actor_id, actor_name, reference, kind, details,
                     key_id, plan_id, approval_id)
-            VALUES (CASE WHEN $6::text IS NULL THEN $1 ELSE encode(substr(sha256(convert_to(
+            VALUES (CASE WHEN $7::text <> 'app_refused' THEN $1 ELSE encode(substr(sha256(convert_to(
                     jsonb_build_array($2::uuid, $3::uuid, $4::text, $5::uuid, $6::text, $7::text, $8::jsonb)::text,
                     'UTF8')), 1, 16), 'hex')::uuid END,
                 $2, $3, $4, $5, coalesce(
