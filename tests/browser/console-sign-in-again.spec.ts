@@ -124,6 +124,7 @@ test("the mail server's form is there after signing in again, but for the passwo
   await expect(mail.login(page)).toHaveValue("hallkeep");
   await expect(mail.from(page)).toHaveValue("Northwind Dental");
   // What is folded away is open, or it would seem to be gone.
+  await expect(mail.security(page)).toBeVisible();
   await expect(mail.security(page)).toHaveValue("starttls");
   await expect(mail.port(page)).toHaveValue("2525");
   await expect(mail.password(page)).toHaveValue("");
@@ -302,6 +303,8 @@ test("what is folded away on a group's and an app's page is open again", async (
   await refuse(page, "PATCH", "/groups/*");
   await save(page);
   await signInAndBack(page);
+  // Seen, and not only there: a folded part keeps its fields all the same.
+  await expect(page.getByLabel("What people call it")).toBeVisible();
   await expect(page.getByLabel("What people call it")).toHaveValue("Reception");
 
   await page.goto(`${home}/apps?open=app.${apps.get("wiki")}`);
@@ -310,6 +313,7 @@ test("what is folded away on a group's and an app's page is open again", async (
   await refuse(page, "PATCH", "/apps/*");
   await save(page);
   await signInAndBack(page);
+  await expect(page.getByLabel("What people call it")).toBeVisible();
   await expect(page.getByLabel("What people call it")).toHaveValue("Team wiki");
 });
 
