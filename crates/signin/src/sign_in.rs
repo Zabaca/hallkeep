@@ -2,6 +2,7 @@
 
 use axum::extract::rejection::{FormRejection, QueryRejection};
 use axum::extract::{Query, State};
+use axum::http::HeaderValue;
 use axum::http::header::SET_COOKIE;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form};
@@ -16,7 +17,7 @@ use uuid::Uuid;
 use webauthn_rs::prelude::PublicKeyCredential;
 
 use crate::home::{Offered, page_of};
-use crate::pages::{Frame, SignInPage, show};
+use crate::pages::{Frame, GoingOnPage, SignInPage, show};
 use crate::problem::Problem;
 use crate::site::{Here, secret_value};
 use crate::steps::{Answer, Nothing, Posted, Sent, Step, go};
@@ -138,6 +139,54 @@ pub fn onward(path: &str, request: RequestId, through: Option<OrganizationId>) -
     )
 }
 
+/// Where someone goes on to.
+pub struct Onward {
+    pub to: String,
+    /// The title of the app that it leads to.
+    app: Option<String>,
+}
+
+impl Onward {
+    /// To a page of this server.
+    pub fn here(to: String) -> Self {
+        Self { to, app: None }
+    }
+
+    /// On with a pending request.
+    pub fn with(
+        here: &Here,
+        id: RequestId,
+        request: PendingRequest,
+        through: Option<OrganizationId>,
+    ) -> Self {
+        Self {
+            to: here.link(&onward(&request.continue_at, id, through)),
+            app: request.app.map(|app| app.title),
+        }
+    }
+
+    /// The answer to a form. `form-action` in our policy holds for every address that a form's answer leads to,
+    /// and browsers stop at the app's without a word. So a page of ours goes on to an app by itself.
+    pub fn answer(self, here: &Here) -> Result<Response, Problem> {
+        let Self { to, app } = self;
+        match app {
+            None => Ok(Redirect::to(&to).into_response()),
+            Some(app) => show(&GoingOnPage {
+                frame: Frame::of(here),
+                app,
+                to,
+            }),
+        }
+    }
+
+    /// The same, with the session's cookie.
+    pub fn answer_with(self, here: &Here, cookie: HeaderValue) -> Result<Response, Problem> {
+        let mut response = self.answer(here)?;
+        response.headers_mut().append(SET_COOKIE, cookie);
+        Ok(response)
+    }
+}
+
 impl<S: Storage> App<S> {
     /// The pending request that is named, if it is this browser's.
     pub async fn request(
@@ -180,19 +229,18 @@ impl<S: Storage> App<S> {
     }
 
     /// Where someone goes once they have shown what they were asked for.
-    pub async fn goes_to(&self, here: &Here, asked: &Asked) -> Result<String, Problem> {
+    pub async fn goes_to(&self, here: &Here, asked: &Asked) -> Result<Onward, Problem> {
         if let Some(own) = asked.own() {
             let rest = Asked {
                 then: None,
                 ..asked.clone()
             };
-            return Ok(here.link(&rest.at(own.path())));
+            return Ok(Onward::here(here.link(&rest.at(own.path()))));
         }
-        let onward = match self.request(here, asked.request.as_deref()).await? {
-            Some((id, request)) => onward(&request.continue_at, id, asked.through()),
-            None => "/".to_owned(),
-        };
-        Ok(here.link(&onward))
+        Ok(match self.request(here, asked.request.as_deref()).await? {
+            Some((id, request)) => Onward::with(here, id, request, asked.through()),
+            None => Onward::here(here.link("/")),
+        })
     }
 
     /// Writes a refused sign-in down, and gives the number it is found by.
@@ -267,14 +315,13 @@ impl<S: Storage> App<S> {
             Ok(cookie) => cookie,
             Err(why) => return Err(self.no_session(here, person, why).await?),
         };
-        let to = self.goes_to(here, asked).await?;
-        Ok(with_cookie(&to, cookie))
+        self.goes_to(here, asked).await?.answer_with(here, cookie)
     }
 }
 
 /// Goes on to another page, with the session's cookie. 303, so that the browser does not send the form
 /// on (refusal R8).
-pub fn with_cookie(to: &str, cookie: axum::http::HeaderValue) -> Response {
+pub fn with_cookie(to: &str, cookie: HeaderValue) -> Response {
     let mut response = Redirect::to(to).into_response();
     response.headers_mut().append(SET_COOKIE, cookie);
     response
@@ -426,7 +473,7 @@ pub async fn finish<S: Storage>(
         then,
         signed_out: None,
     };
-    Ok(go(&app.goes_to(&here, &asked).await?, Some(session)))
+    Ok(go(&app.goes_to(&here, &asked).await?.to, Some(session)))
 }
 
 #[derive(Deserialize)]
