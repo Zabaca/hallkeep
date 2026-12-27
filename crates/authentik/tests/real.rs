@@ -7,7 +7,8 @@ use std::collections::BTreeSet;
 
 use filled::{APPS, Authentik, Person, company};
 use hallkeep_authentik::{
-    Condition, Connection, Differs, KnownBy, Moving, NotRead, Secret, TheirApp, TheirPerson, Why,
+    Condition, Connection, Differs, KnownBy, Moving, NotRead, Said, Secret, TheirApp, TheirPerson,
+    Why,
 };
 use serde_json::json;
 
@@ -39,13 +40,13 @@ async fn a_real_one_is_read_and_nobody_gets_in_who_could_not() {
     let reader = as_reader(&authentik, &authentik.token);
     let moving = reader.read(&[]).await.unwrap();
 
-    access(&authentik, &reader, &moving, &ids).await;
+    let said = access(&authentik, &reader, &moving, &ids).await;
     its_sign_in_page_lets_in_whoever_gets_in(&authentik, &moving);
     what_ends_is_for_nobody(&authentik, &reader, &moving).await;
     a_yes_to_one_flow(&reader, &ids).await;
     what_does_not_come(&moving, &ids);
     each_app_knows_them_by_what_it_did(&authentik, &moving, &ids).await;
-    the_plan_reads_the_file(&reader, &moving).await;
+    the_plan_reads_the_file(&moving, &said);
     a_setting_closes_what_is_given_to_nobody(&authentik, &reader, &moving).await;
     let another = as_reader(&authentik, &authentik.token_of_another().await);
     let refused = another.read(&[]).await.unwrap_err();
@@ -59,7 +60,7 @@ async fn access(
     reader: &hallkeep_authentik::Authentik,
     moving: &Moving,
     ids: &[(&Person, TheirPerson)],
-) {
+) -> Said {
     // The filling is what all of this rests on, so authentik itself says whether it is as written down.
     let said = reader.says(moving).await.unwrap();
     let mut wrong = Vec::new();
@@ -89,6 +90,7 @@ async fn access(
                 .any(|app| app.name == one.app.0 && app.for_nobody)
         );
     }
+    said
 }
 
 /// The page that people meet, and not only what the API says of it.
@@ -223,9 +225,8 @@ async fn each_app_knows_them_by_what_it_did(
     assert_eq!(ways.len(), 6);
 }
 
-async fn the_plan_reads_the_file(reader: &hallkeep_authentik::Authentik, moving: &Moving) {
-    let said = reader.says(moving).await.unwrap();
-    let file = moving.file("northwind", &said).unwrap();
+fn the_plan_reads_the_file(moving: &Moving, said: &Said) {
+    let file = moving.file("northwind", said).unwrap();
     let read = hallkeep_config::read(&file.text, "authentik.toml", None);
     let read = read.unwrap_or_else(|faults| panic!("{faults:?}\n{}", file.text));
     let without: Vec<_> = file.without.iter().map(|app| app.0.as_str()).collect();
