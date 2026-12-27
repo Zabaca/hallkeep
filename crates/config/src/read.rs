@@ -928,7 +928,7 @@ impl<'t> Reader<'t> {
             name: name.to_owned(),
             renamed_from: self.renamed_from(&mut part, name),
             title: self.title(&mut part, "title"),
-            external_id: self.or_none(&mut part, "external_id", values::title),
+            external_id: self.or_none(&mut part, "external_id", values::outside_id),
             members: self.people(&mut part, "members"),
         };
         self.done(part);

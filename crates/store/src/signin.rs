@@ -13,6 +13,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::Store;
+use crate::called::{Called, name_in};
 use crate::error::Result;
 use crate::scope::{AsPerson, InOrganization, Joining, System, Tx};
 use crate::sessions::still_open;
@@ -520,7 +521,7 @@ struct FoundOwner {
 impl Tx<System> {
     async fn installation(&mut self) -> Result<Option<Installation>> {
         // An organization that says nothing of its methods takes the usual ones (`Rules`).
-        let row: Option<(String, String, Option<String>, bool, bool)> = sqlx::query_as(
+        let row: Option<(String, String, Option<Called>, bool, bool)> = sqlx::query_as(
             "SELECT origin, passkey_domain, (
                     SELECT min(title::text) FROM organizations HAVING count(*) = 1),
                 EXISTS (SELECT FROM organizations
@@ -534,7 +535,7 @@ impl Tx<System> {
             |(issuer, passkey_domain, organization, password, email_code)| Installation {
                 issuer,
                 passkey_domain,
-                organization,
+                organization: organization.map(|Called(title)| title),
                 takes: Takes {
                     password,
                     email_code,
@@ -598,9 +599,9 @@ impl Tx<System> {
                 organization: OrganizationId::from_uuid(row.try_get("organization_id")?),
                 membership: MembershipId::from_uuid(row.try_get("id")?),
                 shown: Owner {
-                    name: row.try_get("name")?,
+                    name: name_in(row, "name")?,
                     address: row.try_get("address")?,
-                    organization: row.try_get("title")?,
+                    organization: name_in(row, "title")?,
                     organization_name: row.try_get("organization_name")?,
                 },
             })
@@ -716,7 +717,7 @@ impl Tx<AsPerson> {
 
     /// The person's name, if they are an owner now and not disabled.
     pub(crate) async fn name_of_owner(&mut self) -> Result<Option<String>> {
-        let name = sqlx::query_scalar(
+        let name: Option<Called> = sqlx::query_scalar(
             "SELECT p.name::text FROM people p
             WHERE p.id = $1 AND p.disabled_at IS NULL AND EXISTS (
                 SELECT FROM memberships m
@@ -729,7 +730,7 @@ impl Tx<AsPerson> {
         .bind(self.person())
         .fetch_optional(self.connection())
         .await?;
-        Ok(name)
+        Ok(name.map(|Called(name)| name))
     }
 
     /// Uses a link up, and with it every other one of the person's. Of two used at once, the second

@@ -47,7 +47,7 @@ pub fn name(value: &Value) -> Read<String> {
     held(value, values::name)
 }
 
-/// What people read.
+/// What people read, as it is kept.
 pub fn title(value: &Value) -> Read<String> {
     held(value, values::title)
 }
@@ -59,7 +59,7 @@ pub fn mail_address(value: &Value) -> Read<String> {
 
 /// What another system calls something. It is compared exactly and shown to people.
 pub fn outside_id(value: &Value) -> Read<String> {
-    title(value)
+    held(value, values::outside_id)
 }
 
 /// Where people may be sent after signing in.

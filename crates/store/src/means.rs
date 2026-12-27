@@ -19,6 +19,7 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::Store;
+use crate::called::{Called, name_in};
 use crate::error::{Error, Result, Taken};
 use crate::manage::missing;
 use crate::scope::{AsPerson, System, Tx};
@@ -347,14 +348,14 @@ impl Means for Store {
             let has = tx.has().await?;
             let passkeys = tx.own_passkeys().await?;
             let addresses = tx.own_addresses().await?;
-            let (name, recovered_at): (String, Option<OffsetDateTime>) =
+            let (Called(name), recovered_at): (Called, Option<OffsetDateTime>) =
                 sqlx::query_as("SELECT name::text, recovered_at FROM people WHERE id = $1")
                     .bind(tx.person())
                     .fetch_one(tx.connection())
                     .await?;
             let codes_made_at = tx.codes_made_at().await?;
             let belongs_to = tx.belongs_to().await?;
-            let titles: Vec<(Uuid, String)> = sqlx::query_as(
+            let titles: Vec<(Uuid, Called)> = sqlx::query_as(
                 "SELECT o.id, o.title::text FROM organizations o
                 JOIN memberships m ON m.organization_id = o.id
                 WHERE m.person_id = $1 AND m.ended_at IS NULL ORDER BY o.title",
@@ -362,7 +363,7 @@ impl Means for Store {
             .bind(tx.person())
             .fetch_all(tx.connection())
             .await?;
-            let place = |(id, title): (Uuid, String)| {
+            let place = |(id, Called(title)): (Uuid, Called)| {
                 let mut rows = belongs_to.iter();
                 let row = rows.find(|row| row.organization.as_uuid() == id)?;
                 let rules = row.rules.clone();
@@ -716,7 +717,7 @@ impl Store {
             };
             let mut tx = tx.as_person(person).await?;
             // The one that was asked for, if it is shown to be theirs, or else another of theirs.
-            let found: Option<(String, String)> = sqlx::query_as(
+            let found: Option<(String, Called)> = sqlx::query_as(
                 "SELECT e.address::text, p.name::text FROM person_emails e
                 JOIN people p ON p.id = e.person_id
                 WHERE e.person_id = $1 AND e.verified_at IS NOT NULL AND p.disabled_at IS NULL
@@ -736,7 +737,7 @@ impl Store {
             .fetch_optional(tx.connection())
             .await?;
             let to = match found {
-                Some((address, name)) => {
+                Some((address, Called(name))) => {
                     let mut recovery = tx.recovery_row(None, now).await?;
                     match started {
                         Some(by) => _ = recovery.vouched_by.insert(by.organization),
@@ -935,7 +936,7 @@ impl Tx<AsPerson> {
                 shown_by: Vec::new(),
             })
             .collect();
-        let shown: Vec<(Uuid, String, String)> = sqlx::query_as(
+        let shown: Vec<(Uuid, String, Called)> = sqlx::query_as(
             "SELECT m.id, m.address::text, o.title::text FROM memberships m
             JOIN organizations o ON o.id = m.organization_id
             WHERE m.person_id = $1 AND m.ended_at IS NULL ORDER BY o.title, m.id",
@@ -943,7 +944,7 @@ impl Tx<AsPerson> {
         .bind(self.person())
         .fetch_all(self.connection())
         .await?;
-        for (id, address, title) in shown {
+        for (id, address, Called(title)) in shown {
             let mut same = all.iter_mut();
             if let Some(same) = same.find(|one| one.address.eq_ignore_ascii_case(&address)) {
                 same.shown_by.push(title);
@@ -973,7 +974,7 @@ impl Tx<AsPerson> {
         let passkey = |row: &PgRow| {
             Ok(KeptPasskey {
                 id: row.try_get("id")?,
-                name: row.try_get("name")?,
+                name: name_in(row, "name")?,
                 created_at: row.try_get("created_at")?,
                 last_used_at: row.try_get("last_used_at")?,
             })
@@ -1521,7 +1522,7 @@ impl Tx<AsPerson> {
         browser: &[u8; 32],
         now: OffsetDateTime,
     ) -> Result<Option<Recovering>> {
-        let row: Option<(String, Option<String>, bool)> = sqlx::query_as(
+        let row: Option<(Called, Option<String>, bool)> = sqlx::query_as(
             "SELECT p.name::text, coalesce(l.sent_to::text, (
                     SELECT e.address::text FROM person_emails e
                     WHERE e.person_id = p.id AND e.verified_at IS NOT NULL
@@ -1539,7 +1540,7 @@ impl Tx<AsPerson> {
         .bind(now)
         .fetch_optional(self.connection())
         .await?;
-        let Some((name, address, printed)) = row else {
+        let Some((Called(name), address, printed)) = row else {
             return Ok(None);
         };
         // The machine hands out links for owners alone.

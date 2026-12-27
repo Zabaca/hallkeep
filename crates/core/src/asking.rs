@@ -12,7 +12,7 @@ use time::{Duration, OffsetDateTime};
 
 use crate::{
     AccessRequestId, Acting, AppId, AskedId, Grant, GroupId, Listed, Member, MembershipId, Mention,
-    Named, OrganizationId, Page, PersonId, Ref, RoleId, Storage,
+    Named, OrganizationId, Page, PersonId, Ref, RoleId, Storage, as_seen,
 };
 
 /// For how many apps one person can wait at once.
@@ -100,16 +100,13 @@ pub fn may_ask(all: &[AskedFor], app: AppId, now: OffsetDateTime) -> bool {
     before.is_none_or(|one| one.state(now).is_open()) && !waits_for_most(all, now)
 }
 
-/// The few words as they are kept: one line of what can be seen, and no longer than [`FEW_WORDS`]. A mark
-/// that turns the direction of writing goes, with which a line can look like another. None when nothing is
-/// left.
+/// The few words as they are kept: one line of what can be seen, as with a name ([`as_seen`]), and no longer
+/// than [`FEW_WORDS`]. None when nothing is left.
 pub fn few_words(sent: &str) -> Option<String> {
-    let turns = |letter: &char| matches!(letter, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
-    let seen = |letter: char| if letter.is_control() { ' ' } else { letter };
-    let line: String = sent.chars().filter(|one| !turns(one)).map(seen).collect();
-    let short: String = line.trim().chars().take(FEW_WORDS).collect();
-    let short = short.trim_end();
-    (!short.is_empty()).then(|| short.to_owned())
+    let short: String = as_seen(sent).chars().take(FEW_WORDS).collect();
+    // What was cut can leave a mark or a space at the end.
+    let short = as_seen(&short);
+    (!short.is_empty()).then_some(short)
 }
 
 /// Somebody who waits for an app, as their organization sees it. It names no other organization, also when the
@@ -285,8 +282,9 @@ mod tests {
     fn a_few_words_are_one_short_line() {
         for (sent, kept) in [
             ("  For the month's end. ", Some("For the month's end.")),
-            ("one\r\ntwo\0", Some("one  two")),
+            ("one\r\ntwo\0", Some("one two")),
             ("a\u{202e}b", Some("ab")),
+            ("a\u{200b}b", Some("ab")),
             (" \n\u{2066}", None),
             ("", None),
         ] {

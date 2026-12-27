@@ -15,6 +15,7 @@ use sqlx::postgres::PgRow;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::called::name_in;
 use crate::error::{Error, Result, Taken};
 use crate::scope::{InOrganization, System, Tx};
 use crate::tokens::Ended;
@@ -962,7 +963,7 @@ pub(crate) fn mention<I>(
     Ok(Mention {
         id: read(row.try_get(id)?),
         name: row.try_get(name)?,
-        title: row.try_get(title)?,
+        title: name_in(row, title)?,
     })
 }
 

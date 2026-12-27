@@ -8,6 +8,7 @@ use sqlx::Row;
 use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
+use crate::called::name_in;
 use crate::error::Result;
 use crate::manage::{listed, mention, missing, rows_of};
 use crate::scope::{InOrganization, Tx};
@@ -37,7 +38,7 @@ fn read(row: &PgRow) -> Result<Grant> {
     let to = match person {
         Some(id) => Holder::Person(Named {
             id: MembershipId::from_uuid(id),
-            name: row.try_get("person_name")?,
+            name: name_in(row, "person_name")?,
         }),
         None => Holder::Group(mention(
             row,

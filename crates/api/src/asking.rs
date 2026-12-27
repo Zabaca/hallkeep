@@ -4,7 +4,7 @@
 use axum::http::Method;
 use hallkeep_core::{
     AccessRequest as Request, AccessRequestFilter, AccessRequestId, Answer as Answered, AppId,
-    AskingFailure, FEW_WORDS, GroupId, MembershipId, Permission, RoleId, Thing, few_words,
+    AskingFailure, FEW_WORDS, GroupId, MembershipId, Permission, RoleId, Thing, one_line,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -145,18 +145,14 @@ pub struct RequestToDecline {
 }
 
 fn a_reason(value: &Value) -> Read<String> {
-    let sent = text(value)?.trim();
-    few_words(sent).filter(|kept| kept == sent).map_or_else(
-        || {
-            wrong(
-                format!(
-                    "This is empty, longer than {FEW_WORDS} characters, or has a line break or another character in it that cannot be seen."
-                ),
-                "Give one line of plain text, or leave it out.",
-            )
-        },
-        Ok,
-    )
+    one_line(text(value)?, FEW_WORDS).or_else(|_| {
+        wrong(
+            format!(
+                "This is empty, longer than {FEW_WORDS} characters, or has a line break or a mark in it that turns the direction of writing."
+            ),
+            "Give one line of plain text, or leave it out.",
+        )
+    })
 }
 
 fn asked<S>(call: &Call<S>) -> Result<AccessRequestId, Problem> {

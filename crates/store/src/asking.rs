@@ -13,6 +13,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::Store;
+use crate::called::name_in;
 use crate::error::{Error, Result};
 use crate::manage::{listed, mention, missing, rows_of};
 use crate::scope::{AsPerson, InOrganization, Tx};
@@ -79,7 +80,7 @@ impl Tx<AsPerson> {
             Ok(AskedFor {
                 id: AskedId::from_uuid(row.try_get("id")?),
                 app: AppId::from_uuid(row.try_get("app_id")?),
-                title: row.try_get("app_title")?,
+                title: name_in(row, "app_title")?,
                 asked_at: row.try_get("created_at")?,
                 no: answered_at.map(|at| No { at, reason }),
             })
@@ -260,7 +261,7 @@ fn read(row: &PgRow) -> Result<AccessRequest> {
         id: AccessRequestId::from_uuid(row.try_get("id")?),
         person: Named {
             id: MembershipId::from_uuid(row.try_get("membership_id")?),
-            name: row.try_get("membership_name")?,
+            name: name_in(row, "membership_name")?,
         },
         app: mention(row, ["app_id", "app_name", "app_title"], AppId::from_uuid)?,
         why: row.try_get("why")?,

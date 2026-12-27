@@ -15,6 +15,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::Store;
+use crate::called::name_in;
 use crate::error::{Error, Result};
 use crate::scope::{AsPerson, InOrganization, System, Tx};
 use crate::tries::ToNote;
@@ -494,7 +495,7 @@ fn connected_app(row: &PgRow) -> Result<ConnectedApp, sqlx::Error> {
         app: Mention {
             id: AppId::from_uuid(row.try_get("id")?),
             name: row.try_get("name")?,
-            title: row.try_get("title")?,
+            title: name_in(row, "title")?,
         },
         owner: OrganizationId::from_uuid(row.try_get("organization_id")?),
         client_id: row.try_get("client_id")?,
@@ -614,7 +615,7 @@ impl Tx<AsPerson> {
         let row = row.ok_or(Error::Reference)?;
         Ok(Profile {
             subject: row.try_get("subject")?,
-            name: row.try_get("name")?,
+            name: name_in(&row, "name")?,
             address: row.try_get("address")?,
         })
     }

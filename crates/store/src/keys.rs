@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 use crate::Store;
 use crate::access::role;
+use crate::called::name_in;
 use crate::error::Result;
 use crate::manage::{listed, missing, role_in, rows_of};
 use crate::scope::{InOrganization, System, Tx};
@@ -44,7 +45,7 @@ pub(crate) fn made_by(row: &PgRow) -> Result<Maker> {
         row.try_get("made_by_membership")?,
         row.try_get("made_by_agent")?,
     );
-    let name = || row.try_get("made_by_name");
+    let name = || name_in(row, "made_by_name");
     Ok(match (person, agent) {
         (Some(id), _) => Maker::Person(Named {
             id: MembershipId::from_uuid(id),

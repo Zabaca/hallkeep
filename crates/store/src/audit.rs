@@ -14,6 +14,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::Store;
+use crate::called::{if_name_in, written_text};
 use crate::error::{Error, Result};
 use crate::manage::{listed, missing, rows_of};
 use crate::scope::{AsPerson, InOrganization, ROWS_AT_ONCE, System, Tx};
@@ -416,10 +417,10 @@ fn shown(row: &PgRow) -> Result<Shown> {
         actor: EntryActor {
             kind: row.try_get("actor")?,
             id: row.try_get("actor_id")?,
-            name: row.try_get("actor_name")?,
+            name: if_name_in(row, "actor_name")?,
         },
         reference: row.try_get("reference")?,
-        details: row.try_get("details")?,
+        details: written_text(row.try_get("details")?),
         word: Word {
             key: row.try_get::<Option<_>, _>("key_id")?.map(KeyId::from_uuid),
             plan: row

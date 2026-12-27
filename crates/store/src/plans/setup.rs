@@ -15,6 +15,7 @@ use uuid::Uuid;
 use super::broken;
 use crate::access::role;
 use crate::apps::{read_app, read_here};
+use crate::called::{if_name_in, name_in};
 use crate::error::Result;
 use crate::organization::known_by_id;
 use crate::scope::{InOrganization, Tx};
@@ -143,7 +144,7 @@ impl Rows {
             let name = read_here(row, self.here)?;
             let id = name.name.id;
             let app = own.remove(&id);
-            let owner_title: Option<String> = row.try_get("owner_title")?;
+            let owner_title = if_name_in(row, "owner_title")?;
             let there = AppThere {
                 owner_title: owner_title.filter(|_| app.is_none()),
                 own: match app {
@@ -165,7 +166,7 @@ impl Rows {
             let there = apps.get_mut(&AppId::from_uuid(row.try_get("app_id")?));
             let id = OrganizationId::from_uuid(row.try_get("id")?);
             let name: Option<String> = row.try_get("name")?;
-            let called = match name.zip(row.try_get("title")?) {
+            let called = match name.zip(if_name_in(row, "title")?) {
                 Some((name, title)) => Mention { id, name, title },
                 None => known_by_id(id),
             };
@@ -177,7 +178,7 @@ impl Rows {
             let role = AppRole {
                 id: RoleId::from_uuid(row.try_get("id")?),
                 name: row.try_get("name")?,
-                title: row.try_get("title")?,
+                title: name_in(row, "title")?,
                 version: row.try_get("version")?,
                 // Nothing is decided by how many have it.
                 grants: 0,
@@ -223,7 +224,7 @@ impl Rows {
 fn person(row: &PgRow) -> Result<(MembershipId, PersonThere)> {
     let roles: Vec<String> = row.try_get("roles")?;
     let person = PersonThere {
-        name: row.try_get("name")?,
+        name: name_in(row, "name")?,
         address: row.try_get("address")?,
         roles: roles
             .iter()
@@ -257,7 +258,7 @@ fn group(row: &PgRow) -> Result<(GroupId, GroupThere)> {
     let group = Group {
         id,
         name: row.try_get("name")?,
-        title: row.try_get("title")?,
+        title: name_in(row, "title")?,
         external_id: row.try_get("external_id")?,
         version: row.try_get("version")?,
         created_at: row.try_get("created_at")?,
