@@ -105,8 +105,9 @@ pub enum SignInsLeft {
     Ended,
     /// The app is being told of this end or of an earlier one. With what went wrong the last time.
     Telling { why: Option<String> },
-    /// It was told of the last one, and Hallkeep knows of none before that it could not be told of. One that
-    /// ended while the app wanted to be told of nothing is written down nowhere.
+    /// It was told of the last one, and Hallkeep knows of none before that it could not be told of. They can
+    /// still be in it by one that ended while the app wanted to be told of nothing, or that nobody ended and that
+    /// was removed after 30 days or more: neither is written down.
     Told {
         #[serde(with = "time::serde::rfc3339")]
         at: OffsetDateTime,

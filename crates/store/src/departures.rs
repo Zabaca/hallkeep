@@ -433,14 +433,12 @@ impl Tx<InOrganization> {
         .bind(self.organization())
         .fetch_one(self.connection())
         .await?;
-        // An end that an app missed counts as long as the log is kept. Of one that began before they last came
-        // back the report on that time says it.
+        // An end that an app missed counts as long as the log is kept, also after a coming back: only the report
+        // on the last time they left can be read.
         let before = sqlx::query(
             "SELECT t.app_id, t.told_at, missed.at AS not_told_at, missed.why FROM last_told t
-            JOIN memberships m ON m.organization_id = t.organization_id AND m.id = t.membership_id
             LEFT JOIN LATERAL (SELECT t.not_told_at AS at, t.why
-                WHERE t.not_told_at >= (SELECT audit_kept_since($1))
-                    AND coalesce(t.not_told_began_at >= m.back_since, true)) missed ON true
+                WHERE t.not_told_at >= (SELECT audit_kept_since($1))) missed ON true
             WHERE t.organization_id = $1 AND t.membership_id = $2",
         )
         .bind(self.organization())
@@ -1312,11 +1310,10 @@ mod tests {
             (0, &SignInsLeft::Telling { why: None })
         );
         tell(&fixture, |_| None).await;
+        // It missed the first end, and nobody can read the first report any more. So the second has it.
         let last = read().await;
-        assert!(matches!(
-            of(&last, "Wiki").sign_ins,
-            SignInsLeft::Told { .. }
-        ));
+        assert_eq!(last.left, second.left);
+        assert_eq!(of(&last, "Wiki").sign_ins, of(&first, "Wiki").sign_ins);
         let told = "SELECT count(*) FROM departure_apps WHERE told_at IS NOT NULL";
         assert_eq!(
             fixture.database.value(told).await,
@@ -1744,20 +1741,11 @@ mod tests {
         let laptop = state().await;
         assert!(is_missed(&laptop), "{laptop:?}");
 
-        // They came back since, and the report on the time before has it.
+        // A coming back changes nothing of it.
         let back = "SET session_replication_role = replica; UPDATE memberships SET back_since = clock_timestamp()";
         fixture.database.run(back).await;
-        assert!(matches!(state().await, SignInsLeft::Told { .. }));
-        // Nor is it one of since then by what the app is told since.
         ends(None).await;
-        assert!(matches!(state().await, SignInsLeft::Told { .. }));
-        // When nobody knows when it began, it counts.
-        let unknown = "UPDATE last_told SET not_told_began_at = NULL";
-        fixture.database.run(unknown).await;
-        assert!(is_missed(&state().await));
-        ends(Some(Met::Never)).await;
-        ends(None).await;
-        assert!(is_missed(&state().await));
+        assert_eq!(state().await, laptop);
 
         // It is known for as long as the log is kept, however often the app is told since.
         let long_ago = "UPDATE last_told SET not_told_at = now() - interval '400 days'";
@@ -1780,6 +1768,25 @@ mod tests {
         assert!(is_missed(&of(&after, "Books").sign_ins), "{after:?}");
         // Another app has nothing of it.
         assert!(!is_missed(&of(&after, "Wiki").sign_ins));
+
+        // They come back and are put out for good. Nobody can read the report before any more, so this one has it.
+        let back = format!(
+            "SET session_replication_role = replica;
+            UPDATE memberships SET ended_at = NULL, back_since = clock_timestamp() WHERE id = '{me}';
+            UPDATE sessions SET revoked_at = NULL;
+            SET session_replication_role = DEFAULT;
+            INSERT INTO access (id, organization_id, app_id, membership_id)
+                VALUES (gen_random_uuid(), '{}', '{wiki}', '{me}')",
+            a.organization
+        );
+        fixture.database.run(back).await;
+        signs_in(&fixture, a, wiki).await;
+        fixture.database.run(EXCHANGED).await;
+        store.end_membership(&by, me, now()).await.unwrap();
+        tell(&fixture, |_| None).await;
+        let last = later(store, &by, me).await;
+        assert_ne!(last.left, after.left);
+        assert_eq!(of(&last, "Books").sign_ins, of(&after, "Books").sign_ins);
     }
 
     /// One that wants to be told of nothing by the time they leave.
@@ -2231,8 +2238,8 @@ mod tests {
             format!(
                 "INSERT INTO last_told (organization_id, membership_id, app_id, told_at)
                     VALUES ('{}', '{me}', '{newer}', now());
-                INSERT INTO last_told (organization_id, membership_id, app_id, not_told_at, why, not_told_began_at)
-                    VALUES ('{0}', '{me}', '{later}', now() - interval '2 days', 'It said 410.', now() - interval '30 days');
+                INSERT INTO last_told (organization_id, membership_id, app_id, not_told_at, why)
+                    VALUES ('{0}', '{me}', '{later}', now() - interval '2 days', 'It said 410.');
                 -- One that the log does not have, and that is there still.
                 INSERT INTO last_opened (organization_id, membership_id, app_id, at, name, title)
                     VALUES ('{0}', '{me}', '{live}', now() - interval '20 days', 'live', 'Live');
@@ -2309,14 +2316,6 @@ mod tests {
             .database
             .run("ALTER TABLE last_told DROP CONSTRAINT breaks")
             .await;
-        // When each sign-in began that an app was not told of: by the log, or by itself while it is there.
-        let began = format!(
-            "SELECT string_agg(a.name || ' ' || coalesce(extract(day FROM now() - t.not_told_began_at)::text, '-'), ', ' ORDER BY a.name)
-            FROM last_told t JOIN apps a ON a.id = t.app_id
-            WHERE t.membership_id = '{me}' AND a.name IN ('told', 'given', 'later', 'live', 'well')"
-        );
-        let days = "given 20, later 20, live 0, told 20, well -";
-        assert_eq!(fixture.database.value(&*began).await, days);
         // Read again it says the same.
         let again = "INSERT INTO told_to_read SELECT id FROM organizations ON CONFLICT DO NOTHING";
         fixture.database.run(again).await;

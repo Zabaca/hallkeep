@@ -180,7 +180,7 @@ pub enum SignInsState {
     Telling,
     /// Hallkeep ended them, now or before. The app took the last one that it was told of, and Hallkeep knows of
     /// none that it could not tell it. It does not know of one from a time when the app wanted to be told of
-    /// nothing.
+    /// nothing, nor of one that nobody ended and that was removed after 30 days or more.
     Told,
     /// Hallkeep ended them, now or before, and could not tell the app of one, which is not tried again. They can
     /// still be in the app by that one, also when it was told of another since. That is known for as long as the

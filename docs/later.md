@@ -40,6 +40,8 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | A membership ended, but reading the person right after it fails: the page asks once more whether to end it, and does not say that it ended | Pressing again says that there is no such person | 23 |
 | A copy kept after such a failure is still shown as the only one when somebody came back, left again and that report was written | An old report in that tab until it is closed; comparing with `report.at` would end it | 23 |
 | Two admins end the same membership: the second reads that there is no such person, without a way to the report | They look it up in the log | 23 |
+| An app is told of one sign-in at a time, so it can miss one and hear of the next | The report says `not_told`, or `told` for what is written down nowhere (ticket 34, "Known"). An idea, not tried: when a membership ends, a logout token with `sub` and no `sid` would close all of these at once, for apps that support it | PR 52 |
+| Nobody can mark an end that an app missed as dealt with by hand | The report goes on saying `not_told` for as long as the log is kept | PR 52 |
 | **Tests** | | |
 | No test of the walls notices when `person_groups()` itself is wrong; a second wall holds it | A mistake there would be seen only by the time it takes | PR 63 |
 | No test notices when `forget_departures` finds its rows with `IN` again | It would be slow by an old count | PR 52 |
