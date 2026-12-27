@@ -719,12 +719,12 @@ test("a try that the page could not look before is said so, and the next one is 
   await turnedAway(page);
   go();
   await page.unroute(LOOKS);
-  await expect(page.getByText("could not be looked up before it opened")).toBeVisible();
+  await expect(page.getByText("Hallkeep did not answer in time, so this page cannot tell how this try ends.")).toBeVisible();
   await expect(page.getByText("Waiting for Metrics")).toHaveCount(0);
 
   await turnedAway(page);
   await expect(page.getByText("Metrics wants people sent back to")).toBeVisible();
-  await expect(page.getByText("could not be looked up")).toHaveCount(0);
+  await expect(page.getByText("Hallkeep did not answer in time")).toHaveCount(0);
   app.stop();
 });
 
