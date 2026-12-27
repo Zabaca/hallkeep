@@ -522,6 +522,21 @@ async fn a_person_is_told_why_an_app_does_not_open() {
         "app_refused no_access true"
     );
 
+    // Loaded again, it is the same visit, with the same number and one entry. Another visit has its own.
+    let again = browser.get(&path).await;
+    assert!(again.body.contains(&number[..9]), "{}", again.body);
+    let entries = "SELECT count(organization_id) FROM audit_log WHERE kind = 'app_refused'";
+    assert_eq!(server.database.value(entries).await, "1");
+    let another = pending(&server, &mut browser, Some(payroll.clone())).await;
+    let another = browser.get(&format!("/no-access?request={another}")).await;
+    assert!(!another.body.contains(&number[..9]), "{}", another.body);
+    assert_eq!(server.database.value(entries).await, "2");
+    // What is wrong now is another thing, so it is written down.
+    let off = "UPDATE apps SET disabled_at = now()";
+    server.database.run(off).await;
+    assert!(browser.get(&path).await.body.contains(&number[..9]));
+    assert_eq!(server.database.value(entries).await, "3");
+
     // Someone else can go on from here with the same request.
     let form = page.form_token();
     let mut guest = browser.clone();
@@ -616,9 +631,11 @@ async fn whoever_asks_for_access_learns_nothing_of_why_they_were_turned_away() {
         assert!(page.body.contains("You asked for <b>Payroll</b> on "));
         assert!(!page.body.contains("Ask for access"));
         told.push(seen(&page, &id));
-        let reason = "SELECT string_agg(DISTINCT details ->> 'reason', ' ') FROM audit_log
-            WHERE kind = 'app_refused'";
-        assert_eq!(server.database.value(reason).await, why);
+        // One entry in each log for the whole visit.
+        let reason = "SELECT concat_ws(' ', string_agg(DISTINCT details ->> 'reason', ' '),
+                count(*) - count(DISTINCT concat('in ', organization_id)))
+            FROM audit_log WHERE kind = 'app_refused'";
+        assert_eq!(server.database.value(reason).await, format!("{why} 0"));
         // On the page of their apps, which has their organizations as well.
         let apps = browser.get("/apps").await.body;
         let (_, asks) = apps.split_once("<div class=\"stack\">").unwrap();

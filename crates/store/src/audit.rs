@@ -117,7 +117,7 @@ impl Tx<InOrganization> {
     }
 
     /// Something that happened to somebody. `member` is None when it is not known who, or they are
-    /// no member. `reference` is what they were shown.
+    /// no member. `reference` is what they were shown. What is the same with the same one is one entry.
     pub(crate) async fn record_for(
         &mut self,
         member: Option<Uuid>,
@@ -524,7 +524,7 @@ impl Tx<AsPerson> {
     /// Something the person did, for the log of the organization they did it in. Without a place it
     /// goes to no organization's log, and only an operator reads it.
     ///
-    /// `reference` is what the person was shown to quote.
+    /// `reference` is what the person was shown to quote. What is the same with the same one is one entry.
     pub async fn record(
         &mut self,
         place: Option<Place>,
@@ -600,13 +600,19 @@ impl<'a> Entry<'a> {
     async fn write(self, connection: &mut PgConnection) -> Result<()> {
         let (kind, details) = stored(self.event)?;
         sqlx::query(
+            // The id of one that somebody was shown a reference for is made of what it says, so that they
+            // can load the page again. Whoever writes may not read the log, and need not here.
             "INSERT INTO audit_log
                 (id, organization_id, person_id, actor, actor_id, actor_name, reference, kind, details,
                     key_id, plan_id, approval_id)
-            VALUES ($1, $2, $3, $4, $5, coalesce(
-                (SELECT name FROM memberships WHERE organization_id = $2 AND id = $5),
-                (SELECT name FROM agents WHERE organization_id = $2 AND id = $5)
-            ), $6, $7, $8, $9, $10, $11)",
+            VALUES (CASE WHEN $6::text IS NULL THEN $1 ELSE encode(substr(sha256(convert_to(
+                    jsonb_build_array($2::uuid, $3::uuid, $4::text, $5::uuid, $6::text, $7::text, $8::jsonb)::text,
+                    'UTF8')), 1, 16), 'hex')::uuid END,
+                $2, $3, $4, $5, coalesce(
+                    (SELECT name FROM memberships WHERE organization_id = $2 AND id = $5),
+                    (SELECT name FROM agents WHERE organization_id = $2 AND id = $5)
+                ), $6, $7, $8, $9, $10, $11)
+            ON CONFLICT DO NOTHING",
         )
         .bind(Uuid::now_v7())
         .bind(self.organization)

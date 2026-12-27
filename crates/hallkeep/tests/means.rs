@@ -1400,6 +1400,7 @@ async fn the_page_says_what_somebody_signed_in_with_and_not_what_they_set_up_sin
     says(&mut there, "a passkey").await;
 
     // The other way around, and then with what they had made.
+    place.rules(ONE_STEP).await;
     let mut there = place.server.browser();
     let typed = password(&mut there, ROBIN, "eight green boats").await;
     assert_eq!(typed.onward(), "/");
@@ -1408,7 +1409,7 @@ async fn the_page_says_what_somebody_signed_in_with_and_not_what_they_set_up_sin
     let made = json!({ "name": "Phone" });
     there.make("/passkeys/new", made, &mut phone).await;
     says(&mut there, "your password").await;
-    there.sign_in("/sign-in", &mut phone).await;
+    there.sign_in("/sign-in?then=ways-in", &mut phone).await;
     says(&mut there, "a passkey").await;
 }
 
