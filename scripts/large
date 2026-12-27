@@ -6,8 +6,9 @@
 #                                        `small` has 200 people. About five minutes, and 5 GB on disk
 #   scripts/large measure <state> [part] times each call and counts the rows it reads, or only the calls that have
 #                                        `part` in their name. On a copy, so that it can be done again
-#   scripts/large check                  the same once, without a copy, and fails when a call reads much more than
-#                                        scripts/large.rows says
+#   scripts/large check                  the same once, and fails when a call reads much more than scripts/large.rows
+#                                        says. Without a copy, so that it needs half the disk: it uses `large` up,
+#                                        and after it comes `make`
 #   scripts/large psql [...]             psql in the container
 #   scripts/large stop                   removes the container with all that is in it
 #
@@ -61,7 +62,7 @@ SQL
 # calls <database> [part]: a line for each call, with tabs between what is known of it.
 calls() {
   HALLKEEP_LARGE_DATABASE_URL="$(url "$1")" HALLKEEP_LARGE_ONLY="${2:-}" \
-    cargo test --quiet --locked --release -p hallkeep-store --lib -- --ignored --nocapture large::what_each_call_reads |
+    cargo test --quiet --locked --release -p hallkeep-store --lib -- --ignored --nocapture large::tests::what_each_call_reads |
     awk -F '\t' 'NF > 5'
 }
 
@@ -85,7 +86,10 @@ measure() {
 # reads is not the same each time.
 check() {
   mkdir -p target/large
-  calls large >target/large/now
+  # Some calls change what is there, and whoever measured `large` after that would measure something else.
+  psql -c "DROP DATABASE IF EXISTS run WITH (FORCE)" -c "ALTER DATABASE large RENAME TO run"
+  calls run >target/large/now
+  psql -c "DROP DATABASE run WITH (FORCE)"
   awk -F '\t' '
     /^#/ { next }
     FNR == NR { most[$1] = $2 * 3 + 1000; fails[$1] = $3; next }

@@ -8,6 +8,10 @@ Postgres plans by what it counted. **Counted**: just now. **Not yet**: nothing w
 
 What is too long or goes too far, and why, is in [ticket 40](tickets/40-contract-for-stage-5.md), under 40c. Not measured: a disk that is cold, and making a plan from a file. The front check is asked by somebody who is turned away on the large one for want of a second step, so a request that it lets through is not measured there. The call with an agent's key looks the key up twice, and a request does it once.
 
+## Who gets in
+
+`decide_access` was timed three times over, the states one after the other. In the middle it took 4.0 ms on the small database, 7.0 counted, 7.9 not yet and 4.2 old: 1.8, 2.0 and 1.1 times the small one. Single turns went up to 2.4 times, on a Mac that was busy. It reads fewer rows than on the small one. For somebody in 300 organizations it takes four to eight times as long.
+
 ## Mended by it
 
 | Call | Before | After |
