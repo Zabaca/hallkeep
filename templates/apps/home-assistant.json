@@ -1,0 +1,67 @@
+{
+  "$schema": "../schema.json",
+  "name": "home-assistant",
+  "title": "Home Assistant",
+  "plan": {
+    "single_sign_on": "free",
+    "needs": "Home Assistant has no OpenID Connect of its own. It takes the integration auth_oidc, which somebody else wrote, installed through HACS.",
+    "from": ["readme"]
+  },
+  "blanks": [
+    {
+      "name": "app_url",
+      "title": "Home Assistant's address",
+      "find": "The address at which you open Home Assistant, without a slash at the end.",
+      "example": "https://home.example.com"
+    }
+  ],
+  "connections": [
+    {
+      "type": "oidc",
+      "hallkeep": "ready",
+      "pkce": "always",
+      "add": {
+        "redirect_addresses": ["{app_url}/auth/oidc/callback"],
+        "public": true,
+        "pkce_required": true
+      },
+      "where": { "text": "Under auth_oidc in configuration.yaml, then restart Home Assistant. The form under Settings > Devices & Services cannot set the claims." },
+      "settings": [
+        { "field": "client_id", "value": "{client_id}" },
+        { "field": "discovery_url", "value": "{discovery_address}" },
+        { "field": "display_name", "value": "Hallkeep", "optional": true },
+        { "field": "claims.username", "value": "email", "note": "It is preferred_username otherwise, which Hallkeep does not send." },
+        { "field": "additional_scopes", "value": "[email]", "note": "openid, profile and groups are asked for already." },
+        { "field": "roles.admin", "value": "home-admins", "note": "The short name of a group of yours whose people are admins here. It is admins otherwise." },
+        { "field": "roles.user", "value": "home-users", "optional": true, "note": "With it set, somebody in neither group is turned away. Without it every other person is a user." }
+      ],
+      "scopes": ["openid", "profile", "email", "groups"],
+      "reads": [
+        { "claim": "sub", "for": "Who the account belongs to.", "required": true },
+        { "claim": "email", "for": "The username, with claims.username = email.", "required": true },
+        { "claim": "name", "for": "The display name.", "required": false },
+        { "claim": "groups", "for": "Which role a new account gets.", "required": false }
+      ],
+      "roles": "roles.admin, roles.user and roles.read_only name groups. They count only when the account is first made.",
+      "from": ["readme", "configuration", "client"]
+    }
+  ],
+  "provisioning": { "scim": "unknown" },
+  "notes": [
+    {
+      "text": "An account that exists is not joined by itself. features.automatic_user_linking joins it by its username, gets past its second factor, and is for a short time only.",
+      "from": ["configuration"]
+    },
+    {
+      "text": "A public client is what the integration's author recommends, so there is no secret to lose.",
+      "from": ["configuration"]
+    }
+  ],
+  "unknown": [{ "what": "Whether Home Assistant or the integration has SCIM.", "looked": ["readme", "configuration"] }],
+  "sources": [
+    { "id": "readme", "url": "https://github.com/christiaangoossens/hass-oidc-auth/blob/main/README.md", "read": "2026-12-27" },
+    { "id": "configuration", "url": "https://github.com/christiaangoossens/hass-oidc-auth/blob/v1.4.0/docs/configuration.md", "read": "2026-12-27" },
+    { "id": "client", "url": "https://github.com/christiaangoossens/hass-oidc-auth/blob/v1.4.0/custom_components/auth_oidc/tools/oidc_client.py", "read": "2026-12-27" }
+  ],
+  "checked": { "kind": "read", "date": "2026-12-27", "version": "1.4.0" }
+}
