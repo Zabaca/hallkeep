@@ -24,7 +24,22 @@ export class App {
   deaf = false;
   /** Of the last who signed in. */
   private idToken = "";
+  private refreshToken = "";
+  /** What it asks to be told. With `offline_access` in it the app gets a refresh token. */
+  scope = "openid profile email";
   private readonly begun = new Map<string, Begun>();
+
+  /** Asks for new tokens as an app at work does, and gives the status of the answer. */
+  async refresh(): Promise<number> {
+    const { issuer, client_id, client_secret } = this.settings as Settings;
+    const answer = await fetch((await found(issuer)).token_endpoint, {
+      method: "POST",
+      headers: { authorization: `Basic ${btoa(`${client_id}:${client_secret}`)}` },
+      body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: this.refreshToken }),
+    });
+    if (answer.ok) this.refreshToken = (await answer.json()).refresh_token;
+    return answer.status;
+  }
 
   private constructor(
     readonly address: string,
@@ -89,7 +104,7 @@ export class App {
       client_id,
       redirect_uri: `${this.address}${this.callback}`,
       response_type: "code",
-      scope: "openid profile email",
+      scope: this.scope,
       state,
       nonce,
       code_challenge: createHash("sha256").update(verifier).digest("base64url"),
@@ -127,7 +142,8 @@ export class App {
       }),
     });
     if (!sent.ok) throw new Error(await sent.text());
-    const { id_token, access_token } = await sent.json();
+    const { id_token, access_token, refresh_token } = await sent.json();
+    this.refreshToken = refresh_token ?? "";
 
     const [head, body, signature] = id_token.split(".");
     const read = (part: string) => JSON.parse(Buffer.from(part, "base64url").toString());

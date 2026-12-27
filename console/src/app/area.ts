@@ -1,5 +1,6 @@
 import type { ComponentType } from "react";
 import type { Api, Permission } from "../api/client.ts";
+import type { Organization } from "../api/organization.ts";
 import type { components } from "../api/schema.ts";
 import type { Found } from "../frame/FindLine.tsx";
 
@@ -42,6 +43,8 @@ export interface Finds {
     typed: string,
     /** To send with the request, so that an older one stops. */
     signal: AbortSignal,
+    /** For what is offered to be done with a name: nothing that the reader may not do. */
+    organization: Organization,
   ) => Promise<{ items: Found[]; more: boolean }>;
 }
 
