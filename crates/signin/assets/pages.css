@@ -507,6 +507,11 @@ noscript .trouble {
 .ways .row .b {
   margin-top: 0;
 }
+.sheet .in {
+  border-color: var(--edge);
+  background: var(--sheet);
+  color: var(--ink);
+}
 .ways .in {
   flex: 1 1 12rem;
   width: auto;
