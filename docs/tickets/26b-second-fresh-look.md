@@ -1,0 +1,38 @@
+# 26b: what the second fresh look found
+
+The first looker reached five goals of six, connecting an app half, and 12 of 13 points were mended (PR 84). The second, somebody new with the same goals and none of the first one's notes, reached all six, with 1, 1, 1, 0, 0 and 2 wrong turns. What they found, and who mends it:
+
+## Sign-in pages (`26b-pages`, hk-b12)
+
+| # | Found | To be |
+|---|---|---|
+| 3 | "How you sign in" says "Signed in with your password on ..." to somebody who signed in with a passkey and had only just set a password | What they signed in with, and when. Find out why it changes: if setting a password writes a proof into the session, look what else goes by that proof |
+| 6 | The second step on a phone: "Point the app's camera at this picture", on the same phone; else 32 characters to type. "A passkey needs none", and none is offered | A link that opens the app on that phone, a button that copies the key, and the way to a passkey where the page speaks of one |
+| 4 | Somebody whose membership has ended is told nowhere that it has. They ask for access and wait | The page that turns them away goes on saying the same to all (R33). "My apps" says of oneself that one belongs to no organization here any more, if that tells nobody else anything |
+| 12 | The console has local times, these pages and the letters UTC | On pages the reader's own time where script runs, UTC without; letters stay UTC and say so |
+| 14 | Whoever comes from the console to "How you sign in" loses the way back | A link to the console for whoever may open it |
+| 15 | One refused visit stands twice in the log | Find out why; one visit, one entry |
+| 1 | The log takes one `about`, so "Lena" and "Metrics" together cannot find who gave Lena access to Metrics | `about` twice, both have to be so: API, command, description. For the console's box |
+
+## Console (`26b-console`, hk-b22)
+
+| # | Found | To be |
+|---|---|---|
+| 2 | Adding an app, "I am not sure", then "Choose Yes or No first." | "I am not sure" goes on: the app is added without a connection, and its page says how to find out and what to ask whoever runs it |
+| 1 | "Lena Metrics" in the log's box offers only what Lena did | Once `about` can be given twice: "about Lena Ortiz and Metrics" first, "by Lena Ortiz, about Metrics" after it. "Filter" with one thing on offer takes it |
+| 10 | The line at the top says "or say what you want done", and to "who let Lena into Metrics" it says that nothing is called that | Where words name a person or an app, it offers the log with them |
+| 7 | An app that works and one that does not both say "... is added. Now connect it." until somebody signs in | That sentence only right after adding; later: that nobody has signed in through it yet, and what to do in each case |
+| 8 | After a mend: "it would stop at something else", with no button; whether it works for Ana can only be tried by giving oneself access | The next mend has its button there too. That it is only shown at the first sign-in is said where one looks for the check |
+| 9 | Neither the invitation's form nor its page says what a group opens | Under each group the apps it opens, in the form. The same mends point 13 of the first look |
+| 11 | "owner gave ...": an agent called owner reads like a person | An agent is called an agent in the log's sentences |
+| 13 | "Two things happened today" stands above two things to do | The heading says what is below it |
+| 15 | "Left today" with a green dot | Not the colour of somebody who is there |
+
+## Asking for access (`26b-answer`, hk-b18, after `who-asks`)
+
+5: the page promises "The answer will be here and with your apps". After a no it is; after a yes nothing says so, and no letter comes. So: a yes is told in both places, with the way into the app, until it was opened or for 7 days; and each answer goes out as one letter to whoever asked. Whoever gets no answer because nobody could say yes is still told nothing (R33), and the letter's time tells nothing that the page does not.
+
+## Borne
+
+- "Opens at its own address": the demo's apps have no address to open. Real ones get it when they are added.
+- "SSO", "OpenID", "callback URL": they are what the other app calls it, so that its settings are found.
