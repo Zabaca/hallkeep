@@ -50,7 +50,7 @@ fn named(setup: &Setup) -> BTreeMap<MembershipId, String> {
 
 /// Text in quotes. What cannot be seen is written as its number, so whoever reads the file sees that it
 /// is there.
-fn quoted(text: &str) -> String {
+pub fn quoted(text: &str) -> String {
     let mut quoted = String::from("\"");
     for letter in text.chars() {
         match letter {
@@ -77,7 +77,7 @@ fn seen(text: &str) -> String {
 }
 
 /// A list of what is written already.
-fn list(items: &[String]) -> String {
+pub fn list(items: &[String]) -> String {
     if items.len() <= ON_ONE_LINE {
         return format!("[{}]", items.join(", "));
     }
@@ -95,7 +95,7 @@ fn line(file: &mut String, name: &str, value: impl std::fmt::Display) {
 }
 
 /// The name of a variable for something of this app.
-fn variable(app: &str, what: &str) -> String {
+pub fn variable(app: &str, what: &str) -> String {
     let name = app.to_ascii_uppercase().replace('-', "_");
     let first = if name.starts_with(|letter: char| letter.is_ascii_digit()) {
         "APP_"

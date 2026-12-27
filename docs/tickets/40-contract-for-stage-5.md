@@ -39,7 +39,7 @@ To measure the same: `scripts/large make` (about four minutes, 5 GB on disk, a c
 
 | What | How it is with 40,000 people | Why, as far as it is known |
 |---|---|---|
-| Whom a second step for all touches | over 40,000 statements, and stopped at 5 s: **nobody can turn it on in a large organization** | `what_members_have` goes through the members in a loop and takes each one's scope, since passkeys and passwords are behind the wall of the person |
+| ~~Whom a second step for all touches~~ | **Mended** (PR 121): 0.4 to 0.9 s, in one statement. It was stopped at 5 s, and nobody could turn it on | `what_members_have` went through the members in a loop, each in their own scope |
 | The log's first page when Postgres has no statistics yet | stopped at 1 s | it expects 62 entries of the organization, so it collects all 670,000 and sorts them, and does not go along `audit_log_pages` |
 | The whole organization for a file, without statistics | stopped at 1 s | it expects one person, so it puts the roles of all together again for each of them (`PEOPLE` in `plans/setup.rs`, the join with `GROUP BY`) |
 | The sweep of the log | 12 to 60 s with nothing to do, and once it gave up with old statistics | 13 statements in a transaction of its own for each of 5,000 organizations, whether it has something to remove or not |
@@ -52,3 +52,5 @@ To measure the same: `scripts/large make` (about four minutes, 5 GB on disk, a c
 The first page of keys (0.9 s) was the same fault as each request with a key, and is mended in 40a.
 
 Not measured: a cold disk, making a plan from a file.
+
+**Result, first row (2026-12-27):** whom a rule touches is one statement for all members. It goes into the scope of each person itself, so no wall was opened and no migration was needed. With 40,000 people, of whom 38,352 are members now, it takes 0.4 s in place of being refused after 5 s, and 4 statements in place of over 50,000; about ten rows are read for each. The old way stays in the database as the function `what_members_have`, which only tests call: `touches::one_statement_says_of_all_what_one_for_each_said` compares both on people made by chance. The next migration may drop it, and that test's comparison with it. `touches::more_people_take_no_more_statements` goes red when the statements grow with the people, or what is read for each does.

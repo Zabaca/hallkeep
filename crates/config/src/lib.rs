@@ -7,7 +7,7 @@ mod read;
 mod schema;
 pub mod shape;
 pub mod values;
-mod write;
+pub mod write;
 
 pub use read::{Code, Fault, Faults, File, Kept, SecretKind, SecretRef, read, read_within};
 pub use schema::schema;
