@@ -449,12 +449,26 @@ noscript .trouble {
   white-space: nowrap;
 }
 .ways h2 {
-  margin: var(--space-7) 0 var(--space-3);
+  margin: var(--space-6) 0 var(--space-3);
+  padding-top: var(--space-6);
+  border-top: 2px solid var(--rule);
   font-size: var(--text-h2);
   line-height: 1.25;
 }
 .ways h2:first-child {
   margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+/* The one thing on the page that waits for you. */
+.b.waits {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.b.waits:hover {
+  border-color: var(--accent-hover);
+  background: var(--accent-hover);
 }
 .ways li {
   padding: var(--space-3) 0;
@@ -529,6 +543,26 @@ noscript .trouble {
 .head .b {
   white-space: nowrap;
 }
+.places {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-right: auto;
+}
+.places a {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-m);
+  color: var(--ink-soft);
+  font-weight: 650;
+  text-decoration: none;
+}
+.places a:hover {
+  color: var(--ink);
+}
+.places a[aria-current] {
+  background: var(--ground-2);
+  color: var(--ink);
+}
 .leaves {
   display: grid;
   grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
@@ -549,11 +583,40 @@ noscript .trouble {
   font-weight: 600;
 }
 .mine li {
+  position: relative;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 1.125rem;
   padding: 0.9375rem 0;
+  border-radius: var(--radius-m);
+}
+/* The whole row opens the app. */
+.mine a {
+  text-decoration: none;
+}
+.mine a::after {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-m);
+  content: "";
+}
+.mine a:focus-visible {
+  outline: 0;
+}
+.mine a:focus-visible::after {
+  outline: 3px solid var(--ink);
+}
+.mine li:has(a):hover .open {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+.open {
+  padding: var(--space-1) var(--space-3);
+  border: 2px solid var(--rule);
+  border-radius: var(--radius-m);
+  color: var(--ink-soft);
+  font-weight: 650;
 }
 .mine strong {
   font-size: 1.6875rem;
@@ -647,6 +710,26 @@ noscript .trouble {
   }
   .b.key small {
     font-size: 1rem;
+  }
+  /* The name has a line of its own, and what one can do the next. */
+  .head {
+    flex-wrap: wrap;
+  }
+  .mark {
+    flex: 1 1 100%;
+    padding-top: var(--space-2);
+  }
+  .head {
+    column-gap: var(--space-2);
+  }
+  .places {
+    gap: 0;
+  }
+  .places a {
+    padding: var(--space-2);
+  }
+  .head .b {
+    padding-inline: var(--space-3);
   }
   .leaves {
     display: block;
