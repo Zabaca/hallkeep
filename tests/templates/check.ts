@@ -60,6 +60,9 @@ const texts = (value: Json, at = ""): [string, string][] => {
 /** Names that only look like addresses: what SAML calls its attributes and formats. */
 const isName = (at: string) => /\/(attributes\/\d+\/name|name_id\/format)$/.test(at);
 
+/** A name of WebFinger that any text may say, since an app asks for it letter for letter. */
+const ISSUER_REL = "http://openid.net/specs/connect/1.0/issuer";
+
 /** Where a text has to be an address and nothing else. */
 const isAddress = (at: string) =>
   /\/(redirect_addresses|logout_addresses)\/\d+$|\/tell_sign_out_address$|\/where\/address$|\/app\/\w+$/.test(at) &&
@@ -105,7 +108,7 @@ export function problems(fileName: string, file: Json): string[] {
 
   for (const [at, text] of texts(f)) {
     if (/[\u2013\u2014]/.test(text)) say(`${at}: has a long dash`);
-    if (!isName(at) && text.includes("http://")) say(`${at}: has http:// in it`);
+    if (!isName(at) && text.replaceAll(ISSUER_REL, "").includes("http://")) say(`${at}: has http:// in it`);
     if (isAddress(at) && !/^(https:\/\/|\{[a-z][a-z0-9_]*\}|[a-z][a-z0-9+.-]*:)/.test(text)) {
       say(`${at}: "${text}" is neither https nor begins with a blank`);
     }

@@ -1,0 +1,68 @@
+{
+  "$schema": "../schema.json",
+  "name": "tailscale",
+  "title": "Tailscale",
+  "plan": {
+    "single_sign_on": "free",
+    "needs": "A domain of your own that serves a WebFinger answer, and a Hallkeep that the internet reaches. The free plan is for use that is not commercial.",
+    "from": ["pricing", "custom-oidc"]
+  },
+  "blanks": [
+    {
+      "name": "email_domain",
+      "title": "Your email domain",
+      "find": "What stands after the @ in the addresses of the people of your network.",
+      "example": "example.com"
+    }
+  ],
+  "connections": [
+    {
+      "type": "oidc",
+      "hallkeep": "ready",
+      "pkce": "unknown",
+      "add": {
+        "redirect_addresses": ["https://login.tailscale.com/a/oauth_response"],
+        "public": false,
+        "pkce_required": false
+      },
+      "where": {
+        "text": "Sign up with OIDC, on the sign-up page or in the admin console. Do the WebFinger setting first.",
+        "address": "https://login.tailscale.com/"
+      },
+      "settings": [
+        {
+          "field": "WebFinger",
+          "value": "{issuer}",
+          "note": "Serve at https://{email_domain}/.well-known/webfinger a JSON answer with subject acct: and the address, and one link with rel http://openid.net/specs/connect/1.0/issuer and this as its href."
+        },
+        { "field": "Email address", "value": "admin@{email_domain}", "note": "The administrator's own address, at the domain that serves WebFinger." },
+        { "field": "Client ID", "value": "{client_id}" },
+        { "field": "Client secret", "value": "{client_secret}" }
+      ],
+      "scopes": ["openid", "profile", "email"],
+      "reads": [{ "claim": "email", "for": "Who the person is, and which network they belong to by its domain.", "required": true }],
+      "from": ["custom-oidc"]
+    }
+  ],
+  "provisioning": {
+    "scim": "no",
+    "needs": "Tailscale does not provision people or groups for a custom OIDC provider.",
+    "from": ["custom-oidc"]
+  },
+  "notes": [
+    {
+      "text": "Whoever sets this up is the first person in the network and its owner. Signing out of Tailscale does not sign out of Hallkeep.",
+      "from": ["custom-oidc"]
+    },
+    {
+      "text": "A network that exists can be moved to Hallkeep if its domain is your own.",
+      "from": ["custom-oidc"]
+    }
+  ],
+  "unknown": [{ "what": "Whether Tailscale sends PKCE, so it is left off.", "looked": ["custom-oidc"] }],
+  "sources": [
+    { "id": "custom-oidc", "url": "https://tailscale.com/docs/integrations/identity/custom-oidc", "read": "2026-12-27" },
+    { "id": "pricing", "url": "https://tailscale.com/pricing", "read": "2026-12-27" }
+  ],
+  "checked": { "kind": "read", "date": "2026-12-27", "version": null }
+}

@@ -117,6 +117,12 @@ test("a SAML name that looks like an address is a name", () => {
   expect(problems("wiki", file)).toEqual([]);
 });
 
+test("the name by which WebFinger calls an issuer may be said", () => {
+  const file = good();
+  file.connections[0].settings[0].note = "One link with rel http://openid.net/specs/connect/1.0/issuer.";
+  expect(problems("wiki", file)).toEqual([]);
+});
+
 test("a template asks of Hallkeep only what the API takes when an app is added", () => {
   const read = (path: string) => JSON.parse(readFileSync(join(root, path), "utf8"));
   const api = Object.keys(read("docs/api/openapi.json").components.schemas.OidcToAdd.properties);
