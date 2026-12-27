@@ -42,6 +42,9 @@ const Shown = ({ asked }: { asked?: ReadList<AccessRequest> }) => {
     asked?.load.state === "ready" ? othersOf(asked.load.value, organization.caller.id).length : 0;
   const happened =
     load.state === "ready" ? titleOf(load.value, log.more !== undefined) : words.plain;
+  // What stands over the links grows when it is read: a title of two lines on a phone, and who waits.
+  // A link that moves under a finger is not pressed, so none is offered before then.
+  const settled = load.state !== "loading" && asked?.load.state !== "loading";
   return (
     <Page
       title={words.title}
@@ -62,7 +65,7 @@ const Shown = ({ asked }: { asked?: ReadList<AccessRequest> }) => {
         <div className="home-list">
           <Happened of={log} />
         </div>
-      ) : (
+      ) : settled ? (
         <>
           {organization.unverified && (
             <div className="home-owed stack-tight">
@@ -93,7 +96,7 @@ const Shown = ({ asked }: { asked?: ReadList<AccessRequest> }) => {
             </ul>
           )}
         </>
-      )}
+      ) : null}
     </Page>
   );
 };

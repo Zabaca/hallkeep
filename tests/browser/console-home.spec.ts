@@ -1,4 +1,4 @@
-import { held, listTitle, northwind } from "./console.ts";
+import { held, listTitle, northwind, title } from "./console.ts";
 import { expect, test } from "./hallkeep.ts";
 
 test("what happened stays as the list, and one thing after another is opened from it", async ({
@@ -91,3 +91,31 @@ for (const colorScheme of ["light", "dark"] as const) {
     });
   }
 }
+
+test("on a phone no link of Home moves once it is there to be pressed", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  await page.setViewportSize({ width: 360, height: 780 });
+  // The log, which the title is made of, is slow to come.
+  let comes = () => {};
+  const held = new Promise<void>((done) => {
+    comes = done;
+  });
+  await page.route("**/audit-log?*", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto(home);
+  await expect(title(page)).toHaveText("Today");
+  const link = page.getByRole("link", { name: "Add an app", exact: true });
+  await expect(link).toHaveCount(0);
+  comes();
+  await expect(link).toBeVisible();
+  const at = await link.boundingBox();
+  await page.waitForLoadState("networkidle");
+  await expect(title(page)).toHaveText(/happened today$/);
+  expect(await link.boundingBox()).toEqual(at);
+});
