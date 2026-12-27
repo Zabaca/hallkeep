@@ -48,6 +48,7 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | The report on somebody who leaves holds the program's clock against the database's: an app told within their difference after it was opened is said not to be told | On the careful side, a sign-out by hand too many; one clock takes a migration | PR 80 |
 | The console shows the reader's own time, letters and the sign-in pages say UTC | Eight hours apart to look at, though each says which it is | 26, first look |
 | Whoever asked for an app gets no letter when the answer is yes | They see it when they look | 26, first look |
+| The API's answers are not compressed | Only lists of 200 names would be felt: 66 KB, about 0.3 s on a slow phone | 26, for stage 6 |
 | **Tests** | | |
 | No test notices when `forget_departures` finds its rows with `IN` again | It would be slow by an old count | PR 52 |
 | The source test for `IN` does not see one behind a table's short name (`m.person_id IN (`, in `people.rs`) | A slow statement could come in unnoticed | PR 70 |
