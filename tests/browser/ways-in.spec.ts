@@ -282,3 +282,101 @@ test("another browser is seen, and signed out from here, on a phone too", async 
   await expect(page.getByText("Another sign-in")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Sign out everywhere else" })).toHaveCount(0);
 });
+
+test("times are the reader's own before they are drawn, and UTC without script", async ({
+  hallkeep,
+  device: _,
+  page,
+  context,
+  browser,
+}) => {
+  await setUp(hallkeep, page);
+  // Where it is another day than in Greenwich for most of the day.
+  const timezoneId = "Pacific/Kiritimati";
+  const storageState = await context.storageState();
+  const there = await browser.newContext({ timezoneId, storageState });
+  const own = await there.newPage();
+  // What stands in the page each time that it is about to be drawn, and how far anything moved.
+  await own.addInitScript(() => {
+    const seen = { drawn: [] as string[], moved: 0 };
+    Object.assign(window, { seen });
+    const look = () => {
+      for (const time of document.querySelectorAll("time")) seen.drawn.push(time.textContent);
+      requestAnimationFrame(look);
+    };
+    look();
+    new PerformanceObserver((list) => {
+      for (const one of list.getEntries()) seen.moved += (one as unknown as { value: number }).value;
+    }).observe({ type: "layout-shift", buffered: true });
+  });
+  // The type moves a line by a pixel when it comes, with times or without.
+  await own.route("**/fonts/*", (route) => route.abort());
+  await own.route("**/scripts/times.js", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await route.continue();
+  });
+  await own.goto(`${hallkeep.address}/ways-in`);
+  const since = own.getByText(/^Signed in with a passkey on /).locator("time");
+  const at = new Date((await since.getAttribute("datetime")) ?? "");
+  const say = (form: Intl.DateTimeFormatOptions) =>
+    new Intl.DateTimeFormat("en-GB", { timeZone: timezoneId, ...form }).format(at);
+  const day = say({ day: "numeric", month: "long", year: "numeric" });
+  const time = say({ hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  await expect(since).toHaveText(`${day} at ${time}`);
+  await own.evaluate(() => new Promise((next) => requestAnimationFrame(next)));
+  const seen = await own.evaluate(
+    () => (window as unknown as { seen: { drawn: string[]; moved: number } }).seen,
+  );
+  expect(seen.drawn).toContain(`${day} at ${time}`);
+  expect(seen.drawn.filter((text) => text.includes("UTC"))).toEqual([]);
+  expect(seen.moved).toBe(0);
+  await there.close();
+
+  const off = await browser.newContext({ timezoneId, storageState, javaScriptEnabled: false });
+  const plain = await off.newPage();
+  await plain.goto(`${hallkeep.address}/ways-in`);
+  await expect(plain.getByText(/^Signed in with a passkey on /)).toHaveText(/ at \d\d:\d\d UTC\.$/);
+  await off.close();
+});
+
+test("a second step is set up on the phone that has the app", async ({
+  hallkeep,
+  device: _,
+  page,
+  context,
+  browser,
+}) => {
+  await setUp(hallkeep, page);
+  await hallkeep.database`UPDATE organizations
+    SET rules = '{"methods": ["passkey", "password"], "second_step": false}'`;
+  const open = `${hallkeep.address}/ways-in/second-step`;
+  await page.goto(open);
+  await expect(page.getByRole("link", { name: "Open the app" })).toBeHidden();
+
+  const phone = await browser.newContext({
+    storageState: await context.storageState(),
+    viewport: { width: 360, height: 780 },
+    hasTouch: true,
+    isMobile: true,
+    permissions: ["clipboard-read", "clipboard-write"],
+  });
+  const own = await phone.newPage();
+  await own.goto(open);
+  const link = own.getByRole("link", { name: "Open the app" });
+  await expect(link).toBeVisible();
+  await own.getByText("I cannot use the picture").click();
+  const key = (await own.locator("code.secret").innerText()).replaceAll(" ", "");
+  const address = new URL((await link.getAttribute("href")) ?? "");
+  expect([address.protocol, address.searchParams.get("secret")]).toEqual(["otpauth:", key]);
+  await own.getByRole("button", { name: "Copy the key" }).click();
+  await expect(own.getByRole("status")).toHaveText("It is copied.");
+  expect(await own.evaluate(() => navigator.clipboard.readText())).toBe(key);
+  const { violations } = await new AxeBuilder({ page: own }).analyze();
+  expect(violations).toEqual([]);
+  const wide = await own.evaluate(() => document.documentElement.scrollWidth);
+  expect(wide).toBeLessThanOrEqual(360);
+  if (process.env.LOOK) await own.screenshot({ path: `${process.env.LOOK}/phone.png`, fullPage: true });
+  await own.getByRole("link", { name: "add a passkey instead" }).click();
+  await expect(heading(own)).toHaveText("Add a passkey");
+  await phone.close();
+});

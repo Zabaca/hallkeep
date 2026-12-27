@@ -69,6 +69,11 @@ async fn no_page_is_framed_kept_or_sent_on() {
         for inline in ["<style", "style=", "onclick", "<script>", "javascript:"] {
             assert!(!page.body.contains(inline), "{inline}");
         }
+        // A time is that of the reader wherever there is one.
+        if page.body.contains("<time") {
+            assert!(page.body.contains("/scripts/times.js\"></script>"));
+        }
+        assert!(!page.body.contains("&#60;time"), "{}", page.body);
     }
 }
 
@@ -560,6 +565,10 @@ fn seen(page: &Page, request: &str) -> String {
     if page.body.contains("name=\"form\"") {
         body = body.replace(&page.form_token(), "FORM");
     }
+    // When it was, to the minute, and the pages are looked at one after the other.
+    let mut parts = body.split("datetime=\"");
+    let first = parts.next().unwrap_or_default().to_owned();
+    body = parts.fold(first, |all, part| all + part.split_once('"').unwrap().1);
     if let Some((before, after)) = body.split_once("give them this number: ") {
         body = format!("{before}{}", &after[9..]);
     }
@@ -639,7 +648,12 @@ async fn whoever_asks_for_access_learns_nothing_of_why_they_were_turned_away() {
         // On the page of their apps, which has their organizations as well.
         let apps = browser.get("/apps").await.body;
         let (_, asks) = apps.split_once("<div class=\"stack\">").unwrap();
-        told.push(asks.split_once("</div>").unwrap().0.to_owned());
+        let asks = asks.split_once("</div>").unwrap().0;
+        told.push(asks.split_once("<time").unwrap().0.to_owned());
+        // Of oneself one is told there that one belongs to none any more, and by the other page nothing.
+        let nowhere = "You belong to no organization here any more";
+        assert_eq!(apps.contains(nowhere), why == "ended", "{why}: {apps}");
+        assert_eq!(apps.contains("Looking for another app?"), why != "ended");
         // Their line goes on with the name that they saw, also when a no lets them ask again.
         let later = "SET session_replication_role = replica;
             UPDATE apps SET title = 'Wages';

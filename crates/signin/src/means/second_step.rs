@@ -6,8 +6,8 @@ use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
-    Changed, FullySignedIn, JustShown, KeptTotp, MeansChange, MeansVersion, PersonId, Proven,
-    SecondStep, SignInRefusal, Try,
+    Changed, FullySignedIn, JustShown, KeptTotp, MeansChange, MeansVersion, Method, PersonId,
+    Proven, SecondStep, SignInRefusal, Try,
 };
 use hallkeep_keys::{Place, Purpose, RecoveryCode, Sealed, Totp};
 use qrcodegen::{QrCode, QrCodeEcc};
@@ -254,15 +254,18 @@ async fn set_as<S: Storage>(
     let mut own = means.addresses.iter();
     let own = own.find(|one| one.is_verified).map(|one| &one.address);
     let address = totp.address(&here.site.title, own.unwrap_or(&means.name));
-    let (outline, side) = picture(&address.map_err(Problem::failed)?)?;
+    let address = address.map_err(Problem::failed)?;
+    let (outline, side) = picture(&address)?;
     Ok(SetSecondStepPage {
         frame: Frame::of(here),
         asked,
         id: id.to_string(),
         outline,
         side,
+        address: address.to_string(),
         to_type: totp.to_type().to_string(),
         has_one: means.has.second_step,
+        takes_passkey: means.takes(Method::Passkey),
         wrong,
     })
 }

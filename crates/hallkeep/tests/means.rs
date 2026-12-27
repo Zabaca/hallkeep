@@ -1151,8 +1151,16 @@ async fn the_page_has_what_somebody_has_or_can_use() {
         let has = |title: &str| page.body.contains(&format!("<h2>{title}</h2>"));
         let shown = (has("Password"), has("Second step"));
         assert_eq!(shown, (password, step), "{rules} {removed}");
+        // Where a passkey does it alone, the page about a second step leads to one.
+        let step = place.browser.get("/ways-in/second-step").await.body;
+        assert!(step.contains("/passkeys/new\">add a passkey instead</a>"));
         assert!(!page.body.contains("role=\"status\""), "{}", page.body);
     }
+    let no_keys = r#"{"methods":["password"],"second_step":true}"#;
+    place.rules(no_keys).await;
+    let step = place.browser.get("/ways-in/second-step").await;
+    assert_eq!(step.status, 200, "{}", step.body);
+    assert!(!step.body.contains("passkey"), "{}", step.body);
     // What was just done is said, and a name in the address that is none of these says nothing.
     let said = place.browser.get("/ways-in?said=password-set").await;
     // It takes the focus, so that a screen reader speaks it on a page that has just come.

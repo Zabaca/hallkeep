@@ -237,12 +237,19 @@ async fn everyone_lands_where_they_have_something_to_do() {
     let (mut browser, _) = server.set_up().await;
     assert_eq!(browser.get("/").await.onward(), "/console");
     let to_the_console = "https://login.example.com/console\"";
-    assert!(browser.get("/apps").await.body.contains(to_the_console));
+    for page in ["/apps", "/ways-in"] {
+        let page = browser.get(page).await;
+        assert!(page.body.contains(to_the_console), "{}", page.body);
+    }
     assert_eq!(server.browser().get("/").await.onward(), "/sign-in");
     server
         .database
         .run("DELETE FROM membership_roles".to_owned())
         .await;
     assert_eq!(browser.get("/").await.onward(), "/apps");
-    assert!(!browser.get("/apps").await.body.contains(to_the_console));
+    for page in ["/apps", "/ways-in"] {
+        let page = browser.get(page).await;
+        assert_eq!(page.status, 200);
+        assert!(!page.body.contains(to_the_console), "{}", page.body);
+    }
 }
