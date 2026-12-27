@@ -3947,5 +3947,17 @@ mod tests {
             WHERE kind = 'address_taken_back'";
         let written = format!("operator{} operator{}", b.organization, a.organization);
         assert_eq!(fixture.database.value(log).await, written);
+        // Where they belong it is written down, and not where they once did.
+        let was_there = format!(
+            "INSERT INTO memberships (id, organization_id, person_id, name, address, ended_at)
+                SELECT uuidv7(), '{}', person_id, 'Vega', 'vega@example.com', now()
+                FROM memberships WHERE address = 'new@example.com'",
+            a.organization
+        );
+        fixture.database.run(was_there).await;
+        let vega = store.take_back_address("new@example.com", now()).await;
+        assert_eq!(vega.unwrap().unwrap().organizations.len(), 2);
+        let written = format!("{written} operator{}", b.organization);
+        assert_eq!(fixture.database.value(log).await, written);
     }
 }

@@ -508,6 +508,29 @@ async fn the_last_way_in_stays() {
     assert_eq!(database.value(log).await, written);
 }
 
+/// Somebody comes back who has a passkey and nothing else. What they never had is not said to be gone.
+#[tokio::test]
+async fn only_what_was_there_is_written_down_as_removed() {
+    let fixture = Fixture::create().await;
+    let (store, database) = (&fixture.store, &fixture.database);
+    let person = fixture.a.member.person;
+    let only_a_passkey = "DELETE FROM second_steps; DELETE FROM passwords";
+    database.run(only_a_passkey).await;
+    send(&fixture, Some(&fixture.a), LINK).await;
+    let recovery = RecoverWith {
+        keeps_old: false,
+        ..recover_with(person, a_passkey(1))
+    };
+    let done = store.recover(&recovery, now()).await;
+    assert!(matches!(done, Ok(Some(_))), "{done:?}");
+    let log = format!(
+        "SELECT string_agg(kind, ' ' ORDER BY id) FROM audit_log
+        WHERE person_id = '{}' AND kind LIKE '%\\_removed'",
+        person.as_uuid()
+    );
+    assert_eq!(database.value(log).await, "passkey_removed");
+}
+
 /// A code by mail is no way in where no mail is sent.
 #[tokio::test]
 async fn a_code_that_cannot_be_sent_is_no_way_in_that_is_left() {
