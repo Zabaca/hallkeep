@@ -8,6 +8,7 @@ import { type Step, Steps } from "../kit/Steps.tsx";
 import { ready } from "../lib/load.ts";
 import { addedAtSamePlace } from "./address.ts";
 import { type About, words } from "./Explained.words.ts";
+import "./apps.css";
 import { forPeople, type Safe, safeOf } from "./explaining.ts";
 import { useMade } from "./made.ts";
 import { ClientSecret, NewSecret } from "./Secret.tsx";

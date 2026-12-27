@@ -1,0 +1,56 @@
+# The journeys of tests/browser/journeys in Chromium, Firefox and WebKit, beside the other checks,
+# for a change to the program or to the console. Actions are pinned by commit, as in ci.yml.
+name: journeys
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - '**'
+      - '!**.md'
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+concurrency:
+  group: journeys-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  journeys:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      HALLKEEP_TEST_DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres
+    services:
+      postgres:
+        # The version in scripts/test-postgres.
+        image: postgres:18.7-alpine
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ['127.0.0.1:5432:5432']
+        options: >-
+          --tmpfs /var/lib/postgresql
+          --health-cmd "pg_isready --host 127.0.0.1"
+          --health-interval 2s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: tests/browser/package.json
+      - run: bunx playwright@1.66.1 install --with-deps chromium-headless-shell firefox webkit
+      - run: scripts/test-browser -c journeys.config.ts
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: journey-failures
+          path: tests/browser/test-results
+          if-no-files-found: ignore
