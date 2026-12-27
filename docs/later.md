@@ -32,6 +32,8 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | The rules page offers codes by mail without a word where the installation has no mail server | Nobody gets a code; the page should say so | 24a |
 | A number of days that was typed can turn into hours when somebody else changes the unit meanwhile | The page shows it before Save | 24a |
 | Two words in the log: "Tried again today at 23:32" is about a time to come; a day in the address that cannot be read is shown, and the list holds everything | Reads wrong, hides nothing | 24a |
+| An address typed into a sign-in page stays in that browser's cookie for 15 minutes, also after signing in or out | At a shared computer the next person can learn whose it was; taking the cookie away at both ends most of it | 25 |
+| An app that outlasts signing out is in no list once the sign-in it was opened from has ended | Whoever lost a device cannot see or end it from their own page; an admin can | 25 |
 | **Tests** | | |
 | No test of the walls notices when `person_groups()` itself is wrong; a second wall holds it | A mistake there would be seen only by the time it takes | PR 63 |
 | No test notices when `forget_departures` finds its rows with `IN` again | It would be slow by an old count | PR 52 |
