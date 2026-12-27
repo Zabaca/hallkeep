@@ -60,6 +60,8 @@ for (const colorScheme of ["light", "dark"] as const) {
         await page.getByRole("button", { name: "Sign out", exact: true }).click();
         await look("signed-out");
         await page.getByText("Another way", { exact: true }).click();
+        // Or the picture shows a button as it looks under the pointer.
+        await page.mouse.move(0, 0);
         await look("sign-in-another-way");
         await page.goto(`${hallkeep.address}/sign-in`);
         await look("sign-in");

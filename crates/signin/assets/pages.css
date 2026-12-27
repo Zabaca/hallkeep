@@ -478,8 +478,27 @@ noscript .trouble {
 }
 .ways p + p,
 .ways li .b,
-.ways ul + p {
+.ways ul + p,
+.ways > form .b {
   margin-top: var(--space-3);
+}
+.ways > form,
+.ways > form + p {
+  margin-top: var(--space-4);
+}
+.ways h2 + form {
+  margin-top: 0;
+}
+.ways h2 + form .b {
+  margin-top: 0;
+}
+/* What is opened stays with what it is about, well apart from what follows. */
+.ways details[open] {
+  padding-left: var(--space-4);
+  border-left: 2px solid var(--rule);
+}
+.ways ul:has(details[open]) + p {
+  margin-top: var(--space-7);
 }
 .ways details {
   margin-top: var(--space-2);
@@ -625,6 +644,11 @@ noscript .trouble {
   border-radius: var(--radius-m);
   color: var(--ink-soft);
   font-weight: 650;
+}
+/* Under the name, so that the name keeps its width. */
+.mine .soft {
+  grid-column: 2;
+  margin-top: -1.125rem;
 }
 .mine strong {
   font-size: 1.6875rem;
