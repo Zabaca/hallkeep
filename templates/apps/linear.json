@@ -1,0 +1,62 @@
+{
+  "$schema": "../schema.json",
+  "name": "linear",
+  "title": "Linear",
+  "plan": {
+    "single_sign_on": "paid",
+    "needs": "Enterprise.",
+    "from": ["saml"]
+  },
+  "blanks": [],
+  "connections": [
+    {
+      "type": "saml",
+      "hallkeep": "not_yet",
+      "why": "Linear takes SAML only here, and Hallkeep does not sign in by SAML yet.",
+      "app": {},
+      "name_id": { "value": "The person's email address." },
+      "attributes": [
+        { "name": "name", "value": "name", "required": false },
+        { "name": "firstName", "value": "first_name", "required": false },
+        { "name": "lastName", "value": "last_name", "required": false }
+      ],
+      "where": {
+        "text": "Settings > Administration > Security, under Authentication methods, Configure next to SAML & SCIM. Then add your email domain and prove it with a TXT record.",
+        "address": "https://linear.app/"
+      },
+      "settings": [
+        { "field": "Metadata URL", "value": "{saml_metadata_address}", "note": "The XML itself can be pasted instead." }
+      ],
+      "from": ["saml"]
+    }
+  ],
+  "provisioning": {
+    "scim": "yes",
+    "needs": "Enterprise, with SAML turned on.",
+    "habits": [
+      "With SCIM on, admins can no longer manage people inside Linear, unless a manual override is turned on for a while.",
+      "A person who is deleted at the login server is suspended, not deleted.",
+      "Pushed groups become teams. Groups named linear-owners, linear-admins and linear-guests give those roles instead.",
+      "Linear says it has been tried with Okta and OneLogin only."
+    ],
+    "from": ["scim"]
+  },
+  "notes": [
+    {
+      "text": "Accounts are made at first sign-in, and what Linear is told later does not change them.",
+      "from": ["saml"]
+    },
+    {
+      "text": "Guests who are invited to the workspace still sign in by email, and admins and owners may keep another way in.",
+      "from": ["saml"]
+    }
+  ],
+  "unknown": [
+    { "what": "The ACS URL and the entity ID. Linear shows them on its SAML setup page.", "looked": ["saml"] }
+  ],
+  "sources": [
+    { "id": "saml", "url": "https://linear.app/docs/saml-and-access-control", "read": "2026-12-27" },
+    { "id": "scim", "url": "https://linear.app/docs/scim", "read": "2026-12-27" }
+  ],
+  "checked": { "kind": "read", "date": "2026-12-27", "version": null }
+}

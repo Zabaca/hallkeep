@@ -1,0 +1,74 @@
+{
+  "$schema": "../schema.json",
+  "name": "notion",
+  "title": "Notion",
+  "plan": {
+    "single_sign_on": "paid",
+    "needs": "Business or Enterprise.",
+    "from": ["saml"]
+  },
+  "blanks": [],
+  "connections": [
+    {
+      "type": "saml",
+      "hallkeep": "not_yet",
+      "why": "Notion takes SAML only here, and Hallkeep does not sign in by SAML yet.",
+      "app": {
+        "entity_id": "https://notion.com/sso/saml"
+      },
+      "name_id": {
+        "format": "urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress",
+        "value": "The person's email address."
+      },
+      "attributes": [
+        { "name": "emailAddress", "value": "email", "required": true },
+        { "name": "firstName", "value": "first_name", "required": false },
+        { "name": "lastName", "value": "last_name", "required": false },
+        { "name": "profilePhoto", "value": "picture", "required": false }
+      ],
+      "where": {
+        "text": "Settings, Identity (Business) or the organization's General tab (Enterprise). Verify a domain, then turn on Enable SAML SSO.",
+        "address": "https://www.notion.com/"
+      },
+      "settings": [
+        { "field": "IdP metadata URL", "value": "{saml_metadata_address}" }
+      ],
+      "from": ["saml", "idp-setup"]
+    }
+  ],
+  "provisioning": {
+    "scim": "yes",
+    "needs": "Enterprise, and a verified domain to change a person's name or address.",
+    "habits": [
+      "The base address is https://api.notion.com/scim/v2.",
+      "Deleting a person takes them out of the workspace and signs them out. Their Notion account stays.",
+      "Guests cannot be managed.",
+      "A token is revoked when the owner who made it leaves or loses that role.",
+      "A role is set by the extension urn:ietf:params:scim:schemas:extension:notion:2.0:User."
+    ],
+    "from": ["scim"]
+  },
+  "notes": [
+    {
+      "text": "Notion does not take metadata with an EntitiesDescriptor element around the entity.",
+      "from": ["idp-setup"]
+    },
+    {
+      "text": "Workspace owners can still sign in by email, so a mistake here does not lock them out.",
+      "from": ["saml"]
+    }
+  ],
+  "unknown": [
+    { "what": "The ACS URL. Notion shows it in the SAML SSO Configuration dialog.", "looked": ["saml", "idp-setup"] },
+    {
+      "what": "Which entity ID holds. Notion's guide says https://notion.com/sso/saml for a provider of your own and https://www.notion.com/sso/saml for Entra ID.",
+      "looked": ["idp-setup"]
+    }
+  ],
+  "sources": [
+    { "id": "saml", "url": "https://www.notion.com/help/saml-sso-configuration", "read": "2026-12-27" },
+    { "id": "idp-setup", "url": "https://www.notion.com/help/set-up-identity-provider-for-saml-sso", "read": "2026-12-27" },
+    { "id": "scim", "url": "https://www.notion.com/help/provision-users-and-groups-with-scim", "read": "2026-12-27" }
+  ],
+  "checked": { "kind": "read", "date": "2026-12-27", "version": null }
+}
