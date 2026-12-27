@@ -66,8 +66,9 @@ const KEYS: &str = "SELECT k.id, a.id AS agent_id, a.name::text AS agent_name, r
     FROM keys k
     JOIN agents a ON a.organization_id = k.organization_id AND a.id = k.agent_id
     JOIN roles r ON r.organization_id = a.organization_id AND r.id = a.role_id
-    JOIN memberships m ON m.organization_id = k.organization_id
-        AND m.id = coalesce(k.made_by_membership, k.goes_back_to)
+    CROSS JOIN LATERAL (SELECT coalesce(k.made_by_membership, k.goes_back_to) AS id OFFSET 0) word
+    JOIN LATERAL (SELECT * FROM memberships WHERE id = word.id OFFSET 0) m
+        ON m.organization_id = k.organization_id
     LEFT JOIN agents b ON b.organization_id = k.organization_id AND b.id = k.made_by_agent
     LEFT JOIN roles s ON s.organization_id = b.organization_id AND s.id = b.role_id
     WHERE k.organization_id = $1 AND k.ended_at IS NULL AND k.expires_at > clock_timestamp()
