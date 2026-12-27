@@ -11,6 +11,7 @@ import { Loaded } from "../kit/Loaded.tsx";
 import "../kit/Waiting.css";
 import { byName } from "../lib/by-name.ts";
 import { leaveFor } from "../lib/leaving.ts";
+import { ProblemError } from "../lib/problem.ts";
 import { agentsOf, type Departure, keepOnly, useDeparture } from "./departure.ts";
 import { words } from "./Leaving.words.ts";
 import { OnlyReport } from "./Left.tsx";
@@ -121,7 +122,17 @@ const Question = ({ it, read, gone, report }: Asked & { report: Departure }) => 
   ];
 
   const end = async () => {
-    const { value } = await api.remove("/people/{person}", { person: it.id });
+    let value: Departure;
+    try {
+      ({ value } = await api.remove("/people/{person}", { person: it.id }));
+    } catch (thrown) {
+      // Somebody else ended it meanwhile: the report says so, where "no such person" does not.
+      const gone = thrown instanceof ProblemError && thrown.problem.code === "person_not_found";
+      if (!gone || (await read.fresh()).value.ended_at === null) throw thrown;
+      show(thingId("person", it.id));
+      readAgain();
+      return;
+    }
     // Not written down: this answer is all that there will ever be.
     const only = value.kept_until === null;
     // Whoever ends their own membership has no console here any more.
@@ -131,8 +142,9 @@ const Question = ({ it, read, gone, report }: Asked & { report: Departure }) => 
       return;
     }
     if (only) keepOnly(organization, value);
-    const now = await read.fresh();
-    if (only) keepOnly(organization, value, now.value.ended_at ?? undefined);
+    // That it ended is known. When reading it again fails, the next page reads for itself.
+    const now = await read.fresh().catch(() => undefined);
+    if (only && now !== undefined) keepOnly(organization, value, now.value.ended_at ?? undefined);
     show(thingId("person", it.id));
     readAgain();
   };

@@ -24,7 +24,7 @@ interface FormState {
 const FormContext = createContext<FormState>({ problem: undefined, register: () => () => {} });
 
 /** The problem of this field, if the form's problem is about it. */
-const useFieldProblem = (name: string): Problem | undefined => {
+export const useFieldProblem = (name: string): Problem | undefined => {
   const { problem, register } = useContext(FormContext);
   useEffect(() => register(name), [register, name]);
   return problem === undefined ? undefined : atField(problem, name);

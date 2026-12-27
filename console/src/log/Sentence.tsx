@@ -73,7 +73,16 @@ const namedIn = (details: Details, by: string | null): Record<string, ReactNode>
 
 /** What happened, with everything it names as something to press. */
 export const Sentence = ({ entry }: { entry: AuditEntry }) => {
-  const told = sentences[entry.kind];
+  const mine = useOrganization().caller.id === entry.actor.id;
+  const { from } = entry.details;
+  // Nobody takes something from themselves: they give it up.
+  const gaveUp =
+    entry.kind === "access_taken" &&
+    from !== undefined &&
+    "person" in from &&
+    from.person.id === entry.actor.id;
+  const up = mine ? "access_given_up_by_you" : "access_given_up";
+  const told = sentences[gaveUp ? up : entry.kind];
   const parts = told === undefined ? undefined : fill(told, namedIn(entry.details, entry.actor.id));
   // The API has a sentence for each kind, also for those of a later version.
   if (parts === undefined) return entry.sentence.replace(/\.$/, "");

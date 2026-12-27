@@ -132,7 +132,8 @@ export const Explained = ({
       {compared !== null && (
         <Addresses
           sent={{ label: unproven ? words.asked : words.sent(app), address: compared.sent }}
-          allowed={{ label: words.may, address: compared.registered }}
+          // Once it is mended, what was asked for is among what it may use.
+          allowed={{ label: words.may, address: of.mended ? compared.sent : compared.registered }}
         />
       )}
       {unproven !== undefined && <p>{words.leave}</p>}

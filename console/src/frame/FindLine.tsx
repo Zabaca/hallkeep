@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { type RefObject, useContext, useEffect, useRef, useState } from "react";
 import {
   ComboBox,
+  ComboBoxStateContext,
   Header,
   Input,
   Label,
@@ -35,6 +36,21 @@ export interface FoundGroup {
 }
 
 /**
+ * Opens for a press, and for `/`, which presses it. Not for the keyboard that only passes by: to open
+ * is to say how much there is, and to take the rest of the page away from a screen reader.
+ */
+const Line = ({ input }: { input: RefObject<HTMLInputElement | null> }) => {
+  const state = useContext(ComboBoxStateContext);
+  return (
+    <Input
+      ref={input}
+      placeholder={words.placeholder}
+      onClick={() => state?.open(null, "manual")}
+    />
+  );
+};
+
+/**
  * The one line that finds people, apps, groups and entries, and offers what a person may do.
  * The caller does the finding; this gives it the look and the keys: `/` to get there, the
  * arrows to move, Enter to choose, Escape to leave. It never acts on Enter alone, and what
@@ -65,6 +81,7 @@ export const FindLine = ({
       if (at.closest("input, textarea, select, [contenteditable], [role=dialog]")) return;
       event.preventDefault();
       input.current?.focus();
+      input.current?.click();
     };
     document.addEventListener("keydown", listen);
     return () => document.removeEventListener("keydown", listen);
@@ -83,7 +100,7 @@ export const FindLine = ({
         input.current?.blur();
         onChoose(chosen);
       }}
-      menuTrigger="focus"
+      menuTrigger="input"
       // The results are as wide as the whole line; React Aria would measure the input alone.
       onOpenChange={(open) => open && setWidth(box.current?.offsetWidth)}
       // The caller has already done the finding, so nothing is filtered out again here.
@@ -94,7 +111,7 @@ export const FindLine = ({
       <Label className="visually-hidden">{words.label}</Label>
       <div className="find-box" ref={box}>
         <Icon name="find" />
-        <Input ref={input} placeholder={words.placeholder} />
+        <Line input={input} />
         <span className="find-key" aria-hidden="true">
           /
         </span>
