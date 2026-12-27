@@ -491,6 +491,7 @@ test("an admin is not offered to end an owner, by the line or by the address", a
 }) => {
   const { home } = await northwind(hallkeep, page);
   hallkeep.manage();
+  await hallkeep.agentsWaitForNobody();
   hallkeep.run("person", "invite", "kim@example.com", "--role", "admin");
   const kim = await joins(browser, hallkeep, "kim@example.com", "Kim Lund");
   const [owner] = await hallkeep.database`
@@ -695,6 +696,7 @@ test("what could not be read is not said to be nothing", async ({
 /** A second owner who can sign in, so that the first one may leave. */
 const anotherOwner = async (browser: Browser, hallkeep: Hallkeep) => {
   hallkeep.manage();
+  await hallkeep.agentsWaitForNobody();
   hallkeep.run("person", "invite", "kim@example.com", "--role", "owner");
   await joins(browser, hallkeep, "kim@example.com", "Kim Lund");
 };

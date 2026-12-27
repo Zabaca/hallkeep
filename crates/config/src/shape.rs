@@ -426,6 +426,15 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "A key is a secret that is shown once to whoever makes it, and it ends by itself. It is no setup to keep.",
     ),
     ("end_key", "As for making one."),
+    ("renew_key", "As for making one."),
+    (
+        "change_organization.agents_need_approval",
+        "Only a person changes it, signed in. A file is mostly applied by an agent, and is never the way around that.",
+    ),
+    (
+        "end_agent",
+        "An agent comes with its first key, which no file makes, and it ends for good.",
+    ),
     (
         "offer_app",
         "It asks another organization, which answers. A file cannot say how it is afterwards.",

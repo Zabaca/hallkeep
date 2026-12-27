@@ -127,6 +127,7 @@ mod tests {
 
     async fn joined_long_ago() -> Fixture {
         let fixture = Fixture::create().await;
+        fixture.agents_need_no_approval().await;
         fixture.database.run(LONG_AGO).await;
         fixture
     }
@@ -344,6 +345,7 @@ mod tests {
     #[tokio::test]
     async fn a_new_owner_counts_when_they_are_the_first_or_ask_themselves() {
         let fixture = Fixture::create().await;
+        fixture.agents_need_no_approval().await;
         let (store, a) = (&fixture.store, &fixture.a);
         let (first, second) = (&a.admin, &a.member);
         let of = |member: &Member| member.person.as_uuid();
