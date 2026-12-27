@@ -12,9 +12,11 @@ use hallkeep_core::{MembershipId, is_unseen};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::matching::{self, Whose};
 use crate::{
-    AccountId, Answer, App, AppAccount, Closing, Fault, Listing, Method, NotSent, Person, Preview,
-    Profile, Request, Sends, Should, Step, Token, Ways,
+    AccountId, Answer, App, AppAccount, Changes, Closing, ExternalIds, Fault, FindsByAddress,
+    Listing, Method, Names, NotSent, Person, Preview, Profile, Request, Sends, Should, Step, Token,
+    Ways,
 };
 
 const TOKEN: &str = "the-token-of-this-app";
@@ -100,11 +102,45 @@ fn is_told_once(preview: &Preview) {
     }
 }
 
+/// Kinds of apps that are asked differently, or believed differently.
+fn ways() -> [Ways; 5] {
+    let usual = Ways::default();
+    [
+        usual.clone(),
+        Ways {
+            changes: Changes::Put,
+            finds_by_address: FindsByAddress::Never,
+            ..usual.clone()
+        },
+        Ways {
+            external_ids: ExternalIds::KeptAsMade,
+            keeps_user_name: false,
+            finds_by_external_id: false,
+            finds_by_address: FindsByAddress::Email,
+            ..usual.clone()
+        },
+        Ways {
+            external_ids: ExternalIds::NotKept,
+            changes: Changes::PatchTogether,
+            ..usual.clone()
+        },
+        Ways {
+            closed_holds_address: false,
+            names: Names::Whole,
+            plain_json: true,
+            ..usual
+        },
+    ]
+}
+
 /// An app whose answers are these bytes, taken apart at each NUL.
 pub fn answers(sent: &[u8]) {
+    // Another way with each length, since all of them for each would take too long.
+    let ways = ways().into_iter().cycle().nth(sent.len() % 5);
+    let ways = ways.unwrap_or_default();
     let app = |closing| {
         let token = Token::new(TOKEN)?;
-        let ways = Ways::default();
+        let ways = ways.clone();
         App::new("https://wiki.example.com/scim/", token, ways, closing)
     };
     let apps = [app(Closing::Deactivate), app(Closing::Delete)];
@@ -143,6 +179,8 @@ async fn held(app: &App, sends: &Anything<'_>, should: Should, is_over: &Cell<bo
     let mut listing = Listing::new();
     let mut steps = Vec::new();
     if app.read_on(sends, &mut listing, now).await.is_ok() {
+        let known = std::slice::from_ref(&person);
+        let _ = app.ask_for(sends, known, &mut listing, now).await;
         let preview = app.preview(std::slice::from_ref(&person), &listing);
         assert!(preview.is_some());
         if let Some(preview) = preview {
@@ -160,12 +198,21 @@ async fn held(app: &App, sends: &Anything<'_>, should: Should, is_over: &Cell<bo
         if let Some(account) = step.account() {
             is_fit(account);
             // Nobody else's account is ever closed.
-            let is_ours = account.external_id.as_deref() == Some(&PERSON.to_string());
-            assert!(is_ours || !matches!(step, Step::Close { .. }));
+            let whose = matching::whose(&person, account, app.ways());
+            assert!(matches!(whose, Whose::Theirs(_)));
+            if app.ways().external_ids != ExternalIds::NotKept {
+                let is_ours = |id: &String| matching::is_ours(id, &person);
+                assert!(account.external_id.as_ref().is_none_or(is_ours));
+            }
             person.account = Some(account.id.clone());
         }
         if let Ok(Some(after)) = app.take(sends, &person, &step, now).await {
             is_fit(&after);
+            // One that was made is known by our id, where the app keeps it.
+            let is_kept = app.ways().external_ids != ExternalIds::NotKept;
+            let has_ours = after.external_id.as_ref();
+            let has_ours = has_ours.is_some_and(|id| matching::is_ours(id, &person));
+            assert!(has_ours || !is_kept || !matches!(step, Step::Make(_)));
         }
     }
     is_over.set(true);

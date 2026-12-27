@@ -351,7 +351,7 @@ impl StandIn {
             }
             found.retain(|account| match name {
                 "emails.value" | "email" => addresses(account).contains(&value.to_lowercase()),
-                "externalId" => account.get(name).is_some_and(|id| *id == json!(value)),
+
                 name => account
                     .get(name)
                     .is_some_and(|one| low(one) == value.to_lowercase()),
@@ -621,6 +621,7 @@ pub fn id(person: &Person) -> String {
 pub async fn preview(app: &App, peer: &impl Peer, people: &[Person]) -> Preview {
     let mut listing = Listing::new();
     app.read_on(peer, &mut listing, NOW).await.unwrap();
+    app.ask_for(peer, people, &mut listing, NOW).await.unwrap();
     app.preview(people, &listing).unwrap()
 }
 
@@ -629,7 +630,6 @@ pub fn account(address: &str, name: &str) -> Value {
     let (given, family) = name.rsplit_once(' ').unwrap();
     json!({
         "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
-        "externalId": format!("other-{address}"),
         "userName": address,
         "name": { "formatted": name, "givenName": given, "familyName": family },
         "displayName": name,

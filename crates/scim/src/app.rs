@@ -1,17 +1,19 @@
 //! An app as it is set up, and what is asked of it.
 
 use std::collections::HashSet;
+use std::fmt;
 
 use aws_lc_rs::digest::{Context, SHA256};
 use serde::Serialize;
 use time::OffsetDateTime;
 use url::{Host, Url};
 
+use crate::matching::Whose;
 use crate::reading::{self, Asked, Read};
 use crate::ways::{ExternalIds, FindsByAddress};
 use crate::{
-    AccountId, Answer, AppAccount, Closing, Fault, LONGEST_ANSWER, Method, NotSent, Person,
-    Preview, Print, Request, Sends, Should, Step, Token, Ways, matching,
+    AccountId, Answer, AppAccount, By, Closing, Fault, LONGEST_ANSWER, Method, NotSent, Person,
+    Preview, Print, Request, Sends, Should, Step, Token, Unclear, Ways, matching,
 };
 
 /// Accounts that are asked for at once. Many apps send fewer, which changes nothing.
@@ -33,18 +35,32 @@ pub struct App {
 }
 
 /// An app's list of accounts, as far as it has been read. It goes on where it stopped when something came
-/// between, such as an app that asks to wait.
-#[derive(Clone, Debug)]
+/// between, such as an app that asks to wait. `Debug` shows how far it has come.
+#[derive(Clone)]
 pub struct Listing {
     filter: Option<String>,
     accounts: Vec<AppAccount>,
     ids: HashSet<AccountId>,
     letters: usize,
-    /// How many the app has sent, read or not.
+    /// How many the app has sent, read or not, and also twice.
     sent: usize,
+    /// How many there are, as the app says. The most that it said, since it can say less on its last page.
+    total: usize,
+    /// How many of those sent have no id that can be one.
+    unfit: usize,
     pages: usize,
-    unread: usize,
-    is_whole: bool,
+    is_over: bool,
+    /// Known to be somebody's, not in the list, and there when they were asked for by themselves.
+    left_out: Vec<AccountId>,
+    /// The same, and not there either.
+    gone: HashSet<AccountId>,
+}
+
+impl fmt::Debug for Listing {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (read, total) = (self.accounts.len(), self.total);
+        write!(f, "Listing({read} of {total}, over: {})", self.is_over)
+    }
 }
 
 impl Listing {
@@ -60,42 +76,52 @@ impl Listing {
             ids: HashSet::new(),
             letters: 0,
             sent: 0,
+            total: 0,
+            unfit: 0,
             pages: 0,
-            unread: 0,
-            is_whole: false,
+            is_over: false,
+            left_out: Vec::new(),
+            gone: HashSet::new(),
         }
     }
 
+    /// Whether the list came to its end, with as many different accounts as the app says there are.
     pub fn is_whole(&self) -> bool {
-        self.is_whole
+        self.is_over && self.unread() == 0
     }
 
+    /// How many are missing, for all that is known.
+    fn unread(&self) -> usize {
+        self.unfit.max(self.total.saturating_sub(self.ids.len()))
+    }
+
+    /// The list is over with a page that brings nobody new, whatever the app says of how many there are: some
+    /// count only the page.
     fn add(&mut self, page: reading::Page) -> Result<(), Fault> {
         self.pages += 1;
         self.sent = self.sent.saturating_add(page.length);
+        self.total = self.total.max(page.total);
+        self.unfit += page.length.saturating_sub(page.accounts.len());
         let before = self.accounts.len();
-        self.unread += page.length.saturating_sub(page.accounts.len());
         for account in page.accounts {
-            if !self.ids.insert(account.id.clone()) {
-                continue;
-            }
+            self.keep(account);
+        }
+        let too_many = self.accounts.len() > MOST_ACCOUNTS || self.letters > MOST_KEPT;
+        let is_over = self.accounts.len() == before;
+        // An app that knows no pages sends the same one again and again.
+        let is_stuck = is_over && page.length > 0 && self.ids.len() < self.total;
+        if too_many || is_stuck || !is_over && self.pages >= MOST_PAGES {
+            return Err(Fault::Endless);
+        }
+        self.is_over = is_over;
+        Ok(())
+    }
+
+    fn keep(&mut self, account: AppAccount) {
+        if self.ids.insert(account.id.clone()) {
             self.letters = self.letters.saturating_add(letters(&account));
             self.accounts.push(account);
         }
-        if page.length == 0 || self.sent >= page.total {
-            self.unread = self
-                .unread
-                .saturating_add(page.total.saturating_sub(self.sent));
-            self.is_whole = true;
-        }
-        let too_many = self.accounts.len() > MOST_ACCOUNTS || self.letters > MOST_KEPT;
-        // An app that knows no pages sends the same one again and again.
-        let has_none_new = !self.is_whole && self.accounts.len() == before;
-        if too_many || has_none_new || !self.is_whole && self.pages >= MOST_PAGES {
-            self.is_whole = false;
-            return Err(Fault::Endless);
-        }
-        Ok(())
     }
 }
 
@@ -157,7 +183,7 @@ impl App {
         Ok(())
     }
 
-    /// Reads the list until it is whole. After a fault it can be called again with the same listing, and
+    /// Reads the list to its end. After a fault it can be called again with the same listing, and
     /// goes on with the page that did not come.
     pub async fn read_on(
         &self,
@@ -165,7 +191,7 @@ impl App {
         listing: &mut Listing,
         now: OffsetDateTime,
     ) -> Result<(), Fault> {
-        while !listing.is_whole {
+        while !listing.is_over {
             let address = self.list_address(listing.filter.as_deref(), listing.sent + 1, PAGE)?;
             let answer = self
                 .ask(sends, Method::Get, address, None, Asked::List, now)
@@ -175,17 +201,57 @@ impl App {
         Ok(())
     }
 
-    /// What would be done for these people, each of whom is there once. None before the list is whole:
-    /// who is missing from it would look as if they had no account.
+    /// Asks for the accounts that are known to be these people's and that the list leaves out, each by
+    /// itself. After a fault it goes on with the one that did not come.
+    pub async fn ask_for(
+        &self,
+        sends: &impl Sends,
+        people: &[Person],
+        listing: &mut Listing,
+        now: OffsetDateTime,
+    ) -> Result<(), Fault> {
+        for id in people.iter().filter_map(|person| person.account.as_ref()) {
+            if listing.ids.contains(id) || listing.gone.contains(id) {
+                continue;
+            }
+            match self.read_one(sends, id, now).await? {
+                Some(read) => {
+                    listing.left_out.push(id.clone());
+                    listing.keep(read.account);
+                }
+                None => _ = listing.gone.insert(id.clone()),
+            }
+        }
+        Ok(())
+    }
+
+    /// What would be done for these people, each of whom is there once. None before the list came to its
+    /// end: who is missing from it would look as if they had no account.
     pub fn preview(&self, people: &[Person], listing: &Listing) -> Option<Preview> {
-        if !listing.is_whole || listing.filter.is_some() {
+        if !listing.is_over || listing.filter.is_some() {
             return None;
         }
-        let (steps, not_known) = matching::steps(people, &listing.accounts, &self.ways);
+        let (mut steps, not_known) = matching::steps(people, &listing.accounts, &self.ways);
+        for (person, (_, step)) in people.iter().zip(&mut steps) {
+            let is_missing = person
+                .account
+                .as_ref()
+                .is_some_and(|id| !listing.ids.contains(id) && !listing.gone.contains(id));
+            // Whoever is to get one is looked up once more before it is made.
+            let is_doubtful = match step {
+                Step::Nothing => is_missing || listing.unread() > 0,
+                Step::Make(_) => is_missing,
+                _ => false,
+            };
+            if is_doubtful {
+                *step = Step::Unclear(Unclear::LeftOut);
+            }
+        }
         Some(Preview {
             steps,
             not_known,
-            unread: listing.unread,
+            unread: listing.unread(),
+            left_out: listing.left_out.clone(),
             print: self.print(people, listing)?,
         })
     }
@@ -211,15 +277,15 @@ impl App {
             closing: self.closing,
             people,
             accounts,
-            unread: listing.unread,
+            unread: listing.unread(),
         };
         let mut hash = Context::new(&SHA256);
         hash.update(&serde_json::to_vec(&from).ok()?);
         hash.finish().as_ref().try_into().ok().map(Print)
     }
 
-    /// What is to be done for one person now. Their account is looked up by the app's id, then by ours, and
-    /// by their address for somebody who should have one. Others here are not known, so whether the account
+    /// What is to be done for one person now. Their account is looked up by the app's id, by ours, and by
+    /// their address for somebody who should have one. Others here are not known, so whether the account
     /// is just as much theirs is not told.
     pub async fn look_up(
         &self,
@@ -227,50 +293,68 @@ impl App {
         person: &Person,
         now: OffsetDateTime,
     ) -> Result<Step, Fault> {
+        let whose = |one: &AppAccount| matching::whose(person, one, &self.ways);
         let mut found = Vec::new();
+        let mut is_missing = false;
         if let Some(id) = &person.account {
             let there = self.read_one(sends, id, now).await?;
+            is_missing = there.is_none();
             found.extend(there.map(|read| read.account));
         }
-        let own = match &person.should {
-            Should::Have(profile) => matching::compared(&profile.address),
-            Should::HaveNone => None,
-        };
-        let has_own = |one: &AppAccount| {
-            own.as_ref()
-                .is_some_and(|own| matching::addresses(one).contains(own))
-        };
-        let id = person.id.as_uuid().to_string();
-        let is_ours = |one: &AppAccount| {
-            let keeps_ours = self.ways.external_ids != ExternalIds::NotKept;
-            keeps_ours && one.external_id.as_deref() == Some(id.as_str())
-        };
-        // Which questions are still to be asked. One about the whole list answers all of them.
+        // One question about the whole list answers all others.
         let mut questions = Vec::new();
-        if found.is_empty() && self.ways.external_ids != ExternalIds::NotKept {
-            let filter = format!("externalId eq \"{id}\"");
-            questions.push(self.ways.finds_by_external_id.then_some(filter));
+        if is_missing {
+            // That it is gone is believed when the list does not have it either.
+            questions.push(None);
         }
-        // Somebody whose account has the address holds it already.
+        if self.ways.external_ids != ExternalIds::NotKept {
+            let has_ours = found
+                .iter()
+                .any(|one| whose(one) == Whose::Theirs(By::ExternalId));
+            let filter = self.by_external_id(person);
+            // There can be a second one, which whoever leaves would keep.
+            if filter.is_some() || !has_ours || person.should == Should::HaveNone {
+                questions.push(filter);
+            }
+        }
         if let Should::Have(profile) = &person.should
-            && own.is_some()
-            && !found.iter().any(has_own)
+            && matching::compared(&profile.address).is_some()
+            // Somebody whose account has the address holds it already.
+            && !found.iter().any(|one| matching::has_their_address(person, one, &self.ways))
         {
             questions.extend(self.by_address(&profile.address));
         }
         if questions.contains(&None) {
             questions = vec![None];
         }
+        let mut is_short = false;
         for filter in questions {
-            let all = self.search(sends, filter, now).await?;
+            let listing = self.search(sends, filter, now).await?;
+            is_short |= !listing.is_whole();
             // Some apps know no such filter and send everybody.
-            found.extend(all.into_iter().filter(|one| is_ours(one) || has_own(one)));
+            let accounts = listing.accounts.into_iter();
+            found.extend(accounts.filter(|one| whose(one) != Whose::NotTheirs));
         }
         let mut ids = HashSet::new();
         found.retain(|account| ids.insert(account.id.clone()));
-        let (steps, _) = matching::steps(std::slice::from_ref(person), &found, &self.ways);
+        Ok(match self.step_for(person, &found) {
+            Step::Make(_) | Step::Nothing if is_short => Step::Unclear(Unclear::LeftOut),
+            step => step,
+        })
+    }
+
+    /// The step for this person if these are all the accounts there are.
+    pub(crate) fn step_for(&self, person: &Person, accounts: &[AppAccount]) -> Step {
+        let (steps, _) = matching::steps(std::slice::from_ref(person), accounts, &self.ways);
         let step = steps.into_iter().next().map(|(_, step)| step);
-        Ok(step.unwrap_or(Step::Nothing))
+        step.unwrap_or(Step::Nothing)
+    }
+
+    /// The question that finds our id, or the whole list.
+    fn by_external_id(&self, person: &Person) -> Option<String> {
+        let id = person.id.as_uuid();
+        let is_found = self.ways.finds_by_external_id;
+        is_found.then(|| format!("externalId eq \"{id}\""))
     }
 
     /// The questions that find an address: one filter in each, since some apps take no more, or the whole
@@ -295,13 +379,38 @@ impl App {
         sends: &impl Sends,
         filter: Option<String>,
         now: OffsetDateTime,
-    ) -> Result<Vec<AppAccount>, Fault> {
+    ) -> Result<Listing, Fault> {
         let mut listing = Listing::of(filter);
         self.read_on(sends, &mut listing, now).await?;
-        Ok(listing.accounts)
+        Ok(listing)
     }
 
-    /// One account by the app's id. None when it is not there.
+    /// An account that was seen before, as it is now. None when it is gone, which is believed when the app
+    /// does not show it in another way either.
+    pub(crate) async fn read_again(
+        &self,
+        sends: &impl Sends,
+        person: &Person,
+        seen: &AppAccount,
+        now: OffsetDateTime,
+    ) -> Result<Option<Read>, Fault> {
+        if let Some(read) = self.read_one(sends, &seen.id, now).await? {
+            return Ok(Some(read));
+        }
+        let was_ours = |one: &AppAccount| {
+            matching::whose(person, one, &self.ways) == Whose::Theirs(By::ExternalId)
+        };
+        // Our id finds only what has it.
+        let filter = self.by_external_id(person).filter(|_| was_ours(seen));
+        let listing = self.search(sends, filter, now).await?;
+        let is_it = |one: &AppAccount| one.id == seen.id || was_ours(one) && one.is_open;
+        if !listing.is_whole() || listing.accounts.iter().any(is_it) {
+            return Err(Fault::NotSure);
+        }
+        Ok(None)
+    }
+
+    /// One account by the app's id. None when the app says that it is not there.
     pub(crate) async fn read_one(
         &self,
         sends: &impl Sends,
@@ -310,8 +419,12 @@ impl App {
     ) -> Result<Option<Read>, Fault> {
         let address = self.account_address(id)?;
         let answer = self.send(sends, Method::Get, address, None).await?;
-        if matches!(answer.status, 404 | 410) {
+        if reading::is_not_there(&answer) {
             return Ok(None);
+        }
+        // Something on the way says so, or an app in words of its own.
+        if matches!(answer.status, 404 | 410) {
+            return Err(Fault::NotSure);
         }
         if let Some(fault) = reading::fault(&answer, Asked::One, now) {
             return Err(fault);

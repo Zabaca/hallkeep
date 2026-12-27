@@ -9,6 +9,8 @@ use time::format_description::well_known::Rfc2822;
 
 use crate::{AccountId, Answer, AppAccount, Fault, LONGEST_ANSWER, Token};
 
+const ERROR: &str = "urn:ietf:params:scim:api:messages:2.0:Error";
+
 /// Letters that are kept of one text.
 const SHOWN: usize = 300;
 /// Addresses that are kept of one account.
@@ -81,6 +83,20 @@ fn says(body: &[u8], kind: &str) -> bool {
     let error = object(body).ok();
     let said = error.as_ref().and_then(|error| field(error, "scimType"));
     said.and_then(Value::as_str) == Some(kind)
+}
+
+/// Whether an app says that something is not there. Anything on the way can answer with a 404 of its own, so
+/// it counts only as the error that the standard describes (RFC 7644, 3.12).
+pub fn is_not_there(answer: &Answer) -> bool {
+    let error = object(&answer.body).ok();
+    let schemas = error.as_ref().and_then(|error| field(error, "schemas"));
+    let mut schemas = schemas.and_then(Value::as_array).into_iter().flatten();
+    let is_error = |schema: &Value| {
+        schema
+            .as_str()
+            .is_some_and(|name| name.eq_ignore_ascii_case(ERROR))
+    };
+    matches!(answer.status, 404 | 410) && schemas.any(is_error)
 }
 
 /// How long to wait: in seconds, or until a moment.

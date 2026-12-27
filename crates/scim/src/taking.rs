@@ -1,15 +1,17 @@
 //! Taking one step: the only place where something in an app is changed.
 //!
-//! What the step is about is read right before. What was asked and got no answer may have been done all the
-//! same, so it is looked at, and never asked again from here.
+//! Whose the account is and what is in it is read right before. What an app answers to a change is what it
+//! says, so how things are is read once more right after, and only that is told. What was asked and got no
+//! answer may have been done all the same: it is looked at, and never asked again from here.
 
 use serde_json::{Map, Value, json};
 use time::OffsetDateTime;
 
+use crate::matching::Whose;
 use crate::reading::{self, Asked, Read, field, key};
 use crate::{
-    AccountId, App, AppAccount, By, Changes, Closing, Difference, ExternalIds, Fault, Field,
-    Method, Person, Profile, Sends, Should, Step, matching,
+    AccountId, App, AppAccount, By, Changes, Closing, Difference, Fault, Field, Method, Person,
+    Profile, Sends, Should, Step, Unclear, matching,
 };
 
 const USER: &str = "urn:ietf:params:scim:schemas:core:2.0:User";
@@ -35,11 +37,18 @@ impl App {
         now: OffsetDateTime,
     ) -> Result<Option<AppAccount>, Fault> {
         match step {
-            Step::Matched { account, .. } => Ok(Some(account.clone())),
+            Step::Matched { account, by } => {
+                let there = self.read_again(sends, person, account, now).await?;
+                let there = there.ok_or(Fault::Different)?.account;
+                match self.step_now(person, &there) {
+                    Step::Matched { account, by: now } if now == *by => Ok(Some(account)),
+                    _ => Err(Fault::Different),
+                }
+            }
             Step::Nothing | Step::Unclear(_) => Ok(None),
             Step::Make(profile) => self.make(sends, person, profile, now).await.map(Some),
             Step::Change { account, .. } => self
-                .change(sends, person, step, &account.id, now)
+                .change(sends, person, step, account, now)
                 .await
                 .map(Some),
             Step::Close { account, .. } => {
@@ -62,36 +71,64 @@ impl App {
             Step::Make(_) => {}
             // Made before, when nobody was there any more to hear of it.
             Step::Matched { account, by } | Step::Change { account, by, .. }
-                if by != By::Address && account.is_open =>
+                if by == By::ExternalId && account.is_open =>
             {
                 return Ok(account);
             }
+            Step::Unclear(Unclear::LeftOut) => return Err(Fault::NotSure),
             _ => return Err(Fault::Different),
         }
         let body = self.new_account(person, profile).to_string();
         let address = self.users_address()?;
         let made = self
             .ask(sends, Method::Post, address, Some(body), Asked::Write, now)
-            .await
-            .and_then(|answer| reading::one(&answer.body, self.token()));
-        let fault = match made {
-            Ok(read) if self.can_be_theirs(person, &read.account) => return Ok(read.account),
-            // Its id would be kept as this person's, and the account closed when they leave.
-            Ok(_) => Fault::NotScim,
-            Err(fault) if is_open_question(fault) || fault == Fault::AddressTaken => fault,
-            Err(fault) => return Err(fault),
+            .await;
+        // An app can answer with an account that was there before, so what it names is where to look.
+        let mut named = Person {
+            account: None,
+            ..person.clone()
         };
-        // When this gets no answer either, the next try begins by looking.
-        match self.look_up(sends, person, now).await.map_err(|_| fault)? {
-            Step::Matched { account, by } | Step::Change { account, by, .. }
-                if by != By::Address && account.is_open =>
-            {
-                Ok(account)
+        let mut is_new = false;
+        let mut fault = None;
+        match made {
+            Ok(answer) => {
+                is_new = answer.status == 201;
+                let read = reading::one(&answer.body, self.token()).ok();
+                named.account = read.map(|read| read.account.id);
             }
-            // It was not there right before, and it is in everything as it was sent.
-            Step::Matched { account, .. } if fault != Fault::AddressTaken => Ok(account),
-            Step::Make(_) => Err(fault),
+            Err(why) if is_open_question(why) || why == Fault::AddressTaken => fault = Some(why),
+            Err(why) => return Err(why),
+        }
+        // When this gets no answer either, the next try begins by looking.
+        let or_first = |why| fault.unwrap_or(why);
+        let step = self.look_up(sends, &named, now).await;
+        match step.map_err(or_first)? {
+            Step::Matched { account, by } | Step::Change { account, by, .. }
+                if account.is_open && self.is_made(&named, &account, by, is_new) =>
+            {
+                // By its id, where it was found in another way.
+                let there = self.read_again(sends, &named, &account, now).await;
+                let there = there.map_err(or_first)?.ok_or(Fault::NotSure)?.account;
+                let is_theirs = matching::whose(&named, &there, self.ways()) == Whose::Theirs(by);
+                if is_theirs && there.is_open {
+                    Ok(there)
+                } else {
+                    Err(Fault::NotSure)
+                }
+            }
+            Step::Make(_) | Step::Unclear(Unclear::LeftOut) => Err(fault.unwrap_or(Fault::NotSure)),
+            // One with their address is there, and nothing says that it is the new one.
             _ => Err(Fault::Different),
+        }
+    }
+
+    /// Whether an account that is there after one was made is the new one: it has our id. An app that keeps
+    /// none has to say that it made one, name it, and have their address in it.
+    fn is_made(&self, named: &Person, account: &AppAccount, by: By, is_new: bool) -> bool {
+        match by {
+            By::ExternalId => true,
+            By::Account => is_new && matching::has_their_address(named, account, self.ways()),
+            By::Address => false,
         }
     }
 
@@ -100,30 +137,35 @@ impl App {
         sends: &impl Sends,
         person: &Person,
         step: &Step,
-        id: &AccountId,
+        seen: &AppAccount,
         now: OffsetDateTime,
     ) -> Result<AppAccount, Fault> {
         let Should::Have(profile) = &person.should else {
             return Err(Fault::Different);
         };
-        let there = self.read_one(sends, id, now).await?;
+        let Step::Change { differences, .. } = step else {
+            return Err(Fault::Different);
+        };
+        let there = self.read_again(sends, person, seen, now).await?;
         let there = there.ok_or(Fault::Different)?;
         match self.step_now(person, &there.account) {
+            // Done before, when nobody was there any more to hear of it.
             Step::Matched { account, .. } => return Ok(account),
             now if now == *step => {}
             _ => return Err(Fault::Different),
         }
-        let Step::Change { differences, .. } = step else {
-            return Err(Fault::Different);
-        };
         let changed = changed(differences, profile, &there.raw);
-        let written = self.write(sends, id, there, changed, now).await;
-        let (after, fault) = self.after(sends, id, written, now).await?;
-        let after = after.ok_or(Fault::Different)?.account;
-        let is_done = || matches!(self.step_now(person, &after), Step::Matched { .. });
-        match fault {
-            Some(fault) if !is_done() => Err(fault),
-            _ => Ok(after),
+        let written = self.write(sends, &seen.id, there, changed, now).await;
+        let (after, fault) = self.after(sends, person, seen, written, now).await?;
+        let after = after.ok_or(Fault::Different)?;
+        match (self.step_now(person, &after), fault) {
+            // It was to be opened again, and the app did not.
+            (Step::Change { account, .. }, None) if !account.is_open => Err(Fault::NotSure),
+            (Step::Matched { account, .. }, _) | (Step::Change { account, .. }, None) => {
+                Ok(account)
+            }
+            (Step::Change { .. }, Some(fault)) => Err(fault),
+            _ => Err(Fault::Different),
         }
     }
 
@@ -137,7 +179,7 @@ impl App {
         if person.should != Should::HaveNone {
             return Err(Fault::Different);
         }
-        let Some(there) = self.read_one(sends, &seen.id, now).await? else {
+        let Some(there) = self.read_again(sends, person, seen, now).await? else {
             return Ok(());
         };
         if !there.account.is_open {
@@ -155,55 +197,41 @@ impl App {
             }
             Closing::Delete => self.delete(sends, &seen.id, now).await,
         };
-        // An answer can say less than there is. That it is still open is believed only when it is read.
-        let written = written.map(|read| read.filter(|read| !read.account.is_open));
-        let (after, fault) = self.after(sends, &seen.id, written, now).await?;
+        let (after, fault) = self.after(sends, person, seen, written, now).await?;
         match after {
             // An app that says yes and does nothing leaves somebody in who should be out.
-            Some(after) if after.account.is_open => Err(fault.unwrap_or(Fault::StillOpen)),
+            Some(after) if after.is_open => Err(fault.unwrap_or(Fault::StillOpen)),
             _ => Ok(()),
         }
     }
 
-    /// Whether an app that made an account answered with that one: it has our id or their address, and no
-    /// id from somewhere else.
-    fn can_be_theirs(&self, person: &Person, account: &AppAccount) -> bool {
-        let step = self.step_now(person, account);
-        let keeps_ours = self.ways().external_ids != ExternalIds::NotKept;
-        let is_foreign = keeps_ours && step.foreign_id(person.id).is_some();
-        step.account().is_some() && !is_foreign
-    }
-
-    /// The step for this person if this is their account.
+    /// The step for this person if this is the account that leads to them.
     fn step_now(&self, person: &Person, account: &AppAccount) -> Step {
-        let there = std::slice::from_ref(account);
-        let (steps, _) = matching::steps(std::slice::from_ref(person), there, self.ways());
-        let step = steps.into_iter().next().map(|(_, step)| step);
-        step.unwrap_or(Step::Nothing)
+        self.step_for(person, std::slice::from_ref(account))
     }
 
-    /// How the account is after something was written, and the fault there was. It is read again unless the
-    /// answer said how it is.
+    /// How the account is after something was written, and the fault there was. It is read, whatever the app
+    /// answered.
     async fn after(
         &self,
         sends: &impl Sends,
-        id: &AccountId,
-        written: Result<Option<Read>, Fault>,
+        person: &Person,
+        seen: &AppAccount,
+        written: Result<(), Fault>,
         now: OffsetDateTime,
-    ) -> Result<(Option<Read>, Option<Fault>), Fault> {
-        match written {
-            Ok(Some(read)) => Ok((Some(read), None)),
-            Ok(None) => Ok((self.read_one(sends, id, now).await?, None)),
-            Err(fault) if is_open_question(fault) => {
-                // When this gets no answer either, the next try begins by looking.
-                let after = self.read_one(sends, id, now).await;
-                Ok((after.map_err(|_| fault)?, Some(fault)))
-            }
-            Err(fault) => Err(fault),
-        }
+    ) -> Result<(Option<AppAccount>, Option<Fault>), Fault> {
+        let fault = match written {
+            Ok(()) => None,
+            Err(fault) if is_open_question(fault) => Some(fault),
+            Err(fault) => return Err(fault),
+        };
+        // When this gets no answer either, the next try begins by looking.
+        let after = self.read_again(sends, person, seen, now).await;
+        let after = after.map_err(|why| fault.unwrap_or(why))?;
+        Ok((after.map(|read| read.account), fault))
     }
 
-    /// Changes an account. Gives back how it is now where the answer says so.
+    /// Changes an account.
     async fn write(
         &self,
         sends: &impl Sends,
@@ -211,7 +239,7 @@ impl App {
         there: Read,
         changed: Changed,
         now: OffsetDateTime,
-    ) -> Result<Option<Read>, Fault> {
+    ) -> Result<(), Fault> {
         let (method, body) = match self.ways().changes {
             Changes::Patch => {
                 let one = |(path, value): (Vec<&str>, Value)| json!({ "op": "replace", "path": path.join("."), "value": value });
@@ -243,18 +271,10 @@ impl App {
             }
         };
         let address = self.account_address(id)?;
-        let answer = self
-            .ask(
-                sends,
-                method,
-                address,
-                Some(body.to_string()),
-                Asked::Write,
-                now,
-            )
+        let body = Some(body.to_string());
+        self.ask(sends, method, address, body, Asked::Write, now)
             .await?;
-        let read = reading::one(&answer.body, self.token()).ok();
-        Ok(read.filter(|read| read.account.id == *id))
+        Ok(())
     }
 
     async fn delete(
@@ -262,12 +282,12 @@ impl App {
         sends: &impl Sends,
         id: &AccountId,
         now: OffsetDateTime,
-    ) -> Result<Option<Read>, Fault> {
+    ) -> Result<(), Fault> {
         let address = self.account_address(id)?;
         let answer = self.send(sends, Method::Delete, address, None).await?;
         match reading::fault(&answer, Asked::Delete, now) {
             Some(fault) if !matches!(answer.status, 404 | 410) => Err(fault),
-            _ => Ok(None),
+            _ => Ok(()),
         }
     }
 

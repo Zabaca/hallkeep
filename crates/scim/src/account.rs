@@ -1,13 +1,16 @@
 //! The two sides that are held against each other: who should have an account, and what the app has.
 
+use std::fmt;
+
 use hallkeep_core::{MembershipId, is_unseen};
 use serde::{Deserialize, Serialize};
 
 use crate::Names;
 
 /// The app's own id for an account. It is the app that chose it, so there is one only when it is short and
-/// plain, and it is never put into an address as it is.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+/// plain, and it is never put into an address as it is. In some apps it is an address, so `Debug` does not
+/// show it.
+#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct AccountId(String);
 
@@ -38,6 +41,12 @@ impl From<AccountId> for String {
     }
 }
 
+impl fmt::Debug for AccountId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("AccountId")
+    }
+}
+
 impl AccountId {
     pub fn as_str(&self) -> &str {
         &self.0
@@ -50,7 +59,8 @@ pub struct Person {
     /// Our id for them in the app, `externalId`. It is their membership's, so two organizations that use
     /// the same app do not show it that they share the person (ADR 0002).
     pub id: MembershipId,
-    /// The account that is known to be theirs, since it was made or matched before.
+    /// The account that was made or matched for them before. It says where to look, and whose the account
+    /// there is by now is asked each time.
     pub account: Option<AccountId>,
     pub should: Should,
 }
@@ -64,8 +74,8 @@ pub enum Should {
     HaveNone,
 }
 
-/// What an app is told of a person.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// What an app is told of a person. `Debug` shows none of it.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Profile {
     /// Theirs and verified, or the one that the organization shows. It becomes `userName` and the
     /// main one in `emails`.
@@ -77,6 +87,12 @@ pub struct Profile {
     pub given_name: Option<String>,
     #[serde(default)]
     pub family_name: Option<String>,
+}
+
+impl fmt::Debug for Profile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Profile")
+    }
 }
 
 impl Profile {
@@ -94,8 +110,8 @@ impl Profile {
 }
 
 /// An account as the app says it is. Nothing of it is longer than a line, and a letter that nobody sees is
-/// written as U+FFFD.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// written as U+FFFD. `Debug` shows whether it is open.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppAccount {
     pub id: AccountId,
     pub external_id: Option<String>,
@@ -109,4 +125,11 @@ pub struct AppAccount {
     pub family_name: Option<String>,
     /// An app that does not say is taken to mean that it is open.
     pub is_open: bool,
+}
+
+impl fmt::Debug for AppAccount {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let state = if self.is_open { "open" } else { "closed" };
+        write!(f, "AppAccount({state})")
+    }
 }

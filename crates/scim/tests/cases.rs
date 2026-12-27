@@ -171,7 +171,7 @@ async fn a_first_connection(peer: &impl Peer, ways: &Ways) {
     let robins = peer.put_there(robins).await;
     let sams = peer.put_there(account(SAM, "Sam Ito")).await;
     // Of the same person twice, as an app has it that lets two accounts have one address.
-    let twice = json!({ "userName": "lee.old", "externalId": "x" });
+    let twice = json!({ "userName": "lee.old" });
     let mut lees = vec![peer.put_there(account(LEE, "Lee Park")).await];
     lees.push(peer.put_there(with(account(LEE, "Lee Park"), twice)).await);
     lees.sort();
@@ -221,14 +221,6 @@ async fn a_first_connection(peer: &impl Peer, ways: &Ways) {
             .any(|one| of_address.contains(&one.field))
     );
     assert!(steps[0].is_new_to_us());
-    assert_eq!(
-        steps[0].foreign_id(people[0].id),
-        there.external_id.as_deref()
-    );
-    assert_eq!(
-        there.external_id.as_deref(),
-        Some("other-Robin@Example.COM")
-    );
     assert!(matches!(steps[1], Step::Make(_)) && !steps[1].is_new_to_us());
     let Step::Unclear(Unclear::SeveralAccounts(several)) = steps[2] else {
         panic!("{:?}", steps[2])
@@ -302,7 +294,7 @@ async fn what_is_there_stays(peer: &impl Peer, ways: &Ways) {
         matches!(
             step,
             Step::Change {
-                by: By::Account,
+                by: By::Account | By::ExternalId,
                 ..
             }
         ),
@@ -373,11 +365,16 @@ async fn a_closed_account_opens_again(peer: &impl Peer, ways: &Ways) {
     let step = job(&app, peer, &next).await.unwrap();
     let all = peer.all().await;
     if ways.closed_holds_address {
-        assert!(step.is_new_to_us(), "{step:?}");
-        if ways.external_ids != ExternalIds::NotKept {
-            assert_eq!(step.foreign_id(next.id), Some(id(&robin).as_str()));
-        }
         assert_eq!(all.len(), 1);
+        if ways.external_ids == ExternalIds::NotKept {
+            assert!(step.is_new_to_us(), "{step:?}");
+        } else {
+            let Step::Unclear(Unclear::AnotherId(there)) = step else {
+                panic!("{step:?}")
+            };
+            assert_eq!(there.external_id, Some(id(&robin)));
+            assert!(!is_open(&all[0]));
+        }
     } else {
         assert!(matches!(step, Step::Make(_)));
         assert_eq!(all.len(), 2);
@@ -430,6 +427,12 @@ async fn what_was_seen_before_is_not_done_blindly(peer: &impl Peer, ways: &Ways)
             .await;
         assert_eq!(take(&gone, &close).await, Err(Fault::Different));
         assert!(is_open(&peer.all().await[0]));
+        assert!(matches!(
+            look(&gone).await,
+            Step::Unclear(Unclear::AnotherId(_))
+        ));
+        peer.alter(&theirs, json!({ "externalId": id(&gone) }))
+            .await;
     }
     // A new name is no reason to leave it open.
     let close = look(&gone).await;

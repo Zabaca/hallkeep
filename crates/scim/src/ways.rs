@@ -13,7 +13,8 @@ pub struct Ways {
     /// Whether the app keeps `userName` as it was sent, which is the person's address. Some make a name
     /// of their own out of it. Then it is no difference, and nobody is looked for by it.
     pub keeps_user_name: bool,
-    /// Whether the app finds an account by `externalId`. Where it does not, and nothing else leads to the
+    /// Whether the app finds an account by `externalId`, also where it writes our id in capitals. Where it
+    /// does not, and nothing else leads to the
     /// account, the whole list is read.
     pub finds_by_external_id: bool,
     pub finds_by_address: FindsByAddress,

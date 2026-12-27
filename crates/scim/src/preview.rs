@@ -16,6 +16,9 @@ pub struct Preview {
     pub not_known: Vec<AppAccount>,
     /// Accounts that the app counts and that were not read: one without an id, or one that it left out.
     pub unread: usize,
+    /// Accounts that its list leaves out, and that are there when they are asked for by their id. Such a
+    /// list may leave out others too.
+    pub left_out: Vec<AccountId>,
     /// Of the app's address, its ways, what closing is, the people and the accounts.
     pub print: Print,
 }
@@ -41,7 +44,8 @@ impl fmt::Debug for Print {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Step {
-    /// The account is as it should be. `by` says how it is known, and the caller keeps its id.
+    /// The account is as it should be. `by` says how it is known. Taking it reads the account once more,
+    /// and the caller keeps its id.
     Matched {
         account: AppAccount,
         by: By,
@@ -75,9 +79,10 @@ impl Step {
         }
     }
 
-    /// Whether this would take over an account that nothing but an address leads to: somebody made it, and
-    /// not from here. After the first preview nobody looks at each step any more, so whoever takes them by
-    /// itself lets one like this wait for a person.
+    /// Whether nothing in the account says that it is theirs, though the app could say so: it has no id of
+    /// ours, and only an address, or an id of the app's that was kept, leads to it. After the first preview
+    /// nobody looks at each step any more, so whoever takes them by itself lets one like this wait for a
+    /// person.
     pub fn is_new_to_us(&self) -> bool {
         match self {
             Self::Matched { by, .. } | Self::Change { by, .. } | Self::Close { by, .. } => {
@@ -86,33 +91,35 @@ impl Step {
             Self::Make(_) | Self::Nothing | Self::Unclear(_) => false,
         }
     }
-
-    /// The id that the account has from somewhere else, where it has one: another system looks after it,
-    /// or did.
-    pub fn foreign_id(&self, person: MembershipId) -> Option<&str> {
-        let id = self.account()?.external_id.as_deref()?;
-        (id != person.as_uuid().to_string()).then_some(id)
-    }
 }
 
-/// How an account is known to be somebody's.
+/// How an account is known to be somebody's. An account that has an id from somewhere else is nobody's here,
+/// whatever else leads to it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum By {
-    /// It was theirs before.
+    /// It was theirs before, in an app that keeps no id of ours.
     Account,
     /// It has our id for them.
     ExternalId,
-    /// It has their address, and nothing says that it is somebody else's. Only for who should have one.
+    /// It could have our id and has none. It has their address, or it was theirs before. Somebody who
+    /// should have no account is led to one only by the latter.
     Address,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// `Debug` shows which field alone.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Difference {
     pub field: Field,
     /// None where the app says nothing.
     pub from: Option<String>,
     pub to: String,
+}
+
+impl fmt::Debug for Difference {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Difference({:?})", self.field)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -142,6 +149,13 @@ pub enum Unclear {
     SeveralAccounts(Vec<AccountId>),
     /// Others here have the same address, or the one account is just as much theirs. They are named.
     SeveralPeople(Vec<MembershipId>),
-    /// The account with their address is known to be another person's here.
+    /// The account with their address, or the one that was theirs before, is known to be another person's
+    /// here.
     SomebodyElses(MembershipId),
+    /// That account has an id from somewhere else: another system looks after it, or the app gave its own id
+    /// out a second time. It is left alone until that id is taken out in the app.
+    AnotherId(AppAccount),
+    /// The app's list leaves accounts out, and theirs may be one of them. [`App::ask_for`](crate::App) asks
+    /// for the ones that are known, and [`App::look_up`](crate::App) for one person.
+    LeftOut,
 }

@@ -13,6 +13,12 @@ pub enum Fault {
     },
     #[error("The app did not answer, or has a fault of its own.")]
     NoAnswer,
+    #[error(
+        "It could not be made sure how the account is now. Look in the app whether it is as it should be."
+    )]
+    NotSure,
+    #[error("The app said yes, and the account is still open. Close it in the app by hand.")]
+    StillOpen,
 
     // Somebody has to do something first.
     #[error("The app refuses the token. Make a new one in the app and save it here.")]
@@ -43,8 +49,6 @@ pub enum Fault {
         "The app does not take what it was sent about this person. Check how the app is set up."
     )]
     NotTaken,
-    #[error("The app said yes, and the account is still open. Close it in the app by hand.")]
-    StillOpen,
     #[error("The app cannot delete an account. Set it to deactivate accounts instead.")]
     CannotDelete,
 
@@ -67,7 +71,9 @@ impl Fault {
     pub fn again(&self) -> Again {
         match self {
             Self::Busy { wait: Some(wait) } => Again::After(*wait),
-            Self::Busy { wait: None } | Self::NoAnswer => Again::Later,
+            Self::Busy { wait: None } | Self::NoAnswer | Self::NotSure | Self::StillOpen => {
+                Again::Later
+            }
             _ => Again::Never,
         }
     }
