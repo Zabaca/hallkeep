@@ -892,9 +892,9 @@ pub enum Over {
     Changed,
     /// Nothing of it is left to do.
     DoneAlready,
-    /// Nothing of it is left to do if the audit log has all of it since it was asked for. Otherwise it is as
-    /// with [`Self::Changed`].
-    DoneIfInLog,
+    /// Nothing of it is left to do if the audit log has all of it since it was asked for, and it is still so.
+    /// Otherwise it is as with [`Self::Changed`].
+    DoneIfSo,
 }
 
 /// Which of them to read.

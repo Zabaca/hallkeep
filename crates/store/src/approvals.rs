@@ -732,10 +732,6 @@ impl Tx<InOrganization> {
             LEFT JOIN LATERAL (
                 SELECT l.id, l.actor, l.actor_id FROM audit_log l
                 WHERE l.organization_id = $1 AND l.kind = w.kind AND l.at >= $4 AND l.details @> w.details
-                    -- Where it was put can have been changed again since.
-                    AND NOT (l.kind = 'front_check_added' AND EXISTS (SELECT FROM audit_log c
-                        WHERE c.organization_id = $1 AND c.kind = 'front_check_changed' AND c.at >= l.at
-                            AND c.details->'app'->'id' = l.details->'app'->'id'))
                 ORDER BY l.at DESC, l.id DESC LIMIT 1) e ON true",
         )
         .bind(self.organization())
@@ -753,6 +749,102 @@ impl Tx<InOrganization> {
         let one_alone = found.iter().all(|(_, by, who)| (by, who) == (first, id));
         let last = found.iter().filter_map(|(entry, ..)| *entry).max();
         Ok(Some(last.filter(|_| one_alone)))
+    }
+
+    /// Whether all of this is so now, whatever was done and undone since it was asked for. It is read from the
+    /// rows. Only of a setting the last entry about it says what it was set to. A kind that is not here is
+    /// never called done.
+    async fn is_so(&mut self, waits: &Approval) -> Result<bool> {
+        let events = waits.asked.events.iter().map(stored);
+        let (kinds, details): (Vec<String>, Vec<serde_json::Value>) =
+            events.collect::<Result<Vec<_>>>()?.into_iter().unzip();
+        let is_so = sqlx::query_scalar(
+            "SELECT coalesce(bool_and(coalesce(CASE
+                WHEN e.kind IN ('role_given', 'role_taken') THEN (e.kind = 'role_given') = EXISTS (
+                    SELECT FROM membership_roles h
+                    JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
+                    WHERE h.organization_id = $1 AND h.membership_id = e.member AND r.app_id IS NULL
+                        AND r.key = e.role)
+                WHEN e.kind = 'membership_ended' THEN NOT EXISTS (SELECT FROM memberships m
+                    WHERE m.organization_id = $1 AND m.id = e.member AND m.ended_at IS NULL)
+                WHEN e.kind IN ('access_given', 'access_taken') THEN (e.kind = 'access_given') = EXISTS (
+                    SELECT FROM access a LEFT JOIN roles r ON r.id = a.role_id
+                    WHERE a.organization_id = $1 AND a.app_id = e.app
+                        AND (a.membership_id = e.person OR a.group_id = e.holder)
+                        -- Whoever lost the app by it has it again with any role.
+                        AND (r.key IS NOT DISTINCT FROM e.role OR e.kind = 'access_taken' AND $4))
+                    -- What a file made has another id than when this was asked for.
+                    OR $5 AND (NOT EXISTS (SELECT FROM apps p WHERE p.id = e.app)
+                        OR e.holder IS NOT NULL AND NOT EXISTS (SELECT FROM groups g WHERE g.id = e.holder))
+                WHEN e.kind = 'invitation_made' THEN EXISTS (SELECT FROM invitations i
+                    JOIN roles r ON r.organization_id = i.organization_id AND r.id = i.role_id
+                    WHERE i.organization_id = $1
+                        AND i.address_key = lower((e.details->>'address') COLLATE \"C\")
+                        AND i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > now()
+                        AND r.key = e.role
+                        AND ARRAY(SELECT g.group_id FROM invitation_groups g
+                                WHERE g.organization_id = $1 AND g.invitation_id = i.id ORDER BY 1)
+                            = ARRAY(SELECT (g->>'id')::uuid
+                                FROM jsonb_array_elements(e.details->'groups') g ORDER BY 1))
+                WHEN e.kind = 'invitation_ended' THEN NOT EXISTS (SELECT FROM invitations i
+                    WHERE i.organization_id = $1 AND i.id = (e.details->>'invitation')::uuid
+                        AND i.used_at IS NULL AND i.revoked_at IS NULL)
+                WHEN e.kind IN ('app_offered', 'app_closed_to') THEN (e.kind = 'app_offered') = (
+                    EXISTS (SELECT FROM app_offers o WHERE o.app_id = e.app AND o.served_organization_id = e.other)
+                    OR EXISTS (SELECT FROM app_organizations o
+                        WHERE o.app_id = e.app AND o.served_organization_id = e.other))
+                WHEN e.kind = 'app_offer_answered' THEN (e.details->>'accepted')::boolean = EXISTS (
+                    SELECT FROM app_organizations o WHERE o.app_id = e.app AND o.served_organization_id = $1)
+                WHEN e.kind = 'front_check_added' THEN EXISTS (SELECT FROM front_checks f
+                    WHERE f.organization_id = $1 AND f.app_id = e.app AND f.host = e.details->>'host')
+                WHEN e.kind = 'front_check_ended' THEN NOT EXISTS (SELECT FROM front_checks f
+                    WHERE f.organization_id = $1 AND f.app_id = e.app)
+                WHEN e.kind = 'app_removed' THEN NOT EXISTS (SELECT FROM apps p WHERE p.id = e.app)
+                WHEN e.kind = 'app_role_removed' THEN NOT EXISTS (SELECT FROM roles r
+                    WHERE r.organization_id = $1 AND r.app_id = e.app AND r.key = e.role)
+                WHEN e.kind = 'group_removed' THEN NOT EXISTS (SELECT FROM groups g
+                    WHERE g.organization_id = $1 AND g.id = e.in_group)
+                WHEN e.kind = 'group_member_removed' THEN NOT EXISTS (SELECT FROM group_members g
+                    WHERE g.organization_id = $1 AND g.group_id = e.in_group AND g.membership_id = e.member)
+                WHEN e.kind = 'mail_settings_removed' THEN NOT EXISTS (SELECT FROM mail_settings s
+                    WHERE s.organization_id = $1)
+                WHEN e.kind = 'key_ended' THEN NOT EXISTS (SELECT FROM keys k
+                    WHERE k.organization_id = $1 AND k.id = (e.details->>'key')::uuid AND k.ended_at IS NULL)
+                WHEN e.kind = 'agent_ended' THEN NOT EXISTS (SELECT FROM agents a
+                    WHERE a.organization_id = $1 AND a.id = (e.details->'agent'->>'id')::uuid
+                        AND a.ended_at IS NULL)
+                WHEN e.details ? 'changes' THEN (e.app IS NULL OR EXISTS (SELECT FROM apps p WHERE p.id = e.app))
+                    AND (e.kind <> 'front_check_changed' OR EXISTS (SELECT FROM front_checks f WHERE f.app_id = e.app))
+                    AND NOT EXISTS (SELECT FROM jsonb_array_elements(e.details->'changes') c
+                        WHERE c->>'to' IS DISTINCT FROM (SELECT x->>'to' FROM audit_log l,
+                                jsonb_array_elements(l.details->'changes') x
+                            WHERE l.organization_id = $1 AND l.kind = e.kind
+                                AND l.details->'app'->'id' IS NOT DISTINCT FROM e.details->'app'->'id'
+                                AND l.details->'member'->'id' IS NOT DISTINCT FROM e.details->'member'->'id'
+                                AND l.details->'group'->'id' IS NOT DISTINCT FROM e.details->'group'->'id'
+                                AND l.details->'role' IS NOT DISTINCT FROM e.details->'role'
+                                AND x->'field' = c->'field'
+                            ORDER BY l.at DESC, l.id DESC LIMIT 1))
+                -- These are done once, and nothing undoes them.
+                WHEN e.kind IN ('plan_applied', 'app_secret_made', 'proxy_key_made') THEN true
+            END, false)), false)
+            FROM unnest($2::text[], $3::jsonb[]) AS w (kind, details)
+            CROSS JOIN LATERAL (SELECT w.kind, w.details, w.details->>'role' AS role,
+                (w.details->'app'->>'id')::uuid AS app, (w.details->'group'->>'id')::uuid AS in_group,
+                coalesce(w.details->'member'->>'id', w.details->'to'->>'id', w.details->'from'->>'id')::uuid
+                    AS member,
+                (coalesce(w.details->'to', w.details->'from')->'person'->>'id')::uuid AS person,
+                (coalesce(w.details->'to', w.details->'from')->'group'->>'id')::uuid AS holder,
+                coalesce(w.details->'organization'->>'id', w.details->'to'->>'id')::uuid AS other) e",
+        )
+        .bind(self.organization())
+        .bind(kinds)
+        .bind(details)
+        .bind(waits.asked.lose > 0)
+        .bind(waits.asked.plan.is_some())
+        .fetch_one(self.connection())
+        .await?;
+        Ok(is_so)
     }
 
     /// What is shown to whoever is asked, with the hash of all of it.
@@ -2068,7 +2160,8 @@ impl Approvals for Store {
             let waits = tx.approval(id, OffsetDateTime::now_utc()).await?;
             let in_log = match over {
                 Over::Changed => None,
-                Over::DoneAlready | Over::DoneIfInLog => tx.done_in_log(&waits).await?,
+                Over::DoneIfSo if !tx.is_so(&waits).await? => None,
+                Over::DoneAlready | Over::DoneIfSo => tx.done_in_log(&waits).await?,
             };
             sqlx::query(
                 "UPDATE approvals SET outdated_at = now(), request = NULL, done_already = $3,

@@ -1466,6 +1466,11 @@ async fn only_what_is_so_is_called_done_and_nobody_is_named_by_guess() {
     };
     let done = |by: Option<&str>| ("outdated".to_owned(), true, by.map(str::to_owned));
 
+    // Somebody had set both before it was asked for, which says nothing of who did it since.
+    for (minutes, hours) in [(45, 9), (30, 12)] {
+        let set = json!({ "idle_minutes": minutes, "longest_hours": hours });
+        assert_eq!(one.patch(&api("/rules"), &set).await.status, 200);
+    }
     // By two, a part each.
     let rules = json!({ "idle_minutes": 45, "longest_hours": 9 });
     let asked = place
@@ -1516,6 +1521,27 @@ async fn only_what_is_so_is_called_done_and_nobody_is_named_by_guess() {
         assert_eq!(now_is, *then.last().unwrap());
     }
 
+    // Another rule is another one since, and this one is still to be changed. That needs a yes of its own.
+    let read = place.get("/rules", &agent).await;
+    let asked = place
+        .http
+        .patch(format!("{}{}", place.server.base, api("/rules")))
+        .bearer_auth(&agent)
+        .header("if-match", format!("\"{}\"", read["version"]))
+        .json(&json!({ "idle_minutes": 20 }));
+    let asked = asked.send().await.unwrap();
+    let asked = Said {
+        status: asked.status().as_u16(),
+        body: asked.json().await.unwrap(),
+    };
+    let page = answering.get(&asked.page()).await;
+    let set = json!({ "longest_hours": 11 });
+    assert_eq!(one.patch(&api("/rules"), &set).await.status, 200);
+    answering.submit(&asked.page(), sends(&page, "yes")).await;
+    assert_eq!(is(&asked).await, ("outdated".to_owned(), false, None));
+    let now_is = place.get("/rules", &agent).await["idle_minutes"].clone();
+    assert_eq!(now_is, read["idle_minutes"]);
+
     // The same as a file does, by itself.
     let robin = "INSERT INTO people (id, name) VALUES ('00000000-0000-7000-8000-000000000003', 'Robin');
         INSERT INTO memberships (id, organization_id, person_id, name, address)
@@ -1542,6 +1568,24 @@ async fn only_what_is_so_is_called_done_and_nobody_is_named_by_guess() {
     answering.submit(&asked.page(), sends(&page, "yes")).await;
     assert_eq!(is(&asked).await, done(None));
 
+    // Of what goes with somebody who leaves, one ended the invitation and the other the membership.
+    let invited = json!({ "address": "robin@elsewhere.example.com", "role": "member" });
+    let invited = one.post(&api("/invitations"), &invited).await;
+    let invited: Value = serde_json::from_str(&invited.body).unwrap();
+    let invitation = format!("/invitations/{}", invited["id"].as_str().unwrap());
+    let moved = json!({ "address": "robin@elsewhere.example.com" });
+    let person = format!("/people/{robin}");
+    let moved = one.patch(&api(&person), &moved).await;
+    assert_eq!(moved.status, 200, "{}", moved.body);
+    let asked = place.ask(Method::DELETE, &person, None, &agent).await;
+    let page = answering.get(&asked.page()).await;
+    let ended = one.delete(&api(&invitation)).await;
+    assert_eq!(ended.status, 200, "{}", ended.body);
+    let ended = other.delete(&api(&person)).await;
+    assert_eq!(ended.status, 200, "{}", ended.body);
+    answering.submit(&asked.page(), sends(&page, "yes")).await;
+    assert_eq!(is(&asked).await, done(None));
+
     // What is left of it needs nobody's yes, and an agent can do that by itself.
     let elsewhere = json!({ "redirect_addresses": ["https://elsewhere.example.com/back"] });
     let both = json!({ "title": "Handbook", "oidc": elsewhere });
@@ -1559,6 +1603,264 @@ async fn only_what_is_so_is_called_done_and_nobody_is_named_by_guess() {
     assert_eq!(is(&asked).await, ("outdated".to_owned(), false, None));
     let list = answering.get("/approvals").await;
     assert!(list.body.contains("Nothing waits for you"), "{}", list.body);
+}
+
+/// What was done and undone again while it waited is not done, and nobody is told that nothing was left to do.
+#[tokio::test]
+async fn what_was_done_and_undone_is_not_called_done() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    let (org, admin, member) = (place.a.organization, &place.a.admin, &place.a.member);
+    let there = &place.b;
+    place.make_admin(member.membership.as_uuid()).await;
+    let (crowd, grant) = (
+        "00000000-0000-7000-8000-000000000001",
+        "00000000-0000-7000-8000-000000000002",
+    );
+    let robin = "00000000-0000-7000-8000-000000000003";
+    let crowded = format!(
+        "SET session_replication_role = replica;
+        CREATE TEMP TABLE new AS SELECT gen_random_uuid() AS id, 'Person ' || n AS name
+            FROM generate_series(1, 12) AS n UNION SELECT '{robin}', 'Robin';
+        INSERT INTO people (id, name) SELECT id, name FROM new;
+        INSERT INTO memberships (id, organization_id, person_id, name, address)
+            SELECT id, '{org}', id, name, replace(lower(name), ' ', '-') || '@example.com' FROM new;
+        INSERT INTO groups (id, organization_id, name, title) VALUES ('{crowd}', '{org}', 'crowd', 'Crowd');
+        INSERT INTO group_members (organization_id, group_id, membership_id)
+            SELECT '{org}', '{crowd}', id FROM new WHERE name <> 'Robin';
+        DELETE FROM front_checks WHERE organization_id = '{org}'"
+    );
+    place.server.database.run(crowded).await;
+    // Again before each of those that take it from them.
+    let have_it = format!(
+        "SET session_replication_role = replica;
+        DELETE FROM access WHERE group_id = '{crowd}';
+        INSERT INTO access (id, organization_id, app_id, group_id)
+            SELECT '{grant}', '{org}', id, '{crowd}'
+            FROM apps WHERE organization_id = '{org}' AND name = 'wiki'"
+    );
+    let mut by_hand = place.signed_in(member.person).await;
+    let mut answering = place.signed_in(admin.person).await;
+    let mut theirs = place.signed_in(there.admin.person).await;
+
+    let offer = json!({ "to": org.to_string() });
+    let path = "/api/v1/organizations/org-b/apps/wiki/offers";
+    let offered = theirs.post(path, &offer).await;
+    assert_eq!(offered.status, 201, "{}", offered.body);
+    let offered: Value = serde_json::from_str(&offered.body).unwrap();
+    let accept = format!("/offers/{}/accept", offered["id"].as_str().unwrap());
+    let opened = format!(
+        "/apps-from-others/{}",
+        offered["app"]["id"].as_str().unwrap()
+    );
+    let plan = json!({
+        "file": "hallkeep.toml",
+        "text": format!(
+            "[roles]\nadmin = [\"{}\", \"{}\", \"{robin}\"]\n",
+            admin.membership, member.membership
+        ),
+    });
+    let taken = format!("/access/{grant}");
+    let none = Value::Null;
+    let invite = |role: &str| json!({ "address": "new@example.com", "role": role });
+    let front = "/apps/wiki/front-check".to_owned();
+    let at = |host: &str| json!({ "host": host, "proxy_networks": ["10.0.0.0/8"] });
+    // What was asked for, and what is done by hand after it. `last` is what the hand before it made.
+    let cases = [
+        (
+            "given again",
+            (Method::DELETE, taken.clone(), none.clone()),
+            vec![(
+                Method::POST,
+                "/access",
+                json!({ "app": "wiki", "group": "crowd" }),
+            )],
+        ),
+        (
+            "given again with a role",
+            (Method::DELETE, taken, none.clone()),
+            vec![(
+                Method::POST,
+                "/access",
+                json!({ "app": "wiki", "group": "crowd", "role": "editor" }),
+            )],
+        ),
+        (
+            "invited as something else",
+            (Method::POST, "/invitations".to_owned(), invite("admin")),
+            vec![
+                (Method::DELETE, "/invitations/{last}", none.clone()),
+                (Method::POST, "/invitations", invite("auditor")),
+            ],
+        ),
+        (
+            "invited to a group too",
+            (
+                Method::POST,
+                "/invitations".to_owned(),
+                json!({ "address": "another@example.com", "role": "admin" }),
+            ),
+            vec![
+                (Method::DELETE, "/invitations/{last}", none.clone()),
+                (
+                    Method::POST,
+                    "/invitations",
+                    json!({ "address": "another@example.com", "role": "admin", "groups": ["crowd"] }),
+                ),
+            ],
+        ),
+        (
+            "at another host",
+            (Method::POST, front, at("handbook.example.com")),
+            vec![
+                (Method::DELETE, "/apps/wiki/front-check", none.clone()),
+                (
+                    Method::POST,
+                    "/apps/wiki/front-check",
+                    at("pages.example.com"),
+                ),
+            ],
+        ),
+        (
+            "moved to another host",
+            (
+                Method::POST,
+                "/apps/wiki/front-check".to_owned(),
+                at("handbook.example.com"),
+            ),
+            vec![(
+                Method::PATCH,
+                "/apps/wiki/front-check",
+                json!({ "host": "elsewhere.example.com" }),
+            )],
+        ),
+        (
+            "moved and then ended",
+            (
+                Method::PATCH,
+                "/apps/wiki/front-check".to_owned(),
+                json!({ "host": "handbook.example.com" }),
+            ),
+            vec![(Method::DELETE, "/apps/wiki/front-check", none.clone())],
+        ),
+        (
+            "taken in and given up",
+            (Method::POST, accept, json!({})),
+            vec![(Method::DELETE, opened.as_str(), none.clone())],
+        ),
+        (
+            "a plan, of which the rule is another one again",
+            (
+                Method::POST,
+                "/plans".to_owned(),
+                json!({ "file": "rules.toml", "text": "[rules]\nidle_minutes = 45\n" }),
+            ),
+            vec![(Method::PATCH, "/rules", json!({ "idle_minutes": 50 }))],
+        ),
+        (
+            "a plan, of which the role is taken again",
+            (Method::POST, "/plans".to_owned(), plan),
+            vec![(Method::DELETE, "/people/{robin}/roles/admin", none)],
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (name, (method, path, body), undone) in cases {
+        place.server.database.run(have_it.clone()).await;
+        if path.ends_with("front-check") {
+            let without = format!("DELETE FROM front_checks WHERE organization_id = '{org}'");
+            place.server.database.run(without).await;
+        }
+        if method == Method::PATCH {
+            let there = by_hand
+                .post(
+                    "/api/v1/organizations/org-a/apps/wiki/front-check",
+                    &at("first.example.com"),
+                )
+                .await;
+            assert_eq!(there.status, 201, "{}", there.body);
+        }
+        let (path, body) = if path == "/plans" {
+            let made = place.post(&path, body, &agent).await;
+            let id = made.body["id"].as_str();
+            let id = id.unwrap_or_else(|| panic!("{}", made.body));
+            (format!("/plans/{id}/apply"), json!({}))
+        } else {
+            (path, body)
+        };
+        let sent = (!body.is_null()).then(|| body.clone());
+        let asked = place.ask(method.clone(), &path, sent, &agent).await;
+        assert_eq!(asked.status, 202, "{name}: {}", asked.body);
+        let page = answering.get(&asked.page()).await;
+        let mut last = String::new();
+        for (method, path, body) in [(method, path.as_str(), body)].into_iter().chain(undone) {
+            let path = path.replace("{last}", &last).replace("{robin}", robin);
+            let url = format!("/api/v1/organizations/org-a{path}");
+            let done = match method {
+                Method::POST => by_hand.post(&url, &body).await,
+                Method::PATCH => by_hand.patch(&url, &body).await,
+                _ => by_hand.delete(&url).await,
+            };
+            let right = (200..300).contains(&done.status);
+            assert!(right, "{name}, {method} {path}: {}", done.body);
+            let made: Value = serde_json::from_str(&done.body).unwrap_or_default();
+            last = made["id"].as_str().unwrap_or_default().to_owned();
+        }
+        let said = answering.submit(&asked.page(), sends(&page, "yes")).await;
+        let page = answering.get(&asked.page()).await;
+        let id = asked.body["approval"]["id"].as_str().unwrap();
+        let is = place.get(&format!("/approvals/{id}"), &agent).await;
+        let right = said.body.contains("Nothing was done.")
+            && !page.body.contains("done already")
+            && is["state"] == "outdated"
+            && is["done_already"] == false
+            && is["done_by"].is_null();
+        if !right {
+            wrong.push(format!("{name}: {} {is} {}", said.status, said.body));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
+}
+
+/// What a file made has other ids than when it was asked for, and that is no reason to say it is not done.
+#[tokio::test]
+async fn a_file_that_somebody_applied_is_done_with_what_it_made() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    let (admin, member) = (&place.a.admin, &place.a.member);
+    let (first, second) = (admin.membership, member.membership);
+    let text = format!(
+        "[roles]
+        admin = [\"{first}\", \"{second}\"]
+        [groups.friends]
+        title = \"Friends\"
+        members = [\"{second}\"]
+        [apps.lamp]
+        redirect_addresses = [\"https://lamp.example.com/back\"]
+        roles = {{ boss = \"Boss\" }}
+        access = [{{ to = \"{second}\", role = \"boss\" }}]
+        [apps.wiki]
+        access = [{{ to = \"friends\", role = \"editor\" }}]"
+    );
+    let plan = json!({ "file": "main", "text": text, "allow_remove": true });
+    let plan = place.post("/plans", plan, &agent).await;
+    let id = plan.body["id"].as_str();
+    let id = id.unwrap_or_else(|| panic!("{}", plan.body));
+    let apply = format!("/plans/{id}/apply");
+    let asked = place.post(&apply, json!({}), &agent).await;
+    let mut answering = place.signed_in(admin.person).await;
+    let page = answering.get(&asked.page()).await;
+    for made in ["Friends", "with the role"] {
+        assert!(page.body.contains(made), "{made}: {}", page.body);
+    }
+    let url = format!("/api/v1/organizations/org-a{apply}");
+    let mut by_hand = place.signed_in(admin.person).await;
+    let applied = by_hand.post(&url, &json!({})).await;
+    assert_eq!(applied.status, 200, "{}", applied.body);
+    answering.submit(&asked.page(), sends(&page, "yes")).await;
+    let id = asked.body["approval"]["id"].as_str().unwrap();
+    let is = place.get(&format!("/approvals/{id}"), &agent).await;
+    assert_eq!(is["done_already"], true, "{is}");
+    assert_eq!(is["done_by"]["name"], "admin");
 }
 
 /// Many apps that there is little to say of take one line, and the one that has another name comes first.

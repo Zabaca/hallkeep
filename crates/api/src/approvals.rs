@@ -655,16 +655,17 @@ fn for_a_person(problem: &Problem) -> Option<String> {
 }
 
 /// Each says that what was asked for is so already.
-const SO_ALREADY: [Code; 5] = [
+const SO_ALREADY: [Code; 4] = [
     Code::AlreadyHasRole,
     Code::RoleNotHeld,
     Code::AlreadyInGroup,
     Code::NotInGroup,
-    Code::PlanApplied,
 ];
 
-/// Each says that there is something of the kind already, which can be another one than was asked for.
-const SO_IF_IN_LOG: [Code; 5] = [
+/// Each says that there is something of the kind already, which can be another one than was asked for, or that
+/// it was done once, which can be undone since.
+const PERHAPS_SO: [Code; 6] = [
+    Code::PlanApplied,
     Code::AlreadyHasAccess,
     Code::AlreadyInvited,
     Code::AlreadyOpen,
@@ -752,12 +753,12 @@ impl<S: Storage> Approver<S> {
         let over = match (problem.approval.as_deref(), problem.code) {
             (Some(ApprovalFailure::DoneAlready), _) => Over::DoneAlready,
             (_, code) if SO_ALREADY.contains(&code) => Over::DoneAlready,
-            (_, code) if SO_IF_IN_LOG.contains(&code) => Over::DoneIfInLog,
+            (_, code) if PERHAPS_SO.contains(&code) => Over::DoneIfSo,
             // Of what is gone, only its end can be what was asked for.
             (None, code) if code.status() == StatusCode::NOT_FOUND => {
                 let waits = app.storage.approval(by, id, now).await.map_err(failed)?;
                 if waits.asked.events.iter().all(is_over_when_gone) {
-                    Over::DoneIfInLog
+                    Over::DoneIfSo
                 } else {
                     Over::Changed
                 }
