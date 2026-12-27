@@ -7,15 +7,15 @@ use axum::extract::{Query, State};
 use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
-    Attempt, CameFrom, MayTry, PendingRequest, REQUEST_LASTS, REQUESTS_OF_A_BROWSER, RequestId,
-    Try, Visitor,
+    Attempt, CameFrom, MayTry, Outage, PendingRequest, REQUEST_LASTS, REQUESTS_OF_A_BROWSER,
+    RequestId, Try, Visitor,
 };
-use hallkeep_keys::{Cookies, TokenKind};
+use hallkeep_keys::{Cookies, TokenKind, new_reference};
 use serde::{Deserialize, Serialize};
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 use url::Url;
 
-use crate::Storage;
+use crate::{App, Pages, Storage};
 
 const BACK: &str = "/console/_back";
 /// As long as an address gets that the console makes.
@@ -49,29 +49,84 @@ fn set_cookie(response: &mut Response, cookie: &str) {
     }
 }
 
+/// Why there is no request to sign in with.
+enum NotKept {
+    Wait(Duration),
+    Failed(Option<Outage>, Option<String>),
+}
+
+impl NotKept {
+    fn failed(error: impl std::fmt::Display) -> Self {
+        let reference = new_reference().ok();
+        tracing::error!(
+            reference,
+            "where someone was in the console could not be kept: {error}"
+        );
+        Self::Failed(None, reference)
+    }
+
+    fn stored<S: Storage>(error: S::Error) -> Self {
+        let outage = S::outage(&error);
+        match Self::failed(error) {
+            Self::Failed(_, reference) => Self::Failed(outage, reference),
+            wait @ Self::Wait(_) => wait,
+        }
+    }
+}
+
 /// Asks for a sign-in also of someone who is signed in, because the API said that it was not enough.
 ///
 /// What is kept for it, and the cookie it is found by, are as for a request of an app
 /// (`hallkeep_oidc`), and have the same limits.
-pub async fn go<S: Storage>(
-    State(storage): State<S>,
+///
+/// When that cannot be kept, whoever is not signed in begins at the first page. Whoever is signed in is told
+/// why: the sign-in page would send them to the first page, and that one back here.
+pub async fn go<S: Storage, P: Pages>(
+    State(app): State<App<S, P>>,
     from: Option<Extension<CameFrom>>,
     headers: HeaderMap,
     asked: Result<Query<Going>, QueryRejection>,
 ) -> Response {
+    let App { storage, pages } = app;
     let to = asked.ok().and_then(|Query(asked)| asked.to);
-    // The sign-in page has the words for a database that is away and for one that is empty. When too
-    // many wait already, whoever signs in there begins at the first page.
+    // It has the words for a database that is away and for one that is empty.
     let plainly = || Redirect::to("/sign-in").into_response();
     let Ok(Some(installation)) = storage.installation().await else {
         return plainly();
     };
     let issuer = installation.issuer;
     let to = to.and_then(|to| of_the_console(&issuer, &to));
-    let now = OffsetDateTime::now_utc();
     let from = from.map(|Extension(from)| from);
     let session = Cookies::of(&issuer).read(sent(&headers), TokenKind::Session);
     let session = session.map(|cookie| *cookie.hash().as_bytes());
+    let begun = begin(&storage, &issuer, &headers, from, session, to).await;
+    let why = match begun {
+        Ok(response) => return response,
+        Err(why) => why,
+    };
+    let is_in = match session {
+        Some(cookie) => storage.session(cookie, OffsetDateTime::now_utc()).await,
+        None => Ok(None),
+    };
+    match (is_in, why) {
+        (Ok(None) | Err(_), _) => plainly(),
+        (Ok(Some(_)), NotKept::Wait(wait)) => pages.too_many_tries(wait, &headers),
+        (Ok(Some(_)), NotKept::Failed(outage, reference)) => {
+            pages.failed(outage, reference, &headers)
+        }
+    }
+}
+
+/// Keeps where they were for this browser, and sends them to the sign-in page with it.
+async fn begin<S: Storage>(
+    storage: &S,
+    issuer: &str,
+    headers: &HeaderMap,
+    from: Option<CameFrom>,
+    session: Option<[u8; 32]>,
+    to: Option<String>,
+) -> Result<Response, NotKept> {
+    let now = OffsetDateTime::now_utc();
     let attempt = Attempt {
         what: Try::SignInBegun,
         about: None,
@@ -79,22 +134,19 @@ pub async fn go<S: Storage>(
         at: None,
         session,
     };
-    let Ok(MayTry::Now) = storage.may_try(attempt, now).await else {
-        return plainly();
-    };
-    let Ok(kept_for) = Cookies::of(&issuer).keep_for(sent(&headers)) else {
-        return plainly();
-    };
+    let may_try = storage.may_try(attempt, now).await;
+    if let MayTry::After(wait) = may_try.map_err(NotKept::stored::<S>)? {
+        return Err(NotKept::Wait(wait));
+    }
+    let kept_for = Cookies::of(issuer).keep_for(sent(headers));
+    let kept_for = kept_for.map_err(NotKept::failed)?;
     let kept = Kept {
         to: to.unwrap_or_else(|| "/console".to_owned()),
-    };
-    let Ok(data) = serde_json::to_string(&kept) else {
-        return plainly();
     };
     let request = PendingRequest {
         app: None,
         continue_at: BACK.to_owned(),
-        data,
+        data: serde_json::to_string(&kept).map_err(NotKept::failed)?,
     };
     let person = match session {
         Some(cookie) => storage.session(cookie, now).await,
@@ -107,28 +159,22 @@ pub async fn go<S: Storage>(
         // Without knowing it they are one of those who are not signed in.
         person: person.ok().flatten().map(|session| session.person),
     };
-    let request = match storage.keep_request(visitor, &request, now).await {
-        Ok(request) => request,
-        Err(error) => {
-            tracing::error!("where someone was in the console could not be kept: {error}");
-            return plainly();
-        }
-    };
-    let to = format!("{issuer}/sign-in?request={request}");
-    let mut response = Redirect::to(&to).into_response();
+    let request = storage.keep_request(visitor, &request, now).await;
+    let request = request.map_err(NotKept::stored::<S>)?;
+    let mut response = Redirect::to(&format!("{issuer}/sign-in?request={request}")).into_response();
     for cookie in kept_for.set(request.as_uuid(), REQUEST_LASTS, REQUESTS_OF_A_BROWSER) {
         set_cookie(&mut response, &cookie);
     }
-    response
+    Ok(response)
 }
 
 /// Where they were, when this browser is the one that left from there.
-pub async fn back<S: Storage>(
-    State(storage): State<S>,
+pub async fn back<S: Storage, P: Pages>(
+    State(app): State<App<S, P>>,
     headers: HeaderMap,
     asked: Result<Query<Returning>, QueryRejection>,
 ) -> Response {
-    match was_at(&storage, &headers, asked.ok()).await {
+    match was_at(&app.storage, &headers, asked.ok()).await {
         Some((to, cookie)) => {
             let mut response = Redirect::to(&to).into_response();
             set_cookie(&mut response, &cookie);

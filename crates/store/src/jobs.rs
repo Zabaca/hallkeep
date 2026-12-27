@@ -177,10 +177,14 @@ impl Jobs for Store {
         .await
     }
 
-    async fn take_letters(&self, most: usize, now: OffsetDateTime) -> Result<Vec<Job>> {
-        let most = i64::try_from(most).unwrap_or(i64::MAX);
+    async fn take_letters(
+        &self,
+        new: usize,
+        again: usize,
+        now: OffsetDateTime,
+    ) -> Result<Vec<Job>> {
         self.system(System::Jobs, |mut tx| async move {
-            let rows = tx.take_in_turn(most, now).await?;
+            let rows = tx.take_in_turn(new, again, now).await?;
             let line = |name: &str| {
                 let kind = name.split(' ').next().unwrap_or_default().to_owned();
                 Some(Line {
@@ -188,6 +192,7 @@ impl Jobs for Store {
                     share: format!("{kind} "),
                     kind,
                     is_failing: false,
+                    is_our_mail: true,
                 })
             };
             let jobs = tx.read_jobs(&rows, line, now).await?;
@@ -398,12 +403,16 @@ impl Tx<System> {
                     ORDER BY j.line LIMIT 1)
                 FROM lines WHERE lines.line IS NOT NULL)
             SELECT lines.line, first.kind, first.share, first.next_at, s.line IS NOT NULL AS failing,
+                first.kind = 'send_mail' OR first.kind = 'tell_who_waits' AND NOT EXISTS (
+                    SELECT FROM mail_settings m WHERE m.organization_id = first.organization_id)
+                    AS is_our_mail,
                 first.tried = 0 AND coalesce(s.new_at > $1, false) AS is_last_try
             FROM lines
             CROSS JOIN LATERAL (
                 SELECT due.* FROM (VALUES (0), (1)) AS own (tried)
                 CROSS JOIN LATERAL (
-                    SELECT j.kind, j.share, j.next_at, j.tried, j.created_at FROM jobs j
+                    SELECT j.kind, j.share, j.organization_id, j.next_at, j.tried, j.created_at
+                    FROM jobs j
                     WHERE j.done_at IS NULL AND j.line = lines.line AND j.tried = own.tried
                         AND j.next_at <= $1
                     ORDER BY j.next_at, j.id LIMIT 1) due
@@ -425,6 +434,7 @@ impl Tx<System> {
                     kind: row.try_get("kind")?,
                     share: row.try_get("share")?,
                     is_failing: row.try_get("failing")?,
+                    is_our_mail: row.try_get("is_our_mail")?,
                 },
                 since: row.try_get("next_at")?,
                 is_last_try: row.try_get("is_last_try")?,
@@ -496,7 +506,12 @@ impl Tx<System> {
     }
 
     /// Takes so many letters that anybody can ask for: see [`Jobs::take_letters`].
-    async fn take_in_turn(&mut self, most: i64, now: OffsetDateTime) -> Result<Vec<PgRow>> {
+    async fn take_in_turn(
+        &mut self,
+        new: usize,
+        again: usize,
+        now: OffsetDateTime,
+    ) -> Result<Vec<PgRow>> {
         self.follow_indexes().await?;
         self.give_turns(now).await?;
         // A copy of an older version takes them by their line, so one with a turn can be on its way.
@@ -504,17 +519,21 @@ impl Tx<System> {
             "UPDATE jobs SET attempts = attempts + 1, next_at = $1 + $3, turn = NULL
             WHERE id = ANY (ARRAY(
                 SELECT j.id FROM jobs j
-                WHERE {WAITING_LETTER} AND j.turn IS NOT NULL AND j.next_at <= $1
-                ORDER BY j.tried, j.turn, j.next_at, j.id LIMIT $2 FOR NO KEY UPDATE SKIP LOCKED))
+                WHERE {WAITING_LETTER} AND j.turn IS NOT NULL AND j.tried = $4 AND j.next_at <= $1
+                ORDER BY j.turn, j.next_at, j.id LIMIT $2 FOR NO KEY UPDATE SKIP LOCKED))
             RETURNING id, organization_id, person_id, kind, app_id, data, sealed, attempts,
                 refusals, unsure, created_at, line"
         );
-        let rows = sqlx::query(AssertSqlSafe(sql))
-            .bind(now)
-            .bind(most)
-            .bind(TAKEN_FOR)
-            .fetch_all(self.connection())
-            .await?;
+        let mut rows = Vec::new();
+        for (tried, most) in [(0_i32, new), (1, new.saturating_add(again))] {
+            let left = most.saturating_sub(rows.len());
+            let taken = sqlx::query(AssertSqlSafe(sql.clone()))
+                .bind(now)
+                .bind(i64::try_from(left).unwrap_or(i64::MAX))
+                .bind(TAKEN_FOR)
+                .bind(tried);
+            rows.extend(taken.fetch_all(self.connection()).await?);
+        }
         // One that nobody answered the last time is being tried, so that its next pause is longer.
         let lines = rows.iter().map(|row| row.try_get("line"));
         let lines = lines.collect::<Result<Vec<String>, _>>()?;
@@ -1865,21 +1884,21 @@ mod tests {
         // Nothing else takes them.
         assert!(store.take_jobs(&nothing(), now()).await.unwrap().is_empty());
 
-        let first = store.take_letters(4, now()).await.unwrap();
+        let first = store.take_letters(4, 0, now()).await.unwrap();
         let expected = [flood[0], second[0], third[0], flood[1]];
         assert_eq!(ids(&first), BTreeSet::from(expected));
-        let next = store.take_letters(4, now()).await.unwrap();
+        let next = store.take_letters(4, 0, now()).await.unwrap();
         let expected = [flood[2], second[1], flood[3], flood[4]];
         assert_eq!(ids(&next), BTreeSet::from(expected));
         // Whoever is there has all the places.
-        let rest = store.take_letters(10, now()).await.unwrap();
+        let rest = store.take_letters(10, 0, now()).await.unwrap();
         assert_eq!(ids(&rest), flood[5..15].iter().copied().collect());
     }
 
     /// In which second a letter is taken, when so many are taken in each.
     async fn second_of(store: &Store, own: JobId, most: usize) -> usize {
         for second in 1..=100 {
-            if ids(&store.take_letters(most, now()).await.unwrap()).contains(&own) {
+            if ids(&store.take_letters(most, 0, now()).await.unwrap()).contains(&own) {
                 return second;
             }
         }
@@ -1927,7 +1946,7 @@ mod tests {
             for network in 0..6 {
                 ask_from(store, network, 1).await;
             }
-            let taken = ids(&store.take_letters(2, now()).await.unwrap());
+            let taken = ids(&store.take_letters(2, 0, now()).await.unwrap());
             own.retain(|one| !taken.contains(one));
             // Seven networks, two letters a second: a round is over in four.
             assert!(second < 5 + 4 || own.len() < 2, "second {second}");
@@ -1957,14 +1976,14 @@ mod tests {
             ask_from(store, network, 10).await;
         }
         let own = ask_from(store, 200, 1).await[0];
-        for job in store.take_letters(31, now()).await.unwrap() {
+        for job in store.take_letters(31, 0, now()).await.unwrap() {
             let failed = store.job_failed(&job, Met::Refusal, "Why.", now()).await;
             assert!(failed.unwrap().unwrap().again_at.is_some());
         }
         let later = now() + Duration::hours(1);
         let mut taken = BTreeSet::new();
         for _ in 0..2 {
-            taken.extend(ids(&store.take_letters(2, later).await.unwrap()));
+            taken.extend(ids(&store.take_letters(2, 0, later).await.unwrap()));
         }
         assert!(taken.contains(&own));
     }
@@ -1976,14 +1995,14 @@ mod tests {
         let fixture = Fixture::create().await;
         let store = &fixture.store;
         let failed = ask_from(store, 1, 2).await;
-        for job in store.take_letters(2, now()).await.unwrap() {
+        for job in store.take_letters(2, 0, now()).await.unwrap() {
             let again = store.job_failed(&job, Met::Silence, "Why.", now()).await;
             let again = again.unwrap().unwrap().again_at.unwrap();
             assert!(is_at(again, now() + Duration::seconds(10)) || again > now());
         }
         let later = now() + Duration::hours(1);
         let new = ask_from(store, 2, 3).await;
-        let taken = store.take_letters(4, later).await.unwrap();
+        let taken = store.take_letters(4, 0, later).await.unwrap();
         assert_eq!(
             ids(&taken).intersection(&new.into_iter().collect()).count(),
             3
@@ -1996,6 +2015,73 @@ mod tests {
         );
     }
 
+    /// They have places of their own while new ones never end, and take none from those.
+    #[tokio::test]
+    async fn letters_that_failed_go_out_while_others_never_end() {
+        let fixture = Fixture::create().await;
+        let store = &fixture.store;
+        let failed: BTreeSet<_> = ask_from(store, 1, 3).await.into_iter().collect();
+        for job in store.take_letters(3, 0, now()).await.unwrap() {
+            let again = store.job_failed(&job, Met::Doubt, "Why.", now()).await;
+            assert!(again.unwrap().unwrap().again_at.is_some());
+        }
+        let new: BTreeSet<_> = ask_from(store, 2, 30).await.into_iter().collect();
+        let mut left = failed.len();
+        // As many new ones go whether a letter that failed waits or none does.
+        for (at, again) in [
+            (now(), 0),
+            (now() + Duration::MINUTE, 2),
+            (now() + Duration::MINUTE, 1),
+        ] {
+            let taken = ids(&store.take_letters(5, 2, at).await.unwrap());
+            assert_eq!(taken.intersection(&new).count(), 5);
+            assert_eq!(taken.intersection(&failed).count(), again);
+            left -= again;
+        }
+        assert_eq!(left, 0);
+    }
+
+    /// Which letters count among those that the mail server of the installation takes at once.
+    #[tokio::test]
+    async fn a_line_says_whether_it_goes_through_our_mail_server() {
+        let fixture = Fixture::create().await;
+        let (a, b) = (fixture.a.organization, fixture.b.organization);
+        fixture
+            .database
+            .run("DELETE FROM mail_settings; DELETE FROM jobs")
+            .await;
+        let own = format!(
+            "INSERT INTO mail_settings (organization_id, host, port, sender)
+            VALUES ('{}', 'mail.example.com', 587, 'login@example.com')",
+            b.as_uuid()
+        );
+        fixture.database.run(own).await;
+        let admin = MembershipId::new();
+        for own in [a, b] {
+            for work in [
+                Work::SendMail,
+                Work::SendOwnMail,
+                Work::TellWhoWaits { admin },
+            ] {
+                let key = format!("{work:?}");
+                queue(&fixture, own, &new(own, None, &key, work))
+                    .await
+                    .unwrap();
+            }
+        }
+        let jobs = fixture.store.take_jobs(&nothing(), now()).await.unwrap();
+        let ours = |of: OrganizationId| -> BTreeSet<_> {
+            let own = jobs
+                .iter()
+                .filter(|job| job.whose == Whose::Organization(of));
+            let own = own.filter(|job| job.line.is_our_mail);
+            own.map(|job| job.line.kind.as_str()).collect()
+        };
+        assert_eq!(jobs.len(), 6);
+        assert_eq!(ours(a), BTreeSet::from(["send_mail", "tell_who_waits"]));
+        assert_eq!(ours(b), BTreeSet::from(["send_mail"]));
+    }
+
     #[tokio::test]
     async fn a_letter_waits_longer_each_time_that_nobody_answers() {
         let fixture = Fixture::create().await;
@@ -2003,20 +2089,20 @@ mod tests {
         ask_from(store, 1, 1).await;
         let mut at = now();
         for pause in [10, 30, 90] {
-            let job = store.take_letters(1, at).await.unwrap().remove(0);
+            let job = store.take_letters(1, 0, at).await.unwrap().remove(0);
             let failed = store.job_failed(&job, Met::Silence, "Why.", at).await;
             let again = at + Duration::seconds(pause);
             assert!(is_at(failed.unwrap().unwrap().again_at.unwrap(), again));
             let early = again - Duration::SECOND;
-            assert!(store.take_letters(1, early).await.unwrap().is_empty());
+            assert!(store.take_letters(1, 0, early).await.unwrap().is_empty());
             at = again;
         }
-        let job = store.take_letters(1, at).await.unwrap().remove(0);
+        let job = store.take_letters(1, 0, at).await.unwrap().remove(0);
         store.letters_done(&[job], &[], at).await.unwrap();
         let left = "SELECT count(*) FROM silent_lines WHERE line LIKE 'send_recovery%'";
         assert_eq!(fixture.database.value(left).await, "0");
         let later = at + Duration::DAY;
-        assert!(store.take_letters(1, later).await.unwrap().is_empty());
+        assert!(store.take_letters(1, 0, later).await.unwrap().is_empty());
     }
 
     /// Several copies of the program take at the same moment. None gets what another has, and none goes
@@ -2027,8 +2113,10 @@ mod tests {
         let store = &fixture.store;
         ask_from(store, 1, 40).await;
         for _ in 0..3 {
-            let (one, other) =
-                tokio::join!(store.take_letters(5, now()), store.take_letters(5, now()));
+            let (one, other) = tokio::join!(
+                store.take_letters(5, 0, now()),
+                store.take_letters(5, 0, now())
+            );
             let (one, other) = (ids(&one.unwrap()), ids(&other.unwrap()));
             assert_eq!((one.len(), other.len()), (5, 5));
             assert!(one.is_disjoint(&other));
@@ -2041,9 +2129,9 @@ mod tests {
         let fixture = Fixture::create().await;
         let store = &fixture.store;
         ask_from(store, 1, 2).await;
-        let first = store.take_letters(2, now()).await.unwrap();
+        let first = store.take_letters(2, 0, now()).await.unwrap();
         let later = now() + Duration::minutes(3);
-        assert_eq!(store.take_letters(1, later).await.unwrap().len(), 1);
+        assert_eq!(store.take_letters(1, 0, later).await.unwrap().len(), 1);
         store.letters_done(&first, &[], later).await.unwrap();
         let open = "SELECT count(*) FROM jobs WHERE done_at IS NULL AND kind = 'send_recovery'";
         assert_eq!(fixture.database.value(open).await, "1");
@@ -2064,7 +2152,7 @@ mod tests {
             assert!(
                 fixture
                     .store
-                    .take_letters(0, now())
+                    .take_letters(0, 0, now())
                     .await
                     .unwrap()
                     .is_empty()
@@ -2076,7 +2164,12 @@ mod tests {
             ask_from(&fixture.store, 1, 10).await;
             let before = fixture.rows_read("jobs").await;
             assert_eq!(
-                fixture.store.take_letters(25, now()).await.unwrap().len(),
+                fixture
+                    .store
+                    .take_letters(25, 0, now())
+                    .await
+                    .unwrap()
+                    .len(),
                 25
             );
             let read = fixture.rows_read("jobs").await - before;
