@@ -149,7 +149,7 @@ mod tests {
     use crate::error::Error;
     use crate::manage::tests::{agent, inside};
     use crate::scope::System;
-    use crate::testing::{Fixture, Member, Side};
+    use crate::testing::{Fixture, Member, Side, until};
 
     fn now() -> OffsetDateTime {
         OffsetDateTime::now_utc()
@@ -1030,17 +1030,23 @@ mod tests {
             fixture.database.run(fill).await;
             // It also opens the store anew, whose connections then tell of what they do.
             let read = fixture.all_read().await;
+            let people = weighed(&fixture, &fixture.a, &change).await.people;
+            let read = fixture.all_read().await - read;
             let statements = Statements::default();
-            let people = {
-                let _counts = tracing::subscriber::set_default(statements.clone());
-                weighed(&fixture, &fixture.a, &change).await.people
-            };
-            let statements = statements.0.load(Ordering::Relaxed);
-            found.push((people, statements, fixture.all_read().await - read));
+            let _counts = tracing::subscriber::set_default(statements.clone());
+            // Whether anybody listens is remembered for the whole program, and another test may have it
+            // remembered just now that nobody does.
+            until("a statement is told of", async || {
+                tracing::callsite::rebuild_interest_cache();
+                weighed(&fixture, &fixture.a, &change).await;
+                statements.0.swap(0, Ordering::Relaxed) > 0
+            })
+            .await;
+            weighed(&fixture, &fixture.a, &change).await;
+            found.push((people, statements.0.load(Ordering::Relaxed), read));
         }
         let ((few, before, read), (many, after, read_more)) = (found[0], found[1]);
         assert_eq!((few, many), (203, 803));
-        assert!(before > 0, "Postgres tells of no statement");
         assert_eq!(after, before);
         let each = (read_more - read) / 600;
         assert!(each <= 25, "{each} for each person");
@@ -1052,29 +1058,38 @@ mod tests {
     async fn five_thousand_people_are_weighed_soon() {
         let fixture = Fixture::create().await;
         let a = &fixture.a;
+        let change = RulesChange {
+            second_step: Some(true),
+            ..RulesChange::default()
+        };
+        fixture.database.run("ANALYZE").await;
+        // From the sixth time on a connection keeps the way it goes about it, which is made for a few people
+        // and would read all of a table for each. There is more than one connection.
+        for _ in 0..40 {
+            weighed(&fixture, a, &change).await;
+        }
+        // No temporary table, since the schema that comes with the first one makes Postgres forget it.
         let fill = format!(
-            "ANALYZE;
-            CREATE TEMP TABLE new AS SELECT gen_random_uuid() AS id, gen_random_uuid() AS session, n
+            "CREATE TABLE public.new AS SELECT gen_random_uuid() AS id, gen_random_uuid() AS session, n
                 FROM generate_series(1, 5000) n;
-            INSERT INTO people (id, name) SELECT id, 'Robin ' || n FROM new;
+            INSERT INTO people (id, name) SELECT id, 'Robin ' || n FROM public.new;
             INSERT INTO person_emails (id, person_id, address, verified_at)
-                SELECT gen_random_uuid(), id, 'robin' || n || '@example.com', now() FROM new;
+                SELECT gen_random_uuid(), id, 'robin' || n || '@example.com', now() FROM public.new;
             INSERT INTO memberships (id, organization_id, person_id, name, address, created_at)
                 SELECT gen_random_uuid(), '{}', id, 'Robin ' || n, 'robin' || n || '@example.com',
-                    now() - interval '30 days' FROM new;
-            INSERT INTO passwords (person_id, hash) SELECT id, 'not a hash' FROM new;
+                    now() - interval '30 days' FROM public.new;
+            INSERT INTO passwords (person_id, hash) SELECT id, 'not a hash' FROM public.new;
+            INSERT INTO second_steps (id, person_id, kind, code_hash)
+                SELECT gen_random_uuid(), id, 'recovery_code', pg_catalog.sha256(id::text::bytea)
+                FROM public.new, generate_series(1, 10);
             INSERT INTO passkeys (id, person_id, passkey_domain, credential_id, credential, name)
                 SELECT gen_random_uuid(), id, 'login.example.com', id::text::bytea, '{{}}', 'laptop'
-                FROM new WHERE n % 2 = 0",
+                FROM public.new WHERE n % 2 = 0",
             a.organization
         );
         fixture.database.run(fill).await;
         let rules = "UPDATE organizations SET rules = '{\"second_step\": false}'";
         fixture.database.run(rules).await;
-        let change = RulesChange {
-            second_step: Some(true),
-            ..RulesChange::default()
-        };
         let begun = Instant::now();
         let touches = weighed(&fixture, a, &change).await;
         let took = begun.elapsed();
