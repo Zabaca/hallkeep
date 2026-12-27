@@ -75,7 +75,7 @@ enum Command {
         organization: Option<String>,
     },
     /// Say that an email address is the person's who gave it or is shown with it, because you know it. Apps
-    /// are told only an address that is known to be theirs, by a letter or by your word. It counts in every
+    /// are told only an address that is known to be theirs, by a letter, a code or your word. It counts in every
     /// organization, so only whoever runs Hallkeep can say it, and one that only an organization shows
     /// counts only for somebody who belongs to no other. Without --yes it says whose it would be and where
     /// the address comes from, and changes nothing.
@@ -88,7 +88,8 @@ enum Command {
         /// You know that the address belongs to that person
         #[arg(long)]
         yes: bool,
-        /// Say that it does not count as anybody's any more, whether you vouched for it or a letter showed it
+        /// Say that it does not count as anybody's any more, whether you vouched for it or a letter
+        /// showed it, and sign them out everywhere
         #[arg(long, conflicts_with_all = ["yes", "organization"])]
         take_back: bool,
         /// Answer in JSON, for programs. An error is JSON too, on standard error

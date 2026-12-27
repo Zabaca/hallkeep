@@ -1350,6 +1350,55 @@ async fn whatever_is_ended_closes_the_app_at_the_next_request() {
     }
 }
 
+/// Refusal R22, for an app that knows nothing of signing in.
+#[tokio::test]
+async fn a_password_alone_opens_no_app_where_two_steps_are_asked_for() {
+    let server = Server::start().await;
+    let (mut here, _) = server.set_up().await;
+    let wiki = Api::of(&server).guard("wiki").await;
+    let run = async |sql| server.database.run(sql).await;
+    run("UPDATE organizations SET rules = '{\"methods\": [\"password\"], \"second_step\": false}'")
+        .await;
+    run("UPDATE session_proofs SET passkey_id = NULL, method = 'password'").await;
+    let cookie = wiki.signed_in(&server, &mut here).await;
+    assert_eq!(wiki.status(&server, &cookie).await, 200);
+    run("UPDATE organizations SET rules = '{\"methods\": [\"password\"], \"second_step\": true}'")
+        .await;
+    // One who is in is out, and nobody gets in who shows no more than that.
+    for sent in [vec![OPENS], vec![OPENS, ("cookie", cookie.as_str())]] {
+        let page = wiki.asked(&server, Way::Caddy, "/", &sent).await;
+        let asks = wiki
+            .browser(&server)
+            .get(&wiki.onward(&page))
+            .await
+            .onward();
+        let to = here.get(&asks).await.onward();
+        assert!(
+            to.starts_with("/sign-in?") || to.starts_with("/no-access?"),
+            "{to}"
+        );
+    }
+    assert_eq!(wiki.status(&server, &cookie).await, 401);
+    // With the second step it opens.
+    run(
+        "INSERT INTO session_proofs (id, session_id, person_id, method, proven_at)
+        SELECT gen_random_uuid(), session_id, person_id, 'totp', proven_at FROM session_proofs",
+    )
+    .await;
+    let cookie = wiki.signed_in(&server, &mut here).await;
+    assert_eq!(wiki.status(&server, &cookie).await, 200);
+    // A password that is replaced is taken out of what was shown, and what is left opens nothing.
+    run("DELETE FROM session_proofs WHERE method = 'password'").await;
+    let page = wiki.asked(&server, Way::Caddy, "/", &[OPENS]).await;
+    let asks = wiki
+        .browser(&server)
+        .get(&wiki.onward(&page))
+        .await
+        .onward();
+    let to = here.get(&asks).await.onward();
+    assert!(to.starts_with("/sign-in?"), "{to}");
+}
+
 /// The list is for people to change, and what the front check needs is not in it.
 #[tokio::test]
 async fn whatever_becomes_of_the_list_of_addresses_the_front_check_goes_on() {

@@ -1,0 +1,20 @@
+{% extends "door.html" %}
+{% block script %}{% endblock %}
+{% block title %}Set up a second step{% endblock %}
+{% block question %}Set up a second step{% endblock %}
+{% block more %}<p class="lede">An app on your phone shows six digits that change all the time. You type them after your password or your code by email. A passkey needs none.</p>{% if has_one %}<p class="lede">The one you have goes on working until this one does.</p>{% endif %}{% endblock %}
+{% block note %}<a href="{{ frame.issuer }}/ways-in">Back to how you sign in</a>{% endblock %}
+{% block answer %}
+<form method="post" action="{{ frame.issuer }}/ways-in/second-step">
+<input type="hidden" name="form" value="{{ frame.form }}"><input type="hidden" name="id" value="{{ id }}">{% include "going.html" %}
+{% include "wrong.html" %}
+<p>Point the app's camera at this picture. Any authenticator app works, and so do most password managers.</p>
+<svg class="qr" viewBox="0 0 {{ side }} {{ side }}" role="img" aria-label="A picture for your authenticator app. The key below does the same."><rect width="{{ side }}" height="{{ side }}" fill="#fff"/><path d="{{ outline }}" fill="#000"/></svg>
+<details class="other">
+<summary>I cannot use the picture</summary>
+<p>Type this key in the app, and choose "time based" if it asks: <code class="secret">{{ to_type }}</code></p>
+</details>
+<div class="f"><label for="code">The six digits it shows now</label><input class="in digits" id="code" name="code" inputmode="numeric" autocomplete="one-time-code" required></div>
+<button class="b yes">Turn it on</button>
+</form>
+{% endblock %}

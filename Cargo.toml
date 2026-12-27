@@ -88,6 +88,7 @@ tower-service = "0.3.3"
 tower-http = { version = "0.7.1", features = ["catch-panic", "limit", "set-header", "timeout", "trace"] }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter", "json"] }
+unicode-normalization = "0.1.24"
 url = { version = "2.5.9", features = ["serde"] }
 utoipa = { version = "6.0.0", features = ["uuid"] }
 uuid = { version = "1.30.0", features = ["serde", "v7"] }
@@ -119,6 +120,18 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# Hashing takes as long in a test as it does for people, or a test of how long it takes says nothing.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
+[profile.dev.package.bcrypt]
+opt-level = 3
+[profile.dev.package.blowfish]
+opt-level = 3
+[profile.dev.package.aws-lc-sys]
+opt-level = 3
 
 # Unwinding is what keeps one bad request from ending the program. `main.rs` refuses to compile
 # without it.

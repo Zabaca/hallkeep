@@ -1,13 +1,18 @@
 //! What each page shows. The words are in `templates/`.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use askama::Template;
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
-use hallkeep_core::Home;
+use hallkeep_core::{Has, Home, Method, Next, OwnKey, OwnMeans, RecoveryNeeds, SetUp, ToShow};
+use time::{OffsetDateTime, UtcOffset};
 
 use crate::assets;
+use crate::means::in_form;
 use crate::problem::{Problem, protect};
 use crate::setup::Fields;
+use crate::sign_in::Asked;
 use crate::site::Here;
 
 /// What every page has.
@@ -34,7 +39,7 @@ impl Frame {
         }
     }
 
-    /// For the page that answers [`Lost`](crate::steps::Lost).
+    /// For the page that answers a [`Posted`](crate::steps::Posted) form whose button needed it.
     pub fn without_script(here: &Here) -> Self {
         Self {
             script_lost: true,
@@ -48,6 +53,13 @@ pub fn show(page: &impl Template) -> Result<Response, Problem> {
     Ok(Html(page).into_response())
 }
 
+/// A page that says what was wrong with what it was sent.
+pub fn show_as(status: StatusCode, page: &impl Template) -> Result<Response, Problem> {
+    let mut response = show(page)?;
+    *response.status_mut() = status;
+    Ok(response)
+}
+
 #[derive(Template)]
 #[template(path = "setup.html")]
 pub struct SetupPage {
@@ -56,12 +68,108 @@ pub struct SetupPage {
     pub typed: Fields,
 }
 
+/// What a form was refused for, above its fields.
+pub struct Wrong {
+    pub title: &'static str,
+    pub detail: &'static str,
+    pub reference: Option<String>,
+}
+
+/// Asks somebody for the address to send a link to.
+#[derive(Template)]
+#[template(path = "ask_recovery.html")]
+pub struct AskRecoveryPage {
+    pub frame: Frame,
+    pub asked: Asked,
+    pub address: String,
+    pub sends_mail: bool,
+    pub wrong: Option<&'static str>,
+}
+
+#[derive(Template)]
+#[template(path = "recovery_asked.html")]
+pub struct RecoveryAskedPage {
+    pub frame: Frame,
+}
+
+/// The keys for agents that go back to someone who recovers.
+pub struct KeysShown {
+    pub count: usize,
+    /// The agents that have them, each once.
+    pub agents: Vec<String>,
+}
+
+impl KeysShown {
+    /// So many names are read in one sentence. More are behind a click.
+    const FEW: usize = 5;
+
+    pub fn of(keys: &[OwnKey]) -> Self {
+        let places: BTreeSet<_> = keys.iter().map(|key| &key.place).collect();
+        let mut counted = BTreeMap::new();
+        for key in keys {
+            *counted.entry((&key.agent, &key.place)).or_insert(0) += 1;
+        }
+        let name = |((agent, place), count): ((&String, &String), i32)| {
+            let mut name = agent.clone();
+            if places.len() > 1 {
+                name += &format!(" at {place}");
+            }
+            if count > 1 {
+                name += &format!(" ({count} keys)");
+            }
+            name
+        };
+        Self {
+            count: keys.len(),
+            agents: counted.into_iter().map(name).collect(),
+        }
+    }
+
+    pub fn are_few(&self) -> bool {
+        self.agents.len() <= Self::FEW
+    }
+
+    pub fn said(&self) -> String {
+        match self.count {
+            1 => "1 key for an agent was made in your name".to_owned(),
+            count => format!("{count} keys for agents were made in your name"),
+        }
+    }
+}
+
 #[derive(Template)]
 #[template(path = "recover.html")]
 pub struct RecoverPage {
     pub frame: Frame,
     pub link: String,
     pub name: String,
+    /// What has to be shown beside the link before anything is set up.
+    pub needs: Option<RecoveryNeeds>,
+    pub keys: KeysShown,
+    /// What they chose, on a page that lost its script.
+    pub old: Option<bool>,
+    pub takes_password: bool,
+    /// The organizations that will take a passkey too.
+    pub opens: Vec<String>,
+    pub wrong: Option<Wrong>,
+}
+
+#[derive(Template)]
+#[template(path = "recover_password.html")]
+pub struct RecoverPasswordPage {
+    pub frame: Frame,
+    pub link: String,
+    /// What they type the password with. A browser keeps the two together.
+    pub address: String,
+    /// Whether the second step they have goes, since they did not show it.
+    pub loses_step: bool,
+    /// Whether they have a password, which this one takes the place of.
+    pub had_password: bool,
+    pub keys: KeysShown,
+    /// Whether what they had is to go on working, as far as they have said.
+    pub old: Option<bool>,
+    pub wrong: Option<&'static str>,
+    pub wrong_old: Option<&'static str>,
 }
 
 #[derive(Template)]
@@ -70,24 +178,225 @@ pub struct SignInPage {
     pub frame: Frame,
     /// The title of the app they are on their way to.
     pub app: Option<String>,
-    pub request: Option<String>,
-    pub through: Option<String>,
+    pub asked: Asked,
     pub signed_out: bool,
+    /// Whether they are signed in, and it was not enough.
+    pub is_in: bool,
+    pub takes_password: bool,
+    pub takes_code: bool,
+}
+
+#[derive(Template)]
+#[template(path = "password.html")]
+pub struct PasswordPage {
+    pub frame: Frame,
+    pub asked: Asked,
+    pub address: String,
+    pub wrong_address: Option<&'static str>,
+    pub wrong: Option<Wrong>,
+}
+
+#[derive(Template)]
+#[template(path = "ask_code.html")]
+pub struct AskCodePage {
+    pub frame: Frame,
+    pub asked: Asked,
+    pub address: String,
+    pub wrong: Option<&'static str>,
+}
+
+/// Asks for the six digits of a letter.
+#[derive(Template)]
+#[template(path = "code.html")]
+pub struct CodePage {
+    pub frame: Frame,
+    pub asked: Asked,
+    pub send_to: String,
+    /// Where another code is asked for. None on the way to showing that an address is theirs.
+    pub again: Option<String>,
+    pub wrong: Option<Wrong>,
+}
+
+#[derive(Template)]
+#[template(path = "second_step.html")]
+pub struct SecondStepPage {
+    pub frame: Frame,
+    pub asked: Asked,
+    pub send_to: String,
+    pub wrong: Option<Wrong>,
 }
 
 #[derive(Template)]
 #[template(path = "passkey.html")]
 pub struct PasskeyPage {
     pub frame: Frame,
+    pub asked: Asked,
     /// As it was typed, if it was.
     pub name: String,
+}
+
+#[derive(Template)]
+#[template(path = "set_password.html")]
+pub struct SetPasswordPage {
+    pub frame: Frame,
+    pub asked: Asked,
+    pub address: String,
+    pub has_one: bool,
+    pub wrong: Option<&'static str>,
+}
+
+#[derive(Template)]
+#[template(path = "set_second_step.html")]
+pub struct SetSecondStepPage {
+    pub frame: Frame,
+    pub asked: Asked,
+    /// Which secret the page shows.
+    pub id: String,
+    /// The dark squares of the picture, as the outline of a path.
+    pub outline: String,
+    pub side: i32,
+    /// The secret, for whoever cannot use the picture.
+    pub to_type: String,
+    pub has_one: bool,
+    pub wrong: Option<Wrong>,
+}
+
+/// The only time that recovery codes are shown.
+#[derive(Template)]
+#[template(path = "recovery_codes.html")]
+pub struct RecoveryCodesPage {
+    pub frame: Frame,
+    pub codes: Vec<String>,
+    /// Whether the second step was set up with them.
+    pub is_new_step: bool,
+    pub next: String,
+}
+
+/// In place of that page, when it is loaded again.
+#[derive(Template)]
+#[template(path = "codes_were_shown.html")]
+pub struct CodesWereShownPage {
+    pub frame: Frame,
+    /// The codes that new ones would take the place of.
+    pub replaces: String,
+    pub next: String,
+}
+
+#[derive(Template)]
+#[template(path = "ways_in.html")]
+pub struct WaysInPage {
+    pub frame: Frame,
+    pub asked: Asked,
+    /// What they have just done.
+    pub said: Option<&'static str>,
+    /// The day on which someone came back as them, when that was lately.
+    pub recovered: Option<String>,
+    pub takes_password: bool,
+    pub takes_step: bool,
+    pub sends_mail: bool,
+    pub means: OwnMeans,
+}
+
+impl WaysInPage {
+    /// Which organizations take this, where not all of them do.
+    fn taken(&self, method: Method) -> Option<String> {
+        let (by, not_by) = self.means.taken_by(method)?;
+        let not_by = listed(&not_by);
+        Some(if by.is_empty() {
+            format!("Not taken by {not_by}.")
+        } else {
+            format!("Taken by {}, but not by {not_by}.", listed(&by))
+        })
+    }
+
+    /// What organizations ask for that did not before, once this is all they have.
+    fn asked_then(&self, left: Has) -> Vec<String> {
+        let asks = self.means.asks_then(&left);
+        let sentence = |(title, what)| {
+            let what = match what {
+                SetUp::Passkey => "set up a passkey",
+                SetUp::Password => "set up a password",
+                SetUp::SecondStep => "set up a second step",
+                SetUp::Address => "show that your address is yours",
+            };
+            format!("{title} then asks you to {what} before it lets you in.")
+        };
+        asks.into_iter().map(sentence).collect()
+    }
+
+    fn without_a_passkey(&self) -> Vec<String> {
+        let has = self.means.has;
+        self.asked_then(Has {
+            passkeys: has.passkeys.saturating_sub(1),
+            ..has
+        })
+    }
+
+    fn without_password(&self) -> Vec<String> {
+        self.asked_then(Has {
+            password_since: None,
+            ..self.means.has
+        })
+    }
+
+    fn without_second_step(&self) -> Vec<String> {
+        self.asked_then(Has {
+            second_step: false,
+            ..self.means.has
+        })
+    }
+
+    fn replaces(&self) -> String {
+        in_form(self.means.codes_made_at)
+    }
+
+    fn title(&self) -> String {
+        let has = &self.means.has;
+        let password = has.password_since.is_some() && has.address;
+        match has.passkeys + usize::from(password) {
+            0 => "How you sign in".to_owned(),
+            1 => "You have one way to sign in".to_owned(),
+            count => format!(
+                "You have {} ways to sign in",
+                in_words(count).to_lowercase()
+            ),
+        }
+    }
 }
 
 #[derive(Template)]
 #[template(path = "apps.html")]
 pub struct AppsPage {
     pub frame: Frame,
+    /// The day on which someone came back as them, when that was lately.
+    pub recovered: Option<String>,
+    pub sends_mail: bool,
     pub home: Home,
+}
+
+/// Such as "25 December 2026", by the clock of Greenwich.
+pub fn day(at: &OffsetDateTime) -> String {
+    let at = at.to_offset(UtcOffset::UTC);
+    format!("{} {} {}", at.day(), at.month(), at.year())
+}
+
+/// Such as "Northwind Dental, Lakeside Vet and Harbor Books".
+fn listed<T: AsRef<str>>(names: &[T]) -> String {
+    let names: Vec<_> = names.iter().map(AsRef::as_ref).collect();
+    match names.as_slice() {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [most @ .., last] => format!("{} and {last}", most.join(", ")),
+    }
+}
+
+fn in_words(count: usize) -> String {
+    const WORDS: [&str; 13] = [
+        "No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten",
+        "Eleven", "Twelve",
+    ];
+    let word = WORDS.get(count);
+    word.map_or_else(|| count.to_string(), |word| (*word).to_owned())
 }
 
 #[derive(Template)]
@@ -97,6 +406,8 @@ pub struct NoAccessPage {
     pub name: String,
     pub app: String,
     pub why: NoAccess,
+    /// What the app will not be told, once it opens.
+    pub to_show: Option<ToShow>,
     pub request: String,
     pub reference: String,
 }
@@ -133,28 +444,32 @@ impl ChoosePage {
 
 /// What a person is told of [`hallkeep_core::Reason`]. Theirs to know is what to do, and not which
 /// organization has or does not have them.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum NoAccess {
     NotGiven,
     AppOff,
+    /// Something of theirs opens it, on the page that this leads to.
+    Next(Next, String),
     AnotherProof,
 }
 
 impl AppsPage {
     fn title(&self) -> String {
-        const WORDS: [&str; 13] = [
-            "No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten",
-            "Eleven", "Twelve",
-        ];
         let count = self.home.apps.len();
-        let number = WORDS
-            .get(count)
-            .map_or_else(|| count.to_string(), |word| (*word).to_owned());
+        let number = in_words(count);
         match count {
             0 => "No apps are open to you yet".to_owned(),
             1 => format!("{number} app is open to you"),
             _ => format!("{number} apps are open to you"),
         }
+    }
+
+    /// Each address once, whichever organizations show it.
+    fn to_show(&self) -> Vec<&ToShow> {
+        let mut seen = BTreeSet::new();
+        let all = self.home.to_show.iter();
+        all.filter(|one| seen.insert(one.address.to_ascii_lowercase()))
+            .collect()
     }
 
     /// Such as "owner of Northwind Dental and member of Southwind Dental".
@@ -179,9 +494,19 @@ fn letter(title: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::{HomeApp, HomePlace, Role};
+    use hallkeep_core::{HomeApp, HomePlace, OrganizationId, OwnPlace, Role, Rules, RulesRow};
 
     use super::*;
+
+    fn frame() -> Frame {
+        Frame {
+            assets: "",
+            issuer: String::new(),
+            place: String::new(),
+            form: String::new(),
+            script_lost: false,
+        }
+    }
 
     fn page(apps: usize, places: &[(&str, Role)]) -> AppsPage {
         let place = |(organization, role): &(&str, Role)| HomePlace {
@@ -193,14 +518,12 @@ mod tests {
             launch_address: None,
         };
         AppsPage {
-            frame: Frame {
-                assets: "",
-                issuer: String::new(),
-                place: String::new(),
-                form: String::new(),
-                script_lost: false,
-            },
+            frame: frame(),
+            recovered: None,
+            sends_mail: false,
             home: Home {
+                recovered_at: None,
+                to_show: vec![],
                 name: "Robin".to_owned(),
                 places: places.iter().map(place).collect(),
                 apps: vec![app; apps],
@@ -236,7 +559,123 @@ mod tests {
                 assert!(inside.contains(trouble), "{path:?}");
             }
         }
-        assert_eq!(found, 6);
+        assert_eq!(found, 7);
+    }
+
+    #[test]
+    fn keys_are_told_by_who_has_them_and_where_that_differs() {
+        let key = |(agent, place): &(&str, &str)| OwnKey {
+            agent: (*agent).to_owned(),
+            place: (*place).to_owned(),
+        };
+        let shown = |keys: &[(&str, &str)]| {
+            let keys = KeysShown::of(&keys.iter().map(key).collect::<Vec<_>>());
+            (keys.count, keys.agents.join(", "))
+        };
+        let one = [("deploy", "A")];
+        assert_eq!(shown(&one), (1, "deploy".to_owned()));
+        let of_one_place = [("deploy", "A"), ("backup", "A"), ("deploy", "A")];
+        let said = "backup, deploy (2 keys)".to_owned();
+        assert_eq!(shown(&of_one_place), (3, said));
+        let of_two = [("deploy", "A"), ("deploy", "B"), ("deploy", "B")];
+        let said = "deploy at A, deploy at B (2 keys)".to_owned();
+        assert_eq!(shown(&of_two), (3, said));
+        // Five names are read in one sentence, and six are behind a click.
+        let six = ["a", "b", "c", "d", "e", "f"].map(|agent| key(&(agent, "A")));
+        assert!(KeysShown::of(&six[..5]).are_few());
+        assert!(!KeysShown::of(&six).are_few());
+    }
+
+    fn ways_in(has: Has, places: &[(&str, &Rules)]) -> WaysInPage {
+        let own = |(title, rules): &(&str, &Rules)| OwnPlace {
+            title: (*title).to_owned(),
+            rules: (*rules).clone(),
+        };
+        let row = |(_, rules): &(&str, &Rules)| RulesRow {
+            organization: OrganizationId::new(),
+            rules: (*rules).clone(),
+        };
+        WaysInPage {
+            frame: frame(),
+            asked: Asked::default(),
+            said: None,
+            recovered: None,
+            takes_password: true,
+            takes_step: true,
+            sends_mail: true,
+            means: OwnMeans {
+                name: "Robin".to_owned(),
+                has,
+                passkeys: vec![],
+                addresses: vec![],
+                belongs_to: places.iter().map(row).collect(),
+                places: places.iter().map(own).collect(),
+                codes_made_at: None,
+                recovered_at: None,
+            },
+        }
+    }
+
+    #[test]
+    fn the_ways_to_sign_in_are_counted_in_words() {
+        for (passkeys, has_password, address, title) in [
+            (0, false, true, "How you sign in"),
+            // Without an address there is nothing to type it with.
+            (0, true, false, "How you sign in"),
+            (0, true, true, "You have one way to sign in"),
+            (1, false, false, "You have one way to sign in"),
+            (1, true, true, "You have two ways to sign in"),
+            (2, true, true, "You have three ways to sign in"),
+        ] {
+            let has = Has {
+                passkeys,
+                password_since: has_password.then_some(OffsetDateTime::UNIX_EPOCH),
+                address,
+                ..Has::default()
+            };
+            assert_eq!(ways_in(has, &[]).title(), title, "{has:?}");
+        }
+    }
+
+    /// Before something is removed they read which organization then asks for what.
+    #[test]
+    fn what_is_asked_for_afterwards_is_said_beside_each_button() {
+        let all = Has {
+            passkeys: 1,
+            password_since: Some(OffsetDateTime::UNIX_EPOCH),
+            second_step: true,
+            recovery_codes: 3,
+            address: true,
+            gets_codes: true,
+            to_show: false,
+        };
+        let rules = |methods: &[Method], second_step| {
+            let mut rules = Rules::default();
+            rules.methods = methods.iter().copied().collect();
+            rules.second_step = second_step;
+            rules
+        };
+        let usual = Rules::default();
+        let (keys, words, codes) = (
+            rules(&[Method::Passkey], false),
+            rules(&[Method::Password], false),
+            rules(&[Method::EmailCode], true),
+        );
+        let places = [("A", &usual), ("B", &keys), ("C", &words), ("D", &codes)];
+        let page = ways_in(all, &places);
+        let asks = |title: &str, what: &str| {
+            vec![format!(
+                "{title} then asks you to set up a {what} before it lets you in."
+            )]
+        };
+        assert_eq!(page.without_a_passkey(), asks("B", "passkey"));
+        assert_eq!(page.without_password(), asks("C", "password"));
+        assert_eq!(page.without_second_step(), asks("D", "second step"));
+        let nothing: Vec<String> = Vec::new();
+        let page = ways_in(all, &places[..1]);
+        assert_eq!(page.without_a_passkey(), nothing);
+        assert_eq!(page.without_password(), nothing);
+        assert_eq!(page.without_second_step(), nothing);
     }
 
     #[test]
@@ -250,6 +689,14 @@ mod tests {
         ] {
             assert_eq!(page(count, &[]).title(), title);
         }
+    }
+
+    #[test]
+    fn a_day_reads_as_people_write_it() {
+        let at = OffsetDateTime::UNIX_EPOCH;
+        assert_eq!(day(&at), "1 January 1970");
+        let west = UtcOffset::from_hms(-9, 0, 0).unwrap();
+        assert_eq!(day(&at.to_offset(west)), "1 January 1970");
     }
 
     #[test]

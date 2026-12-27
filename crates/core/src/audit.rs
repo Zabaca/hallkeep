@@ -305,6 +305,12 @@ pub enum Event {
     SecondStepRemoved,
     /// The ones before stopped working.
     RecoveryCodesMade,
+    /// Those that were left stopped working, and no others took their place.
+    RecoveryCodesRemoved {
+        why: CodesGone,
+    },
+    /// They joined another organization, so every session of theirs ended but the one they did it in.
+    SignedOutElsewhere,
     /// Whoever started it does not see the link.
     RecoveryStarted {
         member: Named<MembershipId>,
@@ -337,10 +343,14 @@ pub enum Event {
     AddressVouched {
         member: Named<MembershipId>,
     },
-    /// The address does not count as theirs any more. Whoever runs the machine said so, or Hallkeep did when
-    /// they joined another organization and had never given it.
+    /// The address does not count as theirs any more. Whoever runs the machine said so.
     AddressTakenBack {
         member: Named<MembershipId>,
+    },
+    /// They said when they joined another organization that it is not theirs. Only an organization that shows
+    /// it of them is told, and not why they said so.
+    AddressGivenUp {
+        address: String,
     },
     MailSettingsChanged {
         changes: Vec<Change>,
@@ -436,6 +446,18 @@ pub enum Event {
     AgentEnded {
         agent: Named<AgentId>,
     },
+}
+
+/// Why somebody's recovery codes stopped working.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CodesGone {
+    /// They removed the second step that the codes stand in for.
+    StepRemoved,
+    /// They came back by a recovery, and who else has the codes is not known.
+    Recovered,
+    /// They joined another organization and did not say that the codes are theirs.
+    Joined,
 }
 
 /// What an app was answered whose request was wrong. Only its own log has it otherwise.
@@ -535,9 +557,12 @@ impl Event {
             | Self::PasswordRemoved
             | Self::SecondStepRemoved
             | Self::RecoveryCodesMade
+            | Self::RecoveryCodesRemoved { .. }
+            | Self::SignedOutElsewhere
             // 13
             | Self::InvitationEnded { .. }
             | Self::AddressTakenBack { .. }
+            | Self::AddressGivenUp { .. }
             | Self::MailSettingsRemoved
             // 14
             | Self::SignInRulesChanged { .. }
@@ -645,6 +670,8 @@ impl Event {
         "second_step_set",
         "second_step_removed",
         "recovery_codes_made",
+        "recovery_codes_removed",
+        "signed_out_elsewhere",
         "recovery_started",
         "recovered",
         // 13
@@ -654,6 +681,7 @@ impl Event {
         "member_changed",
         "address_vouched",
         "address_taken_back",
+        "address_given_up",
         "mail_settings_changed",
         "mail_settings_removed",
         // 14
@@ -767,6 +795,24 @@ mod tests {
                     why: SignInRefusal::PasskeyFailed,
                 },
                 json!({ "kind": "sign_in_refused", "why": "passkey_failed" }),
+            ),
+            (
+                Event::SignInRefused {
+                    why: SignInRefusal::PasswordWrong,
+                },
+                json!({ "kind": "sign_in_refused", "why": "password_wrong" }),
+            ),
+            (
+                Event::SignInRefused {
+                    why: SignInRefusal::EmailCodeWrong,
+                },
+                json!({ "kind": "sign_in_refused", "why": "email_code_wrong" }),
+            ),
+            (
+                Event::SignInRefused {
+                    why: SignInRefusal::SecondStepWrong,
+                },
+                json!({ "kind": "sign_in_refused", "why": "second_step_wrong" }),
             ),
             (
                 Event::SignInRefused {
@@ -1060,6 +1106,16 @@ mod tests {
                 json!({ "kind": "recovery_codes_made" }),
             ),
             (
+                Event::RecoveryCodesRemoved {
+                    why: CodesGone::Joined,
+                },
+                json!({ "kind": "recovery_codes_removed", "why": "joined" }),
+            ),
+            (
+                Event::SignedOutElsewhere,
+                json!({ "kind": "signed_out_elsewhere" }),
+            ),
+            (
                 Event::RecoveryStarted {
                     member: member.clone(),
                 },
@@ -1111,6 +1167,12 @@ mod tests {
                     member: member.clone(),
                 },
                 json!({ "kind": "address_taken_back", "member": robin }),
+            ),
+            (
+                Event::AddressGivenUp {
+                    address: "robin@example.com".to_owned(),
+                },
+                json!({ "kind": "address_given_up", "address": "robin@example.com" }),
             ),
             (
                 Event::MailSettingsChanged { changes: changes() },
@@ -1294,6 +1356,9 @@ mod tests {
             ("password_removed", json!({})),
             ("second_step_removed", json!({})),
             ("recovery_codes_made", json!({})),
+            ("recovery_codes_removed", json!({ "why": "recovered" })),
+            ("signed_out_elsewhere", json!({})),
+            ("address_given_up", json!({ "address": "a@example.com" })),
             (
                 "invitation_ended",
                 json!({ "invitation": id, "address": "a@example.com" }),

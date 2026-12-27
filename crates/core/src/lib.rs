@@ -122,7 +122,8 @@ pub use access::{
     decide_trying, decide_while_there, judge_opening,
 };
 pub use audit::{
-    Actor, Change, Entry, EntryActor, EntryFilter, Event, Named, RequestFault, ToldApp, Word,
+    Actor, Change, CodesGone, Entry, EntryActor, EntryFilter, Event, Named, RequestFault, ToldApp,
+    Word,
 };
 pub use id::*;
 pub use manage::{
@@ -141,12 +142,12 @@ pub use roles::{
 };
 pub use rules::{Rules, RulesFault};
 pub use session::{
-    AppSessionRow, Method, ProofRow, Proven, RulesRow, SecondStep, SeenRow, Session, SessionRow,
-    Sessions, SignedInBy, ToSignOut, session_ends_at,
+    AppSessionRow, JustShown, MeansVersion, Method, ProofRow, Proven, RulesRow, SecondStep,
+    SeenRow, Session, SessionRow, Sessions, SignedInBy, ToSignOut, session_ends_at,
 };
 pub use signin::{
     Home, HomeApp, HomePlace, Installation, LINK_LASTS, NewInstallation, NewPasskey, SignInRefusal,
-    SignIns,
+    SignIns, ToShow,
 };
 
 pub use approvals::*;
