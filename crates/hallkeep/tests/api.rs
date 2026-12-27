@@ -2450,9 +2450,10 @@ async fn everyone_is_told_who_they_are_and_what_they_may_do() {
         let places = me(&console).await["organizations"].clone();
         [0, 1].map(|n| places[n]["address_is_verified"].as_bool().unwrap())
     };
-    let shows = async |side: &Side, address: &str| {
+    let shows = async |side: &Side, address: &str, is_said: bool| {
         let sql = format!(
-            "UPDATE memberships SET address = '{address}' WHERE id = '{}'",
+            "SET session_replication_role = replica;
+            UPDATE memberships SET address = '{address}', address_said = {is_said} WHERE id = '{}'",
             side.shared.membership
         );
         api.fixture.database.run(sql).await;
@@ -2464,9 +2465,12 @@ async fn everyone_is_told_who_they_are_and_what_they_may_do() {
             (gen_random_uuid(), '{person}', 'typed@example.com', NULL)"
     );
     api.fixture.database.run(known).await;
-    shows(a, "mine@example.com").await;
-    shows(b, "typed@example.com").await;
+    shows(a, "mine@example.com", true).await;
+    shows(b, "typed@example.com", true).await;
     assert_eq!(verified().await, [true, false]);
+    // Nor of one that they have not said to be theirs: whoever runs an outside login can come in as them.
+    shows(a, "mine@example.com", false).await;
+    assert_eq!(verified().await, [false, false]);
     // One that is verified for somebody else.
     let theirs = format!(
         "INSERT INTO person_emails (id, person_id, address, verified_at) VALUES
@@ -2474,8 +2478,8 @@ async fn everyone_is_told_who_they_are_and_what_they_may_do() {
         a.admin.person.as_uuid()
     );
     api.fixture.database.run(theirs).await;
-    shows(a, "theirs@example.com").await;
-    shows(b, "mine@example.com").await;
+    shows(a, "theirs@example.com", true).await;
+    shows(b, "mine@example.com", true).await;
     assert_eq!(verified().await, [false, true]);
 
     // One passkey and nothing else: without its device they are out. A password is another way.
@@ -4267,6 +4271,12 @@ async fn the_password_of_a_mail_server_is_never_shown_or_sent_elsewhere() {
             "security",
         ),
         (json!({ "login": "other" }), "request_wrong", "login"),
+        // Whoever answers an agent would read it without the mark, and it would be kept with it.
+        (
+            json!({ "login": "hall\u{200b}keep", "password": "b" }),
+            "request_wrong",
+            "login",
+        ),
         (
             json!({ "login": null, "password": "b" }),
             "request_wrong",

@@ -198,7 +198,8 @@ impl SamlApps for Store {
             if new.another_account {
                 tx.say_another_account(id).await?;
             }
-            tx.tell_shared_id(by, app, &new.connection, &[]).await?;
+            tx.tell_shared_id(by, app, &new.connection, None, &[])
+                .await?;
             tx.begin_saml(by, key, now).await?;
             let app = tx.saml_app(&Ref::Id(id)).await?;
             Ok((tx, Made::Now(app)))
@@ -237,7 +238,8 @@ impl SamlApps for Store {
                 return Ok((tx, was));
             }
             tx.count_app_change(id).await?;
-            tx.tell_shared_id(by, was.app, &becomes, &over).await?;
+            let had = Some(was.connection.id.as_str());
+            tx.tell_shared_id(by, was.app, &becomes, had, &over).await?;
             let is = tx.saml_app(&Ref::Id(id)).await?;
             Ok((tx, is))
         })
@@ -596,7 +598,7 @@ impl Tx<AsPerson> {
         now: OffsetDateTime,
     ) -> Result<(Self, SamlOpened)> {
         let (person, owner) = (granted.person(), granted.app_owner());
-        if !self.holds_session(granted).await? {
+        if self.holds_session(granted).await?.is_none() {
             return Ok((self, SamlOpened::SessionOver));
         }
         self.create_subject(owner).await?;
@@ -805,7 +807,9 @@ mod tests {
     /// One in which each organization shows of its people the address that is theirs.
     pub(super) async fn shown() -> Fixture {
         let fixture = Fixture::create().await;
-        let show = "UPDATE memberships m SET address = e.address FROM person_emails e
+        // As if they had joined with it: nobody but the person says so otherwise.
+        let show = "SET session_replication_role = replica;
+            UPDATE memberships m SET address = e.address, address_said = true FROM person_emails e
             WHERE e.person_id = m.person_id;
             DELETE FROM saml_person_ids";
         fixture.database.run(show).await;
@@ -1548,6 +1552,11 @@ mod tests {
             .database
             .run("UPDATE person_emails SET verified_at = now()")
             .await;
+        // Nor is one that they have shown and not said to this organization to be theirs. Both are told alike.
+        let member = me.membership;
+        let unsaid = "UPDATE memberships SET address_said = false WHERE id = ";
+        fixture.database.run(format!("{unsaid}'{member}'")).await;
+        assert_eq!(open(BEGUN_HERE).await, SamlOpened::NoAddress);
 
         let one = granted(store, a.app, me).await;
         fixture.database.run("DELETE FROM saml_connections").await;

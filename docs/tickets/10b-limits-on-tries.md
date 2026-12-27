@@ -157,3 +157,15 @@ The version as committed differs from the one in the table in how the wait is co
 - The walk through what a stranger can ask does not see a question in the scope of a person or an organization whose id was made up. There is none today.
 - When an app's wrong requests are over the limit of the log, the reference that the visitor is shown has no entry.
 - Whoever can read the database can find out by trying which IPv4 address a count is for: the hash has no secret in it. Counts go with the upkeep once they are over.
+
+**The way to go when a real mail server takes few connections**
+
+Not built, and thought through on paper only. What there is today is in ticket 12 (`mail/at_once.rs`): each copy finds out from its own letters how many connections the server takes. Until somebody meets the limits of that, `HALLKEEP_LETTERS_AT_ONCE` stays a number for each copy, and whoever runs several divides what the mail server allows by the number of copies. This takes its place then:
+
+1. *Hallkeep measures by its own clock, not from letters.* Shortly after the start, and then once an hour with a shift by chance, one copy opens connections one after another (connect, sign in, name a sender, take it back, no letter) until the first is refused. It counts how many it held, closes them, and keeps the number in the database. Only this ever asks the server for more than it takes. Nothing that a stranger asks for begins, moves or prevents it. A 421 or 432 to a letter changes only when that letter is tried again, and a letter for nobody makes no connection.
+2. *One number for all copies together.* If each copy used the whole number, a letter would be turned away again, and that tells. Letters get their turns under one lock already (`TURNS_LOCK` in `store`). There it is written down how many got one in the last two seconds, for somebody or for nobody. It cannot be read from `next_at`, which a failed try changes. Letters to admins are shared out in the same way. `HALLKEEP_LETTERS_AT_ONCE` then means all copies together, and the guide has to say that it changed.
+3. *No letters while it measures,* about 3 seconds in an hour, for all copies, set in the same row. Otherwise its connections would have letters turned away, and letters on their way would make the number too small.
+4. *Before the first number two letters go at once.* A measurement that fails keeps the last number. The next comes after 1, 2, 4 minutes and so on up to an hour, by the same clock, each with one login, so a wrong login is not tried without end.
+5. *What is borne:* a server that takes only one or two connections; one that says no only at the recipient or later; one that needs more than two seconds for a letter; one that other programs use too; and one that begins to take fewer in the middle of an hour, until the next measurement.
+
+Why this closes it: no letter asks the server for more than it takes, so nothing that happens to a letter depends on who is known. In the cases of 5 it still can.

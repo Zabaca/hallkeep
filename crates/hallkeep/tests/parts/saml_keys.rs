@@ -30,7 +30,7 @@ pub const PART: Part = Part {
                 "answers_to": ["https://wiki.example.com/saml"], "attributes": ["role=groups"],
                 "others": [{ "id": "{id}", "name": "wiki-2", "title": "Second wiki", "now": "there",
                     "people": 2, "attributes": [], "addresses": ["https://wiki.example.com/2"],
-                    "account": "same" }] }"#,
+                    "account": "same", "saml_id": "https://wiki.example.com" }] }"#,
         ),
     ],
     ..Part::NONE

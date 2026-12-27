@@ -313,8 +313,9 @@ mod tests {
     async fn alike(fixture: &Fixture, one: &Member, other: &Member, address: &str) {
         let sql = format!(
             "DROP INDEX IF EXISTS person_emails_verified_key;
+            SET session_replication_role = replica;
             UPDATE person_emails SET address = '{address}' WHERE person_id IN ('{0}', '{1}');
-            UPDATE memberships SET address = '{address}' WHERE person_id IN ('{0}', '{1}')",
+            UPDATE memberships SET address = '{address}', address_said = true WHERE person_id IN ('{0}', '{1}')",
             one.person.as_uuid(),
             other.person.as_uuid()
         );

@@ -111,7 +111,8 @@ const Naming = ({ person, read }: { person: Person; read: Read<Person> }) => {
       </SavingForm>
       {note !== undefined && (
         <p role="status">
-          {note.detail} {!noServer && note.fix.includes("/ways-in") ? text.waysIn : text.noServer}
+          {note.detail}{" "}
+          {noServer || note.fix.includes("hallkeep vouch") ? text.noServer : text.asked}
         </p>
       )}
     </>

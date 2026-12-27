@@ -241,9 +241,9 @@ pub struct Details {
     #[schema(nullable = false)]
     scopes: Option<Vec<String>>,
     /// What it was told of their address, when it asked for that: `told`, `not_shown` when they have not shown
-    /// that the one they have here is theirs, or `not_said`. An address that was changed after they joined, and
-    /// one in an entry of an older version, is `not_said` whether it was told or not: else whoever may change it
-    /// could learn here which addresses somebody has elsewhere.
+    /// that the one they have here is theirs, or `not_said` when they have not said here that it is, whether or not they
+    /// have shown it elsewhere: else whoever may write it could learn which addresses somebody has. An entry of an
+    /// older version is `not_said` whatever the app was told.
     #[schema(nullable = false, example = "told")]
     email: Option<String>,
     /// How the person had signed in, as the app is told: `passkey`, `password`, `email_code`,
@@ -322,15 +322,16 @@ pub struct Details {
     /// Whether somebody of another organization is called so too, whom nobody here can see.
     #[schema(nullable = false)]
     elsewhere: Option<bool>,
-    /// What an app calls itself, when others have or had that id too, where it has people sent after signing in,
-    /// and what it is told of them, as `name=source`.
+    /// What an app calls itself that can be taken for another, where it has people sent after signing in, and
+    /// what it is told of them, as `name=source`.
     #[schema(nullable = false, example = "https://wiki.example.com")]
     saml_id: Option<String>,
     #[schema(nullable = false)]
     answers_to: Option<Vec<String>>,
     #[schema(nullable = false, example = json!(["role=groups"]))]
     attributes: Option<Vec<String>>,
-    /// Those others. To the real app they are the same one as this.
+    /// Those others: they have or had the same id, which to the real app is the same app, or one of the
+    /// addresses. This app itself is among them when it got another id than the one that it had people under.
     #[schema(nullable = false)]
     others: Option<Vec<AppBefore>>,
 }
@@ -344,13 +345,16 @@ pub struct AppBefore {
     /// `there`, `another_id` when it calls itself something else by now, or `removed`.
     #[schema(example = "there")]
     now: String,
+    /// The id of which the rest is said. It can have another one by now.
+    saml_id: String,
     /// How many people it was told a name of.
     people: u32,
     /// What it was told last while it had the id, and every address where it took answers then.
     attributes: Vec<String>,
     addresses: Vec<String>,
     /// `same` when its names count for the app too, `another` when a person said that the two are two accounts
-    /// with people of their own, or `same_again` when that is over because one of them got another address.
+    /// with people of their own, `same_again` when that is over because one of them got another address, or
+    /// `another_id` when its id is another one, so that only an address is the same.
     #[schema(example = "same")]
     account: String,
 }
@@ -723,16 +727,29 @@ pub fn did(event: &Event) -> String {
         Event::SamlIdShared {
             app: one, others, ..
         } => {
-            let each = others.iter().map(|other| {
+            let each = others.iter().filter(|other| other.app.id != one.id);
+            let each = each.map(|other| {
                 let other_account = match other.account {
                     SamlAccount::Same => "",
                     SamlAccount::Another => ", as another account there",
                     SamlAccount::SameAgain => ", no longer as another account there",
+                    SamlAccount::AnotherId => ", which has another id",
                 };
                 app(&other.app) + other_account
             });
-            let each = each.collect::<Vec<_>>().join(" and ");
-            format!("set up {} with the id of {each}", app(one))
+            let each: Vec<_> = each.collect();
+            if each.is_empty() {
+                format!(
+                    "gave {} another id than the one that it had people under",
+                    app(one)
+                )
+            } else {
+                format!(
+                    "set up {}, which can be taken for {}",
+                    app(one),
+                    each.join(" and ")
+                )
+            }
         }
         // 10b
         Event::TriesRefused {

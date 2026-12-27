@@ -1553,6 +1553,7 @@ mod tests {
                 now: crate::SamlAppNow::Removed,
                 people,
                 attributes: Vec::new(),
+                saml_id: "https://wiki.example.com".to_owned(),
                 addresses: Vec::new(),
                 account: crate::SamlAccount::Same,
             }],

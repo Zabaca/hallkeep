@@ -543,8 +543,8 @@ pub enum Event {
         /// It was somebody's of another organization too, whom nobody here can see.
         elsewhere: bool,
     },
-    /// An app was added or changed whose id others have or had, so to the real app it is the same as those. It
-    /// says how it is set up now, since an entry that an app was added does not.
+    /// An app was added or changed that can be taken for others: see [`SamlAppBefore`]. It says how it is set up
+    /// now, since an entry that an app was added does not.
     SamlIdShared {
         app: Mention<AppId>,
         saml_id: String,
@@ -563,9 +563,9 @@ pub enum EmailTold {
     Told,
     /// None, since they have not shown that the address which the organization has for them is theirs.
     NotShown,
-    /// The organization shows another address than the one they joined with. Whether the app was told that one
-    /// says whether they have shown it, and so of any address that an admin writes whether they have it
-    /// elsewhere (ADR 0002). Also of every entry that was written before there was this.
+    /// None, since they have not said here that the address which the organization has for them is theirs. If it
+    /// said whether they have shown it, an admin could write one after the other and learn which they have
+    /// elsewhere (ADR 0002). Entries from before there was this say it too, whatever the app was told.
     NotSaid,
 }
 
@@ -1577,6 +1577,7 @@ mod tests {
                         now: crate::SamlAppNow::AnotherId,
                         people: 2,
                         attributes: Vec::new(),
+                        saml_id: "https://wiki.example.com".to_owned(),
                         addresses: Vec::new(),
                         account: crate::SamlAccount::Same,
                     }],
@@ -1587,6 +1588,7 @@ mod tests {
                     "others": [{
                         "id": wiki["id"], "name": wiki["name"], "title": wiki["title"],
                         "now": "another_id", "people": 2, "attributes": [], "addresses": [], "account": "same",
+                        "saml_id": "https://wiki.example.com",
                     }],
                 }),
             ),

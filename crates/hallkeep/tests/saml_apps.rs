@@ -20,9 +20,11 @@ async fn somebody_who_had_to_sign_in_first_comes_to_the_app_that_sent_them() {
     let fixture = Fixture::create().await;
     let (store, a, now) = (&fixture.store, &fixture.a, OffsetDateTime::now_utc());
     let me = &a.member;
-    // The organization shows the address that is theirs.
-    let show = "UPDATE memberships m SET address = e.address FROM person_emails e
-        WHERE e.person_id = m.person_id; DELETE FROM saml_connections; DELETE FROM saml_keys";
+    // The organization shows the address that is theirs, as if they had joined with it.
+    let show = "DELETE FROM saml_connections; DELETE FROM saml_keys;
+        SET session_replication_role = replica;
+        UPDATE memberships m SET address = e.address, address_said = true FROM person_emails e
+        WHERE e.person_id = m.person_id";
     fixture.database.run(show).await;
     let ring = KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap();
     let by = Acting::operator(a.organization);

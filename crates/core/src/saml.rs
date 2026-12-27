@@ -316,12 +316,16 @@ pub struct NewSamlApp {
     pub another_account: bool,
 }
 
-/// An app that has or had the id of another one. To the real app both are the same.
+/// An app that somebody could take another one for: one that has or had its id, which to the real app is the
+/// same one, or that has or had one of its addresses with another id. Also what an app was itself until it got
+/// another id, when it was told of people by then.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SamlAppBefore {
     #[serde(flatten)]
     pub app: Mention<AppId>,
     pub now: SamlAppNow,
+    /// The id that it had, or has, of which the rest is said.
+    pub saml_id: String,
     /// How many people it was told a name of.
     pub people: u32,
     /// What it was told last of people beside that, while it had the id, each as `name=source`.
@@ -341,6 +345,9 @@ pub enum SamlAccount {
     Another,
     /// A person had said so, and one of the two gets an address of which it was not said.
     SameAgain,
+    /// Nobody's of the other one, since the two have two ids. Only an app that does not look at whom an answer
+    /// is for takes the one for the other.
+    AnotherId,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -443,7 +450,8 @@ pub enum SamlOpened {
     SentAgain,
     /// The app does not use SAML any more, or not at this address.
     AddressGone,
-    /// They are to be called by their address, and have not shown that they have one.
+    /// They are to be called by their address, and have not shown that they have one, or not said to the
+    /// organization that the one which it shows is theirs. Which of the two it is, is told to nobody.
     NoAddress,
     /// What they would be called at the app was somebody else's there. It is in the log for whoever can say
     /// that it is theirs now, and they are told only that somebody has to.

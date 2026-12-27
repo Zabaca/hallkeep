@@ -86,6 +86,8 @@ struct Real {
     step: usize,
     apps: BTreeMap<AppId, SamlConnection>,
     was: BTreeMap<(String, AppId), Was>,
+    /// Under which id people came from an app of ours, or were given a name there.
+    knows_from: BTreeSet<(String, AppId)>,
     /// Who came last under a name, and when.
     knows: BTreeMap<Known, (PersonId, usize)>,
     words: Vec<Word>,
@@ -97,6 +99,27 @@ impl Real {
         let all = self.was.iter().filter(|((one, _), _)| one == id);
         let all = all.map(|((_, app), was)| (*app, was));
         all.filter(|(one, _)| Some(*one) != app).collect()
+    }
+
+    /// Those that the app can be taken for, each by the id of that time.
+    fn alike(
+        &self,
+        app: AppId,
+        is: &SamlConnection,
+        had: Option<&str>,
+    ) -> BTreeMap<(String, AppId), Was> {
+        let came = |id: &str| self.knows_from.contains(&(id.to_owned(), app));
+        let all = self.was.iter().filter(|((id, other), was)| {
+            if *other == app {
+                return Some(id.as_str()) == had && *id != is.id && came(id);
+            }
+            *id == is.id
+                || is
+                    .addresses
+                    .iter()
+                    .any(|one| was.addresses.contains(&one.address))
+        });
+        all.map(|(key, was)| (key.clone(), was.clone())).collect()
     }
 
     /// Whether it is true that this is another account than all that have or had the id.
@@ -138,15 +161,17 @@ impl Real {
                 is_news |= self.apart.insert((app, *other)) && !self.apart.contains(&(*other, app));
             }
         }
+        let had = before.as_ref().map(|was| was.id.as_str());
+        let alike = self.alike(app, &is, had);
         let attributes: Vec<_> = is.attributes.iter().map(SamlAttribute::shown).collect();
         match by {
             By::AgentAlone => {
                 assert!(
-                    others.is_empty() || !is_news,
+                    alike.is_empty() || !is_news,
                     "nobody was asked about {app:?}"
                 );
             }
-            By::WithYes(events) if !others.is_empty() => {
+            By::WithYes(events) if !alike.is_empty() => {
                 let shown = events.iter().find_map(|event| match event {
                     Event::SamlIdShared {
                         saml_id,
@@ -163,9 +188,9 @@ impl Real {
                         addresses: one.addresses.iter().cloned().collect(),
                         attributes: one.attributes.clone(),
                     };
-                    (one.app.id, was)
+                    ((one.saml_id.clone(), one.app.id), was)
                 });
-                assert_eq!(before.collect::<BTreeMap<_, _>>(), others);
+                assert_eq!(before.collect::<BTreeMap<_, _>>(), alike);
             }
             By::WithYes(_) | By::Person => {}
         }
@@ -176,6 +201,8 @@ impl Real {
     }
 
     fn is_given(&mut self, app: AppId, name: &str, to: PersonId, had: BTreeSet<PersonId>) {
+        let id = self.apps[&app].id.clone();
+        self.knows_from.insert((id, app));
         let apart = self.was.keys().map(|(_, other)| *other);
         let apart = apart.filter(|other| self.are_apart(app, *other)).collect();
         self.words.push(Word {
@@ -192,6 +219,7 @@ impl Real {
     fn comes(&mut self, app: AppId, address: &str, name: &str, person: PersonId) {
         let id = self.apps[&app].id.clone();
         let name = name.to_lowercase();
+        self.knows_from.insert((id.clone(), app));
         let known = (id.clone(), workspace(address).to_owned(), name.clone());
         if let Some((last, at)) = self.knows.insert(known, (person, self.step)) {
             let said = self.words.iter().any(|word| {

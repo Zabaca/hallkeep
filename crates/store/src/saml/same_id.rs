@@ -93,18 +93,21 @@ impl Tx<InOrganization> {
         Ok(said.rows_affected() > 0)
     }
 
-    /// Says in the log which other apps have or had the id of this one, if any do. Of those in `over` it was
-    /// said until now that they are other accounts.
+    /// Says in the log for which others this app can be taken: those that have or had its id, or one of its
+    /// addresses with another id. Of those in `over` it was said until now that they are other accounts. Of what
+    /// the app itself was, only the id `had` that it gives up with this, if it was told of people under it.
     pub(super) async fn tell_shared_id(
         &mut self,
         by: &Acting,
         app: Mention<AppId>,
         is: &SamlConnection,
+        had: Option<&str>,
         over: &[AppId],
     ) -> Result<()> {
+        let addresses = each(&is.addresses, |one| one.address.clone());
         let rows = sqlx::query(
             "SELECT k.app_id AS id, coalesce(a.name::text, k.name, '') AS name,
-                coalesce(a.title::text, k.title, '') AS title, k.addresses, k.attributes,
+                coalesce(a.title::text, k.title, '') AS title, k.entity_id, k.addresses, k.attributes,
                 a.id IS NULL AS is_gone, coalesce(c.entity_id = k.entity_id, false) AS has_it,
                 (SELECT count(DISTINCT n.person_id) FROM saml_names n WHERE n.organization_id = $1
                     AND n.app_id = k.app_id AND n.entity_id = k.entity_id) AS people,
@@ -115,22 +118,28 @@ impl Tx<InOrganization> {
             FROM saml_app_ids k
             LEFT JOIN apps a ON a.organization_id = $1 AND a.id = k.app_id
             LEFT JOIN saml_connections c ON c.organization_id = $1 AND c.app_id = k.app_id
-            WHERE k.organization_id = $1 AND k.entity_id = $3 AND k.app_id <> $2 ORDER BY k.app_id",
+            WHERE k.organization_id = $1 AND CASE WHEN k.app_id <> $2
+                THEN k.entity_id = $3 OR k.addresses && $4
+                ELSE k.entity_id = $5 AND k.entity_id <> $3 AND EXISTS (SELECT FROM saml_names n
+                    WHERE n.organization_id = $1 AND n.app_id = $2 AND n.entity_id = $5) END
+            ORDER BY k.app_id, k.entity_id",
         )
         .bind(self.organization())
         .bind(app.id.as_uuid())
         .bind(&is.id)
+        .bind(&addresses)
+        .bind(had)
         .fetch_all(self.connection())
         .await?;
         if rows.is_empty() {
             return Ok(());
         }
-        let others = rows.iter().map(|row| before(row, over));
+        let others = rows.iter().map(|row| before(row, &is.id, over));
         let others = others.collect::<Result<_>>()?;
         let event = Event::SamlIdShared {
             app,
             saml_id: is.id.clone(),
-            answers_to: each(&is.addresses, |one| one.address.clone()),
+            answers_to: addresses,
             attributes: each(&is.attributes, SamlAttribute::shown),
             others,
         };
@@ -138,7 +147,7 @@ impl Tx<InOrganization> {
     }
 }
 
-fn before(row: &PgRow, over: &[AppId]) -> Result<SamlAppBefore> {
+fn before(row: &PgRow, is: &str, over: &[AppId]) -> Result<SamlAppBefore> {
     let people: i64 = row.try_get("people")?;
     let now = if row.try_get("is_gone")? {
         SamlAppNow::Removed
@@ -148,7 +157,10 @@ fn before(row: &PgRow, over: &[AppId]) -> Result<SamlAppBefore> {
         SamlAppNow::AnotherId
     };
     let app = mention(row, ["id", "name", "title"], AppId::from_uuid)?;
-    let account = if row.try_get("another_account")? {
+    let saml_id: String = row.try_get("entity_id")?;
+    let account = if saml_id != is {
+        SamlAccount::AnotherId
+    } else if row.try_get("another_account")? {
         SamlAccount::Another
     } else if over.contains(&app.id) {
         SamlAccount::SameAgain
@@ -158,6 +170,7 @@ fn before(row: &PgRow, over: &[AppId]) -> Result<SamlAppBefore> {
     Ok(SamlAppBefore {
         app,
         now,
+        saml_id,
         people: u32::try_from(people).unwrap_or(u32::MAX),
         attributes: row.try_get("attributes")?,
         addresses: row.try_get("addresses")?,
@@ -322,7 +335,10 @@ mod tests {
                         let taken = store.set_saml_person_id(&by, &app, who, None, &[]).await;
                         taken.unwrap();
                         let other = with_id("https://other.example.com");
-                        change(&app, other).await.unwrap();
+                        // It knows somebody by this one, so an agent waits here already.
+                        waits(change(&app, other.clone()).await);
+                        let changed = store.change_saml_app(&by, &app, None, &other).await;
+                        changed.unwrap();
                         waits(add(store, &robot, &new("second", told)).await)
                     }
                     ChangedToItLater => {
@@ -338,6 +354,7 @@ mod tests {
                 let before = SamlAppBefore {
                     app: first,
                     now: now_it,
+                    saml_id: ID.to_owned(),
                     people: 1,
                     attributes: vec!["role=roles".to_owned()],
                     addresses: match way {
@@ -346,7 +363,9 @@ mod tests {
                     },
                     account: SamlAccount::Same,
                 };
-                assert_eq!(others, [before]);
+                // With another id it is still at the address, which is a question of its own.
+                let same = others.into_iter().filter(|one| one.saml_id == ID);
+                assert_eq!(same.collect::<Vec<_>>(), [before]);
             }
         }
     }
@@ -661,6 +680,36 @@ mod tests {
             assert_eq!(done.len(), 2, "{pair}: {one:?} {two:?}");
             waits(if one.is_ok() { two } else { one });
         }
+    }
+
+    /// Refusals R26 and R44. An app with an id of its own at the address of another one. A service that does not
+    /// look at whom an answer is for takes it for that one.
+    #[tokio::test]
+    async fn an_app_at_the_address_of_another_waits_with_whatever_id() {
+        let fixture = shown().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let first = notes(&fixture).await.app;
+        let by = admin(&fixture, a).await;
+        let_agents(&fixture, true).await;
+        let robot = agent(store, a, "caller", [5; 32]).await.0;
+        let aside = answers_at("https://notes.example.com/new");
+        let app = Ref::Id(first.id);
+        let aside = store.change_saml_app(&by, &app, None, &aside).await;
+        aside.unwrap();
+        let other = |address: &str| new("other", connection("https://other.example.com", address));
+        // Also where it took answers before.
+        for address in [ANSWERS, "https://notes.example.com/new"] {
+            let (_, others) = before_it(&waits(add(store, &robot, &other(address)).await));
+            let [one] = others.as_slice() else {
+                panic!("{others:?}");
+            };
+            assert_eq!((&one.app, one.saml_id.as_str()), (&first, ID));
+            assert_eq!((one.account, one.people), (SamlAccount::AnotherId, 1));
+        }
+        let own = add(store, &robot, &other("https://other.example.com/saml")).await;
+        let own = Ref::Id(own.unwrap().app.id);
+        let change = answers_at(ANSWERS);
+        waits(store.change_saml_app(&robot, &own, None, &change).await);
     }
 
     /// What the first app is told of people is still known when it is gone.

@@ -1569,8 +1569,15 @@ export interface components {
             version: number;
         };
         AppBefore: {
-            /** @description Whether a person said that this is another account there, with people of its own. */
-            another_account: boolean;
+            /**
+             * @description `same` when its names count for the app too, `another` when a person said that the two are two accounts
+             *     with people of their own, `same_again` when that is over because one of them got another address, or
+             *     `another_id` when its id is another one, so that only an address is the same.
+             * @example same
+             */
+            account: string;
+            addresses: string[];
+            /** @description What it was told last while it had the id, and every address where it took answers then. */
             attributes: string[];
             /** Format: uuid */
             id: string;
@@ -1585,6 +1592,8 @@ export interface components {
              * @description How many people it was told a name of.
              */
             people: number;
+            /** @description The id of which the rest is said. It can have another one by now. */
+            saml_id: string;
             title: string;
         };
         /** @description An app of another organization that is open to this one. */
@@ -1986,8 +1995,8 @@ export interface components {
              */
             address: string;
             /**
-             * @description Whether they have shown that the address is theirs. False also when the name or the address was changed
-             *     here after they joined: whether they have shown such a one is not told.
+             * @description Whether they have shown that the address is theirs. False also while they have not said so here of an
+             *     address that somebody else wrote: whether they have shown such a one is not told.
              * @example true
              */
             address_is_verified: boolean;
@@ -2062,9 +2071,9 @@ export interface components {
             elsewhere?: boolean;
             /**
              * @description What it was told of their address, when it asked for that: `told`, `not_shown` when they have not shown
-             *     that the one they have here is theirs, or `not_said`. An address that was changed after they joined, and
-             *     one in an entry of an older version, is `not_said` whether it was told or not: else whoever may change it
-             *     could learn here which addresses somebody has elsewhere.
+             *     that the one they have here is theirs, or `not_said` when they have not said here that it is, whether or not they
+             *     have shown it elsewhere: else whoever may write it could learn which addresses somebody has. An entry of an
+             *     older version is `not_said` whatever the app was told.
              * @example told
              */
             email?: string;
@@ -2103,7 +2112,10 @@ export interface components {
             /** @description Who was put in the group or taken out of it, whose membership ended, or who it is about. */
             member?: components["schemas"]["Who"];
             organization?: components["schemas"]["Short"];
-            /** @description Those others. To the real app they are the same one as this. */
+            /**
+             * @description Those others: they have or had the same id, which to the real app is the same app, or one of the
+             *     addresses. This app itself is among them when it got another id than the one that it had people under.
+             */
             others?: components["schemas"]["AppBefore"][];
             /** @description Who the link was made for. */
             owner?: components["schemas"]["Who"];
@@ -2123,8 +2135,8 @@ export interface components {
             /** @description Those that the member had until then. */
             roles?: components["schemas"]["Role"][];
             /**
-             * @description What an app calls itself, when others have or had that id too, where it has people sent after signing in,
-             *     and what it is told of them, as `name=source`.
+             * @description What an app calls itself that can be taken for another, where it has people sent after signing in, and
+             *     what it is told of them, as `name=source`.
              * @example https://wiki.example.com
              */
             saml_id?: string;
@@ -2299,7 +2311,7 @@ export interface components {
          * @description Every code there is. A code never changes, so programs decide by it and not by the words.
          * @enum {string}
          */
-        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "key_maker_gone" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "own_recovery" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "entry_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "access_request_not_found" | "departure_not_found" | "departure_not_written" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "already_member" | "already_invited" | "invitation_accepted" | "too_many_invitations" | "too_many_letters" | "no_mail_server" | "no_own_mail_server" | "password_needed_again" | "external_id_taken" | "already_has_role" | "role_not_held" | "too_many_exports" | "log_shortened_by_owner" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "opening_not_found" | "several_apps" | "front_check_not_found" | "front_check_exists" | "host_taken" | "too_many_app_roles" | "file_wrong" | "file_too_long" | "file_not_toml" | "setting_unknown" | "setting_missing" | "named_twice" | "secret_in_file" | "secret_not_sent" | "other_organization" | "several_people" | "owner_by_address" | "owner_came_back" | "group_goes" | "set_by_another_file" | "nothing_to_rename" | "never_changes" | "plan_applied" | "plan_outdated" | "plan_too_long" | "plan_too_large" | "plans_busy" | "waits_for_approval" | "too_many_wait" | "no_longer_waits" | "changed_meanwhile" | "sign_in_again" | "for_people" | "other_apps" | "own_request" | "saml_key_not_found" | "saml_key_exists" | "saml_key_signs" | "saml_key_over" | "app_not_saml" | "saml_address_taken" | "saml_person_id_taken" | "saml_person_id_was_taken" | "saml_person_id_elsewhere" | "saml_person_id_unfit";
+        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "key_maker_gone" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "own_recovery" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "entry_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "access_request_not_found" | "departure_not_found" | "departure_not_written" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "already_member" | "already_invited" | "invitation_accepted" | "too_many_invitations" | "too_many_letters" | "no_mail_server" | "no_own_mail_server" | "password_needed_again" | "external_id_taken" | "already_has_role" | "role_not_held" | "too_many_exports" | "log_shortened_by_owner" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "opening_not_found" | "several_apps" | "front_check_not_found" | "front_check_exists" | "host_taken" | "too_many_app_roles" | "file_wrong" | "file_too_long" | "file_not_toml" | "setting_unknown" | "setting_missing" | "named_twice" | "secret_in_file" | "secret_not_sent" | "other_organization" | "several_people" | "owner_by_address" | "owner_came_back" | "group_goes" | "set_by_another_file" | "nothing_to_rename" | "never_changes" | "plan_applied" | "plan_outdated" | "plan_too_long" | "plan_too_large" | "plans_busy" | "waits_for_approval" | "too_many_wait" | "no_longer_waits" | "changed_meanwhile" | "sign_in_again" | "for_people" | "other_apps" | "own_request" | "saml_key_not_found" | "saml_key_exists" | "saml_key_signs" | "saml_key_over" | "app_not_saml" | "saml_address_taken" | "saml_person_id_taken" | "saml_person_id_was_taken" | "saml_person_id_elsewhere" | "saml_id_fixed" | "saml_person_id_unfit";
         /** @description The report on somebody who left, or on what would end if they did. */
         Departure: {
             /** @description Every app that they could open, or that they opened as far as the audit log goes. Never a page of them. */
@@ -3116,7 +3128,7 @@ export interface components {
         /** @description An organization, and the caller in it. */
         MyOrganization: {
             /**
-             * @description Whether the address that the organization shows of the caller is known to be theirs. Only then is
+             * @description Whether the address that the organization shows of the caller is known to be theirs, and they said so here. Only then is
              *     an app told it, and some apps let nobody in without one. Null for an agent, and when `role` is.
              * @example null
              */
@@ -4389,6 +4401,7 @@ export interface components {
          *     | `saml_person_id_taken` | 409 | Somebody else has this id at the app |
          *     | `saml_person_id_was_taken` | 409 | This id at the app belonged to somebody |
          *     | `saml_person_id_elsewhere` | 409 | This id at the app belongs to somebody whom you cannot see |
+         *     | `saml_id_fixed` | 409 | The app keeps its id |
          *     | `saml_person_id_unfit` | 422 | This cannot be an id |
          */
         Problem: {
