@@ -328,6 +328,58 @@ async fn a_link_that_was_passed_on_proves_no_address_and_the_operators_word_does
     );
 }
 
+/// Whoever starts a recovery is told what to do when no letter comes, the same for everybody. Both ways that it
+/// names bring somebody back who has shown no address.
+#[tokio::test]
+async fn whoever_gets_no_letter_to_come_back_is_helped_as_the_answer_says() {
+    let mail = TestServer::start(Security::None, Answers::default()).await;
+    let server = Server::start_with(Some(mail.port)).await;
+    let (mut owner, _) = server.set_up().await;
+    let link = invite(&mut owner, json!({ "address": SAM })).await;
+    let mut sam = server.browser();
+    let mut passkey = Passkey::new();
+    let joined = sam.make(&link, called("Sam Ito"), &mut passkey);
+    assert_eq!(joined.await.onward(), "/");
+    let start = format!("{}/recovery", person_with(&mut owner, SAM).await);
+    let before = owner.post(&start, &json!({})).await;
+    assert_eq!(before.status, 200, "{}", before.body);
+    let fix = before.json()["note"]["fix"].as_str().unwrap().to_owned();
+    assert!(fix.contains("\"hallkeep vouch\"") && fix.contains("invite them again"));
+    let left = "SELECT count(*) FROM jobs WHERE done_at IS NULL AND kind = 'send_recovery'";
+    for _ in 0..1000 {
+        if server.database.value(left).await == "0" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(server.database.value(left).await, "0");
+    assert!(mail.letters().iter().all(|letter| letter.to != SAM));
+
+    let (good, said) = run(&server.database, &["vouch", SAM, "--yes"]);
+    assert!(good, "{said}");
+    let after = owner.post(&start, &json!({})).await;
+    assert_eq!(after.body, before.body);
+    letter_with(&mail, SAM, "/recover/").await;
+
+    // The other way, for somebody whom nobody vouches for.
+    let kim = "kim@example.com";
+    let link = invite(&mut owner, json!({ "address": kim })).await;
+    let joined = server
+        .browser()
+        .make(&link, called("Kim Aziz"), &mut Passkey::new())
+        .await;
+    assert_eq!(joined.onward(), "/");
+    let before = person_with(&mut owner, kim).await;
+    let ended = owner.delete(&before).await;
+    assert_eq!(ended.status, 200, "{}", ended.body);
+    let link = invite(&mut owner, json!({ "address": kim })).await;
+    let mut again = server.browser();
+    let mut passkey = Passkey::new();
+    let joined = again.make(&link, called("Kim Aziz"), &mut passkey);
+    assert_eq!(joined.await.onward(), "/");
+    assert_ne!(person_with(&mut owner, kim).await, before);
+}
+
 /// Somebody signs in with the address already, and has the letter that says so. They are told before they
 /// make a passkey for nothing. Both pages say until when the link works.
 #[tokio::test]

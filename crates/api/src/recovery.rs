@@ -92,7 +92,7 @@ async fn start<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let note = Note::new(
         "letter_on_its_way",
         "A letter with the link goes to their own address, if they have shown that it is theirs.",
-        "Ask them to look at their email. If nothing comes, whoever runs Hallkeep can make a link for an owner with \"hallkeep recover-owner\".",
+        "Ask them to look at their email. If no letter comes, whoever runs Hallkeep has to help: for an owner with \"hallkeep recover-owner\", for anybody else with \"hallkeep vouch\" and their address, and then start this again. Or end their membership and invite them again: every app then takes them for somebody new.",
     );
     Ok(Answer::of(&RecoveryStarted {
         person: person.as_uuid(),
