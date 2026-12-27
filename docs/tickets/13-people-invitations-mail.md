@@ -83,3 +83,12 @@ Built 2026-12-25. An admin or an agent invites somebody by address, a letter or 
 - Nothing ends the last owner's membership, so the browser test of Grafana still does that in the database.
 - `busy::an_office_behind_one_address_signs_in_at_once` failed once in three runs, with the machine's load at about 100: five of 500 were told to wait two seconds. It passed alone, and in a second run of all 16. Nothing here changes how tries are counted.
 - Not checked: a mail server of a real provider, and how the letters look in mail programs.
+
+**Added for the console (23)**
+
+- *`GET /people`, the members of a group and `GET /invitations` are sorted by name,* then by address, and say how many there are in all (`total`), also with a search. An invitation without a name stands where its address does.
+- *How names sort* is the same on every server: without regard to capitals, and a letter with a mark beside the one without (`name_key`, migration 0025). The rules of one language would be better for whoever speaks it. They differ between servers and between versions of their libraries, which breaks an index. It rests on Postgres' own tables of Unicode, which come with its version. Letters of other scripts stand after the Latin ones.
+- *`next` holds what the last one was sorted by,* and no id alone. So the list goes on in the same place when that one was renamed or is gone. Somebody who is renamed while a program goes through the pages can be in two of them or in none. A `next` from before the update is refused, with the word to begin again.
+- *A search for people goes by the same,* so "lukasz" finds Łukasz and "eva" Éva, in `GET /people` and among who can open an app. What is typed is also looked for in the address as it stands there, in plain letters. Groups and apps are still searched as they are written.
+- *A person does not say whether their address is a verified one.* An admin can write any address on somebody, and would learn from the answer whether it is theirs, somewhere else too. `/me` says it to the person themselves.
+- *Measured* once, in a debug build, with 5,000 people beside 50,000 of another organization, at a load of about 20: a page of 50 took 5 to 18 ms, wherever it is in the list, with a group 8 to 13 ms. With a search, at a load of about 40, 16 to 40 ms.

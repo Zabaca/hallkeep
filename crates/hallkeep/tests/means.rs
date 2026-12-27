@@ -829,6 +829,56 @@ async fn a_recovery_link_and_a_second_step_bring_someone_back_once() {
     assert_eq!(place.value(left).await, "totp");
 }
 
+/// What is seen of it on the person, and what is left of the link once it is stopped.
+#[tokio::test]
+async fn a_recovery_is_seen_while_it_is_under_way_and_can_be_stopped() {
+    let mut place = Place::with_a_password().await;
+    place.kim().await;
+    let kim = place.value("SELECT md5('kim here')::uuid").await;
+    let person = format!("/api/v1/organizations/northwind-dental/people/{kim}");
+    let recovery = format!("{person}/recovery");
+    let shown = place.browser.get(&person).await.json();
+    assert_eq!(shown["recovery"], serde_json::Value::Null);
+    // Whether it is theirs is for them to know.
+    assert_eq!(shown.get("address_is_verified"), None, "{shown}");
+    let started = place.browser.post(&recovery, &json!({})).await;
+    assert_eq!(started.status, 200, "{}", started.body);
+    let link = recovery_link_in(&place.letter(KIM, 0).await);
+    let shown = place.browser.get(&person).await.json();
+    assert_eq!(shown["recovery"]["by"]["name"], "Robin Vega", "{shown}");
+    assert!(shown["recovery"]["until"].is_string());
+    let mut browser = place.server.browser();
+    assert_eq!(browser.get(&link).await.status, 200);
+
+    let stopped = place.browser.delete(&recovery).await;
+    assert_eq!(stopped.status, 200, "{}", stopped.body);
+    let again = place.browser.delete(&recovery).await;
+    assert_eq!((again.status, &again.body), (200, &stopped.body));
+    let noted = "SELECT count(*) FROM audit_log WHERE kind = 'recovery_stopped'";
+    assert_eq!(place.value(noted).await, "1");
+    assert_eq!(browser.get(&link).await.status, 404);
+    let shown = place.browser.get(&person).await.json();
+    assert_eq!(shown["recovery"], serde_json::Value::Null);
+    // It does not go out anew either.
+    let waiting = "SELECT count(*) FROM jobs WHERE kind = 'send_recovery' AND done_at IS NULL";
+    assert_eq!(place.value(waiting).await, "0");
+
+    // An owner's key for helpers does not stop what is to bring the owner back.
+    let here = "/api/v1/organizations/northwind-dental";
+    let new = json!({ "agent": "helpdesk", "role": "helper" });
+    let keys = format!("{here}/keys");
+    let made = place.browser.post(&keys, &new).await.json();
+    let robin = "SELECT id FROM memberships WHERE id <> md5('kim here')::uuid";
+    let robin = place.value(robin).await;
+    let http = reqwest::Client::new();
+    for (whom, status) in [(robin, 403), (kim, 200)] {
+        let url = format!("{}{here}/people/{whom}/recovery", place.server.base);
+        let key = made["secret"].as_str().unwrap();
+        let asked = http.delete(url).bearer_auth(key).send().await;
+        assert_eq!(asked.unwrap().status(), status);
+    }
+}
+
 /// An admin says that it is them, and never sees the link.
 #[tokio::test]
 async fn an_admin_starts_a_recovery_and_only_the_person_gets_the_link() {

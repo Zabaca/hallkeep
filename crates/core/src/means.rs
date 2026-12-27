@@ -823,6 +823,16 @@ pub trait Means: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
+    /// Stops what was started for a member here: no letter goes out any more, and no link of it works. What
+    /// they asked for themselves, or was started in another organization, goes on. Where nothing was started
+    /// here lately, nothing is written to the log.
+    fn stop_recovery(
+        &self,
+        by: &Acting,
+        member: MembershipId,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+
     /// Whom a recovery link is for. None when it does not work any more: it was used, its time is over,
     /// the address that it went to is not theirs any more, or it was printed for an owner who is none
     /// now.

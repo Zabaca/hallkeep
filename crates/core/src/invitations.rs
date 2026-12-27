@@ -10,10 +10,10 @@ use uuid::Uuid;
 use crate::manage::Setter;
 use crate::means::{Has, KeptPasskey, NewMeans};
 use crate::{
-    Acting, Change, FullySignedIn, GroupId, InvitationId, JobId, KeyLowered, Listed, Made, Maker,
-    Member, MembershipId, Mention, Method, Named, NewJob, NewPasskey, NotAllowed, Once,
+    Acting, ByName, Change, FullySignedIn, GroupId, InvitationId, JobId, KeyLowered, Listed, Made,
+    Maker, Member, MembershipId, Mention, Method, Named, NewJob, NewPasskey, NotAllowed, Once,
     OrganizationId, Page, Permission, PersonId, ProofRow, Proven, Ref, Role, Rules, RulesRow,
-    SecondStep, SignedInBy, Storage,
+    SecondStep, SignedInBy, Sorted, Storage,
 };
 
 /// How long the link of an invitation is good for.
@@ -488,9 +488,9 @@ pub trait Invitations: Storage {
         &self,
         by: &Acting,
         filter: &InvitationFilter,
-        page: Page<InvitationId>,
+        page: &Page<ByName>,
         now: OffsetDateTime,
-    ) -> impl Future<Output = Result<Listed<Invitation>, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<Sorted<Invitation>, Self::Error>> + Send;
 
     /// The letters that failed lately, the newest first, whatever became of their invitations since. One that
     /// was sent in the end, or was not needed any more, is not among them.

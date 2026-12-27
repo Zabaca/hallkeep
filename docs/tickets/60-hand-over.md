@@ -37,6 +37,7 @@ The lead adds a line here at each decision that changes what people meet. Each c
 | Whether an address is known can be told by the time at which one's own letter comes, with one ask (found on 2026-12-27, in what 12 brings) | Being mended (`letters-alike`); what is left of it by the hand-over stands here, with its numbers | 12 |
 | Sign-in rules that only an owner of the last seven days could meet are refused for that week, with the same words as rules that shut every owner out | Otherwise the refusal tells whether that person was in Hallkeep before, and so belongs to another organization | 24a |
 | An owner who gives up the role can see, by whether Hallkeep lets them, if the one other owner, who joined in the last days, already had a way to sign in from elsewhere | One yes or no about one person, and it costs the role for good. Closing it would keep a sole owner in place for a week | 24a |
+| "Where I am signed in" says when and how, and not in which browser or on which machine; one button signs out everywhere else | Whoever wants to end a single one goes by its time. Naming the browser would keep a new thing about people | 25 |
 | An organization is not told whether the address that it shows for somebody is known to be theirs; only the person is, and whoever answers an agent's request about them | An admin who wonders why an app lets somebody in without an address has to ask them | 13, 17, 23 |
 | Without a mail server, somebody who is no owner and lost everything does not come back alone | An admin invites them again | 12 |
 
