@@ -13,6 +13,7 @@ publish = false
 # certificates of the machine it runs on, so a company's own authority works.
 [workspace.dependencies]
 hallkeep-api = { path = "crates/api" }
+hallkeep-authentik = { path = "crates/authentik" }
 hallkeep-cli = { path = "crates/cli" }
 hallkeep-config = { path = "crates/config" }
 hallkeep-console = { path = "crates/console" }
@@ -21,7 +22,9 @@ hallkeep-front-check = { path = "crates/front-check" }
 hallkeep-keys = { path = "crates/keys" }
 hallkeep-mcp = { path = "crates/mcp" }
 hallkeep-oidc = { path = "crates/oidc" }
+hallkeep-outside = { path = "crates/outside" }
 hallkeep-saml = { path = "crates/saml" }
+hallkeep-saml-sign-in = { path = "crates/saml-sign-in" }
 hallkeep-signin = { path = "crates/signin" }
 hallkeep-store = { path = "crates/store" }
 
@@ -34,6 +37,7 @@ bcrypt = "0.19.3"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 icu_properties = "2.4.0"
 jsonwebtoken = { version = "12.0.0", default-features = false, features = ["aws_lc_rs", "use_pem"] }
+http-body-util = "0.1.5"
 hyper = { version = "1.13.1", features = ["client", "http1", "server"] }
 hyper-util = { version = "0.1.22", features = [
     "client-legacy",

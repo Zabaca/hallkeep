@@ -10,7 +10,7 @@
 //!
 //! The letters that anybody can ask for are not among them: see [`beat`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fmt::Display;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -37,6 +37,8 @@ mod sign_out;
 const LOOKS_EVERY: Duration = Duration::from_secs(1);
 /// Less than the two minutes for which a job is this copy's.
 const LONGEST: Duration = Duration::from_secs(110);
+/// How long the end waits for what is still under way, such as for the mail server's word on a letter.
+const LAST_WORK: Duration = Duration::from_secs(2);
 /// How often it is seen whether something that was counted is to be written down.
 const NOTES_EVERY: Duration = Duration::from_secs(10);
 /// For how long what goes wrong at one place is counted into one line of the log.
@@ -129,7 +131,7 @@ pub struct With {
 }
 
 /// How many letters go through the mail server of the installation at once, and what for. It is said
-/// beforehand and does not change. If one had to wait until others end, whoever has an address here would
+/// beforehand, and changes only with what the mail server takes ([`Mailer::at_once`]). If one had to wait until others end, whoever has an address here would
 /// hear from when their own code comes whether others were written to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Places {
@@ -151,11 +153,22 @@ impl Places {
         }
     }
 
+    fn of_a_moment(self) -> usize {
+        (self.by_clock / 2).max(1)
+    }
+
+    /// How many connections new letters alone can have open for sure, when those of a moment are kept until the
+    /// second one after it. The places for letters that failed before, and those of all others, are seldom used.
+    pub fn of_new_ones(self) -> usize {
+        let all = self.of_a_moment();
+        (2 * (all - all.div_ceil(ONE_IN))).max(1)
+    }
+
     /// How many letters go at this moment that were never tried, and how many that failed before. A letter
     /// can take two seconds, so half of the places are used at each. Where that is less than ten, the second
     /// kind has its place not at every moment.
-    fn at(self, beat: u64) -> (usize, usize) {
-        let all = (self.by_clock / 2).max(1);
+    pub fn at(self, beat: u64) -> (usize, usize) {
+        let all = self.of_a_moment();
         let until = |beat: usize| all.saturating_mul(beat) / ONE_IN;
         let beat = usize::try_from(beat).unwrap_or_default() % ONE_IN;
         let again = until(beat + 1) - until(beat);
@@ -237,35 +250,92 @@ async fn note(store: &Store, told: &mut Told) {
     }
 }
 
-pub async fn keep_doing(with: Arc<With>, places: Places) {
-    let mut tasks = JoinSet::new();
-    let mut under_way = UnderWay {
-        jobs: HashMap::new(),
-        doing: Doing::with_letters(places.others),
-    };
-    let mut told = Told::default();
-    let mut noted: Option<Instant> = None;
-    loop {
-        if noted.is_none_or(|noted| noted.elapsed() >= NOTES_EVERY) {
-            note(&with.store, &mut told).await;
-            noted = Some(Instant::now());
+/// All work but the letters that go by the clock.
+pub struct Others {
+    with: Arc<With>,
+    tasks: JoinSet<Result<(), NotDone>>,
+    under_way: UnderWay,
+    /// What came of those that are not written down yet. The end can come in the middle of it.
+    ended: VecDeque<(Job, Result<(), NotDone>)>,
+    told: Told,
+}
+
+impl Others {
+    pub fn new(with: Arc<With>) -> Self {
+        Self {
+            with,
+            tasks: JoinSet::new(),
+            under_way: UnderWay {
+                jobs: HashMap::new(),
+                doing: Doing::default(),
+            },
+            ended: VecDeque::new(),
+            told: Told::default(),
         }
-        for job in take(&with, &under_way.doing).await {
-            let (with, own) = (with.clone(), job.clone());
-            let task = tasks.spawn(async move { do_one(&with, &own).await });
-            let now = OffsetDateTime::now_utc();
-            under_way.doing.begins(&job.line, now);
-            under_way.jobs.insert(task.id(), (job, now));
-        }
-        tokio::select! {
-            Some(ended) = tasks.join_next_with_id() => {
-                end(&with.store, ended, &mut under_way, &mut told).await;
+    }
+
+    pub async fn keep_doing(&mut self) {
+        let mut noted: Option<Instant> = None;
+        loop {
+            if noted.is_none_or(|noted| noted.elapsed() >= NOTES_EVERY) {
+                note(&self.with.store, &mut self.told).await;
+                noted = Some(Instant::now());
             }
-            () = sleep(LOOKS_EVERY) => {}
+            let letters = Places::of(self.with.mailer.at_once().may()).others;
+            self.under_way.doing.set_letters(letters);
+            for job in take(&self.with, &self.under_way.doing).await {
+                let (with, own) = (self.with.clone(), job.clone());
+                let task = self.tasks.spawn(async move { do_one(&with, &own).await });
+                let now = OffsetDateTime::now_utc();
+                self.under_way.doing.begins(&job.line, now);
+                self.under_way.jobs.insert(task.id(), (job, now));
+            }
+            tokio::select! {
+                Some(one) = self.tasks.join_next_with_id() => self.note_end(one),
+                () = sleep(LOOKS_EVERY) => {}
+            }
+            // Those that ended with it, so that the database is asked once for all of them.
+            while let Some(one) = self.tasks.try_join_next_with_id() {
+                self.note_end(one);
+            }
+            self.write_down().await;
         }
-        // Those that ended with it, so that the database is asked once for all of them.
-        while let Some(ended) = tasks.try_join_next_with_id() {
-            end(&with.store, ended, &mut under_way, &mut told).await;
+    }
+
+    /// For the end: nothing is done a second time, such as a letter to an admin, because it was not written down
+    /// that it was done.
+    pub async fn write_down_what_was_done(&mut self) {
+        let last = async {
+            while let Some(one) = self.tasks.join_next_with_id().await {
+                self.note_end(one);
+            }
+        };
+        let _ = timeout(LAST_WORK, last).await;
+        self.write_down().await;
+    }
+
+    fn note_end(&mut self, one: Result<(Id, Result<(), NotDone>), JoinError>) {
+        let (id, done) = one.unwrap_or_else(|error| (error.id(), Err(ended::by_a_fault())));
+        if let Some((job, began)) = self.under_way.jobs.remove(&id) {
+            let now = OffsetDateTime::now_utc();
+            self.under_way.doing.ends(&job.line, began, now);
+            self.ended.push_back((job, done));
+        }
+    }
+
+    /// When it cannot be said what came of one, the job comes back by itself in two minutes.
+    async fn write_down(&mut self) {
+        while let Some((job, done)) = self.ended.front() {
+            let (store, now) = (&self.with.store, OffsetDateTime::now_utc());
+            match done {
+                Ok(()) => {
+                    if let Err(error) = store.job_done(job, now).await {
+                        tracing::error!(code = error.code(), "{error}");
+                    }
+                }
+                Err(why) => say_failed(store, job, why, now, &mut self.told).await,
+            }
+            self.ended.pop_front();
         }
     }
 }
@@ -347,37 +417,14 @@ mod ended {
     }
 }
 
-/// Says what came of one. When that cannot be said, the job comes back by itself in two minutes.
-async fn end(
-    store: &Store,
-    ended: Result<(Id, Result<(), NotDone>), JoinError>,
-    under_way: &mut UnderWay,
-    told: &mut Told,
-) {
-    let (id, done) = ended.unwrap_or_else(|error| (error.id(), Err(ended::by_a_fault())));
-    let Some((job, began)) = under_way.jobs.remove(&id) else {
-        return;
-    };
-    let now = OffsetDateTime::now_utc();
-    under_way.doing.ends(&job.line, began, now);
-    match done {
-        Ok(()) => {
-            if let Err(error) = store.job_done(&job, now).await {
-                tracing::error!(code = error.code(), "{error}");
-            }
-        }
-        Err(why) => say_failed(store, &job, why, now, told).await,
-    }
-}
-
 async fn say_failed(
     store: &Store,
     job: &Job,
-    NotDone { met, why }: NotDone,
+    NotDone { met, why }: &NotDone,
     now: OffsetDateTime,
     told: &mut Told,
 ) {
-    let not_done = match store.job_failed(job, met, &why, now).await {
+    let not_done = match store.job_failed(job, *met, why, now).await {
         Ok(Some(not_done)) => not_done,
         // Another copy has it, and will say what comes of it.
         Ok(None) => return,
@@ -466,6 +513,9 @@ mod tests {
                 assert!(at_once < 3 || 2 * (new + again) + places.others <= at_once + 1);
             }
             assert!(again_in_ten >= 1 && places.others >= 1, "{at_once}");
+            let new = |beat| places.at(beat).0;
+            let fewest = (1..=10).map(|beat| new(beat) + new(beat + 1)).min();
+            assert!(fewest >= Some(places.of_new_ones()), "{at_once}");
         }
         assert_eq!(
             Places::of(50),

@@ -353,7 +353,7 @@ impl Tx<AsPerson> {
 /// is asked of each row says after `WHERE` only by what it is found, and all else in `bool_or`. By an old
 /// count any other index would seem as good, such as that of when something is over, and a join of all
 /// with all as good as a question for each.
-const EXPIRED: [&str; 25] = [
+const EXPIRED: [&str; 26] = [
     "DELETE FROM setup_links WHERE expires_at < now()",
     "DELETE FROM recovery_links WHERE expires_at < now()",
     "DELETE FROM passkey_steps WHERE expires_at < now()",
@@ -380,6 +380,8 @@ const EXPIRED: [&str; 25] = [
     // 25b
     "DELETE FROM asked_access WHERE expires_at < now()",
     "DELETE FROM access_requests WHERE expires_at < now()",
+    // 32c
+    "DELETE FROM saml_requests WHERE expires_at < now()",
     // 11
     "DELETE FROM jobs WHERE id = ANY (ARRAY(
         SELECT id FROM jobs WHERE done_at < now() - interval '30 days' LIMIT 1000))",
@@ -1501,6 +1503,36 @@ mod tests {
             assert!(removed > u64::from(MANY) * 5, "{removed}");
             let most = 200 * MANY as usize;
             assert!(read < most, "counted on {pages} pages: {read}");
+        }
+    }
+
+    /// Upkeep comes again and again, and a second step that works is not looked at each time to see that it does.
+    #[tokio::test]
+    async fn upkeep_finds_the_second_steps_that_were_never_shown_to_work_without_the_others() {
+        const OTHERS: usize = 2_000;
+        for (rows, pages, of_indexes) in [(0, 0, 2), (3, 500, 1), (1_000, 5_000, 5_000)] {
+            let mut fixture = Fixture::create().await;
+            let others = format!(
+                "SET session_replication_role = replica;
+                INSERT INTO people (id, name)
+                    SELECT md5('person ' || n)::uuid, 'Many' FROM generate_series(0, {OTHERS}) n;
+                INSERT INTO second_steps (id, person_id, kind, sealed, created_at, confirmed_at)
+                    SELECT uuidv7(), md5('person ' || n)::uuid, 'totp', 'sealed', now() - interval '9 days',
+                        CASE WHEN n > 0 THEN now() END FROM generate_series(0, {OTHERS}) n"
+            );
+            fixture.database.run(others).await;
+            let begun = "SELECT count(*) FROM second_steps WHERE confirmed_at IS NULL
+                AND created_at < now() - interval '1 day'";
+            assert_eq!(fixture.database.value(begun).await, "1");
+            fixture.count_as(rows, pages, of_indexes).await;
+            let before = fixture.all_read_of("second_steps").await;
+            fixture.store.remove_expired().await.unwrap();
+            let read = fixture.all_read_of("second_steps").await - before;
+            assert_eq!(fixture.database.value(begun).await, "0");
+            assert!(
+                read < 100,
+                "{rows} rows on {pages} pages, {of_indexes} of indexes: {read}"
+            );
         }
     }
 

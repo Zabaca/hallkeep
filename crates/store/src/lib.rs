@@ -17,6 +17,7 @@ use together::Together;
 use turns::Turns;
 
 mod access;
+mod agent_sign_ins;
 mod approvals;
 mod apps;
 mod asking;
@@ -35,6 +36,7 @@ mod home;
 mod invitations;
 mod jobs;
 mod keys;
+mod large;
 mod mail;
 mod manage;
 mod means;
@@ -43,6 +45,8 @@ mod organization;
 mod people;
 mod plans;
 mod roles;
+mod saml;
+mod saml_keys;
 mod scope;
 mod sessions;
 mod setup;
@@ -130,11 +134,17 @@ struct Pages {
     installation: Together<(), Installation>,
     /// By their client ids.
     apps: Together<String, ConnectedApp>,
+    /// With SAML, by their organizations and what they call themselves.
+    saml_apps: Together<(Uuid, String), Vec<hallkeep_core::SamlApp>>,
     /// Those of apps.
     origins: Together<String, ()>,
     /// Whose they are, and of which sign-in to an app.
     codes: Together<[u8; 32], oidc::FoundCode>,
     refresh_tokens: Together<[u8; 32], RefreshRow>,
+    /// The keys that the tokens of agents stand for.
+    agent_tokens: Together<[u8; 32], ([u8; 32], time::OffsetDateTime)>,
+    /// The organizations of their codes and refresh tokens.
+    agent_codes: Together<[u8; 32], hallkeep_core::OrganizationId>,
     /// By the ids that apps know them by.
     app_sessions: Together<Uuid, oidc::FoundSignIn>,
     requests: Together<(RequestId, [u8; 32]), waiting::Kept>,

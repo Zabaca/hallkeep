@@ -379,8 +379,10 @@ const SELECT_ENTRY: &str =
     "SELECT l.id, l.at, l.kind, l.actor, l.actor_id, l.actor_name, l.reference,
         l.details::text, l.key_id, l.plan_id, l.approval_id,
         (SELECT jsonb_build_array(m.id, m.name)
-            FROM keys k JOIN memberships m ON m.organization_id = k.organization_id
-                AND m.id = coalesce(k.made_by_membership, k.goes_back_to)
+            FROM keys k
+            CROSS JOIN LATERAL (SELECT coalesce(k.made_by_membership, k.goes_back_to) AS id OFFSET 0) word
+            JOIN LATERAL (SELECT * FROM memberships WHERE id = word.id OFFSET 0) m
+                ON m.organization_id = k.organization_id
             WHERE k.organization_id = l.organization_id AND k.id = l.key_id) AS on_word_of,
         (SELECT jsonb_build_array(a.actor_id, a.actor_name) FROM audit_log a
             WHERE a.organization_id = l.organization_id AND a.approval_id = l.approval_id

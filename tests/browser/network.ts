@@ -16,9 +16,13 @@ function withoutAddress(): string[] {
     .filter(([, , , , flags]) => flags !== undefined && (Number.parseInt(flags, 16) & TRIED_OUT) === 0)
     .map((words) => words[5]);
   const takesNone = (name: string) => {
-    const setting = `${settings}/${name}/disable_ipv6`;
-    // It can be gone by now.
-    return !existsSync(setting) || readFileSync(setting, "utf8").trim() === "1";
+    try {
+      return readFileSync(`${settings}/${name}/disable_ipv6`, "utf8").trim() === "1";
+    } catch (thrown) {
+      // It can be gone by now, also between a look whether it is there and the reading.
+      if ((thrown as NodeJS.ErrnoException).code === "ENOENT") return true;
+      throw thrown;
+    }
   };
   return readdirSync("/sys/class/net").filter(
     (name) => name.startsWith("veth") && !ready.includes(name) && !takesNone(name),

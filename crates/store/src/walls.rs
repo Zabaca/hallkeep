@@ -22,6 +22,7 @@ access            | siud | s    |      |      |
 access_lost       | si   |      |      |      |
 access_requests   | siud | s    |      |      |
 admissions        |      | s    | s    |      |
+agent_sign_ins    | siu  |      |      |      | find_key s
 agents            | siud |      |      |      |
 app_offers        | siud |      |      |      |
 app_organizations | siud | s    |      |      | find_app s
@@ -75,6 +76,12 @@ recovery_links    |      | su   | su   |      | operator i, find_person s, jobs 
 refresh_tokens    | su   | siu  | su   |      | find_token s, upkeep s
 removed_apps      |      |      |      |      | upkeep sd
 roles             | siud | s    |      |      | operator s
+saml_addresses    | siud |      |      |      | find_app s
+saml_connections  | siud |      |      |      | find_app s
+saml_keys         | siud |      |      |      |
+saml_person_ids   | siud |      |      |      |
+saml_person_ids_before | siud |      |      |      |
+saml_requests     | si   |      |      |      |
 second_steps      |      | siud | siud |      |
 session_presence  |      | siu  | su   |      |
 session_proofs    |      | sid  | sid  |      |
@@ -1196,6 +1203,10 @@ async fn keys_do_not_reach_across_organizations() {
     )
     .await;
     let expected = [
+        "agent_sign_ins_access_key",
+        "agent_sign_ins_code_key",
+        "agent_sign_ins_refresh_before_key",
+        "agent_sign_ins_refresh_key",
         "app_organizations_pkey",
         "app_sessions_sid_key",
         "auth_codes_pkey",
@@ -1483,6 +1494,46 @@ async fn rules_hold_whatever_the_program_does() {
     }
 }
 
+/// Refusal R43. Whoever may write an address may not say that it is somebody's.
+#[tokio::test]
+async fn only_the_person_says_that_an_address_is_theirs() {
+    let fixture = Fixture::create().await;
+    let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+    let (id, who) = (a.shared.membership, a.shared.person);
+    let write = |set: &str| format!("UPDATE memberships SET {set} WHERE id = '{id}'");
+    let is_said = async || {
+        let said = "SELECT address_said::text FROM memberships WHERE id =";
+        fixture.database.value(format!("{said} '{id}'")).await
+    };
+    // In other letters it is the same one, and a new name changes nothing.
+    fixture
+        .database
+        .run(write("name = 'Kim', address = 'Shared@example.com'"))
+        .await;
+    assert_eq!(is_said().await, "true");
+    // Another falls to nobody's word, also when whoever writes it says otherwise in the same change.
+    fixture
+        .database
+        .run(write("address = 'other@example.com', address_said = true"))
+        .await;
+    assert_eq!(is_said().await, "false");
+    let say = write("address_said = true");
+    let nobody_here = |scope| attempt(store, scope, say.clone());
+    let refused = |state: &str| Err(state.to_owned());
+    assert_eq!(
+        nobody_here(organization(a.organization)).await,
+        refused(TRIGGER)
+    );
+    assert_eq!(nobody_here(person(who)).await, refused(TRIGGER));
+    // Another organization does not find it, and in one the person cannot say it for another.
+    assert_eq!(nobody_here(organization(b.organization)).await, Ok(0));
+    let from_there = joining(b.organization, who);
+    assert_eq!(nobody_here(from_there).await, refused(TRIGGER));
+    let as_another = joining(a.organization, a.member.person);
+    assert_eq!(nobody_here(as_another).await, refused(TRIGGER));
+    assert_eq!(nobody_here(joining(a.organization, who)).await, Ok(1));
+}
+
 /// Refusal R31. Whatever writes an address here, none can look like another.
 #[tokio::test]
 async fn an_address_is_kept_in_plain_letters_alone() {
@@ -1625,6 +1676,7 @@ async fn a_purpose_finds_only_what_it_is_for() {
         "front_sessions",
         "plans",
         "access_lost",
+        "saml_requests",
         "approvals",
     ];
     for table in expired {

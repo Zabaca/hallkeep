@@ -606,11 +606,27 @@ impl Tx<AsPerson> {
     }
 
     /// Whether [`Tx::start_app_session`] can go on from this, which holds until the transaction ends.
-    pub(crate) async fn holds_session(&mut self, granted: &Granted) -> Result<bool> {
+    pub(crate) async fn holds_session(&mut self, granted: &Granted) -> Result<Option<SessionId>> {
         let Some(session) = granted.session() else {
-            return Ok(false);
+            return Ok(None);
         };
-        Ok(self.hold_enabled().await? && self.last_session(session).await?.is_some())
+        if !self.hold_enabled().await? {
+            return Ok(None);
+        }
+        self.last_session(session).await
+    }
+
+    /// Whether they go on to this app in this session without saying whether an address is theirs.
+    pub(crate) async fn leaves_address_out(&mut self, id: SessionId, app: AppId) -> Result<bool> {
+        let left_out = sqlx::query_scalar(
+            "SELECT $3 = ANY (address_left_out) FROM sessions WHERE person_id = $1 AND id = $2",
+        )
+        .bind(self.person())
+        .bind(id.as_uuid())
+        .bind(app.as_uuid())
+        .fetch_one(self.connection())
+        .await?;
+        Ok(left_out)
     }
 
     /// Whether the person is not disabled, which holds until the transaction ends. Whoever disables
@@ -780,8 +796,9 @@ impl Tx<AsPerson> {
         sqlx::query(
             "INSERT INTO sessions
                 (id, person_id, cookie_hash, created_at, last_seen_at, expires_at, replaces, opened_by,
-                    opened_at)
-            SELECT $1, $2, $3, $4, $4, $5, $6, coalesce($7, old.opened_by), coalesce($8, old.opened_at)
+                    opened_at, address_left_out)
+            SELECT $1, $2, $3, $4, $4, $5, $6, coalesce($7, old.opened_by), coalesce($8, old.opened_at),
+                coalesce(old.address_left_out, '{}')
             FROM (SELECT) one LEFT JOIN sessions old ON old.person_id = $2 AND old.id = $6",
         )
         .bind(id.as_uuid())
@@ -1440,6 +1457,45 @@ mod tests {
             );
             let read = fixture.rows_read("sessions").await - before;
             assert!(read < 100, "{case}: {read}");
+        }
+    }
+
+    /// Whoever leaves parts with what the organization proved of them, and nobody else's proofs are read for it.
+    #[tokio::test]
+    async fn whoever_leaves_parts_with_their_proofs_without_reading_those_of_others() {
+        const OTHERS: usize = 2000;
+        for (rows, pages, of_indexes) in [(0, 0, 2), (3, 500, 1), (1000, 5000, 5000)] {
+            let mut fixture = Fixture::create().await;
+            let (organization, person) = (fixture.a.organization, fixture.shared.as_uuid());
+            let others = format!(
+                "SET session_replication_role = replica;
+                INSERT INTO people (id, name)
+                    SELECT md5('person ' || n)::uuid, 'Many' FROM generate_series(1, {OTHERS}) n;
+                INSERT INTO sessions (id, person_id, cookie_hash, expires_at)
+                    SELECT md5('session ' || n)::uuid, md5('person ' || n)::uuid, sha256(n::text::bytea),
+                        now() + interval '1 day' FROM generate_series(1, {OTHERS}) n;
+                INSERT INTO session_proofs (id, session_id, person_id, method, organization_id, proven_at)
+                    SELECT uuidv7(), md5('session ' || n)::uuid, md5('person ' || n)::uuid, 'outside_login',
+                        '{organization}', now() FROM generate_series(1, {OTHERS}) n"
+            );
+            fixture.database.run(others).await;
+            let theirs = format!(
+                "SELECT count(*) FROM session_proofs WHERE person_id = '{person}'
+                    AND organization_id = '{organization}'"
+            );
+            assert_eq!(fixture.database.value(&theirs).await, "1");
+            fixture.count_as(rows, pages, of_indexes).await;
+            let before = fixture.all_read_of("session_proofs").await;
+            let by = hallkeep_core::Acting::operator(organization);
+            let who = fixture.a.shared.membership;
+            let gone = hallkeep_core::Departures::end_membership(&fixture.store, &by, who, now());
+            gone.await.unwrap();
+            let read = fixture.all_read_of("session_proofs").await - before;
+            assert_eq!(fixture.database.value(&theirs).await, "0");
+            assert!(
+                read < 100,
+                "{rows} rows on {pages} pages, {of_indexes} of indexes: {read}"
+            );
         }
     }
 

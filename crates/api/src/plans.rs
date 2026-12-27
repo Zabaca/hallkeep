@@ -6,8 +6,9 @@ use std::time::Duration;
 use axum::http::{HeaderValue, Method};
 use hallkeep_config::{Faults, File, Kept, LONGEST, LONGEST_NAME, SecretKind, SecretRef};
 use hallkeep_core::{
-    AccessId, Acting, AppId, Does, Effort, Failure, GroupId, Kind, MOST_WAYS, NamesThen,
+    AccessId, Acting, Actor, AppId, Does, Effort, Failure, GroupId, Kind, MOST_WAYS, NamesThen,
     Permission, Plan, PlanEntry, PlanFailure, PlanId, Pointed, Ref, Role, Thing, Wanted,
+    without_marks,
 };
 use hallkeep_keys::{RandomToken, TokenKind};
 use serde::Serialize;
@@ -38,6 +39,8 @@ pub const NAMES: &[(&str, &str)] = &[("plan", "The id of a plan, from the answer
 const LONGEST_BODY: usize = 2 * LONGEST + 1024 * 1024;
 /// As many as a file can refer to.
 const MOST_SECRETS: usize = 10_000;
+/// What stands in the place of a file's name, for a change that is no file's.
+const ONCE: &str = "once";
 /// What to do with a file that is too much at once.
 /// The database can have stood still for a moment, and only whoever tries again finds out.
 const ONCE_MORE: &str =
@@ -109,9 +112,13 @@ pub struct Exported {
 #[expect(dead_code, reason = "the description is made of it")]
 pub struct PlanToMake {
     /// What the file is called. It is written beside all that the file sets, so give it the same name
-    /// each time.
-    #[schema(max_length = 200, example = "hallkeep.toml")]
-    file: String,
+    /// each time. Without it, say `once`.
+    #[schema(max_length = 200, nullable = false, example = "hallkeep.toml")]
+    file: Option<String>,
+    /// Whether this is a change for once and no file's. Nothing is written beside what it sets, so a later
+    /// change by hand stays, and it changes nothing that a file sets.
+    #[schema(nullable = false, example = false)]
+    once: Option<bool>,
     /// What is in it. docs/configuration-files has every setting.
     #[schema(example = "[groups.staff]\ntitle = \"All staff\"\n")]
     text: String,
@@ -139,9 +146,9 @@ pub struct PlanToMake {
 pub struct PlanShown {
     #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
     id: Uuid,
-    /// What the file is called.
-    #[schema(example = "hallkeep.toml")]
-    file: String,
+    /// What the file is called. Null for a change for once, which is no file's.
+    #[schema(required = true, example = "hallkeep.toml")]
+    file: Option<String>,
     /// Whether the organization is as the file says already: nothing changes, and no setting of the file is
     /// among what is `left`. There can be more than the file names, which is in `left` too.
     #[schema(example = false)]
@@ -421,7 +428,7 @@ impl PlanShown {
                 "file_lets_go",
                 format!(
                     "The file set these and does not name them any more: {}. They stay as they are, and no file sets them from then on.",
-                    words::first_of(&tells.lets_go)
+                    words::first_named(&tells.lets_go)
                 ),
                 "To have the file go on setting them, put them back into it and plan it again.",
             ));
@@ -479,7 +486,7 @@ impl PlanShown {
         });
         Self {
             id: plan.id.as_uuid(),
-            file: plan.file,
+            file: (!plan.once).then_some(plan.file),
             empty,
             takes_away: tells.takes_away,
             needs_role: needs.as_str(),
@@ -601,7 +608,7 @@ fn hash_of(one: &SecretRef, sent: Option<String>) -> Result<[u8; 32], Fault> {
         words::at(Fault::new(&one.at, code, detail, fix), one.spot)
     };
     let from = match &one.from {
-        Kept::Variable(name) => format!("the variable {name}"),
+        Kept::Variable(name) => format!("the variable {}", words::named(name)),
         Kept::File(path) => format!("the file {}", words::quoted(path)),
     };
     let Some(sent) = sent else {
@@ -636,7 +643,20 @@ fn hash_of(one: &SecretRef, sent: Option<String>) -> Result<[u8; 32], Fault> {
 
 async fn make<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let mut body = std::mem::take(&mut call.body);
-    let name = body.need("file", "\"hallkeep.toml\"", file_name);
+    let once = body.may("once", flag).unwrap_or(false);
+    let name = if once {
+        for of_a_file in ["file", "takes_over", "let_go"] {
+            let _: Option<()> = body.may(of_a_file, |_| {
+                wrong(
+                    "A change for once is no file's.",
+                    "Leave this out, or leave out \"once\".",
+                )
+            });
+        }
+        Some(ONCE.to_owned())
+    } else {
+        body.need("file", "\"hallkeep.toml\"", file_name)
+    };
     let sent = body.need(
         "text",
         "\"[groups.staff]\\ntitle = \\\"Staff\\\"\"",
@@ -672,13 +692,33 @@ async fn make<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
             allow_remove,
             takes_over,
             let_go,
+            once,
             ..wanted
         })
     };
     let (place, wanted) = apart(place, read).await?;
     drop(waits);
     let plan = call.storage.make_plan(&call.by, &wanted?, call.now).await;
-    shown(place, &call, plan.map_err(not_planned)?).await
+    let plan = plan.map_err(not_planned)?;
+    let (place, waits) = match call.by.actor() {
+        Actor::Agent(_) if !plan.tells.is_empty() => {
+            drop(place);
+            // It is as much work as applying it, and holds the organization as long.
+            let applying = call.desks.applying.place(&call.by).await?;
+            let found = call.storage.would_wait(&call.by, plan.id, call.now).await;
+            drop(applying);
+            let waits = match found.map_err(Into::into) {
+                Ok(needs) => needs.map(|needs| words::of_waiting(Some(needs))),
+                Err(Failure::Busy | Failure::Unavailable | Failure::Interrupted) => {
+                    Some(words::of_waiting(None))
+                }
+                Err(why) => return Err(no_plan(why)),
+            };
+            (call.desks.making.place(&call.by).await?, waits)
+        }
+        _ => (place, None),
+    };
+    shown(place, &call, plan, waits).await
 }
 
 /// Why there is no plan. Looking for less, as other questions are advised, is no way to ask for one.
@@ -749,10 +789,19 @@ fn with_secrets(file: File, mut secrets: BTreeMap<String, String>) -> Result<Wan
 
 /// The first of these places in the file, and how many more there are.
 /// A plan as it is shown. It can name everyone in the organization, so this too is done apart.
-async fn shown<S>(place: Place, call: &Call<S>, plan: Plan) -> Result<Answer, Problem> {
+async fn shown<S>(
+    place: Place,
+    call: &Call<S>,
+    plan: Plan,
+    waits: Option<Note>,
+) -> Result<Answer, Problem> {
     let (organization, issuer) = (call.organization().to_owned(), call.issuer.clone());
     let asked_by = call.by.role();
-    let show = move || PlanShown::of(plan, &issuer, asked_by).answer(&organization);
+    let show = move || {
+        let mut shown = PlanShown::of(plan, &issuer, asked_by);
+        shown.notes.extend(waits);
+        shown.answer(&organization)
+    };
     Ok(apart(place, show).await?.1)
 }
 
@@ -761,7 +810,7 @@ async fn show<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     std::mem::take(&mut call.query).done(Some(()))?;
     let place = call.desks.making.place(&call.by).await?;
     let plan = call.storage.plan(&call.by, id, call.now).await;
-    shown(place, &call, plan.map_err(no_plan)?).await
+    shown(place, &call, plan.map_err(no_plan)?, None).await
 }
 
 async fn apply<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
@@ -770,7 +819,7 @@ async fn apply<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let place = call.desks.applying.place(&call.by).await?;
     let applied = call.storage.apply_plan(&call.by, id, call.now).await;
     let plan = applied.map_err(|error| not_applied(no_plan(error)))?;
-    shown(place, &call, plan).await
+    shown(place, &call, plan, None).await
 }
 
 /// What only the database could say, about one thing among many. The words are those of the change
@@ -890,7 +939,8 @@ pub async fn warning<S: Storage>(
     };
     let warns = file.map(|file| {
         // A header has only the letters of ASCII.
-        let file: String = words::quoted(&file)
+        // It is no sentence with marks: what stands in quotes in it is the name of the file.
+        let file: String = without_marks(&words::quoted(&file))
             .chars()
             .flat_map(|letter| {
                 let plain = letter.is_ascii();
@@ -942,7 +992,7 @@ impl From<PlanFailure> for Problem {
                 } else {
                     format!(
                         "Somebody changed these since the plan was made: {}.",
-                        words::first_of(&names)
+                        words::first_named(&names)
                     )
                 };
                 Self::new(

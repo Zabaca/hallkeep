@@ -20,7 +20,7 @@ use crate::means::{Said, fresh, fresh_to_change, next_shown, page_for};
 use crate::pages::{AppsPage, Frame, NoAccess, NoAccessPage, PasskeyPage, YesPage, show};
 use crate::problem::{Problem, WrongField};
 use crate::setup::typed_title;
-use crate::sign_in::{Asked, Own, onward};
+use crate::sign_in::{Asked, Onward, Own, onward};
 use crate::site::{Here, secret_value};
 use crate::steps::{Answer, Posted, Sent, Step, go};
 use crate::when::day;
@@ -306,7 +306,7 @@ pub async fn no_access<S: Storage>(
     let Some((id, request)) = app.request(&here, asked.request.as_deref()).await? else {
         return to("/apps");
     };
-    let Some(wanted) = request.app else {
+    let Some(wanted) = request.app.clone() else {
         return to("/apps");
     };
     let through = asked.through();
@@ -331,11 +331,11 @@ pub async fn no_access<S: Storage>(
                 .app_opens(id)
                 .await
                 .map_err(Problem::stored::<S>)?;
-            let onward = onward(&request.continue_at, id, through);
             if !said_yes {
-                return to(&onward);
+                return Onward::with(&here, id, request, through).answer(&here);
             }
             // This page promised the answer.
+            let onward = onward(&request.continue_at, id, through);
             return yes_page(&app, &here, &session, wanted.title, &onward).await;
         }
         Decision::Refused(refused) => refused,
@@ -543,7 +543,7 @@ pub async fn passkey_finish<S: Storage>(
         ..Asked::default()
     };
     let to = Said::PasskeyAdded.then_on(&app, &here, &asked).await?;
-    Ok(go(&to, whole.map(|(_, cookie)| cookie)))
+    Ok(go(&to.to, whole.map(|(_, cookie)| cookie)))
 }
 
 /// What a page says of what is missing.

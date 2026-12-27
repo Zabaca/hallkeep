@@ -17,8 +17,14 @@ const MAY_USE: &[(&str, &[&str])] = &[
     ("hallkeep-signin", &["hallkeep-core", "hallkeep-keys"]),
     ("hallkeep-front-check", &["hallkeep-core", "hallkeep-keys"]),
     ("hallkeep-mcp", &["hallkeep-core", "hallkeep-keys"]),
+    ("hallkeep-outside", &["hallkeep-core", "hallkeep-keys"]),
     ("hallkeep-saml", &["hallkeep-core"]),
+    (
+        "hallkeep-saml-sign-in",
+        &["hallkeep-core", "hallkeep-keys", "hallkeep-saml"],
+    ),
     ("hallkeep-config", &["hallkeep-core"]),
+    ("hallkeep-authentik", &["hallkeep-config", "hallkeep-core"]),
     (
         "hallkeep-api",
         &["hallkeep-config", "hallkeep-core", "hallkeep-keys"],
@@ -40,6 +46,8 @@ const MAY_USE: &[(&str, &[&str])] = &[
             "hallkeep-keys",
             "hallkeep-mcp",
             "hallkeep-oidc",
+            "hallkeep-outside",
+            "hallkeep-saml-sign-in",
             "hallkeep-signin",
             "hallkeep-store",
         ],
@@ -136,10 +144,10 @@ fn implements_judged(text: &str) -> bool {
     words.windows(2).any(implements)
 }
 
-/// Whether anything outside of tests poses as the operator, under whatever name the type goes
-/// there. A module of tests ends at the bracket below its first letter, as `cargo fmt` writes it,
-/// and what comes after it is read again.
-fn makes_an_operator(text: &str) -> bool {
+/// The lines of code outside of tests. A module of tests ends at the bracket below its first letter, as
+/// `cargo fmt` writes it, and what comes after it is read again.
+fn outside_tests(text: &str) -> Vec<&str> {
+    let mut code_lines = Vec::new();
     let mut lines = text.lines().peekable();
     while let Some(line) = lines.next() {
         let code = line.trim_start();
@@ -150,11 +158,32 @@ fn makes_an_operator(text: &str) -> bool {
         if code == "#[cfg(test)]" && lines.next_if(opens).is_some() {
             let end = format!("{}}}", line.split_at(line.len() - code.len()).0);
             lines.find(|line| *line == end);
-        } else if !code.starts_with("//") && code.contains("::operator") {
-            return true;
+        } else if !code.starts_with("//") {
+            code_lines.push(code);
         }
     }
-    false
+    code_lines
+}
+
+/// Whether anything outside of tests poses as the operator, under whatever name the type goes there.
+fn makes_an_operator(text: &str) -> bool {
+    let code = outside_tests(text);
+    code.iter().any(|line| line.contains("::operator"))
+}
+
+/// Whether anything outside of tests reads the certificate of a key for SAML as its row has it.
+fn reads_a_certificate(text: &str) -> bool {
+    let code = outside_tests(text);
+    let of_a_key = ["SamlKey", ".active()", ".beside()"];
+    let has_a_key = code
+        .iter()
+        .any(|line| of_a_key.iter().any(|name| line.contains(name)));
+    let reads = |line: &&str| {
+        let after = line.split(".certificate").skip(1);
+        let mut next = after.map(|rest| rest.chars().next());
+        next.any(|next| next.is_none_or(|c| !c.is_alphanumeric() && c != '_' && c != '('))
+    };
+    has_a_key && code.iter().any(reads)
 }
 
 /// Whether this is the file `x/tests.rs`, which `x.rs` has in builds for tests alone.
@@ -181,6 +210,38 @@ fn one_module_touches_the_library_for_saml() {
     let uses = |text: &str| text.contains(concat!("samael", "::"));
     let only = crates.join("saml/src/library.rs");
     assert_eq!(files(crates, &uses), [only.to_str().unwrap()]);
+}
+
+/// Whoever can write to the database can put another certificate there. So it is shown and told only by what
+/// holds it against the private half: `certificates` in `saml-sign-in`. The store reads it for the
+/// fingerprint in an approval, until the key is opened before anybody is asked (32e).
+#[test]
+fn one_module_takes_the_certificate_of_a_saml_key_from_its_row() {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let mut found = files(crates, &reads_a_certificate);
+    found.retain(|file| {
+        !Path::new(file)
+            .components()
+            .any(|part| part.as_os_str() == "tests")
+    });
+    let only = ["saml-sign-in/src/keys.rs", "store/src/saml_keys.rs"];
+    let only = only.map(|file| crates.join(file).to_str().unwrap().to_owned());
+    assert_eq!(found, only);
+
+    for reads in [
+        "let shown = keys.active().certificate.clone();\n",
+        "let one = keys\n    .beside()?;\nshow(&one.certificate);\n",
+        "fn show(key: &SamlKey) -> &[u8] {\n    &key.certificate\n}\n",
+    ] {
+        assert!(reads_a_certificate(reads), "{reads}");
+    }
+    for other in [
+        "let own = server.certificate.as_ref();\n",
+        "fn told(keys: &SamlKeys) {\n    app.certificates.len();\n    signer.certificate();\n}\n",
+        "// keys.active().certificate\n",
+    ] {
+        assert!(!reads_a_certificate(other), "{other}");
+    }
 }
 
 /// The operator may do everything, so what stands for one is made only where a command was typed at

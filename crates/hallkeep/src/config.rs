@@ -102,7 +102,6 @@ pub struct ServeConfig {
     pub proxies: Proxies,
     pub mailer: Mailer,
     pub letters_a_day: i64,
-    pub letters_at_once: usize,
     pub outgoing: Outgoing,
 }
 
@@ -289,6 +288,7 @@ impl ServeSettings {
         ) {
             let name = address.domain().to_owned();
             let mailer = Mailer::new(mail, &outgoing, name);
+            let mailer = mailer.with_letters_at_once(letters_at_once);
             Ok(ServeConfig {
                 database_url,
                 connections,
@@ -299,7 +299,6 @@ impl ServeSettings {
                 proxies,
                 mailer,
                 letters_a_day,
-                letters_at_once,
                 outgoing,
             })
         } else {

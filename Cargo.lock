@@ -1354,8 +1354,11 @@ dependencies = [
  "hallkeep-keys",
  "hallkeep-mcp",
  "hallkeep-oidc",
+ "hallkeep-outside",
+ "hallkeep-saml-sign-in",
  "hallkeep-signin",
  "hallkeep-store",
+ "http-body-util",
  "hyper",
  "hyper-util",
  "ipnet",
@@ -1399,6 +1402,25 @@ dependencies = [
  "url",
  "utoipa",
  "uuid",
+]
+
+[[package]]
+name = "hallkeep-authentik"
+version = "0.0.0"
+dependencies = [
+ "axum",
+ "futures-util",
+ "hallkeep-config",
+ "hallkeep-core",
+ "proptest",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+ "tokio",
+ "url",
+ "uuid",
+ "zeroize",
 ]
 
 [[package]]
@@ -1504,7 +1526,6 @@ dependencies = [
  "axum",
  "hallkeep-core",
  "hallkeep-keys",
- "reqwest",
  "rmcp",
  "schemars 1.2.3",
  "serde",
@@ -1512,6 +1533,7 @@ dependencies = [
  "thiserror 2.0.24",
  "time",
  "tokio",
+ "tower-service",
  "tracing",
  "url",
  "uuid",
@@ -1536,6 +1558,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "hallkeep-outside"
+version = "0.0.0"
+dependencies = [
+ "aws-lc-rs",
+ "base64 0.23.1",
+ "hallkeep-core",
+ "hallkeep-keys",
+ "jsonwebtoken",
+ "proptest",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+ "time",
+ "tokio",
+ "url",
+ "zeroize",
+]
+
+[[package]]
 name = "hallkeep-saml"
 version = "0.0.0"
 dependencies = [
@@ -1545,10 +1587,25 @@ dependencies = [
  "hallkeep-core",
  "proptest",
  "samael",
+ "serde",
  "serde_json",
  "thiserror 2.0.24",
  "time",
  "zeroize",
+]
+
+[[package]]
+name = "hallkeep-saml-sign-in"
+version = "0.0.0"
+dependencies = [
+ "base64 0.23.1",
+ "hallkeep-core",
+ "hallkeep-keys",
+ "hallkeep-saml",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+ "time",
 ]
 
 [[package]]
@@ -1587,6 +1644,7 @@ dependencies = [
  "time",
  "tokio",
  "tracing",
+ "tracing-subscriber",
  "uuid",
 ]
 

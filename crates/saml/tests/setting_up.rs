@@ -15,7 +15,7 @@ use time::Duration;
 
 #[test]
 fn a_new_key_signs_with_its_own_certificate_for_years() {
-    let key = NewKey::make(NOW).unwrap();
+    let key = NewKey::make("ours", NOW).unwrap();
     assert!(Signer::open(ISSUER, key.private_key.expose(), &key.certificate).is_ok());
     assert_eq!(LASTS_FOR.whole_days(), 1825);
     assert_eq!(key.certificate.ends(), Ok(NOW + LASTS_FOR));
@@ -27,8 +27,23 @@ fn a_new_key_signs_with_its_own_certificate_for_years() {
     let pem = kept.pem().unwrap();
     assert!(pem.starts_with("-----BEGIN CERTIFICATE-----\n"));
     assert!(pem.trim_end().ends_with("-----END CERTIFICATE-----"));
-    let another = NewKey::make(NOW).unwrap();
+    let another = NewKey::make("ours", NOW).unwrap();
     assert_ne!(another.private_key.expose(), key.private_key.expose());
+}
+
+/// The name is in it twice, as whose it is and as who made it, and nothing else that could tell of anybody.
+#[test]
+fn a_certificate_is_called_by_its_keys_own_id() {
+    let key = NewKey::make("0197a0c4-7a51-7c3e-9d2b-3f5e8a1b6c7d", NOW).unwrap();
+    let said = String::from_utf8_lossy(key.certificate.der()).into_owned();
+    let name = "Hallkeep 0197a0c4-7a51-7c3e-9d2b-3f5e8a1b6c7d";
+    assert_eq!(said.matches(name).count(), 2);
+    assert_eq!(said.matches("Hallkeep").count(), 2);
+    // Too long for a certificate, or no id at all.
+    assert_eq!(
+        NewKey::make(&"a".repeat(56), NOW).err(),
+        Some(Refusal::NotMade)
+    );
 }
 
 #[test]
@@ -165,7 +180,7 @@ fn an_app_has_only_so_many_addresses_and_certificates() {
         read(&services.concat()).err(),
         Some(Refusal::TooManyAddresses)
     );
-    let made = |_| form_of(NewKey::make(NOW).unwrap().certificate.der());
+    let made = |_| form_of(NewKey::make("app", NOW).unwrap().certificate.der());
     let keys: Vec<_> = (0..=MOST_CERTIFICATES)
         .map(made)
         .map(|text| certificate("", &text))

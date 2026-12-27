@@ -78,7 +78,7 @@ pub fn means_everyone(sent: &str) -> bool {
 }
 
 /// The nearest thing to `sent` that can be a short name.
-fn as_name(sent: &str) -> Option<String> {
+pub fn as_name(sent: &str) -> Option<String> {
     let mut made = String::new();
     for letter in sent.chars().take(200) {
         if letter.is_ascii_alphanumeric() {

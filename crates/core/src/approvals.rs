@@ -10,9 +10,10 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::{
-    Acting, AgentId, AppId, ApprovalId, ByName, Event, GroupId, Holder, Key, KeyId, Listed, Maker,
-    Management, MembershipId, Mention, Named, OrganizationId, Page, PlanId, Ref, Role, Rules,
-    SessionRow, Sorted, Words, origin_of,
+    Acting, AgentId, AppId, ApprovalId, ByName, Change, EntryActor, Event, Gravest, GroupId,
+    Holder, Key, KeyId, Listed, Maker, Management, MembershipId, Mention, Named, OrganizationId,
+    Page, PlanId, Ref, Role, Rules, SessionRow, Sorted, Words, origin_of,
+    saml::{decides_otherwise, field as saml},
 };
 
 /// How long a change waits for a person's word.
@@ -54,11 +55,14 @@ pub enum Risk {
     TakesFromMany,
     /// People of another organization cannot open an app any more. How many is not known here.
     TakesFromOthers,
-    /// Nobody can sign in to an app that more than [`MOST_LOSE_ACCESS`] people have, until something is
-    /// changed at the app too.
+    /// Nobody can sign in to an app that more than [`MOST_LOSE_ACCESS`] people have, or to any app that uses
+    /// SAML, until something is changed at the app too.
     StopsSignIn,
     /// Whoever opens an app is sent, signed in, to a host that it did not have before.
     SendsElsewhere,
+    /// An app that uses SAML is told of other names for people, or of something else by which it can give
+    /// rights. Everybody there becomes somebody else, or somebody can do more.
+    ChangesWhoIsWho,
     /// Another address is shown for someone, or a recovery begins: by the two together somebody else gets
     /// in as them.
     ChangesWayIn,
@@ -84,6 +88,7 @@ impl Risk {
             Self::TakesFromOthers => "takes_from_others",
             Self::StopsSignIn => "stops_sign_in",
             Self::SendsElsewhere => "sends_elsewhere",
+            Self::ChangesWhoIsWho => "changes_who_is_who",
             Self::ChangesWayIn => "changes_way_in",
             Self::ChangesMail => "changes_mail",
             Self::ChangesApproval => "changes_approval",
@@ -94,9 +99,10 @@ impl Risk {
 /// Where an app has people sent once they are signed in, with a space between two of them.
 const REDIRECTS: &str = "oidc.redirect_addresses";
 
-/// The settings of an app by which people are sent somewhere: after signing in, from the list of their
-/// apps, and to where its front check stands. This is how each is called where a change is written down.
-pub const LEADS: [&str; 3] = [REDIRECTS, "launch_address", "host"];
+/// The settings of an app by which people are sent somewhere: after signing in, also by SAML, from the list
+/// of their apps, and to where its front check stands. This is how each is called where a change is written
+/// down.
+pub const LEADS: [&str; 4] = [REDIRECTS, saml::ADDRESSES, "launch_address", "host"];
 
 /// The host in an address with the way of asking and the port, all of which make another place of it. What
 /// an app on a phone has is no host, and counts as a whole.
@@ -158,10 +164,12 @@ impl Event {
             | Self::FrontCheckChanged { .. }
             | Self::ProxyKeyMade { .. }
             | Self::FrontCheckEnded { .. } => {
-                if self.new_hosts().is_empty() {
-                    self.stops_sign_in().then_some(Risk::StopsSignIn)
-                } else {
+                if !self.new_hosts().is_empty() {
                     Some(Risk::SendsElsewhere)
+                } else if self.changes_who_is_who() {
+                    Some(Risk::ChangesWhoIsWho)
+                } else {
+                    self.stops_sign_in().then_some(Risk::StopsSignIn)
                 }
             }
             Self::MemberChanged { changes, .. } => {
@@ -169,6 +177,9 @@ impl Event {
                 address.then_some(Risk::ChangesWayIn)
             }
             Self::RecoveryStarted { .. } => Some(Risk::ChangesWayIn),
+            Self::SamlPersonIdChanged { .. } => Some(Risk::ChangesWhoIsWho),
+            // Each app has the certificate, and not every one is known to have the next.
+            Self::SamlKeyActivated { .. } => Some(Risk::StopsSignIn),
             Self::OrganizationChanged { changes } => {
                 let shorter = |from: &str, to: &str| match (from.parse(), to.parse::<u32>()) {
                     (Ok(from), Ok(to)) => to < from,
@@ -243,7 +254,10 @@ impl Event {
             | Self::AccessDeclined { .. }
             | Self::ApprovalAsked { .. }
             | Self::ApprovalAnswered { .. }
-            | Self::AgentEnded { .. } => None,
+            | Self::AgentEnded { .. }
+            // Nothing is signed with either.
+            | Self::SamlKeyAdded { .. }
+            | Self::SamlKeyEnded { .. } => None,
         }
     }
 
@@ -264,19 +278,48 @@ impl Event {
         new
     }
 
+    /// Whether somebody is another one at the app after this, or can do something else there.
+    pub fn changes_who_is_who(&self) -> bool {
+        let Self::AppChanged { changes, .. } = self else {
+            return matches!(self, Self::SamlPersonIdChanged { .. });
+        };
+        changes.iter().any(|change| {
+            saml::NAMES.contains(&change.field.as_str())
+                || change.field == saml::ATTRIBUTE && decides_otherwise(change)
+        })
+    }
+
+    /// Whether somebody opens at an app what was somebody's, by the id that this one had there. It waits for a
+    /// person also where agents do everything else at once: whose it was is all that says whether it is right.
+    pub fn takes_over(&self) -> bool {
+        matches!(self, Self::SamlPersonIdChanged { was: Some(_), .. })
+    }
+
+    /// Whether an app takes sign-ins at none of the addresses where it did.
+    pub fn replaces_every_address(&self) -> bool {
+        let Self::AppChanged { changes, .. } = self else {
+            return false;
+        };
+        changes.iter().any(|change| {
+            let kept = |to| change.from.split(' ').any(|from| from == to);
+            [REDIRECTS, saml::ADDRESSES].contains(&change.field.as_str())
+                && !change.from.is_empty()
+                && !change.to.split(' ').any(kept)
+        })
+    }
+
     /// Whether nobody can sign in to the app with this until something is changed at the app too: it has
-    /// another secret or key, or none of the addresses that it had.
+    /// another secret or key, or none of the addresses that it had, or with SAML something else that the app
+    /// holds an answer against.
     pub fn stops_sign_in(&self) -> bool {
         match self {
             Self::AppSecretMade { .. }
             | Self::ProxyKeyMade { .. }
             | Self::FrontCheckEnded { .. } => true,
-            Self::AppChanged { changes, .. } => changes.iter().any(|change| {
-                let kept = |to| change.from.split(' ').any(|from| from == to);
-                change.field == REDIRECTS
-                    && !change.from.is_empty()
-                    && !change.to.split(' ').any(kept)
-            }),
+            Self::AppChanged { changes, .. } => {
+                let held = |change: &Change| saml::HELD.contains(&change.field.as_str());
+                self.replaces_every_address() || changes.iter().any(held)
+            }
             _ => false,
         }
     }
@@ -311,6 +354,13 @@ impl Event {
             | Self::AccessAsked { member, .. }
             | Self::AccessDeclined { member, .. }
             | Self::RecoveryLinkMade { owner: member } => names.push(person(member)),
+            Self::SamlPersonIdChanged { member, was, .. } => {
+                names.push(person(member));
+                let was = was.as_ref().filter(|was| was.id != member.id);
+                names.extend(
+                    was.map(|was| (KnownKind::Person, was.id.as_uuid(), was.name.as_str())),
+                );
+            }
             Self::GroupAdded { group: one }
             | Self::GroupChanged { group: one, .. }
             | Self::GroupRemoved { group: one } => names.push(group(one)),
@@ -343,6 +393,10 @@ impl Event {
             Self::AppAdded { app: one } | Self::AppOfferAnswered { app: one, .. } => {
                 names.push(app(one));
             }
+            Self::ApprovalAsked { about, .. } => {
+                names.extend(about.member.iter().map(person));
+                names.extend(about.app.iter().map(app));
+            }
             _ => {}
         }
         names
@@ -363,14 +417,19 @@ impl Event {
         if owner { Role::Owner } else { Role::Admin }
     }
 
-    /// Whom it changes, when that takes a role that reaches theirs.
-    pub fn changes_person(&self) -> Option<MembershipId> {
+    /// Whom it changes, when that takes a role that reaches theirs. Whoever is given what somebody else was
+    /// called at an app is them there.
+    pub fn changes_people(&self) -> Vec<MembershipId> {
         match self {
             Self::RoleGiven { to: member, .. }
             | Self::RoleTaken { from: member, .. }
             | Self::MemberChanged { member, .. }
-            | Self::RecoveryStarted { member } => Some(member.id),
-            _ => None,
+            | Self::RecoveryStarted { member } => vec![member.id],
+            Self::SamlPersonIdChanged { member, was, .. } => {
+                let was = was.as_ref().map(|was| was.id);
+                [Some(member.id), was].into_iter().flatten().collect()
+            }
+            _ => Vec::new(),
         }
     }
 
@@ -397,13 +456,14 @@ impl Event {
             | Self::HostFreed { app, .. }
             | Self::AccessAsked { app, .. }
             | Self::AccessDeclined { app, .. }
+            | Self::SamlPersonIdChanged { app, .. }
             | Self::FrontCheckEnded { app } => Some(app),
             _ => None,
         }
     }
 
     /// Whether it says only that something was asked for or done, and changes nothing by itself.
-    fn only_says(&self) -> bool {
+    pub fn only_says(&self) -> bool {
         matches!(
             self,
             Self::PlanApplied { .. } | Self::ApprovalAsked { .. } | Self::ApprovalAnswered { .. }
@@ -443,6 +503,8 @@ pub struct Did {
     pub lately: usize,
     /// Who has the apps that it is about.
     pub reach: BTreeMap<AppId, Reach>,
+    /// Whether somebody was ever given an app that uses SAML. None when nobody looked.
+    pub saml_given: Option<bool>,
 }
 
 /// Who has an app, and where it sent them until now.
@@ -463,10 +525,17 @@ impl Did {
     /// without a word, and one of which it is not known who has it cannot.
     pub fn risk_of(&self, event: &Event) -> Option<Risk> {
         let risk = event.risk()?;
+        // Nobody signs in with a key while nobody has an app that knows it.
+        if matches!(event, Event::SamlKeyActivated { .. }) && self.saml_given == Some(false) {
+            return None;
+        }
         let Some(app) = event.app() else {
             return Some(risk);
         };
-        if !matches!(risk, Risk::SendsElsewhere | Risk::StopsSignIn) {
+        // Who somebody is at an app is asked about before anybody has it, too.
+        if !matches!(event, Event::AppChanged { .. })
+            && !matches!(risk, Risk::SendsElsewhere | Risk::StopsSignIn)
+        {
             return Some(risk);
         }
         let is_new = |event: &Event| matches!(event, Event::AppAdded { app: new } if new.id == app);
@@ -474,13 +543,14 @@ impl Did {
             return None;
         }
         let reach = self.reach.get(&app);
-        let sends = reach.is_none_or(|reach| {
-            (reach.people > 0 || reach.others || reach.was_given)
-                && !event.new_hosts().is_subset(&reach.hosts)
-        });
+        let given = reach.is_none_or(|reach| reach.people > 0 || reach.others || reach.was_given);
+        let is_new = |reach: &Reach| !event.new_hosts().is_subset(&reach.hosts);
+        let sends = given && reach.is_none_or(is_new);
         let stops = reach.is_none_or(|reach| reach.people > MOST_LOSE_ACCESS || reach.others);
         if risk == Risk::SendsElsewhere && sends {
             Some(Risk::SendsElsewhere)
+        } else if event.changes_who_is_who() && given {
+            Some(Risk::ChangesWhoIsWho)
         } else {
             (event.stops_sign_in() && stops).then_some(Risk::StopsSignIn)
         }
@@ -596,10 +666,11 @@ pub struct Asked {
     /// The file that the plan was made of.
     #[serde(default)]
     pub file: Option<String>,
-    /// How many changes it is in all. Of a plan, only the risky ones are here.
+    /// How many changes it is in all. Of a plan, only some are here.
     #[serde(default)]
     pub all: usize,
-    /// What it does, in the words of the audit log. Of a plan, only what is risky.
+    /// What it does, in the words of the audit log. Of a plan, only what is risky and who gets a role, here
+    /// or in an app.
     pub events: Vec<Event>,
     /// What it does to the people of other organizations.
     pub elsewhere: Vec<Event>,
@@ -619,9 +690,36 @@ pub struct Asked {
     /// Of how many more it is not said, and they had other names.
     #[serde(default)]
     pub not_known: usize,
+    /// What comes after the @ in the address of somebody who gets a role or is invited, where nobody else
+    /// here has such an address.
+    #[serde(default)]
+    pub alone_at: Vec<String>,
+    /// Whom all of it is about, also what is not among `events`.
+    #[serde(default)]
+    pub about: BTreeSet<MembershipId>,
     /// The hash of all that it does. When it is another one by the time that someone says yes, they
     /// did not see what would happen.
     pub seen: String,
+}
+
+/// The people that a change does something to by name: their place here, a role of theirs, their address or a
+/// recovery, access that they lose or a group that they are taken out of. Whoever loses something with a crowd,
+/// as when an app is turned off, is not named.
+pub fn about(events: &[Event]) -> BTreeSet<MembershipId> {
+    let about = events.iter().filter_map(|event| match event {
+        Event::RoleGiven { to: who, .. }
+        | Event::RoleTaken { from: who, .. }
+        | Event::MembershipEnded { member: who, .. }
+        | Event::MemberChanged { member: who, .. }
+        | Event::RecoveryStarted { member: who }
+        | Event::GroupMemberRemoved { member: who, .. }
+        | Event::AccessTaken {
+            from: Holder::Person(who),
+            ..
+        } => Some(who.id),
+        _ => None,
+    });
+    about.collect()
 }
 
 impl Asked {
@@ -641,6 +739,8 @@ impl Asked {
             known: Vec::new(),
             unchanged: 0,
             not_known: 0,
+            alone_at: Vec::new(),
+            about: BTreeSet::new(),
             seen: String::new(),
             file: None,
             all: 0,
@@ -650,8 +750,69 @@ impl Asked {
     /// Why somebody is asked for this one, when it is one of those.
     pub fn risk_of(&self, event: &Event) -> Option<Risk> {
         let has = |risk: &Risk| self.risks.contains(risk);
+        let who = event.changes_who_is_who().then_some(Risk::ChangesWhoIsWho);
         let stops = event.stops_sign_in().then_some(Risk::StopsSignIn);
-        event.risk().filter(has).or(stops.filter(has))
+        event
+            .risk()
+            .filter(has)
+            .or(who.filter(has))
+            .or(stops.filter(has))
+    }
+
+    /// The gravest part of it, when one part is, and how many more things there are to tell.
+    pub fn gravest(&self) -> (Option<&Event>, usize) {
+        let mut risky = self.events.iter();
+        let gravest = self.risks.first();
+        let event = risky.find(|event| self.risk_of(event).as_ref() == gravest);
+        let Some(event) = event.filter(|_| gravest.is_some()) else {
+            return (None, 0);
+        };
+        let all = if self.plan.is_some() {
+            self.all
+        } else {
+            let risky = self.events.iter();
+            risky.filter(|event| self.risk_of(event).is_some()).count()
+        };
+        (Some(event), all.saturating_sub(1))
+    }
+
+    /// The same for the audit log.
+    pub fn asked_for(&self) -> Gravest {
+        let (event, more) = self.gravest();
+        let mut about = Gravest {
+            count: (self.risks.first() == Some(&Risk::TakesFromMany)).then_some(self.lose),
+            more: Some(more).filter(|more| *more > 0),
+            app: event.and_then(Event::about_app).cloned(),
+            ..Gravest::default()
+        };
+        match event {
+            Some(Event::RoleGiven { to: who, role } | Event::RoleTaken { from: who, role }) => {
+                about.member = Some(who.clone());
+                about.role = Some(*role);
+            }
+            Some(Event::MembershipEnded { member, .. } | Event::RecoveryStarted { member }) => {
+                about.member = Some(member.clone());
+            }
+            Some(Event::MemberChanged { member, changes }) => {
+                about.member = Some(member.clone());
+                let address = changes.iter().find(|change| change.field == "address");
+                about.address = address.map(|change| change.to.clone());
+            }
+            Some(Event::InvitationMade { address, role, .. }) => {
+                about.address = Some(address.clone());
+                about.role = Some(*role);
+            }
+            Some(Event::KeyMade { agent, .. }) => about.agent = Some(agent.clone()),
+            Some(Event::AppOfferAnswered { app, .. }) => about.app = Some(app.clone()),
+            _ => {}
+        }
+        about
+    }
+
+    /// The people that it is about: see [`about`]. None of
+    /// them answers it, neither with a yes nor with a no.
+    pub fn about(&self) -> BTreeSet<MembershipId> {
+        &self.about | &about(&self.events)
     }
 
     /// Whether it starts a recovery of this person, who is not the one to say who they are.
@@ -712,6 +873,29 @@ impl ApprovalState {
     }
 }
 
+/// Whether the person that an agent works for can allow what it asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MayAllow {
+    Yes,
+    /// Their role does not reach as far.
+    AboveOwnRole,
+    /// It is about them, so somebody else answers. If there is nobody else who can, they do.
+    AboutThemselves,
+    /// There is no such person.
+    Nobody,
+}
+
+impl MayAllow {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Yes => "yes",
+            Self::AboveOwnRole => "above_own_role",
+            Self::AboutThemselves => "about_themselves",
+            Self::Nobody => "nobody",
+        }
+    }
+}
+
 /// A change that an agent asked for and that a person has to allow.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Approval {
@@ -720,12 +904,68 @@ pub struct Approval {
     pub key: KeyId,
     /// The person that the key goes back to. None for one that was made at the machine.
     pub on_word_of: Option<Named<MembershipId>>,
+    /// Whether that person can allow it themselves.
+    pub may_allow: MayAllow,
+    /// Of whoever reads it.
+    pub can: CanAnswer,
     pub asked: Asked,
     pub state: ApprovalState,
     pub created_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
     pub answered_at: Option<OffsetDateTime>,
     pub answered_by: Option<Named<MembershipId>>,
+    /// Somebody whom it is about, when they ended the agent or its key while it waited. They may, and it is
+    /// told to whoever looks, or their own removal would be gone without a word.
+    pub stopped_by: Option<Named<MembershipId>>,
+    /// Of one that is outdated: what was asked for is so already. It is nobody's no.
+    pub done_already: bool,
+    /// Who did it meanwhile, as they were called then. None when the audit log does not say that one alone did.
+    pub done_by: Option<EntryActor>,
+}
+
+/// What whoever reads an approval can do about it, by the check that their yes goes through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CanAnswer {
+    Yes,
+    /// Once they have signed in again. They can say no as they are.
+    SignInAgain,
+    /// The agent works for them, and their role does not reach so far. They can only say no.
+    OnlyRefuse,
+    /// It is a recovery of theirs, and nobody else could answer it. Still they do not say who they are, and can
+    /// only say no.
+    OwnRecovery,
+    /// It cannot be shown here, so nobody can say yes to it.
+    Unreadable,
+    /// It is about them, so somebody else answers it.
+    IsAboutThem,
+    /// Their role does not reach that far, or they are an agent.
+    Look,
+    /// It is over.
+    Nothing,
+}
+
+impl CanAnswer {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Yes => "yes",
+            Self::SignInAgain => "sign_in_again",
+            Self::OnlyRefuse | Self::OwnRecovery | Self::Unreadable => "only_no",
+            Self::IsAboutThem => "about_you",
+            Self::Look | Self::Nothing => "no",
+        }
+    }
+}
+
+/// Why a change that waits is waited for no longer, without an answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Over {
+    /// It can no longer be done as it was asked for.
+    Changed,
+    /// Nothing of it is left to do.
+    DoneAlready,
+    /// Nothing of it is left to do if the audit log has all of it since it was asked for, and it is still so. Of a
+    /// file: if working it out again changes nothing. Otherwise it is as with [`Self::Changed`].
+    DoneIfSo,
 }
 
 /// Which of them to read.
@@ -900,11 +1140,12 @@ pub trait Approvals: Management {
         asked: &Asked,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
-    /// What it was made of has changed since, so a yes to it does nothing any more.
+    /// A yes to it does nothing any more.
     fn outdate(
         &self,
         by: &Acting,
         id: ApprovalId,
+        over: Over,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
     /// A person says no.
@@ -969,8 +1210,12 @@ pub enum ApprovalFailure {
     NoLongerWaits(ApprovalState),
     /// It would do something else by now than what was shown.
     Changed(Box<Asked>),
+    /// All of it is so by now, so that a yes does nothing.
+    DoneAlready,
     /// The person signed in too long ago for this.
     SignInAgain,
+    /// It is about whoever would answer it, so somebody else does.
+    AboutThemselves,
     /// Whether agents need approval, and what is allowed, is for people.
     ForPeople,
     /// The key is good for named apps alone, and this is about something else.
@@ -991,7 +1236,7 @@ pub fn signed_in_lately(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Change, GroupId, InvitationId, Mention, ProofRow, Proven, SignedInBy};
+    use crate::{GroupId, InvitationId, Mention, ProofRow, Proven, SignedInBy};
 
     fn at<I>(id: I) -> Mention<I> {
         Mention {
@@ -1016,6 +1261,7 @@ mod tests {
             role,
             read_only,
             apps: None,
+            client_id: None,
         }
     }
 
@@ -1141,6 +1387,7 @@ mod tests {
         let agent = |role| Event::AgentAdded {
             agent: who(AgentId::new()),
             role,
+            client_id: None,
         };
         let answered = |accepted| Event::AppOfferAnswered {
             app: app(),
@@ -1179,7 +1426,14 @@ mod tests {
             },
             other => other,
         };
+        let called = |from: &str, to: &str| Event::SamlPersonIdChanged {
+            app: app(),
+            member: member(),
+            was: None,
+            changes: vec![change("saml.person_id", from, to)],
+        };
         let kept = "audit_kept_days";
+        let saml = crate::SamlKeyId::new();
         let (owner, admin) = (Role::Owner, Role::Admin);
         for (event, risk, needs) in [
             (given(owner), Some(Risk::MakesOwner), owner),
@@ -1222,6 +1476,21 @@ mod tests {
             (answered(false), None, admin),
             (mail, Some(Risk::ChangesMail), admin),
             (Event::MailSettingsRemoved, Some(Risk::ChangesMail), admin),
+            (Event::SamlKeyAdded { key: saml }, None, admin),
+            (
+                Event::SamlKeyActivated {
+                    key: saml,
+                    fingerprint: "AB:CD".to_owned(),
+                    expires_at: OffsetDateTime::UNIX_EPOCH,
+                    back: false,
+                    since: OffsetDateTime::UNIX_EPOCH,
+                },
+                Some(Risk::StopsSignIn),
+                admin,
+            ),
+            (Event::SamlKeyEnded { key: saml }, None, admin),
+            (called("", "r"), Some(Risk::ChangesWhoIsWho), admin),
+            (called("r", ""), Some(Risk::ChangesWhoIsWho), admin),
             (setting(kept, "90", "89"), Some(Risk::ShortensLog), owner),
             (setting(kept, "90", "90"), None, admin),
             (setting(kept, "90", "91"), None, admin),
@@ -1315,6 +1584,130 @@ mod tests {
             };
             assert_eq!(asked.risk_of(&event), risk, "{event:?}");
         }
+    }
+
+    /// Refusal R26.
+    #[test]
+    fn what_waits_of_an_app_with_saml() {
+        let app = at(AppId::new());
+        let of = |changes| Event::AppChanged {
+            app: app.clone(),
+            changes,
+        };
+        let one = |field: &str, from: &str, to: &str| of(vec![change(field, from, to)]);
+        let given = |people, was_given| Did {
+            reach: BTreeMap::from([(
+                app.id,
+                Reach {
+                    people,
+                    others: false,
+                    was_given,
+                    hosts: BTreeSet::from(["https://wiki.example.com".to_owned()]),
+                },
+            )]),
+            ..Did::default()
+        };
+        let (sends, who, stops) = (
+            Some(Risk::SendsElsewhere),
+            Some(Risk::ChangesWhoIsWho),
+            Some(Risk::StopsSignIn),
+        );
+        let (here, there) = (
+            "https://wiki.example.com/saml",
+            "https://evil.example.com/saml",
+        );
+        let beside = "https://wiki.example.com/saml https://wiki.example.com/two";
+        // What waits once few have it, and once many do.
+        for (event, few, many) in [
+            (one("saml.addresses", here, there), sends, sends),
+            (
+                one("saml.addresses", here, &format!("{here} {there}")),
+                sends,
+                sends,
+            ),
+            (one("saml.addresses", here, beside), None, None),
+            (
+                one("saml.addresses", here, "https://wiki.example.com/two"),
+                None,
+                stops,
+            ),
+            (one("saml.address_numbers", "-", "1"), None, None),
+            (one("saml.name_format", "email", "persistent"), who, who),
+            (one("saml.name_from", "address", "permanent_id"), who, who),
+            (one("saml.name_within", "", "T1"), who, who),
+            (
+                one("saml.name_meant_for", "", "https://slack.com"),
+                who,
+                who,
+            ),
+            (one("saml.attribute", "", "groups=name"), who, who),
+            (one("saml.attribute", "a=groups", ""), who, who),
+            (one("saml.attribute", "a=name", ""), None, None),
+            (one("saml.id", "wiki", "other"), None, stops),
+            (one("saml.certificates", "AB", "AC"), None, stops),
+            (one("saml.checks_requests", "false", "true"), None, stops),
+            (one("saml.checks_requests", "true", "false"), None, stops),
+            (one("saml.signed", "both", "answer"), None, stops),
+            // The worst of several is told, and none hides behind another.
+            (
+                of(vec![
+                    change("saml.id", "wiki", "other"),
+                    change("saml.name_from", "address", "permanent_id"),
+                ]),
+                who,
+                who,
+            ),
+            (
+                of(vec![
+                    change("saml.name_from", "address", "permanent_id"),
+                    change("saml.addresses", here, there),
+                ]),
+                sends,
+                sends,
+            ),
+        ] {
+            assert_eq!(given(0, false).risk_of(&event), None, "{event:?}");
+            for did in [given(1, false), given(0, true), given(10, true)] {
+                assert_eq!(did.risk_of(&event), few, "{event:?}");
+            }
+            assert_eq!(given(11, true).risk_of(&event), many, "{event:?}");
+            let asked = Asked {
+                risks: many.into_iter().collect(),
+                ..Asked::unreadable()
+            };
+            assert_eq!(asked.risk_of(&event), many, "{event:?}");
+            // Of whom it is not known who has it.
+            assert_eq!(Did::default().risk_of(&event), event.risk(), "{event:?}");
+        }
+
+        // It is set up for the first to come, so that is asked about before anybody has the app.
+        let called = Event::SamlPersonIdChanged {
+            app: app.clone(),
+            member: who_is(),
+            was: None,
+            changes: vec![change("saml.person_id", "", "robin")],
+        };
+        assert_eq!(given(0, false).risk_of(&called), who);
+        assert!(called.changes_who_is_who());
+
+        let over = Event::SamlKeyActivated {
+            key: crate::SamlKeyId::new(),
+            fingerprint: "AB:CD".to_owned(),
+            expires_at: OffsetDateTime::UNIX_EPOCH,
+            back: false,
+            since: OffsetDateTime::UNIX_EPOCH,
+        };
+        for (saml_given, risk) in [(None, stops), (Some(true), stops), (Some(false), None)] {
+            let did = Did {
+                saml_given,
+                ..Did::default()
+            };
+            assert_eq!(did.risk_of(&over), risk);
+        }
+    }
+
+    fn who_is() -> Named<MembershipId> {
+        who(MembershipId::new())
     }
 
     #[test]
@@ -1432,6 +1825,7 @@ mod tests {
             Event::AgentAdded {
                 agent,
                 role: Role::Admin,
+                client_id: None,
             },
             new,
             Event::InvitationMade {

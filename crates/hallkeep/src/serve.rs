@@ -19,13 +19,13 @@ use zeroize::Zeroizing;
 
 use crate::config::{LogFormat, ServeConfig, ServeSettings};
 use crate::connections::most_open;
-use crate::jobs::{self, Places, beat::Letters};
+use crate::jobs::{self, Others, beat::Letters};
 use crate::keys::Opened;
 use crate::links::{about_setup_link, new_setup_link};
 use crate::mail::{Mailer, Post};
 use crate::outgoing::Outgoing;
 use crate::proxies::Proxies;
-use crate::server::{self, LIMITS, Limits};
+use crate::server::{self, LIMITS, Limits, Outside};
 
 /// How often the salts are removed whose half minute is over.
 const SALTS_EVERY: Duration = Duration::from_secs(10);
@@ -66,7 +66,6 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
         proxies,
         mailer,
         outgoing,
-        letters_at_once,
     } = started;
     let store = opened.store();
     let set_up = Arc::new(Notify::new());
@@ -76,10 +75,13 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
         set_up.clone(),
         opened.keys(),
         opened.ring(),
-        Arc::new(Post {
-            mailer: mailer.clone(),
-            ring: opened.ring(),
-        }),
+        Outside {
+            outgoing: outgoing.clone(),
+            post: Arc::new(Post {
+                mailer: mailer.clone(),
+                ring: opened.ring(),
+            }),
+        },
         LIMITS,
     );
     let mailing = store.with_mail(mailer.has_server());
@@ -102,8 +104,8 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
         open: most_open(),
         ..LIMITS
     };
-    let places = Places::of(letters_at_once);
-    let mut letters = Letters::new(work.clone(), places);
+    let mut letters = Letters::new(work.clone());
+    let mut others = Others::new(work);
     let came_from = move |from, request: &_| proxies.came_from(from, request);
     tokio::select! {
         () = server::run(listener, router, limits, came_from, told) => {}
@@ -111,16 +113,22 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
         () = keep_clean(store) => {}
         () = forget_salts(store) => {}
         () = say_who_is_locked_out(&mailing) => {}
-        () = jobs::keep_doing(work, places) => {}
+        () = others.keep_doing() => {}
         () = letters.keep_sending() => {}
     }
-    let (sent, refused) = tokio::join!(
+    let (sent, done, refused) = tokio::join!(
         timeout(LAST_WORDS, letters.write_down_what_was_sent()),
+        timeout(LAST_WORDS, others.write_down_what_was_done()),
         timeout(LAST_WORDS, store.note_refused())
     );
     if sent.is_err() {
         tracing::warn!(
             "which codes and recovery links went out last could not be written down, so they are sent again"
+        );
+    }
+    if done.is_err() {
+        tracing::warn!(
+            "what was done last could not be written down, so it is done again: some letters go out twice"
         );
     }
     // What was only counted until now would be lost.
@@ -144,7 +152,6 @@ struct Started {
     proxies: Proxies,
     mailer: Mailer,
     outgoing: Outgoing,
-    letters_at_once: usize,
 }
 
 /// Everything that can keep Hallkeep from starting.
@@ -176,7 +183,6 @@ async fn start(config: ServeConfig) -> Result<Started, String> {
         proxies: config.proxies,
         mailer: config.mailer,
         outgoing: config.outgoing,
-        letters_at_once: config.letters_at_once,
     })
 }
 

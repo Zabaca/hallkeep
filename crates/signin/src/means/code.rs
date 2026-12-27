@@ -3,14 +3,16 @@
 //! Whoever asks for one is answered before anybody has looked whether the address is known. That is
 //! seen where the letter is written, and only there (refusal R13).
 
+use std::fmt::Write as _;
+
 use axum::Extension;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
-    CodeFor, FullySignedIn, JustShown, MailedCode, MeansChange, PersonId, SignInRefusal,
-    SignedInBy, TriedCode, Try, UsedCode,
+    CodeFor, FullySignedIn, JustShown, MailedCode, MeansChange, OrganizationId, PersonId,
+    SignInRefusal, SignedInBy, TriedCode, Try, UsedCode,
 };
 use hallkeep_keys::{SixDigits, code_asked, open_digits, seal_digits};
 use serde::Deserialize;
@@ -24,7 +26,7 @@ use crate::problem::Problem;
 use crate::setup::typed_address;
 use crate::sign_in::{Asked, Own};
 use crate::site::{Here, Part};
-use crate::steps::{Nothing, Posted};
+use crate::steps::Posted;
 use crate::{App, Storage};
 
 pub async fn ask<S: Storage>(
@@ -152,6 +154,7 @@ fn page_of(here: &Here, asked: Asked, id: Uuid, wrong: Option<Wrong>) -> CodePag
         send_to: format!("/sign-in/code/{id}"),
         again: Some(and_after(&asked.at("/sign-in/code"), id)),
         asked,
+        named: String::new(),
         wrong,
     }
 }
@@ -170,6 +173,29 @@ pub async fn page<S: Storage>(
 pub struct Digits {
     #[serde(default)]
     code: String,
+}
+
+/// The organizations that show an address, by the page that they asked for the code on: their ids with commas
+/// between. Whoever says that it is theirs says it to these, and not to one that wrote it since.
+#[derive(Default, Deserialize)]
+pub struct Named {
+    #[serde(default)]
+    named: String,
+}
+
+impl Named {
+    /// One that is no id is passed over.
+    fn ids(&self) -> impl Iterator<Item = OrganizationId> {
+        self.named.split(',').filter_map(|id| id.parse().ok())
+    }
+}
+
+#[derive(Deserialize)]
+pub struct ShownDigits {
+    #[serde(default)]
+    code: String,
+    #[serde(flatten)]
+    named: Named,
 }
 
 fn wrong_digits(reference: Option<String>) -> Wrong {
@@ -213,7 +239,7 @@ pub async fn typed<S: Storage>(
 pub async fn verify<S: Storage>(
     State(app): State<App<S>>,
     Part(id): Part<Uuid>,
-    Posted(here, asked, Nothing {}): Posted<Nothing>,
+    Posted(here, asked, named): Posted<Named>,
 ) -> Result<Response, Problem> {
     // The page of their apps leads here too, long after they signed in.
     let full = match fresh(&app, &here, Own::WaysIn, &asked).await? {
@@ -226,7 +252,7 @@ pub async fn verify<S: Storage>(
     let mut addresses = means.addresses.iter();
     let own = addresses.find(|one| one.id == id && !one.is_verified);
     let address = &own.ok_or(Problem::from(&GONE))?.address;
-    code_to_show(&app, &here, &full, address, &asked).await
+    code_to_show(&app, &here, &full, address, &asked, &named).await
 }
 
 /// Sends someone a code by which they show that an address is theirs, and leads to where they type it.
@@ -236,6 +262,7 @@ pub async fn code_to_show<S: Storage>(
     by: &FullySignedIn,
     address: &str,
     asked: &Asked,
+    named: &Named,
 ) -> Result<Response, Problem> {
     if !app.sends_mail {
         return Err(Problem::from(&NO_MAIL));
@@ -243,15 +270,27 @@ pub async fn code_to_show<S: Storage>(
     let attempt = here.attempt(Try::EmailCodeSent, Some(address.as_bytes()));
     app.may_try(attempt).await?;
     let code = app.send_code(here, address, CodeFor::Verify, Some(by.person()));
-    let to = asked.at(&format!("/ways-in/codes/{}", code.await?));
+    let mut to = asked.at(&format!("/ways-in/codes/{}", code.await?));
+    let ids: Vec<_> = named.ids().map(|id| id.to_string()).collect();
+    if !ids.is_empty() {
+        let and = if to.contains('?') { '&' } else { '?' };
+        write!(to, "{and}named={}", ids.join(",")).map_err(Problem::failed)?;
+    }
     Ok(Redirect::to(&here.link(&to)).into_response())
 }
 
-fn verify_page_of(here: &Here, asked: Asked, id: Uuid, wrong: Option<Wrong>) -> CodePage {
+fn verify_page_of(
+    here: &Here,
+    asked: Asked,
+    named: Named,
+    id: Uuid,
+    wrong: Option<Wrong>,
+) -> CodePage {
     CodePage {
         frame: Frame::of(here),
         send_to: format!("/ways-in/codes/{id}"),
         again: None,
+        named: named.named,
         asked,
         wrong,
     }
@@ -262,14 +301,17 @@ pub async fn verify_page<S: Storage>(
     Extension(here): Extension<Here>,
     Part(id): Part<Uuid>,
     asked: Result<Query<Asked>, QueryRejection>,
+    named: Result<Query<Named>, QueryRejection>,
 ) -> Result<Response, Problem> {
-    show(&verify_page_of(&here, Asked::of(asked), id, None))
+    let named = named.map(|Query(named)| named).unwrap_or_default();
+    let page = verify_page_of(&here, Asked::of(asked), named, id, None);
+    show(&page)
 }
 
 pub async fn verified<S: Storage>(
     State(app): State<App<S>>,
     Part(id): Part<Uuid>,
-    Posted(here, asked, typed): Posted<Digits>,
+    Posted(here, asked, typed): Posted<ShownDigits>,
 ) -> Result<Response, Problem> {
     let full = fresh_to_change(&app, &here).await?;
     let attempt = here.attempt(Try::EmailCode, Some(id.as_bytes()));
@@ -279,13 +321,15 @@ pub async fn verified<S: Storage>(
     // Someone else can have signed in to this browser since it was asked for.
     let own = tried.filter(|tried| used.is_some() && tried.person == Some(full.person()));
     let Some(own) = own else {
-        let page = verify_page_of(&here, asked, id, Some(wrong_digits(None)));
+        let page = verify_page_of(&here, asked, typed.named, id, Some(wrong_digits(None)));
         return show_as(StatusCode::FORBIDDEN, &page);
     };
     app.storage.it_worked(attempt).await;
     let address = own.address;
-    let shown = MeansChange::VerifyAddress { address };
+    let to = asked.through();
+    let to = to.map_or_else(|| typed.named.ids().collect(), |one| vec![one]);
+    let shown = MeansChange::VerifyAddress { address, to };
     change(&app, &full, &shown).await?;
     let to = Said::AddressShown.then_on(&app, &here, &asked).await?;
-    Ok(Redirect::to(&to).into_response())
+    to.answer(&here)
 }

@@ -133,6 +133,10 @@ shown_id!(
 );
 shown_id!(PlanId);
 shown_id!(ApprovalId);
+shown_id!(
+    /// What an organization signs with for SAML.
+    SamlKeyId
+);
 
 #[cfg(test)]
 mod tests {

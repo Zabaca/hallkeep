@@ -136,6 +136,8 @@ pub struct NewCode {
     pub claims: ClaimsAsked,
     /// The pending request that it answers, with the hash of its browser's cookie. It is over then.
     pub answers: Option<(RequestId, [u8; 32])>,
+    /// Whether the person can be asked something first.
+    pub may_ask: bool,
 }
 
 /// What came of [`Connections::issue_code`].
@@ -150,6 +152,9 @@ pub enum CodeIssued {
     /// organization, or their membership ended. Nothing was kept, and the decision asked again says
     /// which it is.
     Changed,
+    /// The app asks for their address, and they have not said yet that the one which the organization shows is
+    /// theirs, nor in this session that they go on without it. Nothing was kept, and the pending request is still there.
+    AddressNotSaid,
 }
 
 /// The sign-in to an app that a code is for.
@@ -324,13 +329,14 @@ pub trait Connections: AccessStorage {
         app_session: AppSessionId,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
-    /// Who someone is to the apps of `owner`, before it is decided through which organization they come. So
-    /// there is no address in it yet.
+    /// Who someone is to the apps of `owner` when they come `through` an organization. Before that is decided
+    /// there is no address in it.
     fn profile(
         &self,
         person: PersonId,
         session: SessionId,
         owner: OrganizationId,
+        through: Option<OrganizationId>,
     ) -> impl Future<Output = Result<Profile, Self::Error>> + Send;
 
     /// Writes down an [`Event::AppRequestRefused`] or an [`Event::RefreshReplayed`], in the log of the

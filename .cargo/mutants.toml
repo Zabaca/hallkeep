@@ -2,6 +2,7 @@
 
 # What decides who gets in. A survivor elsewhere is not worth holding a change for.
 examine_globs = [
+    "crates/authentik/**",
     # Only this of the console: it says where someone is sent after signing in.
     "crates/console/src/signing_in.rs",
     "crates/core/**",
@@ -11,13 +12,19 @@ examine_globs = [
     "crates/hallkeep/src/ready.rs",
     "crates/keys/**",
     "crates/oidc/**",
+    "crates/outside/**",
     "crates/saml/**",
+    "crates/saml-sign-in/**",
     "crates/signin/**",
     "crates/store/**",
 ]
 
 # What the fuzz targets call is itself a test, so nothing tests it.
-exclude_globs = ["crates/oidc/src/fuzz.rs", "crates/saml/src/fuzz.rs"]
+exclude_globs = [
+    "crates/oidc/src/fuzz.rs",
+    "crates/outside/src/fuzz.rs",
+    "crates/saml/src/fuzz.rs",
+]
 
 # To skip something, add it here with the reason above it.
 exclude_re = [
@@ -27,6 +34,8 @@ exclude_re = [
     'replace Tx<InOrganization>::forget_departures -> Result<u64> with Ok\(1\)',
     # The library's default is what this names, so that a new version of it changes nothing here.
     'replace argon2 -> Argon2.* with Default::default\(\)',
+    # The value that JSON begins with is `null`, which is what this gives.
+    'replace <impl Visitor<.de> for Level>::visit_unit -> Result<Value, E> with Ok\(Default::default\(\)\)',
 ]
 
 # `core` and the ways in may not use the store, so much of what tests them is in other crates.

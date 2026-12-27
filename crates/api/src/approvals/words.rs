@@ -1,14 +1,17 @@
 //! What waits for a person's word, in sentences that someone understands who never heard of keys and
 //! roles. What others wrote stands in quotes.
 
+use std::collections::BTreeSet;
+
 use hallkeep_core::{
     Agent, AgentId, AppId, Asked, Before, Came, Change, Event, Holder, InvitedBy, Key, Known,
-    KnownKind, MembershipId, Mention, Named, OrganizationId, Risk, Role,
+    KnownKind, MembershipId, Mention, Named, OrganizationId, Risk, Role, SamlIdHolder, by_others,
 };
-use time::OffsetDateTime;
+use time::{OffsetDateTime, UtcOffset};
+use uuid::Uuid;
 
 use crate::log;
-use crate::plans::words::{NAMED, called, count, listed, quoted};
+use crate::plans::words::{NAMED, called, count, first_of, listed, quoted};
 use crate::settings;
 
 /// How much of a name stands in a title. The sentences below have all of it.
@@ -27,13 +30,7 @@ pub fn title(asked: &Asked) -> String {
     let Some(gravest) = asked.risks.first() else {
         return "Do something that this version of Hallkeep cannot show".to_owned();
     };
-    let risky = || {
-        asked
-            .events
-            .iter()
-            .filter(|event| asked.risk_of(event).is_some())
-    };
-    let Some(event) = risky().find(|event| asked.risk_of(event) == Some(*gravest)) else {
+    let (Some(event), more) = asked.gravest() else {
         // No part of it by itself, but all together.
         let title = match gravest {
             Risk::TakesFromMany => {
@@ -46,12 +43,7 @@ pub fn title(asked: &Asked) -> String {
         let more = asked.risks.len() > 1 || (asked.plan.is_some() && asked.all > 1);
         return title + if more { ", and more" } else { "" };
     };
-    let all = if asked.plan.is_some() {
-        asked.all
-    } else {
-        risky().count()
-    };
-    match all.saturating_sub(1) {
+    match more {
         0 => in_short(event, *gravest, &asked.known),
         more => {
             let more = count(more, "more thing", "more things");
@@ -105,9 +97,18 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
         Event::FrontCheckEnded { app } => {
             format!("End the front check of {}", short(&app.title))
         }
-        Event::AppChanged { app, .. } => {
+        Event::AppChanged { app, .. } if risk == Risk::ChangesWhoIsWho => {
+            format!("Change who people are in {}", short(&app.title))
+        }
+        Event::AppChanged { app, .. } if event.replaces_every_address() => {
             format!("Replace every address of {}", short(&app.title))
         }
+        Event::AppChanged { app, .. } => {
+            format!("Change how people sign in to {}", short(&app.title))
+        }
+        Event::SamlPersonIdChanged {
+            app, member: one, ..
+        } => format!("Change who {} is in {}", member(one), short(&app.title)),
         Event::MemberChanged { member: one, .. } => {
             format!("Change the address of {}", member(one))
         }
@@ -121,6 +122,10 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
             "Remove old entries of the audit log".to_owned()
         }
         Event::OrganizationChanged { .. } => "Change what agents may do alone".to_owned(),
+        Event::SamlKeyActivated { back: true, .. } => {
+            "Go back to the certificate for SAML from before".to_owned()
+        }
+        Event::SamlKeyActivated { .. } => "Change the certificate for SAML".to_owned(),
         // None of these is risky by itself.
         _ => "Change something".to_owned(),
     }
@@ -150,8 +155,40 @@ pub fn parts(asked: &Asked, agent: &Named<AgentId>) -> (Vec<String>, Vec<(String
         .events
         .iter()
         .partition(|event| asked.risk_of(event).is_some());
-    risky.sort_by_key(|event| asked.risk_of(event));
-    let mut says: Vec<_> = risky.iter().map(|event| shall(event, asked)).collect();
+    // Among those who get a role, whoever there is something to say of comes first.
+    let person = |id: Uuid| {
+        let mut people = asked.known.iter();
+        people.find(|one| one.kind == KnownKind::Person && one.id == id)
+    };
+    let gets = |event: &Event| match event {
+        Event::RoleGiven { to, .. } => person(to.id.as_uuid()),
+        _ => None,
+    };
+    let order = |event: &&Event| (asked.risk_of(event), !gets(event).is_some_and(stands_out));
+    risky.sort_by_key(order);
+    let get_a_role = asked.get_a_role();
+    let (mut told, plain): (Vec<_>, Vec<_>) = asked
+        .known
+        .iter()
+        .partition(|one| get_a_role.contains(&one.id) || stands_out(one));
+    told.sort_by_key(|one| !stands_out(one));
+    let mut says: Vec<_> = to_look_at(&told).into_iter().collect();
+    // Who they are stands beside what they get.
+    let mut said = BTreeSet::new();
+    for event in &risky {
+        says.push(shall(event, asked));
+        if let Some(one) = gets(event).filter(|one| said.insert(one.id)) {
+            says.extend(is(one));
+        }
+    }
+    told.retain(|one| !said.contains(&one.id));
+    if !asked.alone_at.is_empty() {
+        let at: Vec<_> = asked.alone_at.iter().map(|at| quoted(at)).collect();
+        says.push(format!(
+            "Nobody else here has an address at {}.",
+            first_of(&at)
+        ));
+    }
     if risky
         .iter()
         .any(|event| matches!(event, Event::KeyMade { .. }))
@@ -181,11 +218,6 @@ pub fn parts(asked: &Asked, agent: &Named<AgentId>) -> (Vec<String>, Vec<(String
             "There are {more} in this that stood for something else lately, and it is not told what. Say yes only if you know all of it."
         ));
     }
-    let get_a_role = asked.get_a_role();
-    let (told, plain): (Vec<_>, Vec<_>) = asked
-        .known
-        .iter()
-        .partition(|one| get_a_role.contains(&one.id) || stands_out(one));
     says.extend(told.into_iter().filter_map(is));
     let mut folds = Vec::new();
     for kind in [KnownKind::Person, KnownKind::App] {
@@ -211,7 +243,19 @@ pub fn parts(asked: &Asked, agent: &Named<AgentId>) -> (Vec<String>, Vec<(String
         says.push(losers(asked));
     }
     says.extend(asked.elsewhere.iter().filter_map(elsewhere));
-    says.extend(others.into_iter().map(|event| shall(event, asked)));
+    let others: Vec<_> = others
+        .into_iter()
+        .map(|event| shall(event, asked))
+        .collect();
+    if others.len() <= FEW {
+        says.extend(others);
+    } else {
+        let title = format!(
+            "{} more changes, none of which waits by itself.",
+            others.len()
+        );
+        folds.push((title, others));
+    }
     if let Some(file) = &asked.file {
         let all = count(asked.all, "change", "changes");
         says.push(format!(
@@ -220,6 +264,42 @@ pub fn parts(asked: &Asked, agent: &Named<AgentId>) -> (Vec<String>, Vec<(String
         ));
     }
     (says, folds)
+}
+
+/// Where there are many people, how many of them to look at first.
+fn to_look_at(told: &[&Known]) -> Option<String> {
+    let people = told.iter().filter(|one| one.kind == KnownKind::Person);
+    let came: Vec<_> = people.filter_map(|one| one.came.as_ref()).collect();
+    if came.len() <= FEW {
+        return None;
+    }
+    let of_agents = |came: &&&Came| came.invited.as_ref().is_some_and(|by| by.by_agent);
+    let by_agent = came.iter().filter(of_agents).count();
+    let not_shown = came.iter().filter(|came| !came.shown).count();
+    let mut to_look_at = Vec::new();
+    if by_agent > 0 {
+        to_look_at.push(format!("{} invited by an agent", were(by_agent)));
+    }
+    if not_shown > 0 {
+        to_look_at.push(format!(
+            "{not_shown} never showed that their address is theirs"
+        ));
+    }
+    (!to_look_at.is_empty()).then(|| {
+        format!(
+            "Of the {} people told of here, {}. They stand first.",
+            came.len(),
+            listed(&to_look_at)
+        )
+    })
+}
+
+fn were(number: usize) -> String {
+    if number == 1 {
+        "1 was".to_owned()
+    } else {
+        format!("{number} were")
+    }
 }
 
 /// Whether there is something to say of it that whoever answers has to have read.
@@ -442,6 +522,25 @@ pub fn can(role: Role) -> &'static str {
     }
 }
 
+/// Of an id at an app that was taken from somebody. Whoever is asked reads it, and whoever gives the id by hand.
+pub fn whose_it_was(app: &str, member: MembershipId, was: &SamlIdHolder, called: &str) -> String {
+    if was.id == member {
+        return format!(
+            "At {app} this id was theirs before, and is theirs again. They open what they had there."
+        );
+    }
+    let left = was
+        .left_at
+        .map_or_else(String::new, |at| format!(", who left on {}", day(at)));
+    format!("At {app} this id belonged to {called}{left}. Whoever has it opens what was theirs.")
+}
+
+/// Where a day is not enough to tell one from another.
+fn minute(at: OffsetDateTime) -> String {
+    let at = at.to_offset(UtcOffset::UTC);
+    format!("{} at {:02}:{:02} UTC", day(at), at.hour(), at.minute())
+}
+
 fn day(at: OffsetDateTime) -> String {
     let (year, month, day) = at.to_calendar_date();
     format!("{day} {month} {year}")
@@ -535,13 +634,20 @@ fn will(event: &Event, known: &[Known]) -> String {
             }
             [only] if only.field == "enabled" => format!("Turn on the app {} again.", of(app)),
             _ => {
-                let stops = if event.stops_sign_in() {
+                let stops = if event.replaces_every_address() {
                     " None of the addresses that it had is left, so nobody can sign in to it until it uses one of the new ones."
+                } else if event.stops_sign_in() {
+                    " Nobody may be able to sign in to it until the same is changed at the app."
+                } else {
+                    ""
+                };
+                let who = if event.changes_who_is_who() {
+                    " Whoever opens it can be somebody else there after this, or be allowed something else."
                 } else {
                     ""
                 };
                 format!(
-                    "Change the app {}. {}{stops}",
+                    "Change the app {}. {}{who}{stops}",
                     of(app),
                     settings::say(changes)
                 )
@@ -563,7 +669,7 @@ fn will(event: &Event, known: &[Known]) -> String {
             with(role.as_ref()),
             holder(from)
         ),
-        Event::AgentAdded { agent, role } => format!(
+        Event::AgentAdded { agent, role, .. } => format!(
             "Add the agent {}. Whatever key it gets later, it can never do more than {}.",
             who(agent),
             can(*role)
@@ -700,15 +806,67 @@ fn will(event: &Event, known: &[Known]) -> String {
             of(app)
         ),
         Event::FrontCheckEnded { app } => format!("End the front check of the app {}.", of(app)),
-        Event::PlanApplied { file, .. } => {
+        Event::SamlKeyActivated {
+            fingerprint,
+            expires_at,
+            back,
+            since,
+            ..
+        } => {
+            let (since, ends) = (minute(*since), day(*expires_at));
+            let which = if *back {
+                format!(
+                    "Go back to the certificate that signed people in to every app that uses SAML until {since}."
+                )
+            } else {
+                format!(
+                    "Sign in to every app that uses SAML with the next certificate, which was made on {since}."
+                )
+            };
+            format!(
+                "{which} Its fingerprint (SHA-256) is {fingerprint}, and it ends on {ends}. An app that was not given this very one lets nobody in until it is."
+            )
+        }
+        Event::SamlPersonIdChanged {
+            app,
+            member,
+            was,
+            changes,
+        } => {
+            let called = |one: &Named<MembershipId>| with_address(who(one), one, known);
+            let was = was.as_ref().map_or_else(String::new, |was| {
+                let one = Named {
+                    id: was.id,
+                    name: was.name.clone(),
+                };
+                let whose = whose_it_was(&quoted(&app.title), member.id, was, &called(&one));
+                format!(" {whose}")
+            });
+            let (app, who) = (of(app), called(member));
+            let each = changes.iter().map(|change| {
+                let before = if change.from.is_empty() {
+                    String::new()
+                } else {
+                    format!(" Until now they were {} there.", quoted(&change.from))
+                };
+                if change.to.is_empty() {
+                    format!("Let the app {app} know {who} by what it knows everybody by.{before} What belongs to that name there is theirs no more.")
+                } else {
+                    let to = quoted(&change.to);
+                    format!("Let the app {app} take {who} for {to}.{before} Whatever belongs to that name there is theirs from then on.{was}")
+                }
+            });
+            each.collect::<Vec<_>>().join(" ")
+        }
+        Event::PlanApplied { file, .. } if !file.is_empty() => {
             format!("Apply the configuration file {}.", quoted(file))
         }
         // Nobody asks for these, and one that comes later is still told.
-        other => format!("It {}.", log::did(other)),
+        other => format!("It {}.", by_others(&log::did(other))),
     }
 }
 
-fn a(role: Role) -> &'static str {
+pub(crate) fn a(role: Role) -> &'static str {
     match role {
         Role::Owner => "an owner",
         Role::Admin => "an admin",
@@ -747,9 +905,45 @@ pub fn ends(agent: &Agent) -> String {
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::KeyId;
+    use hallkeep_core::{KeyId, without_marks};
+    use time::macros::datetime;
 
     use super::*;
+
+    // As everybody but a model reads them.
+    fn title(asked: &Asked) -> String {
+        without_marks(&super::title(asked))
+    }
+
+    fn says(asked: &Asked, agent: &Named<AgentId>) -> Vec<String> {
+        let says = super::says(asked, agent);
+        says.iter().map(|one| without_marks(one)).collect()
+    }
+
+    fn will(event: &Event, known: &[Known]) -> String {
+        without_marks(&super::will(event, known))
+    }
+
+    /// Whatever somebody chose is marked in each sentence, also in one that is only for the log.
+    #[test]
+    fn what_others_chose_is_marked() {
+        let to = Named {
+            id: MembershipId::new(),
+            name: "Ada".to_owned(),
+        };
+        let given = Event::RoleGiven {
+            to,
+            role: Role::Admin,
+        };
+        for says in [
+            &super::will(&given, &[]),
+            &super::title(&asked(vec![given])),
+        ] {
+            let parts = hallkeep_core::marks::parts(says);
+            let theirs = hallkeep_core::marks::Part::ByOthers("\"Ada\"");
+            assert_eq!(parts[1], theirs, "{says}");
+        }
+    }
 
     fn asked(events: Vec<Event>) -> Asked {
         Asked {
@@ -764,6 +958,8 @@ mod tests {
             known: Vec::new(),
             unchanged: 0,
             not_known: 0,
+            alone_at: Vec::new(),
+            about: BTreeSet::new(),
             seen: String::new(),
             file: None,
             all: 0,
@@ -945,6 +1141,139 @@ mod tests {
     }
 
     #[test]
+    fn another_key_for_saml_is_told_by_what_stops() {
+        let of = |back| {
+            asked(vec![Event::SamlKeyActivated {
+                key: hallkeep_core::SamlKeyId::new(),
+                fingerprint: "AB:CD".to_owned(),
+                expires_at: datetime!(2032-01-09 12:00 UTC),
+                back,
+                since: datetime!(2027-01-10 01:05 +2),
+            }])
+        };
+        assert_eq!(title(&of(false)), "Change the certificate for SAML");
+        assert_eq!(
+            says(&of(false), &ops()),
+            [
+                "Sign in to every app that uses SAML with the next certificate, which was made on 9 January 2027 at 23:05 UTC. Its fingerprint (SHA-256) is AB:CD, and it ends on 9 January 2032. An app that was not given this very one lets nobody in until it is."
+            ]
+        );
+        assert_eq!(
+            title(&of(true)),
+            "Go back to the certificate for SAML from before"
+        );
+        assert_eq!(
+            says(&of(true), &ops()),
+            [
+                "Go back to the certificate that signed people in to every app that uses SAML until 9 January 2027 at 23:05 UTC. Its fingerprint (SHA-256) is AB:CD, and it ends on 9 January 2032. An app that was not given this very one lets nobody in until it is."
+            ]
+        );
+    }
+
+    #[test]
+    fn who_somebody_is_in_an_app_is_told_by_what_they_get() {
+        let robin = || Named {
+            id: MembershipId::new(),
+            name: "Robin".to_owned(),
+        };
+        let called = |from: Option<&str>, to: Option<&str>| Event::SamlPersonIdChanged {
+            app: app("Wiki"),
+            member: robin(),
+            was: None,
+            changes: vec![hallkeep_core::SamlPersonId::change(
+                from.map(str::to_owned),
+                to,
+            )],
+        };
+        let first = asked(vec![called(None, Some("boss"))]);
+        assert_eq!(title(&first), "Change who \"Robin\" is in \"Wiki\"");
+        for (event, words) in [
+            (
+                called(None, Some("boss")),
+                "Let the app \"Wiki\" (wiki) take \"Robin\" for \"boss\". Whatever belongs to that name there is theirs from then on.",
+            ),
+            (
+                called(Some("r"), Some("boss")),
+                "Let the app \"Wiki\" (wiki) take \"Robin\" for \"boss\". Until now they were \"r\" there. Whatever belongs to that name there is theirs from then on.",
+            ),
+            (
+                called(Some("r"), None),
+                "Let the app \"Wiki\" (wiki) know \"Robin\" by what it knows everybody by. Until now they were \"r\" there. What belongs to that name there is theirs no more.",
+            ),
+        ] {
+            assert_eq!(will(&event, &[]), words);
+        }
+        // Whose it was. The same is told to whoever does it by hand.
+        let from = |id: Option<MembershipId>, left_at| {
+            let mut event = called(None, Some("boss"));
+            if let Event::SamlPersonIdChanged { member, was, .. } = &mut event {
+                *was = Some(SamlIdHolder {
+                    id: id.unwrap_or(member.id),
+                    name: "Kim Park".to_owned(),
+                    left_at,
+                });
+            }
+            will(&event, &[])
+        };
+        let takes = "Let the app \"Wiki\" (wiki) take \"Robin\" for \"boss\". Whatever belongs to that name there is theirs from then on.";
+        let left = datetime!(2026-03-03 12:00 UTC);
+        let kim = Some(MembershipId::new());
+        for (told, words) in [
+            (
+                from(kim, Some(left)),
+                "At \"Wiki\" this id belonged to \"Kim Park\", who left on 3 March 2026. Whoever has it opens what was theirs.",
+            ),
+            (
+                from(kim, None),
+                "At \"Wiki\" this id belonged to \"Kim Park\". Whoever has it opens what was theirs.",
+            ),
+            (
+                from(None, None),
+                "At \"Wiki\" this id was theirs before, and is theirs again. They open what they had there.",
+            ),
+        ] {
+            assert_eq!(told, format!("{takes} {words}"));
+        }
+
+        let changed = |field: &str, from: &str, to: &str| {
+            let changes = vec![Change {
+                field: field.to_owned(),
+                from: from.to_owned(),
+                to: to.to_owned(),
+            }];
+            Event::AppChanged {
+                app: app("Wiki"),
+                changes,
+            }
+        };
+        let here = "https://wiki.example.com/saml";
+        let there = "https://wiki.example.com/two";
+        for (event, risk, short, words) in [
+            (
+                changed("saml.attribute", "", "groups=name"),
+                Risk::ChangesWhoIsWho,
+                "Change who people are in \"Wiki\"",
+                "Change the app \"Wiki\" (wiki). It is told their name as \"groups\". Before: nothing. Whoever opens it can be somebody else there after this, or be allowed something else.",
+            ),
+            (
+                changed("saml.signed", "both", "answer"),
+                Risk::StopsSignIn,
+                "Change how people sign in to \"Wiki\"",
+                "Change the app \"Wiki\" (wiki). What it is told is signed: the answer. Before: the answer and what it says of the person. Nobody may be able to sign in to it until the same is changed at the app.",
+            ),
+            (
+                changed("saml.addresses", here, there),
+                Risk::StopsSignIn,
+                "Replace every address of \"Wiki\"",
+                "Change the app \"Wiki\" (wiki). Where people are sent after signing in: \"https://wiki.example.com/two\". Before: \"https://wiki.example.com/saml\". None of the addresses that it had is left, so nobody can sign in to it until it uses one of the new ones.",
+            ),
+        ] {
+            assert_eq!(without_marks(&in_short(&event, risk, &[])), short);
+            assert_eq!(will(&event, &[]), words);
+        }
+    }
+
+    #[test]
     fn an_offer_names_whose_app_it_is() {
         let accepted = Event::AppOfferAnswered {
             app: app("Wiki"),
@@ -996,10 +1325,12 @@ mod tests {
             role: Some(Role::Owner),
             read_only,
             apps,
+            client_id: None,
         };
         let added = Event::AgentAdded {
             agent: agent.clone(),
             role: Role::Owner,
+            client_id: None,
         };
         let told = says(&asked(vec![added, key(false, None)]), &agent);
         assert_eq!(

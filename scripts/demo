@@ -1,0 +1,266 @@
+#!/usr/bin/env bash
+# A Hallkeep with made-up people in it, beside a Grafana that does not know it yet.
+#
+#   scripts/demo           starts it, and prints what there is and how to get in
+#   scripts/demo link      prints another link with which the owner makes a passkey
+#   scripts/demo end       ends all of it
+#   scripts/demo --help    says more, also how Grafana is connected
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+hallkeep_port="${HALLKEEP_PORT:-8480}"
+grafana_port="${GRAFANA_PORT:-3480}"
+postgres_port="${POSTGRES_PORT:-5480}"
+# Whatever this terminal says of another Hallkeep is not for this one.
+for name in $(compgen -e | grep '^HALLKEEP_' || true); do unset "$name"; done
+here="${TMPDIR:-/tmp}"
+here="${here%/}/hallkeep-demo"
+database_container=hallkeep-demo-postgres
+grafana_container=hallkeep-demo-grafana
+grafana_password=demo-only
+
+address="http://localhost:$hallkeep_port"
+grafana="http://localhost:$grafana_port"
+program="$PWD/target/debug/hallkeep"
+
+fail() {
+  echo "scripts/demo: $*" >&2
+  exit 1
+}
+
+help() {
+  cat <<SAID
+scripts/demo starts a Hallkeep to try things on, with nothing in it that is real:
+
+  Hallkeep   $address, built from this checkout. Northwind Dental has twelve people, four
+             groups and three apps. The owner is Robin Vega.
+  Grafana    $grafana, as it comes, with a password of its own and without Hallkeep.
+  Postgres   127.0.0.1:$postgres_port, in memory.
+
+It needs Docker, Rust and bun. The first start builds Hallkeep and fetches the two images, which takes
+minutes. Everything listens on this machine only. HALLKEEP_PORT, GRAFANA_PORT and POSTGRES_PORT set
+other ports.
+
+  scripts/demo           Starts it, and prints the owner's link, a key for an agent and Grafana's
+                         password. When it runs already, prints the same again.
+  scripts/demo link      Prints another link for the owner. One works once, and for an hour.
+  scripts/demo end       Ends all of it. What was built and the images stay.
+
+All that is in it came through the pages and the API, as if people had done it. They joined with
+passkeys that nobody has any more, so only Robin gets in, with the link. Their addresses count as
+theirs, because "hallkeep vouch" said so: Grafana takes nobody without an address.
+
+How Grafana is connected
+
+1. Add it to Hallkeep as an app, and give a group access. The address it takes people back to is
+   $grafana/login/generic_oauth
+   It needs --groups-in-id-token if Hallkeep's groups are to say who is an admin there.
+2. Tell Grafana, as its admin, under Administration, Authentication, Generic OAuth:
+
+     Client id, Client secret    what Hallkeep answered when the app was added
+     Scopes                      openid profile email groups
+     Auth URL                    $address/oauth/authorize
+     Token URL                   $(inside_of "$address")/oauth/token
+     API URL                     $(inside_of "$address")/oauth/userinfo
+     Discovery URL               nothing: the document there has localhost in all three
+     Use PKCE                    on
+     Login attribute path        sub
+     Name attribute path         name
+     Email attribute path        email
+     Allow sign up               on
+
+   The first of the addresses is for the browser. Grafana asks the other two itself, out of its
+   container, where localhost would be Grafana. It is so only here: a Hallkeep with an address of its
+   own has the same one for both.
+
+   The same settings can be given when the container starts, as GF_AUTH_GENERIC_OAUTH_...:
+   examples/grafana/compose.yaml has all of them.
+SAID
+}
+
+# Where Grafana, in its container, finds what is at this address on the machine. On Linux it shares the
+# machine's network, because a container cannot reach what listens on 127.0.0.1 there.
+inside_of() {
+  if [ "$(uname)" = Linux ]; then
+    echo "$1"
+  else
+    echo "${1/localhost/host.docker.internal}"
+  fi
+}
+
+# When a program began, which tells ours from another that has its number since.
+began() {
+  ps -o lstart= -p "$1" 2>/dev/null
+}
+
+runs() {
+  [ -f "$here/pid" ] && [ "$(began "$(cat "$here/pid")")" = "$(cat "$here/began")" ]
+}
+
+end() {
+  if runs; then
+    kill "$(cat "$here/pid")"
+    for _ in $(seq 300); do
+      runs || break
+      sleep 0.1
+    done
+    if runs; then kill -9 "$(cat "$here/pid")"; fi
+  fi
+  if command -v docker >/dev/null; then
+    docker rm --force --volumes "$database_container" "$grafana_container" >/dev/null 2>&1 || true
+  fi
+  rm -rf "$here"
+}
+
+# With this in HALLKEEP_DATABASE_URL, the command does what only whoever is at the machine can.
+database() {
+  echo "postgres://postgres@127.0.0.1:$(cat "$here/postgres-port")/hallkeep"
+}
+
+owners_link() {
+  HALLKEEP_DATABASE_URL="$(database)" "$program" recover-owner | grep -Eo 'https?://[^ ]+/recover/[^ ]+'
+}
+
+case "${1:-}" in
+  "") ;;
+  -h | --help | help)
+    help
+    exit
+    ;;
+  end)
+    end
+    echo "The demo has ended, and nothing of it is left but what was built and the images."
+    exit
+    ;;
+  link)
+    [ -f "$here/said" ] || fail "it does not run. Start it with scripts/demo."
+    owners_link
+    exit
+    ;;
+  *) fail "there is no \"$1\". scripts/demo --help says what there is." ;;
+esac
+
+if [ -f "$here/said" ] && runs; then
+  cat "$here/said"
+  echo "It runs already. The link above works once: \"scripts/demo link\" prints another."
+  exit
+fi
+if [ -e "$here" ]; then fail "one is left that does not run, or is starting now. End it with scripts/demo end."; fi
+
+for needs in docker cargo bun; do
+  command -v "$needs" >/dev/null || fail "$needs is not installed."
+done
+docker info >/dev/null 2>&1 || fail "Docker does not run."
+for container in "$database_container" "$grafana_container"; do
+  if docker container inspect "$container" >/dev/null 2>&1; then
+    fail "there is a container called $container already. End it with scripts/demo end."
+  fi
+done
+for port in "$hallkeep_port" "$grafana_port" "$postgres_port"; do
+  if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+    fail "something else listens on port $port. HALLKEEP_PORT, GRAFANA_PORT and POSTGRES_PORT set others."
+  fi
+done
+
+umask 077
+mkdir "$here"
+not_started() {
+  local code=$?
+  if [ "$code" != 0 ]; then
+    # Whoever stopped it by hand knows why.
+    [ "$code" = 130 ] || tail -n 20 "$here"/*.log >&2 2>/dev/null || true
+    end
+    echo "scripts/demo: it did not start, and all of it was ended." >&2
+  fi
+}
+trap not_started EXIT
+trap 'exit 130' INT TERM
+
+echo "Hallkeep is built. The first time that takes minutes."
+(cd console && bun install --frozen-lockfile --silent && bun run --silent build --logLevel warn)
+HALLKEEP_CONSOLE=required cargo build --quiet --locked --package hallkeep
+
+echo "Postgres and Grafana start."
+echo "$postgres_port" >"$here/postgres-port"
+docker run --detach --quiet --name "$database_container" \
+  --publish "127.0.0.1:$postgres_port:5432" \
+  --tmpfs /var/lib/postgresql \
+  --env POSTGRES_HOST_AUTH_METHOD=trust --env POSTGRES_DB=hallkeep \
+  postgres:18.7-alpine -c max_connections=500 -c fsync=off >/dev/null
+# The same as in the example, so that there is one to keep up to date.
+image="$(sed -n 's/^ *image: *\(grafana\/grafana:.*\)$/\1/p' examples/grafana/compose.yaml)"
+network=(--publish "127.0.0.1:$grafana_port:3000" --add-host host.docker.internal:host-gateway)
+if [ "$(uname)" = Linux ]; then
+  network=(--network host --env GF_SERVER_HTTP_ADDR=127.0.0.1 --env "GF_SERVER_HTTP_PORT=$grafana_port")
+fi
+docker run --detach --quiet --name "$grafana_container" "${network[@]}" \
+  --env "GF_SERVER_ROOT_URL=$grafana" \
+  --env "GF_SECURITY_ADMIN_PASSWORD=$grafana_password" \
+  --env GF_PLUGINS_PREINSTALL_DISABLED=true \
+  --env GF_ANALYTICS_REPORTING_ENABLED=false \
+  --env GF_ANALYTICS_CHECK_FOR_UPDATES=false \
+  --env GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES=false \
+  "$image" >/dev/null
+
+# Over TCP, because the image first runs a server that answers only on its socket, to set itself up.
+until_so() {
+  local what="$1"
+  shift
+  for _ in $(seq 600); do
+    if "$@" >/dev/null 2>&1; then return; fi
+    sleep 0.2
+  done
+  fail "$what did not become ready within two minutes."
+}
+until_so Postgres docker exec "$database_container" \
+  psql --host 127.0.0.1 --username postgres --dbname hallkeep --command "SELECT 1"
+
+"$program" key-ring new "$here/key-ring" >/dev/null
+env HALLKEEP_DATABASE_URL="$(database)" \
+  HALLKEEP_KEY_RING_FILE="$here/key-ring" \
+  HALLKEEP_LISTEN="127.0.0.1:$hallkeep_port" \
+  HALLKEEP_PUBLIC_ADDRESS="$address" \
+  nohup "$program" serve >"$here/printed.log" 2>"$here/hallkeep.log" </dev/null &
+began "$!" >"$here/began"
+echo "$!" >"$here/pid"
+until_so Hallkeep grep -q "/setup/" "$here/printed.log"
+
+echo "Northwind Dental is set up."
+setup="$(grep -Eo 'https?://[^ ]+/setup/[^ ]+' "$here/printed.log" | tail -n 1)"
+agent_key="$(HALLKEEP_DATABASE_URL="$(database)" bun scripts/demo-people.ts "$setup" "$program")"
+until_so Grafana curl --fail --silent "$grafana/api/health"
+
+cat >"$here/said" <<SAID
+
+Northwind Dental uses Hallkeep at
+
+  $address
+
+The owner is Robin Vega. This link lets you in as them, once and within an hour. Open it in your
+browser and make a passkey:
+
+  $(owners_link)
+
+Grafana runs in a container and does not know Hallkeep yet. Its own admin is "admin", with the password "$grafana_password":
+
+  $grafana
+
+An agent has a key with the role admin, which goes back to Robin. For a program that starts MCP servers:
+
+  {
+    "mcpServers": {
+      "hallkeep": {
+        "command": "$program",
+        "args": ["mcp"],
+        "env": {
+          "HALLKEEP_SERVER": "$address",
+          "HALLKEEP_KEY": "$agent_key"
+        }
+      }
+    }
+  }
+
+"scripts/demo end" ends all of it.
+
+SAID
+cat "$here/said"

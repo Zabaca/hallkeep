@@ -8,7 +8,8 @@ use uuid::Uuid;
 
 use crate::{
     AgentId, AppId, ApprovalId, AskedAt, EntryId, GroupId, Holder, InvitationId, KeyId,
-    MembershipId, Mention, OrganizationId, PlanId, Proven, Reason, Role, SignInRefusal, SignedInBy,
+    MembershipId, Mention, OrganizationId, PlanId, Proven, Reason, Role, SamlIdHolder, SamlKeyId,
+    SignInRefusal, SignedInBy,
 };
 
 /// Who did something.
@@ -233,6 +234,9 @@ pub enum Event {
     AgentAdded {
         agent: Named<AgentId>,
         role: Role,
+        /// The address by which the program is known that a person let in. None for an agent with a key.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        client_id: Option<String>,
     },
     KeyMade {
         agent: Named<AgentId>,
@@ -248,6 +252,9 @@ pub enum Event {
         /// The only apps that it changes something of, when it is for named ones.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         apps: Option<Vec<Mention<AppId>>>,
+        /// See [`Event::AgentAdded`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        client_id: Option<String>,
     },
     KeyEnded {
         agent: Named<AgentId>,
@@ -461,6 +468,8 @@ pub enum Event {
     /// Each thing that it changed has an entry of its own.
     PlanApplied {
         plan: PlanId,
+        /// Empty for a change for once, which is no file's.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
         file: String,
     },
 
@@ -468,7 +477,12 @@ pub enum Event {
     /// An agent asked for something that a person has to allow.
     ApprovalAsked {
         approval: ApprovalId,
+        /// The gravest reason why somebody is asked, as [`crate::Risk::as_str`] has it.
         what: String,
+        /// Whom or what that part of it is about, and what they get. None of it is in an entry from before it
+        /// was written down.
+        #[serde(default, flatten)]
+        about: Gravest,
     },
     ApprovalAnswered {
         approval: ApprovalId,
@@ -491,6 +505,45 @@ pub enum Event {
         member: Named<MembershipId>,
         app: Mention<AppId>,
     },
+
+    // 32b
+    /// The first signs at once, and every other one waits beside the one that does.
+    SamlKeyAdded {
+        key: SamlKeyId,
+    },
+    /// From then on it signed every answer, and the one before did no more.
+    ///
+    /// It says which certificate, since a yes is for that one alone: there can be another next key by the time
+    /// somebody answers, and the one that was next can be the one before.
+    SamlKeyActivated {
+        key: SamlKeyId,
+        /// SHA-256 over the certificate, as most programs show it.
+        fingerprint: String,
+        /// The last second that the certificate counts.
+        #[serde(with = "time::serde::rfc3339")]
+        expires_at: OffsetDateTime,
+        /// It signed before, so this is the way back.
+        back: bool,
+        /// Until then it stood beside the one that signed, since this moment.
+        #[serde(with = "time::serde::rfc3339")]
+        since: OffsetDateTime,
+    },
+    SamlKeyEnded {
+        key: SamlKeyId,
+    },
+
+    // 32c
+    /// What the person is called at an app that uses SAML, where it is not what everybody is called. Its one
+    /// change has nothing where it is that.
+    SamlPersonIdChanged {
+        app: Mention<AppId>,
+        member: Named<MembershipId>,
+        /// Who was called so there last, if anybody was: the member opens what was theirs from then on. It is
+        /// the member when they get back what they were called.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        was: Option<SamlIdHolder>,
+        changes: Vec<Change>,
+    },
 }
 
 /// What an app was told of somebody's address, as far as the log says it.
@@ -500,9 +553,9 @@ pub enum EmailTold {
     Told,
     /// None, since they have not shown that the address which the organization has for them is theirs.
     NotShown,
-    /// The organization shows another address than the one they joined with. Whether the app was told that one
-    /// says whether they have shown it, and so of any address that an admin writes whether they have it
-    /// elsewhere (ADR 0002). Also of every entry that was written before there was this.
+    /// None, since they have not said here that the address which the organization has for them is theirs. If it
+    /// said whether they have shown it, an admin could write one after the other and learn which they have
+    /// elsewhere (ADR 0002). Entries from before there was this say it too, whatever the app was told.
     NotSaid,
 }
 
@@ -581,6 +634,29 @@ pub enum RequestFault {
     SignOutHint,
 }
 
+/// The gravest part of what an agent asked for. Which of these are there depends on what it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Gravest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub member: Option<Named<MembershipId>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<Mention<AppId>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<Named<AgentId>>,
+    /// Whom an invitation is for, or the one that a person would get.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    /// The one that they would get or lose.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<Role>,
+    /// How many people would lose something.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<usize>,
+    /// How many more things it would do that a person is asked for, or in all when it is a plan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub more: Option<usize>,
+}
+
 impl Event {
     /// Whether it ends or narrows what someone or something could do. A change that writes one of
     /// these goes before every other in its organization, or whoever is to be kept out could keep
@@ -632,6 +708,9 @@ impl Event {
             | Self::HostFreed { .. }
             // 17
             | Self::AgentEnded { .. }
+            // 32b. The one before signs no more.
+            | Self::SamlKeyActivated { .. }
+            | Self::SamlKeyEnded { .. }
             // 12
             | Self::RecoveryStopped { .. } => true,
             Self::SessionStarted { .. }
@@ -683,7 +762,11 @@ impl Event {
             | Self::ApprovalAsked { .. }
             // 25b. Nobody had anything yet.
             | Self::AccessAsked { .. }
-            | Self::AccessDeclined { .. } => false,
+            | Self::AccessDeclined { .. }
+            // 32b
+            | Self::SamlKeyAdded { .. }
+            // 32c. They can open the app as before.
+            | Self::SamlPersonIdChanged { .. } => false,
         }
     }
 
@@ -773,6 +856,12 @@ impl Event {
         // 25b
         "access_asked",
         "access_declined",
+        // 32b
+        "saml_key_added",
+        "saml_key_activated",
+        "saml_key_ended",
+        // 32c
+        "saml_person_id_changed",
     ];
 }
 
@@ -798,7 +887,13 @@ mod tests {
             name: "wiki".to_owned(),
             title: "Wiki".to_owned(),
         };
+        let saml = SamlKeyId::from_uuid(id);
         let robin = json!({ "id": id, "name": "Robin" });
+        let called = vec![Change {
+            field: "saml.person_id".to_owned(),
+            from: String::new(),
+            to: "robin-7".to_owned(),
+        }];
         let wiki = json!({ "id": id, "name": "wiki", "title": "Wiki" });
         let refused = |reason| Event::AppRefused {
             app: app.clone(),
@@ -1081,8 +1176,10 @@ mod tests {
                 Event::AgentAdded {
                     agent: agent.clone(),
                     role: Role::Admin,
+                    client_id: Some("https://agent.example.com/a".to_owned()),
                 },
-                json!({ "kind": "agent_added", "agent": ops, "role": "admin" }),
+                json!({ "kind": "agent_added", "agent": ops, "role": "admin",
+                    "client_id": "https://agent.example.com/a" }),
             ),
             (
                 Event::KeyMade {
@@ -1092,6 +1189,7 @@ mod tests {
                     role: Some(Role::Admin),
                     read_only: true,
                     apps: Some(vec![app.clone()]),
+                    client_id: None,
                 },
                 json!({ "kind": "key_made", "agent": ops, "key": id,
                     "expires_at": "2027-01-10T12:00:00Z", "role": "admin", "read_only": true,
@@ -1371,10 +1469,15 @@ mod tests {
             (
                 Event::ApprovalAsked {
                     approval,
-                    what: "role_given".to_owned(),
+                    what: "makes_admin".to_owned(),
+                    about: Gravest {
+                        member: Some(member.clone()),
+                        role: Some(Role::Admin),
+                        ..Gravest::default()
+                    },
                 },
-                json!({ "kind": "approval_asked", "approval": id,
-"what": "role_given" }),
+                json!({ "kind": "approval_asked", "approval": id, "what": "makes_admin",
+"member": robin, "role": "admin" }),
             ),
             (
                 Event::ApprovalAnswered {
@@ -1404,6 +1507,59 @@ mod tests {
                     app: app.clone(),
                 },
                 json!({ "kind": "access_declined", "member": robin, "app": wiki }),
+            ),
+            // 32b
+            (
+                Event::SamlKeyAdded { key: saml },
+                json!({ "kind": "saml_key_added", "key": id }),
+            ),
+            (
+                Event::SamlKeyActivated {
+                    key: saml,
+                    fingerprint: "AB:CD".to_owned(),
+                    expires_at: datetime!(2032-01-09 12:00 UTC),
+                    back: true,
+                    since: datetime!(2027-01-10 12:00 UTC),
+                },
+                json!({
+                    "kind": "saml_key_activated", "key": id, "fingerprint": "AB:CD",
+                    "expires_at": "2032-01-09T12:00:00Z", "back": true,
+                    "since": "2027-01-10T12:00:00Z",
+                }),
+            ),
+            (
+                Event::SamlKeyEnded { key: saml },
+                json!({ "kind": "saml_key_ended", "key": id }),
+            ),
+            // 32c
+            (
+                Event::SamlPersonIdChanged {
+                    app: app.clone(),
+                    member: member.clone(),
+                    was: None,
+                    changes: called.clone(),
+                },
+                json!({
+                    "kind": "saml_person_id_changed", "app": wiki, "member": robin,
+                    "changes": [{ "field": "saml.person_id", "from": "", "to": "robin-7" }],
+                }),
+            ),
+            (
+                Event::SamlPersonIdChanged {
+                    app: app.clone(),
+                    member: member.clone(),
+                    was: Some(SamlIdHolder {
+                        id: member.id,
+                        name: "Kim Park".to_owned(),
+                        left_at: Some(datetime!(2027-01-10 12:00 UTC)),
+                    }),
+                    changes: called,
+                },
+                json!({
+                    "kind": "saml_person_id_changed", "app": wiki, "member": robin,
+                    "was": { "id": id, "name": "Kim Park", "left_at": "2027-01-10T12:00:00Z" },
+                    "changes": [{ "field": "saml.person_id", "from": "", "to": "robin-7" }],
+                }),
             ),
         ] {
             assert_eq!(serde_json::to_value(&event).unwrap(), stored);
@@ -1538,6 +1694,12 @@ mod tests {
                 json!({ "approval": id, "approved": false }),
             ),
             ("agent_ended", json!({ "agent": named })),
+            (
+                "saml_key_activated",
+                json!({ "key": id, "fingerprint": "AB:CD", "expires_at": "2032-01-09T12:00:00Z",
+                    "back": false, "since": "2027-01-10T12:00:00Z" }),
+            ),
+            ("saml_key_ended", json!({ "key": id })),
         ] {
             assert!(ends(kind, told), "{kind}");
         }

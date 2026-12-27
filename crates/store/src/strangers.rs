@@ -14,10 +14,11 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::pin::Pin;
 
 use hallkeep_core::{
-    Accepted, AppId, Attempt, CameFrom, CodeFor, Connections, FrontChecks, Invitations, JobId,
-    KeyStorage, MailedCode, MayTry, Means, NewInstallation, NewJob, NewMeans, NewPasskey,
-    NewPerson, PendingRequest, PersonId, RequestId, Sessions, SignInRefusal, SignIns, StepId,
-    Tokens, Tries, Try, Visitor, Waiting, Whose, Work,
+    Accepted, AgentCode, AgentSignIns, AgentTokenRefused, AgentTokens, AppId, Attempt, CameFrom,
+    CodeFor, Connections, FrontChecks, Invitations, JobId, KeyStorage, MailedCode, MayTry, Means,
+    NewInstallation, NewJob, NewMeans, NewPasskey, NewPerson, PendingRequest, PersonId, RequestId,
+    SamlApps, Sessions, SignInRefusal, SignIns, StepId, Tokens, Tries, Try, Visitor, Waiting,
+    Whose, Work,
 };
 use time::OffsetDateTime;
 use tokio::task::JoinSet;
@@ -67,6 +68,13 @@ const SESSION: Ask = |store, _| {
 const APP: Ask = |store, _| {
     let id = Uuid::now_v7().to_string();
     Box::pin(async move { assert_eq!(store.connected_app(&id).await, Ok(None)) })
+};
+const SAML_APP: Ask = |store, known| {
+    let id = format!("https://{}.example.com", Uuid::now_v7());
+    Box::pin(async move {
+        let found = store.saml_apps_called(known.owner, &id).await;
+        assert_eq!(found, Ok(Vec::new()));
+    })
 };
 const ORIGIN: Ask = |store, _| {
     let origin = format!("https://{}.example.com", Uuid::now_v7());
@@ -129,6 +137,35 @@ const FRONT_COOKIE: Ask = |store, known| {
     Box::pin(async move {
         let found = store.guarded(&known.host, Some(made_up())).await;
         assert!(found.unwrap().unwrap().1.is_none());
+    })
+};
+
+const AGENT_TOKEN: Ask = |store, _| {
+    let now = OffsetDateTime::now_utc();
+    Box::pin(async move { assert_eq!(store.key_of_token(made_up(), now).await, Ok(None)) })
+};
+const AGENT_CODE: Ask = |store, _| {
+    Box::pin(async move {
+        let sent = AgentCode {
+            code: made_up(),
+            client_id: "https://agent.example.com/",
+            redirect_address: "http://127.0.0.1/",
+            code_challenge: "",
+        };
+        let tokens = AgentTokens {
+            access: made_up(),
+            refresh: made_up(),
+        };
+        let given = store.agent_code(sent, tokens, OffsetDateTime::now_utc());
+        assert_eq!(given.await, Ok(Err(AgentTokenRefused::Unknown)));
+    })
+};
+const AGENT_REFRESH: Ask = |store, _| {
+    Box::pin(async move {
+        let (now, next) = (OffsetDateTime::now_utc(), |salt: &[u8; 32]| *salt);
+        let id = "https://agent.example.com/";
+        let given = store.refresh_agent(made_up(), id, made_up(), made_up(), next, now);
+        assert_eq!(given.await, Ok(Err(AgentTokenRefused::Unknown)));
     })
 };
 
@@ -305,12 +342,18 @@ fn passkey() -> NewPasskey {
 }
 
 const HELD: &[(&str, Held)] = &[
+    (
+        "agent_sign_ins::found_by_agents",
+        Together(&[AGENT_TOKEN, AGENT_CODE, AGENT_REFRESH]),
+    ),
     // And one that works no more: the tests of `keys`.
     ("keys::unknown_keys", Together(&[KEY])),
     ("tries::owners", Together(&[SESSION])),
     ("sessions::session", Together(&[SESSION])),
     ("oidc::connected_apps", Together(&[APP])),
     ("oidc::origins", Together(&[ORIGIN])),
+    ("saml::saml_apps", Together(&[SAML_APP])),
+    ("saml::open_by_saml", Not("someone who was let in, in turn")),
     ("oidc::codes", Together(&[CODE, CODE_OF])),
     ("oidc::take_code", Together(&[CODE])),
     ("oidc::issue_code", Not("someone who was let in, in turn")),
@@ -374,6 +417,10 @@ const HELD: &[(&str, Held)] = &[
     (
         "waiting::keep_request",
         After(&[Try::SignInBegun], &[KEEP_REQUEST]),
+    ),
+    (
+        "waiting::take_request",
+        Not("someone who is signed in and may read what is here"),
     ),
     (
         "waiting::keep_step",

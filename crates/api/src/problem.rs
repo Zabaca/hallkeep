@@ -199,6 +199,19 @@ codes! {
     // 25b
     OwnRequest "own_request" FORBIDDEN "Nobody answers what they asked for themselves",
 
+    // 32b
+    SamlKeyNotFound "saml_key_not_found" NOT_FOUND "There is no such key for SAML here",
+    SamlKeyExists "saml_key_exists" CONFLICT "There is a second key for SAML already",
+    SamlKeySigns "saml_key_signs" CONFLICT "The key for SAML is in use",
+    SamlKeyOver "saml_key_over" CONFLICT "The certificate has ended",
+
+    // 32c
+    AppNotSaml "app_not_saml" CONFLICT "The app does not use SAML",
+    SamlAddressTaken "saml_address_taken" CONFLICT "The address belongs to another app",
+    SamlPersonIdTaken "saml_person_id_taken" CONFLICT "Somebody else has this id at the app",
+    SamlPersonIdWasTaken "saml_person_id_was_taken" CONFLICT "This id at the app belonged to somebody",
+    SamlPersonIdUnfit "saml_person_id_unfit" UNPROCESSABLE_ENTITY "This cannot be an id",
+
     // The end.
 }
 
@@ -767,6 +780,8 @@ impl From<Failure> for Problem {
             Failure::Approval(why) => why.into(),
             Failure::Explain(why) => why.into(),
             Failure::Asking(why) => why.into(),
+            Failure::SamlKey(why) => why.into(),
+            Failure::Saml(why) => why.into(),
         }
     }
 }

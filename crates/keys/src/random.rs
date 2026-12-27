@@ -37,6 +37,8 @@ pub enum TokenKind {
     Front,
     /// What a proxy shows that asks whether to let someone through to an app.
     ProxyKey,
+    /// What a program shows that a person let in as an agent. It is worth nothing at the API.
+    Agent,
 }
 
 impl TokenKind {
@@ -51,7 +53,8 @@ impl TokenKind {
             | Self::AppSecret
             | Self::Browser
             | Self::Front
-            | Self::ProxyKey => false,
+            | Self::ProxyKey
+            | Self::Agent => false,
         }
     }
 
@@ -113,6 +116,7 @@ impl TokenKind {
             Self::Browser => "hk_browser_",
             Self::Front => "hk_front_",
             Self::ProxyKey => "hk_proxy_",
+            Self::Agent => "hk_agent_",
         }
     }
 
@@ -129,6 +133,7 @@ impl TokenKind {
             Self::Browser => "browser",
             Self::Front => "front check",
             Self::ProxyKey => "proxy key",
+            Self::Agent => "agent",
         }
     }
 }
@@ -260,7 +265,7 @@ mod tests {
 
     use super::*;
 
-    const KINDS: [TokenKind; 11] = [
+    const KINDS: [TokenKind; 12] = [
         TokenKind::Key,
         TokenKind::Session,
         TokenKind::Code,
@@ -272,6 +277,7 @@ mod tests {
         TokenKind::Browser,
         TokenKind::Front,
         TokenKind::ProxyKey,
+        TokenKind::Agent,
     ];
 
     /// A group can be called what a link begins with.
@@ -294,6 +300,16 @@ mod tests {
         }
         let key = RandomToken::new(TokenKind::Key).unwrap();
         assert!(!TokenKind::lets_in_with(key.expose()));
+    }
+
+    /// Refusal R26: an agent is handed one of these without a person's word.
+    #[test]
+    fn whatever_lets_somebody_in_is_found_in_a_text_and_nothing_else() {
+        for kind in KINDS {
+            let token = RandomToken::new(kind).unwrap();
+            let is_found = TokenKind::lets_in_with(token.expose());
+            assert_eq!(is_found, kind.lets_somebody_in(), "{}", kind.prefix());
+        }
     }
 
     #[test]

@@ -10,9 +10,9 @@ use std::sync::Arc;
 use axum::http::{Method, StatusCode};
 use hallkeep_core::{
     APPROVAL_LASTS, Acting, Actor, Agent, AgentFilter, AgentId, AgentListed, Approval,
-    ApprovalFailure, ApprovalFilter, ApprovalId, ApprovalState, Approves, Failure, MOST_WAIT,
-    MOST_WAIT_OF_AGENT, MembershipId, NotDone, Once, Permission, PlanId, Risk, Thing, Through,
-    ToAsk, Told, Yes,
+    ApprovalFailure, ApprovalFilter, ApprovalId, ApprovalState, Approves, Event, Failure,
+    MOST_WAIT, MOST_WAIT_OF_AGENT, MembershipId, NotDone, Once, Over, Permission, PlanId, Risk,
+    Thing, Through, ToAsk, Told, Yes, without_marks,
 };
 use hallkeep_keys::{Place, Purpose, Sealed};
 use serde::{Deserialize, Serialize};
@@ -31,7 +31,7 @@ use crate::secrets::Secrets;
 use crate::shown::{ActorShown, List, RoleShown, SortedList, Who};
 use crate::{App, Route, Storage, plans};
 
-mod words;
+pub mod words;
 
 /// What the names in its paths stand for.
 pub const NAMES: &[(&str, &str)] = &[
@@ -145,10 +145,14 @@ pub enum RiskShown {
     /// People of another organization lose an app.
     TakesFromOthers,
     /// An app that more than ten people have gets another secret, another key for its proxy or only new
-    /// addresses, or its front check ends. Nobody can sign in to it until it has been told.
+    /// addresses, or its front check ends. Nobody can sign in to it until it has been told. Or another key
+    /// signs for every app that uses SAML.
     StopsSignIn,
     /// An app gets an address on a host that it did not have, to which people are sent signed in.
     SendsElsewhere,
+    /// An app that uses SAML is told of another name for somebody, or of something else that it can give
+    /// rights by. So people can become somebody else in it.
+    ChangesWhoIsWho,
     /// Someone gets another address, or a recovery is started for them.
     ChangesWayIn,
     ChangesMail,
@@ -171,6 +175,7 @@ impl From<Risk> for RiskShown {
             Risk::TakesFromOthers => Self::TakesFromOthers,
             Risk::StopsSignIn => Self::StopsSignIn,
             Risk::SendsElsewhere => Self::SendsElsewhere,
+            Risk::ChangesWhoIsWho => Self::ChangesWhoIsWho,
             Risk::ChangesWayIn => Self::ChangesWayIn,
             Risk::ChangesMail => Self::ChangesMail,
             Risk::ChangesApproval => Self::ChangesApproval,
@@ -238,6 +243,16 @@ pub struct ApprovalShown {
     /// that was made at the machine itself.
     #[schema(required = true)]
     on_word_of: Option<Who>,
+    /// Whether that person can allow it: `yes`, `above_own_role` when their role does not reach as far,
+    /// `about_themselves` when it is about them and somebody else has to, or `nobody`.
+    #[schema(example = "yes")]
+    they_may_allow: &'static str,
+    /// Whether the caller can answer it now: `yes`, `sign_in_again` when their sign-in is too long ago for a
+    /// yes, `only_no` when they can take it back and somebody else has to allow it, `about_you` when it is
+    /// about them and somebody else answers it, or `no`, also for each agent and for one that waits no more.
+    /// It is judged again when they answer.
+    #[schema(example = "no")]
+    you_may_answer: &'static str,
     /// The plan that it applies.
     #[schema(required = true, example = json!(null))]
     plan: Option<Uuid>,
@@ -253,6 +268,17 @@ pub struct ApprovalShown {
     answered_at: Option<OffsetDateTime>,
     #[schema(required = true, example = json!(null))]
     answered_by: Option<Who>,
+    /// Somebody whom it is about and who ended the agent, or its key, while it waited. Nothing was done
+    /// then, and somebody else should look whether it is still wanted. Null for all others.
+    #[schema(required = true, example = json!(null))]
+    stopped_by: Option<Who>,
+    /// Of one that is `outdated`: what was asked for is so already, so nobody said no and there is nothing
+    /// left to ask for. It is false for one that can no longer be done as it was asked for.
+    #[schema(example = false)]
+    done_already: bool,
+    /// Who did it meanwhile, with the name they had then. Null also when it is not known.
+    #[schema(required = true, example = json!(null))]
+    done_by: Option<ActorShown>,
 }
 
 impl ApprovalShown {
@@ -274,11 +300,16 @@ impl ApprovalShown {
             agent: Who::of(approval.agent, AgentId::as_uuid),
             key: approval.key.as_uuid(),
             on_word_of: approval.on_word_of.map(of_person),
+            they_may_allow: approval.may_allow.as_str(),
+            you_may_answer: approval.can.as_str(),
             plan: approval.asked.plan.map(PlanId::as_uuid),
             created_at: approval.created_at,
             expires_at: approval.expires_at,
             answered_at: approval.answered_at,
             answered_by: approval.answered_by.map(of_person),
+            stopped_by: approval.stopped_by.map(of_person),
+            done_already: approval.done_already,
+            done_by: approval.done_by.map(Into::into),
         }
     }
 }
@@ -457,7 +488,7 @@ async fn end_agent<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
 }
 
 /// A request that waits, as it is kept: all that a handler reads of it.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Request {
     /// The route's id, which never changes.
     pub route: String,
@@ -542,6 +573,11 @@ pub async fn keep<S: Storage>(
             place(by, agent.as_uuid()),
             json!(["file", file]).to_string(),
         ),
+        // Another plan that does the same for once.
+        (None, Actor::Agent(agent)) if asked.plan.is_some() => {
+            let same = json!(["once", asked.seen]).to_string();
+            (place(by, agent.as_uuid()), same)
+        }
         _ => (place(by, key.as_uuid()), request.same()),
     };
     let request_hash = app.ring.mark(&own, same.as_bytes());
@@ -606,6 +642,10 @@ fn for_a_person(problem: &Problem) -> Option<String> {
         Code::PlanOutdated => return Some(problem.detail.clone()),
         // Nothing about it has changed, and the next time it can be quick enough.
         Code::PlanTooLong => return None,
+        Code::SamlKeySigns => "This key signs already.",
+        Code::PlanApplied => {
+            "This file was applied, and something has changed since, so it can no longer be applied as it was asked for. A new plan of the file shows what is left to do."
+        }
         code => match code.status() {
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
                 "This agent may not do this any more."
@@ -621,6 +661,34 @@ fn for_a_person(problem: &Problem) -> Option<String> {
         },
     };
     Some(format!("{why} Nothing was done."))
+}
+
+/// Each says that what was asked for is so already.
+const SO_ALREADY: [Code; 4] = [
+    Code::AlreadyHasRole,
+    Code::RoleNotHeld,
+    Code::AlreadyInGroup,
+    Code::NotInGroup,
+];
+
+/// Each says that there is something of the kind already, which can be another one than was asked for, or that
+/// it was done once, which can be undone since.
+const PERHAPS_SO: [Code; 6] = [
+    Code::PlanApplied,
+    Code::AlreadyHasAccess,
+    Code::AlreadyInvited,
+    Code::AlreadyOpen,
+    Code::AlreadyOffered,
+    Code::FrontCheckExists,
+];
+
+/// Whether what this was done to is found no more once it is done.
+fn is_over_when_gone(event: &Event) -> bool {
+    match event {
+        Event::AppSecretMade { .. } | Event::ProxyKeyMade { .. } => false,
+        Event::AppOfferAnswered { .. } => true,
+        event => event.takes_away(),
+    }
 }
 
 /// What whoever said yes is told when it waits still.
@@ -686,22 +754,70 @@ impl<S: Storage> Approver<S> {
             by: by.clone(),
             seen,
         };
-        let done = route.run_again(app, app.storage.with_yes(yes), agent, request);
+        let with_yes = app.storage.with_yes(yes.clone());
+        let done = route.run_again(app, with_yes, agent.clone(), request.clone());
         let Err(problem) = done.await else {
             return Ok(());
         };
+        let over = match (problem.approval.as_deref(), problem.code) {
+            (Some(ApprovalFailure::DoneAlready), _) => Over::DoneAlready,
+            (_, code) if SO_ALREADY.contains(&code) => Over::DoneAlready,
+            (_, code) if PERHAPS_SO.contains(&code) => Over::DoneIfSo,
+            // Of what is gone, only its end can be what was asked for.
+            (None, code) if code.status() == StatusCode::NOT_FOUND => {
+                let waits = app.storage.approval(by, id, now).await.map_err(failed)?;
+                if waits.asked.events.iter().all(is_over_when_gone) {
+                    Over::DoneIfSo
+                } else {
+                    Over::Changed
+                }
+            }
+            // It was read before that change, and so it may still be the very same. What nobody was shown
+            // has another hash than this, so nothing is done here.
+            (_, Code::VersionOld) => {
+                let nothing = Yes {
+                    seen: String::new(),
+                    ..yes
+                };
+                let request = Request {
+                    version: None,
+                    ..request
+                };
+                let tried = route.run_again(app, app.storage.with_yes(nothing), agent, request);
+                match tried.await.err().and_then(|problem| problem.approval) {
+                    Some(why) if *why == ApprovalFailure::DoneAlready => Over::DoneAlready,
+                    _ => Over::Changed,
+                }
+            }
+            _ => Over::Changed,
+        };
+        let mut told = for_a_person(&problem);
         // What cannot be read is left as it is, for the version that can.
-        if let Some(ApprovalFailure::Changed(asked)) = problem.approval.as_deref()
-            && asked.is_readable()
-        {
-            let shown = app.storage.show_anew(by, id, asked).await;
-            shown.map_err(failed)?;
+        if let Some(ApprovalFailure::Changed(asked)) = problem.approval.as_deref() {
+            if asked.is_readable() {
+                let shown = app.storage.show_anew(by, id, asked).await;
+                shown.map_err(failed)?;
+            } else if !asked.events.is_empty() {
+                told = Some(
+                    "Most of this is so by now, and what is left of it needs nobody's yes. Nothing was done."
+                        .to_owned(),
+                );
+            }
         }
-        let Some(told) = for_a_person(&problem) else {
+        if over != Over::Changed {
+            app.storage.outdate(by, id, over).await.map_err(failed)?;
+            let is = app.storage.approval(by, id, now).await.map_err(failed)?;
+            // The page says that, and there is no fault in it.
+            if is.done_already {
+                return Ok(());
+            }
+        }
+        let Some(told) = told else {
             return Err(still_waits(problem));
         };
         // It can never be done as it was asked for.
-        app.storage.outdate(by, id).await.map_err(failed)?;
+        let outdated = app.storage.outdate(by, id, Over::Changed).await;
+        outdated.map_err(failed)?;
         Err(Problem {
             detail: told,
             // The page says it with what has become of this.
@@ -719,12 +835,17 @@ impl<S: Storage> Approver<S> {
             (plan, notes) = plans::told(&self.app, by, id).await?;
         }
         let (says, folds) = words::parts(asked, &approval.agent);
+        // A page has its own quotes, and nobody who reads it needs the marks.
+        let each = |all: Vec<String>| all.iter().map(|one| without_marks(one)).collect();
+        let folds = folds.into_iter();
         Ok(Told {
-            title: words::title(asked),
-            says,
-            folds,
-            plan,
-            notes,
+            title: without_marks(&words::title(asked)),
+            says: each(says),
+            folds: folds
+                .map(|(title, all)| (without_marks(&title), each(all)))
+                .collect(),
+            plan: each(plan),
+            notes: each(notes),
         })
     }
 }
@@ -733,8 +854,8 @@ impl From<Problem> for NotDone {
     fn from(problem: Problem) -> Self {
         Self {
             why: problem.approval.map(|why| *why),
-            detail: problem.detail,
-            fix: problem.fix,
+            detail: without_marks(&problem.detail),
+            fix: without_marks(&problem.fix),
         }
     }
 }
@@ -803,10 +924,21 @@ impl From<ApprovalFailure> for Problem {
                 "Something has changed since you were shown this, and it would do something else now. Nothing was changed.",
                 "Read again what it does, and then answer.",
             ),
+            // Whoever said yes reads it on the page, which says who did it.
+            ApprovalFailure::DoneAlready => Self::new(
+                Code::ChangedMeanwhile,
+                "All of this is so already, so there was nothing left to do.",
+                "Nothing has to be done.",
+            ),
             ApprovalFailure::SignInAgain => Self::new(
                 Code::SignInAgain,
                 "This is a change that takes a sign-in from the last 15 minutes. Nothing was changed.",
                 "Sign in again, then make the change once more.",
+            ),
+            ApprovalFailure::AboutThemselves => Self::new(
+                Code::NotPermitted,
+                "This is about whoever wants to answer it, so somebody else does. Nothing was changed.",
+                "Ask another person whose role reaches as far.",
             ),
             ApprovalFailure::ForPeople => Self::new(
                 Code::ForPeople,
@@ -834,7 +966,7 @@ fn capital(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::PlanFailure;
+    use hallkeep_core::{PlanFailure, SamlKeyFailure};
 
     use super::*;
 
@@ -853,5 +985,19 @@ mod tests {
         }
         let changed = Problem::from(PlanFailure::Changed(Vec::new()));
         assert!(for_a_person(&changed).is_some());
+    }
+
+    /// When they said yes to another key for SAML, and somebody was there before them.
+    #[test]
+    fn whoever_lets_a_key_sign_is_told_that_it_signs_already_or_is_gone() {
+        let told = |why: SamlKeyFailure| for_a_person(&Problem::from(why)).unwrap();
+        assert_eq!(
+            told(SamlKeyFailure::Signs),
+            "This key signs already. Nothing was done."
+        );
+        assert_eq!(
+            told(SamlKeyFailure::NotThere),
+            "Something that this is about is not there any more. Nothing was done."
+        );
     }
 }

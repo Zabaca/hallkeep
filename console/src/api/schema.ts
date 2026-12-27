@@ -1902,6 +1902,13 @@ export interface components {
              */
             created_at: string;
             /**
+             * @description Of one that is `outdated`: what was asked for is so already, so nobody said no and there is nothing
+             *     left to ask for. It is false for one that can no longer be done as it was asked for.
+             * @example false
+             */
+            done_already: boolean;
+            done_by: components["schemas"]["Actor"] | null;
+            /**
              * Format: date-time
              * @description Until when it can be allowed.
              * @example 2027-01-11T09:30:00Z
@@ -1943,6 +1950,21 @@ export interface components {
              */
             says: string[];
             state: components["schemas"]["ApprovalState"];
+            stopped_by: components["schemas"]["Who"] | null;
+            /**
+             * @description Whether that person can allow it: `yes`, `above_own_role` when their role does not reach as far,
+             *     `about_themselves` when it is about them and somebody else has to, or `nobody`.
+             * @example yes
+             */
+            they_may_allow: string;
+            /**
+             * @description Whether the caller can answer it now: `yes`, `sign_in_again` when their sign-in is too long ago for a
+             *     yes, `only_no` when they can take it back and somebody else has to allow it, `about_you` when it is
+             *     about them and somebody else answers it, or `no`, also for each agent and for one that waits no more.
+             *     It is judged again when they answer.
+             * @example no
+             */
+            you_may_answer: string;
         };
         /** @description Part of a list. */
         ApprovalList: {
@@ -1967,8 +1989,8 @@ export interface components {
              */
             address: string;
             /**
-             * @description Whether they have shown that the address is theirs. False also when the name or the address was changed
-             *     here after they joined: whether they have shown such a one is not told.
+             * @description Whether they have shown that the address is theirs. False also while they have not said so here of an
+             *     address that somebody else wrote: whether they have shown such a one is not told.
              * @example true
              */
             address_is_verified: boolean;
@@ -1981,8 +2003,8 @@ export interface components {
             /** @example Robin Vega */
             name: string;
             /**
-             * @description Whether somebody else who belongs to the organization has the same name, but for capitals and marks on
-             *     letters.
+             * @description Whether somebody else who belongs to the organization has a name that reads the same: without regard to
+             *     capitals, marks on letters, letters of another alphabet that are drawn alike and what nobody sees.
              * @example false
              */
             name_is_shared: boolean;
@@ -2021,6 +2043,8 @@ export interface components {
              * @example sign_in
              */
             asked_at?: string;
+            /** @description Whether its key signed before, so that this was the way back. */
+            back?: boolean;
             /** @description Whose app was offered, in the log of whoever answered. */
             belongs_to?: components["schemas"]["Short"];
             /** @description The organization that answered an offer, and what it said. */
@@ -2028,22 +2052,32 @@ export interface components {
             /** @description Whether no letter brings the link, and whether the agent that invited was handed it. */
             by_hand?: boolean;
             changes?: components["schemas"]["Changed"][];
+            /**
+             * @description The address by which a program is known that a person let in as an agent.
+             * @example https://agent.example.com/client.json
+             */
+            client_id?: string;
             /** Format: int32 */
             count?: number;
             /**
              * @description What it was told of their address, when it asked for that: `told`, `not_shown` when they have not shown
-             *     that the one they have here is theirs, or `not_said`. An address that was changed after they joined, and
-             *     one in an entry of an older version, is `not_said` whether it was told or not: else whoever may change it
-             *     could learn here which addresses somebody has elsewhere.
+             *     that the one they have here is theirs, or `not_said` when they have not said here that it is, whether or not they
+             *     have shown it elsewhere: else whoever may write it could learn which addresses somebody has. An entry of an
+             *     older version is `not_said` whatever the app was told.
              * @example told
              */
             email?: string;
             /**
              * Format: date-time
-             * @description Until when the key was made to work.
+             * @description Until when the key was made to work, or the certificate counts.
              */
             expires_at?: string;
             file?: string;
+            /**
+             * @description The certificate that an organization signs with for SAML from then on: SHA-256 over it.
+             * @example 3F:0A:99
+             */
+            fingerprint?: string;
             /** @description Who lost the role or the access. */
             from?: components["schemas"]["Holding"];
             group?: components["schemas"]["Short"];
@@ -2067,6 +2101,8 @@ export interface components {
             key?: string;
             /** @description Who was put in the group or taken out of it, whose membership ended, or who it is about. */
             member?: components["schemas"]["Who"];
+            /** @description How many more things an agent asked for at once than the one that is told of here. */
+            more?: number;
             organization?: components["schemas"]["Short"];
             /** @description Who the link was made for. */
             owner?: components["schemas"]["Who"];
@@ -2095,9 +2131,19 @@ export interface components {
              *     is in the log about the same one is found by it, with `about`.
              */
             sign_in?: string | null;
+            /**
+             * Format: date-time
+             * @description Since when that key had stood beside the one that signed.
+             */
+            since?: string;
             /** @description Who was given the role or the access. */
             to?: components["schemas"]["Holding"];
             told_app?: components["schemas"]["ToldApp"];
+            /**
+             * @description Who was called so at the app until it was taken from them. The member opens there what was theirs. It is
+             *     the member when they got back what they were called.
+             */
+            was?: components["schemas"]["WasCalled"];
             /**
              * @description What was tried too often, and how many of the tries were not looked at.
              * @example password
@@ -2179,7 +2225,7 @@ export interface components {
              * @example app_added
              * @enum {string}
              */
-            kind: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined";
+            kind: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined" | "saml_key_added" | "saml_key_activated" | "saml_key_ended" | "saml_person_id_changed";
             on_word_of: components["schemas"]["Who"] | null;
             /**
              * Format: uuid
@@ -2245,7 +2291,7 @@ export interface components {
          * @description Every code there is. A code never changes, so programs decide by it and not by the words.
          * @enum {string}
          */
-        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "key_maker_gone" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "own_recovery" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "entry_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "access_request_not_found" | "departure_not_found" | "departure_not_written" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "already_member" | "already_invited" | "invitation_accepted" | "too_many_invitations" | "too_many_letters" | "no_mail_server" | "no_own_mail_server" | "password_needed_again" | "external_id_taken" | "already_has_role" | "role_not_held" | "too_many_exports" | "log_shortened_by_owner" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "opening_not_found" | "several_apps" | "front_check_not_found" | "front_check_exists" | "host_taken" | "too_many_app_roles" | "file_wrong" | "file_too_long" | "file_not_toml" | "setting_unknown" | "setting_missing" | "named_twice" | "secret_in_file" | "secret_not_sent" | "other_organization" | "several_people" | "owner_by_address" | "owner_came_back" | "group_goes" | "set_by_another_file" | "nothing_to_rename" | "never_changes" | "plan_applied" | "plan_outdated" | "plan_too_long" | "plan_too_large" | "plans_busy" | "waits_for_approval" | "too_many_wait" | "no_longer_waits" | "changed_meanwhile" | "sign_in_again" | "for_people" | "other_apps" | "own_request";
+        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "key_maker_gone" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "own_recovery" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "entry_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "access_request_not_found" | "departure_not_found" | "departure_not_written" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "already_member" | "already_invited" | "invitation_accepted" | "too_many_invitations" | "too_many_letters" | "no_mail_server" | "no_own_mail_server" | "password_needed_again" | "external_id_taken" | "already_has_role" | "role_not_held" | "too_many_exports" | "log_shortened_by_owner" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "opening_not_found" | "several_apps" | "front_check_not_found" | "front_check_exists" | "host_taken" | "too_many_app_roles" | "file_wrong" | "file_too_long" | "file_not_toml" | "setting_unknown" | "setting_missing" | "named_twice" | "secret_in_file" | "secret_not_sent" | "other_organization" | "several_people" | "owner_by_address" | "owner_came_back" | "group_goes" | "set_by_another_file" | "nothing_to_rename" | "never_changes" | "plan_applied" | "plan_outdated" | "plan_too_long" | "plan_too_large" | "plans_busy" | "waits_for_approval" | "too_many_wait" | "no_longer_waits" | "changed_meanwhile" | "sign_in_again" | "for_people" | "other_apps" | "own_request" | "saml_key_not_found" | "saml_key_exists" | "saml_key_signs" | "saml_key_over" | "app_not_saml" | "saml_address_taken" | "saml_person_id_taken" | "saml_person_id_was_taken" | "saml_person_id_unfit";
         /** @description The report on somebody who left, or on what would end if they did. */
         Departure: {
             /** @description Every app that they could open, or that they opened as far as the audit log goes. Never a page of them. */
@@ -3062,7 +3108,7 @@ export interface components {
         /** @description An organization, and the caller in it. */
         MyOrganization: {
             /**
-             * @description Whether the address that the organization shows of the caller is known to be theirs. Only then is
+             * @description Whether the address that the organization shows of the caller is known to be theirs, and they said so here. Only then is
              *     an app told it, and some apps let nobody in without one. Null for an agent, and when `role` is.
              * @example null
              */
@@ -3087,6 +3133,8 @@ export interface components {
             /** @example northwind */
             name: string;
             notes: components["schemas"]["Note"][];
+            /** @description The only apps that the caller's key changes something of. Null when it is not for named ones. */
+            only_apps: components["schemas"]["Short"][] | null;
             /**
              * @description What the role allows. Each route says which one it needs.
              * @example [
@@ -3643,10 +3691,10 @@ export interface components {
              */
             expires_at: string;
             /**
-             * @description What the file is called.
+             * @description What the file is called. Null for a change for once, which is no file's.
              * @example hallkeep.toml
              */
-            file: string;
+            file: string | null;
             /**
              * Format: uuid
              * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
@@ -3683,10 +3731,10 @@ export interface components {
             allow_remove?: boolean;
             /**
              * @description What the file is called. It is written beside all that the file sets, so give it the same name
-             *     each time.
+             *     each time. Without it, say `once`.
              * @example hallkeep.toml
              */
-            file: string;
+            file?: string;
             /**
              * @description Whether what the file set before and does not name any more stays, and is set by no file from then
              *     on. Without it, false: such a thing stays the file's until it is removed. It does not go together
@@ -3694,6 +3742,12 @@ export interface components {
              * @example false
              */
             let_go?: boolean;
+            /**
+             * @description Whether this is a change for once and no file's. Nothing is written beside what it sets, so a later
+             *     change by hand stays, and it changes nothing that a file sets.
+             * @example false
+             */
+            once?: boolean;
             /**
              * @description The secrets that the file refers to, by the setting that does, such as `apps.wiki.secret`. Only
              *     their hashes are kept.
@@ -3892,7 +3946,7 @@ export interface components {
          * @example makes_admin
          * @enum {string}
          */
-        Risk: "makes_owner" | "makes_admin" | "takes_high_role" | "hands_link" | "makes_key" | "changes_sign_in_rules" | "opens_to_others" | "takes_in_app" | "shortens_log" | "takes_from_many" | "takes_from_others" | "stops_sign_in" | "sends_elsewhere" | "changes_way_in" | "changes_mail" | "changes_approval";
+        Risk: "makes_owner" | "makes_admin" | "takes_high_role" | "hands_link" | "makes_key" | "changes_sign_in_rules" | "opens_to_others" | "takes_in_app" | "shortens_log" | "takes_from_many" | "takes_from_others" | "stops_sign_in" | "sends_elsewhere" | "changes_who_is_who" | "changes_way_in" | "changes_mail" | "changes_approval";
         /**
          * @description A role inside Hallkeep.
          * @example admin
@@ -4144,6 +4198,16 @@ export interface components {
              */
             error: string;
         };
+        WasCalled: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: date-time
+             * @description When they left the organization, if they were not in it.
+             */
+            left_at?: string;
+            name: string;
+        };
         /** @description A person or an agent. A person's id is that of their place in this organization. */
         Who: {
             /**
@@ -4316,6 +4380,15 @@ export interface components {
          *     | `for_people` | 403 | Only a person can do this |
          *     | `other_apps` | 403 | The key is for other apps |
          *     | `own_request` | 403 | Nobody answers what they asked for themselves |
+         *     | `saml_key_not_found` | 404 | There is no such key for SAML here |
+         *     | `saml_key_exists` | 409 | There is a second key for SAML already |
+         *     | `saml_key_signs` | 409 | The key for SAML is in use |
+         *     | `saml_key_over` | 409 | The certificate has ended |
+         *     | `app_not_saml` | 409 | The app does not use SAML |
+         *     | `saml_address_taken` | 409 | The address belongs to another app |
+         *     | `saml_person_id_taken` | 409 | Somebody else has this id at the app |
+         *     | `saml_person_id_was_taken` | 409 | This id at the app belonged to somebody |
+         *     | `saml_person_id_unfit` | 422 | This cannot be an id |
          */
         Problem: {
             headers: {
@@ -4389,6 +4462,13 @@ export interface operations {
                      *               "code": "nobody_has_access",
                      *               "detail": "Nobody can open this app yet.",
                      *               "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *             }
+                     *           ],
+                     *           "only_apps": [
+                     *             {
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "name": "staff",
+                     *               "title": "Staff"
                      *             }
                      *           ],
                      *           "permissions": [
@@ -4520,6 +4600,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -4536,7 +4622,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -4746,6 +4838,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -4762,7 +4860,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -4965,6 +5069,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -4981,7 +5091,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -5066,6 +5182,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -5082,7 +5204,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -5160,6 +5288,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -5176,7 +5310,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -5452,6 +5592,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -5468,7 +5614,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -5530,6 +5682,12 @@ export interface operations {
                      *             "name": "Robin Vega"
                      *           },
                      *           "created_at": "2027-01-10T09:30:00Z",
+                     *           "done_already": false,
+                     *           "done_by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "kind": "agent",
+                     *             "name": "deploy-agent"
+                     *           },
                      *           "expires_at": "2027-01-11T09:30:00Z",
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -5546,7 +5704,13 @@ export interface operations {
                      *           "says": [
                      *             "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *           ],
-                     *           "state": "waits"
+                     *           "state": "waits",
+                     *           "stopped_by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "they_may_allow": "yes",
+                     *           "you_may_answer": "no"
                      *         }
                      *       ],
                      *       "next": null
@@ -5590,6 +5754,12 @@ export interface operations {
                      *         "name": "Robin Vega"
                      *       },
                      *       "created_at": "2027-01-10T09:30:00Z",
+                     *       "done_already": false,
+                     *       "done_by": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "kind": "agent",
+                     *         "name": "deploy-agent"
+                     *       },
                      *       "expires_at": "2027-01-11T09:30:00Z",
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -5606,7 +5776,13 @@ export interface operations {
                      *       "says": [
                      *         "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *       ],
-                     *       "state": "waits"
+                     *       "state": "waits",
+                     *       "stopped_by": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "name": "Robin Vega"
+                     *       },
+                     *       "they_may_allow": "yes",
+                     *       "you_may_answer": "no"
                      *     }
                      */
                     "application/json": components["schemas"]["Approval"];
@@ -5898,6 +6074,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -5914,7 +6096,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -6030,6 +6218,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -6046,7 +6240,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -6235,6 +6435,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -6251,7 +6457,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -6399,6 +6611,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -6415,7 +6633,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -6639,6 +6863,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -6655,7 +6885,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -6748,6 +6984,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -6764,7 +7006,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -6873,6 +7121,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -6889,7 +7143,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -6987,6 +7247,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -7003,7 +7269,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -7112,6 +7384,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -7128,7 +7406,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -7246,6 +7530,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -7262,7 +7552,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -7284,6 +7580,11 @@ export interface operations {
                  * @example robin
                  */
                 search?: string;
+                /**
+                 * @description Only this person, by their id. Someone who has left is shown with `ended`.
+                 * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+                 */
+                person?: string;
                 /**
                  * @description Send true for only those that would be let in, or false for only those that would be refused.
                  * @example true
@@ -7515,6 +7816,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -7531,7 +7838,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -7648,6 +7961,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -7664,7 +7983,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -7752,6 +8077,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -7768,7 +8099,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -7893,6 +8230,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -7909,7 +8252,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -7930,7 +8279,7 @@ export interface operations {
                  * @description Only this kind of entry.
                  * @example access_given
                  */
-                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined";
+                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined" | "saml_key_added" | "saml_key_activated" | "saml_key_ended" | "saml_person_id_changed";
                 /**
                  * @description Only what this person or agent did. Their id.
                  * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
@@ -8031,7 +8380,7 @@ export interface operations {
                  * @description Only this kind of entry.
                  * @example access_given
                  */
-                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined";
+                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended" | "access_asked" | "access_declined" | "saml_key_added" | "saml_key_activated" | "saml_key_ended" | "saml_person_id_changed";
                 /**
                  * @description Only what this person or agent did. Their id.
                  * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
@@ -8466,6 +8815,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -8482,7 +8837,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -8590,6 +8951,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -8606,7 +8973,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -8693,6 +9066,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -8709,7 +9088,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -8875,6 +9260,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -8891,7 +9282,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -8978,6 +9375,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -8994,7 +9397,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -9238,6 +9647,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -9254,7 +9669,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -9396,6 +9817,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -9412,7 +9839,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -9511,6 +9944,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -9527,7 +9966,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -9737,6 +10182,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -9753,7 +10204,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -9832,6 +10289,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -9848,7 +10311,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -9986,6 +10455,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -10002,7 +10477,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -10138,6 +10619,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -10154,7 +10641,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -10253,6 +10746,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -10269,7 +10768,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -10395,6 +10900,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -10411,7 +10922,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -10531,6 +11048,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -10547,7 +11070,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -10613,6 +11142,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -10629,7 +11164,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -10651,6 +11192,11 @@ export interface operations {
                  * @example robin
                  */
                 search?: string;
+                /**
+                 * @description Only who has exactly this name, in capitals or not. Several people can have one name.
+                 * @example Robin Vega
+                 */
+                called?: string;
                 /**
                  * @description Only who has this email address, in capitals or not.
                  * @example robin@example.com
@@ -10941,6 +11487,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -10957,7 +11509,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -11069,6 +11627,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -11085,7 +11649,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -11361,6 +11931,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -11377,7 +11953,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -11438,6 +12020,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -11454,7 +12042,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -11548,6 +12142,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -11564,7 +12164,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -11661,6 +12267,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -11677,7 +12289,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -11708,6 +12326,7 @@ export interface operations {
                  *       "allow_remove": false,
                  *       "file": "hallkeep.toml",
                  *       "let_go": false,
+                 *       "once": false,
                  *       "secrets": {},
                  *       "takes_over": "before.toml",
                  *       "text": "[groups.staff]\ntitle = \"All staff\"\n"
@@ -12142,6 +12761,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -12158,7 +12783,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -12302,6 +12933,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -12318,7 +12955,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
@@ -12413,6 +13056,12 @@ export interface operations {
                      *           "name": "Robin Vega"
                      *         },
                      *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "done_already": false,
+                     *         "done_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
                      *         "expires_at": "2027-01-11T09:30:00Z",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
@@ -12429,7 +13078,13 @@ export interface operations {
                      *         "says": [
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
-                     *         "state": "waits"
+                     *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "they_may_allow": "yes",
+                     *         "you_may_answer": "no"
                      *       },
                      *       "code": "waits_for_approval",
                      *       "detail": "Nothing was changed yet. An admin or an owner has to allow this first.",
