@@ -115,6 +115,15 @@
     grid-column: 2;
   }
 }
+.check.under {
+  grid-template-columns: 1.5rem minmax(0, 1fr);
+  row-gap: 0;
+}
+.check.under .soft {
+  grid-column: 2;
+  /* It can name what others wrote. */
+  overflow-wrap: anywhere;
+}
 .check + .check {
   border-block-start: 1px solid var(--rule);
 }

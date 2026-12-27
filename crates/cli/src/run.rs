@@ -623,8 +623,14 @@ async fn access(server: &Server, command: &AccessCommand) -> Done {
                 )
             }))
         }
-        AccessCommand::List { app, group, person } => {
-            let list = grants(server, app.as_ref(), group.as_ref(), person.as_ref()).await?;
+        AccessCommand::List {
+            app,
+            group,
+            person,
+            given_to,
+        } => {
+            let to = (group.as_ref(), person.as_ref());
+            let list = grants(server, app.as_ref(), to, given_to.as_ref()).await?;
             Ok(Said::new(list, |list| access_shown(list, app.is_some())))
         }
         AccessCommand::Remove(remove) => {
@@ -645,8 +651,8 @@ async fn access(server: &Server, command: &AccessCommand) -> Done {
 async fn grants(
     server: &Server,
     app: Option<&String>,
-    group: Option<&String>,
-    person: Option<&String>,
+    (group, person): (Option<&String>, Option<&String>),
+    given_to: Option<&String>,
 ) -> Result<Value, Problem> {
     let (group, person) = holder(server, group, person).await?;
     let ask = || {
@@ -654,6 +660,7 @@ async fn grants(
             .with("app", app)
             .with("group", group.as_ref())
             .with("person", person.as_ref())
+            .with("given_to", given_to)
     };
     server.list(ask, ALL).await
 }
@@ -662,15 +669,15 @@ async fn access_id(server: &Server, remove: &AccessToRemove) -> Result<String, P
     if let Some(id) = &remove.id {
         return Ok(id.clone());
     }
-    let (group, person) = (remove.group.as_ref(), remove.person.as_ref());
-    if group.is_none() && person.is_none() {
+    let to = (remove.group.as_ref(), remove.person.as_ref());
+    if to == (None, None) {
         return Err(Problem::usage(
             "holder_not_given",
             "Nothing says whose access to take away. Nothing was changed.",
             "Add --group with a group's short name, or --person with an email address. \"hallkeep access list\" with --app shows who has access.",
         ));
     }
-    let found = grants(server, remove.app.as_ref(), group, person).await?;
+    let found = grants(server, remove.app.as_ref(), to, None).await?;
     match items(&found, "/items") {
         [one, ..] => Ok(text(one, "/id")),
         [] => Err(Problem::new(
@@ -702,8 +709,10 @@ fn access_shown(list: &Value, of_one_app: bool) -> String {
             } else {
                 format!("group {group}")
             };
+            let is_off = access.pointer("/app_enabled") == Some(&json!(false));
+            let off = if is_off { " (turned off)" } else { "" };
             [
-                text(access, "/app/name"),
+                format!("{}{off}", text(access, "/app/name")),
                 to,
                 text(access, "/role"),
                 time(access, "/created_at"),

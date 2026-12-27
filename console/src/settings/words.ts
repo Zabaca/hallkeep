@@ -12,6 +12,7 @@ export const words = {
   groups: {
     signin: "How people sign in",
     lasting: "How long a sign-in lasts",
+    agents: "Risky changes by agents",
     mail: "Mail",
     log: "The audit log",
     name: "The name",
@@ -33,6 +34,8 @@ export const words = {
     nothing: "No letters can be sent",
   },
   logNow: (days: number) => `Entries are kept ${days} days`,
+  agentsNow: (waits: boolean) =>
+    waits ? "Wait until a person says yes" : "Are made at once, without asking anybody",
   /** Which file sets a line. */
   setBy: (file: string) => `${file} sets this`,
   byFile: (file: string) =>

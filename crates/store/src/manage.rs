@@ -1128,7 +1128,7 @@ pub(crate) mod tests {
         let of_group = GrantFilter {
             app: Some(side.app),
             group: Some(side.group),
-            person: None,
+            ..GrantFilter::default()
         };
         let first = Page {
             after: None,

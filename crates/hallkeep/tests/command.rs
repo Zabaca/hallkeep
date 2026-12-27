@@ -168,6 +168,9 @@ async fn an_app_is_added_and_opened_to_a_group_with_the_command_alone() {
             .good()
             .contains("group staff")
     );
+    let given = |to: &str| format!("access list --app grafana-prod --given-to {to}");
+    assert!(agent.types(&given("group")).good().contains("group staff"));
+    assert!(agent.types(&given("person")).good().contains("No access"));
     let said = agent.types("app show grafana-prod").good();
     assert!(!said.contains("Nobody can open") && !said.contains("hk_app_"));
     assert!(said.contains("hallkeep app new-secret grafana-prod"));

@@ -1,5 +1,5 @@
-# scripts/check, the dependencies, what others say of our SAML, and whether the tests notice what a pull
-# request changed.
+# scripts/check, the dependencies, and what others say of our SAML. Whether the tests notice a line that
+# is broken is asked at night, in mutants.yml.
 # Actions are pinned by commit, because a tag can be moved to other code.
 # A change to console/ alone is checked by console.yml instead, but for the files that the sign-in
 # pages have in them too.
@@ -16,8 +16,6 @@ on:
       - console/src/styles/fonts.css
       - 'console/src/fonts/*.woff2'
   pull_request:
-    # The last is for the mutants, which a draft does not get.
-    types: [opened, synchronize, reopened, ready_for_review]
     paths: *paths
   # A vulnerability can be published against a dependency nobody has touched.
   schedule:
@@ -48,7 +46,7 @@ jobs:
         # scripts/check compares this line with its own.
         part: [rust, store, browser]
     services:
-      postgres: &postgres
+      postgres:
         # The version in scripts/test-postgres.
         image: postgres:18.7-alpine
         env:
@@ -95,43 +93,6 @@ jobs:
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: scripts/test-saml
-
-  mutants:
-    # Not for a draft: they take many machines for up to two hours each.
-    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
-    runs-on: ubuntu-latest
-    # More than its longest step has, so that a share that is cut off can still say what it did not judge.
-    timeout-minutes: 210
-    strategy:
-      # One run names every survivor.
-      fail-fast: false
-      # GitHub gives the owner twenty machines at once, for all repositories together. So two of these
-      # runs leave some for the other checks.
-      max-parallel: 8
-      matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
-    services:
-      postgres: *postgres
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
-        with:
-          tool: cargo-mutants@27.1.0,nextest@0.9.154
-      # In place, because nobody else works in this checkout, so it can use the build cache.
-      # In turn, since survivors are neighbours: a share of neighbours got 16 of 74, and was cut off.
-      - run: scripts/mutants "origin/$GITHUB_BASE_REF" --in-place --shard "$SHARD/16" --sharding round-robin
-        timeout-minutes: 190
-        env:
-          SHARD: ${{ matrix.shard }}
-      # By name, so that only those have to be judged again.
-      - run: scripts/mutants --left
-        if: ${{ !success() }}
-        timeout-minutes: 5
 
   dependencies:
     runs-on: ubuntu-latest
