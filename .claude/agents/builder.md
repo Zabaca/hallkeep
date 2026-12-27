@@ -38,3 +38,5 @@ You build one ticket, prove it, and open a pull request. The ticket is the spec.
 ## Report
 
 Under 300 words, to whoever started you: branch and pull request; what works now that did not; what you ran to know it, with the numbers; what is weak or left; what you touched outside your files. Say "not checked" where that is so.
+
+When the report has gone to the lead by message, end with one line. The whole report a second time only costs the lead room.
