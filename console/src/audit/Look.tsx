@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useId, useState } from "react";
-import { useList, useRead } from "../api/read.ts";
+import { useRead } from "../api/read.ts";
+import { fromAreas } from "../app/areas.ts";
 import { Lines } from "../app/Lines.tsx";
 import { matches } from "../find/match.ts";
 import { Button } from "../kit/Button.tsx";
@@ -7,6 +8,7 @@ import { Field } from "../kit/Form.tsx";
 import { Loaded } from "../kit/Loaded.tsx";
 import type { Load } from "../lib/load.ts";
 import { ready } from "../lib/load.ts";
+import { words as sentence } from "../log/sentence.words.ts";
 import { dayOf, words } from "./Audit.words.ts";
 import { andAbout, type Filters } from "./filters.ts";
 import { kinds } from "./kinds.words.ts";
@@ -31,11 +33,43 @@ interface Found {
   sort: string;
 }
 
-/** The kinds that a word names, such as "rules". */
+const told = fromAreas("told");
+const changed = fromAreas("settings");
+
+/** What a kind's lines say that the settings and the reasons put into them. */
+const filled: Record<string, readonly string[]> = {
+  app_refused: Object.values(sentence.reasons),
+  app_changed: Object.values(changed),
+  sign_in_rules_changed: Object.values(changed),
+  organization_changed: Object.values(changed),
+};
+
+/** The words of a kind's sentence, without what it names and without the little ones. */
+const saidOf = (kind: string): string =>
+  [told[kind] ?? "", ...(filled[kind] ?? [])]
+    .join(" ")
+    .replace(/\{\w+\}/g, " ")
+    .split(/\s+/)
+    .filter((word) => word.length > 3)
+    .join(" ");
+
+/** The name of a kind, as it is looked for. */
+const calledOf = (kind: string): string => kinds[kind]?.look?.word ?? kinds[kind]?.title ?? kind;
+
+/** The kinds that a word names, such as "rules", or that have it in their lines. */
 const kindsCalled = (typed: string): Found[] =>
-  Object.entries(kinds).flatMap(([kind, { title, look }]) =>
-    look !== undefined && matches(typed, `${title} ${look.word} ${look.many}`)
-      ? [{ key: kind, filter: "kind", value: kind, before: "", name: look.word, sort: text.kind }]
+  Object.entries(kinds).flatMap(([kind, { title, look, also }]) =>
+    matches(typed, `${title} ${look?.word ?? ""} ${look?.many ?? ""} ${also ?? ""} ${saidOf(kind)}`)
+      ? [
+          {
+            key: kind,
+            filter: "kind",
+            value: kind,
+            before: "",
+            name: calledOf(kind),
+            sort: text.kind,
+          },
+        ]
       : [],
   );
 
@@ -135,9 +169,9 @@ const Candidates = ({
   const people = useRead("/people", {}, { search, limit: MOST });
   const groups = useRead("/groups", {}, { search, limit: MOST });
   const apps = useRead("/apps", {}, { search, limit: MOST });
-  // Agents are not searched by the server: the keys name each of them.
-  const keys = useList("/keys", {});
-  const all = [people.load, groups.load, apps.load, keys.load];
+  // With those that have ended: what they did stands in the log.
+  const agents = useRead("/agents", {}, { search, ended: true, limit: MOST });
+  const all = [people.load, groups.load, apps.load, agents.load];
   const failed = all.find((one) => one.state === "failed");
 
   const found: Found[] = [];
@@ -163,10 +197,8 @@ const Candidates = ({
       });
     }
   }
-  if (keys.load.state === "ready") {
-    const agents = new Map(keys.load.value.map((key) => [key.agent.id, key.agent.name]));
-    for (const [id, name] of agents) {
-      if (!matches(search, name)) continue;
+  if (agents.load.state === "ready") {
+    for (const { id, name } of agents.load.value.items) {
       found.push({
         key: id,
         filter: "who",
@@ -290,14 +322,11 @@ const Rest = ({ id, filters, set }: { id: string; filters: Filters; set: Set }) 
           onChange={(event) => set("kind", event.target.value)}
         >
           <option value="">{text.anything}</option>
-          {Object.entries(kinds).map(
-            ([kind, { title, look }]) =>
-              look !== undefined && (
-                <option key={kind} value={kind}>
-                  {title}
-                </option>
-              ),
-          )}
+          {Object.entries(kinds).map(([kind, { title }]) => (
+            <option key={kind} value={kind}>
+              {title}
+            </option>
+          ))}
         </select>
       </div>
       <div className="field">
@@ -352,7 +381,7 @@ const Chosen = ({ filters, set }: { filters: Filters; set: Set }) => {
         </>
       ),
     })),
-    kind && { key: "kind", take: without("kind"), what: kinds[kind]?.look?.word ?? kind },
+    kind && { key: "kind", take: without("kind"), what: calledOf(kind) },
     from && { key: "from", take: without("from"), what: words.since(dayOf(from)) },
     to && { key: "to", take: without("to"), what: words.until(dayOf(to)) },
   ].filter((one) => !!one);
