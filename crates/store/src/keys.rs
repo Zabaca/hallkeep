@@ -41,7 +41,7 @@ macro_rules! select_keys {
             CROSS JOIN LATERAL (SELECT * FROM roles
                 WHERE id = a.role_id AND organization_id = a.organization_id OFFSET 0) r
             LEFT JOIN LATERAL (SELECT * FROM memberships
-                WHERE id = k.made_by_membership AND organization_id = k.organization_id OFFSET 0) m ON true
+                WHERE id = k.made_by_membership OFFSET 0) m ON m.organization_id = k.organization_id
             LEFT JOIN LATERAL (SELECT * FROM agents
                 WHERE id = k.made_by_agent AND organization_id = k.organization_id OFFSET 0) b ON true
             WHERE k.organization_id = $1 ",
@@ -184,9 +184,11 @@ macro_rules! select_key_rows {
                     AND ended_at IS NULL OFFSET 0) b ON true
             LEFT JOIN LATERAL (SELECT * FROM roles
                 WHERE id = b.role_id AND organization_id = b.organization_id OFFSET 0) s ON true
+            -- The id by itself, since behind a wall Postgres looks nothing up by what it still has to work out.
+            -- And by the id alone: with old counts it goes through everybody in the organization otherwise.
+            CROSS JOIN LATERAL (SELECT coalesce(k.made_by_membership, k.goes_back_to) AS id OFFSET 0) word
             LEFT JOIN LATERAL (SELECT * FROM memberships
-                WHERE id = coalesce(k.made_by_membership, k.goes_back_to)
-                    AND organization_id = k.organization_id OFFSET 0) m ON true
+                WHERE id = word.id OFFSET 0) m ON m.organization_id = k.organization_id
             WHERE k.organization_id = $1 ",
             $rest
         )
@@ -676,11 +678,101 @@ impl Tx<InOrganization> {
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::{Acting, KeyRefused, Management, NewKey, decide_key};
+    use aws_lc_rs::digest::{SHA256, digest};
+    use hallkeep_core::{
+        Acting, ApprovalFilter, Approvals, EntryFilter, KeyRefused, Maker, Management, NewKey,
+        Plans, decide_key,
+    };
     use tokio::task::JoinSet;
 
     use super::*;
     use crate::testing::{Fixture, begun};
+
+    fn first<Id>() -> Page<Id> {
+        Page {
+            after: None,
+            limit: 50,
+        }
+    }
+
+    /// Whose word a key is on is one person. Each request with a key looks them up, and so do the log and the
+    /// pages of keys and of what waits: nobody else in the organization is read for it.
+    #[tokio::test]
+    async fn whose_word_a_key_is_on_is_found_without_reading_everybody() {
+        const OTHERS: usize = 2_000;
+        let mut wrong = Vec::new();
+        for (rows, pages, of_indexes) in [(0, 0, 2), (3, 500, 1), (1_000, 5_000, 5_000)] {
+            let mut fixture = Fixture::create().await;
+            let (org, admin) = (fixture.a.organization, fixture.a.admin.membership);
+            let sql = format!(
+                "SET session_replication_role = replica;
+                INSERT INTO people (id, name)
+                    SELECT md5('person ' || n)::uuid, 'Many' FROM generate_series(1, {OTHERS}) n;
+                INSERT INTO memberships (id, organization_id, person_id, name, address)
+                    SELECT md5('member ' || n)::uuid, '{org}', md5('person ' || n)::uuid, 'Many',
+                        'many-' || n || '@example.com' FROM generate_series(1, {OTHERS}) n;
+                CREATE TABLE public.key AS SELECT * FROM keys WHERE organization_id = '{org}' LIMIT 1;
+                CREATE TABLE public.waits AS SELECT * FROM approvals WHERE organization_id = '{org}' LIMIT 1;
+                DELETE FROM approvals WHERE organization_id = '{org}';
+                INSERT INTO keys SELECT (jsonb_populate_record(k, jsonb_build_object('id', md5('key ' || n)::uuid,
+                        'hash', sha256(n::text::bytea), 'made_by_membership', '{admin}', 'made_by_agent', NULL,
+                        'goes_back_to', NULL))).* FROM public.key k, generate_series(1, 5) n;
+                INSERT INTO approvals SELECT (jsonb_populate_record(w, jsonb_build_object('id', gen_random_uuid(),
+                        'key_id', md5('key ' || n)::uuid, 'request_hash', sha256(n::text::bytea)))).*
+                    FROM public.waits w, generate_series(1, 5) n;
+                INSERT INTO audit_log (id, organization_id, kind, actor, key_id)
+                    SELECT gen_random_uuid(), '{org}', 'mail_settings_removed', 'agent', md5('key ' || n)::uuid
+                    FROM generate_series(1, 5) n"
+            );
+            fixture.database.run(sql).await;
+            fixture.count_as(rows, pages, of_indexes).await;
+            let now = OffsetDateTime::now_utc();
+            let hash = digest(&SHA256, b"1").as_ref().try_into().unwrap();
+            for (name, most) in [
+                ("a request", 100),
+                ("its keys", 200),
+                ("the log", 200),
+                ("what waits", 200),
+                // This one is about everybody, but no more than once.
+                ("a file of all", 3 * OTHERS),
+            ] {
+                let before = fixture.all_read_of("memberships").await;
+                let store = &fixture.store;
+                let by = &Acting::operator(org);
+                match name {
+                    "a request" => {
+                        let key = store.key_row(hash).await.unwrap().unwrap();
+                        assert!(key.role_now().is_some());
+                    }
+                    "its keys" => {
+                        let keys = store.keys(by, first()).await.unwrap().items;
+                        let of_admin = |key: &&Key| matches!(&key.made_by, Maker::Person(who) if who.id == admin);
+                        assert_eq!(keys.iter().filter(of_admin).count(), 5);
+                    }
+                    "the log" => {
+                        let all = EntryFilter::default();
+                        let entries = store.entries(by, &all, first()).await.unwrap().items;
+                        let on_word = entries.iter().filter(|one| one.on_word_of.is_some());
+                        assert_eq!(on_word.count(), 5);
+                    }
+                    "what waits" => {
+                        let all = ApprovalFilter::default();
+                        let waits = store.approvals(by, all, first(), now).await.unwrap().items;
+                        assert_eq!(waits.len(), 5);
+                        assert!(waits.iter().all(|one| one.on_word_of.is_some()));
+                    }
+                    _ => assert!(store.setup(by).await.unwrap().people.len() > OTHERS),
+                }
+                let read = fixture.all_read_of("memberships").await - before;
+                if read >= most {
+                    wrong.push(format!(
+                        "{name}, {rows} rows on {pages} pages, {of_indexes} of indexes: {read}"
+                    ));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
 
     /// Whoever sends a key that has ended waits with those who made theirs up.
     #[tokio::test]

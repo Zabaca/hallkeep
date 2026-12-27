@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# A large database, always the same, and what each call reads in it. What came of it: docs/numbers.md.
+#
+#   scripts/large make                   fills two databases in a container of its own: `large` has 100,000 people,
+#                                        5,000 organizations, 1,000,000 sessions and 2,000,000 entries of the log,
+#                                        `small` has 200 people. About five minutes, and 5 GB on disk
+#   scripts/large measure <state> [part] times each call and counts the rows it reads, or only the calls that have
+#                                        `part` in their name. On a copy, so that it can be done again
+#   scripts/large check                  the same once, and fails when a call reads much more than scripts/large.rows
+#                                        says. Without a copy, so that it needs half the disk: it uses `large` up,
+#                                        and after it comes `make`
+#   scripts/large psql [...]             psql in the container
+#   scripts/large stop                   removes the container with all that is in it
+#
+# The states: `small`, and of the large one `counted` (Postgres has just counted it), `never` (it has not yet) and
+# `old` (it goes by the counts of the small one, as after a day on which very many came).
+#
+# Sessions last for a week and count from when it was made, so make it again when it is older than a day.
+# HALLKEEP_LARGE_CONTAINER is another name for the container.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+container="${HALLKEEP_LARGE_CONTAINER:-hallkeep-large}"
+
+psql() { docker exec -i "$container" psql -U postgres -q -v ON_ERROR_STOP=1 "$@"; }
+url() { echo "postgres://postgres@$(docker port "$container" 5432/tcp | head -1)/$1"; }
+
+start() {
+  # On disk and with little memory, as where it is used. Nothing may be counted while it is measured.
+  docker container inspect "$container" >/dev/null 2>&1 ||
+    docker run --detach --name "$container" --publish 127.0.0.1::5432 --memory 4g --cpus 4 --shm-size 1g \
+      --env POSTGRES_HOST_AUTH_METHOD=trust postgres:18.7-alpine \
+      -c autovacuum=off -c max_wal_size=4GB >/dev/null
+  docker start "$container" >/dev/null
+  # Over TCP, because the image first runs a server that answers only on its socket.
+  for _ in $(seq 120); do
+    if docker exec "$container" pg_isready -q -h 127.0.0.1 -U postgres; then return; fi
+    sleep 0.5
+  done
+  echo "scripts/large: $container does not answer." >&2
+  exit 1
+}
+
+# fill <name> <people> <organizations> <sessions> <entries>
+fill() {
+  psql -c "DROP DATABASE IF EXISTS $1 WITH (FORCE)" -c "CREATE DATABASE $1"
+  HALLKEEP_DATABASE_URL="$(url "$1")" cargo run --quiet --locked -p hallkeep -- migrate
+  psql -d "$1" -v people="$2" -v organizations="$3" -v sessions="$4" -v entries="$5" <scripts/large.sql
+  psql -d "$1" -c "VACUUM ANALYZE"
+}
+
+forget_counts() {
+  psql -d run -o /dev/null <<'SQL'
+SELECT pg_clear_relation_stats('hallkeep', c.relname) FROM pg_class c
+  WHERE c.relnamespace = 'hallkeep'::regnamespace AND c.relkind IN ('r', 'i');
+SELECT pg_clear_attribute_stats('hallkeep', c.relname, a.attname, false)
+  FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid
+  WHERE c.relnamespace = 'hallkeep'::regnamespace AND c.relkind IN ('r', 'i') AND a.attnum > 0 AND NOT a.attisdropped;
+SQL
+}
+
+# calls <database> [part]: a line for each call, with tabs between what is known of it.
+calls() {
+  HALLKEEP_LARGE_DATABASE_URL="$(url "$1")" HALLKEEP_LARGE_ONLY="${2:-}" \
+    cargo test --quiet --locked --release -p hallkeep-store --lib -- --ignored --nocapture large::tests::what_each_call_reads |
+    awk -F '\t' 'NF > 5'
+}
+
+measure() {
+  local of=large
+  case "$1" in small) of=small ;; counted | never | old) ;; *)
+    echo "scripts/large: say small, counted, never or old." >&2
+    exit 1
+    ;;
+  esac
+  psql -c "DROP DATABASE IF EXISTS run WITH (FORCE)" -c "CREATE DATABASE run TEMPLATE $of STRATEGY file_copy"
+  case "$1" in never | old) forget_counts ;; esac
+  if [ "$1" = old ]; then
+    docker exec "$container" sh -c "pg_dump -U postgres --statistics-only small | psql -U postgres -q -d run -o /dev/null"
+  fi
+  calls run "${2:-}"
+  psql -c "DROP DATABASE run WITH (FORCE)"
+}
+
+# Rows and not milliseconds, which are others on every machine. What Postgres counts is a sample, and so what it
+# reads is not the same each time.
+check() {
+  mkdir -p target/large
+  # Some calls change what is there, and whoever measured `large` after that would measure something else.
+  psql -c "DROP DATABASE IF EXISTS run WITH (FORCE)" -c "ALTER DATABASE large RENAME TO run"
+  calls run >target/large/now
+  psql -c "DROP DATABASE run WITH (FORCE)"
+  awk -F '\t' '
+    /^#/ { next }
+    FNR == NR { most[$1] = $2 * 3 + 1000; fails[$1] = $3; next }
+    { seen[$1] }
+    !($1 in most) { print $1 ": is not in scripts/large.rows"; bad = 1; next }
+    $6 ~ /^ERROR/ { if (!fails[$1]) { print $1 ": " $6; bad = 1 }; next }
+    $4 > most[$1] { print $1 ": reads " $4 " rows, and " most[$1] " would do: " $7; bad = 1 }
+    END { for (one in most) if (!(one in seen)) { print one ": was not measured"; bad = 1 }; exit bad }
+  ' scripts/large.rows target/large/now
+  echo "Every call reads about what it did."
+}
+
+case "${1:-}" in
+  make)
+    start
+    fill small 200 6 2000 4000
+    fill large 100000 5000 1000000 2000000
+    ;;
+  measure) measure "${2:-}" "${3:-}" ;;
+  check) check ;;
+  psql) shift && psql "$@" ;;
+  stop) docker rm --force --volumes "$container" >/dev/null ;;
+  *)
+    sed -n '2,/^set /s/^# \{0,1\}//p' "$0" >&2
+    exit 1
+    ;;
+esac
