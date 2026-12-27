@@ -458,14 +458,17 @@ async fn every_change_there_is_is_among_them() {
 #[test]
 fn no_change_finds_its_rows_with_in() {
     let finds = |code: &str| {
-        let mut after = code.split("WHERE ").skip(1);
-        after.any(|rest| {
-            let mut words = rest.split(' ');
-            let is_name = |word: &str| word.chars().all(|c| c.is_ascii_lowercase() || c == '_');
-            words.next().is_some_and(is_name)
-                && words.next() == Some("IN")
-                && words.next().is_some_and(|word| word.starts_with('('))
-        })
+        let is_name = |word: &&str| word.chars().all(|c| c.is_ascii_lowercase() || c == '_');
+        let mut parts = code.split(" IN (").peekable();
+        while let Some(before) = parts.next() {
+            let name = before.trim_end_matches(" NOT").rsplit(' ').next();
+            // What it is asked of stands on the next line, if it is a long one.
+            let asks = |next: &&str| next.is_empty() || next.starts_with("SELECT");
+            if parts.peek().is_some_and(asks) && name.is_some_and(|name| is_name(&name)) {
+                return true;
+            }
+        }
+        false
     };
     let text = "
 fn one() {
@@ -473,10 +476,13 @@ fn one() {
         SELECT\"
 }
 fn two() {
+    \"DELETE FROM jobs WHERE done_at < now() AND id NOT IN (SELECT id FROM kept)\"
+}
+fn three() {
     \"WHERE id = ANY (ARRAY(SELECT id FROM jobs WHERE (id, a) IN (SELECT\"
 }
 ";
-    assert_eq!(functions_with(text, finds), ["one"]);
+    assert_eq!(functions_with(text, finds), ["one", "two"]);
     let there = in_all_files(&["changes.rs", "walls.rs", "tests.rs"], |file, text| {
         let names = functions_with(text, finds).into_iter();
         names.map(|name| format!("{file}::{name}")).collect()

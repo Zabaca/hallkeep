@@ -401,6 +401,9 @@ impl Tx<InOrganization> {
     /// way in are over with this change, however many there are. It costs what those people are, and not
     /// what the organization is, and nobody else who opens an app waits for it. A job writes the ends
     /// down after it and tells the apps, as with every other end (migration 0009).
+    ///
+    /// One transaction does this for one organization only: what it has queued already is known by the app
+    /// alone (`hallkeep.queued`, migration 0026).
     pub(crate) async fn end_what_rests_on(&mut self, what: Gives) -> Result<Ended> {
         self.watch_ways(&[what]).await?;
         self.confirm_before_ends().await?;

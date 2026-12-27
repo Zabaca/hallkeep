@@ -3717,7 +3717,10 @@ async fn a_plan_that_nobody_applied_takes_no_name_out_of_a_file() {
     let apply = async |plan: &Value| {
         let id = plan["id"].as_str().unwrap();
         let apply = format!("{plans}/{id}/apply");
-        api.post(&apply, json!({}), &agent).await.good();
+        let done = api.post(&apply, json!({}), &agent).await.good();
+        // Once it is done nobody is told to do it.
+        let said = done["notes"].to_string();
+        assert!(!said.contains("file_names_not_kept"), "{said}");
     };
     // The one that offers to apply a plan that changes nothing.
     let offers = |plan: &Value| -> Option<String> {

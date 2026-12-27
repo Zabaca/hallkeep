@@ -864,7 +864,7 @@ impl Tx<AsPerson> {
                 idle_seconds = greatest(idle_seconds,
                     floor(extract(epoch FROM $3 - last_seen_at))::integer),
                 last_seen_at = greatest(last_seen_at, $3)
-            WHERE person_id = $1 AND session_id IN (SELECT id FROM noted)",
+            WHERE person_id = $1 AND session_id = ANY (ARRAY(SELECT id FROM noted))",
         )
         .bind(self.person())
         .bind(id.as_uuid())

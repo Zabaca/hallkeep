@@ -162,7 +162,8 @@ impl Plans for Store {
         if matches!(tells, Err(Error::Reference)) {
             tells = self.do_plan(by, permission, takes_away, &work).await;
         }
-        // One statement or all of them: another try would take as long, and a part of it does not.
+        // One statement or all of them: unless the database was slow for a moment, another try would take
+        // as long, and a part of it does not.
         if tells == Err(Error::TooLong) || tells == Err(PlanFailure::TooLong.into()) {
             return Err(plan.tells.took_too_long().into());
         }
@@ -719,7 +720,7 @@ impl Tx<InOrganization> {
         let seen = self.digests(seen).await?;
         sqlx::query(
             "DELETE FROM plans WHERE organization_id = $1 AND actor_id = $2 AND waits_until IS NULL
-                AND id NOT IN (
+                AND id <> ALL (ARRAY(
                 SELECT id FROM (
                     SELECT id, row_number() OVER newest AS number, sum(size) OVER newest AS size
                     FROM (
@@ -728,7 +729,7 @@ impl Tx<InOrganization> {
                         FROM plans WHERE organization_id = $1 AND actor_id = $2
                             AND waits_until IS NULL
                     ) each WINDOW newest AS (ORDER BY id DESC)
-                ) kept WHERE number <= $3 AND size <= $4)",
+                ) kept WHERE number <= $3 AND size <= $4))",
         )
         .bind(self.organization())
         .bind(actor)
