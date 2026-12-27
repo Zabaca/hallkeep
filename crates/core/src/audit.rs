@@ -8,8 +8,8 @@ use uuid::Uuid;
 
 use crate::{
     AgentId, AppId, ApprovalId, AskedAt, EntryId, GroupId, Holder, InvitationId, KeyId,
-    MembershipId, Mention, OrganizationId, PlanId, Proven, Reason, Role, SamlKeyId, SignInRefusal,
-    SignedInBy,
+    MembershipId, Mention, OrganizationId, PlanId, Proven, Reason, Role, SamlIdHolder, SamlKeyId,
+    SignInRefusal, SignedInBy,
 };
 
 /// Who did something.
@@ -518,6 +518,19 @@ pub enum Event {
     SamlKeyEnded {
         key: SamlKeyId,
     },
+
+    // 32c
+    /// What the person is called at an app that uses SAML, where it is not what everybody is called. Its one
+    /// change has nothing where it is that.
+    SamlPersonIdChanged {
+        app: Mention<AppId>,
+        member: Named<MembershipId>,
+        /// Who was called so there last, if anybody was: the member opens what was theirs from then on. It is
+        /// the member when they get back what they were called.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        was: Option<SamlIdHolder>,
+        changes: Vec<Change>,
+    },
 }
 
 /// What an app was told of somebody's address, as far as the log says it.
@@ -715,7 +728,9 @@ impl Event {
             | Self::AccessAsked { .. }
             | Self::AccessDeclined { .. }
             // 32b
-            | Self::SamlKeyAdded { .. } => false,
+            | Self::SamlKeyAdded { .. }
+            // 32c. They can open the app as before.
+            | Self::SamlPersonIdChanged { .. } => false,
         }
     }
 
@@ -809,6 +824,8 @@ impl Event {
         "saml_key_added",
         "saml_key_activated",
         "saml_key_ended",
+        // 32c
+        "saml_person_id_changed",
     ];
 }
 
@@ -836,6 +853,11 @@ mod tests {
         };
         let saml = SamlKeyId::from_uuid(id);
         let robin = json!({ "id": id, "name": "Robin" });
+        let called = vec![Change {
+            field: "saml.person_id".to_owned(),
+            from: String::new(),
+            to: "robin-7".to_owned(),
+        }];
         let wiki = json!({ "id": id, "name": "wiki", "title": "Wiki" });
         let refused = |reason| Event::AppRefused {
             app: app.clone(),
@@ -1464,6 +1486,36 @@ mod tests {
             (
                 Event::SamlKeyEnded { key: saml },
                 json!({ "kind": "saml_key_ended", "key": id }),
+            ),
+            // 32c
+            (
+                Event::SamlPersonIdChanged {
+                    app: app.clone(),
+                    member: member.clone(),
+                    was: None,
+                    changes: called.clone(),
+                },
+                json!({
+                    "kind": "saml_person_id_changed", "app": wiki, "member": robin,
+                    "changes": [{ "field": "saml.person_id", "from": "", "to": "robin-7" }],
+                }),
+            ),
+            (
+                Event::SamlPersonIdChanged {
+                    app: app.clone(),
+                    member: member.clone(),
+                    was: Some(SamlIdHolder {
+                        id: member.id,
+                        name: "Kim Park".to_owned(),
+                        left_at: Some(datetime!(2027-01-10 12:00 UTC)),
+                    }),
+                    changes: called,
+                },
+                json!({
+                    "kind": "saml_person_id_changed", "app": wiki, "member": robin,
+                    "was": { "id": id, "name": "Kim Park", "left_at": "2027-01-10T12:00:00Z" },
+                    "changes": [{ "field": "saml.person_id", "from": "", "to": "robin-7" }],
+                }),
             ),
         ] {
             assert_eq!(serde_json::to_value(&event).unwrap(), stored);
