@@ -10,7 +10,7 @@ use time::Duration;
 use url::Url;
 
 use crate::fake::{
-    A_STRANGERS, BROWSER, Fake, ISSUER, NOW, OUR_SECRET, RETURNS_TO, Signs, US, shown,
+    A_STRANGERS, BROWSER, Fake, ISSUER, NOW, OUR_SECRET, RETURNS_TO, Signs, THEIRS, US, shown,
 };
 
 fn nothing() -> Asked {
@@ -230,11 +230,34 @@ async fn keys_are_asked_for_again_when_they_are_old_or_not_known() {
         assert_eq!(keys(&fake), 2, "{kid}");
     }
 
+    // Keycloak makes two keys when two people come at once to where there is none yet. The second can come to
+    // light only after the first was asked for.
+    let mut fake = Fake::honest();
+    fake.keys["keys"] = json!([]);
+    let mut server = login.look_up(&fake, NOW).await.unwrap();
+    for (key, id, signs) in [
+        (&THEIRS, "one", Signs::RS256),
+        (&A_STRANGERS, "two", Signs::BY_A_STRANGER),
+    ] {
+        let all = fake.keys["keys"].as_array_mut().unwrap();
+        all.push(shown(key, id));
+        fake.header["kid"] = json!(id);
+        fake.signs = signs;
+        let trip = fake.goes(&login, server.clone(), nothing()).unwrap();
+        let returned = Returned::read(&trip.query()).unwrap();
+        let back = trip
+            .begun
+            .back(returned, &login, &server, *BROWSER, NOW)
+            .unwrap();
+        let said = back.finish(&fake, &mut server, NOW).await;
+        assert_eq!(said.err(), None, "{id}");
+    }
+
     // Whoever makes up names of keys, or signatures, does not have us ask for each.
     let mut fake = Fake::honest();
     fake.signs = Signs::BY_A_STRANGER;
     let mut server = login.look_up(&fake, NOW).await.unwrap();
-    for (later, asked) in [(0, 2), (1, 2), (59, 2), (60, 3), (61, 3)] {
+    for (later, asked) in [(0, 2), (1, 3), (2, 4), (3, 4), (59, 4), (60, 5)] {
         let by_name = later % 2 == 0;
         fake.header["kid"] = json!(if by_name { "made up" } else { "first" });
         let trip = fake.goes(&login, server.clone(), nothing()).unwrap();
