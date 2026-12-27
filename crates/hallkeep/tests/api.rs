@@ -4377,7 +4377,10 @@ async fn whoever_lacks_a_first_or_a_last_name_is_named_where_it_matters() {
     assert_eq!(names(&changed.good()), (json!("Ada"), Value::Null));
     // The name that Hallkeep shows stays, and one of the two is not enough.
     assert_eq!(lacking().await, lacks);
-    assert_eq!(api.newest(&agent).await, "test-admin changed first name of member.");
+    assert_eq!(
+        api.newest(&agent).await,
+        "test-admin changed first name of member."
+    );
     let changed = api
         .patch(&member, json!({ "family_name": "de la Cruz" }), &agent)
         .await
@@ -4387,7 +4390,10 @@ async fn whoever_lacks_a_first_or_a_last_name_is_named_where_it_matters() {
     assert_eq!(lacking().await, Value::Null);
     // Empty text and null take one away, and neither is kept or told as text.
     for (body, expected) in [
-        (json!({ "given_name": "" }), (Value::Null, json!("de la Cruz"))),
+        (
+            json!({ "given_name": "" }),
+            (Value::Null, json!("de la Cruz")),
+        ),
         (json!({ "family_name": null }), (Value::Null, Value::Null)),
     ] {
         let changed = api.patch(&member, body, &agent).await.good();
@@ -4403,5 +4409,8 @@ async fn whoever_lacks_a_first_or_a_last_name_is_named_where_it_matters() {
         .patch(&app, json!({ "needs_full_name": false }), &agent)
         .await
         .good();
-    assert_eq!((&off["needs_full_name"], &off["lacking_names"]), (&json!(false), &Value::Null));
+    assert_eq!(
+        (&off["needs_full_name"], &off["lacking_names"]),
+        (&json!(false), &Value::Null)
+    );
 }

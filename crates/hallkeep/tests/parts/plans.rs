@@ -1260,7 +1260,8 @@ async fn a_file_sets_first_and_last_names_and_its_export_says_them() {
     let api = Api::start().await;
     let a = &api.fixture.a;
     let owner = api.owner().await;
-    let text = "[people.\"MEMBER@example.com\"]\ngiven_name = \"Ada\"\nfamily_name = \"de la Cruz\"";
+    let text =
+        "[people.\"MEMBER@example.com\"]\ngiven_name = \"Ada\"\nfamily_name = \"de la Cruz\"";
     api.have("names.toml", text, json!({}), &owner).await;
     let member = format!("{HERE}/people/{}", a.member.membership);
     let names = async || {
@@ -1269,7 +1270,10 @@ async fn a_file_sets_first_and_last_names_and_its_export_says_them() {
     };
     assert_eq!(names().await, (json!("Ada"), json!("de la Cruz")));
     let exported = api.exported(&owner).await;
-    assert!(exported.contains("[people.\"member@example.com\"]"), "{exported}");
+    assert!(
+        exported.contains("[people.\"member@example.com\"]"),
+        "{exported}"
+    );
     let over = json!({ "takes_over": "main" });
     let plan = api.plan("names.toml", &exported, over, &owner).await.good();
     assert_eq!(plan["empty"], true, "{plan}");
