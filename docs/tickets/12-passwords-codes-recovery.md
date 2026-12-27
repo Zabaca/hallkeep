@@ -32,6 +32,8 @@ Browser tests go through each path, wrong turns included. A timing test over 200
 - *A second step:* six digits of an app, each good once; ten recovery codes, shown once. Between the two steps there is no session, only a row that belongs to one browser and one person for ten minutes.
 - *Codes by email* to sign in, and to show that an address is somebody's. The address is looked up when the letter is written, after the answer.
 - *Letters that anybody can ask for go by the clock.* Once a second 20 codes and recovery links are taken (25 until `letters-2`), and what came of them is written down two seconds later, all together. For an address that nobody has, the same is looked up, written down and put into a letter, which is thrown away. One that failed before takes no place from a new one.
+- *A mail server that takes fewer connections than are set* (`fewer-connections`, `mail/at_once.rs`). After it turned one away while it held others, no more letters go at once than it held. A minute later more are tried, by half, once the clock needs them; each time that fails the wait doubles, up to a day. Lowering alone would still have told: only a letter to somebody brings the 421 about. So while a moment needs more connections than the server was ever seen to take, a letter for nobody makes one too, up to the sender and without a letter, and all are kept until 1.8 s after the moment. Each connects at a time that is set by its turn, since whoever comes last is turned away. A connection for nobody at every time would have been simpler, and would have let a stranger have 20 logins a second made at the mail server. 432 with words for it counts like 421: Exchange Online takes three connections and says that. Not covered: a server that turns away only at the recipient or later.
+- *What other work came to is written down when a copy stops,* as it was for codes: it waits a second for letters to admins, invitations and what apps are told.
 - *They go in turn by network.* A letter gets its turn when its time has come (`jobs.turn`): one more than the last turn of its network, and none before the turn that goes out now. The last turns are kept beside the letters (`last_turns`) while they matter, so a network that had its turn goes behind all that did not, and whoever comes later waits for one letter of each other network at most. The turns are given where letters are taken, by one copy at a time, and not where they are asked for: many asks at once would get the same turn, and the ask would have one thing more to do. IPv6 counts by its /48 here, since one /48 has 65,536 networks. The limits on trying go by /64 as before. Letters that failed have turns of their own.
 - *Places are set beforehand* (`Places` in `hallkeep`). Of `HALLKEEP_LETTERS_AT_ONCE` a fifth is for invitations and letters to admins, taken into account where work is shared out (`share_out` in `core`). Half of the rest goes each second: nine in ten for new letters, one in ten for those that failed before, which also get what the new ones leave. A new letter never gets a place that they leave, or its time would say whether one failed, which only one to somebody can. A letter to an admin whose organization has a mail server of its own does not count, or one such server that hangs would hold up everybody's invitations.
 - *Recovery,* always to a verified address of the person's. The link shows one thing. Where an organization asks for two, or the person has a second step, the page asks for that step, or an admin has to have started it. `POST /people/{person}/recovery` starts one: the answer, the log and the database never have the link, and nobody starts one for a role above their own. The person chooses whether what they had goes on working. They are told by mail, and for a week on their own pages.
@@ -72,6 +74,19 @@ Browser tests go through each path, wrong turns included. A timing test over 200
   | A code in the first flood, with a mail server that takes all | 1.8 to 2.8 s | 1.7 s |
 
   One's own new letter, with the others refused each time: at most 1.5 standard deviations (1.5 between two kinds that nobody has), 0.6 and 0.7 (with 8 at once) in three runs of 16 each. After letters to admins: 1.2, 0.8 and 1.1 in three runs of 12 each.
+- *With `fewer-connections`,* a mail server that takes 3 connections and 0.3 s for a letter, the usual setting, debug builds on a Mac. Each look is one code for the target and three of one's own in the same moment; counted is how often one of one's own was late:
+
+  | | Target known | Nobody |
+  |---|---|---|
+  | Before, a copy that just started | 8 of 10 | 0 of 10 |
+  | Before, one that goes on | 15 of 16 | 0 of 16 |
+  | Now, just started | 46 of 60 | 45 of 60 |
+  | Now, one that goes on | 0 of 16 | 0 of 16 |
+  | Two copies, just started | 23 of 30 | 20 of 30 |
+  | Two copies that go on | 2 of 25 | 0 of 25 |
+  | Two copies that go on, a server that takes 6 | 0 of 25 | 0 of 25 |
+
+  Without a set time for each connection it was 45 of 60 against 54 of 60. A flood of 61,000 asks for nobody in six minutes, a server that takes 10: 26 turned away in the first seconds and none after, 50 connections in all. When the server took more, the number went 10, 15, 22, 33, 49, one step in two minutes.
 - Giving 5,000 letters their turn takes 0.2 s in a debug build, and a second without new ones 8 ms with 20,000 waiting, whatever Postgres counted last.
 - After the mail server said nothing for a minute, with 200 codes waiting for known addresses, the next code came after 36 s (three times). The reviewer saw up to about 45 s.
 - A mail server that takes 10 connections, with the usual setting (the reviewer): it turned 240 away in 300 letters, and the last came after 62 s, 18 s before this change. None was lost or sent twice.
@@ -110,7 +125,7 @@ Browser tests go through each path, wrong turns included. A timing test over 200
 - *Without a mail server* someone who is no owner and lost everything cannot come back, and someone with a password alone can set up a second step only within 15 minutes of setting the password.
 - *Someone who signs in by code alone and joins a strict organization* needs a recovery that an admin starts.
 - *Adding or changing an address* of one's own is not in this ticket.
-- *The letters tell whether an address is known while the mail server is so slow that 40 are late.* Those to somebody that it refused are tried again, which did not show (R13 in `docs/refusals.md`).
+- *The letters tell whether an address is known while the mail server is so slow that 40 are late.* Those to somebody that it refused are tried again, and a second try of one's own can show that there was another (R13 in `docs/refusals.md` says when).
 - *Listening for days tells whether an address is known.* The handshake with the mail server, which a letter for nobody does not have, slows other answers for a moment: with five asks at once right in 61.5 of 100, some 50 tries. Borne; R13 in `docs/refusals.md` has the numbers.
 - *Up to 40 codes and 40 recovery letters to one address* go out when they are asked for from 8 networks or more, and then it is 429 (60 networks at once: 40 answers and 40 letters of each kind). That is noise for whoever has the address, and borne.
 - *Thousands of networks that are really separate,* with one ask each, are one turn, and whoever comes later waits for all of it: 117 s for 3,000. Borne.
