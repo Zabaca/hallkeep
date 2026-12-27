@@ -351,7 +351,12 @@ impl Page {
 
     /// Where it sends the browser, without the issuer that every such address has to begin with.
     pub fn onward(&self) -> String {
-        let to = if self.status == 200 {
+        let page_goes_on = self
+            .body
+            .split_once("http-equiv=\"refresh\" content=\"0;url=");
+        let to = if let Some((_, to)) = page_goes_on {
+            to.split_once('"').unwrap().0.replace("&#38;", "&")
+        } else if self.status == 200 {
             self.json()["go"].as_str().unwrap().to_owned()
         } else {
             assert_eq!(self.status, 303, "{}", self.body);
