@@ -556,7 +556,7 @@ impl From<NotAllowed> for Problem {
             ),
             NotAllowed::OwnRecovery => Self::new(
                 Code::OwnRecovery,
-                "Starting a recovery says that someone else knows the person, and takes the place of their second step. A key counts as whoever made it.",
+                "Starting a recovery says that someone else knows the person, and takes the place of their second step. A key counts as whoever made it, and what an agent asks for also as whoever says yes to it.",
                 "Ask another admin of the organization to start it. If there is none, whoever runs Hallkeep can make a link for an owner with \"hallkeep recover-owner\".",
             ),
         }

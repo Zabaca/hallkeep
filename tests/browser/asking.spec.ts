@@ -9,7 +9,7 @@ import { expect, type Hallkeep, setUp, test } from "./hallkeep.ts";
 /** A member who belongs to no group, at a device of their own. */
 async function sam(hallkeep: Hallkeep, browser: Browser): Promise<Page> {
   await hallkeep.agentsWaitForNobody();
-  const link = linkIn(hallkeep.run("person", "invite", "sam@example.com", "--by-hand"));
+  const link = linkIn(hallkeep.run("person", "invite", "sam@example.com", "--hand-me-the-link"));
   const context = await browser.newContext();
   const page = await context.newPage();
   await Device.in(context, page);

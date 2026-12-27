@@ -69,11 +69,11 @@ MCP, and the transcript of a real agent, come with the second part (`17b-mcp`).
 **Left**
 
 - **For 24:** a page to turn approval off, a list of agents, and who allowed a change in the console's log. Until then it takes the API.
+- **What changes an owner takes the word of an owner,** as it does by hand: a role given to them or taken, their address, a recovery. The page tells an admin so and offers them no yes (`Event::changes_person`).
 - **A recovery waits** since 12 is joined. Nobody says yes to their own (`own_recovery`), whether the agent works for them or for somebody else, as nobody starts one for themselves. Their page says so and offers a no alone.
 - **After 17:** the report on somebody who leaves lists the requests that end with them.
 - **For whoever changes the sign-in rules by an agent's request:** by hand, the rules are refused when they shut out whoever changes them. With an agent that goes for the owners alone, and not for whoever says yes.
 - An agent that sets up an app gives access last, or the first address and the front check wait too.
-- **For 23:** a button in the console with which a person makes a new link for somebody who was invited. Until then it takes the API with their session, or the agent asks.
 - An agent that waits out 30 days after a new name is not found out by the name any more, only by where the app leads and how many have it.
 - A look-up of a key takes 3 trips to the database where it took 5. Under heavy load that measured about 3.4 ms against 5 to 14; it was not measured on a quiet machine.
 - Four tests that measure time failed once here with a load of 55 on the machine, and passed alone and in every later run: `a_caller_who_asks_too_much`, `others_are_answered_while_a_plan_is_worked_out`, `plans_do_not_keep_an_admin_from_ending_a_stolen_key`, `a_plan_that_loses_the_database_is_tried_again`.

@@ -601,7 +601,7 @@ mod tests {
     use tokio::time::sleep;
 
     use super::*;
-    use crate::approvals::tests::{asked_for, to_ask};
+    use crate::approvals::{asked_for, to_ask};
     use crate::manage::tests::{agent, inside, key_by};
     use crate::testing::{Fixture, Member, Side, end_membership, patient};
 

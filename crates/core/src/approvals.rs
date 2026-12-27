@@ -363,6 +363,17 @@ impl Event {
         if owner { Role::Owner } else { Role::Admin }
     }
 
+    /// Whom it changes, when that takes a role that reaches theirs.
+    pub fn changes_person(&self) -> Option<MembershipId> {
+        match self {
+            Self::RoleGiven { to: member, .. }
+            | Self::RoleTaken { from: member, .. }
+            | Self::MemberChanged { member, .. }
+            | Self::RecoveryStarted { member } => Some(member.id),
+            _ => None,
+        }
+    }
+
     /// The app that it is about, for a key that is good for named apps alone.
     pub fn app(&self) -> Option<AppId> {
         self.about_app().map(|app| app.id)

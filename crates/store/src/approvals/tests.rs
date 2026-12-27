@@ -4,9 +4,10 @@ use std::time::Duration;
 
 use hallkeep_core::{
     AppChange, At, Departures, FrontCheckChange, FrontChecks, GroupChange, GroupId, Holder,
-    Invitations, JobId, Made, Management, Means, Mention, NewApp, NewFrontCheck, NewInvitation,
-    NewJob, NewKey, NewLink, Organizations, Plans, RulesChange, Sessions, SettingsChange,
-    SignedInBy, Spot, StartedBy, Wanted, WantedApp, WantedGroup, Whose, Work, decide_key,
+    Invitations, JobId, Made, Management, Means, MemberChange, Mention, NewApp, NewFrontCheck,
+    NewInvitation, NewJob, NewKey, NewLink, Organizations, Plans, RulesChange, Sessions,
+    SettingsChange, SignedInBy, Spot, StartedBy, Wanted, WantedApp, WantedGroup, Whose, Work,
+    decide_key,
 };
 use tokio::task::JoinSet;
 use tokio::time::timeout;
@@ -1140,6 +1141,66 @@ async fn nobody_says_yes_to_their_own_recovery() {
     assert_eq!(store.may_allow(&other, approval).await, Ok(()));
     assert_eq!(answers(approval, &other).await, Ok(()));
     assert_eq!(database.value(sent).await, "1");
+}
+
+/// Refusal R26. Nobody but an owner changes an owner, and that is said before an admin is asked: the page shows
+/// them no yes that would be refused.
+#[tokio::test]
+async fn whatever_changes_an_owner_takes_the_word_of_an_owner() {
+    let fixture = Fixture::create().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let operator = Acting::operator(a.organization);
+    let whom = a.shared.membership;
+    let id = JobId::new();
+    let job = NewJob {
+        id,
+        whose: Whose::Nobody,
+        app: None,
+        key: id.to_string(),
+        work: Work::SendRecovery {
+            started: Some(StartedBy {
+                organization: a.organization,
+                membership: whom,
+            }),
+        },
+        sealed: None,
+    };
+    let key = key_for("theirs", Role::Owner, 1);
+    store.add_key(&operator, &key, None, now()).await.unwrap();
+    let agent = with(store, 1).await;
+    let recovery = async || waits(store.start_recovery(&agent, whom, &job, now()).await);
+    let role = async || waits(store.give_role(&agent, whom, Role::Admin).await);
+    let address = async || {
+        let change = MemberChange {
+            address: Some("other@example.com".to_owned()),
+            ..MemberChange::default()
+        };
+        waits(store.change_person(&agent, whom, None, &change).await)
+    };
+    let needs = async || [recovery().await, role().await, address().await].map(|asked| asked.needs);
+    assert_eq!(needs().await, [Role::Admin; 3]);
+    store.give_role(&operator, whom, Role::Owner).await.unwrap();
+    assert_eq!(needs().await, [Role::Owner; 3]);
+
+    let asked = recovery().await;
+    let approval = store.ask(&agent, &to_ask(asked.clone()), now()).await;
+    let approval = approval.unwrap().id;
+    let admin = inside(store, a, &a.admin).await;
+    let above = Err(Error::from(NotAllowed::AboveOwnRole));
+    assert_eq!(store.may_allow(&admin, approval).await, above);
+    store
+        .give_role(&operator, a.member.membership, Role::Owner)
+        .await
+        .unwrap();
+    let owner = inside(store, a, &a.member).await;
+    assert_eq!(store.may_allow(&owner, approval).await, Ok(()));
+    let yes = store.with_yes(Yes {
+        approval,
+        by: owner,
+        seen: asked.seen,
+    });
+    let done = yes.start_recovery(&agent, whom, &job, now()).await;
+    assert_eq!(done, Ok(()));
 }
 
 /// Refusal R26. With somebody go the requests of the agents that work for them, also when they come back, and
