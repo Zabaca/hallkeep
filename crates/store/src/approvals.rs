@@ -58,7 +58,7 @@ pub(crate) struct Watched {
     did: Did,
     /// An app and a member who had a way into it that is taken with this.
     could: BTreeSet<(Uuid, Uuid)>,
-    /// Who had the address that they joined with until this change gave them another.
+    /// Who had an address that they had said to be theirs until this change gave them another.
     pub(crate) had_said_theirs: BTreeSet<Uuid>,
     allowed: Option<Allowed>,
 }

@@ -718,7 +718,7 @@ pub enum MeansChange {
         to: Option<OrganizationId>,
     },
     /// They say to an organization that the address which it shows of them is theirs, and have shown it before.
-    /// Only then its apps are told it, unless it was the one that they joined with.
+    /// Whoever joined with it has said so already. Until then its apps are not told it.
     SayAddress {
         address: String,
         to: OrganizationId,

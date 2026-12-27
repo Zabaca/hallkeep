@@ -500,9 +500,9 @@ pub enum EmailTold {
     Told,
     /// None, since they have not shown that the address which the organization has for them is theirs.
     NotShown,
-    /// The organization shows another address than the one they joined with. Whether the app was told that one
-    /// says whether they have shown it, and so of any address that an admin writes whether they have it
-    /// elsewhere (ADR 0002). Also of every entry that was written before there was this.
+    /// None, since they have not said here that the address which the organization has for them is theirs. If it
+    /// said whether they have shown it, an admin could write one after the other and learn which they have
+    /// elsewhere (ADR 0002). Entries from before there was this say it too, whatever the app was told.
     NotSaid,
 }
 

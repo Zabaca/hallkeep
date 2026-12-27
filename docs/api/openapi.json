@@ -1406,7 +1406,7 @@
             "type": "string"
           },
           "address_is_verified": {
-            "description": "Whether they have shown that the address is theirs. False also when the name or the address was changed\nhere after they joined: whether they have shown such a one is not told.",
+            "description": "Whether they have shown that the address is theirs. False also while they have not said so here of an\naddress that somebody else wrote: whether they have shown such a one is not told.",
             "example": true,
             "type": "boolean"
           },
@@ -1523,7 +1523,7 @@
             "type": "integer"
           },
           "email": {
-            "description": "What it was told of their address, when it asked for that: `told`, `not_shown` when they have not shown\nthat the one they have here is theirs, or `not_said`. An address that was changed after they joined, and\none in an entry of an older version, is `not_said` whether it was told or not: else whoever may change it\ncould learn here which addresses somebody has elsewhere.",
+            "description": "What it was told of their address, when it asked for that: `told`, `not_shown` when they have not shown\nthat the one they have here is theirs, or `not_said` when they have not said here that it is, whether or not they\nhave shown it elsewhere: else whoever may write it could learn which addresses somebody has. An entry of an\nolder version is `not_said` whatever the app was told.",
             "example": "told",
             "type": "string"
           },
@@ -3691,7 +3691,7 @@
         "description": "An organization, and the caller in it.",
         "properties": {
           "address_is_verified": {
-            "description": "Whether the address that the organization shows of the caller is known to be theirs. Only then is\nan app told it, and some apps let nobody in without one. Null for an agent, and when `role` is.",
+            "description": "Whether the address that the organization shows of the caller is known to be theirs, and they said so here. Only then is\nan app told it, and some apps let nobody in without one. Null for an agent, and when `role` is.",
             "example": null,
             "type": [
               "boolean",

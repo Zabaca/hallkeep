@@ -15,5 +15,5 @@
 {% else if let SaysSo::SignsInFirst(to) = says_so %}<a class="b yes" href="{{ to }}">Sign in again</a>
 {% endif %}<a class="b" href="{{ without }}">Not now</a>
 </div>
-{% if let Some(app) = app %}<p class="soft">Without it {{ app }} is told no address. Some apps let nobody in then.</p>
+{% if let Some(app) = app %}<p>Without it {{ app }} is told no address. Some apps let nobody in then.</p>
 {% endif %}{% endblock %}

@@ -1100,7 +1100,7 @@ async fn a_name_with_instructions_in_it_stays_a_name() {
 
 /// Whoever answers sees the whole address beside the name, in the question and in what happens, and a name from
 /// before there was a rule without its marks. That an address is shown to be theirs is said only of the one
-/// that they joined with: an admin could try one after the other, or have an agent do it.
+/// that they have said to be theirs: an admin could try one after the other, or have an agent do it.
 #[tokio::test]
 async fn whom_it_is_about_is_told_by_their_address() {
     let place = Place::new().await;
