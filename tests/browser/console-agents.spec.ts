@@ -96,6 +96,7 @@ test("what somebody else answers does not stand as waiting for the reader", asyn
   await expect(theirs.getByRole("link", { name: "Read it" })).toBeVisible();
   await expect(theirs).not.toHaveClass(/waiting/);
   await expect(items.first()).toHaveClass(/waiting/);
+  await held(page, "home-agents-theirs", "1280", true);
 
   // Who may only read answers none of them.
   await hallkeep.database`
