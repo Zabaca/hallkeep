@@ -280,6 +280,9 @@ fn pool(options: PgConnectOptions, role: Role, patience: Duration, connections: 
         .after_connect(move |connection, _| {
             Box::pin(async move {
                 connection.execute(AssertSqlSafe(role.set())).await?;
+                // Every statement here is short, and to compile one takes most of a second. Postgres
+                // does that when it counts on a long one, which an old count is enough for.
+                connection.execute("SET jit = off").await?;
                 Ok(())
             })
         })
@@ -1654,6 +1657,22 @@ mod tests {
             assert_eq!(error.code(), code);
             assert!(error.to_string().contains("this is why"), "{error}");
             assert!(!format!("{error} {error:?}").contains("hunter2"));
+        }
+    }
+
+    /// To compile a statement takes most of a second, and an old count is enough to set it off.
+    #[tokio::test]
+    async fn no_connection_compiles_its_statements() {
+        let database = TestDatabase::create().await;
+        let store = open(&database.url()).await.unwrap();
+        let lanes = [&store.judging, &store.reading, &store.changing];
+        for pool in lanes
+            .map(|lane| &lane.pool)
+            .into_iter()
+            .chain([&store.pool])
+        {
+            let jit = sqlx::query_scalar::<_, String>("SHOW jit").fetch_one(pool);
+            assert_eq!(jit.await.unwrap(), "off");
         }
     }
 
