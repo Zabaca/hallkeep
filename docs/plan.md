@@ -59,12 +59,12 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 35b | [An app can get the address in its ID token](tickets/35b-address-in-the-id-token.md) | 17, 35a | merged 58ca771 |
 | 35c | First and last name, beside the name (`given_name`, `family_name`, SAML) | 32c | doing |
 | 35 | Templates: 25 apps and two general ones, picked and tried | 32, 35a | todo |
-| 36a | Reading an authentik, ahead of 31 | 16 | doing |
-| 36 | Importer from authentik | 31, 36a | todo |
+| 36a | Reading an authentik, ahead of 31 | 16 | merged 2b698a6 |
+| 36 | Importer from authentik | 31, 36a | doing |
 | | **5. App login** | | |
-| 40a | The large database, ahead of 40 | 17 | doing |
-| 40b | The wall on apps, written so that it reads only what is asked for | 40a | todo |
-| 40c | The rest of what is slow in a large organization, or fails there | 40a | todo |
+| 40a | The large database, ahead of 40 | 17 | merged 7de643f |
+| 40b | The wall on apps, written so that it reads only what is asked for | 40a | doing |
+| 40c | The rest of what is slow in a large organization, or fails there | 40a | doing |
 | 44a | Outside logins, the crate alone, ahead of 40 | 11 | merged 06019c3 |
 | 40 | Contract for stage 5 | 34, 40a | todo |
 | 41 | Open sign-up, protection from fake sign-ups | 40 | todo |
