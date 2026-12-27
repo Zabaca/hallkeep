@@ -13,12 +13,13 @@ use crate::scope::{InOrganization, Tx};
 pub(super) enum NameOf {
     Theirs,
     Another,
-    /// Nobody was called so yet, or only this person at the same app before it was added again.
+    /// Nobody was called so yet, or only this person at another app with the same id.
     Nobody,
 }
 
-/// The rows `n` of whoever has or had the name $3 at the app $2 of the organization $1. Those of an app that is
-/// gone count for one that has its id, while each of two that are there has its own.
+/// The rows `n` of whoever has or had the name $3 at the app $2 of the organization $1, or at another that ever
+/// had one of its ids. What that one was told counts here too, since the two can be one and the same: added
+/// again, or put in its place while the first is still there.
 ///
 /// The hash is made before the names are looked at. Behind the walls Postgres reads the index only for a
 /// comparison that has no function of ours in it.
@@ -27,9 +28,7 @@ macro_rules! names_of {
         " FROM (SELECT $2::uuid AS id, saml_name($2, $3) AS name
                 UNION SELECT k.app_id, saml_name(k.app_id, $3) FROM saml_app_ids k
                 WHERE k.organization_id = $1 AND k.entity_id IN (SELECT entity_id FROM saml_app_ids
-                        WHERE organization_id = $1 AND app_id = $2)
-                    AND NOT EXISTS (SELECT FROM saml_connections c WHERE c.organization_id = $1
-                        AND c.app_id = k.app_id AND c.entity_id = k.entity_id)) AS a
+                        WHERE organization_id = $1 AND app_id = $2)) AS a
             JOIN saml_names n ON n.organization_id = $1 AND n.app_id = a.id
                 AND n.name = a.name "
     };
@@ -43,7 +42,7 @@ impl Tx<InOrganization> {
         name: &str,
         person: Uuid,
     ) -> Result<(NameOf, i32)> {
-        // Of the apps that are gone each has a last one, and all of them have to be this person.
+        // Of the other apps with its id each has a last one, and all of them have to be this person.
         let last: Vec<(bool, bool, i32)> = sqlx::query_as(concat!(
             "SELECT DISTINCT ON (n.app_id) n.app_id = $2, n.person_id = $4, n.turn",
             names_of!(),
@@ -608,9 +607,10 @@ mod tests {
         };
         let first = add(store, &by, &notes("one")).await.unwrap().app.id;
         set(first, sam, &[]).await.unwrap();
-        // Another that is there beside it has its own people, as two workspaces of one service have.
+        // Another beside it, like a second workspace of one service, can have somebody else of the name.
         let beside = add(store, &by, &notes("two")).await.unwrap().app.id;
-        set(beside, me, &[]).await.unwrap();
+        assert_eq!(whose(set(beside, me, &[]).await), [sam]);
+        set(beside, me, &[sam]).await.unwrap();
 
         let count = "SELECT count(*)::text FROM saml_names";
         let before = fixture.database.value(count.to_owned()).await;
@@ -632,7 +632,7 @@ mod tests {
         set(beside, me, &[]).await.unwrap();
 
         let again = add(store, &by, &notes("three")).await.unwrap().app.id;
-        assert_eq!(whose(set(again, me, &[]).await), [sam]);
+        assert_eq!(whose(set(again, me, &[]).await), [sam, me]);
         // An app that had the id only for a while counts with those of that time too.
         let id = |id: &str| SamlChange {
             id: Some(id.to_owned()),
@@ -642,8 +642,8 @@ mod tests {
         let again = Ref::Id(again);
         let moved = store.change_saml_app(&by, &again, None, &elsewhere).await;
         let moved = moved.unwrap().app.id;
-        assert_eq!(whose(set(moved, me, &[]).await), [sam]);
-        set(moved, me, &[sam]).await.unwrap();
+        assert_eq!(whose(set(moved, me, &[]).await), [sam, me]);
+        set(moved, me, &[sam, me]).await.unwrap();
     }
 
     /// Refusal R44. The same at a sign-in, where the app of before was removed.
@@ -677,6 +677,39 @@ mod tests {
             a.app
         );
         assert_eq!(fixture.database.value(own).await, "1");
+    }
+
+    /// Refusals R26 and R44. The first app is still there, but answers go to its address through another one.
+    #[tokio::test]
+    async fn an_agent_puts_no_app_in_the_place_of_one_that_knows_people() {
+        let fixture = shown().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let freely = "UPDATE organizations SET agents_need_approval = false";
+        fixture.database.run(freely).await;
+        let robot = agent(store, a, "caller", [5; 32]).await.0;
+        let (sam, me) = (a.member.membership, a.admin.membership);
+        let (id, here) = (
+            "https://notes.example.com",
+            "https://notes.example.com/saml",
+        );
+        let first = add(store, &robot, &new("notes", connection(id, here))).await;
+        let first = Ref::Id(first.unwrap().app.id);
+        let set = store.set_saml_person_id(&robot, &first, sam, Some("boss"), &[]);
+        set.await.unwrap();
+
+        let aside = SamlChange {
+            addresses: Some(connection(id, "https://notes.example.com/old").addresses),
+            ..SamlChange::default()
+        };
+        let moved = store.change_saml_app(&robot, &first, None, &aside).await;
+        moved.unwrap();
+        let second = add(store, &robot, &new("notes-2", connection(id, here))).await;
+        let second = Ref::Id(second.unwrap().app.id);
+        let set = store.set_saml_person_id(&robot, &second, me, Some("boss"), &[]);
+        assert_eq!(whose(set.await), [sam]);
+        let known = [sam];
+        let set = store.set_saml_person_id(&robot, &second, me, Some("boss"), &known);
+        waits(set.await);
     }
 
     /// Refusal R26. Requests that say no address stop for the one that has the id already.

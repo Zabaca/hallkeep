@@ -31,7 +31,8 @@ CREATE TABLE saml_names (
 );
 
 -- What an app ever called itself. An app that is added again has another id here and is the same one to its
--- people, so what was remembered of the one that is gone counts for it.
+-- people, and so is one that is put in the place of the first while that is still there. So what any app with
+-- the same id was told counts for each of them.
 CREATE TABLE saml_app_ids (
     organization_id uuid NOT NULL REFERENCES organizations,
     entity_id text NOT NULL,

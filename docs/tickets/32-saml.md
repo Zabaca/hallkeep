@@ -209,7 +209,7 @@ Built 2026-12-27: the memory of names, and nothing yet of the way in, which is 3
 | | |
 |---|---|
 | `saml_names` | Who was called what at an app, one after the other. Rows are only added. The app and the name are one hash. It has no key and is no secret: whoever reads the table can try addresses |
-| `saml_app_ids` | What each app ever called itself, so that one that is removed and added again is known as the same |
+| `saml_app_ids` | What each app ever called itself. What any app with the same id was told counts for each of them, whether it was removed or is still there |
 | At a sign-in | The last who had the name comes in, and nothing is written. A name that nobody had is theirs from then on. Anybody else is not let in (`SamlOpened::AnothersName`), and the log has `saml_name_refused` under the number that they are shown |
 | When an id is set | Everybody who had it is named, and `was` has to name them all. Whoever left with that address counts, also if they never opened the app here. An id that somebody of another organization has is refused, whatever `was` says and whoever asks (`saml_person_id_elsewhere`) |
 | An id that another app has | `saml_id_shared` stands in the log beside the change, and an agent waits for it |
@@ -220,12 +220,12 @@ Built 2026-12-27: the memory of names, and nothing yet of the way in, which is 3
 - **What an app is told last is written last.** The name counts from the same transaction that lets the person in, so nothing counts as told that was not. If signing fails after that, the name is kept though the app never heard it.
 - **Also whoever is here now with the same address** keeps somebody of another organization from coming under it. The app can know them by it from before Hallkeep.
 - **What somebody is called anyway is not asked about** when an admin gives them that as an id, once they had it last.
-- **Two apps that are there with one id** know their people apart, as two workspaces of one service do. When one of them is removed, what it knew counts for the other where that one has nobody of the name.
+- **Two apps that are there with one id ask about each other's names.** At first they did not, as two workspaces of one service know their people apart. But then an agent that needs nobody's yes moved the first app's address away, added its own with the same id and address, and gave out a name there without a question. Now it costs a question when two people have one name in two workspaces. Whoever has a name at an app already keeps it, whatever the other one knows.
 - **The log of another organization** hears that its person was not let in, and not whose the name was. The app's own organization hears nothing of that.
 - **An organization that is removed:** no version removes one. One that does takes along the names of its own apps. Its people keep theirs at the apps of others.
 
-**Tried:** 30 pairs under one new name, and 30 times an admin giving a name to somebody while another comes under it, each over two copies; that a name is found by the index among 20,000; four faults put in by hand, of which two were seen by no test and are now.
+**Tried:** 30 pairs under one new name, and 30 times an admin giving a name to somebody while another comes under it, each over two copies; that a name is found by the index among 20,000; an agent that puts another app in the place of the first; four faults put in by hand, of which two were seen by no test and are now.
 
-**Not checked:** the mutants of the new file, since the machine was busy.
+**Not checked:** the mutants of the new file, since the machine was busy. And two at once under one name at two different apps with the same id: each of them would get it, since only at one app do they want the same turn.
 
 **Left:** somebody of another organization who is not let in has nobody who can give the word: the admins of the app cannot see them, and their own do not have the app. The way for that comes with the one for giving a name up (32g).
