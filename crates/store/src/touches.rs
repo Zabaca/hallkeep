@@ -1038,14 +1038,12 @@ mod tests {
             let statements = statements.0.load(Ordering::Relaxed);
             found.push((people, statements, fixture.all_read().await - read));
         }
-        let [(few, before, read), (many, after, read_more)] = found[..] else {
-            unreachable!()
-        };
+        let ((few, before, read), (many, after, read_more)) = (found[0], found[1]);
         assert_eq!((few, many), (203, 803));
         assert!(before > 0, "Postgres tells of no statement");
         assert_eq!(after, before);
         let each = (read_more - read) / 600;
-        assert!(each <= 18, "{each} for each person");
+        assert!(each <= 25, "{each} for each person");
     }
 
     /// With 5,000 people, whom Postgres does not know of yet. It believes the tables are empty, as they

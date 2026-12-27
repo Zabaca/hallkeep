@@ -46,3 +46,5 @@ Measured with 40,000 people in one organization, 65,000 organizations and 17,000
 | Somebody in 300 organizations | 16 to 24 ms for each decision, against 3 |
 
 Not measured: a cold disk, making a plan from a file.
+
+**Result, first row (2026-12-27):** whom a rule touches is one statement for all members. It goes into the scope of each person itself, so no wall was opened and no migration was needed. With 40,000 people, of whom 38,352 are members now, it takes 0.4 s in place of being refused after 5 s, and 4 statements in place of over 50,000; about ten rows are read for each. The old way stays in the database as the function `what_members_have`, which only tests call: `touches::one_statement_says_of_all_what_one_for_each_said` compares both on people made by chance. The next migration may drop it, and that test's comparison with it. `touches::more_people_take_no_more_statements` goes red when the statements grow with the people, or what is read for each does.
