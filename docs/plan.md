@@ -31,6 +31,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 15b | The front check keeps the idle limit; whose host it is | 15, 10b, 14 | merged |
 | 16 | Configuration files: export, plan, apply | 14 | merged |
 | 17 | Agent keys, approval | 14 | merged 4e2eb62 |
+| 17b | MCP over HTTP, signed in through Hallkeep, and over stdio | 17 | doing |
 | 18 | Sign-in explainer and test sign-in | 11, 14 | merged |
 | | **3. Console** | | |
 | 20 | Three design directions, one chosen | 00 | merged |
@@ -44,7 +45,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 25b | Asking for access | 13, 14, 22 | merged |
 | 26 | Browser tests: passkey, phone, dark, keyboard, screen reader | 22 to 25 | doing |
 | 26b | What the second fresh look found | 26 | doing |
-| 27 | Private trial with a real Grafana | 26, 15b | todo |
+| 27 | Private trial with a real Grafana (its files are being written, outside this repository) | 24b, 26, 15b | todo |
 | | **4. SAML, provisioning, moving in** | | |
 | 30 | SAML library decision | 00 | merged |
 | 31 | Contract for stage 4 | 27, 30 | todo |

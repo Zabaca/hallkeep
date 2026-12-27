@@ -18,7 +18,7 @@ macro_rules! select_grants {
     ($rest:literal) => {
         concat!(
             "SELECT a.id, a.created_at, p.id AS app_id, p.name::text AS app_name,
-                p.title::text AS app_title, r.key::text AS role,
+                p.title::text AS app_title, p.disabled_at IS NULL AS app_enabled, r.key::text AS role,
                 m.id AS person_id, m.name::text AS person_name,
                 g.id AS group_id, g.name::text AS group_name, g.title::text AS group_title
             FROM access a JOIN apps p ON p.id = a.app_id
@@ -48,6 +48,7 @@ fn read(row: &PgRow) -> Result<Grant> {
     Ok(Grant {
         id: AccessId::from_uuid(row.try_get("id")?),
         app: mention(row, ["app_id", "app_name", "app_title"], AppId::from_uuid)?,
+        app_enabled: row.try_get("app_enabled")?,
         to,
         role: row.try_get("role")?,
         created_at: row.try_get("created_at")?,
@@ -64,6 +65,7 @@ impl Tx<InOrganization> {
             "AND ($2::uuid IS NULL OR a.id > $2) AND ($4::uuid IS NULL OR a.app_id = $4)
             AND ($5::uuid IS NULL OR a.membership_id = $5)
             AND ($6::uuid IS NULL OR a.group_id = $6)
+            AND ($7::bool IS NULL OR (a.group_id IS NOT NULL) = $7)
             ORDER BY a.id LIMIT $3"
         ))
         .bind(self.organization())
@@ -72,6 +74,12 @@ impl Tx<InOrganization> {
         .bind(filter.app.map(AppId::as_uuid))
         .bind(filter.person.map(MembershipId::as_uuid))
         .bind(filter.group.map(GroupId::as_uuid))
+        .bind(
+            filter
+                .given_to
+                .as_ref()
+                .map(|to| matches!(to, Holder::Group(()))),
+        )
         .fetch_all(self.connection())
         .await?;
         listed(rows, page.limit, read)

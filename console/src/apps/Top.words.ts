@@ -1,6 +1,11 @@
 export const words = {
   added: (app: string) => `${app} is added. Now connect it.`,
+  kept: (app: string) => `${app} is added.`,
   untried: (app: string) => `Nobody has signed in to ${app} yet.`,
+  either: (app: string) =>
+    `Have you set it up in ${app}? Then sign in once under “Try it”, below: this page then says how it went. If not, set it up first, with what is below.`,
+  eitherFront: (app: string) =>
+    `Is your proxy set up? Then sign in to ${app} under “Try it”, below: this page then says how it went. If not, set up the proxy first, with what is below.`,
   lately: "Nobody has signed in lately.",
   changed: (organization: string, date: string) =>
     `Nobody of ${organization} has signed in since it was changed on ${date}.`,
@@ -25,8 +30,17 @@ export const words = {
   off: (app: string) => `${app} is turned off. Nobody can sign in to it.`,
   turnOn: (app: string) => `Turn ${app} on`,
   turning: "Turning on…",
-  nowhere: (app: string) =>
-    `Nobody can sign in to ${app}: it has no front check and no address to come back to. Add one under Advanced.`,
+  nowhere: (app: string) => `Nobody can sign in to ${app} yet: it is not connected.`,
+  findOut: (app: string) =>
+    `First find out whether ${app} has a setting for single sign-on. Look in its settings, often under Authentication or Security, for Single sign-on, SSO, OAuth or OpenID Connect. Or search its documentation for “OpenID”.`,
+  askThem: "Or ask whoever runs it. You can send them this:",
+  question: (app: string, address: string | null) =>
+    `Does ${app}${address === null ? "" : ` (${address})`} have a setting for single sign-on with OpenID Connect? If it does, where is it? If it does not, can the web server or proxy in front of it ask another server who may come in?`,
+  theQuestion: "the question",
+  has: "It has that setting",
+  hasNone: "It has none",
+  connecting: "Connecting…",
+  noAddress: "Then add an address under Advanced, at the end of this page.",
   why: "Why it stopped",
   today: (at: string) => `today at ${at}`,
   on: (day: string, at: string) => `on ${day} at ${at}`,

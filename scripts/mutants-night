@@ -1,0 +1,149 @@
+#!/usr/bin/env bash
+# What .github/workflows/mutants.yml does each night around scripts/mutants. Everything is in target/night.
+#
+#   scripts/mutants-night plan <most>    what is to judge, and over how many machines, at most so many
+#   scripts/mutants-night share <i> <n>  judges the i-th of n parts of it, until $UNTIL (seconds, as `date +%s`)
+#   scripts/mutants-night end            puts the parts together, and fails if there was something it could not judge
+#
+# target/night/state is what one night leaves to the next. `base` is the commit up to which every change
+# was judged, and it moves only once nothing is left. `judged` has a line for each verdict since then:
+# the word, which version of the file it was given on, and the name of the mutant. A verdict counts for
+# as long as its file stays the same, so a night that is cut off is not done over again.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export LC_ALL=C
+
+night=target/night
+state="$night/state"
+# Until here every pull request had its mutants judged.
+beginning=b218835eb13e87fe320de7679c1e61d0bb7da627
+
+# with_file <names>: the version of each one's file and the name, sorted.
+with_file() {
+  git ls-tree -r HEAD -- crates | awk '
+    !second { sub(/^[^ ]+ [^ ]+ /, ""); split($0, one, "\t"); version[one[2]] = one[1]; next }
+    { file = $0; sub(/:.*/, "", file); print version[file], $0 }' - second=1 "$1" | sort
+}
+
+plan() {
+  mkdir -p "$state"
+  [ -s "$state/base" ] || git rev-parse "$beginning" >"$state/base"
+  touch "$state/judged"
+  local base
+  base="$(cat "$state/base")"
+  git merge-base --is-ancestor "$base" HEAD || {
+    echo "scripts/mutants-night: $base, up to which all was judged, is no part of this history." >&2
+    exit 1
+  }
+  git diff "$base" HEAD >"$night/diff"
+  cargo mutants --list --in-diff "$night/diff" | sort >"$night/names"
+  with_file "$night/names" >"$night/all"
+  # A line of `judged` begins with the word.
+  awk '!second { all[$0]; next } { line = $0; sub(/^[^ ]+ /, "", line) } line in all' \
+    "$night/all" second=1 "$state/judged" >"$night/still"
+  cut -d' ' -f3- "$night/still" | sort | comm -23 "$night/names" - >"$night/todo"
+  git rev-parse HEAD >"$night/head"
+
+  # Each machine first builds everything and tries all tests, so it should have something to do then.
+  local todo machines
+  todo="$(wc -l <"$night/todo")"
+  machines=$(((todo + 9) / 10))
+  [ "$machines" -le "$1" ] || machines="$1"
+  echo "Since $base there are $(wc -l <"$night/names" | tr -d ' ') mutants, and $((todo)) are to judge, on $machines machines." >&2
+  if [ "$machines" -eq 0 ]; then echo "machines=[]"; else echo "machines=[$(seq -s, 0 $((machines - 1)) | sed 's/,$//')]"; fi
+}
+
+share() {
+  local seconds code=0
+  # In turn, since survivors are neighbours.
+  awk -v i="$1" -v n="$2" 'NR % n == i' "$night/todo" >"$night/mine"
+  seconds=$((UNTIL - $(date +%s)))
+  if [ "$seconds" -lt 60 ]; then
+    echo "The night is over." >&2
+    return
+  fi
+  # KILL, because of a tool that is asked to stop one would have to know that it gives no verdict then.
+  timeout --signal=KILL "$seconds" \
+    scripts/mutants "$(cat "$state/base")" --names "$night/mine" --in-place || code=$?
+  # A survivor is no fault of this machine, `end` tells of it. 124 and 137 are the end of the night.
+  case "$code" in
+    0 | 2 | 3) ;;
+    124 | 137) echo "The night is over, so this is cut off." >&2 ;;
+    *) exit "$code" ;;
+  esac
+  scripts/mutants --verdicts >"$night/verdicts.$1"
+  # Only for how long it took: a file that was cut off in the middle is no harm.
+  for file in target/mutants.first/*/mutants.out/outcomes.json target/mutants.first/*/documentation/mutants.out/outcomes.json; do
+    [ ! -e "$file" ] || jq -r '.outcomes[] | select(.scenario | type == "object")
+      | [(.scenario.Mutant.file | split("/")[1]), ([.phase_results[].duration] | add)] | @tsv' "$file" || true
+  done >"$night/seconds.$1"
+}
+
+# told <heading> <file>: the names in it, if there are any.
+told() {
+  [ -s "$2" ] || return 0
+  printf '\n### %s: %s\n\n```text\n%s\n```\n' "$1" "$(wc -l <"$2" | tr -d ' ')" "$(cat "$2")"
+}
+
+end() {
+  local base head
+  base="$(cat "$state/base")"
+  head="$(cat "$night/head")"
+  { cat "$night"/verdicts.* 2>/dev/null || true; } | sort >"$night/found"
+  cut -d' ' -f2- "$night/found" >"$night/found.names"
+  with_file "$night/found.names" | awk '
+    !second { name = $0; sub(/^[^ ]+ /, "", name); version[name] = $1; next }
+    { word = $1; sub(/^[^ ]+ /, ""); print word, version[$0], $0 }' - second=1 "$night/found" >"$night/new"
+
+  sort "$night/found.names" | comm -23 "$night/todo" - >"$night/left"
+  # Known is what an earlier night has told, also when the file has changed elsewhere since.
+  sed -nE 's/^(missed|timeout) [^ ]+ //p' "$state/judged" | sort >"$night/known"
+  sed -nE 's/^missed //p' "$night/found" | comm -23 - "$night/known" >"$night/survivors"
+  sed -nE 's/^timeout //p' "$night/found" | comm -23 - "$night/known" >"$night/endless"
+  sed -nE 's/^(missed|timeout) [^ ]+ //p' "$night/still" "$night/new" | sort -u |
+    comm -12 - "$night/known" >"$night/known.still"
+
+  {
+    echo "## Mutants from ${base:0:8} to ${head:0:8}"
+    echo
+    if [ -s "$night/left" ]; then
+      echo "Not all of them are judged. The next night goes on with the rest."
+    else
+      echo "All are judged. The next night begins at ${head:0:8}."
+    fi
+    told "Survivors that are new" "$night/survivors"
+    told "New, and judged by no test, because they ran into the time limit" "$night/endless"
+    told "Survivors that an earlier night has told" "$night/known.still"
+    told "Not judged yet" "$night/left"
+    if [ -s "$night/found" ]; then
+      printf '\n| Crate | Judged | Caught | Do not compile | Survive or never end | Minutes |\n|---|---|---|---|---|---|\n'
+      { cat "$night"/seconds.* 2>/dev/null || true; } | awk '
+        !second { seconds[$1] += $2; next }
+        { split($2, path, "/"); crate = path[2]; all[crate]++; n[crate, $1]++ }
+        END { for (crate in all) printf "| %s | %d | %d | %d | %d | %.0f |\n", crate, all[crate], n[crate, "caught"],
+          n[crate, "unviable"], n[crate, "missed"] + n[crate, "timeout"], seconds[crate] / 60 }' - second=1 "$night/found" | sort
+    fi
+    printf '\nA survivor needs a test that notices it, or a line in `.cargo/mutants.toml` that says why not.\n'
+  } | tee "$night/told"
+
+  if [ -s "$night/left" ]; then
+    cat "$night/still" "$night/new" >"$state/judged"
+  else
+    echo "$head" >"$state/base"
+    : >"$state/judged"
+  fi
+  # A survivor is told and no more. What is left for the next night is no fault either, unless this one
+  # judged nothing at all.
+  [ ! -s "$night/endless" ] || return 1
+  [ ! -s "$night/todo" ] || [ -s "$night/found" ] || return 1
+}
+
+case "${1:-}" in
+  plan) plan "$2" ;;
+  share) share "$2" "$3" ;;
+  end) end ;;
+  *)
+    sed -n '2,6s/^# \{0,1\}//p' "$0" >&2
+    exit 1
+    ;;
+esac

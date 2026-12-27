@@ -23,6 +23,7 @@ import { Choose } from "./Choose.tsx";
 import "./people.css";
 import { ROLES, type Role } from "./roles.ts";
 import { words as shared } from "./shared.words.ts";
+import { useOpens } from "./use-opens.ts";
 
 type Made = Answer<"post", "/invitations">;
 
@@ -191,6 +192,7 @@ const AddForm = ({ address, draft }: { address: string; draft: string }) => {
 
   const mail = useRead("/mail", {});
   const groups = useList("/groups", {});
+  const opens = useOpens();
   const noMail = mail.load.state === "ready" && mail.load.value.through === "nothing";
   const addresses = adding.field("addresses");
   const name = adding.field("name");
@@ -245,6 +247,10 @@ const AddForm = ({ address, draft }: { address: string; draft: string }) => {
           />
         ) : (
           <div ref={form} className="stack">
+            {/* The groups and whether mail goes out both change what stands above the button. */}
+            {(mail.load.state === "loading" || groups.load.state === "loading" || opens.coming) && (
+              <span data-coming hidden />
+            )}
             {noMail && (
               <div className="stack-tight">
                 <p>{words.noMail}</p>
@@ -285,6 +291,7 @@ const AddForm = ({ address, draft }: { address: string; draft: string }) => {
               </p>
               <Field {...addresses} label={words.addresses} help={words.addressesHelp} multiline />
               {groups.load.state === "failed" && <ProblemView problem={groups.load.problem} />}
+              {opens.problem !== undefined && <ProblemView problem={opens.problem} />}
               {groups.load.state === "ready" && groups.load.value.length > 0 && (
                 <Checks
                   {...chosen}
@@ -292,7 +299,12 @@ const AddForm = ({ address, draft }: { address: string; draft: string }) => {
                   onChange={(value) => chosen.onChange(value)}
                   legend={words.groups}
                   help={words.groupsHelp}
-                  options={groups.load.value.map((group) => ({ id: group.id, label: group.title }))}
+                  under
+                  options={groups.load.value.map((group) => ({
+                    id: group.id,
+                    label: group.title,
+                    note: opens.apps && words.opens(opens.apps.get(group.id) ?? []),
+                  }))}
                 />
               )}
               <Advanced count={noMail ? 2 : 3} unusual={unusual} open={open}>
