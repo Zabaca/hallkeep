@@ -3569,14 +3569,6 @@
           },
           {
             "properties": {
-              "address_is_verified": {
-                "description": "Whether that address is known to be theirs. Only then are apps told it, and some apps let nobody in\nwithout one. Null for a caller who may not manage people, and once they have left.",
-                "example": true,
-                "type": [
-                  "boolean",
-                  "null"
-                ]
-              },
               "recovery": {
                 "oneOf": [
                   {
@@ -3590,7 +3582,6 @@
               }
             },
             "required": [
-              "address_is_verified",
               "recovery"
             ],
             "type": "object"
@@ -9869,7 +9860,6 @@
               "application/json": {
                 "example": {
                   "address": "robin@example.com",
-                  "address_is_verified": true,
                   "changed": {
                     "at": "2027-01-10T09:30:00Z",
                     "by": {
@@ -10154,7 +10144,7 @@
     },
     "/api/v1/organizations/{organization}/people/{person}/recovery": {
       "delete": {
-        "description": "A letter that waits does not go out any more, and no link works that was sent because somebody of this organization started a recovery. Whoever used one before is back in, and this does not undo it. What the person asked for themselves goes on. The answer is the same whether there was anything or not. Nobody stops one of someone with a role above their own, but for their own. Needs the permission `start_recovery`.",
+        "description": "A letter that waits does not go out any more, and no link works that was sent because somebody of this organization started a recovery. Whoever used one before is back in, and this does not undo it. What the person asked for themselves goes on. The answer is the same whether there was anything or not, and where nothing was started here in the last day the log says nothing of it either. Nobody stops one of someone with a role above their own. Whoever is signed in may stop their own. A key goes by its role alone, whoever made it. Needs the permission `start_recovery`.",
         "operationId": "stop_recovery",
         "parameters": [
           {

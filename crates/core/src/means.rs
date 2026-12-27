@@ -808,8 +808,8 @@ pub trait Means: Storage {
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
     /// Stops what was started for a member here: no letter goes out any more, and no link of it works. What
-    /// they asked for themselves, or was started in another organization, goes on. The answer does not say
-    /// whether there was anything.
+    /// they asked for themselves, or was started in another organization, goes on. Where nothing was started
+    /// here lately, nothing is written to the log.
     fn stop_recovery(
         &self,
         by: &Acting,

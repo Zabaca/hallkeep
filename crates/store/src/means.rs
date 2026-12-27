@@ -7,9 +7,9 @@ use std::collections::BTreeSet;
 
 use hallkeep_core::{
     Acting, Attempt, CODE_LASTS, Changed, CodeFor, CodeToSend, CodesGone, Event, FIRST_STEP_LASTS,
-    FirstStep, FullySignedIn, Has, JobId, KeptPasskey, KeptPassword, KeptTotp, LINK_LASTS,
-    MOST_LINKS, MailedCode, Means, MeansChange, MeansVersion, MembershipId, Method, NewJob,
-    NewMeans, NotAllowed, Opens, OrganizationId, OwnAddress, OwnKey, OwnMeans, OwnPlace,
+    FirstStep, FullySignedIn, GIVEN_UP_AFTER, Has, JobId, KeptPasskey, KeptPassword, KeptTotp,
+    LINK_LASTS, MOST_LINKS, MailedCode, Means, MeansChange, MeansVersion, MembershipId, Method,
+    NewJob, NewMeans, NotAllowed, Opens, OrganizationId, OwnAddress, OwnKey, OwnMeans, OwnPlace,
     Permission, PersonId, RecoverWith, Recovering, RecoveryRow, RequestId, SecondStep, SessionId,
     SignedInBy, StartedBy, Thing, ToRecover, TriedCode, UsedCode, WaysIn, highest, recovery_needs,
 };
@@ -450,10 +450,14 @@ impl Means for Store {
         self.take_away(by, Permission::StartRecovery, |mut tx, own| async move {
             let found = tx.member(member).await?;
             let whom = found.ok_or_else(|| missing(Thing::Person))?;
-            // Or a helper could keep an owner out. Whoever it is for may stop what others began.
-            if tx.on_the_word_of() != Some(whom.person) && !own.reaches(highest(&whom.held)) {
+            // Or a helper could keep an owner out. A key goes by its role, whoever made it, and nobody has more
+            // to say than they have themselves: so whoever is there may stop what others began for them.
+            if !own.reaches(highest(&whom.held)) {
                 return Err(NotAllowed::AboveOwnRole.into());
             }
+            // By the log, as it is shown. What waits or was sent would tell whether they have an address.
+            let after = now - GIVEN_UP_AFTER - LINK_LASTS;
+            let under_way = tx.recovery_under_way(member, after).await?;
             let organization = by.organization();
             // The letter first. Whoever is sending it holds the job while the link is kept, so either
             // that link is found below, or none is kept any more.
@@ -480,8 +484,10 @@ impl Means for Store {
             .execute(own.connection())
             .await?;
             let mut tx = own.in_organization(organization).await?;
-            let event = Event::RecoveryStopped { member: whom.name };
-            tx.record(by.actor(), &event).await?;
+            if under_way.is_some() {
+                let event = Event::RecoveryStopped { member: whom.name };
+                tx.record(by.actor(), &event).await?;
+            }
             Ok((tx, (), Ended::no_access()))
         })
         .await

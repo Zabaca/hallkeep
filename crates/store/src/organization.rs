@@ -1135,8 +1135,10 @@ impl Tx<InOrganization> {
             "SELECT m.id, m.name::text, m.ended_at FROM memberships m
             WHERE m.organization_id = $1 AND ($2::uuid IS NULL OR m.id > $2)
                 AND ($3 OR m.ended_at IS NULL)
-                AND NOT EXISTS (SELECT FROM unnest($4::text[]) word
-                    WHERE strpos(lower(m.name || ' ' || m.address), lower(word)) = 0)
+                AND NOT EXISTS (
+                    SELECT FROM (SELECT m.name_key || ' ' || name_key(m.address::text) AS called OFFSET 0) o,
+                        unnest(ARRAY(SELECT name_key(typed) FROM unnest($4::text[]) typed)) word
+                    WHERE strpos(o.called, word) = 0)
             ORDER BY m.id LIMIT $5",
         )
         .bind(self.organization())

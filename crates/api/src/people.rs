@@ -105,10 +105,6 @@ pub struct Person {
 pub struct PersonToShow {
     #[serde(flatten)]
     person: Person,
-    /// Whether that address is known to be theirs. Only then are apps told it, and some apps let nobody in
-    /// without one. Null for a caller who may not manage people, and once they have left.
-    #[schema(required = true, example = true)]
-    address_is_verified: Option<bool>,
     /// The recovery that somebody here started for them last, for as long as its link works. Null when there
     /// is none, when it was stopped, and for a caller who may not start one.
     #[schema(required = true, example = json!(null))]
@@ -213,7 +209,6 @@ async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let version = person.version;
     let shown = PersonToShow {
         person: person.into(),
-        address_is_verified: known.address_is_verified,
         recovery: known.recovery.map(|recovery| RecoveryShown {
             started_at: recovery.started_at,
             by: recovery.by.into(),

@@ -951,14 +951,6 @@ async fn person(server: &Server, command: &PersonCommand) -> Done {
                 if !left.is_empty() {
                     about.push(("Left", left));
                 }
-                let known = match text(person, "/address_is_verified").as_str() {
-                    "true" => "yes",
-                    "false" => "not known, so apps are told none",
-                    _ => "",
-                };
-                if !known.is_empty() {
-                    about.insert(1, ("Address is theirs", known.to_owned()));
-                }
                 let started = time(person, "/recovery/started_at");
                 if !started.is_empty() {
                     let by = whoever(person, "/recovery/by");

@@ -32,8 +32,10 @@ macro_rules! members_like {
         AND ($3::uuid IS NULL OR EXISTS (SELECT FROM group_members i
             WHERE i.organization_id = $1 AND i.group_id = $3 AND i.membership_id = m.id))
         AND ($4 OR m.ended_at IS NULL)
-        AND NOT EXISTS (SELECT FROM unnest($5::text[]) word
-            WHERE strpos(lower(m.name || ' ' || m.address), lower(word)) = 0)"
+        AND NOT EXISTS (
+            SELECT FROM (SELECT m.name_key || ' ' || name_key(m.address::text) AS called OFFSET 0) o,
+                unnest(ARRAY(SELECT name_key(typed) FROM unnest($5::text[]) typed)) word
+            WHERE strpos(o.called, word) = 0)"
     };
 }
 
@@ -516,40 +518,27 @@ impl Tx<InOrganization> {
         id: MembershipId,
         now: OffsetDateTime,
     ) -> Result<MemberKnown> {
-        let row: Option<(Uuid, String)> = sqlx::query_as(
-            "SELECT person_id, address::text FROM memberships
-            WHERE organization_id = $1 AND id = $2 AND ended_at IS NULL",
+        let is_here: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM memberships
+                WHERE organization_id = $1 AND id = $2 AND ended_at IS NULL)",
         )
         .bind(self.organization())
         .bind(id.as_uuid())
-        .fetch_optional(self.connection())
+        .fetch_one(self.connection())
         .await?;
-        let Some((person, address)) = row else {
+        if !is_here || !by.may(Permission::StartRecovery) {
             return Ok(MemberKnown::default());
-        };
-        let address_is_verified = if by.may(Permission::ManagePeople) {
-            let has_shown = sqlx::query_scalar(HAS_SHOWN).bind(person).bind(address);
-            Some(self.ask_as(PersonId::from_uuid(person), has_shown).await?)
-        } else {
-            None
-        };
-        let recovery = if by.may(Permission::StartRecovery) {
-            self.recovery_under_way(id, now).await?
-        } else {
-            None
-        };
-        Ok(MemberKnown {
-            address_is_verified,
-            recovery,
-        })
+        }
+        let recovery = self.recovery_under_way(id, now - LINK_LASTS).await?;
+        Ok(MemberKnown { recovery })
     }
 
-    /// The last that was started here within the time that a link works, unless it was stopped. It is told
-    /// from the log, which says nothing of what came of it.
-    async fn recovery_under_way(
+    /// The last that was started here after this, unless it was stopped. It is told from the log, which says
+    /// nothing of what came of it.
+    pub(crate) async fn recovery_under_way(
         &mut self,
         id: MembershipId,
-        now: OffsetDateTime,
+        after: OffsetDateTime,
     ) -> Result<Option<RecoveryUnderWay>> {
         let row = sqlx::query(
             "SELECT l.at, l.kind, CASE l.actor WHEN 'person' THEN l.actor_id END AS made_by_membership,
@@ -562,7 +551,7 @@ impl Tx<InOrganization> {
         )
         .bind(self.organization())
         .bind(id.as_uuid())
-        .bind(now - LINK_LASTS)
+        .bind(after)
         .fetch_optional(self.connection())
         .await?;
         let Some(row) = row else {
@@ -759,6 +748,20 @@ mod tests {
             ..MemberFilter::default()
         };
         assert_eq!(all(&search, 2).await.1, 3);
+        // What is typed finds whoever stands there, with a mark or without one.
+        for (typed, found) in [
+            ("eva", 3),
+            ("ÉVA", 3),
+            ("éva", 3),
+            ("evi", 0),
+            ("B@EXAMPLE", 1),
+        ] {
+            let search = MemberFilter {
+                search: Some(Words(vec![typed.to_owned()])),
+                ..MemberFilter::default()
+            };
+            assert_eq!(all(&search, 2).await.1, found, "{typed}");
+        }
         let end = "UPDATE memberships SET ended_at = now() WHERE name = 'Adam'";
         fixture.database.run(end).await;
         assert_eq!(all(&everybody, 7).await.1, 6);

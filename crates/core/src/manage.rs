@@ -107,9 +107,6 @@ pub struct Member {
 /// What is known of a person who belongs here beside what their organization wrote.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MemberKnown {
-    /// Whether the address that the organization shows of them is a verified one, for whoever manages
-    /// people. None for anybody else, and once they have left.
-    pub address_is_verified: Option<bool>,
     /// The recovery that was started here last, while its link can still work, for whoever may start one.
     pub recovery: Option<RecoveryUnderWay>,
 }

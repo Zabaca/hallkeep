@@ -865,7 +865,7 @@ export interface paths {
         post: operations["start_recovery"];
         /**
          * Stops what was started so that a person gets back in.
-         * @description A letter that waits does not go out any more, and no link works that was sent because somebody of this organization started a recovery. Whoever used one before is back in, and this does not undo it. What the person asked for themselves goes on. The answer is the same whether there was anything or not. Nobody stops one of someone with a role above their own, but for their own. Needs the permission `start_recovery`.
+         * @description A letter that waits does not go out any more, and no link works that was sent because somebody of this organization started a recovery. Whoever used one before is back in, and this does not undo it. What the person asked for themselves goes on. The answer is the same whether there was anything or not, and where nothing was started here in the last day the log says nothing of it either. Nobody stops one of someone with a role above their own. Whoever is signed in may stop their own. A key goes by its role alone, whoever made it. Needs the permission `start_recovery`.
          */
         delete: operations["stop_recovery"];
         options?: never;
@@ -2705,12 +2705,6 @@ export interface components {
         };
         /** @description A person, with what whoever manages them has to know. */
         PersonToShow: components["schemas"]["Person"] & {
-            /**
-             * @description Whether that address is known to be theirs. Only then are apps told it, and some apps let nobody in
-             *     without one. Null for a caller who may not manage people, and once they have left.
-             * @example true
-             */
-            address_is_verified: boolean | null;
             recovery: components["schemas"]["RecoveryUnderWay"] | null;
         };
         /** @description What a configuration file changes. */
@@ -7237,7 +7231,6 @@ export interface operations {
                     /**
                      * @example {
                      *       "address": "robin@example.com",
-                     *       "address_is_verified": true,
                      *       "changed": {
                      *         "at": "2027-01-10T09:30:00Z",
                      *         "by": {
