@@ -86,7 +86,7 @@ Browser tests go through each path, wrong turns included. A timing test over 200
   | Two copies that go on | 2 of 25 | 0 of 25 |
   | Two copies that go on, a server that takes 6 | 0 of 25 | 0 of 25 |
 
-  Without a set time for each connection it was 45 of 60 against 54 of 60. A flood of 61,000 asks for nobody in six minutes, a server that takes 10: 26 turned away in the first seconds and none after, 50 connections in all. When the server took more, the number went 10, 15, 22, 33, 49, one step in two minutes.
+  Without a set time for each connection it was 45 of 60 against 54 of 60. A flood for nobody that kept some 20,000 letters waiting, and a server that takes 10: 26 turned away in the first seconds and none after, and 39 connections in two minutes. When the server took more, the number went 10, 15, 22, 33, 49, one step in two minutes, with 154 connections after eight minutes, for 3,519 letters.
 - Giving 5,000 letters their turn takes 0.2 s in a debug build, and a second without new ones 8 ms with 20,000 waiting, whatever Postgres counted last.
 - After the mail server said nothing for a minute, with 200 codes waiting for known addresses, the next code came after 36 s (three times). The reviewer saw up to about 45 s.
 - A mail server that takes 10 connections, with the usual setting (the reviewer): it turned 240 away in 300 letters, and the last came after 62 s, 18 s before this change. None was lost or sent twice.
