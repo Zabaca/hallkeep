@@ -74,12 +74,14 @@ export const words = {
             : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
       return `${people(n)} ${n === 1 ? "is" : "are"} no longer in it: ${who}.`;
     },
-    apps: (apps: string) => `They can no longer open ${apps}, unless they have it some other way.`,
+    apps: (apps: string, more: boolean) =>
+      `They can no longer open ${apps}${more ? ", nor others not named here" : ""}, unless they have it some other way.`,
     invitations: (n: number) =>
       n === 1
         ? "1 open invitation includes it: whoever joins by it is not put in it."
         : `${n} open invitations include it: whoever joins by one is not put in it.`,
     unread: "Hallkeep could not read which open invitations include it.",
+    notAll: "There are more open invitations than were read, and some may include it.",
     group: "The group itself, which cannot be brought back.",
     yes: (group: string) => `Yes, remove ${group}`,
     busy: "Removing…",

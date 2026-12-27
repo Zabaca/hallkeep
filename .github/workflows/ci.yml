@@ -1,8 +1,8 @@
 # scripts/check, the dependencies, and what others say of our SAML. Whether the tests notice a line that
 # is broken is asked at night, in mutants.yml.
 # Actions are pinned by commit, because a tag can be moved to other code.
-# A change to console/ alone is checked by console.yml instead, but for the files that the sign-in
-# pages have in them too.
+# The part of scripts/check that needs a browser is in browser.yml, for a change to console/ too. Such a
+# change needs nothing of what is here, but for the files that the sign-in pages have in them.
 name: ci
 
 on:
@@ -43,8 +43,8 @@ jobs:
       # One run says all that is wrong.
       fail-fast: false
       matrix:
-        # scripts/check compares this line with its own.
-        part: [rust, store, browser]
+        # scripts/check looks for its parts here and in browser.yml.
+        part: [rust, store]
     services:
       postgres:
         # The version in scripts/test-postgres.
@@ -65,22 +65,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.part }}
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        if: matrix.part == 'browser'
-        with:
-          bun-version-file: tests/browser/package.json
-      - run: bunx playwright@1.66.1 install-deps chromium
-        if: matrix.part == 'browser'
       - run: scripts/check --part "$PART"
         env:
           PART: ${{ matrix.part }}
-      # Of a page that hung: what it showed, what the program logged, and what Postgres was doing.
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure() && matrix.part == 'browser'
-        with:
-          name: browser-failures
-          path: tests/browser/test-results
-          if-no-files-found: ignore
 
   # These two beside the others, so nobody waits for them.
   saml:

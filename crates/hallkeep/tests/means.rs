@@ -912,6 +912,38 @@ async fn a_password_is_offered_again_only_where_it_is_enough() {
             );
         }
     }
+    // Only asked to show again what is enough, they get that. (the rules, what changes for Kim, the main button,
+    // what else there is, what it says)
+    let with_step = "INSERT INTO second_steps (id, person_id, kind, sealed, confirmed_at)
+        VALUES (gen_random_uuid(), md5('kim')::uuid, 'totp', '\\x00', now())";
+    let no_password =
+        "DELETE FROM second_steps; DELETE FROM passwords WHERE person_id = md5('kim')::uuid";
+    let asks = "Payroll asks for a passkey, and you have none yet. You can make one now, and then you may be asked to \
+        sign in once more.";
+    for (rules, sql, is_main, is_other, says) in [
+        (ONE_STEP, "SELECT 1", BY_PASSWORD, vec![BY_CODE], ONCE_MORE),
+        ("{}", with_step, BY_PASSWORD, vec![], ONCE_MORE),
+        (ONE_STEP, no_password, BY_CODE, vec![], ONCE_MORE),
+        ("{}", "SELECT 1", make, vec![], asks),
+    ] {
+        place.rules(rules).await;
+        place.run(sql).await;
+        let body = page_at(&mut kim, &app).await;
+        let not = [
+            "Use your passkey",
+            "Lost your passkey?",
+            "scripts/passkey.js",
+            NOT_ENOUGH_HERE,
+        ];
+        has(&body, &[says, is_main, "I cannot get in"], &not);
+        let (main, more) = halves(&body);
+        has(&main, &[is_main], &is_other);
+        has(
+            &more,
+            &[&is_other[..], &["I cannot get in"]].concat(),
+            &[is_main],
+        );
+    }
     place.rules("{}").await;
     let body = page_at(&mut robin, GO).await;
     let (main, _) = halves(&body);
@@ -943,6 +975,7 @@ async fn a_password_is_offered_again_only_where_it_is_enough() {
         let told = [NOT_ENOUGH_HERE, "Lost your passkey?", "asks for"];
         let body = page_at(&mut place.server.browser(), from).await;
         has(&body, &[BY_PASSWORD, "I cannot get in"], &told);
+        has(&halves(&body).0, &["Use your passkey"], &[BY_PASSWORD]);
         has(
             &body,
             &[],
@@ -950,6 +983,7 @@ async fn a_password_is_offered_again_only_where_it_is_enough() {
         );
         let body = page_at(&mut through_outside, from).await;
         has(&body, &[ONCE_MORE, BY_PASSWORD, "I cannot get in"], &told);
+        has(&halves(&body).0, &["Use your passkey"], &[BY_PASSWORD]);
     }
 
     // Where it is enough by itself.
@@ -960,6 +994,11 @@ async fn a_password_is_offered_again_only_where_it_is_enough() {
             &body,
             &[ONCE_MORE, BY_PASSWORD, BY_CODE],
             &[NOT_ENOUGH_HERE],
+        );
+        has(
+            &halves(&body).0,
+            &["Use your passkey"],
+            &[BY_PASSWORD, BY_CODE],
         );
     }
     // And with their second step, which is asked for along with it.
@@ -1108,6 +1147,189 @@ async fn whoever_has_no_passkey_is_offered_what_gets_them_to_a_change() {
         page.body
     );
     assert!(!page.body.contains(NOT_ENOUGH_HERE), "{}", page.body);
+
+    // Somebody else presses the button here, where nothing but that change was asked for. It was not theirs, so
+    // they begin at the sign-in page, and end where whoever signs in there does.
+    let form = page.form_token();
+    let to = kim
+        .submit("/sign-out", format!("form={form}"))
+        .await
+        .onward();
+    assert_eq!(to, "/sign-in?signed-out");
+    let page = kim.get(&to).await;
+    assert!(
+        page.body.contains("You are signed out of Hallkeep."),
+        "{}",
+        page.body
+    );
+    assert!(!page.body.contains("Kim"), "{}", page.body);
+    assert!(
+        page.body
+            .contains(&format!("href=\"{ISSUER}/sign-in/password\">{BY_PASSWORD}")),
+        "{}",
+        page.body
+    );
+    assert_eq!(password(&mut kim, ROBIN, PASSWORD).await.onward(), "/");
+}
+
+/// Which organization a sign-in is for, and what that one asks for, decide what the main button is for somebody
+/// who has no passkey and whose password is not enough.
+#[tokio::test]
+async fn the_main_button_goes_by_the_organization_that_asks() {
+    const GO: &str = "/console/_sign-in";
+    const DIGITS: &str = "Type the digits of your app";
+    let place = Place::with_a_password().await;
+    place.kim().await;
+    let app = place.payroll().await;
+    let mut kim = place.server.browser();
+    password(&mut kim, KIM, PASSWORD).await.onward();
+    let to = asks_for_a_code(&mut kim, KIM).await;
+    let digits = digits_in(&place.letter(KIM, 0).await);
+    kim.fill_in(&to, &[("code", &digits)]).await.onward();
+    // Both were shown, so by the code they are in where that is enough.
+    let main_at = async |from: &str| {
+        let mut kim = kim.clone();
+        let to = kim.get(from).await.onward();
+        let page = kim.get(&to).await;
+        let (_, after) = page.body.split_once("class=\"b yes").unwrap();
+        let (main, _) = after.split_once("</a>").unwrap();
+        let (_, words) = main.split_once('>').unwrap();
+        (words.to_owned(), page.body)
+    };
+    let shows = |what: &str| {
+        format!(
+            "DELETE FROM session_proofs WHERE method <> '{what}' AND person_id = md5('kim')::uuid"
+        )
+    };
+
+    // One organization lets them in, and the other wants a passkey. What is said is of the other, whichever of
+    // the two comes first.
+    place
+        .run(&format!(
+            "INSERT INTO organizations (id, name, title) VALUES
+                ('00000000-0000-7000-8000-000000000001', 'lakeside-vet', 'Lakeside Vet'),
+                ('ffffffff-ffff-7fff-bfff-ffffffffffff', 'harbor', 'Harbor Books');
+            INSERT INTO memberships (id, organization_id, person_id, name, address)
+                SELECT gen_random_uuid(), id, md5('kim')::uuid, 'Kim Aziz', '{KIM}' FROM organizations
+                WHERE name <> 'northwind-dental'"
+        ))
+        .await;
+    let by_code = r#"{"methods":["email_code"],"second_step":false}"#;
+    for wants in ["lakeside-vet", "harbor"] {
+        place.rules(by_code).await;
+        place
+            .run(&format!(
+                r#"UPDATE organizations SET rules = '{{"methods":["passkey"]}}' WHERE name = '{wants}'"#
+            ))
+            .await;
+        assert_eq!(place.inside(&mut kim.clone()).await, "in");
+        let (main, body) = main_at(GO).await;
+        assert_eq!(main, "Make a passkey", "{wants}: {body}");
+        assert!(
+            body.contains("You can make one now, and then it opens."),
+            "{body}"
+        );
+    }
+
+    // An app that opens through either of two is for both, until one is chosen.
+    place
+        .run(
+            "INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                SELECT a.organization_id, a.id, o.id FROM apps a, organizations o WHERE o.name = 'harbor';
+            INSERT INTO access (id, organization_id, app_id, membership_id)
+                SELECT gen_random_uuid(), m.organization_id, a.id, m.id
+                FROM memberships m JOIN organizations o ON o.id = m.organization_id, apps a
+                WHERE o.name = 'harbor'",
+        )
+        .await;
+    place.rules(ONE_STEP).await;
+    let (main, body) = main_at(&app).await;
+    assert_eq!(main, BY_PASSWORD, "{body}");
+
+    // They have a second step, showed a code alone, and a password is not taken: what is missing are the digits,
+    // and not the code once more. The app opens through one organization again.
+    place
+        .run("DELETE FROM access USING organizations o WHERE organization_id = o.id AND name = 'harbor'")
+        .await;
+    let step = "INSERT INTO second_steps (id, person_id, kind, sealed, confirmed_at)
+        VALUES (gen_random_uuid(), md5('kim')::uuid, 'totp', '\\x00', now())";
+    place.run(step).await;
+    place.run(&shows("email_code")).await;
+    place
+        .rules(r#"{"methods":["email_code"],"second_step":true}"#)
+        .await;
+    for from in [GO, &app] {
+        let (main, body) = main_at(from).await;
+        assert_eq!(main, DIGITS, "{from}: {body}");
+    }
+}
+
+/// Whoever sits down at a machine that was left open makes themselves no way in: both buttons for whoever has no
+/// passkey ask for the password again, and then for a code from their mail, however the page was reached.
+#[tokio::test]
+async fn an_open_machine_gives_nobody_a_way_in_of_their_own() {
+    let place = Place::with_a_password().await;
+    place.kim().await;
+    let has = "SELECT (SELECT count(*) FROM passkeys WHERE person_id = md5('kim')::uuid)
+        + (SELECT count(*) FROM second_steps
+            WHERE person_id = md5('kim')::uuid AND confirmed_at IS NOT NULL)";
+    for (rules, path, own) in [
+        ("{}", "/ways-in/second-step", "second-step"),
+        (r#"{"methods":["passkey"]}"#, "/passkeys/new", "passkey"),
+    ] {
+        place.rules(rules).await;
+        let mut there = place.server.browser();
+        password(&mut there, KIM, PASSWORD).await.onward();
+        // They had shown all that such a change takes, and went away sixteen minutes ago, still signed in.
+        place
+            .run(
+                "INSERT INTO session_proofs (id, session_id, person_id, method, proven_at)
+                    SELECT gen_random_uuid(), id, person_id, 'email_code', now() FROM sessions
+                    WHERE person_id = md5('kim')::uuid AND revoked_at IS NULL
+                    ORDER BY created_at DESC LIMIT 1",
+            )
+            .await;
+        let left_open = there.get(path).await;
+        assert_eq!(left_open.status, 200, "{path}: {}", left_open.body);
+        place
+            .run("UPDATE session_proofs SET proven_at = now() - interval '16 minutes'")
+            .await;
+        let asks = there.get("/console/_sign-in").await.onward();
+        let page = there.get(&asks).await;
+        let button = format!("class=\"b yes\" href=\"{ISSUER}");
+        let (_, to) = page.body.split_once(&button).unwrap();
+        let to = to.split('"').next().unwrap().to_owned();
+        assert!(to.starts_with(path), "{to}");
+        let first = there.get(&to).await.onward();
+        assert!(first.starts_with("/sign-in/password?request="), "{first}");
+        assert!(first.ends_with(&format!("&then={own}")), "{first}");
+
+        // The page of the change itself was left open too, and what is sent from it is right.
+        let form = left_open.form_token();
+        let refused = if own == "passkey" {
+            let sent = json!({ "form": form, "data": { "name": "Phone" } });
+            there.post("/passkeys/new/start", &sent).await
+        } else {
+            let id = between(&left_open.body, "name=\"id\" value=\"", "\"");
+            let phone = Phone::with(between(&left_open.body, "<code class=\"secret\">", "<"));
+            let sent = [("id", id), ("code", &phone.shows(0))];
+            there.send_in(path, &form, &sent).await
+        };
+        assert_eq!(refused.status, 403, "{own}: {}", refused.body);
+        assert!(
+            refused.body.contains("Sign in again first"),
+            "{own}: {}",
+            refused.body
+        );
+        assert_eq!(place.value(has).await, "0");
+
+        // With the password there is still the code.
+        let sent = [("address", KIM), ("password", PASSWORD)];
+        let next = there.fill_in(&first, &sent).await.onward();
+        let next = there.get(&next).await.onward();
+        assert!(next.starts_with("/sign-in/code?"), "{next}");
+        assert_eq!(place.value(has).await, "0");
+    }
 }
 
 /// The passkey after a password: what counts as shown, where it leads, and whose it is.
@@ -1798,25 +2020,15 @@ async fn the_page_says_what_somebody_signed_in_with_and_not_what_they_set_up_sin
     let mut there = place.server.browser();
     there.sign_in("/sign-in", &mut place.passkey).await;
     says(&mut there, "a passkey").await;
-    // Once, once more, and then it is removed.
     for typed in ["seven red kites", "eight green boats"] {
         let typed = [("password", typed)];
         let done = there.fill_in("/ways-in/password", &typed).await;
         assert_eq!(done.onward(), "/ways-in?said=password-set");
         says(&mut there, "a passkey").await;
     }
-    let mut other = place.server.browser();
-    other.sign_in("/sign-in", &mut place.passkey).await;
-    let set = [("password", "eight green boats")];
-    other.fill_in("/ways-in/password", &set).await.onward();
-    let form = other.get("/ways-in").await.form_token();
-    let gone = other.submit("/ways-in/password/remove", format!("form={form}"));
-    assert_eq!(gone.await.status, 303);
-    says(&mut other, "a passkey").await;
-    let set = other.fill_in("/ways-in/password", &set).await;
-    assert_eq!(set.onward(), "/ways-in?said=password-set");
 
-    // The other way around, and then with what they had made.
+    // The other way around. Then the password is another one, so what they came in with is gone from what
+    // was proven, and the oldest that is left is the passkey they made.
     place.rules(ONE_STEP).await;
     let mut there = place.server.browser();
     let typed = password(&mut there, ROBIN, "eight green boats").await;
@@ -1826,17 +2038,34 @@ async fn the_page_says_what_somebody_signed_in_with_and_not_what_they_set_up_sin
     let made = json!({ "name": "Phone" });
     there.make("/passkeys/new", made, &mut phone).await;
     says(&mut there, "your password").await;
-    let id = "SELECT id FROM passkeys WHERE name = 'Phone'";
-    let remove = format!("/ways-in/passkeys/{}/remove", place.value(id).await);
-    let form = there.get("/ways-in").await.form_token();
-    let gone = there.submit(&remove, format!("form={form}")).await;
-    assert_eq!(gone.status, 303);
+    let set = [("password", "nine blue herons")];
+    let done = there.fill_in("/ways-in/password", &set).await;
+    assert_eq!(done.onward(), "/ways-in?said=password-set");
     says(&mut there, "your password").await;
-    // One that an earlier version began has nothing written down.
+
+    // One that an earlier version began has nothing written down, so it says only when: by the oldest there
+    // is, the session itself or what was proven.
+    let forgets = "UPDATE sessions SET opened_by = NULL, opened_at = NULL,
+        created_at = created_at - interval '5 minutes'";
+    place.run(forgets).await;
+    let of = "FROM sessions ORDER BY id DESC LIMIT 1";
+    let form = "'YYYY-MM-DD\"T\"HH24:MI\"Z\"'";
+    let began = format!("SELECT to_char(created_at AT TIME ZONE 'UTC', {form}) {of}");
+    let says_when = async |browser: &mut Browser, at: String| {
+        let page = browser.get("/ways-in").await;
+        assert!(!page.body.contains("Signed in with"), "{}", page.body);
+        let said = between(&page.body, ">Signed in on <time datetime=\"", "\"");
+        assert_eq!(said, at, "{}", page.body);
+    };
+    says_when(&mut there, place.value(&began).await).await;
     place
-        .run("UPDATE sessions SET opened_by = NULL, opened_at = NULL")
+        .run("UPDATE session_proofs SET proven_at = proven_at - interval '9 minutes'")
         .await;
-    says(&mut there, "your password").await;
+    let proven = format!(
+        "SELECT to_char(min(proven_at) AT TIME ZONE 'UTC', {form}) FROM session_proofs
+        WHERE session_id = (SELECT id {of})"
+    );
+    says_when(&mut there, place.value(&proven).await).await;
     there
         .sign_in("/sign-in?then=ways-in", &mut place.passkey)
         .await;

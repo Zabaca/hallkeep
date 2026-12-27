@@ -107,3 +107,7 @@ code,
   clip-path: inset(50%);
   white-space: nowrap;
 }
+/* What speaks by itself stands after the page: left there, a page that fits would scroll by it. */
+body > .visually-hidden {
+  top: 0;
+}

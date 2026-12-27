@@ -126,6 +126,12 @@ export class Person {
 
   async tick(target: Locator) {
     await expect(target).toBeAttached();
+    // Of a choice with one chosen, Tab comes to that one only, and the arrows go from there.
+    const name = await target.getAttribute("name");
+    const chosen = this.page.locator(`input[type=radio][name="${name}"]:checked`);
+    if (this.hand === "keyboard" && (await chosen.count()) === 1 && !(await target.isChecked())) {
+      return this.pick(target, chosen);
+    }
     if (this.hand === "keyboard") {
       await this.reach(target);
       await this.page.keyboard.press("Space");
@@ -133,6 +139,15 @@ export class Person {
     }
     if (this.hand === "enter") await target.press("Space");
     else await target.check();
+  }
+
+  private async pick(radio: Locator, chosen: Locator) {
+    await this.reach(chosen);
+    for (let i = 0; i < 20 && !(await radio.isChecked()); i++) {
+      await this.page.keyboard.press("ArrowDown");
+    }
+    await expect(radio).toBeChecked();
+    return this.after("ArrowDown");
   }
 
   /** What is on the screen now is held to what every screen is held to. */

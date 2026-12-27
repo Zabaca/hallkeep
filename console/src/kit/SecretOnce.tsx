@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { hold } from "../lib/holding.ts";
 import { Button } from "./Button.tsx";
@@ -17,10 +17,13 @@ export const SecretOnce = ({
   label,
   value,
   onKept,
+  children,
 }: {
   label: string;
   value: string;
   onKept?: (() => void) | undefined;
+  /** What is needed along with it. It goes when the secret does. */
+  children?: ReactNode;
 }) => {
   // Which secret was kept: a new one in the same place is shown again.
   const [keptValue, setKeptValue] = useState<string>();
@@ -60,6 +63,7 @@ export const SecretOnce = ({
         <code>{value}</code>
         <CopyButton text={value} what={label} />
       </div>
+      {children}
       <div className="buttons">
         <Button
           tone="main"

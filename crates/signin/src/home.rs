@@ -9,7 +9,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
     Decision, Home, JustShown, Missing, Next, OrganizationId, OwnMeans, PendingRequest, PersonId,
     Proven, Reason, Refused, Role, Session, SetUp, Show, SignedInBy, Takes, Try, decide_access,
-    decide_inside, recovered_lately,
+    decide_inside_each, recovered_lately,
 };
 use hallkeep_keys::reference_of;
 use serde::Deserialize;
@@ -25,9 +25,6 @@ use crate::site::{Here, secret_value};
 use crate::steps::{Answer, Posted, Sent, Step, go};
 use crate::when::day;
 use crate::{App, Storage};
-
-/// How many of a person's organizations are asked whether they let them in, on the first page.
-const MOST_ASKED: usize = 20;
 
 /// The console for whoever does something in it, and everyone else's own apps.
 pub async fn front<S: Storage>(
@@ -58,8 +55,11 @@ pub fn looks_after_something(home: &Home) -> bool {
 pub struct Offered {
     /// Which ways besides a passkey are enough where they are going.
     pub ways: Takes,
-    /// What is asked for there. Only for someone who has a password, when that is not enough.
+    /// What is asked for there, when the password that they have is not enough. Of whoever has neither a
+    /// password nor a passkey, when a code by mail is not.
     pub instead: Option<Next>,
+    pub has_passkey: bool,
+    pub has_password: bool,
     /// Whether a passkey that they have yet to make would open it as well.
     pub or_new_passkey: bool,
 }
@@ -95,12 +95,11 @@ impl<S: Storage> App<S> {
     async fn before_the_console(&self, session: &Session) -> Result<Option<&'static str>, Problem> {
         let means = self.storage.own_means(session.person).await;
         let means = means.map_err(Problem::stored::<S>)?;
+        let (person, now) = (session.person, OffsetDateTime::now_utc());
+        let decided = decide_inside_each(&self.storage, person, session.id, now).await;
         let mut first = None;
-        for row in means.belongs_to.iter().take(MOST_ASKED) {
-            let (organization, now) = (row.organization, OffsetDateTime::now_utc());
-            let (person, id) = (session.person, session.id);
-            let decided = decide_inside(&self.storage, person, organization, id, now).await;
-            match decided.map_err(Problem::stored::<S>)? {
+        for (organization, decided) in decided.map_err(Problem::stored::<S>)? {
+            match decided {
                 Ok(_) => return Ok(None),
                 Err(refused) => {
                     if let Reason::ProofMissing(missing) = &refused.reason {
@@ -133,17 +132,24 @@ impl<S: Storage> App<S> {
             return Ok(None);
         }
         let has = &means.has;
-        let lacks = |ways: Takes| has.password_since.is_some() && !ways.password;
+        let (has_passkey, has_password) = (has.passkeys > 0, has.password_since.is_some());
+        let lacks = |ways: Takes| {
+            if has_password {
+                !ways.password
+            } else {
+                !has_passkey && !ways.email_code
+            }
+        };
         if asked.own().is_some() {
             let now = OffsetDateTime::now_utc();
             let mut ways = has.enough_for_own(&means.belongs_to, now);
             let mut instead = None;
-            if has.passkeys > 0 {
+            if has_passkey {
                 instead = lacks(ways).then_some(Next::Show(Show::Passkey));
             } else {
                 // Without a passkey it can take two of theirs, one after the other.
                 match next_shown(session, means, now) {
-                    Some(Show::EmailCode) if lacks(ways) => {
+                    Some(Show::EmailCode) if has_password && !ways.password => {
                         instead = Some(Next::Show(Show::EmailCode));
                     }
                     Some(Show::EmailCode) => ways.email_code = true,
@@ -154,13 +160,15 @@ impl<S: Storage> App<S> {
             return Ok(Some(Offered {
                 ways,
                 instead,
+                has_passkey,
+                has_password,
                 or_new_passkey: false,
             }));
         }
         let Some(request) = request else {
             return Ok(None);
         };
-        let asking = self.asking(session, means, asked, request).await?;
+        let asking = self.asking(session, asked, request).await?;
         let belongs_to = means.belongs_to.iter();
         let there = belongs_to.filter(|row| asking.iter().any(|(of, _)| *of == row.organization));
         let ways = there
@@ -177,7 +185,7 @@ impl<S: Storage> App<S> {
             let passkey = [Proven::SignIn(SignedInBy::Passkey)];
             let or_new_passkey = first.is_some_and(|(of, next)| {
                 let mut there = means.belongs_to.iter();
-                has.passkeys == 0
+                !has_passkey
                     && next != Next::SetUp(SetUp::Passkey)
                     && there
                         .any(|row| row.organization == of && row.rules.take(of, &passkey).is_ok())
@@ -185,6 +193,8 @@ impl<S: Storage> App<S> {
             Offered {
                 ways,
                 instead: first.map(|(_, next)| next),
+                has_passkey,
+                has_password,
                 or_new_passkey,
             }
         }))
@@ -197,7 +207,6 @@ impl<S: Storage> App<S> {
     async fn asking(
         &self,
         session: &Session,
-        means: &OwnMeans,
         asked: &Asked,
         request: &PendingRequest,
     ) -> Result<Vec<(OrganizationId, Missing)>, Problem> {
@@ -225,14 +234,9 @@ impl<S: Storage> App<S> {
             });
         }
         let (mut asking, mut lets_in) = (Vec::new(), Vec::new());
-        for (n, row) in means.belongs_to.iter().enumerate() {
-            let organization = row.organization;
-            if n >= MOST_ASKED {
-                lets_in.push(anew(organization));
-                continue;
-            }
-            let decided = decide_inside(&self.storage, person, organization, id, now).await;
-            match decided.map_err(Problem::stored::<S>)? {
+        let decided = decide_inside_each(&self.storage, person, id, now).await;
+        for (organization, decided) in decided.map_err(Problem::stored::<S>)? {
+            match decided {
                 Err(Refused {
                     reason: Reason::ProofMissing(missing),
                     ..
@@ -512,10 +516,19 @@ pub async fn passkey_finish<S: Storage>(
     Ok(go(&to, whole.map(|(_, cookie)| cookie)))
 }
 
+/// What a page says of what is missing.
+pub struct Words {
+    /// What is asked for.
+    pub asks: &'static str,
+    /// Whether they are told that they can make or set it now, and that it is enough then.
+    pub is_made_now: bool,
+    /// What the button says.
+    pub button: &'static str,
+}
+
 impl NoAccess {
-    /// What the page says of what is missing, and what the button says.
-    pub fn words(next: &Next) -> (&'static str, &'static str) {
-        match *next {
+    pub fn words(next: &Next) -> Words {
+        let (asks, button) = match *next {
             Next::Show(Show::Passkey) => ("a sign-in with your passkey", "Use your passkey"),
             Next::Show(Show::Password) => ("your password as well", "Type your password"),
             Next::Show(Show::EmailCode) => {
@@ -523,21 +536,26 @@ impl NoAccess {
             }
             Next::Show(Show::SecondStep) => ("your second step", "Type the digits of your app"),
             Next::SetUp(SetUp::Passkey) => (
-                "a passkey, and you have none yet. You can make one now, and then it opens",
+                "a passkey, and you have none yet. You can make one now",
                 "Make a passkey",
             ),
             Next::SetUp(SetUp::Password) => (
-                "a password, and you have none yet. You can set one now, and then it opens",
+                "a password, and you have none yet. You can set one now",
                 "Set a password",
             ),
             Next::SetUp(SetUp::SecondStep) => (
-                "a second step beside your sign-in, and you have none yet. You can set one up now, and then it opens",
+                "a second step beside your sign-in, and you have none yet. You can set one up now",
                 "Set up a second step",
             ),
             Next::SetUp(SetUp::Address) => (
                 "an address that is shown to be yours, and none is yet. You can have a code sent to it now",
                 "Show that it is yours",
             ),
+        };
+        Words {
+            asks,
+            is_made_now: matches!(next, Next::SetUp(what) if *what != SetUp::Address),
+            button,
         }
     }
 }
