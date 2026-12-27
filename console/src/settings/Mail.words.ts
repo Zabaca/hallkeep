@@ -10,6 +10,7 @@ export const words = {
   passwordNew: "It is kept sealed, and never shown again.",
   passwordAgain: "Type the password again: it is not kept in the browser.",
   passwordMoved: "The mail server was changed meanwhile. Look at it, then type the password again.",
+  passwordElsewhere: "Type the password again: the server or the login beside it is another now.",
   sender: "Which address do letters come from?",
   senderName: "Name they come from",
   port: "Port",

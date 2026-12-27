@@ -160,13 +160,17 @@ const fieldsOf = ({ server }: Settings) => ({
   security: (server?.security ?? "tls") as string,
 });
 
+/** Where a password would go, and as whom. */
+const besideIt = ({ host, login, port, security }: ReturnType<typeof fieldsOf>) =>
+  JSON.stringify([host, login, port, security]);
+
 /** Three questions, and the rest folded. The password is typed, sent once and kept nowhere. */
 const Server = ({ settings, read }: { settings: Settings; read: Read<Settings> }) => {
   const api = useApi();
   const organization = useOrganization();
-  // With the version that it was typed beside: it is for that server, and goes to no other.
-  const [password, setPassword] = useState({ value: "", on: read.version });
-  const forget = () => setPassword({ value: "", on: undefined });
+  // With what it was typed beside: it is for that server and that login, and goes to no other.
+  const [password, setPassword] = useState({ value: "", on: read.version, beside: "" });
+  const forget = () => setPassword({ value: "", on: undefined, beside: "" });
   const saving = useSaving({
     name: "mail",
     read,
@@ -176,15 +180,23 @@ const Server = ({ settings, read }: { settings: Settings; read: Read<Settings> }
       const { password_typed, ...rest } = changes;
       // Only what was changed, so that nothing set through the API is written over.
       const body: Record<string, unknown> = { ...rest };
+      const all = { ...fieldsOf(settings), ...changes };
       if (password_typed === true) {
-        if (password.value === "" || password.on !== version) {
-          const title = password.value === "" ? text.passwordAgain : text.passwordMoved;
+        // The version too: after a try that was too late, `settings` is not what is there.
+        const title =
+          password.value === ""
+            ? text.passwordAgain
+            : password.on !== version
+              ? text.passwordMoved
+              : password.beside !== besideIt(all)
+                ? text.passwordElsewhere
+                : undefined;
+        if (title !== undefined) {
           forget();
           throw new ProblemError({ code: "value_missing", title, detail: "", field: "password" });
         }
         body["password"] = password.value;
       }
-      const all = { ...fieldsOf(settings), ...changes };
       if (settings.server === null) {
         body["host"] = all.host;
         body["sender"] = all.sender;
@@ -275,7 +287,7 @@ const Server = ({ settings, read }: { settings: Settings; read: Read<Settings> }
             help={help}
             value={password.value}
             onChange={(value) => {
-              setPassword({ value, on: read.version });
+              setPassword({ value, on: read.version, beside: besideIt(values) });
               mark.onChange(value !== "");
             }}
             autoComplete="new-password"

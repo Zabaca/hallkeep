@@ -6,6 +6,7 @@ import { expect, type Hallkeep, test } from "./hallkeep.ts";
 
 const AGAIN = "Sign in again, and come back here";
 const PASSWORD = "a password for the mail server";
+const ELSEWHERE = "Type the password again: the server or the login beside it is another now.";
 
 /**
  * Answers the next changes as the API does when the sign-in is not fresh enough for them, and says
@@ -107,11 +108,12 @@ test("the mail server's form is there after signing in again, but for the passwo
   await mail.host(page).fill("smtp.example.com");
   await mail.sender(page).fill("login@example.com");
   await mail.login(page).fill("hallkeep");
-  await mail.password(page).fill(PASSWORD);
   await mail.from(page).fill("Northwind Dental");
   await page.getByText("Advanced").click();
   await mail.security(page).selectOption("starttls");
   await mail.port(page).fill("2525");
+  // Last: it is for the server that stands beside it then.
+  await mail.password(page).fill(PASSWORD);
   const refused = await refuse(page, "PATCH", "/mail");
   await save(page);
   await expect(beside(page)).toContainText("You come back to this page.");
@@ -203,6 +205,38 @@ test("two admins at the mail form lose nothing, and a password goes to no other 
   await expect(mail.host(page)).toHaveValue("mail.example.com");
   const is = await ask<{ server: { host: string } }>(page, hallkeep, "GET", "/mail");
   expect(is.server.host).toBe("mail.example.com");
+});
+
+test("a password goes to no other server when theirs is taken", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  await withServer(page, hallkeep);
+  await mail.host(page).fill("smtp.b.example.com");
+  await mail.password(page).fill("password of b");
+  await refuse(page, "PATCH", "/mail");
+  await save(page);
+  await page.getByRole("button", { name: AGAIN }).waitFor();
+  await meanwhile(page, hallkeep, { host: "smtp.c.example.com", password: "password of c" });
+  const bodies = sent(page);
+  await signInAndBack(page);
+  await mail.password(page).fill("password of b");
+  await save(page);
+  await page.getByRole("button", { name: "Use theirs" }).click();
+  await expect(mail.host(page)).toHaveValue("smtp.c.example.com");
+  expect(bodies).toEqual([]);
+  await save(page);
+  await expect(beside(page)).toContainText(ELSEWHERE);
+  await expect(mail.password(page)).toHaveValue("");
+
+  // Nor to one that is written over it by hand afterwards.
+  await mail.password(page).fill("password of c");
+  await mail.host(page).fill("smtp.d.example.com");
+  await save(page);
+  await expect(beside(page)).toContainText(ELSEWHERE);
+  await expect(mail.password(page)).toHaveValue("");
+  expect(bodies).toEqual([]);
 });
 
 test("a test address is there after signing in again", async ({ hallkeep, device: _, page }) => {
