@@ -349,6 +349,7 @@ fn what_an_app_wants_back_is_not_printed() {
     for sent in [Sent::Redirect { query: &query }, post] {
         let shown = format!("{sent:?} {:?}", Asked::read(sent).unwrap());
         assert!(shown.contains(WIKI), "{shown}");
+        assert!(shown.starts_with("Redirect(..)") || shown.starts_with("Post(..)"));
         let request = taken(sent, &app).unwrap();
         assert_eq!(request.relay_state.as_deref(), Some("hidden"));
         let shown = format!("{shown} {request:?}");
