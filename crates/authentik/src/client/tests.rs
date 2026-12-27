@@ -263,7 +263,7 @@ async fn a_server_that_never_ends_is_left() {
     // One answer without an end, and none of it is kept.
     let endless = empty_but(|path, _| {
         let without_end = futures_util::stream::repeat_with(|| {
-            Ok::<_, std::io::Error>(Bytes::from_static(&[b'['; 4096]))
+            Ok::<_, std::io::Error>(Bytes::from_static(&[b'['; 4000]))
         });
         (path == "core/groups/").then(|| Body::from_stream(without_end).into_response())
     });

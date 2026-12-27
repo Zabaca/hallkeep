@@ -2,6 +2,7 @@
 
 # What decides who gets in. A survivor elsewhere is not worth holding a change for.
 examine_globs = [
+    "crates/authentik/**",
     # Only this of the console: it says where someone is sent after signing in.
     "crates/console/src/signing_in.rs",
     "crates/core/**",

@@ -310,6 +310,9 @@ fn flows_as_every_authentik_has_them_close_nothing() {
     // Whether a password and a second step are asked for is worked out by code from the beginning.
     let by_code = json!({ "policy": id(1) });
     theirs.bindings = vec![binding(1, 6002, &by_code), binding(2, 6003, &by_code)];
+    assert_eq!(judged(&theirs).gates, []);
+    // Whoever is not signed in yet: that is everybody who comes to sign in.
+    theirs.flows[0].authentication = "require_unauthenticated".to_owned();
     let moving = judged(&theirs);
     assert_eq!(moving.gates, []);
     assert_eq!(who(&moving, "app0"), [1, 2, 3, 4]);

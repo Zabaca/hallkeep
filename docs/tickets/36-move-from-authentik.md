@@ -39,3 +39,37 @@ A real authentik in a container with 200 people, nested groups, 12 apps and the 
 - A sign-in flow that can turn people away closes the apps behind it. It is named once, and whoever imports can say yes to that one flow by name; there is no general way to pass over it. An agent's yes waits for a person.
 - Access goes to the groups below, and nobody is put into the groups above. The report says it.
 - What cannot be read for certain comes out for nobody, with its cause.
+
+### Result of 36a
+
+Built 2026-12-27: `crates/authentik`, with nothing that calls it yet, and `scripts/test-authentik`.
+
+| | |
+|---|---|
+| `Authentik::read(yes)` | Everything there as a `Moving`: people, groups, apps, the flows that close apps (`gates`), and what is left, each with its reason and what to do (`left`). `yes` are the flows somebody said yes to, by name. A name that closes nothing is an error |
+| `Authentik::says(moving)` | What authentik says for each person and app. It takes a superuser's token, since anybody else is answered about themselves without a word |
+| `Moving::against(said)` | Each difference. `GetsIn` must never be there, `Announced` is in the report |
+| `Moving::file(organization)` | The file of ticket 16, the secrets it names apart from it, and the apps that no file can set |
+
+**Decided here**
+
+- *Disabled people do not come.* Only an operator can disable somebody here, for all organizations at once, and a member who is not disabled gets in. They are named in the report.
+- *A token has to see everything.* Its rights are read first: each of `RIGHTS` for all objects, or a superuser. 2026.8 counts all apps for everybody and gives them only to a superuser, so there it takes one. The refusal says which rights are missing and how to make such a token.
+- *Releases:* 2026.11, and 2026.8 from 2026.8.7 on. Every other is refused by name.
+- *Groups:* access for a group is given to each group below it too. What differs from authentik is an app that is given to the upper group later: it does not reach those below, and the report says so at each of them.
+- *Access that ends by itself* is for nobody. It was never seen for real, since making one takes their paid licence, so the test is a made-up answer.
+- *What is new is not understood:* a field that this version does not know, at an app, a binding, a flow or a stage, closes what it belongs to.
+- *It has an end:* 16 MiB for an answer, 256 MiB for all, 50,000 of a kind, 500,000 pairs, 30 s for an answer and 30 minutes for the whole, and a number of steps for working it out. No answer is repeated in an error.
+
+**What a real one taught.** A binding of a flow is listed by another of its two ids than one of an app. The first version looked for one, and an app whose flow turned everybody away was open; only the real authentik showed it. Now either counts, and a flow that says it has policies while none is found is an error.
+
+**What the rest of 36 has to do**
+
+- Keep each app's client id and the id it knows a person by (`App::known_by`, `Person::known_as`). A file can set neither, and without them people get a second account.
+- Make the people members first, since a file gives access only to members. Whoever shares an address is not in the file.
+- Take the secrets from `File::secrets`. They are empty unless the token may change OAuth2 providers, and that is named.
+- SAML apps, links and apps connected by something else are in no file.
+- An agent's yes to a flow waits for a person, like any widening of access: `Gate::let_past` and `App::let_past` say which there were.
+- Password hashes and the database: the next piece. Nothing of them goes into a log or a report.
+
+Not read: requests for access that wait there, passkeys, and who is signed in.
