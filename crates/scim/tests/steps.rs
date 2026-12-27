@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use common::*;
 use hallkeep_scim::{
-    Answer, Closing, ExternalIds, Fault, Field, FindsByAddress, Listing, Method, NotSent, Person,
-    Request, Sends, Step, Unclear, Ways,
+    Answer, Changes, Closing, ExternalIds, Fault, Field, FindsByAddress, Listing, Method, NotSent,
+    Person, Request, Sends, Step, Unclear, Ways,
 };
 use serde_json::{Value, json};
 
@@ -306,4 +306,43 @@ async fn an_account_without_an_id_is_counted_whatever_the_app_counts() {
     app.read_on(&Page, &mut listing, NOW).await.unwrap();
     assert!(!listing.is_whole());
     assert!(app.preview(&[], &listing).unwrap().unread > 0);
+}
+
+/// Some apps put the name that they are sent in the place of the whole one, so it is sent whole, and only
+/// when it is about the name.
+#[tokio::test]
+async fn a_name_is_sent_only_when_it_changes() {
+    struct Sees<'a>(&'a StandIn, std::sync::Mutex<Vec<Value>>);
+    impl Sends for Sees<'_> {
+        async fn send(&self, request: Request) -> Result<Answer, NotSent> {
+            if let Some(body) = &request.body {
+                let body: Value = serde_json::from_str(body).unwrap();
+                let value = body["Operations"][0]["value"].clone();
+                self.1.lock().unwrap().push(value);
+            }
+            self.0.send(request).await
+        }
+    }
+    let quirks = Quirks {
+        patches: Some(Changes::PatchTogether),
+        ..STRICT
+    };
+    let ways = Ways {
+        changes: Changes::PatchTogether,
+        ..Ways::default()
+    };
+    let peer = StandIn::new(quirks);
+    let mut robin = has(ROBIN, "Robin Vega");
+    let sees = Sees(&peer, std::sync::Mutex::default());
+    let app = app(&peer, &ways, Closing::Deactivate);
+    let there = with(account("old@example.com", "Robin Vega"), ours(&robin));
+    let name = json!({ "formatted": "Robin Vega", "givenName": "Robin", "familyName": "Vega", "middleName": "J" });
+    peer.put_there(with(there, json!({ "name": name }))).await;
+    job(&app, &sees, &robin).await.unwrap();
+    robin.should = has(ROBIN, "Robin Roy").should;
+    job(&app, &sees, &robin).await.unwrap();
+    let sent = sees.1.into_inner().unwrap();
+    assert_eq!(sent[0].get("name"), None);
+    assert_eq!(sent[1]["name"]["middleName"], "J");
+    assert_eq!(sent[1]["name"]["familyName"], "Roy");
 }

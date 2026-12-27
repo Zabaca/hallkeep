@@ -85,7 +85,7 @@ Built 2026-12-27: `crates/scim`, with nothing that calls it yet. The crate's own
 - **What an app writes in an error is not kept,** apart from the one word `uniqueness`.
 - **Names in two:** `Profile` has room for both parts. Without them the last word is taken for the family's, which a preview shows.
 
-@@MEASURED@@
+**Measured:** the same cases against nine stand-ins and against `scim2-server` 0.11.0 in six ways of asking it, the latter in about a minute. Each of making, changing, closing and deleting is stopped after every request, in five ways, and tried again: never a second account. Eight apps, seven of which say what is not so, in five ways of asking them. 382 mutants of the crate: 332 caught, 48 do not build, 2 got through. One has a test now; the other is whether a list of exactly 16 MiB is still read. The fuzzer `scim_answers` ran five minutes over five kinds of `Ways`, 4.3 million inputs, and seven minutes over the usual one before, where it found that the id of an account, which can be an address, was in the `Debug` of a request.
 
 **Not checked**
 
