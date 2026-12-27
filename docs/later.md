@@ -22,6 +22,7 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | The answer to an agent names whoever applied the file, also when a part was undone and somebody else did it again by hand. An agent that plans the same file again before the answer ends its own request without "done" | Reads wrong; nothing is done or left undone by it | PR 41 |
 | `is_allowed` is there twice in the store's `approvals.rs`, and `Gravest` has no word for a new SAML key that signs | Nothing yet. The word is due with 32e | PR 41 |
 | `what_members_have` in the database is called by a test only | Nothing. The next migration in `store` drops it, with the comparison | PR 121 |
+| An account that is handed to somebody else inside the app, with only its password or its display name changed, still carries the address of whoever had it | Provisioning takes it for theirs, since nothing in it says otherwise | 33 |
 | A move from authentik with thousands of people and several apps open to "everybody but" some gets no file, since it would pass the 1 MiB that a plan reads | Those apps have to be given to a group in authentik first. The refusal says so | 36a |
 | Apps with SAML, LDAP and proxies were not opened through authentik's own pages in the comparison with it, only OpenID Connect | A difference there would be found by whoever moves | 36a |
 | `kım` and `kim` count as two people's names at an app with SAML, but are one in an app that compares in capitals | In all of Unicode the only such letter. An admin who gives both can meet it | PR 116 |
