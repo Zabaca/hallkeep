@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use futures_util::future::join_all;
 use reqwest::{Client, Method};
 use serde_json::{Value, json};
 
@@ -329,21 +330,29 @@ impl Authentik {
         token["key"].as_str().unwrap().to_owned()
     }
 
-    /// Whether an app that nothing is bound to is open to everybody. Waits until it holds, for this person
-    /// and this app.
-    pub async fn open_without_bindings(&self, open: bool, app: &str, person: i64) {
+    /// Whether an app that nothing is bound to is open to everybody.
+    pub async fn open_without_bindings(&self, open: bool) {
         let mut flags = self.get("admin/settings/").await["flags"].clone();
         flags["core_default_app_access"] = json!(open);
         let request = self.request(Method::PATCH, "admin/settings/");
         let set = request.json(&json!({ "flags": flags })).send().await;
         assert!(set.unwrap().status().is_success());
-        for _ in 0..120 {
-            if self.says(app, person).await == open {
+    }
+
+    /// Waits until it says so of somebody and an app. After a setting changed, one of its processes still
+    /// answers by the old one for some seconds while another has the new one, so all have to agree a while.
+    pub async fn settles_on(&self, says: bool, app: &str, person: i64) {
+        let mut agreed = 0;
+        for _ in 0..180 {
+            let answers = join_all((0..8).map(|_| self.says(app, person))).await;
+            let all = answers.iter().all(|answer| *answer == says);
+            agreed = if all { agreed + 1 } else { 0 };
+            if agreed == 30 {
                 return;
             }
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
-        panic!("the setting does not hold after two minutes");
+        panic!("the setting does not hold after three minutes");
     }
 
     pub async fn remove_brands(&self) {

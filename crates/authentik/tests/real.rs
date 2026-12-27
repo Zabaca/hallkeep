@@ -209,9 +209,8 @@ async fn a_setting_closes_what_is_given_to_nobody(
     for app in open {
         assert!(!who(before, app).is_empty());
     }
-    authentik
-        .open_without_bindings(false, "handbook", person)
-        .await;
+    authentik.open_without_bindings(false).await;
+    authentik.settles_on(false, "handbook", person).await;
     let moving = reader.read(&[]).await.unwrap();
     for app in &APPS {
         if open.contains(&app.name) {
@@ -226,9 +225,7 @@ async fn a_setting_closes_what_is_given_to_nobody(
     }
     let differences = moving.against(&said);
     assert!(differences.iter().all(|one| one.is == Differs::Announced));
-    authentik
-        .open_without_bindings(true, "handbook", person)
-        .await;
+    authentik.open_without_bindings(true).await;
 }
 
 /// Whoever is not in this group is not signed in any more, so no app behind it is as it was.
