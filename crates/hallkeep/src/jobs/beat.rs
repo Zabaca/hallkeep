@@ -5,13 +5,15 @@
 //! what is found out:
 //!
 //! - Once a second, at moments that are set beforehand, the same number is taken, whatever has ended since.
+//!   Letters that failed before have places of their own ([`Places`]), and so have all other letters.
 //! - What came of a letter is written down at the second moment after it was taken, together with all that
 //!   were taken with it.
 //! - Where nobody has the address, the same is looked up, sealed, written down and put into a letter, which
 //!   is thrown away then.
 //!
 //! What still tells: a mail server that takes longer than two seconds with so many letters at once that
-//! none are taken any more, and one that takes none, since those letters are tried again. A letter for
+//! none are taken any more, and one that turns letters away, since those are tried again: they wait for each other, and one for nobody is
+//! not among them. A new letter never waits for them. A letter for
 //! nobody makes no connection to the mail server. Somebody could have it turn Hallkeep away by asking for
 //! thousands of addresses that are not there.
 
@@ -24,7 +26,7 @@ use time::OffsetDateTime;
 use tokio::task::{Id, JoinError, JoinSet};
 use tokio::time::{MissedTickBehavior, interval, timeout};
 
-use super::{LONGEST, NotDone, Told, With, can_work, codes, ended, recovery, say_failed};
+use super::{LONGEST, NotDone, Places, Told, With, can_work, codes, ended, recovery, say_failed};
 
 const BEAT: Duration = Duration::from_secs(1);
 /// How many moments after it was taken it is written down what came of a letter.
@@ -46,8 +48,7 @@ impl From<Result<(), NotDone>> for Sent {
 
 pub struct Letters {
     with: Arc<With>,
-    /// How many are under way at once when the mail server takes no longer than two seconds.
-    at_once: usize,
+    places: Places,
     beat: u64,
     tasks: JoinSet<Sent>,
     /// Each with the moment at which it was taken.
@@ -60,10 +61,10 @@ pub struct Letters {
 }
 
 impl Letters {
-    pub fn new(with: Arc<With>, at_once: usize) -> Self {
+    pub fn new(with: Arc<With>, places: Places) -> Self {
         Self {
             with,
-            at_once,
+            places,
             beat: 0,
             tasks: JoinSet::new(),
             under_way: HashMap::new(),
@@ -108,14 +109,12 @@ impl Letters {
             .under_way
             .values()
             .filter(|(_, taken)| *taken <= long_ago);
-        if are_late.count() >= self.at_once || !can_work(&self.with) {
+        if are_late.count() >= self.places.by_clock || !can_work(&self.with) {
             return;
         }
-        let most = self.at_once / 2;
-        let taken = self
-            .with
-            .store
-            .take_letters(most, OffsetDateTime::now_utc());
+        let (new, again) = self.places.at(self.beat);
+        let now = OffsetDateTime::now_utc();
+        let taken = self.with.store.take_letters(new, again, now);
         let taken = taken.await.unwrap_or_else(|error| {
             tracing::error!(code = error.code(), "{error}");
             Vec::new()
@@ -179,7 +178,7 @@ impl Letters {
         }
         // Once more at the next moment, or each of them would be sent a second letter in two minutes. But
         // not for ever.
-        if written.is_ok() || self.writing.0.len() > 4 * self.at_once {
+        if written.is_ok() || self.writing.0.len() > 4 * self.places.by_clock {
             self.writing = Default::default();
         }
     }

@@ -112,6 +112,7 @@ mod tests {
                 kind: String::new(),
                 share: String::new(),
                 is_failing: false,
+                is_our_mail: false,
             },
         }
     }

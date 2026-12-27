@@ -156,6 +156,8 @@ pub struct Line {
     pub share: String,
     /// Whether the place was silent the last time.
     pub is_failing: bool,
+    /// Whether it sends letters through the mail server of the installation, which takes only so many at once.
+    pub is_our_mail: bool,
 }
 
 /// A line in which something can be done now, and since when.
@@ -169,8 +171,10 @@ pub struct WaitingLine {
 }
 
 /// What one copy of the program has under way, whose turn it was when, and who was slow.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Doing {
+    /// How many letters go through the mail server of the installation at once, whoever they are from.
+    most_letters: usize,
     /// Each with when it was begun.
     lines: Vec<(Line, OffsetDateTime)>,
     /// For each share, the number of the turn in which it last got a place.
@@ -181,7 +185,23 @@ pub struct Doing {
     slow: BTreeMap<String, OffsetDateTime>,
 }
 
+impl Default for Doing {
+    fn default() -> Self {
+        Self::with_letters(usize::MAX)
+    }
+}
+
 impl Doing {
+    pub fn with_letters(most_letters: usize) -> Self {
+        Self {
+            most_letters,
+            lines: Vec::new(),
+            turns: BTreeMap::new(),
+            turn: 0,
+            slow: BTreeMap::new(),
+        }
+    }
+
     pub fn begins(&mut self, line: &Line, now: OffsetDateTime) {
         self.turn = self.turn.saturating_add(1);
         self.turns.insert(line.share.clone(), self.turn);
@@ -263,7 +283,10 @@ pub fn share_out<'a>(
     let free = waiting.iter();
     let free = free.map(|one| (one, turn(one), numbers.of(&one.line)));
     let mut free: Vec<(&WaitingLine, Option<u64>, Place)> = free.collect();
-    let mut held = Held::default();
+    let mut held = Held {
+        most_letters: doing.most_letters,
+        ..Held::default()
+    };
     for (line, _) in &doing.lines {
         held.add(&numbers.of(line));
     }
@@ -298,6 +321,7 @@ pub fn share_out<'a>(
 struct Place {
     is_slow: bool,
     is_failing: bool,
+    is_our_mail: bool,
     /// Of its kind among those who are as quick.
     kind: usize,
     share: usize,
@@ -322,6 +346,7 @@ impl<'a> Numbers<'a> {
         Place {
             is_slow,
             is_failing: line.is_failing,
+            is_our_mail: line.is_our_mail,
             kind: number(&mut self.kinds, (&line.kind, is_slow)),
             share: number(&mut self.shares, &line.share),
             own: number(&mut self.lines, &line.name),
@@ -354,6 +379,8 @@ struct Held {
     quick: usize,
     slow: usize,
     failing: usize,
+    letters: usize,
+    most_letters: usize,
     kinds: Counts,
     shares: Counts,
     lines: Counts,
@@ -364,6 +391,7 @@ impl Held {
         self.quick += usize::from(!place.is_slow);
         self.slow += usize::from(place.is_slow);
         self.failing += usize::from(place.is_failing);
+        self.letters += usize::from(place.is_our_mail);
         self.kinds.add(place.kind);
         self.shares.add(place.share);
         self.lines.add(place.own);
@@ -392,6 +420,7 @@ impl Held {
             && share < EACH_SHARE
             && own < each_line
             && (!place.is_failing || self.failing < FAILING)
+            && (!place.is_our_mail || self.letters < self.most_letters)
     }
 }
 
@@ -511,12 +540,14 @@ pub trait Jobs: Storage {
     ) -> impl Future<Output = Result<Vec<Job>, Self::Error>> + Send;
 
     /// The same for the letters that anybody can ask for, which [`Jobs::take_jobs`] leaves alone: so many
-    /// at most. What was never tried goes first, and only what that leaves is for those that failed before,
-    /// since one to an address that nobody has never fails. Of those that wait it is one from each network
+    /// that were never tried, and so many that failed before. Those get the places that the new ones leave
+    /// too, but never the other way round: one to an address that nobody has never fails, so a new one that
+    /// went sooner or later by what failed would say who is known. Of those that wait it is one from each network
     /// or person in turn, and whoever had theirs goes behind all that did not.
     fn take_letters(
         &self,
-        most: usize,
+        new: usize,
+        again: usize,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Vec<Job>, Self::Error>> + Send;
 
@@ -580,6 +611,7 @@ mod tests {
             kind: kind.to_owned(),
             share: format!("{kind} {owner}"),
             is_failing: false,
+            is_our_mail: false,
         }
     }
 
@@ -704,6 +736,32 @@ mod tests {
             assert!(places(&taken, |line| line.kind == kind) >= QUICK_ONES / 3);
         }
         assert!(share_out(&[], &nothing()).is_empty());
+    }
+
+    /// Whoever they are from and however slow they are. All other work goes on.
+    #[test]
+    fn letters_take_no_more_places_than_they_have() {
+        let ours = |kind, owner| Line {
+            is_our_mail: true,
+            ..line(kind, owner, 0)
+        };
+        let mut waiting: Vec<_> = (0..40).map(|owner| waits(ours("mail", owner), 0)).collect();
+        waiting.extend((0..40).map(|owner| waits(ours("admins", owner), 0)));
+        waiting.extend((0..40).map(|owner| waits(line("tell", owner, 0), 0)));
+        waiting.extend((0..40).map(|owner| waits(line("own mail", owner, 0), 0)));
+        let mut doing = Doing::with_letters(10);
+        for (now, expected) in [(NOW, 10), (NOW + QUICK, 0)] {
+            let taken = super::share_out(&waiting, &doing, now);
+            assert_eq!(places(&taken, |line| line.is_our_mail), expected);
+            assert!(places(&taken, |line| line.kind == "tell") >= 20);
+            assert!(places(&taken, |line| line.kind == "own mail") >= 20);
+            for (line, places) in taken {
+                // Only the letters go on.
+                for _ in 0..if line.is_our_mail { places } else { 0 } {
+                    doing.begins(line, now);
+                }
+            }
+        }
     }
 
     #[test]
@@ -845,6 +903,7 @@ mod tests {
             kind: "send_mail".to_owned(),
             share: "send_mail ".to_owned(),
             is_failing: false,
+            is_our_mail: false,
         };
         let mut doing = nothing();
         doing.begins(&own, NOW);
