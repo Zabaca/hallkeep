@@ -1057,6 +1057,9 @@ async fn how_somebody_signed_in_there_is_told_as_their_word() {
         .map(|one| one.as_they_say())
         .collect();
     assert_eq!(methods, ["pwd", "mfa"]);
+    fake.claims["amr"] = json!(vec!["pwd"; 20_000]);
+    let said = fake.signs_in(&Fake::login(), nothing()).await.unwrap();
+    assert_eq!(said.how().methods.len(), 20);
 }
 
 /// Lie 20.

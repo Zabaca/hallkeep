@@ -212,11 +212,31 @@ async fn keys_are_asked_for_again_when_they_are_old_or_not_known() {
         assert_eq!(keys(&fake), asked, "{what}");
     }
 
-    // Whoever makes up names of keys does not have us ask for each.
+    // A new one can also go by the name of the old one, or by none.
+    for kid in [json!("first"), json!(null)] {
+        let mut fake = Fake::honest();
+        let mut trip = fake.sets_off(&login, nothing()).await.unwrap();
+        fake.keys["keys"] = json!([shown(&A_STRANGERS, "first")]);
+        fake.keys["keys"][0]["kid"] = kid.clone();
+        fake.header["kid"] = kid.clone();
+        fake.signs = Signs::BY_A_STRANGER;
+        let returned = Returned::read(&trip.query()).unwrap();
+        let back = trip
+            .begun
+            .back(returned, &login, &trip.server, *BROWSER, NOW)
+            .unwrap();
+        let said = back.finish(&fake, &mut trip.server, NOW).await;
+        assert_eq!(said.err(), None, "{kid}");
+        assert_eq!(keys(&fake), 2, "{kid}");
+    }
+
+    // Whoever makes up names of keys, or signatures, does not have us ask for each.
     let mut fake = Fake::honest();
-    fake.header["kid"] = json!("made up");
+    fake.signs = Signs::BY_A_STRANGER;
     let mut server = login.look_up(&fake, NOW).await.unwrap();
     for (later, asked) in [(0, 2), (1, 2), (59, 2), (60, 3), (61, 3)] {
+        let by_name = later % 2 == 0;
+        fake.header["kid"] = json!(if by_name { "made up" } else { "first" });
         let trip = fake.goes(&login, server.clone(), nothing()).unwrap();
         let returned = Returned::read(&trip.query()).unwrap();
         let back = trip

@@ -6,7 +6,7 @@ use serde_json::Value;
 use time::OffsetDateTime;
 
 use crate::json::Object;
-use crate::said::{How, LONGEST_SUBJECT, Outsider, claimed};
+use crate::said::{How, LONGEST_SUBJECT, MOST_METHODS, Outsider, claimed};
 use crate::{Begun, CLOCKS_APART, Fault, Login};
 
 /// Who it was, when and how they signed in there, if all of it is right. The signature was checked.
@@ -57,6 +57,7 @@ pub(crate) fn judge(
         methods: methods
             .filter_map(Value::as_str)
             .filter_map(claimed)
+            .take(MOST_METHODS)
             .collect(),
     };
     let who = Outsider {

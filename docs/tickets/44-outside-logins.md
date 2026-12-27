@@ -18,9 +18,10 @@
 
 **Rules from 44a:**
 
-- Anybody has an account at GitHub, at Google, and at Microsoft for personal accounts (tenant `9188040d-6c67-4c5b-b112-36a304b66dad`). Unless a claim is named that everybody must have, the console says before such a login is saved that anybody can sign in there.
+- Anybody has an account at GitHub, and at Google unless a domain is named. The console says so before such a login is saved. Microsoft's addresses for everybody are refused, the one for private accounts too.
+- A claim that everybody must have is one that only the other server's admin sets, and the page says so. Those that people write themselves, or that every token has, are refused; of one that a server made up, Hallkeep cannot know.
 - `outgoing.rs` sends a `User-Agent`: GitHub's API answers nobody without.
-- The `Server` that `Back::finish` changed is kept in place of the one before.
+- The `Server` that `Back::finish` changed is kept in place of the one before, also after a fault.
 - A sign-in counts for the organization whose login has the return address in `Said::came_back_to`. One person is the same `Outsider` in every organization that uses Google.
 - `Browser::of` takes the text of the cookie. `KeptFor` in `keys` gives only a hash of it today, also of one that it just made.
 
@@ -67,7 +68,7 @@ Built 2026-12-27: `crates/outside`, with nothing that calls it yet. Its page (`s
 - **`azp` of another app is refused**, also when the token is for us alone. Several apps are taken when `azp` is us: Zitadel writes its tokens so.
 - **An ID token of another `typ` than `JWT` is refused**, so that no access token or word about signing out passes for one.
 - **Any one claim can be made a condition** (`OnlyWith`), of which `hd` at Google is one. It counts only in the signed token, as text.
-- **A key that nobody knows is asked for at once, and then at most once a minute.** Keycloak makes a key when it first signs with it, which is just after the login was looked up, so the first sign-in of an admin who tries it would have failed.
+- **When no known key signed a token, the keys are asked for again at once, and then at most once a minute.** A new key can have a new name, the old one's or none. Keycloak makes a key when it first signs with it, which is just after the login was looked up, so the first sign-in of an admin who tries it would have failed.
 - **The clocks may be a minute apart.** So `auth_time` may be a minute older than was asked for. How long before the sign-in a token says it was made is not looked at: Microsoft's published tokens are dated five minutes back, and the nonce ties a token to its sign-in.
 - **Google and GitHub are taken by name alone** (`KnownByName`), not as just another issuer: who somebody is there would otherwise be known in two ways.
 - **What nobody sees** is left out of a name or an address, by `core`'s rule for names, and refuses a subject.

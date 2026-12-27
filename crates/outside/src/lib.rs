@@ -34,6 +34,8 @@
 //! # What whoever uses it has to hold
 //!
 //! - **What is kept is taken out as it is looked up,** in one statement, so that it counts once.
+//! - **The [`Server`] that [`Back::finish`] was given is kept afterwards, also when it gives a fault.** It knows
+//!   when it was last asked for its keys, or whoever makes up tokens has it asked each time.
 //! - **Each login has a return address of its own,** and the login that is given to [`Begun::back`] is the one
 //!   whose address the browser came to. Where a server does not say who it is ([`Told::names_itself`]), nothing
 //!   else tells it from another.
@@ -72,7 +74,7 @@ pub use login::{
     Told,
 };
 pub use said::{
-    Claimed, Claims, How, LONGEST_CLAIM, LONGEST_SUBJECT, MOST_ADDRESSES, Outsider, Said,
-    TheirAddress,
+    Claimed, Claims, How, LONGEST_CLAIM, LONGEST_SUBJECT, MOST_ADDRESSES, MOST_METHODS, Outsider,
+    Said, TheirAddress,
 };
 pub use sending::{Answer, LONGEST_ANSWER, Method, NotSent, Request, Secret, Sends};

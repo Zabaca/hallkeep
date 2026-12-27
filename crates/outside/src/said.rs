@@ -18,6 +18,9 @@ pub const LONGEST_CLAIM: usize = 320;
 /// The most addresses that are kept of somebody.
 pub const MOST_ADDRESSES: usize = 100;
 
+/// The most ways in which they signed in there (`amr`) that are kept. Nobody uses so many at once.
+pub const MOST_METHODS: usize = 20;
+
 /// Who somebody is at an outside login: its issuer and its own id for them. **This and nothing else is what
 /// somebody is known again by.** Both are compared letter for letter.
 ///

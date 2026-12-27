@@ -255,3 +255,80 @@ async fn a_server_that_is_another_issuer_is_shown_by_the_name_it_gives() {
         .unwrap_err();
     assert_eq!((why.fault, why.names.is_none()), (Fault::CannotDo, true));
 }
+
+/// Anybody can write the one kind there themselves, and every token of that server has the other.
+#[test]
+fn a_condition_that_strangers_meet_is_refused() {
+    for claim in [
+        "email",
+        "email_verified",
+        "name",
+        "given_name",
+        "nickname",
+        "preferred_username",
+        "picture",
+        "profile",
+        "website",
+        "phone_number",
+        "address",
+        "zoneinfo",
+        "locale",
+        "updated_at",
+        "iss",
+        "aud",
+        "azp",
+        "sub",
+        "exp",
+        "iat",
+        "nonce",
+        "acr",
+        "amr",
+        "sid",
+        "ver",
+    ] {
+        let only = OnlyWith {
+            claim: claim.to_owned(),
+            is: "northwind".to_owned(),
+        };
+        let fault = set_up(at(ISSUER, Some(only)), US, OUR_SECRET).err();
+        assert_eq!(fault, Some(Fault::UnfitClaim), "{claim}");
+    }
+    for claim in ["hd", "tid", "company", "https://example.com/company"] {
+        let only = OnlyWith {
+            claim: claim.to_owned(),
+            is: "northwind".to_owned(),
+        };
+        let fault = set_up(at(ISSUER, Some(only)), US, OUR_SECRET).err();
+        assert_eq!(fault, None, "{claim}");
+    }
+}
+
+#[test]
+fn an_address_of_microsofts_for_everybody_is_refused() {
+    for shared in [
+        "common/v2.0",
+        "organizations/v2.0",
+        "consumers/v2.0",
+        "Common/v2.0/",
+        "/common",
+        "9188040d-6c67-4c5b-b112-36a304b66dad/v2.0",
+        "9188040D-6C67-4C5B-B112-36A304B66DAD/v2.0/",
+    ] {
+        let issuer = format!("https://login.microsoftonline.com/{shared}");
+        let fault = set_up(at(&issuer, None), US, OUR_SECRET).err();
+        assert_eq!(fault, Some(Fault::SharedAddress), "{shared}");
+    }
+    for own in [
+        "https://sts.windows.net/9188040d-6c67-4c5b-b112-36a304b66dad/",
+        "https://LOGIN.microsoftonline.com/common",
+    ] {
+        let fault = set_up(at(own, None), US, OUR_SECRET).err();
+        assert_eq!(fault, Some(Fault::SharedAddress), "{own}");
+    }
+    for fits in [
+        "https://login.microsoftonline.com/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d09/v2.0",
+        "https://login.example.com/common",
+    ] {
+        assert_eq!(set_up(at(fits, None), US, OUR_SECRET).err(), None, "{fits}");
+    }
+}

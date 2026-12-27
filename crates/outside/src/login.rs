@@ -42,10 +42,72 @@ pub enum Kind {
 
 /// A claim that the signed token must have, with this text and nothing else, or nobody is signed in. It is
 /// for a server that has more people than the organization, as `hd` is at Google.
+///
+/// **It has to be one that only the admin of that server sets,** which Hallkeep cannot know of every claim.
+/// Refused are those that the standard gives to the person, who writes them there themselves, and those that
+/// speak of the token or of the sign-in, which everybody's has.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OnlyWith {
     pub claim: String,
     pub is: String,
+}
+
+/// The claims of the person (OpenID Connect Core, 5.1), and those of a token or a sign-in (2 and 3.3.2.11 there,
+/// RFC 7519, RFC 9068, and `ver` at Microsoft).
+const EVERYBODYS: [&str; 40] = [
+    "acr",
+    "address",
+    "amr",
+    "at_hash",
+    "aud",
+    "auth_time",
+    "azp",
+    "birthdate",
+    "c_hash",
+    "client_id",
+    "email",
+    "email_verified",
+    "exp",
+    "family_name",
+    "gender",
+    "given_name",
+    "iat",
+    "iss",
+    "jti",
+    "locale",
+    "middle_name",
+    "name",
+    "nbf",
+    "nickname",
+    "nonce",
+    "phone_number",
+    "phone_number_verified",
+    "picture",
+    "preferred_username",
+    "profile",
+    "s_hash",
+    "scope",
+    "sid",
+    "sub",
+    "token_type",
+    "typ",
+    "updated_at",
+    "ver",
+    "website",
+    "zoneinfo",
+];
+
+/// The tenant that all private accounts of Microsoft's are in. Its document names it like that of a company.
+const EVERY_PRIVATE_ACCOUNT: &str = "9188040d-6c67-4c5b-b112-36a304b66dad";
+
+/// Whether this is an address of Microsoft's for people of every company, or of none. The documents of the
+/// first two name an issuer that nobody has, and the third one's leads to [`EVERY_PRIVATE_ACCOUNT`].
+fn is_shared(issuer: &Url) -> bool {
+    let path = issuer.path().to_ascii_lowercase();
+    let first = path.split('/').find(|part| !part.is_empty());
+    let is_microsofts = issuer.host_str() == Some("login.microsoftonline.com");
+    path.contains(EVERY_PRIVATE_ACCOUNT)
+        || is_microsofts && matches!(first, Some("common" | "organizations" | "consumers"))
 }
 
 /// An outside login that is set up. It is made by [`Login::new`] alone, so what is in it was judged.
@@ -111,9 +173,10 @@ impl Login {
     ) -> Result<Self, Fault> {
         let only = match &kind {
             Kind::OpenId { issuer, only } => {
-                let fits = address(issuer).is_some_and(|issuer| issuer.query().is_none());
-                if !fits || issuer.ends_with(['?', '#']) {
-                    return Err(Fault::UnfitIssuer);
+                let read = address(issuer).filter(|read| read.query().is_none());
+                let read = read.ok_or(Fault::UnfitIssuer)?;
+                if is_shared(&read) {
+                    return Err(Fault::SharedAddress);
                 }
                 // Theirs are other steps, and who somebody is there would be known in two ways.
                 if [GOOGLE, GITHUB].contains(&issuer.trim_end_matches('/')) {
@@ -130,6 +193,7 @@ impl Login {
         let unfit = |only: &OnlyWith| {
             let is = &only.is;
             !is_plain(&only.claim)
+                || EVERYBODYS.contains(&only.claim.as_str())
                 || !(1..=LONGEST_SETTING).contains(&is.len())
                 || is.chars().any(char::is_control)
         };
@@ -258,7 +322,7 @@ pub struct Server {
     keys_at: Option<Url>,
     keys: Vec<Key>,
     keys_read_at: OffsetDateTime,
-    /// When it was last asked for a key that nobody knew.
+    /// When it was last asked for a key that was not known.
     asked_again_at: Option<OffsetDateTime>,
     algorithms: Vec<Algorithm>,
     pub(crate) secret_in: SecretIn,
@@ -266,7 +330,7 @@ pub struct Server {
     read_at: OffsetDateTime,
 }
 
-/// How long to wait before another key that nobody knows has a server asked for its keys again. The first one
+/// How long to wait before another token that no known key signed has a server asked for its keys again. The first one
 /// waits for nothing: Keycloak makes a key when it first signs with it, just after it was looked up.
 const ASKED_AGAIN_AFTER: Duration = Duration::minutes(1);
 
@@ -371,7 +435,7 @@ impl Server {
     }
 
     /// What a token says that one of this server's keys signed. The server is asked for its keys once more
-    /// when these are old, or when the token names another and nobody asked for one just now.
+    /// when these are old, or when none of them signed it and nobody asked for another just now.
     pub(crate) async fn signed(
         &mut self,
         token: &str,
@@ -383,7 +447,7 @@ impl Server {
             self.asked_again_at = Some(now);
         }
         let mut claims = signature::claims(token, &self.keys);
-        let is_unknown = matches!(claims, Err(NotSigned::UnknownKey));
+        let is_unknown = matches!(claims, Err(NotSigned::NoKey));
         let just_now = |at| counts(at, ASKED_AGAIN_AFTER, now);
         if is_unknown && !self.asked_again_at.is_some_and(just_now) {
             self.asked_again_at = Some(now);
@@ -391,7 +455,7 @@ impl Server {
             claims = signature::claims(token, &self.keys);
         }
         claims.map_err(|why| match why {
-            NotSigned::UnknownKey | NotSigned::Wrong => Fault::NotSigned,
+            NotSigned::NoKey | NotSigned::Wrong => Fault::NotSigned,
             NotSigned::Unreadable => Fault::Unreadable,
         })
     }

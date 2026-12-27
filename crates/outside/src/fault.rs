@@ -16,11 +16,11 @@ pub enum Fault {
     )]
     UnfitClient,
     #[error(
-        "The claim that everybody must have, or what it must say, is empty, too long, or has letters that nobody sees."
+        "The claim that everybody must have cannot be one that people write themselves or that every token has, such as email or aud. Name one that only the other server's admin sets, and what it must say."
     )]
     UnfitClaim,
     #[error(
-        "This address of Microsoft's is for the people of every company. Enter the one of your own: put your tenant's id where it says common or organizations."
+        "This address of Microsoft's is for everybody. Enter the one of your own company: put your tenant's id where it says common, organizations, consumers or 9188040d-6c67-4c5b-b112-36a304b66dad."
     )]
     SharedAddress,
     #[error(

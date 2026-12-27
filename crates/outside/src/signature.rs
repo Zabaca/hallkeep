@@ -32,8 +32,9 @@ impl fmt::Debug for Key {
 /// Why no claims came out of a token.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NotSigned {
-    /// It names a key that is not among these. That server may have a new one.
-    UnknownKey,
+    /// None of these keys signed it, by the name it gives or by its signature. That server may have a new one,
+    /// also under the name of an old one or under none.
+    NoKey,
     Wrong,
     /// One of these keys signed it, and what it says does not read.
     Unreadable,
@@ -129,7 +130,7 @@ pub(crate) fn claims(token: &str, keys: &[Key]) -> Result<Object, NotSigned> {
     let mut fit = keys.iter().filter(is_it);
     let key = match (fit.next(), fit.next()) {
         (Some(key), None) => key,
-        (None, _) => return Err(NotSigned::UnknownKey),
+        (None, _) => return Err(NotSigned::NoKey),
         // A server with several keys has to say which.
         (Some(_), Some(_)) => return Err(NotSigned::Wrong),
     };
@@ -142,6 +143,7 @@ pub(crate) fn claims(token: &str, keys: &[Key]) -> Result<Object, NotSigned> {
     read.map(|read| read.claims)
         .map_err(|error| match error.kind() {
             ErrorKind::Json(_) => NotSigned::Unreadable,
+            ErrorKind::InvalidSignature => NotSigned::NoKey,
             _ => NotSigned::Wrong,
         })
 }
