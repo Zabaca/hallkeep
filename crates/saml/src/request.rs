@@ -70,10 +70,6 @@ impl<'a> Asked<'a> {
                 request,
                 relay_state,
             } => {
-                // Base64 is a third longer, and may have line breaks.
-                if request.len() > LONGEST_REQUEST * 2 {
-                    return Err(Refusal::TooLong);
-                }
                 let unproven = library::read_post(request, LONGEST_REQUEST)?;
                 (unproven, relay_state.map(str::to_owned))
             }

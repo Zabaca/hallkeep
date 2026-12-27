@@ -416,10 +416,9 @@ fn nothing_long_is_read() {
     assert_eq!(why_query(&with(LONGEST_RELAY_STATE), &app), None);
     let too_long = Some(Refusal::RelayStateTooLong);
     assert_eq!(why_query(&with(LONGEST_RELAY_STATE + 1), &app), too_long);
-    assert_eq!(
-        why_query(&with(LONGEST_REQUEST), &app),
-        Some(Refusal::TooLong)
-    );
+    let all = LONGEST_REQUEST - with(0).len();
+    assert_eq!(why_query(&with(all), &app), too_long);
+    assert_eq!(why_query(&with(all + 1), &app), Some(Refusal::TooLong));
     let usual = form(&request(""));
     let relay_state = "a".repeat(LONGEST_RELAY_STATE + 1);
     let sent = Sent::Post {
@@ -438,7 +437,7 @@ fn nothing_long_is_read() {
             Some(Refusal::TooLong)
         );
     }
-    for large in [fits + 1, LONGEST_REQUEST * 2] {
+    for large in [fits + 1, LONGEST_REQUEST * 2, 32 * 1024 * 1024] {
         let form = form(&filled(large));
         let sent = Sent::Post {
             request: &form,

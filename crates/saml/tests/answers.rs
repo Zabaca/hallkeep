@@ -38,6 +38,11 @@ fn an_answer_says_for_whom_it_is_and_from_when_to_when() {
     assert_eq!(posted.address(), "https://wiki.example.com/query?a=b");
     let document = posted.document();
     assert_eq!(posted.field(), form(document));
+    // Whoever has the document signs in with it.
+    assert_eq!(
+        format!("{posted:?}"),
+        "Posted(https://wiki.example.com/query?a=b)"
+    );
     for attribute in ["Destination", "Recipient"] {
         assert_eq!(one(values(document, attribute)), posted.address());
     }
@@ -273,13 +278,22 @@ fn an_answer_that_says_two_things_is_not_made() {
         unfit.answers = Some(id);
         assert_eq!(refused(unfit), Some(Refusal::UnfitId));
     }
-    let much = "a".repeat(1024 * 1024);
-    let mut long = usual();
-    long.attributes = vec![Attribute {
-        name: "a",
-        values: vec![&much],
-    }];
-    assert_eq!(refused(long), Some(Refusal::TooMuchToSay));
+
+    let long = |length: usize| {
+        let much = "a".repeat(length);
+        let mut long = usual();
+        long.attributes = vec![Attribute {
+            name: "a",
+            values: vec![&much],
+        }];
+        sign(&long).map(|posted| posted.document().len())
+    };
+    let longest = 1024 * 1024;
+    let fits = longest + 1 - long(1).unwrap();
+    assert_eq!(long(fits), Ok(longest));
+    for more in [fits + 1, fits + 100, longest, 2 * longest] {
+        assert_eq!(long(more), Err(Refusal::TooMuchToSay));
+    }
 }
 
 #[test]
@@ -317,6 +331,9 @@ fn an_app_is_told_why_it_gets_nobody() {
         assert_eq!(posted.address(), WIKI_AT);
         assert_eq!(one(values(document, "Destination")), WIKI_AT);
         assert_eq!(one(values(document, "InResponseTo")), "_a1");
+        assert_eq!(one(inside(document, "saml2:Issuer")), ISSUER);
+        let time = one(values(document, "IssueInstant"));
+        assert_eq!(time, "2026-12-27T10:00:00Z");
         let codes: Vec<_> = codes.iter().map(|code| format!("{status}{code}")).collect();
         assert_eq!(values(document, "Value"), codes);
         assert_eq!(signatures(document), 1);

@@ -17,7 +17,11 @@ use time::Duration;
 fn a_new_key_signs_with_its_own_certificate_for_years() {
     let key = NewKey::make(NOW).unwrap();
     assert!(Signer::open(key.private_key.expose(), &key.certificate).is_ok());
+    assert_eq!(LASTS_FOR.whole_days(), 1825);
     assert_eq!(key.certificate.ends(), Ok(NOW + LASTS_FOR));
+    let length = key.certificate.der().len();
+    let shown = format!("{:?}", key.certificate);
+    assert_eq!(shown, format!("Certificate({length} bytes)"));
     let kept = Certificate::from_der(key.certificate.der()).unwrap();
     assert_eq!(kept, key.certificate);
     let pem = kept.pem().unwrap();

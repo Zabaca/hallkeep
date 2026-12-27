@@ -1,6 +1,7 @@
 //! What an app is told of somebody who signed in, or why it is told nothing.
 
 use std::collections::HashSet;
+use std::fmt;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -106,8 +107,8 @@ pub struct NoAnswer<'a> {
     pub why: WhyNot,
 }
 
-/// What the browser posts, and where.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// What the browser posts, and where. `Debug` does not show the document.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Posted {
     address: String,
     document: String,
@@ -128,6 +129,12 @@ impl Posted {
     /// into no log.
     pub fn document(&self) -> &str {
         &self.document
+    }
+}
+
+impl fmt::Debug for Posted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Posted({})", self.address)
     }
 }
 

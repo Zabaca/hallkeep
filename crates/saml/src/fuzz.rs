@@ -154,10 +154,10 @@ mod tests {
 
     #[test]
     fn what_is_altered_here_is_taken_as_it_is() {
-        let now = OffsetDateTime::from_unix_timestamp(1_798_365_600).unwrap();
         let app = &APPS.as_ref().unwrap()[1];
         let query = query(&packed(REQUEST));
         let asked = Asked::read(Sent::Redirect { query: &query }).unwrap();
+        let now = asked.sent_at().unwrap();
         assert!(asked.of(app, AT, now).is_ok());
         let read = AppMetadata::read(&METADATA.replace("AAAA", ""));
         assert_eq!(read.err(), Some(Refusal::UnfitCertificate));

@@ -511,3 +511,67 @@ fn ours(time: Timestamp) -> Option<OffsetDateTime> {
     let whole = OffsetDateTime::from_unix_timestamp(time.as_second()).ok()?;
     whole.checked_add(Duration::nanoseconds(time.subsec_nanosecond().into()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::NewKey;
+
+    /// An answer as it was meant, and the document of it.
+    fn made() -> (Response, String) {
+        let now = OffsetDateTime::from_unix_timestamp(1_798_365_600).unwrap();
+        let new = NewKey::make(now).unwrap();
+        let key = Key::open(new.private_key.expose(), new.certificate.inner()).unwrap();
+        let to = "https://wiki.example.com/";
+        let mut asked = AuthnResponseParams::new("us", "wiki", to, "zoe");
+        asked.signing = idp::ResponseSigning::ResponseAndAssertion;
+        let made = key
+            .0
+            .build_response_template_at(&asked, theirs(now).unwrap());
+        let answer = made.unwrap();
+        let document = signed(&answer, &key).unwrap();
+        (answer, document)
+    }
+
+    /// The document without what is in the last element of this name, or in the first.
+    fn emptied(document: &str, element: &str, last: bool) -> String {
+        let (open, close) = (format!("<{element}>"), format!("</{element}>"));
+        let parts = if last {
+            document.rsplit_once(&open)
+        } else {
+            document.split_once(&open)
+        };
+        let (before, after) = parts.unwrap();
+        let (_, after) = after.split_once(&close).unwrap();
+        format!("{before}{open}{close}{after}")
+    }
+
+    #[test]
+    fn a_document_that_is_not_what_was_meant_does_not_go_out() {
+        let (answer, document) = made();
+        assert!(is_whole(&answer, &document));
+        for element in ["ds:SignatureValue", "ds:DigestValue"] {
+            for last in [false, true] {
+                let document = emptied(&document, element, last);
+                assert!(!is_whole(&answer, &document), "{element} {last}");
+            }
+        }
+        let after = document.replace("zoe<", "zoe2<");
+        let twice = document.replace("</saml2:NameID>", "</saml2:NameID><saml2:NameID/>");
+        for other in [
+            after,
+            twice,
+            document.replace("us<", "them<"),
+            String::new(),
+        ] {
+            assert_ne!(other, document);
+            assert!(!is_whole(&answer, &other));
+        }
+        // Signed in one place where two were meant, and the other way around.
+        let mut fewer = answer.clone();
+        fewer.signature = None;
+        assert!(!is_whole(&fewer, &document));
+        let once = fewer.to_xml_document().unwrap();
+        assert!(!is_whole(&answer, &once));
+    }
+}
