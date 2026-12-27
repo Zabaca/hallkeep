@@ -3,7 +3,7 @@
 {% block question %}Add a passkey{% endblock %}
 {% block more %}<p class="lede">With a second one, on a phone or a security key, you can still sign in when you lose this device.</p>{% endblock %}
 {% block answer %}
-<form method="post" action="{{ frame.issuer }}/passkeys/new" data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/passkeys/new" data-form="{{ frame.form }}" data-again="{{ frame.issuer }}{{ asked.at("/passkeys/new") }}" novalidate>
+<form method="post" action="{{ frame.issuer }}/passkeys/new" data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/passkeys/new" data-form="{{ frame.form }}" data-again="{{ frame.issuer }}{{ asked.at("/passkeys/new") }}" data-look="{{ frame.issuer }}/ways-in" novalidate>
 <input type="hidden" name="form" value="{{ frame.form }}">{% include "going.html" %}
 <div class="f"><label for="name">What to call it</label><input class="in" id="name" name="name" autocomplete="off" aria-describedby="name-hint" value="{{ name }}" required><p class="hint" id="name-hint">Such as "Phone" or "Key in the safe"</p></div>
 {% include "trouble.html" %}

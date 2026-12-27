@@ -399,8 +399,9 @@ test("someone who left meanwhile is said to have, and the line finds who is leav
   );
   await ask(page, hallkeep, "DELETE", `/people/${people.get("Jonas Weber")}`);
   await page.getByRole("button", { name: "Yes, end Jonas Weber's membership" }).click();
-  await expect(beside(page)).toContainText("Find them again");
-  await page.reload();
+  // The report, which says by whom and when.
+  await expect(beside(page).getByRole("heading", { level: 1 })).toHaveText("Jonas Weber is out");
+  await page.goto(`${home}/people?open=leaving.${people.get("Jonas Weber")}`);
   await expect(beside(page)).toContainText("They left already");
 });
 
