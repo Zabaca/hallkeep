@@ -12,6 +12,8 @@ What is too long or goes too far, and why, is in [ticket 40](tickets/40-contract
 
 `decide_access` was timed three times over, the states one after the other. In the middle it took 4.0 ms on the small database, 7.0 counted, 7.9 not yet and 4.2 old: 1.8, 2.0 and 1.1 times the small one. Single turns went up to 2.4 times, on a Mac that was busy. It reads fewer rows than on the small one. For somebody in 300 organizations it takes four to eight times as long.
 
+These were turns on a busy machine. Asked 250 times each, with Postgres splitting the time, it is 4.4 ms on the large database against 3.4 on the small one, in the middle: **1.3 times** (PR 119's review).
+
 ## Mended by it
 
 | Call | Before | After |

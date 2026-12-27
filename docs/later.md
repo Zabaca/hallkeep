@@ -18,6 +18,7 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | A long read, a dump, a `VACUUM` or a `CREATE INDEX CONCURRENTLY` on any table stops an update after a minute | The old version goes on until that is over. For the index the message says that the database went away, which is not what happened | PR 52 |
 | An update that writes a table anew shows "no access" for a moment to some who sign in during it. 0025 does | They are sent on by themselves, but for an app that asks quietly (`prompt=none`). Nobody gets in by it. Only an installation from before 0025 meets it; a test should keep later migrations from it | PR 52, 56 |
 | **Words and small gaps** | | |
+| The weekly check of the large database compares the rows that were read, not the answers. A call that is suddenly turned away reads less and stays green | A fault there is seen later. One more column in `scripts/large.rows` with the answer that is expected | PR 119 |
 | `is_allowed` is there twice in the store's `approvals.rs`, and `Gravest` has no word for a new SAML key that signs | Nothing yet. The word is due with 32e | PR 41 |
 | `what_members_have` in the database is called by a test only, once PR 121 is in | Nothing. The next migration in `store` drops it, with the comparison | PR 121 |
 | The file for a move from authentik can pass the 1 MiB that a plan reads, with thousands of people and several apps open to "everybody but" some | The plan refuses the file; nobody gets in by it | 36a |

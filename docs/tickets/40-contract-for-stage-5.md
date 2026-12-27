@@ -47,7 +47,7 @@ To measure the same: `scripts/large make` (about four minutes, 5 GB on disk, a c
 | How sign-ins to 50 apps went | 0.7 to 1.2 s, 325,000 rows | all open sign-ins of each app are read along `app_sessions_open_of_app` to find a few, twice |
 | Lists of people | 65 to 110 ms for each page | each page counts everybody (`count(*)`), and a search by name looks at every name |
 | The whole organization in the program's memory | 38,000 people at once, 0.25 s | `Setup` is one value with everybody in it, for a file and for each plan |
-| Somebody in 300 organizations | 13 to 24 ms for each decision, against 3 | groups, roles and access are looked up for each of the 300 by itself: 14,000 rows |
+| Somebody in 300 organizations | 13 to 24 ms for each decision, against 3 | The statement of `decide_access` collects the roles inside Hallkeep, the groups and the access for all 300 (14,000 rows). Opening an app never reads the roles inside, and groups only for the app's owner. Its running time is 14.2 ms as it is, 7.5 without the roles inside, 9.4 with all three asked for the app's own organization alone, 0.5 with none of them (PR 119's review). Trying a connection does need the roles, so it takes a flag |
 
 The first page of keys (0.9 s) was the same fault as each request with a key, and is mended in 40a.
 
