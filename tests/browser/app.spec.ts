@@ -5,6 +5,7 @@ import type { Page } from "@playwright/test";
 import { anotherOrganization, App } from "./app.ts";
 import { Device } from "./device.ts";
 import { expect, type Hallkeep, setUp, test } from "./hallkeep.ts";
+import { byKeyboard } from "./keyboard.ts";
 
 const access = ["--app", "wiki", "--person", "robin@example.com"];
 
@@ -105,6 +106,7 @@ async function fits(page: Page, where: string) {
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   );
   expect(over, where).toBe(0);
+  await byKeyboard(page, where);
   if (process.env.SHOTS === undefined) return;
   const { width } = page.viewportSize() ?? { width: 0 };
   const dark = await page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches);

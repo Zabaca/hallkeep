@@ -3,6 +3,7 @@ import type { Browser, Page } from "@playwright/test";
 import { App } from "./app.ts";
 import { Device, linkIn } from "./device.ts";
 import { expect, type Hallkeep, setUp, test } from "./hallkeep.ts";
+import { byKeyboard } from "./keyboard.ts";
 
 /** Another person at a device of their own. */
 async function somebody(browser: Browser): Promise<Page> {
@@ -214,6 +215,7 @@ for (const colorScheme of ["light", "dark"] as const) {
           () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
         );
         expect(over, where).toBe(0);
+        await byKeyboard(page, where);
       };
       await setUp(hallkeep, page);
       await page.goto(await withMore(hallkeep));

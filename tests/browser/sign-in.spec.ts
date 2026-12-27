@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
 import { expect, setUp, test } from "./hallkeep.ts";
+import { byKeyboard } from "./keyboard.ts";
 import { tour } from "./tour.ts";
 
 test("from an empty database to signed in, out and in again", async ({
@@ -166,6 +167,7 @@ async function fits(page: Page, where: string) {
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   );
   expect(over, where).toBe(0);
+  await byKeyboard(page, where);
 }
 
 for (const colorScheme of ["light", "dark"] as const) {
