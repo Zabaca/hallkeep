@@ -6,9 +6,9 @@ use std::collections::{BTreeSet, HashMap};
 
 use hallkeep_core::{
     AccessId, Acting, Actor, AppId, AppRole, AppRoleChange, AppRow, Event, Failure, Given, Group,
-    GroupChange, GroupId, Has, KeyLowered, Listed, MOST_APP_ROLES, Made, Member, MembershipId,
-    MembershipRow, Mention, Method, Named, NewAppRole, OFFERS_TO_ONE, OFFERS_WAITING, Offer,
-    OfferId, Once, OpenedApp, Opening, OpeningFilter, OrganizationFailure, OrganizationId,
+    GroupChange, GroupId, Has, JOINED_LATELY, KeyLowered, Listed, MOST_APP_ROLES, Made, Member,
+    MembershipId, MembershipRow, Mention, Method, Named, NewAppRole, OFFERS_TO_ONE, OFFERS_WAITING,
+    Offer, OfferId, Once, OpenedApp, Opening, OpeningFilter, OrganizationFailure, OrganizationId,
     OrganizationRow, Organizations, Page, Permission, PersonId, Proven, REFUSED_FOR, Ref, Role,
     RoleId, Rules, RulesChange, RulesNow, Served, Settings, SettingsChange, SignedInBy, Thing,
     Through, Touches, judge_opening, would_let_in,
@@ -774,6 +774,11 @@ impl Tx<InOrganization> {
     /// Refuses rules that would shut out the person who makes them, or every owner. What someone has
     /// to sign in with is theirs and shows in nothing but this. `role` is the one that whoever makes them
     /// has now.
+    ///
+    /// An owner who joined or came back within [`JOINED_LATELY`] is not looked at: by the refusal it would
+    /// show whether they were here before, and so belong to another organization. Two are all the same. Of
+    /// whoever is here longest it is, or a new organization could not change its rules. And whoever is
+    /// signed in and makes them learns only of themselves. A key speaks for nobody in that.
     pub(crate) async fn leaves_someone_in(
         mut self,
         by: &Acting,
@@ -781,7 +786,9 @@ impl Tx<InOrganization> {
         rules: &Rules,
         now: OffsetDateTime,
     ) -> Result<Self> {
+        let mut maker = None;
         if let Through::Session { person, session } = by.through() {
+            maker = Some(person);
             let mut own = self.as_person(person).await?;
             let row = own.session_row(session).await?;
             self = own.in_organization(by.organization()).await?;
@@ -797,9 +804,12 @@ impl Tx<InOrganization> {
                 return Ok(self);
             }
         }
-        let owners = self.owners(None).await?;
-        for owner in &owners {
-            if self.has_means(*owner, rules).await? {
+        let owners = self.owners_since(None).await?;
+        let longest = owners.first().map(|(owner, _)| *owner);
+        for (owner, since) in &owners {
+            let is_new = *since > now - JOINED_LATELY;
+            let counts = !is_new || [longest, maker].contains(&Some(*owner));
+            if counts && self.has_means(*owner, rules).await? {
                 return Ok(self);
             }
         }

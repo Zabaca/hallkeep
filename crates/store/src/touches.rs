@@ -98,6 +98,7 @@ mod tests {
 
     use super::*;
     use crate::error::Error;
+    use crate::manage::tests::{agent, inside};
     use crate::scope::System;
     use crate::testing::{Fixture, Member, Side};
 
@@ -178,9 +179,9 @@ mod tests {
     }
 
     /// What an organization may send to learn more of somebody by asking twice.
-    async fn all_answers(fixture: &Fixture, side: &Side) -> Vec<Touches> {
+    fn all_changes() -> Vec<RulesChange> {
         use Method::{EmailCode, Passkey, Password};
-        let mut answers = Vec::new();
+        let mut changes = Vec::new();
         for ways in [
             &[Passkey][..],
             &[Password],
@@ -191,97 +192,268 @@ mod tests {
             &[Passkey, Password, EmailCode],
         ] {
             for second_step in [false, true] {
-                let change = RulesChange {
+                changes.push(RulesChange {
                     second_step: Some(second_step),
                     idle_minutes: Some(1),
                     longest_hours: Some(1),
                     ..methods(ways)
-                };
-                answers.push(weighed(fixture, side, &change).await);
+                });
             }
+        }
+        changes
+    }
+
+    /// What a key is told of each, before the change and by it. The rules are put back each time.
+    async fn all_answers(fixture: &Fixture, by: &Acting) -> Vec<Result<Touches>> {
+        let rules = format!(
+            "(SELECT rules FROM organizations WHERE id = '{}')",
+            by.organization()
+        );
+        let was = fixture.database.value(rules).await;
+        let mut answers = Vec::new();
+        for change in all_changes() {
+            let before = fixture.store.weigh_rules(by, None, &change, now()).await;
+            let done = fixture.store.change_rules(by, None, &change, now()).await;
+            assert_eq!(before.clone().map(drop), done.map(drop), "{change:?}");
+            let back = format!(
+                "UPDATE organizations SET rules = '{was}' WHERE id = '{}'",
+                by.organization()
+            );
+            fixture.database.run(back).await;
+            answers.push(before);
         }
         answers
     }
 
     /// Refusal R17: whoever asks before and after somebody joins cannot tell whether they were here
-    /// before, and so belong to another organization.
+    /// before, and so belong to another organization. Neither the counts nor the refusals say it, also when
+    /// the one who joins is made an owner beside one who has a passkey alone.
     #[tokio::test]
     async fn nobody_can_tell_whether_whoever_joins_belongs_elsewhere() {
-        let fixture = joined_long_ago().await;
-        let (a, b) = (&fixture.a, &fixture.b);
-        let joins = |person: Uuid| {
-            format!(
-                "INSERT INTO memberships (id, organization_id, person_id, name, address)
-                VALUES (gen_random_uuid(), '{}', '{person}', 'Robin', '{person}@example.com');",
-                a.organization
-            )
-        };
-        let (with_passkey, with_password) = (Uuid::now_v7(), Uuid::now_v7());
-        // Whoever belongs elsewhere is signed in there, with a passkey, a password and a second step.
-        let elsewhere = b.member.person.as_uuid();
-        let elsewhere_with_password = b.admin.person.as_uuid();
-        let returns = a.ended.person.as_uuid();
-        let mut before = all_answers(&fixture, a).await;
-        for (who, sql) in [
-            (
-                "new, with a passkey",
+        for as_owner in [false, true] {
+            let fixture = joined_long_ago().await;
+            let (a, b) = (&fixture.a, &fixture.b);
+            let owner = a.roles.owner.as_uuid();
+            let own = |membership: Uuid| {
                 format!(
-                    "INSERT INTO people (id, name) VALUES ('{with_passkey}', 'Robin');
-                    INSERT INTO passkeys (id, person_id, passkey_domain, credential_id, credential, name)
-                    VALUES (gen_random_uuid(), '{with_passkey}', 'login.example.com', 'one', '{{}}', 'laptop');
-                    {}",
-                    joins(with_passkey)
-                ),
-            ),
-            (
-                "new, with a password",
-                format!(
-                    "INSERT INTO people (id, name) VALUES ('{with_password}', 'Robin');
-                    INSERT INTO person_emails (id, person_id, address, verified_at)
-                    VALUES (gen_random_uuid(), '{with_password}', '{with_password}@example.com', now());
-                    INSERT INTO passwords (person_id, hash) VALUES ('{with_password}', 'not a hash'); {}",
-                    joins(with_password)
-                ),
-            ),
-            (
-                "elsewhere, with all there is",
-                format!(
-                    "UPDATE second_steps SET confirmed_at = now() WHERE person_id = '{elsewhere}'; {}",
-                    joins(elsewhere)
-                ),
-            ),
-            (
-                "elsewhere, with a password alone",
-                format!(
-                    "DELETE FROM passkeys WHERE person_id = '{elsewhere_with_password}'; {}",
-                    joins(elsewhere_with_password)
-                ),
-            ),
-            (
-                "was here years ago",
-                format!(
-                    "SELECT set_config('hallkeep.organization', '{}', false),
-                        set_config('hallkeep.person', '{returns}', false);
-                    UPDATE memberships SET ended_at = NULL
-                    WHERE person_id = '{returns}' AND organization_id = '{0}'",
+                    "INSERT INTO membership_roles (organization_id, membership_id, role_id)
+                    VALUES ('{}', '{membership}', '{owner}');",
                     a.organization
+                )
+            };
+            let first = format!(
+                "UPDATE organizations SET rules = '{{\"second_step\": false}}';
+                DELETE FROM passwords WHERE person_id = '{0}';
+                DELETE FROM person_emails WHERE person_id = '{0}'; {1}",
+                a.admin.person.as_uuid(),
+                own(a.admin.membership.as_uuid())
+            );
+            fixture.database.run(first).await;
+            let (key, _) = agent(&fixture.store, a, "ops", [7; 32]).await;
+            let joins = |person: Uuid| {
+                let membership = Uuid::now_v7();
+                format!(
+                    "INSERT INTO memberships (id, organization_id, person_id, name, address)
+                    VALUES ('{membership}', '{}', '{person}', 'Robin', '{person}@example.com'); {}",
+                    a.organization,
+                    if as_owner {
+                        own(membership)
+                    } else {
+                        String::new()
+                    }
+                )
+            };
+            let (with_passkey, with_password) = (Uuid::now_v7(), Uuid::now_v7());
+            // Whoever belongs elsewhere is signed in there, with a passkey, a password and a second step.
+            let elsewhere = b.member.person.as_uuid();
+            let elsewhere_with_password = b.admin.person.as_uuid();
+            let returns = a.ended.person.as_uuid();
+            let mut before = all_answers(&fixture, &key).await;
+            let refused = before.iter().filter(|answer| answer.is_err()).count();
+            assert_eq!(refused, 6, "the owner has a passkey alone");
+            for (who, sql) in [
+                (
+                    "new, with a passkey",
+                    format!(
+                        "INSERT INTO people (id, name) VALUES ('{with_passkey}', 'Robin');
+                        INSERT INTO passkeys (id, person_id, passkey_domain, credential_id, credential, name)
+                        VALUES (gen_random_uuid(), '{with_passkey}', 'login.example.com', 'one', '{{}}', 'laptop');
+                        {}",
+                        joins(with_passkey)
+                    ),
                 ),
-            ),
-        ] {
-            fixture.database.run(sql).await;
-            let after = all_answers(&fixture, a).await;
-            for touches in &mut before {
-                touches.people += 1;
-                touches.joined_lately += 1;
+                (
+                    "new, with a password",
+                    format!(
+                        "INSERT INTO people (id, name) VALUES ('{with_password}', 'Robin');
+                        INSERT INTO person_emails (id, person_id, address, verified_at)
+                        VALUES (gen_random_uuid(), '{with_password}', '{with_password}@example.com', now());
+                        INSERT INTO passwords (person_id, hash) VALUES ('{with_password}', 'not a hash'); {}",
+                        joins(with_password)
+                    ),
+                ),
+                (
+                    "elsewhere, with all there is",
+                    format!(
+                        "UPDATE second_steps SET confirmed_at = now() WHERE person_id = '{elsewhere}'; {}",
+                        joins(elsewhere)
+                    ),
+                ),
+                (
+                    "elsewhere, with a password alone",
+                    format!(
+                        "DELETE FROM passkeys WHERE person_id = '{elsewhere_with_password}'; {}",
+                        joins(elsewhere_with_password)
+                    ),
+                ),
+                (
+                    "was here years ago",
+                    format!(
+                        "SELECT set_config('hallkeep.organization', '{}', false),
+                            set_config('hallkeep.person', '{returns}', false);
+                        UPDATE memberships SET ended_at = NULL
+                        WHERE person_id = '{returns}' AND organization_id = '{0}'; {1}",
+                        a.organization,
+                        if as_owner { own(a.ended.membership.as_uuid()) } else { String::new() }
+                    ),
+                ),
+            ] {
+                fixture.database.run(sql).await;
+                let after = all_answers(&fixture, &key).await;
+                for touches in before.iter_mut().flatten() {
+                    touches.people += 1;
+                    touches.joined_lately += 1;
+                }
+                assert_eq!(after, before, "{who}, as an owner: {as_owner}");
+                // Nor by where they sign in meanwhile.
+                let more = "UPDATE sessions SET last_seen_at = now(), idle_seconds = 0;
+                    UPDATE session_proofs SET proven_at = now()";
+                fixture.database.run(more).await;
+                assert_eq!(all_answers(&fixture, &key).await, before, "{who}");
             }
-            assert_eq!(after, before, "{who}");
-            // Nor by what they set up or where they sign in meanwhile.
-            let more = "UPDATE sessions SET last_seen_at = now(), idle_seconds = 0;
-                UPDATE session_proofs SET proven_at = now()";
-            fixture.database.run(more).await;
-            assert_eq!(all_answers(&fixture, a).await, before, "{who}");
+            let lately = before.iter().flatten().map(|touches| touches.joined_lately);
+            assert!(lately.eq([5; 8]));
         }
-        assert_eq!(before[0].joined_lately, 5);
+    }
+
+    /// Refusal R17, and whom it must not stop: of the owners who joined lately the first one there is counts,
+    /// or a new organization could not change its rules, and so does whoever is signed in and asks.
+    #[tokio::test]
+    async fn a_new_owner_counts_when_they_are_the_first_or_ask_themselves() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let (first, second) = (&a.admin, &a.member);
+        let of = |member: &Member| member.person.as_uuid();
+        // The first has a password alone, the second a passkey alone.
+        let sql = format!(
+            "UPDATE organizations SET rules = '{{\"second_step\": false}}';
+            DELETE FROM passkeys WHERE person_id = '{}';
+            DELETE FROM passwords WHERE person_id = '{}';
+            INSERT INTO membership_roles (organization_id, membership_id, role_id)
+                SELECT '{2}', m, '{3}' FROM unnest(ARRAY['{4}', '{5}']::uuid[]) AS m",
+            of(first),
+            of(second),
+            a.organization,
+            a.roles.owner.as_uuid(),
+            first.membership.as_uuid(),
+            second.membership.as_uuid()
+        );
+        fixture.database.run(sql).await;
+        let (key, _) = agent(store, a, "ops", [7; 32]).await;
+        let signed_in = inside(store, a, second).await;
+        let admin = {
+            let sql = format!(
+                "INSERT INTO membership_roles (organization_id, membership_id, role_id)
+                VALUES ('{}', '{}', '{}') ON CONFLICT DO NOTHING",
+                a.organization,
+                a.shared.membership.as_uuid(),
+                a.roles.admin.as_uuid()
+            );
+            fixture.database.run(sql).await;
+            inside(store, a, &a.shared).await
+        };
+        assert_eq!((signed_in.role(), admin.role()), (Role::Owner, Role::Admin));
+        let passkey = methods(&[Method::Passkey]);
+        let password = methods(&[Method::Password]);
+        let shut_out = Err(Error::Management(Failure::Organization(
+            OrganizationFailure::RulesShutOutOwners,
+        )));
+        for (what, first_since, second_since, by, change, may) in [
+            (
+                "on the first day",
+                "2 hours",
+                "1 hour",
+                &key,
+                &password,
+                true,
+            ),
+            (
+                "on the first day, the other",
+                "2 hours",
+                "1 hour",
+                &key,
+                &passkey,
+                false,
+            ),
+            (
+                "on the first day, the other first",
+                "1 hour",
+                "2 hours",
+                &key,
+                &passkey,
+                true,
+            ),
+            ("by a key", "30 days", "2 days", &key, &passkey, false),
+            ("by an admin", "30 days", "2 days", &admin, &passkey, false),
+            (
+                "by themselves",
+                "30 days",
+                "2 days",
+                &signed_in,
+                &passkey,
+                true,
+            ),
+            ("after a week", "30 days", "8 days", &key, &passkey, true),
+        ] {
+            let sql = format!(
+                "UPDATE organizations SET rules = '{{\"second_step\": false}}';
+                UPDATE memberships SET created_at = now() - interval '{first_since}'
+                    WHERE id = '{}';
+                UPDATE memberships SET created_at = now() - interval '{second_since}'
+                    WHERE id = '{}'",
+                first.membership.as_uuid(),
+                second.membership.as_uuid()
+            );
+            fixture.database.run(sql).await;
+            let expected = if may { Ok(()) } else { shut_out.clone() };
+            let before = store.weigh_rules(by, None, change, now()).await;
+            assert_eq!(before.map(drop), expected, "{what}");
+            let done = store.change_rules(by, None, change, now()).await;
+            assert_eq!(done.map(drop), expected, "{what}");
+        }
+    }
+
+    /// Whoever joined lately and would be worse off is not said to be: that alone would tell of them.
+    #[tokio::test]
+    async fn whoever_joined_lately_is_not_among_those_who_are_worse_off() {
+        let fixture = joined_long_ago().await;
+        let a = &fixture.a;
+        let password =
+            "UPDATE organizations SET rules = '{\"second_step\": false}'; DELETE FROM passkeys";
+        fixture.database.run(password).await;
+        let passkey = methods(&[Method::Passkey]);
+        assert_eq!(weighed(&fixture, a, &passkey).await.worse.no_way, 3);
+        let lately = format!(
+            "UPDATE memberships SET created_at = now() - interval '1 day' WHERE id = '{}'",
+            a.member.membership.as_uuid()
+        );
+        fixture.database.run(lately).await;
+        let touches = weighed(&fixture, a, &passkey).await;
+        let worse = Worse {
+            no_way: 2,
+            ..Worse::default()
+        };
+        assert_eq!((touches.worse, touches.joined_lately), (worse, 1));
     }
 
     /// Seven days after they joined, or came back, they count as everybody does.
