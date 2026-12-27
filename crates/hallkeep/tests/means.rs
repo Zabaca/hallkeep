@@ -782,6 +782,74 @@ async fn whoever_looks_after_something_and_typed_a_password_is_asked_for_the_pas
     assert!(page.body.contains("You are signed in already."));
 }
 
+/// The passkey after a password: what counts as shown, where it leads, and whose it is.
+#[tokio::test]
+async fn the_passkey_after_a_password_counts_once_it_is_shown() {
+    let mut place = Place::with_a_password().await;
+    place
+        .run("UPDATE passwords SET changed_at = now() - interval '1 day'")
+        .await;
+    let proofs = "SELECT coalesce(string_agg(p.method, ',' ORDER BY p.method), 'none')
+        FROM session_proofs p JOIN sessions s ON s.id = p.session_id WHERE s.revoked_at IS NULL
+        AND s.id = (SELECT id FROM sessions ORDER BY created_at DESC, id DESC LIMIT 1)";
+    let mut robin = place.server.browser();
+    password(&mut robin, ROBIN, PASSWORD).await.onward();
+    let first = robin.cookies[SESSION].clone();
+    let before = robin.clone();
+    assert_eq!(place.inside(&mut robin).await, "second_step_missing");
+    let to = robin.get("/").await.onward();
+    let asks = robin.get(&to).await.onward();
+
+    // Going on without having shown anything.
+    let back = asks.replace("/sign-in", "/console/_back");
+    let mut sly = robin.clone();
+    sly.get(&back).await.onward();
+    assert_eq!(place.inside(&mut sly).await, "second_step_missing");
+    assert_eq!(place.value(proofs).await, "password");
+
+    // One that fails.
+    place.passkey.spoil_signature = true;
+    let failed = robin.sign_in(&asks, &mut place.passkey).await;
+    assert_eq!(failed.status, 403, "{}", failed.body);
+    assert_eq!(robin.cookies[SESSION], first);
+    assert_eq!(place.inside(&mut robin).await, "second_step_missing");
+    assert_eq!(place.value(proofs).await, "password");
+    place.passkey.spoil_signature = false;
+
+    // The right one.
+    let shown = robin.sign_in(&asks, &mut place.passkey).await.onward();
+    assert_ne!(robin.cookies[SESSION], first);
+    assert_eq!(robin.get(&shown).await.onward(), "/console");
+    assert_eq!(place.value(proofs).await, "passkey");
+    assert_eq!(place.inside(&mut robin).await, "in");
+    assert_eq!(robin.get("/").await.onward(), "/console");
+    let mut old = before.clone();
+    assert_ne!(place.inside(&mut old).await, "in");
+    assert_eq!(old.get("/apps").await.onward(), "/sign-in");
+
+    // With a page to go to.
+    let mut robin = place.server.browser();
+    password(&mut robin, ROBIN, PASSWORD).await.onward();
+    let people = "/console/_sign-in?to=/console/northwind-dental/people";
+    let asks = robin.get(people).await.onward();
+    let shown = robin.sign_in(&asks, &mut place.passkey).await.onward();
+    assert_eq!(
+        robin.get(&shown).await.onward(),
+        "/console/northwind-dental/people"
+    );
+
+    // Somebody else's passkey on the same page: nobody becomes two.
+    place.kim().await;
+    let mut kim = place.server.browser();
+    password(&mut kim, KIM, PASSWORD).await.onward();
+    let asks = kim.get("/console/_sign-in").await.onward();
+    kim.sign_in(&asks, &mut place.passkey).await.onward();
+    assert_eq!(place.value(proofs).await, "passkey");
+    let whose = "SELECT name FROM people WHERE id = (SELECT person_id FROM sessions
+        ORDER BY created_at DESC, id DESC LIMIT 1)";
+    assert_eq!(place.value(whose).await, "Robin Vega");
+}
+
 #[tokio::test]
 async fn a_recovery_link_and_a_second_step_bring_someone_back_once() {
     let mut place = Place::with_a_password().await;
