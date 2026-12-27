@@ -14,7 +14,7 @@ pub struct Preview {
     pub steps: Vec<(MembershipId, Step)>,
     /// There, and nobody's here. They are only shown: no step is about one of them.
     pub not_known: Vec<AppAccount>,
-    /// Accounts that the app has in its list and that do not read, such as one without an id.
+    /// Accounts that the app counts and that were not read: one without an id, or one that it left out.
     pub unread: usize,
     /// Of the app's address, its ways, what closing is, the people and the accounts.
     pub print: Print,
@@ -64,6 +64,37 @@ pub enum Step {
     Unclear(Unclear),
 }
 
+impl Step {
+    /// The account that is there, where one is.
+    pub fn account(&self) -> Option<&AppAccount> {
+        match self {
+            Self::Matched { account, .. }
+            | Self::Change { account, .. }
+            | Self::Close { account, .. } => Some(account),
+            Self::Make(_) | Self::Nothing | Self::Unclear(_) => None,
+        }
+    }
+
+    /// Whether this would take over an account that nothing but an address leads to: somebody made it, and
+    /// not from here. After the first preview nobody looks at each step any more, so whoever takes them by
+    /// itself lets one like this wait for a person.
+    pub fn is_new_to_us(&self) -> bool {
+        match self {
+            Self::Matched { by, .. } | Self::Change { by, .. } | Self::Close { by, .. } => {
+                *by == By::Address
+            }
+            Self::Make(_) | Self::Nothing | Self::Unclear(_) => false,
+        }
+    }
+
+    /// The id that the account has from somewhere else, where it has one: another system looks after it,
+    /// or did.
+    pub fn foreign_id(&self, person: MembershipId) -> Option<&str> {
+        let id = self.account()?.external_id.as_deref()?;
+        (id != person.as_uuid().to_string()).then_some(id)
+    }
+}
+
 /// How an account is known to be somebody's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -99,13 +130,18 @@ pub enum Field {
 }
 
 /// Why it cannot be told whose an account is.
+///
+/// Two addresses are the same as everywhere in Hallkeep: each is brought into the form that `core`'s
+/// `mail_address` gives it, where a domain in another alphabet is written as `xn--`, and then capitals do
+/// not count. What that takes for no address is nobody's. An account has all the addresses in `emails`, and
+/// its `userName` where that is one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Unclear {
     /// Several accounts have their address, or our id for them.
     SeveralAccounts(Vec<AccountId>),
-    /// The one account is just as much that of others here, who are named.
+    /// Others here have the same address, or the one account is just as much theirs. They are named.
     SeveralPeople(Vec<MembershipId>),
-    /// The account with their address has an id from us that is another person's here.
+    /// The account with their address is known to be another person's here.
     SomebodyElses(MembershipId),
 }

@@ -8,7 +8,7 @@ pub enum Fault {
     // It can work later as it is.
     #[error("The app asks to wait, because it was asked too much or is busy.")]
     Busy {
-        /// As long as the app says, and no longer than a day.
+        /// As long as the app says, from a second to a day.
         wait: Option<Duration>,
     },
     #[error("The app did not answer, or has a fault of its own.")]
@@ -21,6 +21,8 @@ pub enum Fault {
         "The token may not do this. Give it the right to manage people's accounts in the app, or make one that has it."
     )]
     NotAllowed,
+    #[error("This is no token. Copy it from the app once more, whole and without a space.")]
+    UnfitToken,
     #[error("Hallkeep does not send to this address. Check it, and that it begins with https://.")]
     UnfitAddress,
     #[error(
@@ -34,13 +36,15 @@ pub enum Fault {
     #[error("The app's list does not end, or has more accounts than Hallkeep reads.")]
     Endless,
     #[error(
-        "The app has another account with this address, which it does not show. Free the address in the app."
+        "The app says that this address or user name is taken, by an account that it does not show. Free it in the app."
     )]
     AddressTaken,
     #[error(
         "The app does not take what it was sent about this person. Check how the app is set up."
     )]
     NotTaken,
+    #[error("The app said yes, and the account is still open. Close it in the app by hand.")]
+    StillOpen,
     #[error("The app cannot delete an account. Set it to deactivate accounts instead.")]
     CannotDelete,
 

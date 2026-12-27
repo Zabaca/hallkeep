@@ -5,17 +5,20 @@
 //!
 //! # From a list of people to accounts
 //!
-//! 1. The app's list is read page by page. A page that did not come is asked for again, and those before
-//!    it are kept.
-//! 2. That list and the [`Person`]s who should have an account, or no longer, make a [`Preview`]. It is
-//!    worked out without sending anything: one [`Step`] for each person, and the accounts that nobody
-//!    here belongs to, which are only shown.
-//! 3. Somebody says yes to the preview, by its [`Print`].
-//! 4. Each step is taken by itself. What it is about is read once more first, and when the step would be
-//!    another one by now, nothing is sent.
+//! 1. [`App::check`] says whether the address and the token are good.
+//! 2. [`App::read_on`] reads the app's list page by page. A page that did not come is asked for again, and
+//!    those before it are kept.
+//! 3. That list and the [`Person`]s who should have an account, or no longer, make a [`Preview`], with
+//!    [`App::preview`]. It is worked out without sending anything: one [`Step`] for each person, and the
+//!    accounts that are nobody's here, which are only shown.
+//! 4. Somebody says yes to the preview, by its [`Print`].
+//! 5. [`App::take`] takes each step by itself. What it is about is read once more first, and when the step
+//!    would be another one by now, nothing is sent.
 //!
-//! Later, when one person changes, 2 is done for that person alone: their account is looked up by the
-//! app's own id for it, then by ours, then by their address.
+//! Later, when one person changes, [`App::look_up`] says what is to be done for that person alone. Nobody
+//! looks at such a step, so whoever takes it asks [`Step::is_new_to_us`] first.
+//!
+//! What stopped is a [`Fault`]. Whether it is worth trying again, and when, is in [`Fault::again`].
 //!
 //! **No second account.** Before one is made it is looked up, by our id first and by address after. When
 //! the answer to making one is lost, it is looked up and never sent a second time.
@@ -26,26 +29,22 @@
 //!
 //! **Nothing is deleted** unless the app is set up with [`Closing::Delete`], which is not among its
 //! [`Ways`], so no template can bring it along.
-//!
-//! # What is still to come
-//!
-//! ```text
-//! App::new(address, token, ways, closing)                        -> Result<App, Fault>
-//! app.check(&sends, now)                                         -> Result<(), Fault>
-//! app.read_on(&sends, &mut Listing, now)                         -> Result<(), Fault>
-//! app.preview(&[Person], &Listing)                               -> Preview          sends nothing
-//! app.look_up(&sends, &Person, now)                              -> Result<Step, Fault>
-//! app.take(&sends, &Person, &Step, now)                          -> Result<Option<AppAccount>, Fault>
-//! ```
 
 mod account;
+mod app;
 mod fault;
+#[cfg(any(test, feature = "fuzz"))]
+pub mod fuzz;
+mod matching;
 mod preview;
+mod reading;
 mod sending;
+mod taking;
 mod ways;
 
-pub use account::{AccountId, AppAccount, Person, Profile, Should};
+pub use account::{AccountId, AppAccount, Person, Profile, Should, UnfitId};
+pub use app::{App, Listing, MOST_ACCOUNTS};
 pub use fault::{Again, Fault};
 pub use preview::{By, Difference, Field, Preview, Print, Step, Unclear};
 pub use sending::{Answer, LONGEST_ANSWER, Method, NotSent, Request, Sends, Token};
-pub use ways::{Changes, Closing, Names, Ways};
+pub use ways::{Changes, Closing, ExternalIds, Names, Ways};

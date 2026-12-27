@@ -9,10 +9,13 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Ways {
-    /// Whether the app keeps `externalId`, our id for a person, and finds an account by it. It is sent
-    /// either way, because some apps refuse an account without one. Where it is not kept, an account is
-    /// known by the app's id and by address alone, and that it is missing is no difference.
-    pub keeps_external_id: bool,
+    pub external_ids: ExternalIds,
+    /// Whether the app keeps `userName` as it was sent, which is the person's address. Some make a name
+    /// of their own out of it. Then it is no difference, and nobody is looked for by it.
+    pub keeps_user_name: bool,
+    /// Whether the app finds an account by `emails.value`. Where it does not, its whole list is read to
+    /// find one by address, so that none is made beside one that is there.
+    pub finds_by_address: bool,
     pub changes: Changes,
     /// Whether a closed account still holds its address. Where it does, a closed account with somebody's
     /// address is opened again, because the app would refuse a second one. Where it does not, a closed
@@ -28,7 +31,9 @@ pub struct Ways {
 impl Default for Ways {
     fn default() -> Self {
         Self {
-            keeps_external_id: true,
+            external_ids: ExternalIds::Kept,
+            keeps_user_name: true,
+            finds_by_address: true,
             changes: Changes::Patch,
             closed_holds_address: true,
             names: Names::InTwo,
@@ -36,6 +41,20 @@ impl Default for Ways {
             plain_json: false,
         }
     }
+}
+
+/// What becomes of `externalId`, our id for a person. It is sent with every new account, because some apps
+/// refuse one without it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExternalIds {
+    /// The app keeps it, finds an account by it, and takes another one later.
+    Kept,
+    /// The same, but it stays what it was when the account was made. One that was there before stays
+    /// without ours, and that is no difference.
+    KeptAsMade,
+    /// An account is known by the app's id and by address alone.
+    NotKept,
 }
 
 /// How an account is changed, and closed.
@@ -55,8 +74,11 @@ pub enum Changes {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Names {
-    /// Whole, and in two as well: the last word as the family's. Many apps refuse an account without both.
+    /// Whole, and in two as well, since many apps refuse an account without both. Where nobody said which
+    /// is which, the last word is taken as the family's. That is wrong for many people, so a preview shows
+    /// it like everything else.
     InTwo,
+    /// Whole, and in two only where somebody said which is which.
     Whole,
 }
 

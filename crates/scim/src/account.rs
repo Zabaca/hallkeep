@@ -1,13 +1,42 @@
 //! The two sides that are held against each other: who should have an account, and what the app has.
 
-use hallkeep_core::MembershipId;
+use hallkeep_core::{MembershipId, is_unseen};
 use serde::{Deserialize, Serialize};
 
-/// The app's own id for an account. It is the app that chose it, so it is kept only when it is short and
+use crate::Names;
+
+/// The app's own id for an account. It is the app that chose it, so there is one only when it is short and
 /// plain, and it is never put into an address as it is.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct AccountId(pub(crate) String);
+#[serde(try_from = "String", into = "String")]
+pub struct AccountId(String);
+
+/// What the app calls an account can be no id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("This cannot be the id of an account in an app.")]
+pub struct UnfitId;
+
+const LONGEST_ID: usize = 255;
+
+impl TryFrom<String> for AccountId {
+    type Error = UnfitId;
+
+    fn try_from(id: String) -> Result<Self, UnfitId> {
+        // Either would lead to another address.
+        let leads_away = matches!(id.as_str(), "" | "." | "..");
+        let is_plain = |letter: char| !letter.is_control() && !is_unseen(letter);
+        if leads_away || id.len() > LONGEST_ID || !id.chars().all(is_plain) {
+            return Err(UnfitId);
+        }
+        Ok(Self(id))
+    }
+}
+
+impl From<AccountId> for String {
+    fn from(id: AccountId) -> Self {
+        id.0
+    }
+}
 
 impl AccountId {
     pub fn as_str(&self) -> &str {
@@ -38,17 +67,39 @@ pub enum Should {
 /// What an app is told of a person.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Profile {
-    /// Theirs and verified, or the one that the organization shows. It becomes `userName` and the one
-    /// address in `emails`.
+    /// Theirs and verified, or the one that the organization shows. It becomes `userName` and the
+    /// main one in `emails`.
     pub address: String,
     pub name: String,
+    /// Where somebody said which part of the name is which. What is there is told as it is, and only when
+    /// neither is there is the name taken apart, for an app with [`Names::InTwo`](crate::Names).
+    #[serde(default)]
+    pub given_name: Option<String>,
+    #[serde(default)]
+    pub family_name: Option<String>,
 }
 
-/// An account as the app says it is. What people read of it is cut and cleaned.
+impl Profile {
+    /// The given name and the family name, as the app is told them.
+    pub(crate) fn in_two(&self, names: Names) -> (Option<&str>, Option<&str>) {
+        let (given, family) = (self.given_name.as_deref(), self.family_name.as_deref());
+        if given.is_some() || family.is_some() || names == Names::Whole {
+            return (given, family);
+        }
+        let name = self.name.trim();
+        // Whoever has one name has it twice, since the app wants both.
+        let (given, family) = name.rsplit_once(' ').unwrap_or((name, name));
+        (Some(given.trim_end()), Some(family))
+    }
+}
+
+/// An account as the app says it is. Nothing of it is longer than a line, and a letter that nobody sees is
+/// written as U+FFFD.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppAccount {
     pub id: AccountId,
     pub external_id: Option<String>,
+    /// Empty where the app does not say.
     pub user_name: String,
     /// All of `emails`, the main one first.
     pub addresses: Vec<String>,

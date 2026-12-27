@@ -6,6 +6,8 @@ use std::future::Future;
 use url::Url;
 use zeroize::Zeroizing;
 
+use crate::Fault;
+
 /// The most that is read of one answer: a page of a list, with all that an app says of a person.
 pub const LONGEST_ANSWER: usize = 1024 * 1024;
 
@@ -14,8 +16,18 @@ pub const LONGEST_ANSWER: usize = 1024 * 1024;
 pub struct Token(Zeroizing<String>);
 
 impl Token {
-    pub fn new(token: impl Into<String>) -> Self {
-        Self(Zeroizing::new(token.into()))
+    /// It goes into a header, so it has only letters that can stand in one.
+    pub fn new(token: impl Into<String>) -> Result<Self, Fault> {
+        let token = Zeroizing::new(token.into());
+        if token.is_empty() || !token.bytes().all(|byte| byte.is_ascii_graphic()) {
+            return Err(Fault::UnfitToken);
+        }
+        Ok(Self(token))
+    }
+
+    /// Whether an app sent it back. One of a few letters is in many texts by chance, and is no secret.
+    pub(crate) fn is_in(&self, text: &str) -> bool {
+        self.0.len() >= 8 && text.contains(self.0.as_str())
     }
 }
 
