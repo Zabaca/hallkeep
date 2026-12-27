@@ -145,12 +145,12 @@ impl Letters {
         }
     }
 
-    /// Of all that were taken by then. What cannot be written down comes back by itself in two minutes.
+    /// Of all that were taken by then.
     async fn write_down(&mut self, taken_by: u64) {
         let is_due = |one: &mut (Job, u64, Sent)| one.1 <= taken_by;
         let due: Vec<_> = self.ended.extract_if(.., is_due).collect();
         if due.is_empty() {
-            return;
+            return self.write_down_the_sent().await;
         }
         let now = OffsetDateTime::now_utc();
         let mut failed = Vec::new();
@@ -173,10 +173,15 @@ impl Letters {
             return;
         }
         let now = OffsetDateTime::now_utc();
-        if let Err(error) = self.with.store.letters_done(done, links, now).await {
+        let written = self.with.store.letters_done(done, links, now).await;
+        if let Err(error) = &written {
             tracing::error!(code = error.code(), "{error}");
         }
-        self.writing = Default::default();
+        // Once more at the next moment, or each of them would be sent a second letter in two minutes. But
+        // not for ever.
+        if written.is_ok() || self.writing.0.len() > 4 * self.at_once {
+            self.writing = Default::default();
+        }
     }
 }
 

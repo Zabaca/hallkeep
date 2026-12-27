@@ -243,7 +243,7 @@ fn select_entries(
             .push(")");
     }
     query.push(format!(" ORDER BY {at} DESC, {id} DESC LIMIT "));
-    query.push_bind(rows_of(page));
+    query.push_bind(rows_of(&page));
     query
 }
 

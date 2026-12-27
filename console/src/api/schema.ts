@@ -789,7 +789,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Lists the people of the organization.
+         * Lists the people of the organization by name.
          * @description Needs the permission `read`.
          */
         get: operations["list_people"];
@@ -863,7 +863,11 @@ export interface paths {
          * @description First make sure that it is really them who asks, such as by calling them: starting it says that you know them, and takes the place of their second step in this organization. The link goes to their own address and is shown to nobody else. It works once, for an hour. Nobody starts one for someone with a role above their own, or for themselves, and a key counts as whoever made it. Five letters go to one person in a day, those of invitations among them. It takes the mail server of whoever runs Hallkeep. Needs the permission `start_recovery`.
          */
         post: operations["start_recovery"];
-        delete?: never;
+        /**
+         * Stops what was started so that a person gets back in.
+         * @description A letter that waits does not go out any more, and no link works that was sent because somebody of this organization started a recovery. Whoever used one before is back in, and this does not undo it. What the person asked for themselves goes on. The answer is the same whether there was anything or not, and where nothing was started here in the last two days the log says nothing of it either. Nobody stops one of someone with a role above their own. Whoever is signed in may stop their own. A key goes by its role alone, whoever made it. Needs the permission `start_recovery`.
+         */
+        delete: operations["stop_recovery"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1624,7 +1628,7 @@ export interface components {
              * @example app_added
              * @enum {string}
              */
-            kind: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended";
+            kind: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended";
             /**
              * Format: uuid
              * @description The plan that this was a part of.
@@ -1997,14 +2001,24 @@ export interface components {
              */
             why: string | null;
         };
-        /** @description Part of a list. */
+        /**
+         * @description Part of a list that is sorted by name, without regard to capitals or to marks on letters, and then by
+         *     address.
+         */
         InvitationList: {
             items: components["schemas"]["Invitation"][];
             /**
-             * @description Send this as `after`, just as it is, to go on. Null when there is nothing after these.
+             * @description Send this as `after`, just as it is, to go on. Null when there is nothing after these. Somebody whose
+             *     name is changed while you go through the pages can be in two of them or in none.
              * @example null
              */
             next: string | null;
+            /**
+             * Format: int64
+             * @description How many there are in all that fit what was asked for, on every page.
+             * @example 1
+             */
+            total: number;
         };
         /** @description An invitation that was just made. */
         InvitationMade: components["schemas"]["Invitation"] & {
@@ -2613,14 +2627,24 @@ export interface components {
             at: string;
             by: components["schemas"]["Actor"];
         };
-        /** @description Part of a list. */
+        /**
+         * @description Part of a list that is sorted by name, without regard to capitals or to marks on letters, and then by
+         *     address.
+         */
         PersonList: {
             items: components["schemas"]["Person"][];
             /**
-             * @description Send this as `after`, just as it is, to go on. Null when there is nothing after these.
+             * @description Send this as `after`, just as it is, to go on. Null when there is nothing after these. Somebody whose
+             *     name is changed while you go through the pages can be in two of them or in none.
              * @example null
              */
             next: string | null;
+            /**
+             * Format: int64
+             * @description How many there are in all that fit what was asked for, on every page.
+             * @example 1
+             */
+            total: number;
         };
         /** @description A person who lost a role, as they are now. */
         PersonLowered: components["schemas"]["Person"] & {
@@ -2649,7 +2673,7 @@ export interface components {
         PersonToChange: {
             /**
              * @description Apps are told it once the person has shown that it is theirs. Until then they are told the first
-             *     address that the person has shown, or none.
+             *     address that the person has shown, or none. A domain in another alphabet is kept and shown as `xn--`.
              */
             address?: string;
             /** @description It is what apps are told when somebody comes to them through this organization. */
@@ -2666,6 +2690,10 @@ export interface components {
          *     }
          */
         PersonToInvite: {
+            /**
+             * @description Plain letters before the @. A domain in another alphabet is kept and shown as `xn--`, so that no
+             *     address looks like somebody else's. Look at the answer for the one that was taken.
+             */
             address: string;
             /** @description The ids or short names of the groups that they come into, which give them access to apps. */
             groups?: string[];
@@ -2678,6 +2706,10 @@ export interface components {
              *     it is sent when there is a mail server.
              */
             send?: boolean;
+        };
+        /** @description A person, with what whoever manages them has to know. */
+        PersonToShow: components["schemas"]["Person"] & {
+            recovery: components["schemas"]["RecoveryUnderWay"] | null;
         };
         /** @description What a configuration file changes. */
         Plan: {
@@ -2881,6 +2913,32 @@ export interface components {
              * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
              */
             person: string;
+        };
+        /** @description A recovery that was stopped. */
+        RecoveryStopped: {
+            /**
+             * Format: uuid
+             * @description Whom it was for.
+             * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+             */
+            person: string;
+        };
+        /** @description A recovery that is under way. Whether the person got the link or used it is theirs to say. */
+        RecoveryUnderWay: {
+            by: components["schemas"]["Actor"];
+            /**
+             * Format: date-time
+             * @example 2027-01-10T09:30:00Z
+             */
+            started_at: string;
+            /**
+             * Format: date-time
+             * @description When the link stops working if the letter went out at once. While the mail server is away the letter
+             *     waits, for a day at most, and the link works for an hour from then on. Stopping the recovery stops
+             *     that too.
+             * @example 2027-01-10T10:30:00Z
+             */
+            until: string;
         };
         /** @description A request to this API. */
         RequestToSend: {
@@ -5324,7 +5382,7 @@ export interface operations {
                  * @description Only this kind of entry.
                  * @example access_given
                  */
-                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended";
+                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended";
                 /**
                  * @description Only what this person or agent did. Their id.
                  * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
@@ -5418,7 +5476,7 @@ export interface operations {
                  * @description Only this kind of entry.
                  * @example access_given
                  */
-                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended";
+                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovery_stopped" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended";
                 /**
                  * @description Only what this person or agent did. Their id.
                  * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
@@ -5972,7 +6030,8 @@ export interface operations {
                      *           "version": 1
                      *         }
                      *       ],
-                     *       "next": null
+                     *       "next": null,
+                     *       "total": 1
                      *     }
                      */
                     "application/json": components["schemas"]["PersonList"];
@@ -6173,7 +6232,8 @@ export interface operations {
                      *           "why": null
                      *         }
                      *       ],
-                     *       "next": null
+                     *       "next": null,
+                     *       "total": 1
                      *     }
                      */
                     "application/json": components["schemas"]["InvitationList"];
@@ -7137,7 +7197,8 @@ export interface operations {
                      *           "version": 1
                      *         }
                      *       ],
-                     *       "next": null
+                     *       "next": null,
+                     *       "total": 1
                      *     }
                      */
                     "application/json": components["schemas"]["PersonList"];
@@ -7194,13 +7255,22 @@ export interface operations {
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "joined_at": "2027-01-10T09:30:00Z",
                      *       "name": "Robin Vega",
+                     *       "recovery": {
+                     *         "by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
+                     *         "started_at": "2027-01-10T09:30:00Z",
+                     *         "until": "2027-01-10T10:30:00Z"
+                     *       },
                      *       "roles": [
                      *         "admin"
                      *       ],
                      *       "version": 1
                      *     }
                      */
-                    "application/json": components["schemas"]["Person"];
+                    "application/json": components["schemas"]["PersonToShow"];
                 };
             };
             default: components["responses"]["Problem"];
@@ -7465,6 +7535,37 @@ export interface operations {
                      *     }
                      */
                     "application/json": components["schemas"]["RecoveryStarted"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    stop_recovery: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The person's id, from the list of people. */
+                person: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "person": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["RecoveryStopped"];
                 };
             };
             default: components["responses"]["Problem"];

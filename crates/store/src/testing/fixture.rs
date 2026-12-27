@@ -90,9 +90,17 @@ impl Fixture {
     /// end, what was found in an index, and how often one was searched.
     #[cfg(test)]
     pub(crate) async fn all_read(&mut self) -> usize {
+        self.all_read_of("%").await
+    }
+
+    /// The same of one table.
+    #[cfg(test)]
+    pub(crate) async fn all_read_of(&mut self, table: &str) -> usize {
         self.close_all().await;
-        let read = "SELECT (SELECT sum(seq_tup_read) FROM pg_stat_user_tables)
-            + (SELECT sum(idx_scan + idx_tup_read) FROM pg_stat_user_indexes)";
+        let read = format!(
+            "SELECT (SELECT sum(seq_tup_read) FROM pg_stat_user_tables WHERE relname LIKE '{table}')
+            + (SELECT sum(idx_scan + idx_tup_read) FROM pg_stat_user_indexes WHERE relname LIKE '{table}')"
+        );
         let read = self.database.value(read).await;
         self.store = super::open(&self.database.url()).await;
         read.parse().expect("a number")
@@ -141,8 +149,43 @@ impl Fixture {
         self.database.run(format!("CALL public.fill({many})")).await;
     }
 
+    /// So many more people in the group, each of whom has opened so many more apps of the organization, which
+    /// the group gives. `public.many` has the people and `public.opened` the apps.
+    #[cfg(test)]
+    pub(crate) async fn many_open_many(&self, people: usize, apps: usize) {
+        let (own, group) = (self.a.organization, self.a.group.as_uuid());
+        let many = format!(
+            "SET session_replication_role = replica;
+            CREATE TABLE public.many AS SELECT n, gen_random_uuid() AS member,
+                gen_random_uuid() AS person FROM generate_series(1, {people}) n;
+            CREATE TABLE public.opened AS SELECT n, gen_random_uuid() AS app
+                FROM generate_series(1, {apps}) n;
+            INSERT INTO people (id, name) SELECT person, 'Many' FROM public.many;
+            INSERT INTO memberships (id, organization_id, person_id, name, address)
+                SELECT member, '{own}', person, 'Many', 'many@example.com' FROM public.many;
+            INSERT INTO group_members (organization_id, group_id, membership_id)
+                SELECT '{own}', '{group}', member FROM public.many;
+            INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                SELECT app, '{own}', '{issuer}', 'app' || n, 'App' FROM public.opened;
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                SELECT '{own}', app, '{own}' FROM public.opened;
+            INSERT INTO access (id, organization_id, app_id, group_id)
+                SELECT gen_random_uuid(), '{own}', app, '{group}' FROM public.opened;
+            INSERT INTO admissions (id, organization_id, app_id, membership_id, person_id, ground)
+                SELECT gen_random_uuid(), '{own}', app, member, person, ground(app, '{own}')
+                FROM public.opened, public.many",
+            issuer = self.issuer.as_uuid(),
+        );
+        self.database.run(many).await;
+    }
+
     /// Makes Postgres believe that it counted so many rows on so many pages, in each table and index. It
     /// goes by that until it counts again, however many there are.
+    ///
+    /// Use rows that are still open for this. Postgres strikes an entry from an index once it has found that
+    /// its row is gone, and a loop over such rows is quick the second time. It cannot while an older
+    /// transaction is open in any database of the server, and with other tests beside it one often is: so
+    /// such a test can be green here each time, and red in CI each time.
     #[cfg(test)]
     pub(crate) async fn count_as(&self, rows: u32, pages: u32, of_indexes: u32) {
         self.stop_counting().await;

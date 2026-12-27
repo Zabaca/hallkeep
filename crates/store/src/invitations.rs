@@ -4,14 +4,14 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use hallkeep_core::{
-    Accepted, Acting, Actor, Event, Failure, FullySignedIn, GroupId, INVITATION_LASTS, Invitation,
-    InvitationFailure, InvitationFilter, InvitationId, InvitationState, Invitations, Invited,
-    InvitedAs, JobId, Keeps, KeyId, KeyLowered, LETTERS_TO_ONE_IN_A_DAY, Listed, Made, MailRoute,
+    Accepted, Acting, Actor, ByName, Event, Failure, FullySignedIn, GroupId, INVITATION_LASTS,
+    Invitation, InvitationFailure, InvitationFilter, InvitationId, InvitationState, Invitations,
+    Invited, InvitedAs, JobId, Keeps, KeyId, KeyLowered, LETTERS_TO_ONE_IN_A_DAY, Made, MailRoute,
     Member, MemberChange, MembershipId, Mention, Named, NewInvitation, NewLink, NewMeans,
     NewPasskey, NewPerson, NotAllowed, NotSentWhy, OPEN_INVITATIONS, OWN_LOGIN_GONE,
     OWN_SERVER_GONE, Once, Opens, OrganizationId, Page, Permission, PersonId, Place, ProofRow,
-    Role, SENT_AGAIN_AFTER, Sending, SessionId, Thing, Through, ToJoin, highest, may_invite,
-    still_invites, within_makers,
+    Role, SENT_AGAIN_AFTER, Sending, SessionId, Sorted, Thing, Through, ToJoin, highest,
+    may_invite, still_invites, within_makers,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -23,7 +23,7 @@ use crate::Store;
 use crate::access::role;
 use crate::error::{Error, Result, Taken};
 use crate::keys::made_by;
-use crate::manage::{before, listed, missing, role_in, rows_of};
+use crate::manage::{before, missing, role_in, rows_of, sorted};
 use crate::organization::expected;
 use crate::scope::{AsPerson, InOrganization, Joining, System, Tx};
 use crate::sessions::hold;
@@ -47,9 +47,9 @@ impl Invitations for Store {
         &self,
         by: &Acting,
         filter: &InvitationFilter,
-        page: Page<InvitationId>,
+        page: &Page<ByName>,
         now: OffsetDateTime,
-    ) -> Result<Listed<Invitation>> {
+    ) -> Result<Sorted<Invitation>> {
         self.read(by, |mut tx| async move {
             let invitations = tx.invitations(filter, page, now).await?;
             Ok((tx, invitations))
@@ -224,7 +224,7 @@ impl Invitations for Store {
                 after: None,
                 limit: 100,
             };
-            for one in tx.invitations(&open, first, now).await?.items {
+            for one in tx.invitations(&open, &first, now).await?.items {
                 tx.end_one(by, &one, now).await?;
             }
             let is = tx.person_here(id).await?;
@@ -460,10 +460,21 @@ impl Stands {
 }
 
 /// $1 is the organization.
+macro_rules! invitations_like {
+    () => {
+        "($2::text IS NULL OR i.address_key = lower($2 COLLATE \"C\"))
+        AND ($3::text IS NULL OR $3 = CASE
+            WHEN i.used_at IS NOT NULL THEN 'accepted'
+            WHEN i.revoked_at IS NOT NULL THEN 'ended'
+            WHEN i.expires_at <= $4 THEN 'expired'
+            ELSE 'open' END)"
+    };
+}
+
 macro_rules! select_invitations {
-    ($rest:literal) => {
+    ($($rest:expr),*) => {
         concat!(
-            "SELECT i.id, i.address::text, i.name::text, r.key::text AS role, i.created_at,
+            "SELECT i.id, i.name_key, i.address_key, i.address::text, i.name::text, r.key::text AS role, i.created_at,
                 i.expires_at, i.used_at, i.revoked_at, i.by_mail, i.counted, i.letter_id,
                 i.made_by_membership, i.made_by_agent, i.made_with,
                 coalesce(m.name::text, a.name::text) AS made_by_name,
@@ -482,7 +493,7 @@ macro_rules! select_invitations {
             LEFT JOIN agents a ON a.organization_id = i.organization_id AND a.id = i.made_by_agent
             LEFT JOIN jobs j ON j.organization_id = i.organization_id AND j.id = i.letter_id
             WHERE i.organization_id = $1 ",
-            $rest
+            $($rest),*
         )
     };
 }
@@ -615,36 +626,49 @@ impl Tx<InOrganization> {
     async fn invitations(
         &mut self,
         filter: &InvitationFilter,
-        page: Page<InvitationId>,
+        page: &Page<ByName>,
         now: OffsetDateTime,
-    ) -> Result<Listed<Invitation>> {
-        let rows = sqlx::query(select_invitations!(
-            "AND ($2::uuid IS NULL OR i.id > $2)
-            AND ($4::text IS NULL OR i.address_key = lower($4 COLLATE \"C\"))
-            AND ($5::text IS NULL OR $5 = CASE
-                WHEN i.used_at IS NOT NULL THEN 'accepted'
-                WHEN i.revoked_at IS NOT NULL THEN 'ended'
-                WHEN i.expires_at <= $6 THEN 'expired'
-                ELSE 'open' END)
-            ORDER BY i.id LIMIT $3"
+    ) -> Result<Sorted<Invitation>> {
+        let state = filter.state.map(|state| state.as_str());
+        let total = sqlx::query_scalar(concat!(
+            "SELECT count(*) FROM invitations i WHERE i.organization_id = $1 AND ",
+            invitations_like!()
         ))
         .bind(self.organization())
-        .bind(page.after.map(InvitationId::as_uuid))
-        .bind(rows_of(page))
         .bind(&filter.address)
-        .bind(filter.state.map(|state| state.as_str()))
+        .bind(state)
         .bind(now)
+        .fetch_one(self.connection())
+        .await?;
+        let after = page.after.as_ref();
+        let rows = sqlx::query(select_invitations!(
+            "AND ",
+            invitations_like!(),
+            " AND ($5::text IS NULL OR (i.name_key, i.address_key, i.id) > ($5, $6, $7))
+            ORDER BY i.name_key, i.address_key, i.id LIMIT $8"
+        ))
+        .bind(self.organization())
+        .bind(&filter.address)
+        .bind(state)
+        .bind(now)
+        .bind(after.map(|after| &after.name))
+        .bind(after.map(|after| &after.address))
+        .bind(after.map(|after| after.id))
+        .bind(rows_of(page))
         .fetch_all(self.connection())
         .await?;
-        let rows = listed(rows, page.limit, |row| Ok((read(row)?, MadeBy::of(row)?)))?;
+        let rows = sorted(rows, page.limit, total, |row| {
+            Ok((read(row)?, MadeBy::of(row)?))
+        })?;
         let mut stands = BTreeMap::new();
         let mut items = Vec::with_capacity(rows.items.len());
         for (one, made_by) in rows.items {
             items.push(self.judged(one, made_by, &mut stands, now).await?);
         }
-        Ok(Listed {
+        Ok(Sorted {
             items,
-            more: rows.more,
+            next: rows.next,
+            total: rows.total,
         })
     }
 
@@ -1547,7 +1571,7 @@ mod tests {
 
     use super::*;
     use crate::manage::tests::{agent, inside};
-    use crate::testing::{Fixture, Member as Person, Side, open, within_a_minute};
+    use crate::testing::{Fixture, Member as Person, Side, open, until, within_a_minute};
     use crate::{NewOrganization, Vouched};
 
     const WITH_LOGIN: &str = "UPDATE mail_settings SET login = 'hallkeep', password = 'sealed'";
@@ -1914,7 +1938,7 @@ mod tests {
                 after: None,
                 limit: 10,
             };
-            let listed = store.invitations(&operator, &of_list, page, now());
+            let listed = store.invitations(&operator, &of_list, &page, now());
             assert_eq!(listed.await.unwrap().items, [shown]);
             if *sql == LEFT && *who != "operator" {
                 // Whoever comes back does not bring back what they gave before.
@@ -2735,6 +2759,11 @@ mod tests {
                 last = sent.unwrap().id;
             }
         }
+        // What was refused is undone after the answer, and holds the letter until then.
+        let free = "SELECT count(*) FROM (SELECT FROM jobs
+            WHERE done_at IS NULL AND line LIKE 'send_mail%' FOR NO KEY UPDATE SKIP LOCKED) free";
+        let is_free = async || fixture.database.value(free).await == "1";
+        until("the letter can be taken", is_free).await;
         // So none of them is sent another time.
         let start = soon();
         let waiting = letters(store, start).await;

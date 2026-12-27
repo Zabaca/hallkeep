@@ -245,6 +245,111 @@ async fn a_plan_takes_only_so_much_away() {
     assert_eq!(database.value(left).await, "1");
 }
 
+/// Those who go had opened many apps, which is what a plan costs, and nobody else's are read. That goes for a
+/// database that never counted its rows too, and for one that did when they were few. What is over is
+/// written down once for each app, and no statement takes so many that it runs into its limit.
+#[tokio::test]
+async fn a_plan_takes_much_from_people_who_opened_many_apps() {
+    const PEOPLE: usize = 1000;
+    const LEAVE: usize = 250;
+    const APPS: usize = 20;
+    for (rows, pages, of_indexes) in [(0, 0, 2), (0, 500, 200), (3, 1, 1)] {
+        let mut fixture = unmanaged().await;
+        let a = &fixture.a;
+        let (own, staff) = (a.organization, a.group.as_uuid());
+        fixture.many_open_many(PEOPLE, APPS).await;
+        let goes = "CREATE TABLE public.gone (at timestamptz);
+            CREATE FUNCTION public.goes() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
+                INSERT INTO public.gone VALUES (statement_timestamp()); RETURN NULL; END $$;
+            CREATE TRIGGER goes AFTER DELETE ON group_members
+                FOR EACH ROW EXECUTE FUNCTION public.goes()";
+        fixture.database.run(goes).await;
+        fixture.count_as(rows, pages, of_indexes).await;
+        let stay = format!(
+            "SELECT string_agg(membership_id::text, ' ') FROM group_members WHERE group_id = '{staff}'
+                AND membership_id NOT IN (SELECT member FROM public.many WHERE n <= {LEAVE})"
+        );
+        let stay = fixture.database.value(stay).await;
+        let stay = stay
+            .split(' ')
+            .map(|id| MembershipId::from_uuid(id.parse().unwrap()));
+        let members = WantedGroup {
+            members: Some(stay.map(|id| at(Who::Id(id))).collect()),
+            ..group("staff")
+        };
+        let made = plan(&fixture, &of_group(members)).await;
+
+        let case = format!("{rows} rows on {pages} pages");
+        let before = fixture.all_read().await;
+        let by = Acting::operator(own);
+        let applied = fixture.store.apply_plan(&by, made.id, now()).await;
+        let read = fixture.all_read().await - before;
+        assert!(applied.is_ok(), "{case}: {applied:?}");
+        assert!(read < 100 * LEAVE * APPS, "{case}: {read}");
+        let ended = "SELECT count(*) FROM admissions JOIN public.opened ON app = app_id
+            WHERE ended_at IS NOT NULL";
+        let ended = fixture.database.value(ended).await;
+        assert_eq!(ended, (LEAVE * APPS).to_string(), "{case}");
+        let queued = "SELECT count(*) FROM jobs WHERE kind = 'end_sign_ins_to_app'";
+        assert_eq!(
+            fixture.database.value(queued).await,
+            APPS.to_string(),
+            "{case}"
+        );
+        let at_once = "SELECT max(n) || ' of ' || sum(n)
+            FROM (SELECT count(*) AS n FROM public.gone GROUP BY at) gone";
+        let at_once = fixture.database.value(at_once).await;
+        assert_eq!(at_once, format!("100 of {LEAVE}"), "{case}");
+    }
+}
+
+/// One statement of a plan that runs into its limit would do so again, so nobody is told to try again, no
+/// more than when all of them together take too long. Whoever only takes something away hears how much that
+/// is, since there is nothing else to do first.
+#[tokio::test]
+async fn a_plan_that_is_too_long_says_what_it_takes() {
+    let staff = |title: Option<&str>, stay: &[MembershipId]| {
+        of_group(WantedGroup {
+            title: title.map(str::to_owned),
+            members: Some(stay.iter().map(|id| at(Who::Id(*id))).collect()),
+            ..group("staff")
+        })
+    };
+    let one_statement =
+        ["AFTER INSERT ON audit_log FOR EACH STATEMENT EXECUTE FUNCTION public.slow(60)"];
+    let of = async |wanted: Wanted, slow: &[&str], why: PlanFailure| {
+        let fixture = unmanaged().await;
+        let made = plan(&fixture, &wanted).await;
+        let sleeps = "CREATE FUNCTION public.slow() RETURNS trigger LANGUAGE plpgsql AS
+            $$ BEGIN PERFORM pg_sleep(TG_ARGV[0]::float); RETURN NULL; END $$";
+        fixture.database.run(sleeps).await;
+        for (n, slow) in slow.iter().enumerate() {
+            let slow = format!("CREATE TRIGGER slow{n} {slow}");
+            fixture.database.run(slow).await;
+        }
+        let by = Acting::operator(fixture.a.organization);
+        let applied = fixture.store.apply_plan(&by, made.id, now()).await;
+        assert_eq!(applied.err(), Some(why.into()));
+    };
+    let takes = |ways, lose| PlanFailure::TakesTooLong { ways, lose };
+    // None of these is too long by itself.
+    let all_together = [
+        "BEFORE DELETE ON group_members FOR EACH STATEMENT EXECUTE FUNCTION public.slow(1.7)",
+        "AFTER INSERT ON managed FOR EACH STATEMENT EXECUTE FUNCTION public.slow(3)",
+        "AFTER INSERT ON audit_log FOR EACH STATEMENT EXECUTE FUNCTION public.slow(3)",
+    ];
+    tokio::join!(
+        of(staff(None, &[]), &one_statement, takes(2, 2)),
+        of(staff(None, &[]), &all_together, takes(2, 2)),
+        of(
+            staff(Some("New"), &[]),
+            &one_statement,
+            PlanFailure::TooLong
+        ),
+        of(titled("New"), &one_statement, PlanFailure::TooLong),
+    );
+}
+
 fn group(name: &str) -> WantedGroup {
     WantedGroup {
         name: name.to_owned(),

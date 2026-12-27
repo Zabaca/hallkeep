@@ -93,6 +93,7 @@
 //! this file is not changed for it.
 
 mod access;
+mod address;
 mod approvals;
 mod audit;
 mod explain;
@@ -127,9 +128,10 @@ pub use audit::{
 };
 pub use id::*;
 pub use manage::{
-    App, AppChange, Failure, Grant, GrantFilter, Holder, Key, KeyLowered, Listed, MOST_KEYS,
-    MOST_KEYS_OF_AGENT, Made, Maker, Management, Member, MemberChanged, MemberFilter, Mention,
-    NewApp, NewKey, ONCE_LASTS, OidcConnection, Once, Page, Ref, Thing, Whoami, Words,
+    App, AppChange, ByName, Failure, Grant, GrantFilter, Holder, Key, KeyLowered, Listed,
+    MOST_KEYS, MOST_KEYS_OF_AGENT, Made, Maker, Management, Member, MemberChanged, MemberFilter,
+    MemberKnown, Mention, NewApp, NewKey, ONCE_LASTS, OidcConnection, Once, Page, RecoveryUnderWay,
+    Ref, Sorted, Thing, Whoami, Words,
 };
 pub use oidc::{
     AppSignIn, CameAs, ClaimsAsked, CodeIssued, CodeOf, CodeRow, CodeTaken, ConnectedApp,
@@ -150,6 +152,7 @@ pub use signin::{
     SignIns, ToShow,
 };
 
+pub use address::*;
 pub use approvals::*;
 pub use explain::*;
 pub use front_check::*;

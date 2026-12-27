@@ -424,11 +424,15 @@ const HELD: &[(&str, Held)] = &[
     ("means::recovering", After(&[Try::Link], &[RECOVERING])),
     ("means::code_to_send", Not("the program itself")),
     ("means::to_recover", Not("the program itself")),
+    (
+        "means::stop_recovery",
+        Not("someone who may start one, in turn"),
+    ),
     ("means::add_link_to_send", Not("the program itself")),
     ("means::add_no_link", Not("the program itself")),
     ("signin::add_setup_link", Not("the machine itself")),
     ("signin::add_recovery_link", Not("the machine itself")),
-    ("signin::remove_expired", Not("the program itself")),
+    ("signin::remove_all", Not("the program itself")),
     ("signin::remove_kept_hosts", Not("the program itself")),
     ("audit::remove_old_entries", Not("the program itself")),
     (

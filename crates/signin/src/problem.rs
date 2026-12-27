@@ -1,6 +1,8 @@
 //! What people are told when something is not as it should be. A page for a person, and JSON for the
 //! script of the passkey button, both with a code that never changes.
 
+use std::borrow::Cow;
+
 use askama::Template;
 use axum::Json;
 use axum::extract::Request;
@@ -14,11 +16,11 @@ use time::Duration;
 use crate::assets;
 
 /// A field that cannot be taken as it was filled in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct WrongField {
     /// The field's name on the page.
     pub name: &'static str,
-    pub message: &'static str,
+    pub message: Cow<'static, str>,
 }
 
 /// Words that a module keeps beside its own pages, so that not every one of them is below.
@@ -299,7 +301,7 @@ impl Problem {
             Self::TookTooLong => (
                 "took_too_long",
                 "Hallkeep could not answer in time",
-                "Try again in a moment. Look first whether what you did was done.",
+                "Try again in a moment. If you were changing something, look first whether it was done.",
             ),
             Self::Outage {
                 outage: Outage::Away,
@@ -307,7 +309,7 @@ impl Problem {
             } => (
                 "database_unavailable",
                 "Hallkeep cannot reach its database",
-                "Try again in a moment. Look first whether what you did was done. If this goes on, tell whoever runs Hallkeep.",
+                "Try again in a moment. If you were changing something, look first whether it was done. If this goes on, tell whoever runs Hallkeep.",
             ),
             Self::Outage {
                 outage: Outage::Busy,
@@ -315,7 +317,7 @@ impl Problem {
             } => (
                 "database_busy",
                 "Hallkeep is doing as much as it can",
-                "Try again in a moment. Look first whether what you did was done.",
+                "Try again in a moment. If you were changing something, look first whether it was done.",
             ),
             Self::Outage {
                 outage: Outage::Starting,

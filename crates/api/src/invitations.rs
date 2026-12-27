@@ -20,8 +20,8 @@ use crate::fields::{Fields, Read, each, flag, text, wrong};
 use crate::organization::PersonLowered;
 use crate::people::Person;
 use crate::problem::{Code, Fault, Problem};
-use crate::route::{Answer, Call, Parameter, Route, Takes, a_reference, page};
-use crate::shown::{ActorShown, List, Note, RoleShown, Short};
+use crate::route::{Answer, Call, Parameter, Route, Takes, a_reference, page_by_name};
+use crate::shown::{ActorShown, Note, RoleShown, Short, SortedList};
 use crate::{Storage, rules};
 
 /// What the names in its paths stand for.
@@ -40,7 +40,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             "list_invitations",
             "Lists the invitations, with what became of each and of its letter.",
             Permission::Read,
-            Shape::list_of::<InvitationShown>(),
+            Shape::sorted_list_of::<InvitationShown>(),
             list,
         )
         .more("One that was accepted, ended or has expired stays in the list for three weeks after its last day.")
@@ -230,6 +230,8 @@ pub struct InvitationMade {
 #[schema(example = json!({ "address": "robin@example.com", "name": "Robin Vega", "groups": ["staff"] }))]
 #[allow(dead_code, reason = "it describes what `invite` reads")]
 pub struct PersonToInvite {
+    /// Plain letters before the @. A domain in another alphabet is kept and shown as `xn--`, so that no
+    /// address looks like somebody else's. Look at the answer for the one that was taken.
     #[schema(max_length = 254)]
     address: String,
     /// What to call them until they say it themselves.
@@ -267,7 +269,7 @@ pub struct PersonToChange {
     #[schema(max_length = 200, nullable = false)]
     name: Option<String>,
     /// Apps are told it once the person has shown that it is theirs. Until then they are told the first
-    /// address that the person has shown, or none.
+    /// address that the person has shown, or none. A domain in another alphabet is kept and shown as `xn--`.
     #[schema(max_length = 254, nullable = false)]
     address: Option<String>,
 }
@@ -323,7 +325,7 @@ impl From<Invitation> for InvitationShown {
 
 async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let mut query = std::mem::take(&mut call.query);
-    let page = page(&mut query, InvitationId::from_uuid);
+    let page = page_by_name(&mut query);
     let state = query.may("state", |value| {
         InvitationKind::from_name(text(value)?).map_or_else(
             || {
@@ -335,21 +337,12 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
             Ok,
         )
     });
-    let address = query.may("address", |value| {
-        let address = text(value)?;
-        if address.contains('\0') {
-            return wrong(
-                "This is not an address.",
-                "Give one such as robin@example.com.",
-            );
-        }
-        Ok(address.to_owned())
-    });
+    let address = query.may("address", rules::mail_address);
     query.done(Some(()))?;
     let filter = InvitationFilter { state, address };
-    let found = call.storage.invitations(&call.by, &filter, page, call.now);
+    let found = call.storage.invitations(&call.by, &filter, &page, call.now);
     let found = found.await.map_err(failed)?;
-    let shown = List::of(found, |one| one.id.as_uuid(), InvitationShown::from);
+    let shown = SortedList::of(found, InvitationShown::from);
     Ok(Answer::of(&shown))
 }
 

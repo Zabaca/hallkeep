@@ -607,6 +607,7 @@ fn did(event: &Event) -> String {
                 .to_owned()
         }
         Event::RecoveryStarted { member } => format!("started a recovery for {}", member.name),
+        Event::RecoveryStopped { member } => format!("stopped the recovery of {}", member.name),
         Event::Recovered => "came back by a recovery".to_owned(),
         // 13
         Event::InvitationMade { address, role, .. } => {

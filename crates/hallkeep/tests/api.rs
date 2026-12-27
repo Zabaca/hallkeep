@@ -826,6 +826,12 @@ async fn what_is_sent_wrong_is_refused_in_words_and_changes_nothing() {
         "apps?after=wiki",
         "apps?after=%00",
         "people?address=%00",
+        "people?after=wiki",
+        "people?after=0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+        // Without an id, and with what the database takes in no text.
+        "people?after=WyJhIiwiYiIsImMiXQ",
+        "people?after=WyJcdTAwMDAiLCJiIiwiMDE5M2UwYTItN2IxYy03YzNlLTlmNTItNmExZDJiM2M0ZDVlIl0",
+        "invitations?after=%00",
         "people?search=%00",
         "people?search=%20",
         "groups?search=",
@@ -2792,6 +2798,9 @@ async fn who_can_open_an_app_and_what_someone_can_open_say_through_what_and_why_
     };
     let one = who("search=member").await;
     assert_eq!(one.len(), 1);
+    assert_eq!(who("search=M%C3%89mber").await, one);
+    // As it is typed in Chinese or Japanese, which is the same address.
+    assert_eq!(who("search=member@example%E3%80%82com").await, one);
     assert_eq!(
         (&one[0]["opens"], &one[0]["roles"], &one[0]["reason"]),
         (&json!(true), &json!(["editor", "viewer"]), &Value::Null)

@@ -773,9 +773,6 @@ mod tests {
         }
     }
 
-    /// Whoever was let in and finds the app gone before they have the code is told that something changed,
-    /// whichever of the two is first and however close they are. It is no fault of ours. The app is the
-    /// only one that its owner has open to them, so the owner is nobody to them once it is gone.
     /// Only what an app does with the code of a sign-in to it says that it gets nobody in.
     #[test]
     fn an_app_fails_with_a_code_and_with_nothing_else() {
@@ -825,6 +822,9 @@ mod tests {
         assert_eq!(failed_with_a_code(&refused), None);
     }
 
+    /// Whoever was let in and finds the app gone before they have the code is told that something changed,
+    /// whichever of the two is first and however close they are. It is no fault of ours. The app is the
+    /// only one that its owner has open to them, so the owner is nobody to them once it is gone.
     #[tokio::test]
     async fn an_app_that_is_removed_while_someone_opens_it_is_no_fault() {
         let fixture = Fixture::create().await;
@@ -1662,7 +1662,7 @@ mod tests {
         let (a, me) = (&fixture.a, &fixture.a.member);
         let mut copies = Vec::new();
         for _ in 0..2 {
-            copies.push(open(&fixture.database.url()).await);
+            copies.push(patient(&open(&fixture.database.url()).await));
         }
         let mut first = fixture.database.superuser().await;
         first.execute("BEGIN").await.unwrap();
