@@ -45,7 +45,8 @@ pub fn address_asked(ring: &KeyRing, job: &Job) -> Result<String, OpenError> {
 
 /// What the row of a code keeps.
 pub struct OpenedCode {
-    digits: Secret,
+    /// The digits, and the ids after them.
+    kept: Secret,
 }
 
 impl OpenedCode {
@@ -63,8 +64,8 @@ impl OpenedCode {
     }
 
     fn parts(&self) -> (&[u8], &[u8]) {
-        let all = self.digits.expose();
-        all.split_at(all.len().min(Self::DIGITS))
+        let kept = self.kept.expose();
+        kept.split_at(kept.len().min(Self::DIGITS))
     }
 }
 
@@ -85,8 +86,8 @@ pub fn seal_digits(
 }
 
 pub fn open_digits(ring: &KeyRing, code: Uuid, sealed: Vec<u8>) -> Result<OpenedCode, OpenError> {
-    let digits = ring.open(&of_code(code), &Sealed::from_bytes(sealed))?;
-    Ok(OpenedCode { digits })
+    let kept = ring.open(&of_code(code), &Sealed::from_bytes(sealed))?;
+    Ok(OpenedCode { kept })
 }
 
 /// Asks for the code with this id to be sent.
