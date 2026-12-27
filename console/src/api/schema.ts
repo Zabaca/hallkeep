@@ -1440,6 +1440,11 @@ export interface components {
              */
             id: string;
             /**
+             * @description Of its own keys the one that does the most now, and of several such the newest. When none does anything, as
+             *     when it has ended, the newest of all. In the answer to `DELETE` it is as it was before that.
+             */
+            key: components["schemas"]["Key"];
+            /**
              * @description Its own keys that work, and those of other agents that were made with one of its keys, or with one
              *     that was made so, and so on.
              */
@@ -1472,10 +1477,13 @@ export interface components {
             id: string;
             /**
              * @description Of the keys that work the one that does the most now, and of several such the newest. When none
-             *     works, the newest of all.
+             *     does anything, the newest of all.
              */
             key: components["schemas"]["Key"];
-            /** @example 1 */
+            /**
+             * @description Without those that do nothing, such as one of somebody who is disabled.
+             * @example 1
+             */
             keys_that_work: number;
             /**
              * Format: date-time
@@ -5219,6 +5227,27 @@ export interface operations {
                      * @example {
                      *       "ended_at": null,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "key": {
+                     *         "agent": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "apps": null,
+                     *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "does": "admin",
+                     *         "ended_at": null,
+                     *         "expires_at": "2027-04-10T09:30:00Z",
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "last_used_at": null,
+                     *         "made_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
+                     *         "read_only": false,
+                     *         "role": "admin",
+                     *         "state": "works"
+                     *       },
                      *       "keys": [
                      *         {
                      *           "agent": {
@@ -5277,6 +5306,27 @@ export interface operations {
                      * @example {
                      *       "ended_at": null,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "key": {
+                     *         "agent": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
+                     *         "apps": null,
+                     *         "created_at": "2027-01-10T09:30:00Z",
+                     *         "does": "admin",
+                     *         "ended_at": null,
+                     *         "expires_at": "2027-04-10T09:30:00Z",
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "last_used_at": null,
+                     *         "made_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         },
+                     *         "read_only": false,
+                     *         "role": "admin",
+                     *         "state": "works"
+                     *       },
                      *       "keys": [
                      *         {
                      *           "agent": {

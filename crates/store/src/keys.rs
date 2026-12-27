@@ -98,6 +98,12 @@ macro_rules! agents_like {
     };
 }
 
+/// Of an agent's keys the one that says what it can do now, unless none does anything.
+fn does_most<'a>(keys: impl Iterator<Item = &'a Key>) -> Option<&'a Key> {
+    keys.filter(|key| key.does.is_some())
+        .max_by_key(|key| (key.does, key.apps.is_none(), key.id))
+}
+
 /// An agent of the list, and which of its keys there is something to say of.
 struct AgentRow {
     agent: Named<AgentId>,
@@ -136,13 +142,13 @@ impl AgentRow {
 
     fn with(self, keys: &HashMap<KeyId, Key>) -> Result<AgentListed> {
         let work = self.work.iter().filter_map(|id| keys.get(id));
-        let most = work.max_by_key(|key| (key.does, key.apps.is_none(), key.id));
-        let key = most.or_else(|| keys.get(&self.last));
+        let work: Vec<_> = work.filter(|key| key.does.is_some()).collect();
+        let key = does_most(work.iter().copied()).or_else(|| keys.get(&self.last));
         let first = keys.get(&self.first);
         Ok(AgentListed {
             made_by: first.ok_or(missing(Thing::Key))?.made_by.clone(),
             key: key.ok_or(missing(Thing::Key))?.clone(),
-            keys_that_work: self.work.len(),
+            keys_that_work: work.len(),
             agent: self.agent,
             role: self.role,
             created_at: self.created_at,
@@ -453,6 +459,22 @@ impl Tx<InOrganization> {
         let key = read(&row.ok_or(missing(Thing::Key))?)?;
         let key = self.with_does(vec![key]).await?.pop();
         key.ok_or(missing(Thing::Key))
+    }
+
+    /// The one of an agent's keys that says what it can do, as in the list. `keys` has all of its own that work.
+    pub(crate) async fn key_of_agent(&mut self, agent: AgentId, keys: &[Key]) -> Result<Key> {
+        if let Some(most) = does_most(keys.iter().filter(|key| key.agent.id == agent)) {
+            return Ok(most.clone());
+        }
+        // It is made with one, and none is ever removed.
+        let last = sqlx::query_scalar(
+            "SELECT id FROM keys WHERE organization_id = $1 AND agent_id = $2 ORDER BY id DESC LIMIT 1",
+        )
+        .bind(self.organization())
+        .bind(agent.as_uuid())
+        .fetch_one(self.connection())
+        .await?;
+        self.key(KeyId::from_uuid(last)).await
     }
 
     /// The agent that has this name now.

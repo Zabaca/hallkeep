@@ -378,6 +378,10 @@
             "format": "uuid",
             "type": "string"
           },
+          "key": {
+            "$ref": "#/components/schemas/Key",
+            "description": "Of its own keys the one that does the most now, and of several such the newest. When none does anything, as\nwhen it has ended, the newest of all. In the answer to `DELETE` it is as it was before that."
+          },
           "keys": {
             "description": "Its own keys that work, and those of other agents that were made with one of its keys, or with one\nthat was made so, and so on.",
             "items": {
@@ -404,7 +408,8 @@
           "role",
           "ended_at",
           "says",
-          "keys"
+          "keys",
+          "key"
         ],
         "type": "object"
       },
@@ -431,9 +436,10 @@
           },
           "key": {
             "$ref": "#/components/schemas/Key",
-            "description": "Of the keys that work the one that does the most now, and of several such the newest. When none\nworks, the newest of all."
+            "description": "Of the keys that work the one that does the most now, and of several such the newest. When none\ndoes anything, the newest of all."
           },
           "keys_that_work": {
+            "description": "Without those that do nothing, such as one of somebody who is disabled.",
             "example": 1,
             "minimum": 0,
             "type": "integer"
@@ -6852,6 +6858,27 @@
                 "example": {
                   "ended_at": null,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "key": {
+                    "agent": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "apps": null,
+                    "created_at": "2027-01-10T09:30:00Z",
+                    "does": "admin",
+                    "ended_at": null,
+                    "expires_at": "2027-04-10T09:30:00Z",
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "last_used_at": null,
+                    "made_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
+                    "read_only": false,
+                    "role": "admin",
+                    "state": "works"
+                  },
                   "keys": [
                     {
                       "agent": {
@@ -6968,6 +6995,27 @@
                 "example": {
                   "ended_at": null,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "key": {
+                    "agent": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "name": "Robin Vega"
+                    },
+                    "apps": null,
+                    "created_at": "2027-01-10T09:30:00Z",
+                    "does": "admin",
+                    "ended_at": null,
+                    "expires_at": "2027-04-10T09:30:00Z",
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "last_used_at": null,
+                    "made_by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
+                    "read_only": false,
+                    "role": "admin",
+                    "state": "works"
+                  },
                   "keys": [
                     {
                       "agent": {
