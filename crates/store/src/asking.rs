@@ -327,8 +327,8 @@ macro_rules! select_requests {
             "SELECT r.id, r.why, r.created_at, r.expires_at, r.person_id,
                 m.id AS membership_id, m.name::text AS membership_name, m.address::text,
                 m.address_said,
-                EXISTS (SELECT FROM memberships o WHERE o.organization_id = $1
-                    AND o.name_key = m.name_key AND o.id <> m.id AND o.ended_at IS NULL)
+                EXISTS (SELECT FROM memberships o
+                    WHERE o.name_here = m.name_here AND o.id <> m.id AND o.ended_at IS NULL)
                     AS name_is_shared,
                 p.id AS app_id, p.name::text AS app_name, p.title::text AS app_title
             FROM access_requests r
