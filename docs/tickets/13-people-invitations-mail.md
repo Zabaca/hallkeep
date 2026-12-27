@@ -81,3 +81,11 @@ Built 2026-12-25. An admin or an agent invites somebody by address, a letter or 
 - Nothing ends the last owner's membership, so the browser test of Grafana still does that in the database.
 - `busy::an_office_behind_one_address_signs_in_at_once` failed once in three runs, with the machine's load at about 100: five of 500 were told to wait two seconds. It passed alone, and in a second run of all 16. Nothing here changes how tries are counted.
 - Not checked: a mail server of a real provider, and how the letters look in mail programs.
+
+**Added for the console (23)**
+
+- *`GET /people`, the members of a group and `GET /invitations` are sorted by name,* then by address, and say how many there are in all (`total`), also with a search. An invitation without a name stands where its address does.
+- *How names sort* is the same on every server: without regard to capitals, and a letter with a mark beside the one without (`name_key`, migration 0025). The rules of one language would be better for whoever speaks it. They differ between servers and between versions of their libraries, which breaks an index. It rests on Postgres' own tables of Unicode, which come with its version. Letters of other scripts stand after the Latin ones.
+- *`next` holds what the last one was sorted by,* and no id alone. So the list goes on in the same place when that one was renamed or is gone. Somebody who is renamed while a program goes through the pages can be in two of them or in none. A `next` from before the update is refused, with the word to begin again.
+- *A person says whether their address is a verified one* (`address_is_verified`), to whoever may manage people, by the function that says it on `/me`. An admin can change the address of somebody here and look whether it is theirs, which an app of theirs told them before. Each change is in the audit log. Left like that: the console has to say why an app lets somebody in without an address.
+- *Measured* once, in a debug build, with 5,000 people beside 50,000 of another organization, at a load of about 20: a page of 50 took 5 to 18 ms, wherever it is in the list, with a search or a group 8 to 13 ms.
