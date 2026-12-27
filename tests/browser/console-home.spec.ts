@@ -54,12 +54,12 @@ test("that an address is not shown to be theirs is said once, until it is", asyn
   await page.goto(home);
   const owed = page.getByText("No app is told your address yet");
   await expect(owed).toBeVisible();
-  await expect(page.getByRole("link", { name: "Show that it is yours" })).toHaveAttribute(
-    "href",
-    "/ways-in",
-  );
+  // The button leads out of the console, to the page where the address is listed.
+  await page.getByRole("link", { name: "Show that it is yours" }).click();
+  await expect(page.getByRole("region", { name: "Your ways to sign in" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Send a code to it" })).toBeVisible();
   hallkeep.run("vouch", "robin@example.com", "--yes");
-  await page.reload();
+  await page.goto(home);
   await expect(page.getByRole("heading", { name: "What happened" })).toBeVisible();
   await expect(owed).toHaveCount(0);
 });
