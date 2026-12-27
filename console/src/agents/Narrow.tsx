@@ -14,7 +14,10 @@ export const Narrow = ({
   apps,
   days,
   changes,
+  open,
 }: {
+  /** Whether it stands open. Left out, it is open when something in it is not the usual. */
+  open?: boolean | undefined;
   apps: FieldOf<readonly string[]>;
   days: FieldOf<string>;
   /** Whether it changes anything at all. Only then is there something to narrow to some apps. */
@@ -26,7 +29,7 @@ export const Narrow = ({
   const unusual = Number(narrowed) + Number(days.value !== USUAL_DAYS);
   const some = changes && offered.length > 0;
   return (
-    <Advanced count={some ? 2 : 1} unusual={unusual} open={unusual > 0 || undefined}>
+    <Advanced count={some ? 2 : 1} unusual={unusual} open={open ?? (unusual > 0 || undefined)}>
       {some && (
         <Checks
           name={apps.name}
@@ -40,8 +43,11 @@ export const Narrow = ({
       <Choice
         name={days.name}
         legend={words.days}
-        options={DAYS.map((id) => ({ id, label: words.day(Number(id)) }))}
-        value={days.value as (typeof DAYS)[number]}
+        // Also how long the key before worked, when that is none of these.
+        options={[...new Set<string>([...DAYS, days.value])]
+          .sort((a, b) => Number(a) - Number(b))
+          .map((id) => ({ id, label: words.day(Number(id)) }))}
+        value={days.value}
         onChange={days.onChange}
       />
     </Advanced>

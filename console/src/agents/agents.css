@@ -1,3 +1,13 @@
+.app-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.app-list li {
+  padding-block: var(--space-1);
+  overflow-wrap: anywhere;
+}
+
 .keys {
   margin: 0;
   padding: 0;

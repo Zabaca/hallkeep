@@ -65,7 +65,7 @@ const Form = () => {
     },
     onMade: ({ key }: Made) => {
       show(thingId("agent", key.agent.id));
-      say(words.made(key.agent.name));
+      say(words.added(key.agent.name));
     },
     secret: {
       label: words.label,

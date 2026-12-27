@@ -22,9 +22,12 @@ export const Confirm = ({
   tone = "danger",
   title,
   lost,
+  note,
   yes,
   no,
 }: {
+  /** What goes on all the same, when someone could think that it goes too. */
+  note?: string | undefined;
   trigger: string;
   tone?: Tone;
   /** "Remove Grafana?" */
@@ -57,6 +60,7 @@ export const Confirm = ({
                 <li key={item}>{item}</li>
               ))}
             </ul>
+            {note !== undefined && <p>{note}</p>}
             {problem !== undefined && <ProblemView problem={problem} />}
             <div className="buttons">
               <Button
