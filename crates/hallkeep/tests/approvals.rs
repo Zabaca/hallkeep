@@ -720,7 +720,7 @@ async fn whoever_gets_a_role_is_never_put_together_with_others() {
     let place = Place::new().await;
     let agent = place.agent(Role::Admin).await;
     let org = place.a.organization;
-    // All of them have shown that their address is theirs, so nothing else stands out.
+    // All of them have shown that their address is theirs and have said so here, so nothing else stands out.
     let people = format!(
         "SET session_replication_role = replica;
         CREATE TEMP TABLE new AS SELECT n, gen_random_uuid() AS id, 'Person ' || n AS name,
@@ -729,8 +729,8 @@ async fn whoever_gets_a_role_is_never_put_together_with_others() {
         INSERT INTO people (id, name) SELECT id, name FROM new;
         INSERT INTO person_emails (id, person_id, address, verified_at)
             SELECT gen_random_uuid(), id, address, now() FROM new;
-        INSERT INTO memberships (id, organization_id, person_id, name, address)
-            SELECT id, '{org}', id, name, address FROM new;
+        INSERT INTO memberships (id, organization_id, person_id, name, address, address_said)
+            SELECT id, '{org}', id, name, address, true FROM new;
         INSERT INTO audit_log (id, organization_id, actor, actor_name, kind, details)
             SELECT gen_random_uuid(), '{org}'::uuid, 'agent', 'ops-admin', 'invitation_made',
                 jsonb_build_object('invitation', id) FROM new WHERE n = 5
