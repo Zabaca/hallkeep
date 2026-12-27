@@ -132,8 +132,10 @@ pub async fn apps<S: Storage>(
     // Not for someone who came through an outside login, which the recovery is none of.
     let recovered = home.recovered_at.filter(|_| session.has_own_sign_in());
     let recovered = recovered_lately(recovered, now);
+    let asks = app.own_asks(&session, now).await?;
     show(&AppsPage {
         frame: Frame::of(&here),
+        asks,
         recovered: recovered.as_ref().map(day),
         sends_mail: app.sends_mail,
         home,
@@ -188,6 +190,11 @@ pub async fn no_access<S: Storage>(
             NoAccess::NotGiven
         }
     };
+    let ask = if why == NoAccess::NotGiven {
+        app.ask_for(&session, &wanted, &asked, now).await?
+    } else {
+        None
+    };
     let reference = new_reference().map_err(Problem::failed)?;
     let noted = app
         .storage
@@ -207,6 +214,7 @@ pub async fn no_access<S: Storage>(
         app: wanted.title,
         why,
         to_show: to_show.next().filter(|_| is_next),
+        asks: ask.into_iter().collect(),
         request: id.to_string(),
         reference,
     })

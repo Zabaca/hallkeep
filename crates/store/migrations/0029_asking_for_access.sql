@@ -7,7 +7,9 @@
 
 CREATE TABLE asked_access (
     person_id uuid NOT NULL REFERENCES people,
-    app_id uuid NOT NULL REFERENCES apps ON DELETE CASCADE,
+    -- No foreign key. That the app was removed would show by this row going, and whoever removes one would
+    -- wait for those who are on their way into it.
+    app_id uuid NOT NULL,
     -- Another one each time that they ask, so that an old page or job does nothing to what came after it.
     id uuid NOT NULL UNIQUE,
     -- What the app was called when they asked. With a new name it would say that it is there.
@@ -24,12 +26,11 @@ CREATE TABLE asked_access (
     PRIMARY KEY (person_id, app_id),
     CHECK (answered_at IS NOT NULL OR reason IS NULL)
 );
-CREATE INDEX asked_access_of_app ON asked_access (app_id);
 CREATE INDEX asked_access_expired ON asked_access (expires_at);
 
 -- What waits for an admin. It goes when it is answered or over, and the log keeps what became of it.
 CREATE TABLE access_requests (
-    id uuid PRIMARY KEY,
+    id uuid NOT NULL,
     organization_id uuid NOT NULL REFERENCES organizations,
     app_id uuid NOT NULL,
     membership_id uuid NOT NULL,
@@ -37,6 +38,8 @@ CREATE TABLE access_requests (
     why text CHECK (length(why) BETWEEN 1 AND 300),
     created_at timestamptz NOT NULL,
     expires_at timestamptz NOT NULL,
+    -- With the organization first, so that a list of one never goes through those of all.
+    PRIMARY KEY (organization_id, id),
     -- The foreign key and what somebody is given look for it by the first two.
     CONSTRAINT access_requests_once_key UNIQUE (organization_id, app_id, membership_id),
     -- When the app is removed, or closed to the organization, it is over.
@@ -45,9 +48,9 @@ CREATE TABLE access_requests (
     FOREIGN KEY (organization_id, membership_id, person_id)
         REFERENCES memberships (organization_id, id, person_id)
 );
-CREATE INDEX access_requests_of_organization ON access_requests (organization_id, id);
 CREATE INDEX access_requests_of_membership ON access_requests (organization_id, membership_id);
-CREATE INDEX access_requests_of_person ON access_requests (person_id, app_id);
+-- Without the app: Postgres would go through everybody's by it, to find one of an app.
+CREATE INDEX access_requests_of_person ON access_requests (person_id);
 CREATE INDEX access_requests_expired ON access_requests (expires_at);
 
 -- Whoever may answer is found by their role.
@@ -81,12 +84,17 @@ CREATE POLICY person_reads ON access_requests FOR SELECT USING (person_id = scop
 -- When somebody gets in, whichever way: whoever gave it has said yes.
 CREATE FUNCTION access_answers() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    DELETE FROM hallkeep.access_requests r
-        WHERE r.organization_id = NEW.organization_id AND r.app_id = NEW.app_id
-            AND (r.membership_id = NEW.membership_id OR EXISTS (
+    IF NEW.membership_id IS NOT NULL THEN
+        DELETE FROM hallkeep.access_requests
+            WHERE organization_id = NEW.organization_id AND app_id = NEW.app_id
+                AND membership_id = NEW.membership_id;
+    ELSE
+        DELETE FROM hallkeep.access_requests r
+            WHERE r.organization_id = NEW.organization_id AND r.app_id = NEW.app_id AND EXISTS (
                 SELECT FROM hallkeep.group_members i
                 WHERE i.organization_id = NEW.organization_id AND i.group_id = NEW.group_id
-                    AND i.membership_id = r.membership_id));
+                    AND i.membership_id = r.membership_id);
+    END IF;
     RETURN NULL;
 END
 $$;

@@ -16,11 +16,12 @@ use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::middleware::{from_fn, from_fn_with_state};
 use axum::routing::{get, post};
-use hallkeep_core::{AccessStorage, Invitations, Means, Sessions, SignIns, Tries, Waiting};
+use hallkeep_core::{AccessStorage, Asks, Invitations, Means, Sessions, SignIns, Tries, Waiting};
 use hallkeep_keys::{KeyRing, KeysNow};
 use tokio::sync::Notify;
 
 mod address;
+mod asking;
 mod assets;
 mod hashing;
 mod home;
@@ -51,12 +52,21 @@ const LONGEST_BODY: usize = 64 * 1024;
 
 /// What the pages need of the database.
 pub trait Storage:
-    SignIns + Waiting + Sessions + AccessStorage + Tries + Means + Invitations + Clone + 'static
+    SignIns + Waiting + Sessions + AccessStorage + Tries + Means + Invitations + Asks + Clone + 'static
 {
 }
 
 impl<S> Storage for S where
-    S: SignIns + Waiting + Sessions + AccessStorage + Tries + Means + Invitations + Clone + 'static
+    S: SignIns
+        + Waiting
+        + Sessions
+        + AccessStorage
+        + Tries
+        + Means
+        + Invitations
+        + Asks
+        + Clone
+        + 'static
 {
 }
 
@@ -97,6 +107,8 @@ pub fn routes<S: Storage>(
         .route("/", get(home::front::<S>))
         .route("/apps", get(home::apps::<S>))
         .route("/no-access", get(home::no_access::<S>))
+        .route("/no-access/ask", post(asking::ask::<S>))
+        .route("/apps/ask", post(asking::ask_again::<S>))
         .route(
             "/sign-in",
             get(sign_in::page::<S>).post(sign_in::page_again::<S>),

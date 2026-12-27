@@ -54,13 +54,15 @@ impl Asks for Store {
 }
 
 impl Tx<AsPerson> {
-    /// Without what is open to them by now, which their list of apps has.
+    /// Without what is open to them by now, which their list of apps has. Nothing is open to somebody who is
+    /// disabled, so that what was given to them does not show here.
     async fn asked_for(&mut self) -> Result<Vec<AskedFor>> {
         let rows = sqlx::query(
             "SELECT q.id, q.app_id, q.app_title::text, q.created_at, q.answered_at, q.reason
             FROM asked_access q
-            WHERE q.person_id = $1 AND q.expires_at > now() AND NOT EXISTS (
+            WHERE q.person_id = $1 AND q.expires_at - now() > '0' AND NOT EXISTS (
                 SELECT FROM memberships m
+                JOIN people p ON p.id = m.person_id AND p.disabled_at IS NULL
                 JOIN access x ON x.organization_id = m.organization_id AND x.app_id = q.app_id
                 JOIN apps a ON a.id = q.app_id AND a.disabled_at IS NULL
                 WHERE m.person_id = $1 AND m.ended_at IS NULL AND (x.membership_id = m.id
@@ -177,7 +179,7 @@ impl Tx<AsPerson> {
             "UPDATE asked_access SET answered_at = $3, reason = $4
             WHERE person_id = $1 AND app_id = $2 AND answered_at IS NULL AND NOT EXISTS (
                 SELECT FROM access_requests r
-                WHERE r.person_id = $1 AND r.app_id = $2 AND r.expires_at > $3)",
+                WHERE r.person_id = $1 AND r.app_id = $2 AND r.expires_at - $3::timestamptz > '0')",
         )
         .bind(self.person())
         .bind(app.as_uuid())
@@ -236,7 +238,8 @@ impl PassesOn for Store {
     }
 }
 
-/// $1 is the organization, and $2 is now.
+/// $1 is the organization, and $2 is now. Whether one is over is asked in a way for which there is no index:
+/// with old counts, Postgres would go through all of everybody's that are not, to find a few by both.
 macro_rules! select_requests {
     ($rest:literal) => {
         concat!(
@@ -246,7 +249,7 @@ macro_rules! select_requests {
             FROM access_requests r
             JOIN memberships m ON m.organization_id = r.organization_id AND m.id = r.membership_id
             JOIN apps p ON p.id = r.app_id
-            WHERE r.organization_id = $1 AND r.expires_at > $2 ",
+            WHERE r.organization_id = $1 AND r.expires_at - $2::timestamptz > '0' ",
             $rest
         )
     };
@@ -326,24 +329,46 @@ impl Tx<InOrganization> {
         if !sends_mail {
             return Ok(());
         }
+        // Somebody who waits already, and then somebody else than them. Each is found at once, however many
+        // wait: one person has only so many. When there are two, each admin has heard of one of them.
+        // With old counts, Postgres would gather all of the organization's to sort them.
+        sqlx::query("SET LOCAL enable_bitmapscan = off")
+            .execute(self.connection())
+            .await?;
+        let mut first: Option<Uuid> = None;
+        for _ in 0..2 {
+            let other: Option<Uuid> = sqlx::query_scalar(
+                "SELECT membership_id FROM access_requests
+                WHERE organization_id = $1 AND id <> $2 AND expires_at - now() > '0'
+                    AND membership_id IS DISTINCT FROM $3 ORDER BY id LIMIT 1",
+            )
+            .bind(self.organization())
+            .bind(new.as_uuid())
+            .bind(first)
+            .fetch_optional(self.connection())
+            .await?;
+            match (first, other) {
+                (Some(_), Some(_)) => return Ok(()),
+                (None, Some(_)) => first = other,
+                (_, None) => break,
+            }
+        }
         let may = Role::ALL.into_iter();
         let may = may.filter(|role| role.may(Permission::ManageAccess));
         let may: Vec<_> = may.map(Role::as_str).collect();
+        // When only an admin's own waits, that one alone has not heard of any.
         let admins: Vec<Uuid> = sqlx::query_scalar(
             "SELECT DISTINCT h.membership_id FROM roles r
             JOIN membership_roles h ON h.organization_id = r.organization_id AND h.role_id = r.id
             WHERE r.organization_id = $1 AND r.app_id IS NULL AND r.key::text = ANY($2)
-                AND h.membership_id <> $3 AND NOT EXISTS (
-                    SELECT FROM access_requests o
-                    WHERE o.organization_id = $1 AND o.id <> $5 AND o.expires_at > now()
-                        AND o.membership_id <> h.membership_id)
+                AND h.membership_id <> $3 AND ($5::uuid IS NULL OR h.membership_id = $5)
             ORDER BY h.membership_id LIMIT $4",
         )
         .bind(self.organization())
         .bind(&may)
         .bind(but.as_uuid())
         .bind(ADMINS_TOLD)
-        .bind(new.as_uuid())
+        .bind(first)
         .fetch_all(self.connection())
         .await?;
         let organization = OrganizationId::from_uuid(self.organization());
@@ -387,7 +412,7 @@ impl Tx<InOrganization> {
         };
         let waiting: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM access_requests
-            WHERE organization_id = $1 AND expires_at > $2 AND membership_id <> $3",
+            WHERE organization_id = $1 AND expires_at - $2::timestamptz > '0' AND membership_id <> $3",
         )
         .bind(self.organization())
         .bind(now)
@@ -766,11 +791,34 @@ mod tests {
             assert_eq!(state(&fixture, &a.member).await, WAITS);
         }
         assert_eq!(waiting(&fixture, a).await, []);
-        // The app itself is gone.
+        // They were given it, and it does not open: they are disabled.
+        fixture.open_app(app, a.organization, a.organization).await;
+        let given = format!(
+            "UPDATE apps SET disabled_at = NULL;
+            UPDATE people SET disabled_at = now() WHERE id = '{}';
+            INSERT INTO access (id, organization_id, app_id, membership_id)
+            VALUES (gen_random_uuid(), '{}', '{app}', '{}')",
+            a.member.person.as_uuid(),
+            a.organization,
+            a.member.membership
+        );
+        database.run(given).await;
+        assert_eq!(state(&fixture, &a.member).await, WAITS);
+        let enabled = "UPDATE people SET disabled_at = NULL";
         database
-            .run(format!("DELETE FROM apps WHERE id = '{app}'"))
+            .run(format!("SET session_replication_role = replica; {enabled}"))
             .await;
         assert_eq!(state(&fixture, &a.member).await, None);
+        // The app itself is gone, also for whoever still has a page that names it.
+        let gone = format!(
+            "DELETE FROM access WHERE app_id = '{app}'; DELETE FROM apps WHERE id = '{app}'"
+        );
+        database.run(gone).await;
+        assert_eq!(state(&fixture, &a.member).await, WAITS);
+        ask(&fixture, &a.shared, app, now()).await;
+        pass_on(&fixture, now()).await;
+        assert_eq!(state(&fixture, &a.shared).await, WAITS);
+        assert_eq!(waiting(&fixture, a).await, []);
 
         // They leave.
         let app = payroll(&fixture).await;
@@ -1191,6 +1239,99 @@ mod tests {
         let grant = done.unwrap().1.unwrap();
         assert!(matches!(grant.to, Holder::Group(group) if group.id == a.group));
         assert_eq!(state(&fixture, &a.member).await, None);
+    }
+
+    /// Thousands wait in other organizations. Nothing that is done here goes through those, whatever Postgres
+    /// counted last.
+    #[tokio::test]
+    async fn nobody_who_asks_or_answers_reads_what_all_others_asked_for() {
+        const MANY: usize = 5_000;
+        // Both tables of it.
+        const ASKED: &str = "%access%";
+        for (pages, of_indexes) in [(0, 2), (500, 200)] {
+            let mut fixture = Fixture::create().await;
+            let app = payroll(&fixture).await;
+            let own = fixture.a.organization;
+            let many = format!(
+                "SET session_replication_role = replica;
+                INSERT INTO asked_access (person_id, app_id, id, app_title, created_at, expires_at)
+                SELECT uuidv7(), '{app}', uuidv7(), 'Payroll', now(), now() + interval '37 days'
+                FROM generate_series(1, {MANY});
+                INSERT INTO access_requests (id, organization_id, app_id, membership_id, person_id,
+                    created_at, expires_at)
+                SELECT uuidv7(), CASE WHEN n % 10 = 0 THEN '{own}' ELSE uuidv7() END,
+                    CASE WHEN n % 20 = 0 THEN uuidv7() ELSE '{app}' END, uuidv7(), uuidv7(),
+                    now(), now() + interval '30 days'
+                FROM generate_series(1, {MANY}) n"
+            );
+            fixture.database.run(many).await;
+            fixture.count_as(0, pages, of_indexes).await;
+            let before = fixture.all_read_of(ASKED).await;
+            let beside = fixture.all_read_of(ASKED).await - before;
+            let by = Acting::operator(own);
+            let (answer, app_ref) = (no("No."), Ref::Id(app));
+            let everyone = AccessRequestFilter::default();
+            for what in [
+                "asking",
+                "looking",
+                "passing on",
+                "the list",
+                "a no",
+                "a grant",
+            ] {
+                // A grant answers another one, who asked too.
+                let who = if what == "a grant" {
+                    ask(&fixture, &fixture.a.shared, app, now()).await;
+                    pass_on(&fixture, now()).await;
+                    fixture.a.shared.membership
+                } else {
+                    fixture.a.member.membership
+                };
+                let id = format!(
+                    "SELECT coalesce(min(id::text), '{}') FROM access_requests
+                    WHERE organization_id = '{own}' AND app_id = '{app}' AND membership_id = '{who}'",
+                    Uuid::nil()
+                );
+                let id: AccessRequestId = fixture.database.value(id).await.parse().unwrap();
+                let before = fixture.all_read_of(ASKED).await;
+                let (store, a) = (&fixture.store, &fixture.a);
+                let page = Page {
+                    after: None,
+                    limit: 50,
+                };
+                match what {
+                    "asking" => ask(&fixture, &a.member, app, now()).await,
+                    "looking" => drop(store.asked_for(a.member.person).await.unwrap()),
+                    "passing on" => pass_on(&fixture, now()).await,
+                    "the list" => {
+                        drop(
+                            store
+                                .access_requests(&by, &everyone, page, now())
+                                .await
+                                .unwrap(),
+                        );
+                    }
+                    "a no" => {
+                        let done = store.answer_access_request(&by, id, &answer, now());
+                        done.await.unwrap();
+                    }
+                    _ => {
+                        let to = Holder::Person(who);
+                        let given = store.grant(&by, &app_ref, &to, None, None, now());
+                        given.await.unwrap();
+                    }
+                }
+                let read = (fixture.all_read_of(ASKED).await - before).saturating_sub(beside);
+                // The organization's own are a tenth of them, and can be read more than once.
+                let most = MANY / 2;
+                assert!(
+                    read < most,
+                    "{what} reads {read}, where Postgres counted {pages} pages"
+                );
+            }
+            let left = "SELECT count(*) FROM access_requests WHERE why IS NOT NULL";
+            assert_eq!(fixture.database.value(left).await, "0");
+        }
     }
 
     /// Whom there is a letter for, by their names.

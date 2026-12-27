@@ -1,0 +1,17 @@
+{#- Asking for access to an app, on the page that turned somebody away and on the page of their apps. It says
+the same whatever the reason was that they were turned away: see `asking.rs`. -#}
+{% for ask in &asks %}<div class="stack">
+{% match ask.state %}{% when AskedState::Never %}{% when AskedState::Waits %}<p>You asked for <b>{{ ask.title }}</b> on {{ ask.asked_on }}. If an admin can open it to you, they see that you ask. The answer will be here{% if !ask.is_among_apps() %} and with your apps{% endif %}. After 30 days without one you can ask again.</p>
+{% when AskedState::Unanswered %}<p>You asked for <b>{{ ask.title }}</b> on {{ ask.asked_on }}, and nobody has answered in 30 days.</p>
+{% when AskedState::No { again_from } %}<p>{% if ask.is_among_apps() %}You asked for <b>{{ ask.title }}</b>. {% endif %}{% if let Some((no_on, _)) = &ask.no %}The answer was no, on {{ no_on }}.{% endif %}</p>
+{% if let Some((_, Some(reason))) = &ask.no %}<blockquote>{{ reason }}</blockquote>
+{% endif %}{% if let Some(from) = again_from %}<p>You can ask again from {{ self::day(from) }}.</p>
+{% endif %}{% endmatch %}{% if ask.may %}<form method="post" action="{{ frame.issuer }}{% if ask.is_among_apps() %}/apps/ask{% else %}/no-access/ask{% endif %}">
+<input type="hidden" name="form" value="{{ frame.form }}">{% for (name, value) in &ask.fields %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+{% if ask.is_among_apps() %}<button class="b">Ask for {{ ask.title }} again</button>
+{% else %}<div class="f"><label for="why">Why do you need it? (optional)</label><input class="in" id="why" name="why" type="text" maxlength="300" autocomplete="off"></div>
+<button class="b yes">Ask for access</button>
+{% endif %}</form>
+{% else if ask.waits_for_most && !ask.is_among_apps() %}<p>You have asked for ten apps and have no answer yet. You can ask for another when one is answered or its 30 days are over.</p>
+{% endif %}</div>
+{% endfor %}
