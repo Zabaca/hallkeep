@@ -9,8 +9,8 @@ use futures_util::stream;
 use hallkeep_core::{
     Actor, AppId, ApprovalId, Change, CodesGone, EmailTold, Entry, EntryFilter, EntryId, Event,
     GroupId, Holder, KeyId, Listed, MembershipId, Mention, Named, NotAllowed, OrganizationId, Page,
-    Permission, PlanId, Proven, RequestFault, SecondStep, SignInRefusal, Thing, Through, ToldApp,
-    decide_inside,
+    Permission, PlanId, Proven, RequestFault, SamlAccount, SecondStep, SignInRefusal, Thing,
+    Through, ToldApp, decide_inside,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -346,9 +346,13 @@ pub struct AppBefore {
     now: String,
     /// How many people it was told a name of.
     people: u32,
+    /// What it was told last while it had the id, and every address where it took answers then.
     attributes: Vec<String>,
-    /// Whether a person said that this is another account there, with people of its own.
-    another_account: bool,
+    addresses: Vec<String>,
+    /// `same` when its names count for the app too, `another` when a person said that the two are two accounts
+    /// with people of their own, or `same_again` when that is over because one of them got another address.
+    #[schema(example = "same")]
+    account: String,
 }
 
 #[derive(ToSchema)]
@@ -720,10 +724,10 @@ pub fn did(event: &Event) -> String {
             app: one, others, ..
         } => {
             let each = others.iter().map(|other| {
-                let other_account = if other.another_account {
-                    ", as another account there"
-                } else {
-                    ""
+                let other_account = match other.account {
+                    SamlAccount::Same => "",
+                    SamlAccount::Another => ", as another account there",
+                    SamlAccount::SameAgain => ", no longer as another account there",
                 };
                 app(&other.app) + other_account
             });

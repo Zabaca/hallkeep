@@ -22,6 +22,8 @@ use crate::organization::expected;
 use crate::scope::{AsPerson, InOrganization, System, Tx};
 use crate::tries::ToNote;
 
+#[cfg(test)]
+mod by_chance;
 mod names;
 mod same_id;
 
@@ -196,7 +198,7 @@ impl SamlApps for Store {
             if new.another_account {
                 tx.say_another_account(id).await?;
             }
-            tx.tell_shared_id(by, app, &new.connection).await?;
+            tx.tell_shared_id(by, app, &new.connection, &[]).await?;
             tx.begin_saml(by, key, now).await?;
             let app = tx.saml_app(&Ref::Id(id)).await?;
             Ok((tx, Made::Now(app)))
@@ -216,8 +218,12 @@ impl SamlApps for Store {
             let was = tx.saml_app(&Ref::Id(id)).await?;
             expected(version, was.version)?;
             let (becomes, changes) = was.connection.changed(change);
+            let mut over = Vec::new();
             if !changes.is_empty() {
-                tx.save_saml_connection(id, &becomes).await?;
+                if becomes.id != was.connection.id && tx.saml_id_is_fixed(id).await? {
+                    return Err(SamlFailure::IdFixed.into());
+                }
+                over = tx.save_saml_connection(id, &becomes).await?;
                 let app = was.app.clone();
                 tx.record(by.actor(), &Event::AppChanged { app, changes })
                     .await?;
@@ -231,7 +237,7 @@ impl SamlApps for Store {
                 return Ok((tx, was));
             }
             tx.count_app_change(id).await?;
-            tx.tell_shared_id(by, was.app, &becomes).await?;
+            tx.tell_shared_id(by, was.app, &becomes, &over).await?;
             let is = tx.saml_app(&Ref::Id(id)).await?;
             Ok((tx, is))
         })
@@ -389,8 +395,15 @@ impl Tx<InOrganization> {
     }
 
     /// The connection as it becomes. Its addresses go first, or those that it had would meet those of an app
-    /// with the id that it gets.
-    async fn save_saml_connection(&mut self, app: AppId, is: &SamlConnection) -> Result<()> {
+    /// with the id that it gets. Gives the apps of which it was said that this one is another account, or the
+    /// other way round, and which it no longer is with an address that it did not have.
+    async fn save_saml_connection(
+        &mut self,
+        app: AppId,
+        is: &SamlConnection,
+    ) -> Result<Vec<AppId>> {
+        let addresses = each(&is.addresses, |one| one.address.clone());
+        let over = self.end_other_accounts(app, &addresses).await?;
         sqlx::query("DELETE FROM saml_addresses WHERE organization_id = $1 AND app_id = $2")
             .bind(self.organization())
             .bind(app.as_uuid())
@@ -423,12 +436,18 @@ impl Tx<InOrganization> {
         .execute(self.connection())
         .await?;
         sqlx::query(
-            "INSERT INTO saml_app_ids (organization_id, entity_id, app_id) VALUES ($1, $2, $3)
-            ON CONFLICT DO NOTHING",
+            "INSERT INTO saml_app_ids AS k (organization_id, entity_id, app_id, addresses, attributes)
+            VALUES ($1, $2, $3, $4, $5)
+            ON CONFLICT (organization_id, entity_id, app_id) DO UPDATE SET
+                attributes = excluded.attributes,
+                addresses = k.addresses || ARRAY(SELECT new FROM unnest(excluded.addresses) AS new
+                    WHERE new <> ALL (k.addresses))",
         )
         .bind(self.organization())
         .bind(&is.id)
         .bind(app.as_uuid())
+        .bind(&addresses)
+        .bind(each(&is.attributes, SamlAttribute::shown))
         .execute(self.connection())
         .await?;
         let added = sqlx::query(
@@ -439,13 +458,13 @@ impl Tx<InOrganization> {
         .bind(self.organization())
         .bind(app.as_uuid())
         .bind(&is.id)
-        .bind(each(&is.addresses, |one| one.address.clone()))
+        .bind(addresses)
         .bind(each(&is.addresses, |one| one.number.map(i32::from)))
         .execute(self.connection())
         .await;
         match added.map_err(Error::from) {
             Err(Error::Taken(Taken::SamlAddress)) => Err(SamlFailure::AddressTaken.into()),
-            added => added.map(drop),
+            added => added.map(|_| over),
         }
     }
 
@@ -585,6 +604,7 @@ impl Tx<AsPerson> {
         let profile = self.profile(owner, through).await?;
 
         let mut there = self.in_organization(owner).await?;
+        there.hold_saml_connection(granted.app().id).await?;
         let app = match there.saml_app(&Ref::Id(granted.app().id)).await {
             Ok(app) => app,
             // Somebody has just removed it, or its connection.

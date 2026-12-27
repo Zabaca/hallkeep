@@ -311,7 +311,8 @@ pub struct NewSamlApp {
     pub connection: SamlConnection,
     /// Whether it is another account at the same service than every app with its id that there is or was, with
     /// people of its own. Until a person says so, all of them count as one app, and ask about each other's
-    /// names. It is said of those, and of none that comes later.
+    /// names. It is said of those and of the addresses that all of them have, so it is over when one gets
+    /// another address, and says nothing of an app that comes later.
     pub another_account: bool,
 }
 
@@ -323,10 +324,23 @@ pub struct SamlAppBefore {
     pub now: SamlAppNow,
     /// How many people it was told a name of.
     pub people: u32,
-    /// What it is told of people beside that, or was when it was removed, each as `name=source`.
+    /// What it was told last of people beside that, while it had the id, each as `name=source`.
     pub attributes: Vec<String>,
-    /// Whether a person said that the other one is another account there, or says so with this.
-    pub another_account: bool,
+    /// Every address where it ever took answers while it had the id.
+    pub addresses: Vec<String>,
+    pub account: SamlAccount,
+}
+
+/// Whose people the names of two apps with one id are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SamlAccount {
+    /// The same people's, since nobody said otherwise.
+    Same,
+    /// A person said that they are two accounts, or says so with this.
+    Another,
+    /// A person had said so, and one of the two gets an address of which it was not said.
+    SameAgain,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -396,6 +410,9 @@ pub enum SamlFailure {
     /// to nobody, and nothing that is said back changes it. Whoever runs the app is told by it who signs in,
     /// so they learn nothing new. It is never said of what somebody elsewhere merely has.
     PersonIdElsewhere,
+    /// The app gets no other id, since what an admin said of its people would come along: which ids they have
+    /// there, or that it is another account.
+    IdFixed,
     /// Nobody can be called so.
     PersonIdUnfit,
 }

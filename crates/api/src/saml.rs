@@ -43,6 +43,11 @@ impl From<SamlFailure> for Problem {
                 "This id is in use at this app by somebody whom you cannot see, so it cannot be given to anybody here. Whoever has it is that person to the app.",
                 "Give them another id. Whether this one is given up is for the admins of the organization that the other person belongs to.",
             ),
+            SamlFailure::IdFixed => Self::new(
+                Code::SamlIdFixed,
+                "This app has people with an id of their own, or was said to be another account at its service. That was said of the app with this id, and would be wrong for another one.",
+                "Take those ids from the people first. If it was said to be another account, or if there are too many ids, remove the app and add it again with the other id.",
+            ),
             SamlFailure::PersonIdUnfit => Self::new(
                 Code::SamlPersonIdUnfit,
                 "Nobody can be called this. An id has up to 256 letters, and none that cannot be seen.",

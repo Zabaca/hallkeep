@@ -211,6 +211,7 @@ codes! {
     SamlPersonIdTaken "saml_person_id_taken" CONFLICT "Somebody else has this id at the app",
     SamlPersonIdWasTaken "saml_person_id_was_taken" CONFLICT "This id at the app belonged to somebody",
     SamlPersonIdElsewhere "saml_person_id_elsewhere" CONFLICT "This id at the app belongs to somebody whom you cannot see",
+    SamlIdFixed "saml_id_fixed" CONFLICT "The app keeps its id",
     SamlPersonIdUnfit "saml_person_id_unfit" UNPROCESSABLE_ENTITY "This cannot be an id",
 
     // The end.

@@ -1553,7 +1553,8 @@ mod tests {
                 now: crate::SamlAppNow::Removed,
                 people,
                 attributes: Vec::new(),
-                another_account: false,
+                addresses: Vec::new(),
+                account: crate::SamlAccount::Same,
             }],
         };
         for did in [given(0, false), given(1, false), Did::default()] {

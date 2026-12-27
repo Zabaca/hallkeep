@@ -29,7 +29,8 @@ pub const PART: Part = Part {
                 "saml_id": "https://wiki.example.com",
                 "answers_to": ["https://wiki.example.com/saml"], "attributes": ["role=groups"],
                 "others": [{ "id": "{id}", "name": "wiki-2", "title": "Second wiki", "now": "there",
-                    "people": 2, "attributes": [], "another_account": false }] }"#,
+                    "people": 2, "attributes": [], "addresses": ["https://wiki.example.com/2"],
+                    "account": "same" }] }"#,
         ),
     ],
     ..Part::NONE

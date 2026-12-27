@@ -1,6 +1,8 @@
 //! What each app was told that somebody is called (ticket 32d). It takes whoever is called so for that person
 //! ever after, so nobody comes under a name that was somebody else's before a person has said so.
 
+use std::collections::HashMap;
+
 use hallkeep_core::{AppId, MembershipId, SamlFailure, SamlIdHolder};
 use sqlx::Row;
 use uuid::Uuid;
@@ -18,40 +20,54 @@ pub(super) enum NameOf {
 }
 
 /// The rows `n` of whoever has or had the name $3 at the app $2 of the organization $1, or at another that ever
-/// had one of its ids. What that one was told counts here too, since the two can be one and the same: added
-/// again, or put in its place while the first is still there. Only a person can say that they are not.
+/// had the id that it has now. What that one was told under the id counts here too, since the two can be one and
+/// the same: added again, or put in its place while the first is still there. Only a person can say that they
+/// are not. Then what this one was told before still counts for the other.
 ///
-/// The hash is made before the names are looked at. Behind the walls Postgres reads the index only for a
+/// The hash is made before the names are looked at, which `OFFSET 0` holds Postgres to. Behind the walls Postgres reads the index only for a
 /// comparison that has no function of ours in it.
 macro_rules! names_of {
     () => {
-        " FROM (SELECT $2::uuid AS id, saml_name($2, $3) AS name
-                UNION SELECT k.app_id, saml_name(k.app_id, $3) FROM saml_app_ids k
-                WHERE k.organization_id = $1 AND k.entity_id IN (SELECT entity_id FROM saml_app_ids
-                        WHERE organization_id = $1 AND app_id = $2)
-                    AND NOT EXISTS (SELECT FROM saml_other_accounts o
-                        WHERE o.organization_id = $1 AND o.entity_id = k.entity_id
-                            AND ((o.app_id = $2 AND o.other_app_id = k.app_id)
-                                OR (o.app_id = k.app_id AND o.other_app_id = $2)))) AS a
-            JOIN saml_names n ON n.organization_id = $1 AND n.app_id = a.id
-                AND n.name = a.name "
+        " FROM (SELECT k.app_id, k.entity_id, saml_name(k.app_id, k.entity_id, $3) AS name
+                FROM saml_connections c JOIN saml_app_ids k
+                    ON k.organization_id = $1 AND k.entity_id = c.entity_id
+                WHERE c.organization_id = $1 AND c.app_id = $2 OFFSET 0) AS a
+            JOIN saml_names n ON n.organization_id = $1 AND n.app_id = a.app_id AND n.name = a.name
+                AND NOT EXISTS (SELECT FROM saml_other_accounts o
+                    WHERE o.organization_id = $1 AND o.entity_id = a.entity_id
+                        AND ((o.app_id = $2 AND o.other_app_id = a.app_id)
+                            OR (o.app_id = a.app_id AND o.other_app_id = $2 AND o.since <= n.since))) "
     };
 }
 
+/// A turn that counts at an app.
+struct Turn {
+    app: Uuid,
+    turn: i32,
+    is_theirs: bool,
+    /// The turns of other apps that it was given over, each up to this one.
+    over: Vec<(Uuid, i32)>,
+}
+
+impl Turn {
+    /// Whether the name went on to somebody by this one, who has it since.
+    fn is_after(&self, other: &Self) -> bool {
+        let is_over = |(app, turn): &(Uuid, i32)| *app == other.app && *turn >= other.turn;
+        (self.app == other.app && self.turn > other.turn) || self.over.iter().any(is_over)
+    }
+}
+
 impl Tx<InOrganization> {
-    /// Whose name this is at the app, and the last turn that it had there and at each other one that counts.
+    /// Whose name this is at the app, and the last turn that each app had which counts there, with its own.
     pub(super) async fn saml_name_of(
         &mut self,
         app: AppId,
         name: &str,
         person: Uuid,
-    ) -> Result<(NameOf, Vec<(Uuid, i32)>)> {
-        // Each app has a last one, and all of them have to be this person. They are not when somebody else was
-        // given the name at another one, or when two apps got one id after each had somebody of the name.
-        let last: Vec<(Uuid, i32, bool)> = sqlx::query_as(concat!(
-            "SELECT DISTINCT ON (n.app_id) n.app_id, n.turn, n.person_id = $4",
-            names_of!(),
-            "ORDER BY n.app_id, n.turn DESC"
+    ) -> Result<(NameOf, HashMap<Uuid, i32>)> {
+        let rows = sqlx::query(concat!(
+            "SELECT n.app_id, n.turn, n.person_id = $4 AS is_theirs, n.over_apps, n.over_turns",
+            names_of!()
         ))
         .bind(self.organization())
         .bind(app.as_uuid())
@@ -59,7 +75,22 @@ impl Tx<InOrganization> {
         .bind(person)
         .fetch_all(self.connection())
         .await?;
-        let is_anothers = if last.is_empty() {
+        let mut turns = Vec::new();
+        for row in rows {
+            let apps: Vec<Uuid> = row.try_get("over_apps")?;
+            let last: Vec<i32> = row.try_get("over_turns")?;
+            turns.push(Turn {
+                app: row.try_get("app_id")?,
+                turn: row.try_get("turn")?,
+                is_theirs: row.try_get("is_theirs")?,
+                over: apps.into_iter().zip(last).collect(),
+            });
+        }
+        // More than one is left when two were two accounts until each had somebody of the name. Nobody has said
+        // yet which of them it is.
+        let is_last = |one: &&Turn| !turns.iter().any(|other| other.is_after(one));
+        let last: Vec<_> = turns.iter().filter(is_last).collect();
+        let is_anothers = if turns.is_empty() {
             // The app can know the organization's people from before Hallkeep, by the address that they have
             // here, or had when they left.
             sqlx::query_scalar(
@@ -72,19 +103,21 @@ impl Tx<InOrganization> {
             .fetch_one(self.connection())
             .await?
         } else {
-            last.iter().any(|(.., is_theirs)| !is_theirs)
+            last.iter().any(|one| !one.is_theirs)
         };
-        let mut turns: Vec<_> = last.iter().map(|(app, turn, _)| (*app, *turn)).collect();
-        let is_known_here = turns.iter().any(|(one, _)| *one == app.as_uuid());
-        if !is_known_here {
-            turns.push((app.as_uuid(), 0));
+        let whose = if is_anothers {
+            NameOf::Another
+        } else if last.iter().any(|one| one.app == app.as_uuid()) {
+            NameOf::Theirs
+        } else {
+            NameOf::Nobody
+        };
+        let mut lasts = HashMap::new();
+        for one in &turns {
+            let last = lasts.entry(one.app).or_insert(one.turn);
+            *last = one.turn.max(*last);
         }
-        let whose = match (is_anothers, is_known_here) {
-            (true, _) => NameOf::Another,
-            (false, true) => NameOf::Theirs,
-            (false, false) => NameOf::Nobody,
-        };
-        Ok((whose, turns))
+        Ok((whose, lasts))
     }
 
     /// Until this transaction ends, nobody else gets this name in the organization, at whichever app. Whoever
@@ -101,22 +134,27 @@ impl Tx<InOrganization> {
         Ok(())
     }
 
-    /// The next turn is this person's at each of these apps, or whoever had it last at another one would still
-    /// come under it there. Whoever calls this holds the name, and has read the turns since.
+    /// The next turn is this person's, over those of other apps that are in `lasts`. Whoever calls this holds
+    /// the name, and has read the turns since.
     async fn add_saml_name(
         &mut self,
+        app: AppId,
         name: &str,
         person: Uuid,
-        turns: &[(Uuid, i32)],
+        mut lasts: HashMap<Uuid, i32>,
     ) -> Result<()> {
-        let (apps, turns): (Vec<_>, Vec<_>) = turns.iter().copied().unzip();
+        let own = lasts.remove(&app.as_uuid()).unwrap_or_default();
+        let (apps, turns): (Vec<_>, Vec<_>) = lasts.into_iter().unzip();
         sqlx::query(
-            "INSERT INTO saml_names (organization_id, app_id, name, turn, person_id)
-            SELECT $1, t.app, saml_name(t.app, $2), t.turn + 1, $3
-            FROM unnest($4::uuid[], $5::int[]) AS t (app, turn)",
+            "INSERT INTO saml_names (organization_id, app_id, entity_id, name, turn, person_id,
+                over_apps, over_turns)
+            SELECT $1, $2, entity_id, saml_name($2, entity_id, $3), $4, $5, $6, $7
+            FROM saml_connections WHERE organization_id = $1 AND app_id = $2",
         )
         .bind(self.organization())
+        .bind(app.as_uuid())
         .bind(name)
+        .bind(own + 1)
         .bind(person)
         .bind(apps)
         .bind(turns)
@@ -194,7 +232,7 @@ impl Tx<InOrganization> {
         .fetch_one(self.connection())
         .await?;
         self.hold_saml_name(name).await?;
-        let (whose, turns) = self.saml_name_of(app, name, person).await?;
+        let (whose, lasts) = self.saml_name_of(app, name, person).await?;
         if whose == NameOf::Theirs && is_own {
             return Ok(Vec::new());
         }
@@ -205,7 +243,7 @@ impl Tx<InOrganization> {
         if whose == NameOf::Theirs {
             return Ok(had);
         }
-        self.add_saml_name(name, person, &turns).await?;
+        self.add_saml_name(app, name, person, lasts).await?;
         Ok(had)
     }
 
@@ -218,10 +256,9 @@ impl Tx<InOrganization> {
         person: Uuid,
     ) -> Result<bool> {
         self.hold_saml_name(name).await?;
-        let (whose, mut turns) = self.saml_name_of(app, name, person).await?;
+        let (whose, lasts) = self.saml_name_of(app, name, person).await?;
         if whose == NameOf::Nobody {
-            turns.retain(|(one, _)| *one == app.as_uuid());
-            self.add_saml_name(name, person, &turns).await?;
+            self.add_saml_name(app, name, person, lasts).await?;
         }
         Ok(whose != NameOf::Another)
     }
@@ -262,10 +299,11 @@ mod tests {
         who: &Member,
     ) {
         let sql = format!(
-            "INSERT INTO saml_names (organization_id, app_id, name, turn, person_id)
-            VALUES ('{}', '{app}', saml_name('{app}', '{name}'), {turn}, '{}')",
-            side.organization,
-            who.person.as_uuid()
+            "INSERT INTO saml_names (organization_id, app_id, entity_id, name, turn, person_id)
+            SELECT organization_id, app_id, entity_id, saml_name(app_id, entity_id, '{name}'), {turn}, '{}'
+            FROM saml_app_ids WHERE organization_id = '{}' AND app_id = '{app}'",
+            who.person.as_uuid(),
+            side.organization
         );
         fixture.database.run(sql).await;
     }
@@ -530,13 +568,16 @@ mod tests {
     async fn of_two_at_once_at_two_apps_with_one_id_one_gets_the_name() {
         let fixture = shown().await;
         let a = &fixture.a;
-        let second = AppId::new();
-        let same = format!(
-            "INSERT INTO saml_app_ids (organization_id, entity_id, app_id)
-            SELECT organization_id, entity_id, '{second}' FROM saml_connections WHERE app_id = '{}'",
-            a.app
-        );
-        fixture.database.run(same).await;
+        let by = admin(&fixture, a).await;
+        let first = fixture
+            .store
+            .saml_app(&by, &Ref::Id(a.app))
+            .await
+            .unwrap()
+            .connection
+            .id;
+        let beside = new("second", connection(&first, "https://wiki.example.com/too"));
+        let second = add(&fixture.store, &by, &beside).await.unwrap().app.id;
         let other = open(&fixture.database.url()).await;
         for pair in 0..30 {
             let name = &format!("pair {pair}");
@@ -601,8 +642,8 @@ mod tests {
         assert_eq!(all_names(&fixture).await, after);
 
         // Two apps that know somebody by the same name do not show that.
-        let sql = "SELECT (saml_name(gen_random_uuid(), 'robin')::bytea
-            = saml_name(gen_random_uuid(), 'robin')::bytea)::text";
+        let sql = "SELECT (saml_name(gen_random_uuid(), 'one', 'robin')::bytea
+            = saml_name(gen_random_uuid(), 'one', 'robin')::bytea)::text";
         assert_eq!(fixture.database.value(sql.to_owned()).await, "false");
     }
 
@@ -612,9 +653,10 @@ mod tests {
         let fixture = Fixture::create().await;
         let a = &fixture.a;
         let fill = format!(
-            "INSERT INTO saml_names (organization_id, app_id, name, turn, person_id)
-            SELECT '{0}', '{1}', saml_name('{1}', 'person ' || n), 1, '{2}'
-            FROM generate_series(1, 20000) AS n; ANALYZE saml_names",
+            "INSERT INTO saml_names (organization_id, app_id, entity_id, name, turn, person_id)
+            SELECT '{0}', '{1}', k.entity_id, saml_name('{1}', k.entity_id, 'person ' || n), 1, '{2}'
+            FROM saml_app_ids k CROSS JOIN generate_series(1, 20000) AS n WHERE k.app_id = '{1}';
+            ANALYZE saml_names",
             a.organization,
             a.app,
             a.member.person.as_uuid()
@@ -680,21 +722,59 @@ mod tests {
 
         let again = add(store, &by, &notes("three")).await.unwrap().app.id;
         assert_eq!(whose(set(again, me, &[]).await), [sam, me]);
-        // An app that had the id only for a while counts with those of that time too.
+        // With another id it is another app, which nobody has told anything, and back with this one it is not.
         let id = |id: &str| SamlChange {
             id: Some(id.to_owned()),
             ..SamlChange::default()
         };
-        let elsewhere = id("https://elsewhere.example.com");
         let again = Ref::Id(again);
-        let moved = store.change_saml_app(&by, &again, None, &elsewhere).await;
-        let moved = moved.unwrap().app.id;
-        assert_eq!(whose(set(moved, me, &[]).await), [sam, me]);
-        set(moved, me, &[sam, me]).await.unwrap();
+        let called = async |id: SamlChange| {
+            let moved = store.change_saml_app(&by, &again, None, &id).await;
+            moved.unwrap().app.id
+        };
+        let moved = called(id("https://elsewhere.example.com")).await;
+        set(moved, me, &[]).await.unwrap();
+        let taken = store.set_saml_person_id(&by, &again, me, None, &[]).await;
+        taken.unwrap();
+        let back = called(id("https://notes.example.com")).await;
+        assert_eq!(whose(set(back, me, &[]).await), [sam, me]);
+    }
+
+    /// Refusal R44. What an admin said of the people of one app would come along to another one.
+    #[tokio::test]
+    async fn an_app_with_ids_given_by_hand_keeps_its_own() {
+        let fixture = shown().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let (by, app) = (admin(&fixture, a).await, Ref::Id(a.app));
+        let other = SamlChange {
+            id: Some("https://other.example.com".to_owned()),
+            ..SamlChange::default()
+        };
+        // Whoever only came there before does not count, so a slip in the id can be put right.
+        name(opened(store, a.app, &a.member).await);
+        let member = a.member.membership;
+        let set = async |id| {
+            let set = store.set_saml_person_id(&by, &app, member, id, &[]);
+            set.await.unwrap();
+        };
+        set(Some("boss")).await;
+        let fixed = Err(SamlFailure::IdFixed.into());
+        assert_eq!(store.change_saml_app(&by, &app, None, &other).await, fixed);
+        // The database has the rule too.
+        let around = store.in_organization(a.organization, |mut tx| async move {
+            let sql = "UPDATE saml_connections SET entity_id = 'other' WHERE app_id = $1";
+            let sql = sqlx::query(sql).bind(a.app.as_uuid());
+            sql.execute(tx.connection()).await?;
+            Ok((tx, ()))
+        });
+        assert!(matches!(around.await, Err(Error::Invalid { .. })));
+        set(None).await;
+        let changed = store.change_saml_app(&by, &app, None, &other).await;
+        assert_eq!(changed.unwrap().connection.id, "https://other.example.com");
     }
 
     /// Refusal R44. To the real app the two are one, so nobody comes at the second under what was given to
-    /// somebody else at the first, or was somebody else's there before the second got its id.
+    /// somebody else at the first, or was somebody else's there while the two were two accounts.
     #[tokio::test]
     async fn whoever_lost_a_name_at_one_app_lost_it_at_all_with_its_id() {
         let fixture = shown().await;
@@ -703,24 +783,26 @@ mod tests {
         let (sam, me) = (a.member.membership, a.admin.membership);
         let app = Ref::Id(a.app);
         let own_id = store.saml_app(&by, &app).await.unwrap().connection.id;
-        let other = connection("https://notes.example.com", "https://notes.example.com/too");
-        let second = add(store, &by, &new("second", other)).await.unwrap();
-        let second = Ref::Id(second.app.id);
+        let at = |address: &str| connection(&own_id, address);
+        let mut other = new("second", at("https://wiki.example.com/two"));
+        other.another_account = true;
+        let second = Ref::Id(add(store, &by, &other).await.unwrap().app.id);
         let set = async |app: &Ref<AppId>, who, was: &[_]| {
             let set = store.set_saml_person_id(&by, app, who, Some("boss"), was);
             set.await
         };
-        // Each has a boss of its own while they are two apps.
+        // Each has a boss of its own while they are two accounts.
         set(&app, sam, &[]).await.unwrap();
         set(&second, me, &[]).await.unwrap();
         assert_eq!(name(opened(store, a.app, &a.member).await), "boss");
 
-        let same = SamlChange {
-            id: Some(own_id),
+        // That was said of the address which the second one had.
+        let moved = SamlChange {
+            addresses: Some(at("https://wiki.example.com/three").addresses),
             ..SamlChange::default()
         };
-        let same = store.change_saml_app(&by, &second, None, &same).await;
-        same.unwrap();
+        let moved = store.change_saml_app(&by, &second, None, &moved).await;
+        moved.unwrap();
         let refused = opened(store, a.app, &a.member).await;
         assert_eq!(refused, SamlOpened::AnothersName);
         // A word for the one settles it at both, and the other way round. To say again what is so is one too.
@@ -743,8 +825,8 @@ mod tests {
         let gone = AppId::new();
         let was_there = format!(
             "DELETE FROM saml_names;
-            INSERT INTO saml_app_ids (organization_id, entity_id, app_id)
-            SELECT organization_id, entity_id, '{gone}' FROM saml_connections WHERE app_id = '{}'",
+            INSERT INTO saml_app_ids (organization_id, entity_id, app_id, addresses, attributes)
+            SELECT organization_id, entity_id, '{gone}', '{{}}', '{{}}' FROM saml_connections WHERE app_id = '{}'",
             a.app
         );
         fixture.database.run(was_there).await;

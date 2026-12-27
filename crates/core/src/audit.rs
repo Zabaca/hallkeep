@@ -1577,7 +1577,8 @@ mod tests {
                         now: crate::SamlAppNow::AnotherId,
                         people: 2,
                         attributes: Vec::new(),
-                        another_account: false,
+                        addresses: Vec::new(),
+                        account: crate::SamlAccount::Same,
                     }],
                 },
                 json!({
@@ -1585,7 +1586,7 @@ mod tests {
                     "answers_to": ["https://wiki.example.com/saml"], "attributes": ["role=name"],
                     "others": [{
                         "id": wiki["id"], "name": wiki["name"], "title": wiki["title"],
-                        "now": "another_id", "people": 2, "attributes": [], "another_account": false,
+                        "now": "another_id", "people": 2, "attributes": [], "addresses": [], "account": "same",
                     }],
                 }),
             ),
