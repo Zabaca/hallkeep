@@ -7,6 +7,7 @@ import { Button } from "../kit/Button.tsx";
 import { Field, Form } from "../kit/Form.tsx";
 import { ProblemView } from "../kit/ProblemView.tsx";
 import { type Answer, Request } from "../kit/Requests.tsx";
+import { AgentAsk, type Approval, answers } from "./AgentAsk.tsx";
 import { words } from "./Asked.words.ts";
 
 export type AccessRequest = components["schemas"]["AccessRequest"];
@@ -116,39 +117,83 @@ const One = ({
   );
 };
 
-/** Who waits for access, and what was just answered, which stays where it was until the page is left. */
-export const Asked = ({ of }: { of: ReadList<AccessRequest> }) => {
-  const { caller } = useOrganization();
-  const [answers, setAnswers] = useState<ReadonlyMap<string, [AccessRequest, Answer]>>(new Map());
+/** One that waits: a person for access, or an agent for a yes. */
+type Waiting = { id: string; access?: AccessRequest; agent?: Approval };
+
+// In the order in which they asked, which is that of their ids.
+const inOrder = (all: Waiting[]) => all.sort((a, b) => (a.id < b.id ? -1 : 1));
+
+const Unread = ({ of, said }: { of: ReadList<unknown> | undefined; said: string }) =>
+  of?.load.state === "failed" ? (
+    <div className="stack-tight">
+      <p>{said}</p>
+      <ProblemView problem={of.load.problem} onRetry={of.load.retry} />
+    </div>
+  ) : null;
+
+/**
+ * Who waits for access and which agents ask for a yes, as one list: first what the reader may answer,
+ * then what somebody else does. What was just answered stays where it was until the page is left.
+ */
+export const Asked = ({
+  of,
+  agents,
+}: {
+  of?: ReadList<AccessRequest> | undefined;
+  agents?: ReadList<Approval> | undefined;
+}) => {
+  const { caller, role } = useOrganization();
+  const [given, setGiven] = useState<ReadonlyMap<string, [AccessRequest, Answer]>>(new Map());
   const [all, setAll] = useState(false);
-  if (of.load.state === "failed") {
-    return <ProblemView problem={of.load.problem} onRetry={of.load.retry} />;
-  }
-  if (of.load.state !== "ready") return null;
-  const waiting = othersOf(of.load.value, caller.id).filter((one) => !answers.has(one.id));
+  // Both at once, or one would move what was there first.
+  if (of?.load.state === "loading" || agents?.load.state === "loading") return null;
+  const access = of?.load.state === "ready" ? othersOf(of.load.value, caller.id) : [];
+  const asking = agents?.load.state === "ready" ? agents.load.value : [];
+  const mine: Waiting[] = [
+    ...access.filter((one) => !given.has(one.id)).map((one) => ({ id: one.id, access: one })),
+    ...asking.filter((one) => answers(role, one)).map((one) => ({ id: one.id, agent: one })),
+  ];
+  const theirs: Waiting[] = asking
+    .filter((one) => !answers(role, one))
+    .map((one) => ({ id: one.id, agent: one }));
+  const waiting = [...inOrder(mine), ...inOrder(theirs)];
   const shown = all ? waiting : waiting.slice(0, SHOWN);
-  const answered = [...answers.values()].map(([one]) => one);
-  // In the order in which they asked, which is that of their ids.
-  const lines = [...shown, ...answered].sort((a, b) => (a.id < b.id ? -1 : 1));
-  if (lines.length === 0) return null;
+  const answered: Waiting[] = [...given.values()].map(([one]) => ({ id: one.id, access: one }));
+  const notMine = new Set(theirs.map((one) => one.id));
+  const lines = [
+    ...inOrder([...shown.filter((one) => !notMine.has(one.id)), ...answered]),
+    ...shown.filter((one) => notMine.has(one.id)),
+  ];
   return (
-    <div className="home-owed stack-tight">
-      <ul className="asks" aria-label={words.who}>
-        {lines.map((one) => (
-          <One
-            key={one.id}
-            of={one}
-            answer={answers.get(one.id)?.[1]}
-            onAnswer={(answer) => setAnswers((old) => new Map(old).set(one.id, [one, answer]))}
-          />
-        ))}
-      </ul>
-      {shown.length < waiting.length && (
-        <div className="buttons">
-          <Button onClick={() => setAll(true)}>{words.all(waiting.length - shown.length)}</Button>
+    <>
+      <Unread of={of} said={words.accessUnread} />
+      <Unread of={agents} said={words.agentsUnread} />
+      {lines.length > 0 && (
+        <div className="home-owed stack-tight">
+          <ul className="asks" aria-label={words.who}>
+            {lines.map(({ id, access, agent }) =>
+              agent !== undefined ? (
+                <AgentAsk key={id} of={agent} />
+              ) : access !== undefined ? (
+                <One
+                  key={id}
+                  of={access}
+                  answer={given.get(id)?.[1]}
+                  onAnswer={(answer) => setGiven((old) => new Map(old).set(id, [access, answer]))}
+                />
+              ) : null,
+            )}
+          </ul>
+          {shown.length < waiting.length && (
+            <div className="buttons">
+              <Button onClick={() => setAll(true)}>
+                {words.all(waiting.length - shown.length)}
+              </Button>
+            </div>
+          )}
         </div>
       )}
-    </div>
+    </>
   );
 };
 

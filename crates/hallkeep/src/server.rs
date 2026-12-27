@@ -96,7 +96,7 @@ pub fn router(
     let front_check =
         hallkeep_front_check::routes(store.with_patience(PAGE_PATIENCE), keys.clone(), Drawn);
     let mcp = hallkeep_mcp::routes(store.clone(), keys);
-    let console = hallkeep_console::routes(store.with_patience(PAGE_PATIENCE));
+    let console = hallkeep_console::routes(store.with_patience(PAGE_PATIENCE), Drawn);
     let all = health
         .merge(pages)
         .merge(apps)

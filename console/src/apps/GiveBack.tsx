@@ -4,6 +4,7 @@ import { useApi } from "../api/organization.ts";
 import { type Read, readAgain } from "../api/read.ts";
 import { Field, Form } from "../kit/Form.tsx";
 import { ProblemError } from "../lib/problem.ts";
+import { useKept } from "../save/use-kept.ts";
 import { words } from "./GiveBack.words.ts";
 
 const AT = "oidc.redirect_addresses";
@@ -20,7 +21,8 @@ export const GiveBack = ({
   app: { id: string; title: string };
 }) => {
   const api = useApi();
-  const [typed, setTyped] = useState("");
+  // A new host takes a sign-in from the last minutes, and what was pasted is there after it.
+  const [typed, setTyped] = useKept(`app.${app.id}.address`);
   const [added, setAdded] = useState<string>();
   const add = async () => {
     const address = typed.trim();

@@ -1,10 +1,12 @@
-//! The pages people see on the way from an app and back. `oidc` and `front-check` say what is the matter
-//! and `signin` has the words; none of them knows of the others.
+//! The pages people see on the way from an app or the console and back. `oidc`, `front-check` and
+//! `console` say what is the matter and `signin` has the words; none of them knows of the others.
 
 use axum::http::HeaderMap;
 use axum::response::Response;
+use hallkeep_core::Outage;
 use hallkeep_oidc::{Choosing, PageProblem, Pages, SignedOut, Trial};
 use hallkeep_signin::{ChoosePage, Problem, SignedOutPage, TrialFault, TrialPage};
+use time::Duration;
 
 #[derive(Clone, Copy)]
 pub struct Drawn;
@@ -70,5 +72,24 @@ impl Pages for Drawn {
 impl hallkeep_front_check::Pages for Drawn {
     fn over(&self, asked: &HeaderMap) -> Response {
         Problem::RequestOver.answer(asked)
+    }
+}
+
+impl hallkeep_console::Pages for Drawn {
+    fn too_many_tries(&self, wait: Duration, asked: &HeaderMap) -> Response {
+        Problem::TooManyTries { wait }.answer(asked)
+    }
+
+    fn failed(
+        &self,
+        outage: Option<Outage>,
+        reference: Option<String>,
+        asked: &HeaderMap,
+    ) -> Response {
+        let problem = match outage {
+            Some(outage) => Problem::Outage { outage, reference },
+            None => Problem::Failed { reference },
+        };
+        problem.answer(asked)
     }
 }

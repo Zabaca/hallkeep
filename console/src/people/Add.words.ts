@@ -1,3 +1,9 @@
+import { words as time } from "../lib/time.words.ts";
+
+/** As many apps as are named under a group before the rest are counted. */
+const NAMED = 5;
+const list = new Intl.ListFormat(time.locale);
+
 export const words = {
   title: "Add someone",
   detail: "Each gets a link that works once, for seven days.",
@@ -8,6 +14,12 @@ export const words = {
   groups: "Groups they join",
   groupsHelp: "A group gives them its apps.",
   noGroups: "There are no groups yet.",
+  /** Under a group. */
+  opens: (apps: readonly string[]) => {
+    if (apps.length === 0) return "Opens no app";
+    const more = apps.length - NAMED;
+    return `Opens ${list.format(more > 0 ? [...apps.slice(0, NAMED), `${more} more`] : apps)}`;
+  },
   name: "Their name",
   nameHelp: "Only when you add one person. Otherwise they give it when they join.",
   role: "Role in Hallkeep",
