@@ -1,0 +1,9 @@
+/* In the box of the secret, on the accent, as the key itself is. */
+.given h3 {
+  margin-block-end: var(--space-2);
+  font-size: inherit;
+}
+.given .help,
+.given a {
+  color: inherit;
+}

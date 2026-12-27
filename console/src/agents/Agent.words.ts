@@ -1,0 +1,77 @@
+export const words = {
+  kind: "Agent",
+  did: "What it did",
+  nothingYet: "Nothing yet. What it does with its key stands here.",
+  all: "All that it did",
+  may: "What it may do",
+  does: {
+    nothing: "It can do nothing at the moment.",
+    reads: "Reads everything, and changes nothing.",
+    recovers: "Reads everything, and can start a recovery for somebody who is locked out.",
+    changes: "Changes everything but who is an owner.",
+    all: "Changes everything, also who is an owner.",
+  },
+  apps: (apps: string) => `It changes only these apps: ${apps}. It reads all the rest.`,
+  noApps:
+    "The apps that it was to change are gone, so it changes none. It reads what its role reads.",
+  waits: "What is risky waits until a person says yes.",
+  noWait: "Nothing waits for a person: that is turned off.",
+  noWaitChange: "Change it in Settings",
+  lessened:
+    "Its key does less than its role, because whoever made it may do less than before. A new key gets the role back.",
+  why: {
+    expired: "Its key has run out. Make it a new one.",
+    ended: "No key of it works any more. Make it a new one.",
+    maker: (who: string) =>
+      `${who} made its key and may not do this any more, or has left. Make a new key: it then acts on your word.`,
+    askAdmin: "An admin can make it a new key.",
+  },
+  used: (when: string) => `Last used ${when}.`,
+  never: "No key that works now was ever used.",
+  ends: (date: string) => `Its key works until ${date}.`,
+  soon: (date: string) => `Its key works until ${date}. Make a new one before then.`,
+  several: (n: number, date: string) =>
+    `${n} keys of it work. The one that does the most works until ${date}.`,
+  newKey: "Make a new key",
+  keys: "Its keys",
+  key: (date: string) => `Key made on ${date}`,
+  keyLine: {
+    does: (what: string) => what,
+    ends: (date: string) => `works until ${date}`,
+    used: (when: string) => `last used ${when}`,
+    never: "never used",
+    by: (who: string) => `made by ${who}`,
+    operator: "made on the server itself",
+  },
+  end: {
+    title: "End this agent",
+    detail: "Its keys stop at once. What it changed stays as it is, and the audit log keeps it.",
+    trigger: (name: string) => `End ${name}`,
+    ask: (name: string) => `End ${name} for good?`,
+    own: (n: number) =>
+      n === 0
+        ? "No key of it works now. It ends all the same, and stays ended."
+        : n === 1
+          ? "The key that works now stops."
+          : `The ${n} keys that work now stop.`,
+    other: (name: string, n: number) =>
+      n === 1
+        ? `The key of the agent ${name}, which was made with one of these, stops too.`
+        : `${n} keys of the agent ${name}, which were made with one of these, stop too.`,
+    requests: "What it asked for and nobody has answered is dropped.",
+    yes: "End it",
+    busy: "Ending…",
+    no: (name: string) => `Keep ${name}`,
+  },
+  endKey: {
+    trigger: "End this key",
+    ask: "End this key?",
+    stops: "Whatever uses this key can do nothing from now on.",
+    yes: "End the key",
+    busy: "Ending…",
+    no: "Keep the key",
+  },
+  over: (date: string) =>
+    `This agent ended on ${date}. An agent ends for good. For the same work, add a new one.`,
+  only: "Only an admin changes this.",
+} as const;
