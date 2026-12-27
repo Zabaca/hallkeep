@@ -7,7 +7,10 @@ use axum::http::request::Parts;
 use axum::http::{HeaderValue, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use hallkeep_core::{CameFrom, PersonId, Session, SignInRefusal, SignedInBy, ToSignOut};
+use hallkeep_core::{
+    CameFrom, JustShown, MeansVersion, PersonId, Proven, SecondStep, Session, SessionId,
+    SignInRefusal, SignedInBy, Takes, ToSignOut,
+};
 use hallkeep_keys::{Cookies, RandomToken, TokenKind, sent_by_own_page};
 use serde::de::DeserializeOwned;
 use time::OffsetDateTime;
@@ -25,6 +28,8 @@ pub struct Site {
     pub domain: String,
     /// What the pages call the place someone signs in to.
     pub title: String,
+    /// What any organization here takes besides a passkey.
+    pub takes: Takes,
     pub passkeys: Passkeys,
     pub cookies: Cookies,
 }
@@ -109,9 +114,20 @@ impl Here {
         &self,
         app: &App<S>,
         person: PersonId,
-        by: SignedInBy,
+        by: JustShown<SignedInBy>,
     ) -> Result<Result<HeaderValue, SignInRefusal>, Problem> {
         let now = OffsetDateTime::now_utc();
+        let begun = self.begin_session(app, person, by, now).await?;
+        Ok(begun.map(|(_, cookie)| cookie))
+    }
+
+    async fn begin_session<S: Storage>(
+        &self,
+        app: &App<S>,
+        person: PersonId,
+        by: JustShown<SignedInBy>,
+        now: OffsetDateTime,
+    ) -> Result<Result<(SessionId, HeaderValue), SignInRefusal>, Problem> {
         let token = RandomToken::new(TokenKind::Session).map_err(Problem::failed)?;
         let hash = *token.hash().as_bytes();
         let started = match &self.visitor.session {
@@ -124,11 +140,73 @@ impl Here {
             }
             None => app.storage.start_session(person, by, hash, now).await,
         };
-        if let Err(why) = started.map_err(Problem::stored::<S>)? {
-            return Ok(Err(why));
-        }
-        let cookie = self.site.cookies.set(TokenKind::Session, &token);
-        secret_value(&cookie).map(Ok)
+        let session = match started.map_err(Problem::stored::<S>)? {
+            Ok(session) => session,
+            Err(why) => return Ok(Err(why)),
+        };
+        Ok(Ok((session, self.cookie_of(&token)?)))
+    }
+
+    fn cookie_of(&self, session: &RandomToken) -> Result<HeaderValue, Problem> {
+        secret_value(&self.site.cookies.set(TokenKind::Session, session))
+    }
+
+    /// Adds something that someone has shown to a session of theirs. None when that is over, or is
+    /// somebody else's.
+    pub async fn step_up<S: Storage>(
+        &self,
+        app: &App<S>,
+        person: PersonId,
+        session: SessionId,
+        proven: JustShown<Proven>,
+        at: OffsetDateTime,
+    ) -> Result<Option<(SessionId, HeaderValue)>, Problem> {
+        let token = RandomToken::new(TokenKind::Session).map_err(Problem::failed)?;
+        let hash = *token.hash().as_bytes();
+        let stepped = app.storage.step_up(person, session, proven, hash, at);
+        let stepped = stepped.await.map_err(Problem::stored::<S>)?;
+        let cookie = self.cookie_of(&token)?;
+        Ok(stepped.map(|session| (session, cookie)))
+    }
+
+    /// Signs someone in who has shown a password or a code by mail, and whatever second step they have.
+    /// In a browser where they are signed in already it is added to what they showed there, since two
+    /// such things can be enough where one is not. `version` is as it was when the first was looked at,
+    /// at `at`: whatever was taken away since, both are over. Gives the cookie, or why there is none for
+    /// them.
+    pub async fn shown<S: Storage>(
+        &self,
+        app: &App<S>,
+        person: PersonId,
+        by: SignedInBy,
+        second: Option<SecondStep>,
+        version: MeansVersion,
+        at: OffsetDateTime,
+    ) -> Result<Result<HeaderValue, SignInRefusal>, Problem> {
+        let open = self.session(app).await?;
+        let open = open.filter(|session| session.person == person);
+        let first = JustShown::new(Proven::SignIn(by), version);
+        let by = JustShown::new(by, version);
+        let added = match open {
+            Some(open) => self.step_up(app, person, open.id, first, at).await?,
+            None => None,
+        };
+        let (session, cookie) = match added {
+            Some(added) => added,
+            None => match self.begin_session(app, person, by, at).await? {
+                Ok(begun) => begun,
+                Err(why) => return Ok(Err(why)),
+            },
+        };
+        let Some(second) = second else {
+            return Ok(Ok(cookie));
+        };
+        let second = JustShown::new(Proven::SecondStep(second), version);
+        let now = OffsetDateTime::now_utc();
+        let whole = self.step_up(app, person, session, second, now).await?;
+        // It was ended in this very moment, and no browser has the cookie of the first half.
+        let (_, cookie) = whole.ok_or(Problem::SignInAgain)?;
+        Ok(Ok(cookie))
     }
 }
 
@@ -186,6 +264,7 @@ async fn prepare<S: Storage>(app: &App<S>, request: &Parts) -> Result<(Here, boo
         .get::<MatchedPath>()
         .is_some_and(|path| path.as_str().starts_with("/setup/"));
     // Until setup is done there is nothing but setup, and after that there is none.
+    let takes = installation.as_ref().map(|made| made.takes);
     let (issuer, domain, title) = match installation {
         None if for_setup => {
             let address = &app.address;
@@ -244,6 +323,7 @@ async fn prepare<S: Storage>(app: &App<S>, request: &Parts) -> Result<(Here, boo
         issuer,
         domain,
         title,
+        takes: takes.unwrap_or_default(),
         cookies,
     };
     let here = Here {

@@ -1268,9 +1268,8 @@ async fn a_request_for_another_page_opens_no_app() {
     let server = Server::start().await;
     let (mut browser, _) = server.set_up().await;
     connect(&server, "Wiki", true).await;
-    let an_hour_later = "UPDATE session_proofs SET proven_at = proven_at - interval '1 hour'";
-    server.database.run(an_hour_later).await;
-    let sign_in = browser.get("/passkeys/new").await.onward();
+    let sign_in = browser.get("/console/_sign-in?to=/console/acme").await;
+    let sign_in = sign_in.onward();
     let elsewhere = sign_in.replace("/sign-in", "/oauth/continue");
     assert!(elsewhere.starts_with("/oauth/continue?request="));
     assert_eq!(browser.get(&elsewhere).await.status, 410);
@@ -1362,7 +1361,7 @@ async fn an_app_can_insist_on_a_way_of_signing_in() {
     // With a password alone they are asked for the passkey, unless the app wants no page.
     let one_step = r#"UPDATE organizations SET rules = '{"second_step": false}'"#;
     server.database.run(one_step).await;
-    let password = "UPDATE session_proofs SET method = 'password'";
+    let password = "UPDATE session_proofs SET passkey_id = NULL, method = 'password'";
     server.database.run(password).await;
     let asks = [("claims", by_passkey.as_str())];
     let quiet = [asks[0], ("prompt", "none")];

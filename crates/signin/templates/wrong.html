@@ -1,0 +1,2 @@
+{%- if let Some(wrong) = wrong %}<div class="trouble" role="alert"><b>{{ wrong.title }}</b>{{ wrong.detail }}{% if let Some(reference) = wrong.reference %} If you ask someone for help, give them this number: {{ reference }}.{% endif %}</div>
+{% endif -%}

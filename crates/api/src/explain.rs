@@ -1076,7 +1076,7 @@ impl<'a> Teller<'a> {
                     either(ways.iter().map(|way| way_in(*way)))
                 ),
                 Missing::SecondStep => format!(
-                    "This organization asks for a second step after the password, and {who} has not done one."
+                    "This organization asks for a second step after a password or a code by email, and {who} has not done one."
                 ),
             },
         }
@@ -1288,8 +1288,12 @@ impl<'a> Teller<'a> {
         };
         match then {
             Missing::Method(_) => Missing::Method(now.methods.clone()),
-            // Someone who had used a password, which may count no more, or be enough.
-            Missing::SecondStep if !now.methods.contains(&Way::Password) => {
+            // Someone who had used a password or a code, which may count no more, or be enough.
+            Missing::SecondStep
+                if [Way::Password, Way::EmailCode]
+                    .iter()
+                    .all(|way| !now.methods.contains(way)) =>
+            {
                 Missing::Method(now.methods.clone())
             }
             Missing::SecondStep if !now.second_step => Missing::SignIn,

@@ -14,9 +14,10 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::pin::Pin;
 
 use hallkeep_core::{
-    Accepted, AppId, Attempt, CameFrom, Connections, FrontChecks, Invitations, KeyStorage, MayTry,
-    NewInstallation, NewPasskey, NewPerson, PendingRequest, PersonId, RequestId, Sessions,
-    SignInRefusal, SignIns, StepId, Tokens, Tries, Try, Visitor, Waiting,
+    Accepted, AppId, Attempt, CameFrom, CodeFor, Connections, FrontChecks, Invitations, JobId,
+    KeyStorage, MailedCode, MayTry, Means, NewInstallation, NewJob, NewMeans, NewPasskey,
+    NewPerson, PendingRequest, PersonId, RequestId, Sessions, SignInRefusal, SignIns, StepId,
+    Tokens, Tries, Try, Visitor, Waiting, Whose, Work,
 };
 use time::OffsetDateTime;
 use tokio::task::JoinSet;
@@ -188,7 +189,56 @@ const SET_UP: Ask = |store, _| {
 };
 const RECOVERING: Ask = |store, _| {
     let now = OffsetDateTime::now_utc();
-    Box::pin(async move { assert_eq!(store.recovering(made_up(), now).await, Ok(None)) })
+    Box::pin(async move {
+        let found = store.recovering(made_up(), made_up(), now).await;
+        assert_eq!(found, Ok(None));
+    })
+};
+const NOBODYS: &str = "nobody@example.com";
+const PASSWORD: Ask = |store, _| {
+    Box::pin(async move {
+        let kept = store.password_of(NOBODYS).await.unwrap();
+        assert!(kept.person.is_none() && kept.hash.is_none());
+    })
+};
+const PERSON_AT: Ask =
+    |store, _| Box::pin(async move { assert_eq!(store.person_at(NOBODYS).await, Ok(None)) });
+const FIRST_STEP: Ask = |store, _| {
+    Box::pin(async move {
+        let (id, now) = (Uuid::now_v7(), OffsetDateTime::now_utc());
+        assert_eq!(store.first_step(id, made_up(), now).await, Ok(None));
+        assert_eq!(store.take_first_step(id, made_up(), now).await, Ok(false));
+    })
+};
+const KEEP_CODE: Ask = |store, _| {
+    Box::pin(async move {
+        let id = Uuid::now_v7();
+        let code = MailedCode {
+            id,
+            browser: made_up(),
+            address: NOBODYS.to_owned(),
+            purpose: CodeFor::SignIn,
+            person: None,
+            sealed: vec![1],
+        };
+        let job = job(Work::SendCode { code: id });
+        let now = OffsetDateTime::now_utc();
+        store.keep_code(&code, &job, now).await.unwrap();
+    })
+};
+const TRY_CODE: Ask = |store, _| {
+    Box::pin(async move {
+        let (id, now) = (Uuid::now_v7(), OffsetDateTime::now_utc());
+        let tried = store.try_code(id, made_up(), CodeFor::SignIn, now).await;
+        assert!(tried.unwrap().is_none());
+        assert_eq!(store.use_code(id, now).await, Ok(None));
+    })
+};
+const ASK_RECOVERY: Ask = |store, _| {
+    Box::pin(async move {
+        let job = job(Work::SendRecovery { started: None });
+        store.ask_recovery(&job).await.unwrap();
+    })
 };
 const REFUSED: Ask = |store, _| {
     Box::pin(async move {
@@ -201,7 +251,7 @@ const JOIN: Ask = |store, _| {
         let person = NewPerson {
             id: PersonId::new(),
             name: "Somebody".to_owned(),
-            passkey: passkey(),
+            means: NewMeans::Passkey(passkey()),
         };
         let now = OffsetDateTime::now_utc();
         let joined = store.join_as_new(made_up(), &person, now).await;
@@ -233,6 +283,18 @@ const TRY: Ask = |store, known| {
 };
 
 const SOMEWHERE: Option<CameFrom> = Some(CameFrom(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1))));
+
+fn job(work: Work) -> NewJob {
+    let id = JobId::new();
+    NewJob {
+        id,
+        whose: Whose::Nobody,
+        app: None,
+        key: id.to_string(),
+        work,
+        sealed: None,
+    }
+}
 
 fn passkey() -> NewPasskey {
     NewPasskey {
@@ -291,7 +353,16 @@ const HELD: &[(&str, Held)] = &[
     ("front_check::keep_host", Not("the machine itself")),
     ("front_check::free_host", Not("the machine itself")),
     ("invitations::find_invitations", Together(&[INVITATION])),
+    ("invitations::holder", Together(&[INVITATION])),
     ("invitations::join_as_new", After(&[Try::Link], &[JOIN])),
+    (
+        "invitations::let_go",
+        Not("someone who joins by a link that works"),
+    ),
+    (
+        "invitations::take_back",
+        Not("someone who joins by a link that works, and the machine itself"),
+    ),
     ("mail::mail_server_of", Not("the program itself")),
     ("people::create_organization", Not("the machine itself")),
     ("people::vouch", Not("the machine itself")),
@@ -317,11 +388,41 @@ const HELD: &[(&str, Held)] = &[
         After(&[Try::Link], &[SETUP_LINK]),
     ),
     ("signin::set_up", After(&[Try::Link], &[SET_UP])),
-    ("signin::recovering", After(&[Try::Link], &[RECOVERING])),
     (
         "signin::sign_in_refused",
-        After(&[Try::PasskeyAnswered], &[REFUSED, PASSKEY]),
+        After(
+            &[Try::PasskeyAnswered, Try::Password, Try::SecondStep],
+            &[REFUSED, PASSKEY],
+        ),
     ),
+    ("means::password_of", After(&[Try::Password], &[PASSWORD])),
+    ("means::person_at", After(&[Try::EmailCode], &[PERSON_AT])),
+    (
+        "means::keep_first_step",
+        Not("someone whose password or code by mail was right"),
+    ),
+    (
+        "means::first_step",
+        After(&[Try::SecondStep], &[FIRST_STEP]),
+    ),
+    (
+        "means::take_first_step",
+        After(&[Try::SecondStep], &[FIRST_STEP]),
+    ),
+    (
+        "means::keep_code",
+        After(&[Try::EmailCodeSent], &[KEEP_CODE]),
+    ),
+    ("means::try_code", After(&[Try::EmailCode], &[TRY_CODE])),
+    ("means::use_code", After(&[Try::EmailCode], &[TRY_CODE])),
+    (
+        "means::ask_recovery",
+        After(&[Try::RecoveryAsked], &[ASK_RECOVERY]),
+    ),
+    ("means::recovering", After(&[Try::Link], &[RECOVERING])),
+    ("means::code_to_send", Not("the program itself")),
+    ("means::to_recover", Not("the program itself")),
+    ("means::add_link_to_send", Not("the program itself")),
     ("signin::add_setup_link", Not("the machine itself")),
     ("signin::add_recovery_link", Not("the machine itself")),
     ("signin::remove_all", Not("the program itself")),
