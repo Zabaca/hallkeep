@@ -58,7 +58,9 @@ Built 2026-12-27: `crates/scim`, with nothing that calls it yet. The crate's own
 | **Which address** | `Profile::address` is only what `Tx<AsPerson>::profile(owner, Some(through))` gives (`crates/store/src/oidc.rs`), never `person_emails` or `memberships.address` read for it: an admin could write one address after the other and learn from the app which of them the person has shown elsewhere. The branch `written-addresses` adds that the person has to have said that it is theirs |
 | **Nobody without an address is closed for it** | When that gives none, the person is neither `Have` nor `HaveNone`, which would close what they have. Leave them out and say so on the page, since an account that they have then stands among those not known here. When they say later that the address is theirs (`Tx::say_theirs` on that branch, which queues nothing), a job has to begin |
 | Whoever leaves | is closed only by the app's id or ours, never by address. For an app that keeps no id of ours, a membership without the app's id closes nothing, so its preview has to be done first |
-| `look_up` knows one person | Whether two people here have one address only the preview says. Before a job makes or changes an account, ask our own tables for that |
+| `look_up` knows one person | Two people here can have one address, and one account can have the addresses of two. The preview says so. For one person alone, ask our tables who else here has their address, or one of `AppAccount::leads_from`, or the account's id, and give those to `App::beside`, before the step is taken |
+| **One app id belongs to one membership** | An app that keeps no id of ours, or never takes it later, cannot show that an account went to somebody else. So a unique index on the app and its id, and whoever takes an account over takes the id from the one who had it, in the same transaction. Else whoever had it leaves, and the account of the one who has it is closed |
+| Unclear | `take` of such a step is `Fault::Unclear`, or `NotSure` when the list was short. It is never done, and nobody is told that it was |
 | Still different afterwards | An app that writes a name in its own way takes a change and shows the same difference again. `take` gives the account as it is, so a job must not go on until there is none |
 | `NotSure`, `StillOpen` | Worth trying again: some apps show a change only after a while. After a day it is given up and shown, as this ticket says |
 | **A time limit for a whole list** | is the program's: with one new account on each page of 1 MiB, the crate's own limits allow 2,000 requests, 78 seconds in a debug build with an app that answers at once |
@@ -80,12 +82,13 @@ Built 2026-12-27: `crates/scim`, with nothing that calls it yet. The crate's own
 - **Two addresses are the same** by `core`'s rule and without regard to capitals. What is no address is nobody's.
 - **What an app does not show is counted** (`Preview::unread`), since whoever is missing from its list looks as if they had no account.
 - **An app that says yes and leaves the account open** is `StillOpen`.
-- **Other addresses of a person stay.** The main one is replaced; PUT sends back all that the app had.
+- **Other addresses of a person stay.** The main one is replaced. PUT sends back all that the app had, letter by letter where nothing changes, since a number of more than 64 bits is rounded when it is read. Only inside `emails`, when the address changes, such a number would be.
+- **An id that is a number of more than 64 bits is none,** since two of them could read as one.
 - **No filter with more than one condition, for any app,** so there is no setting for it. Where an app cannot find by address or by our id, its whole list is read.
 - **What an app writes in an error is not kept,** apart from the one word `uniqueness`.
 - **Names in two:** `Profile` has room for both parts. Without them the last word is taken for the family's, which a preview shows.
 
-**Measured:** the same cases against nine stand-ins and against `scim2-server` 0.11.0 in six ways of asking it, the latter in about a minute. Each of making, changing, closing and deleting is stopped after every request, in five ways, and tried again: never a second account. Eight apps, seven of which say what is not so, in five ways of asking them. 382 mutants of the crate: 332 caught, 48 do not build, 2 got through. One has a test now; the other is whether a list of exactly 16 MiB is still read. The fuzzer `scim_answers` ran five minutes over five kinds of `Ways`, 4.3 million inputs, and seven minutes over the usual one before, where it found that the id of an account, which can be an address, was in the `Debug` of a request.
+**Measured:** the same cases against nine stand-ins and against `scim2-server` 0.11.0 in six ways of asking it, the latter in about a minute. Each of making, changing, closing and deleting is stopped after every request, in five ways, and tried again: never a second account. Eight apps, seven of which say what is not so, in five ways of asking them.@@MUT@@ The fuzzer `scim_answers` ran five minutes over five kinds of `Ways`, 4.3 million inputs, and seven minutes over the usual one before, where it found that the id of an account, which can be an address, was in the `Debug` of a request.
 
 **Not checked**
 

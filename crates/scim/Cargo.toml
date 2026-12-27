@@ -15,7 +15,8 @@ fuzz = []
 aws-lc-rs.workspace = true
 hallkeep-core.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+# Raw values, so that a PUT gives back what we do not understand letter by letter.
+serde_json = { workspace = true, features = ["raw_value"] }
 thiserror.workspace = true
 time.workspace = true
 url.workspace = true

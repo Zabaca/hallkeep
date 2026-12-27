@@ -16,8 +16,9 @@
 //! 6. [`App::take`] takes each step by itself. What it is about is read once more first, and when the step
 //!    would be another one by now, nothing is sent.
 //!
-//! Later, when one person changes, [`App::look_up`] says what is to be done for that person alone. Nobody
-//! looks at such a step, so whoever takes it asks [`Step::is_new_to_us`] first.
+//! Later, when one person changes, [`App::look_up`] says what is to be done for that person alone, and
+//! [`App::beside`] whether others here have something to say about it. Nobody looks at such a step, so
+//! whoever takes it asks [`Step::is_new_to_us`] first.
 //!
 //! What stopped is a [`Fault`]. Whether it is worth trying again, and when, is in [`Fault::again`].
 //!

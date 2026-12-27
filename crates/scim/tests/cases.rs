@@ -233,7 +233,12 @@ async fn a_first_connection(peer: &impl Peer, ways: &Ways) {
     for (person, (_, step)) in people.iter_mut().zip(&first.steps) {
         // The same alone as in the whole list.
         assert_eq!(app.look_up(peer, person, NOW).await.unwrap(), *step);
-        let after = app.take(peer, person, step, NOW).await.unwrap();
+        let taken = app.take(peer, person, step, NOW).await;
+        if matches!(step, Step::Unclear(_)) {
+            assert_eq!(taken, Err(Fault::Unclear));
+            continue;
+        }
+        let after = taken.unwrap();
         person.account = after.map(|account| account.id).or(person.account.take());
     }
     let all = peer.all().await;
@@ -362,7 +367,9 @@ async fn a_closed_account_opens_again(peer: &impl Peer, ways: &Ways) {
 
     // Somebody else gets the address: their account is another one only where the app allows it.
     let next = has(ROBIN, "Robin Roy");
-    let step = job(&app, peer, &next).await.unwrap();
+    let step = app.look_up(peer, &next, NOW).await.unwrap();
+    let taken = app.take(peer, &next, &step, NOW).await;
+    assert_eq!(taken.is_err(), matches!(step, Step::Unclear(_)));
     let all = peer.all().await;
     if ways.closed_holds_address {
         assert_eq!(all.len(), 1);

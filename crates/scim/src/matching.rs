@@ -14,12 +14,6 @@ pub fn compared(address: &str) -> Option<String> {
     Some(plain.to_ascii_lowercase())
 }
 
-/// Every address that leads to this account.
-pub fn addresses(account: &AppAccount) -> BTreeSet<String> {
-    let all = account.addresses.iter().chain([&account.user_name]);
-    all.filter_map(|address| compared(address)).collect()
-}
-
 /// Our id for somebody, as an app has it.
 pub fn is_ours(id: &str, person: &Person) -> bool {
     // Some apps write it in capitals.
@@ -63,7 +57,7 @@ pub fn has_their_address(person: &Person, account: &AppAccount, ways: &Ways) -> 
     };
     // The address of a closed one is free where the app frees it.
     let holds = account.is_open || ways.closed_holds_address;
-    holds && compared(&profile.address).is_some_and(|own| addresses(account).contains(&own))
+    holds && compared(&profile.address).is_some_and(|own| account.leads_from().contains(&own))
 }
 
 /// The accounts by their place in the list.
@@ -88,7 +82,7 @@ impl<'a> Accounts<'a> {
                 let id = id.to_ascii_lowercase();
                 accounts.by_external_id.entry(id).or_default().push(at);
             }
-            for address in addresses(account) {
+            for address in account.leads_from() {
                 accounts.by_address.entry(address).or_default().push(at);
             }
         }
@@ -143,6 +137,8 @@ pub fn steps(
     };
     let mut with_address: HashMap<String, Vec<MembershipId>> = HashMap::new();
     let mut owners: HashMap<usize, Vec<MembershipId>> = HashMap::new();
+    // Those whom nothing but an address leads to it.
+    let mut others_there: HashMap<usize, Vec<MembershipId>> = HashMap::new();
     let mut somebodys = BTreeSet::new();
     let mut everybody = Vec::with_capacity(people.len());
     for person in people {
@@ -150,9 +146,12 @@ pub fn steps(
         let found = accounts.of_person(person, address.as_deref(), ways);
         for one in &found {
             somebodys.insert(one.at);
-            if one.is_owner {
-                owners.entry(one.at).or_default().push(person.id);
-            }
+            let all = if one.is_owner {
+                &mut owners
+            } else {
+                &mut others_there
+            };
+            all.entry(one.at).or_default().push(person.id);
         }
         if let Some(address) = &address {
             let all = with_address.entry(address.clone()).or_default();
@@ -175,8 +174,11 @@ pub fn steps(
             let owners = others(owners.get(&one.at), person);
             if one.is_owner {
                 same.extend(owners);
-            } else {
-                somebody_elses = somebody_elses.or(owners.first().copied());
+            } else if let Some(owner) = owners.first() {
+                somebody_elses = somebody_elses.or(Some(*owner));
+            } else if one.whose != Whose::HasAnotherId {
+                // One address of it is this person's, and another one somebody else's.
+                same.extend(others(others_there.get(&one.at), person));
             }
         }
         same.sort_unstable();

@@ -246,6 +246,15 @@ async fn addresses_are_kept_however_an_app_writes_them() {
             json!([old("home@example.com", false), old("old@example.com", true)]),
             vec![ROBIN, "home@example.com"],
         ),
+        // One without an address is not the main one, whatever it says, and stays.
+        (
+            json!([{ "type": "other" }, "old@example.com"]),
+            vec![ROBIN, ""],
+        ),
+        (
+            json!([{ "type": "other", "primary": true }, old("old@example.com", false)]),
+            vec![ROBIN, ""],
+        ),
         // Two main ones, which the standard does not allow. The first is replaced.
         (
             json!([old("old@example.com", true), old("home@example.com", true)]),
@@ -277,7 +286,7 @@ async fn addresses_are_kept_however_an_app_writes_them() {
         let after = all[0]["emails"].as_array().unwrap();
         let values: Vec<_> = after
             .iter()
-            .map(|one| one["value"].as_str().unwrap())
+            .map(|one| one["value"].as_str().unwrap_or_default())
             .collect();
         assert_eq!(values, expected, "{emails}");
         let main = after.iter().filter(|one| one["primary"] == json!(true));
@@ -345,4 +354,65 @@ async fn a_name_is_sent_only_when_it_changes() {
     assert_eq!(sent[0].get("name"), None);
     assert_eq!(sent[1]["name"]["middleName"], "J");
     assert_eq!(sent[1]["name"]["familyName"], "Roy");
+}
+
+/// PUT erases what is left out, so what we do not understand has to go back as it came.
+#[tokio::test]
+async fn a_put_gives_back_letter_by_letter_what_it_does_not_change() {
+    struct Wrote(std::sync::Mutex<String>, String);
+    impl Sends for Wrote {
+        async fn send(&self, request: Request) -> Result<Answer, NotSent> {
+            let mut wrote = self.0.lock().unwrap();
+            if let Some(body) = request.body {
+                assert_eq!(request.method, Method::Put);
+                *wrote = body;
+            }
+            let there = if wrote.is_empty() { &self.1 } else { &*wrote };
+            let body = if request.address.path().ends_with("/a1") {
+                there.clone()
+            } else {
+                format!(r#"{{"totalResults":1,"Resources":[{there}]}}"#)
+            };
+            Ok(Answer {
+                status: 200,
+                retry_after: None,
+                body: body.into_bytes(),
+            })
+        }
+    }
+    let robin = has(ROBIN, "Robin Vega");
+    let kept = [
+        r#""number":123456789012345678901234567890"#,
+        r#""parts":{"b":0.10000000000000000000001,"a":[1.0,1e2,-0]}"#,
+        r#""text":"\u00e9 \/""#,
+    ];
+    let there = format!(
+        r#"{{"id":"a1",{},"externalId":"{}","userName":"{ROBIN}","emails":[{{"value":"{ROBIN}","primary":true,"n":98765432109876543210987}}],"displayName":"Robin Old","name":{{"givenName":"Robin","rank":11111111111111111111111,"familyName":"Vega"}}}}"#,
+        kept.join(","),
+        id(&robin),
+    );
+    let ways = Ways {
+        changes: Changes::Put,
+        ..Ways::default()
+    };
+    let peer = StandIn::new(STRICT);
+    let app = app(&peer, &ways, Closing::Deactivate);
+    let sends = Wrote(std::sync::Mutex::default(), there);
+    let step = job(&app, &sends, &robin).await.unwrap();
+    assert!(matches!(step, Step::Change { .. }), "{step:?}");
+    let roy = Person {
+        should: has(ROBIN, "Robin Roy").should,
+        ..robin
+    };
+    job(&app, &sends, &roy).await.unwrap();
+    let wrote = sends.0.into_inner().unwrap();
+    let as_before = [
+        r#""rank":11111111111111111111111"#,
+        r#""n":98765432109876543210987"#,
+        r#""familyName":"Roy""#,
+        r#""displayName":"Robin Roy""#,
+    ];
+    for part in kept.iter().chain(&as_before) {
+        assert!(wrote.contains(part), "{part} in {wrote}");
+    }
 }

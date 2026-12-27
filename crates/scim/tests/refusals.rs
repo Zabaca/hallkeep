@@ -194,7 +194,7 @@ async fn what_an_app_left_out_is_said() {
             5,
             &[
                 json!({ "id": "a" }),
-                json!({ "id": 0.5 }),
+                json!({ "id": 5 }),
                 json!({ "userName": "b" }),
             ],
         ),
@@ -693,15 +693,180 @@ async fn what_an_app_does_not_keep_is_no_difference() {
     assert!(second[0].is_new_to_us());
 }
 
-/// Steps that ask for nothing send nothing.
+/// What is unclear is not done, and is not called done.
 #[tokio::test]
 async fn nothing_is_sent_for_what_is_as_it_should_be_or_unclear() {
     let silent = says(|_, _| panic!("nothing is to be asked"));
     let robin = has(ROBIN, "Robin Vega");
-    for step in [
-        Step::Nothing,
-        Step::Unclear(Unclear::SeveralAccounts(Vec::new())),
+    for (step, expected) in [
+        (Step::Nothing, Ok(None)),
+        (
+            Step::Unclear(Unclear::SeveralAccounts(Vec::new())),
+            Err(Fault::Unclear),
+        ),
+        (Step::Unclear(Unclear::LeftOut), Err(Fault::NotSure)),
     ] {
-        assert_eq!(usual().take(&silent, &robin, &step, NOW).await, Ok(None));
+        let taken = usual().take(&silent, &robin, &step, NOW).await;
+        assert_eq!(taken, expected);
     }
+    assert_eq!(Fault::Unclear.again(), Again::Never);
+    assert_eq!(Fault::NotSure.again(), Again::Later);
+}
+
+fn as_slack() -> Ways {
+    Ways {
+        external_ids: ExternalIds::KeptAsMade,
+        keeps_user_name: false,
+        finds_by_external_id: false,
+        finds_by_address: FindsByAddress::Email,
+        ..Ways::default()
+    }
+}
+
+/// Nobody lies. The answer to closing Robin's account is lost, Kim gets the address and, with a
+/// person's yes, the account. Then Robin's closing is tried again.
+#[tokio::test]
+async fn an_account_that_went_to_somebody_else_is_not_closed_for_who_had_it() {
+    let peer = StandIn::new(STRICT);
+    let app = app(&peer, &Ways::default(), Closing::Deactivate);
+    let mut robin = has(ROBIN, "Robin Vega");
+    job(&app, &peer, &robin).await.unwrap();
+    let made = peer.all().await[0]["id"].as_str().unwrap().to_owned();
+    robin.account = Some(made.try_into().unwrap());
+    let (_, lost) = broken(&peer, &app, &left(&robin), How::Lost, 4).await;
+    assert_eq!(lost, Some(Err(Fault::NoAnswer)));
+    let there = peer.all().await[0].clone();
+    assert_eq!(there["active"], false);
+    // It says still that it is Robin's, so somebody takes that out of it first.
+    let kim = has(ROBIN, "Kim Roy");
+    assert_eq!(job(&app, &peer, &kim).await, Err(Fault::Unclear));
+    let made = there["id"].as_str().unwrap();
+    peer.alter(made, json!({ "externalId": null })).await;
+    assert!(job(&app, &peer, &kim).await.unwrap().is_new_to_us());
+    let kims = peer.all().await;
+    assert_eq!(kims[0]["active"], true);
+    let again = app.look_up(&peer, &left(&robin), NOW).await.unwrap();
+    assert!(matches!(again, Step::Unclear(Unclear::AnotherId(_))));
+    let taken = app.take(&peer, &left(&robin), &again, NOW).await;
+    assert_eq!(taken, Err(Fault::Unclear));
+    assert_eq!(peer.all().await, kims);
+}
+
+/// The right body under the id of Kim's account.
+#[tokio::test]
+async fn an_id_that_is_not_the_made_accounts_is_not_kept() {
+    let (robin, kim) = (has(ROBIN, "Robin Vega"), has(KIM, "Kim Roy"));
+    let kims = with(
+        account(KIM, "Kim Roy"),
+        json!({ "id": "kims", "externalId": id(&kim) }),
+    );
+    let lies = says(|_, request| match request.method {
+        Method::Post => plain(
+            201,
+            &with(
+                account(ROBIN, "Robin Vega"),
+                json!({ "id": "kims", "externalId": id(&robin) }),
+            ),
+        ),
+        _ if request.address.path().ends_with("/kims") => plain(200, &kims),
+        _ => list(0, &[]),
+    });
+    assert!(job(&usual(), &lies, &robin).await.is_err());
+}
+
+/// One account with the addresses of two people here.
+#[tokio::test]
+async fn one_account_is_not_two_peoples() {
+    let peer = StandIn::new(LIKE_SLACK);
+    let emails = json!({ "emails": [{ "value": ROBIN, "primary": true }, { "value": KIM }] });
+    peer.put_there(with(account(ROBIN, "Robin Vega"), emails))
+        .await;
+    let app = app(&peer, &as_slack(), Closing::Deactivate);
+    let people = [has(ROBIN, "Robin Vega"), has(KIM, "Kim Roy")];
+    let steps = preview(&app, &peer, &people).await.steps;
+    for ((person, other), (_, step)) in people.iter().zip(people.iter().rev()).zip(steps) {
+        let both = Step::Unclear(Unclear::SeveralPeople(vec![other.id]));
+        assert_eq!(step, both);
+        assert_eq!(
+            app.take(&peer, person, &step, NOW).await,
+            Err(Fault::Unclear)
+        );
+        // Alone, it takes whoever has one of the addresses that lead to it.
+        let alone = app.look_up(&peer, person, NOW).await.unwrap();
+        let addresses = alone.account().unwrap().leads_from();
+        assert_eq!(addresses.into_iter().collect::<Vec<_>>(), [KIM, ROBIN]);
+        assert_eq!(app.beside(person, &alone, &people), both);
+        assert_eq!(app.beside(person, &alone, &[]), alone);
+    }
+    assert_eq!(peer.writes(), 0);
+}
+
+/// What others here say about a step that was worked out for one person alone.
+#[tokio::test]
+async fn a_step_for_one_alone_is_held_against_the_others() {
+    let peer = StandIn::new(STRICT);
+    let app = app(&peer, &Ways::default(), Closing::Deactivate);
+    let robin = has(ROBIN, "Robin Vega");
+    let same = has("ROBIN@example.com", "Robin Roy");
+    let kim = has(KIM, "Kim Roy");
+    let make = app.look_up(&peer, &robin, NOW).await.unwrap();
+    let several = Step::Unclear(Unclear::SeveralPeople(vec![same.id]));
+    assert_eq!(
+        app.beside(&robin, &make, std::slice::from_ref(&same)),
+        several
+    );
+    assert_eq!(
+        app.beside(&robin, &make, &[kim.clone(), robin.clone()]),
+        make
+    );
+    let there = peer.put_there(account(ROBIN, "Robin Vega")).await;
+    let change = app.look_up(&peer, &robin, NOW).await.unwrap();
+    let mut owner = kim.clone();
+    owner.account = Some(there.try_into().unwrap());
+    let theirs = Step::Unclear(Unclear::SomebodyElses(kim.id));
+    assert_eq!(app.beside(&robin, &change, &[owner]), theirs);
+    assert_eq!(app.beside(&robin, &Step::Nothing, &[same]), Step::Nothing);
+}
+
+/// Every address answers 404: the app moved, or its SCIM was turned off.
+#[tokio::test]
+async fn an_app_that_is_not_there_has_closed_nothing() {
+    let ways = Ways {
+        external_ids: ExternalIds::NotKept,
+        ..Ways::default()
+    };
+    let app = at("https://app.example.com/old", ways, Closing::Deactivate).unwrap();
+    let mut robin = left(&has(ROBIN, "Robin Vega"));
+    robin.account = Some("a".to_owned().try_into().unwrap());
+    let gone = says(|_, _| plain(404, &json!("not found")));
+    assert!(app.look_up(&gone, &robin, NOW).await.is_err());
+}
+
+/// The app counts one and shows none that reads.
+#[tokio::test]
+async fn one_that_does_not_read_is_not_none() {
+    let robin = has(ROBIN, "Robin Vega");
+    let hides = says(|_, request| match request.method {
+        Method::Post => plain(201, &json!({ "id": "second", "externalId": id(&robin) })),
+        _ => list(1, &[]),
+    });
+    assert!(usual().look_up(&hides, &left(&robin), NOW).await != Ok(Step::Nothing));
+    assert!(job(&usual(), &hides, &robin).await.is_err());
+}
+
+/// The answer says closed, and the account reads open.
+#[tokio::test]
+async fn closed_is_what_reads_closed() {
+    let robin = has(ROBIN, "Robin Vega");
+    let open = with(
+        account(ROBIN, "Robin Vega"),
+        json!({ "id": "a", "externalId": id(&robin) }),
+    );
+    let echoes = says(|_, request| match request.method {
+        Method::Patch => plain(200, &with(open.clone(), json!({ "active": false }))),
+        _ if request.address.path().ends_with("/a") => plain(200, &open),
+        _ => list(1, std::slice::from_ref(&open)),
+    });
+    let done = job(&usual(), &echoes, &left(&robin)).await;
+    assert_eq!(done, Err(Fault::StillOpen));
 }

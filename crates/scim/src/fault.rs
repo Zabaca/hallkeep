@@ -52,6 +52,11 @@ pub enum Fault {
     #[error("The app cannot delete an account. Set it to deactivate accounts instead.")]
     CannotDelete,
 
+    #[error(
+        "It cannot be told whose account it is in the app, so nothing was done. Look at the preview."
+    )]
+    Unclear,
+
     // What was seen beforehand no longer holds.
     #[error("The account, or the person, is no longer as the preview shows. Look at a new one.")]
     Different,

@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use hallkeep_core::{CUT, is_unseen};
+use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc2822;
@@ -26,6 +27,8 @@ const UNSEEN: char = '\u{fffd}';
 pub struct Read {
     pub account: AppAccount,
     pub raw: Map<String, Value>,
+    /// The same, letter by letter: a number of more than 64 bits is another one in `raw`.
+    pub text: Box<RawValue>,
 }
 
 /// One page of a list.
@@ -132,7 +135,8 @@ pub fn page(body: &[u8], token: &Token) -> Result<Page, Fault> {
 pub fn one(body: &[u8], token: &Token) -> Result<Read, Fault> {
     let raw = object(body)?;
     let account = account(&raw, token).ok_or(Fault::NotScim)?;
-    Ok(Read { account, raw })
+    let text = serde_json::from_slice(body).map_err(|_| Fault::NotScim)?;
+    Ok(Read { account, raw, text })
 }
 
 fn object(body: &[u8]) -> Result<Map<String, Value>, Fault> {
@@ -214,10 +218,17 @@ pub fn entries(raw: &Map<String, Value>) -> &[Value] {
     }
 }
 
+/// Whether an entry in `emails` says an address.
+pub fn says_address(entry: &Map<String, Value>) -> bool {
+    let value = field(entry, "value").and_then(text);
+    value.is_some_and(|value| !value.trim().is_empty())
+}
+
 fn text(value: &Value) -> Option<String> {
     match value {
         Value::String(text) => Some(text.clone()),
-        Value::Number(number) => Some(number.to_string()),
+        // A longer one was rounded, and is another one.
+        Value::Number(number) if !number.is_f64() => Some(number.to_string()),
         _ => None,
     }
 }
@@ -355,6 +366,7 @@ mod tests {
             json!(null),
             json!(["a"]),
             json!(true),
+            json!(1.5),
             json!("x-a-long-token-x"),
         ] {
             assert_eq!(read(json!({ "id": id })), None, "{id}");
@@ -429,6 +441,15 @@ mod tests {
                 "{status} {body}"
             );
         }
+    }
+
+    /// Two that differ in their last letters alone would be one.
+    #[test]
+    fn a_number_that_does_not_fit_is_no_id() {
+        let read = |id: &str| one(format!(r#"{{"id":{id}}}"#).as_bytes(), &token());
+        let largest = u64::MAX.to_string();
+        assert_eq!(read(&largest).unwrap().account.id.as_str(), largest);
+        assert!(read("123456789012345678901").is_err());
     }
 
     #[test]

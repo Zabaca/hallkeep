@@ -147,7 +147,8 @@ pub enum Field {
 pub enum Unclear {
     /// Several accounts have their address, or our id for them.
     SeveralAccounts(Vec<AccountId>),
-    /// Others here have the same address, or the one account is just as much theirs. They are named.
+    /// Others here have the same address, or the one account is just as much theirs: by its id, or because
+    /// one of its addresses is this person's and another one is theirs. They are named.
     SeveralPeople(Vec<MembershipId>),
     /// The account with their address, or the one that was theirs before, is known to be another person's
     /// here.

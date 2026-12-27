@@ -286,7 +286,7 @@ impl App {
 
     /// What is to be done for one person now. Their account is looked up by the app's id, by ours, and by
     /// their address for somebody who should have one. Others here are not known, so whether the account
-    /// is just as much theirs is not told.
+    /// is just as much theirs is for [`App::beside`].
     pub async fn look_up(
         &self,
         sends: &impl Sends,
@@ -341,6 +341,23 @@ impl App {
             Step::Make(_) | Step::Nothing if is_short => Step::Unclear(Unclear::LeftOut),
             step => step,
         })
+    }
+
+    /// The step of one person who was looked up alone, with others here beside them: whoever has the same
+    /// address, one of those that lead to the account ([`AppAccount::leads_from`]), or the id of it. When it
+    /// is just as much theirs, or theirs alone, the step is [`Step::Unclear`].
+    pub fn beside(&self, person: &Person, step: &Step, others: &[Person]) -> Step {
+        if matches!(step, Step::Unclear(_) | Step::Nothing) {
+            return step.clone();
+        }
+        let others = others.iter().filter(|other| other.id != person.id);
+        let people: Vec<_> = std::iter::once(person).chain(others).cloned().collect();
+        let account = step.account().map(std::slice::from_ref);
+        let (steps, _) = matching::steps(&people, account.unwrap_or_default(), &self.ways);
+        match steps.into_iter().next() {
+            Some((_, unclear @ Step::Unclear(_))) => unclear,
+            _ => step.clone(),
+        }
     }
 
     /// The step for this person if these are all the accounts there are.

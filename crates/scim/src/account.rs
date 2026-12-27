@@ -1,11 +1,12 @@
 //! The two sides that are held against each other: who should have an account, and what the app has.
 
+use std::collections::BTreeSet;
 use std::fmt;
 
 use hallkeep_core::{MembershipId, is_unseen};
 use serde::{Deserialize, Serialize};
 
-use crate::Names;
+use crate::{Names, matching};
 
 /// The app's own id for an account. It is the app that chose it, so there is one only when it is short and
 /// plain, and it is never put into an address as it is. In some apps it is an address, so `Debug` does not
@@ -125,6 +126,16 @@ pub struct AppAccount {
     pub family_name: Option<String>,
     /// An app that does not say is taken to mean that it is open.
     pub is_open: bool,
+}
+
+impl AppAccount {
+    /// Every address that leads to it, in the form in which two ways to write one are the same: the domain
+    /// as `xn--`, and all in small letters.
+    pub fn leads_from(&self) -> BTreeSet<String> {
+        let all = self.addresses.iter().chain([&self.user_name]);
+        all.filter_map(|address| matching::compared(address))
+            .collect()
+    }
 }
 
 impl fmt::Debug for AppAccount {

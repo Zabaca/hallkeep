@@ -4,6 +4,9 @@
 //! says, so how things are is read once more right after, and only that is told. What was asked and got no
 //! answer may have been done all the same: it is looked at, and never asked again from here.
 
+use std::collections::BTreeMap;
+
+use serde_json::value::RawValue;
 use serde_json::{Map, Value, json};
 use time::OffsetDateTime;
 
@@ -45,7 +48,9 @@ impl App {
                     _ => Err(Fault::Different),
                 }
             }
-            Step::Nothing | Step::Unclear(_) => Ok(None),
+            Step::Nothing => Ok(None),
+            Step::Unclear(Unclear::LeftOut) => Err(Fault::NotSure),
+            Step::Unclear(_) => Err(Fault::Unclear),
             Step::Make(profile) => self.make(sends, person, profile, now).await.map(Some),
             Step::Change { account, .. } => self
                 .change(sends, person, step, account, now)
@@ -241,7 +246,7 @@ impl App {
             Changes::Patch => {
                 let one = |(path, value): (Vec<&str>, Value)| json!({ "op": "replace", "path": path.join("."), "value": value });
                 let operations: Vec<_> = changed.into_iter().map(one).collect();
-                (Method::Patch, patch(operations))
+                (Method::Patch, patch(operations).to_string())
             }
             Changes::PatchTogether => {
                 let mut value = Map::new();
@@ -257,19 +262,20 @@ impl App {
                     set(&mut value, &path, one);
                 }
                 let operation = json!({ "op": "replace", "value": value });
-                (Method::Patch, patch(vec![operation]))
+                (Method::Patch, patch(vec![operation]).to_string())
             }
             Changes::Put => {
-                let mut raw = there.raw;
+                let before = Value::Object(there.raw.clone());
+                let mut after = there.raw;
                 for (path, value) in changed {
-                    set(&mut raw, &path, value);
+                    set(&mut after, &path, value);
                 }
-                (Method::Put, Value::Object(raw))
+                let after = Value::Object(after);
+                (Method::Put, as_it_came(&there.text, &before, &after))
             }
         };
         let address = self.account_address(id)?;
-        let body = Some(body.to_string());
-        self.ask(sends, method, address, body, Asked::Write, now)
+        self.ask(sends, method, address, Some(body), Asked::Write, now)
             .await?;
         Ok(())
     }
@@ -343,6 +349,7 @@ fn work(address: &str) -> Value {
 fn emails(raw: &Map<String, Value>, address: &str) -> Value {
     let mut others: Vec<Value> = Vec::new();
     let mut main = None;
+    let mut first = None;
     let mut own = None;
     for entry in reading::entries(raw) {
         let mut entry = match entry {
@@ -350,15 +357,20 @@ fn emails(raw: &Map<String, Value>, address: &str) -> Value {
             Value::String(value) => Map::from_iter([("value".to_owned(), json!(value))]),
             _ => continue,
         };
-        let is_main = field(&entry, "primary").and_then(reading::truth) == Some(true);
+        let says_main = field(&entry, "primary").and_then(reading::truth) == Some(true);
+        // One without an address is none that could be replaced.
+        let says_address = reading::says_address(&entry);
         set(&mut entry, &["primary"], Value::Bool(false));
         let value = field(&entry, "value").and_then(Value::as_str);
         if value.and_then(matching::compared) == matching::compared(address) {
             own = Some(entry);
-        } else if is_main && main.is_none() {
-            main = Some(others.len());
-            others.push(Value::Object(entry));
         } else {
+            if says_address && says_main && main.is_none() {
+                main = Some(others.len());
+            }
+            if says_address && first.is_none() {
+                first = Some(others.len());
+            }
             others.push(Value::Object(entry));
         }
     }
@@ -369,8 +381,7 @@ fn emails(raw: &Map<String, Value>, address: &str) -> Value {
         }
         None => {
             // The main one is the first where none says that it is.
-            let before = main.unwrap_or(0);
-            if before < others.len() {
+            if let Some(before) = main.or(first) {
                 others.remove(before);
             }
             work(address)
@@ -378,6 +389,27 @@ fn emails(raw: &Map<String, Value>, address: &str) -> Value {
     };
     others.insert(0, new);
     Value::Array(others)
+}
+
+/// What an app gets back of what it sent, with the changes: what is the same goes back letter by letter,
+/// since we do not understand all of it.
+fn as_it_came(text: &RawValue, before: &Value, after: &Value) -> String {
+    if before == after {
+        return text.get().to_owned();
+    }
+    let texts = serde_json::from_str::<BTreeMap<String, &RawValue>>(text.get());
+    let (Value::Object(before), Value::Object(after), Ok(texts)) = (before, after, texts) else {
+        return after.to_string();
+    };
+    let parts = after.iter().map(|(name, after)| {
+        let there = texts.get(name).zip(before.get(name));
+        let value = match there {
+            Some((text, before)) => as_it_came(text, before, after),
+            None => after.to_string(),
+        };
+        format!("{}:{value}", Value::from(name.as_str()))
+    });
+    format!("{{{}}}", parts.collect::<Vec<_>>().join(","))
 }
 
 fn patch(operations: Vec<Value>) -> Value {
