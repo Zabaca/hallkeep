@@ -195,8 +195,6 @@ pub enum Why {
     TokensInBrowser,
     #[error("This of its connection does not come: {}.", .0.join(", "))]
     Settings(Vec<&'static str>),
-    #[error("The token may not see its secret.")]
-    SecretNotSeen,
     #[error(
         "It knows people by \"{0}\", which Hallkeep does not know, so it would take them for new ones."
     )]
@@ -280,9 +278,6 @@ impl Why {
             Self::NoWayBack => "Give the address where the app takes people back.",
             Self::TokensInBrowser => "Set the app to the authorization code flow.",
             Self::Settings(_) => "See in the app's own settings whether it needs any of this.",
-            Self::SecretNotSeen => {
-                "Read it with a token that may change OAuth2 providers, or give the app a new secret."
-            }
             Self::KnownBy(_) => "Ask for a newer Hallkeep before you move this app.",
             Self::ToldMore(_) => {
                 "See whether the app needs it. Hallkeep tells what its scopes say."
@@ -310,6 +305,8 @@ pub enum NotRead {
     NotHttps,
     #[error("No authentik answers there, or it broke off.")]
     Unreachable,
+    #[error("authentik fails when it is asked for {0}.")]
+    Fails(String),
     #[error("The address sends on to another, and the token does not follow.")]
     SendsOn,
     #[error("authentik does not take this token.")]
@@ -342,6 +339,7 @@ impl NotRead {
             Self::NoAddress => "authentik_address_wrong",
             Self::NotHttps => "authentik_not_https",
             Self::Unreachable => "authentik_unreachable",
+            Self::Fails(_) => "authentik_fails",
             Self::SendsOn => "authentik_sends_on",
             Self::TokenRefused => "authentik_token_refused",
             Self::NeedsSuperuser => "authentik_needs_superuser",
@@ -362,12 +360,13 @@ impl NotRead {
                 "Give the address that begins with https://. If the network is yours alone, allow http."
             }
             Self::Unreachable => "See whether it opens in a browser on this machine.",
+            Self::Fails(_) => "Its own log says why. Mend that there first.",
             Self::SendsOn => "Give the address that opens in the browser in the end.",
             Self::TokenRefused => {
                 "Make one in authentik, under Directory, Tokens and App passwords, with the intent API Token."
             }
             Self::NeedsSuperuser => {
-                "Make one as a superuser in authentik, under Directory, Tokens and App passwords, with the intent API Token. Let it end tomorrow, and remove it when the move is done."
+                "Make one as a superuser in authentik, under Directory, Tokens and App passwords, with the intent API Token. Let it end tomorrow, and remove it as soon as you have the files."
             }
             Self::Version(_) => "Bring authentik up to one of these first.",
             Self::Setting(_) => "Ask for a newer Hallkeep.",
@@ -438,7 +437,6 @@ mod tests {
             Why::Pattern(names()),
             Why::NotTaken(names()),
             Why::NoWayBack,
-            Why::SecretNotSeen,
             Why::KnownBy("shoe".to_owned()),
             Why::ToldMore("Shoe".to_owned()),
             Why::Entitlements(names()),
@@ -465,6 +463,7 @@ mod tests {
             NotRead::NoAddress,
             NotRead::NotHttps,
             NotRead::Unreachable,
+            NotRead::Fails("core/users".to_owned()),
             NotRead::SendsOn,
             NotRead::TokenRefused,
             NotRead::NeedsSuperuser,

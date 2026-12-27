@@ -1,7 +1,7 @@
 //! Asks an authentik over its API. What it answers is input from outside: it can be broken or meant to
 //! do harm, so there is an end to how much of it is read and how long that takes.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -11,8 +11,11 @@ use reqwest::{Client, StatusCode};
 use serde::de::DeserializeOwned;
 use url::{Host, Url};
 
-use crate::theirs::{Listed, Me, Page, Passing, Settings, Theirs, Version};
-use crate::{Moving, NotRead, Said, Secret, judge, seen};
+use crate::theirs::{Device, Listed, Me, Page, Passing, Preview, Settings, Theirs, Version};
+use crate::told::ToldOf;
+use crate::{
+    Connection, Moving, NotRead, Said, SecondStep, Secret, TheirPerson, ToldTo, judge, seen,
+};
 
 /// What is read at most.
 #[derive(Clone, Copy, Debug)]
@@ -114,6 +117,88 @@ impl Authentik {
         tokio::time::timeout(self.limits.whole, self.each_pair(moving))
             .await
             .map_err(|_| NotRead::TooLong)?
+    }
+
+    /// What each person who comes has there beside a password, and has tried once.
+    pub async fn second_steps(
+        &self,
+        moving: &Moving,
+    ) -> Result<BTreeMap<TheirPerson, BTreeSet<SecondStep>>, NotRead> {
+        let asked = async {
+            self.as_superuser().await?;
+            let people = stream::iter(moving.people.keys().map(|person| async {
+                let asked = [("user", person.0.to_string())];
+                let all: Vec<Device> = self
+                    .get(&["authenticators", "admin", "all"], &asked)
+                    .await?;
+                let steps = all.iter().filter(|one| one.confirmed);
+                let steps = steps.map(|one| SecondStep::of(&one.kind));
+                Ok::<_, NotRead>((*person, steps.collect()))
+            }));
+            let people = people.buffer_unordered(AT_ONCE).try_collect().await?;
+            self.as_superuser().await?;
+            Ok(people)
+        };
+        tokio::time::timeout(self.limits.whole, asked)
+            .await
+            .map_err(|_| NotRead::TooLong)?
+    }
+
+    /// What each app with OpenID Connect is told of those who can open it there. authentik makes it as when
+    /// they sign in, with whatever code somebody wrote for it.
+    pub async fn told(&self, moving: &Moving, said: &Said) -> Result<ToldTo, NotRead> {
+        tokio::time::timeout(self.limits.whole, self.each_told(moving, said))
+            .await
+            .map_err(|_| NotRead::TooLong)?
+    }
+
+    async fn each_told(&self, moving: &Moving, said: &Said) -> Result<ToldTo, NotRead> {
+        self.as_superuser().await?;
+        let mut told = ToldTo::new();
+        let mut asked = 0_usize;
+        for (id, app) in &moving.apps {
+            let Connection::Oidc(oidc) = &app.connection else {
+                continue;
+            };
+            let people = said.opens.get(id).into_iter().flatten().copied();
+            let people: Vec<_> = people
+                .filter(|person| moving.people.contains_key(person))
+                .collect();
+            asked = asked.saturating_add(people.len());
+            if asked > self.limits.pairs {
+                return Err(NotRead::TooMuch("people and apps"));
+            }
+            let answers = people
+                .into_iter()
+                .map(|person| self.told_of(oidc.number, person));
+            let mut answers = stream::iter(answers).buffer_unordered(AT_ONCE);
+            let mut all = Some(Vec::new());
+            while let Some(answer) = answers.try_next().await? {
+                let Some(one) = answer else {
+                    // It is that app's own mistake there, and fails for the next person as well.
+                    all = None;
+                    break;
+                };
+                if let Some(all) = &mut all {
+                    all.push(one);
+                }
+            }
+            told.insert(id.clone(), all.map(|all| moving.told(app, oidc, &all)));
+        }
+        self.as_superuser().await?;
+        Ok(told)
+    }
+
+    /// None when authentik answers, and not with that.
+    async fn told_of(&self, app: i64, person: TheirPerson) -> Result<Option<ToldOf>, NotRead> {
+        let path = ["providers", "oauth2", &app.to_string(), "preview_user"];
+        let asked = [("for_user", person.0.to_string())];
+        let answer: Preview = match self.get(&path, &asked).await {
+            Ok(answer) => answer,
+            Err(NotRead::Fails(_) | NotRead::Unreadable(_)) => return Ok(None),
+            Err(why) => return Err(why),
+        };
+        Ok(ToldOf::read(person, answer.preview))
     }
 
     async fn each_pair(&self, moving: &Moving) -> Result<Said, NotRead> {
@@ -337,6 +422,7 @@ impl Authentik {
             StatusCode::UNAUTHORIZED => return Err(NotRead::TokenRefused),
             StatusCode::FORBIDDEN => return Err(NotRead::NeedsSuperuser),
             status if status.is_redirection() => return Err(NotRead::SendsOn),
+            StatusCode::INTERNAL_SERVER_ERROR => return Err(NotRead::Fails(shown)),
             status if status.is_server_error() => return Err(NotRead::Unreachable),
             _ => return Err(NotRead::Unreadable(shown)),
         }
