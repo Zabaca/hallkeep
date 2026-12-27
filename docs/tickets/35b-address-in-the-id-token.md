@@ -30,6 +30,8 @@
 - *The explainer's note* `userinfo_not_asked` comes when the app is the organization's own, has its tokens, asked for `profile` or `email`, never came to userinfo, and has the setting off. It names no fault. The console says it in its own words, under "It works." after a try.
 - *Risk:* turning the setting on or off waits for nobody, as with the groups, since the app can read the same at userinfo. In a plan, turning it off counts as taking something away.
 
+**Templates.** The Cloudflare dashboard sets it and is `ready`: its own page says that it reads the ID token. Google Workspace, Tailscale and 1Password set it too, though their pages, read again on 2026-12-27, do not say where they read the address. With it on, either way works. 1Password stays `no`, for its scheme without a dot. No template was tried at the real service.
+
 **Judged.** The OpenID suite's Basic plan runs twice, with the setting off and on. On, two modules that otherwise pass end with a warning, `oidcc-scope-email` and `oidcc-alternate-happy-flow`: the suite did not ask for the address in the ID token by name. It says itself that the standard allows it.
 
 **Taken out by hand,** each red: the scope not looked at, the setting always on, the setting without effect, `email_verified` always true, userinfo not noted, the setting not saved.
