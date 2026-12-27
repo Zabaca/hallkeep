@@ -138,9 +138,10 @@ pub struct MailSettings {
     /// A file with that in it.
     #[arg(long, env = "HALLKEEP_MAIL_LETTERS_A_DAY_FILE", value_name = "FILE")]
     mail_letters_a_day_file: Option<PathBuf>,
-    /// How many letters are on their way at once, from 2 to 1000, and so how many connections the mail
-    /// server sees. A fifth is for invitations and letters to admins, the rest for codes and recovery
-    /// links. When the mail server turns some away, fewer go at once by themselves. [default: 50]
+    /// How many letters each copy of the program has on their way at once, from 2 to 1000, and so how
+    /// many connections the mail server sees from it. With several copies, divide what the mail server
+    /// allows by their number. A fifth is for invitations and letters to admins, the rest for codes and
+    /// recovery links. When the mail server turns some away, fewer go at once by themselves. [default: 50]
     #[arg(long, env = "HALLKEEP_LETTERS_AT_ONCE", value_name = "NUMBER")]
     letters_at_once: Option<String>,
     /// A file with that in it.
