@@ -81,8 +81,9 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
         }),
         LIMITS,
     );
+    let mailing = store.with_mail(mailer.has_server());
     let work = Arc::new(jobs::With {
-        store: store.clone(),
+        store: mailing.clone(),
         ring: opened.ring(),
         keys: opened.keys(),
         mailer,
@@ -91,7 +92,6 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
     if !work.mailer.has_server() {
         tracing::info!("Hallkeep has no mail server, so links are shown to be passed on.");
     }
-    let mailing = store.with_mail(work.mailer.has_server());
     tracing::info!(%listening, "Hallkeep has started.");
     // Not in the log, which is often kept, and sent elsewhere.
     if let Some(link) = setup_link {
