@@ -85,7 +85,5 @@ Not kept: what is typed to search, and a tick that confirms a loss, which is giv
 ## Result of 24b: what waits, and the switch
 
 - **Home** has one list of what waits. An agent's request gives its name in quotes, the first sentence of the API as it is, how much more its page says, on whose word it asks and until when it can be answered. "Read and answer" leads to the page of the request. What the reader's role may not answer comes after, without the accent, says who answers it and is not counted in the title. Whoever may only read the organization sees agents' requests and not people's.
-- **Settings** has a sixth line, "Risky changes by agents", marked when they are not waited for. Turning that off is behind Advanced and says what an agent then does without a person. What already waited stays listed.
+- **Settings** has a sixth line, "Risky changes by agents", marked when they are not waited for. Turning that off is behind Advanced and says what an agent then does without a person. What already waited stays listed and can still be answered.
 - The console cannot tell from the API that a request is to start the reader's own recovery, which they may not answer. It stands in the accent for them too, and its page refuses.
-
-Not checked: whether a request that waited from before can still be answered yes once risky changes are no longer waited for.

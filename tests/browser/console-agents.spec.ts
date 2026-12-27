@@ -165,6 +165,9 @@ test("whether risky changes wait is turned off behind Advanced, and on again wit
   // What waited before still does.
   await page.goto(home);
   await expect(list(page)).toContainText("The agent “deploy” asks:");
+  await list(page).getByRole("link", { name: "Read and answer" }).click();
+  await page.getByRole("button", { name: /^Yes, / }).click();
+  await expect(page.getByText("Robin Vega said yes just now. It is done.")).toBeVisible();
 
   await page.goto(`${home}/settings?open=setting.agents`);
   await tick.check();
