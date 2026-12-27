@@ -75,13 +75,20 @@ pub struct Person {
     id: Uuid,
     #[schema(example = "Robin Vega")]
     name: String,
+    /// Their first name, for apps that take the first and the last name apart. Null when nobody said it:
+    /// nothing is taken from the name.
+    #[schema(required = true, example = "Robin")]
+    given_name: Option<String>,
+    /// Their last name, as the first.
+    #[schema(required = true, example = "Vega")]
+    family_name: Option<String>,
     /// The email address the organization wrote down.
     #[schema(example = "robin@example.com")]
     address: String,
     /// What another system calls them.
     #[schema(required = true, example = "e-1042")]
     external_id: Option<String>,
-    /// Goes up with each change of the name or the address. Send it as `If-Match` with a change that
+    /// Goes up with each change of a name or of the address. Send it as `If-Match` with a change that
     /// rests on what you read.
     #[schema(example = 1)]
     version: i64,
@@ -143,6 +150,8 @@ impl From<Member> for Person {
         Self {
             id: member.id.as_uuid(),
             name: member.name,
+            given_name: member.given_name,
+            family_name: member.family_name,
             address: member.address,
             external_id: member.external_id,
             version: member.version,

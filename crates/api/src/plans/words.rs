@@ -139,6 +139,13 @@ pub fn of_entry(entry: &PlanEntry, reader: Reader) -> String {
             format!("Take the role {} inside Hallkeep from {who}.", entry.name)
         }
         (Kind::Role, _) => format!("Give the role {} inside Hallkeep to {who}.", entry.name),
+        (Kind::Person, _) => {
+            let person = one(&About::Person {
+                name: entry.title.clone(),
+                address: entry.name.clone(),
+            });
+            changes(format!("the first and last name of {person}"))
+        }
         (Kind::Group, Does::Add) => with_settings(format!("Add the group {it}"), entry),
         (Kind::Group, Does::Change) => changes(format!("the group {it}")),
         (Kind::Group, Does::Remove) => format!("Remove the group {it}, with all that it gives."),
@@ -384,6 +391,11 @@ pub fn of_fault(fault: PlanFault) -> Fault {
             Code::TooManyAppRoles,
             format!("The app would have {count} roles, and an app has at most {MOST_APP_ROLES}."),
             "Leave roles out that nobody needs. Those that are there and not in the file go with \"allow_remove\".".to_owned(),
+        ),
+        Misfit::PersonTwice(who) => (
+            Code::NamedTwice,
+            format!("The names of {} are in the file before, by their address or their id.", quoted(&who)),
+            "Say them once: leave one of the two tables out.".to_owned(),
         ),
         Misfit::SetByFile(file) => (
             Code::SetByAnotherFile,
