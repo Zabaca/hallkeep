@@ -42,6 +42,7 @@ Browser tests: add Grafana, copy, try, give access, sign in to the real one from
 - A new secret, a new proxy key, turning off and removing each say first who loses what, other organizations' people included. A secret is called saved only when somebody pressed "I have saved it" in this browser: one that was made and not saved, also when the answer was lost, is called lost, and another is offered. Turning off and removing are at the end of Advanced. A row of the list says something only when the app does not work, nobody can use it, or it is off.
 - *Copy as:* the commands and the part of a configuration file, with the app's roles, who was given which, and all of its front check. The file planned again changes nothing.
 - A wrong secret has the button for a new one where it is said. An app that cannot keep a secret is said to be possible, with the command, under "It asks for more addresses".
+- *Whether an app works* is read from `sign_ins`, and nothing is made of the log any more. An app that worked and stopped says so at its top, with why. Changed since anybody of the organization got in, and nobody lately, are said quietly; three sign-ins that nothing came of are said with "Why?" and the way to try it. A list row says "Does not work" only of an app that once did.
 - Every setting of an app and of its front check is under Advanced. Roles inside an app and offers to other organizations are not set here: the page says that they are there and which command changes them.
 
 **What a person reads and presses** from "Add an app" to "It works", with an app that comes back to `/login/generic_oauth`: nine presses in the console, before and after, and two fields typed. Words on the panel at each step, before the second round of changes and after it:
@@ -51,17 +52,15 @@ Browser tests: add Grafana, copy, try, give access, sign in to the real one from
 | Before | 60 | 166 | 225 | 176 | 202 | 829 |
 | After | 55 | 161 | 105 | 112 | 108 | 541 |
 
-The counts of after were taken before the lead's points 8 to 10, which add the allowed address and two longer labels.
+The counts of after were taken before the last changes, which add the allowed address and two longer labels.
 
 **Measured** in the real program: the first load is 134 KB gzip of the 200 allowed, and 53 KB of typefaces; the kit with React 143 KB of 150.
 
-**Tested.** `bun run check` and the browser tests against the real program: the walk, at both widths, light and dark; a wrong address and a missing grant each mended from the number that was shown; an address at another host is never a button; a path that is not written down whole, typed in; a stranger's request before and during the watch, an app that worked before and a front check, each told the careful way; a secret that was not saved, and one whose answer was lost; what is copied, planned again with `hallkeep plan`; the front check; every setting made through the API shown and kept; whoever may only look. A real Grafana is added in the console, tried and opened (`console-apps-grafana.spec.ts`, which `scripts/test-containers` runs).
+**Tested.** `bun run check` and the browser tests against the real program: the walk, at both widths, light and dark; a wrong address and a missing grant each mended from the number that was shown; an address at another host is never a button; a path that is not written down whole, typed in; a stranger's request before and during the watch, an app that worked before and a front check, each told the careful way; a code that nobody came for and a wrong secret that never worked, neither said to work or to have stopped; a secret that was not saved, and one whose answer was lost; what is copied, planned again with `hallkeep plan`; the front check; every setting made through the API shown and kept; whoever may only look. A real Grafana is added in the console, tried and opened (`console-apps-grafana.spec.ts`, which `scripts/test-containers` runs).
 
 **The API does not say yet, so the page works it out or leaves it out**
 
-- *Whether an app works* is read from `sign_ins`, and nothing is made of the log any more. An app that worked and stopped says so at its top, with why. Changed since anybody of the organization got in, and nobody lately, are said quietly; three sign-ins that nothing came of are said with "Why?" and the way to try it. A list row says "Does not work" only of an app that once did.
-- *An address that is not shown to be theirs* is to be said on the console's home with a button to `/ways-in`. It comes by itself after ticket 12, whose page that is.
-- *Whether the owner's address is verified.* So the home of the console does not yet say what 12 left for this ticket. A person's own log is in no route.
+- *An address that is not shown to be theirs* is to be said on the console's home with a button to `/ways-in`. It comes by itself after ticket 12, whose page that is. A person's own log is in no route.
 - *What an app would be told,* other than as the page of the test sign-in.
 - *An agent's change that waits:* there is no route for it yet, so nothing is shown. Its line belongs at the top of the app's page.
 
@@ -72,11 +71,9 @@ The counts of after were taken before the lead's points 8 to 10, which add the a
 - An app that cannot keep a secret is added with the command (`--public`): the new form asks nothing of it, and it cannot be changed later.
 - Apps of other organizations that are open to this one are not in the list.
 
-**Touched outside.** `audit/Reference.tsx`: a button from a number to why it stopped. `log/Sentence.tsx`: "gave yourself access". `save/SavingForm.tsx`: "Cancel" for a new thing. `app/Lines.tsx`: what a screen reader hears for a line's button. `Dockerfile` and `.dockerignore`: the console's build reads `docs/front-check`. `tests/browser`: `app.ts` can be set up from pasted values; `held()` taken out of `pictures()`; `console.spec.ts` opens Advanced, where the fields that it saves now are; `playwright.config.ts` and `scripts/test-containers` run the Grafana test.
+**Touched outside.** `audit/Reference.tsx`: a button from a number to why it stopped. `log/Sentence.tsx`: "gave yourself access". `save/SavingForm.tsx`: "Cancel" for a new thing. `app/Lines.tsx`: what a screen reader hears for a line's button. `Dockerfile` and `.dockerignore`: the console's build reads `docs/front-check`. `tests/browser`: `app.ts` can be set up from pasted values; `held()` taken out of `pictures()`; `console.spec.ts` opens Advanced, where the fields that it saves now are; `playwright.config.ts` and `scripts/test-containers` run the Grafana test; `app.ts` can ignore who is sent back to it.
 
-**Also outside, for the last step:** `tests/browser/app.ts` can ignore who is sent back to it.
-
-**Home, beside something open** (found while 23 was built): what happened was dropped as soon as anything was opened. Wide, it is now the list on the left, as in every other area, (`home/Home.tsx`, `console-home.spec.ts`). In every area, what is opened now stays in view beside its list and scrolls by itself, so the 40th row opens where the reader is (`frame/Beside.css`, and one line of `Beside.tsx` that starts each thing at its top). On a phone as before.
+**Home, beside something open** (found while 23 was built): what happened was dropped as soon as anything was opened. Wide, it is now the list on the left, as in every other area (`home/Home.tsx`, `console-home.spec.ts`). In every area, what is opened now stays in view beside its list and scrolls by itself, so the 40th row opens where the reader is (`frame/Beside.css`, and one line of `Beside.tsx` that starts each thing at its top). On a phone as before.
 
 **Left, and weak**
 
