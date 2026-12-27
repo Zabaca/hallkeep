@@ -1,5 +1,5 @@
 //! Whether an address that an organization shows is somebody's: they are asked on the way into an app that asks
-//! for it, or from the page of their apps. Until they say so, no app is told it (refusal R41).
+//! for it, or from the page of their apps. Until they say so, no app is told it (refusal R43).
 
 use axum::Extension;
 use axum::extract::rejection::QueryRejection;
@@ -8,13 +8,13 @@ use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{MeansChange, OwnMeans, Session};
 use serde::Deserialize;
 
-use crate::means::code::code_to_show;
+use crate::means::code::{Named, code_to_show};
 use crate::means::own::{NotFresh, Said, change, who_is_fresh};
 use crate::pages::{AddressPage, Frame, SaysSo, show};
 use crate::problem::Problem;
-use crate::sign_in::{Asked, Onward, Own, onward};
+use crate::sign_in::{Asked, Onward, Own};
 use crate::site::Here;
-use crate::steps::Posted;
+use crate::steps::{Nothing, Posted};
 use crate::{App, Storage};
 
 /// What they are asked about.
@@ -82,13 +82,6 @@ pub async fn page<S: Storage>(
         return onwards(&app, &here, &asked).await;
     };
     let request = app.request(&here, asked.request.as_deref()).await?;
-    let without = request.as_ref().map_or_else(
-        || "/apps".to_owned(),
-        |(id, request)| {
-            let onward = onward(&request.continue_at, *id, asked.through());
-            format!("{onward}&without=address")
-        },
-    );
     // Whether it is shown already is told only to somebody who is surely them.
     let says_so = match who_is_fresh(&app, &here).await? {
         Err(NotFresh::ShowFirst(path)) => {
@@ -105,7 +98,6 @@ pub async fn page<S: Storage>(
         organization: one.organization,
         address: one.address,
         app: request.and_then(|(_, request)| Some(request.app?.title)),
-        without: here.link(&without),
         says_so,
     })
 }
@@ -133,10 +125,31 @@ pub async fn yes<S: Storage>(
         return Ok(again());
     };
     if !one.is_verified {
-        return code_to_show(&app, &here, &full, &one.address, &asked).await;
+        return code_to_show(&app, &here, &full, &one.address, &asked, &Named::default()).await;
     }
     let address = one.address;
     change(&app, &full, &MeansChange::SayAddress { address, to }).await?;
     let to = Said::AddressShown.then_on(&app, &here, &asked).await?;
     to.answer(&here)
+}
+
+/// They go on without saying it, and are not asked again on the way to this app while they are signed in. The
+/// answer is the same whatever is known of the address. "My apps" goes on saying that the app is not told it.
+pub async fn not_now<S: Storage>(
+    State(app): State<App<S>>,
+    Posted(here, asked, Nothing {}): Posted<Nothing>,
+) -> Result<Response, Problem> {
+    let asked = asked.without_own();
+    let session = match session_of_their_own(&app, &here, &asked).await? {
+        Ok(session) => session,
+        Err(sign_in) => return Ok(sign_in),
+    };
+    let request = app.request(&here, asked.request.as_deref()).await?;
+    if let Some(to) = request.and_then(|(_, request)| request.app) {
+        let left_out = app
+            .storage
+            .leave_address_out(session.person, session.id, to.id);
+        left_out.await.map_err(Problem::stored::<S>)?;
+    }
+    onwards(&app, &here, &asked).await
 }

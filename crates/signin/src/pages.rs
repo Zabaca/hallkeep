@@ -268,6 +268,8 @@ pub struct CodePage {
     pub send_to: String,
     /// Where another code is asked for. None on the way to showing that an address is theirs.
     pub again: Option<String>,
+    /// The ids of the organizations that they say it to.
+    pub named: String,
     pub wrong: Option<Wrong>,
 }
 
@@ -486,6 +488,13 @@ fn shown_by(own: &OwnAddress) -> String {
     listed(&titles)
 }
 
+/// The same as ids, for the form that asks for a code: see [`crate::means::code::Named`].
+fn ids_of(own: &OwnAddress) -> String {
+    let shown_by = own.shown_by.iter();
+    let ids: Vec<_> = shown_by.map(|one| one.organization.to_string()).collect();
+    ids.join(",")
+}
+
 /// Such as "Northwind Dental, Lakeside Vet and Harbor Books".
 fn listed<T: AsRef<str>>(names: &[T]) -> String {
     let names: Vec<_> = names.iter().map(AsRef::as_ref).collect();
@@ -533,9 +542,14 @@ pub struct AddressPage {
     pub address: String,
     /// The title of the app that they are on the way to.
     pub app: Option<String>,
-    /// Where they go on without saying it.
-    pub without: String,
     pub says_so: SaysSo,
+}
+
+impl AddressPage {
+    /// Whether there is nothing that they could do about it here.
+    fn is_only_way_on(&self) -> bool {
+        matches!(self.says_so, SaysSo::ByTheOperator | SaysSo::NeedsHelp)
+    }
 }
 
 /// What it takes to say that an address is theirs.
@@ -716,7 +730,6 @@ mod tests {
         }
     }
 
-    /// Browsers send a form that says nothing else in the address, where logs keep it.
     #[test]
     fn an_app_is_named_on_the_page_that_goes_on_and_cannot_change_where_to() {
         let to = "https://login.example.com/oauth/continue?request=1&through=2";
@@ -732,6 +745,7 @@ mod tests {
         assert!(page.contains(&format!("href=\"{to}\">")), "{page}");
     }
 
+    /// Browsers send a form that says nothing else in the address, where logs keep it.
     #[test]
     fn a_form_that_needs_the_script_posts_to_its_own_page_without_it() {
         let templates = std::fs::read_dir("templates").unwrap();

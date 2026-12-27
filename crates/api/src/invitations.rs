@@ -707,7 +707,7 @@ async fn change_person<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem>
     let fix = if call.post.has_server() {
         "They are asked when they next open an app that uses it, or on the page of their apps."
     } else {
-        "They are asked when they next open an app that uses it, once it is shown to be theirs. Whoever runs Hallkeep can say that it is with \"hallkeep vouch\", if they belong to no other organization. Anybody else has to accept an invitation to it first."
+        "They are asked when they next open an app that uses it, or on the page of their apps. This Hallkeep sends no mail, so they can say yes only to an address that is shown to be theirs already. Whoever runs Hallkeep can say that it is with \"hallkeep vouch\", if they belong to no other organization. Anybody else has to accept an invitation to it first."
     };
     let shown = change.address.map(|address| {
         Note::new(

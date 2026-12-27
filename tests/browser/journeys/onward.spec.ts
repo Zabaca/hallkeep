@@ -157,6 +157,15 @@ test("saying that an address is theirs leads on to the app", async ({ hallkeep, 
   expect(app.told).toMatchObject({ email: ROBIN });
 });
 
+test("going on without an address leads on to the app", async ({ hallkeep, page }) => {
+  const app = await begin(hallkeep, page, ["passkey"]);
+  await hallkeep.database`UPDATE memberships SET address = 'kim@example.com'`;
+  await page.goto(app.address);
+  await press(page, "Not now");
+  await expect(hello(page)).toBeVisible();
+  expect(app.told).not.toHaveProperty("email");
+});
+
 test("asking for access leads on to an app that is open by then", async ({ hallkeep, page }) => {
   const app = await begin(hallkeep, page, ["passkey"]);
   hallkeep.run("access", "remove", ...ACCESS);

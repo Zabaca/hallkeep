@@ -52,7 +52,7 @@
 {% for own in &means.addresses %}<li><strong class="address">{{ own.address }}</strong>
 {% if own.is_verified %}<p class="soft small">Yours. If you ever cannot get in, a link can go there.</p>
 {% else if sends_mail %}<p class="soft small">{% if !own.is_given && !own.shown_by.is_empty() %}Shown as yours by {{ self::shown_by(own) }}. {% endif %}Until a code has shown that it is{% if own.is_given || own.shown_by.is_empty() %} yours{% endif %}, no app is told it, and no link to get back in can go there.</p>
-<form method="post" action="{{ frame.issuer }}/ways-in/addresses/{{ own.id }}"><input type="hidden" name="form" value="{{ frame.form }}">{% include "going.html" %}<button class="b">Send a code to it</button></form>
+<form method="post" action="{{ frame.issuer }}/ways-in/addresses/{{ own.id }}"><input type="hidden" name="form" value="{{ frame.form }}">{% include "going.html" %}<input type="hidden" name="named" value="{{ self::ids_of(own) }}"><button class="b">Send a code to it</button></form>
 {% else %}<p class="soft small">Not yet shown to be yours. That takes a letter, and this Hallkeep sends no mail.</p>
 {% endif %}{% for one in own.shown_by %}{% if !one.is_said %}<p class="soft small">{{ one.title }} shows it as your address. Apps that you open through it are not told so until you say that it is yours. <a href="{{ frame.issuer }}/address?through={{ one.organization }}">Is it yours?</a></p>
 {% endif %}{% endfor %}</li>

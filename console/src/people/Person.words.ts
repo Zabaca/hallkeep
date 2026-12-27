@@ -50,7 +50,7 @@ export const words = {
       `${app} was told no address for them then: they had not shown that the one here is theirs. Some apps let nobody in without one.`,
     // The same whether it is shown elsewhere or not: else whoever may write an address would learn whose it is.
     notSaid: (app: string) =>
-      `As far as the log tells since they opened ${app}, they have not said yet that the address here is theirs. Apps are told none until they do, and some let nobody in without one. They are asked when they open one.`,
+      `As far as the log tells since they opened ${app}, they have not said yet that the address here is theirs. Apps are told none until they do, and some let nobody in without one. They are asked when they open one, or went on without it.`,
     means: {
       passkey: "a passkey",
       password: "a password",
@@ -93,7 +93,7 @@ export const words = {
         : `Name or address last written ${when} by ${by}.`,
     asked: "They are asked when they next open an app that uses it, or on the page of their apps.",
     noServer:
-      "Whoever runs Hallkeep has named no mail server for codes, so they are asked only if it is shown to be theirs already.",
+      "They are asked when they next open an app that uses it, or on the page of their apps. Whoever runs Hallkeep has named no mail server for codes, so they can say yes only if it is shown to be theirs already.",
     role: "Role in Hallkeep",
     outside: "Outside id",
     outsideHelp: "What another system calls them. It is set through the API, and kept as it is.",

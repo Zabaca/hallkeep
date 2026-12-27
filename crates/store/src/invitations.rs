@@ -203,6 +203,8 @@ impl Invitations for Store {
                 Actor::Agent(id) => (None, Some(id.as_uuid())),
                 Actor::Operator | Actor::System => (None, None),
             };
+            // It can be their own, and in another tab they say that the address is theirs.
+            tx.confirm_before_ends().await?;
             sqlx::query(
                 "UPDATE memberships SET name = $3, address = $4, version = version + 1,
                     changed_at = clock_timestamp(), changed_by_membership = $5, changed_by_agent = $6
@@ -2521,6 +2523,10 @@ mod tests {
         assert_eq!(is.roles, BTreeSet::from([Role::Helper]));
         assert_eq!((is.groups, is.external_id), (vec![], None));
         assert_eq!(is.address, "back@example.com");
+        // They say so by joining, though it is not the address that they had here before.
+        let said = "SELECT address_said FROM memberships WHERE id = ";
+        let said = format!("{said}'{}'", robin.membership);
+        assert_eq!(fixture.database.value(said).await, "true");
         // Whoever answers what they ask for goes by this: an admin's change is told from the return, however
         // soon it comes.
         let as_joined = format!(

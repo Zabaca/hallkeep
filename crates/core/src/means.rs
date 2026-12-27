@@ -8,9 +8,9 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::{
-    Acting, Attempt, CameFrom, FullySignedIn, MeansVersion, MembershipId, Method, Missing, NewJob,
-    NewPasskey, OrganizationId, PersonId, ProofRow, Proven, RequestId, Rules, RulesRow, SecondStep,
-    SessionRow, SignedInBy, Storage,
+    Acting, AppId, Attempt, CameFrom, FullySignedIn, MeansVersion, MembershipId, Method, Missing,
+    NewJob, NewPasskey, OrganizationId, PersonId, ProofRow, Proven, RequestId, Rules, RulesRow,
+    SecondStep, SessionId, SessionRow, SignedInBy, Storage,
 };
 
 /// How long the state between the two steps of a sign-in is good for.
@@ -711,11 +711,11 @@ pub enum MeansChange {
         codes: Vec<[u8; 32]>,
         replaces: Option<OffsetDateTime>,
     },
-    /// A code that was sent there came back. With it they say that it is theirs, to the organization that they
-    /// were asked for, or else to each that shows it of them.
+    /// A code that was sent there came back. With it they say that it is theirs, to the organizations that the
+    /// page named which they asked for the code on, and to no other that shows it by now.
     VerifyAddress {
         address: String,
-        to: Option<OrganizationId>,
+        to: Vec<OrganizationId>,
     },
     /// They say to an organization that the address which it shows of them is theirs, and have shown it before.
     /// Whoever joined with it has said so already. Until then its apps are not told it.
@@ -857,6 +857,15 @@ pub trait Means: Storage {
         &self,
         person: PersonId,
     ) -> impl Future<Output = Result<OwnMeans, Self::Error>> + Send;
+
+    /// Notes that they go on to an app without saying whether an address is theirs, for as long as this session
+    /// lasts. It asks nothing about the address, so that whoever runs the app learns nothing from it either.
+    fn leave_address_out(
+        &self,
+        person: PersonId,
+        session: SessionId,
+        app: AppId,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
     /// Makes a change for someone who has shown all that it takes to be them. When it takes something
     /// away, or changes the password, it ends all their other sessions, the recovery links that wait and

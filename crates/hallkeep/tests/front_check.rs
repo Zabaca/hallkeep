@@ -409,7 +409,7 @@ async fn whoever_may_open_the_app_is_let_through_and_the_app_is_told_who_it_is()
             assert_eq!(number("exp") - number("iat"), 60);
         }
     }
-    // Refusal R41. An admin takes it away and writes it again: nobody said since that it is theirs.
+    // Refusal R43. An admin takes it away and writes it again: nobody said since that it is theirs.
     for address in ["kim@example.com", "robin@example.com"] {
         let write = format!("UPDATE memberships SET address = '{address}'");
         server.database.run(&write).await;
@@ -900,11 +900,12 @@ async fn another_organization(server: &Server) -> Browser {
     sam
 }
 
-/// The same, and the owner of the first is a member there as well.
+/// The same, and the owner of the first has joined there as well.
 async fn belongs_to_another_too(server: &Server) {
     another_organization(server).await;
-    let joins = "INSERT INTO memberships (id, organization_id, person_id, name, address)
-        SELECT gen_random_uuid(), o.id, p.id, p.name, 'robin@example.com'
+    let joins =
+        "INSERT INTO memberships (id, organization_id, person_id, name, address, address_said)
+        SELECT gen_random_uuid(), o.id, p.id, p.name, 'robin@example.com', true
         FROM organizations o, people p WHERE o.name = 'southwind' AND p.name = 'Robin Vega'";
     server.database.run(joins).await;
 }

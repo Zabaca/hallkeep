@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 
 use hallkeep_core::{
-    Acting, Attempt, CODE_LASTS, CameFrom, Changed, CodeFor, CodeToSend, CodesGone, Event,
+    Acting, AppId, Attempt, CODE_LASTS, CameFrom, Changed, CodeFor, CodeToSend, CodesGone, Event,
     FIRST_STEP_LASTS, FirstStep, FullySignedIn, Has, JobId, KeptPasskey, KeptPassword, KeptTotp,
     LINK_LASTS, MOST_LINKS, MailedCode, Means, MeansChange, MeansVersion, MembershipId, Method,
     NewJob, NewMeans, NotAllowed, Opens, OrganizationId, OwnAddress, OwnKey, OwnMeans, OwnPlace,
@@ -395,6 +395,31 @@ impl Means for Store {
         .await
     }
 
+    async fn leave_address_out(
+        &self,
+        person: PersonId,
+        session: SessionId,
+        app: AppId,
+    ) -> Result<()> {
+        self.as_person(person, |mut tx| async move {
+            hold(person).fetch_optional(tx.connection()).await?;
+            // In another tab it may have been replaced already.
+            if let Some(last) = tx.last_session(session).await? {
+                sqlx::query(
+                    "UPDATE sessions SET address_left_out = address_left_out || $3
+                    WHERE person_id = $1 AND id = $2 AND $3 <> ALL (address_left_out)",
+                )
+                .bind(person.as_uuid())
+                .bind(last.as_uuid())
+                .bind(app.as_uuid())
+                .execute(tx.connection())
+                .await?;
+            }
+            Ok((tx, ()))
+        })
+        .await
+    }
+
     async fn change_means(
         &self,
         by: &FullySignedIn,
@@ -415,10 +440,10 @@ impl Means for Store {
             let changed = tx.change_means(change, session, now).await?;
             Ok(match change {
                 MeansChange::VerifyAddress { address, to } => {
-                    (tx.say_theirs(address, *to).await?.0, changed)
+                    (tx.say_theirs(address, to).await?.0, changed)
                 }
                 MeansChange::SayAddress { address, to } if changed != Changed::Gone => {
-                    let (tx, is_said) = tx.say_theirs(address, Some(*to)).await?;
+                    let (tx, is_said) = tx.say_theirs(address, &[*to]).await?;
                     (tx, if is_said { changed } else { Changed::Gone })
                 }
                 _ => (tx, changed),
@@ -917,20 +942,20 @@ pub(crate) async fn has(
 }
 
 impl Tx<AsPerson> {
-    /// Notes that they said that an address is theirs, in the organization `to`, or in each that shows it of
-    /// them. Whether there was one. It is done in the scope of both, as joining is: the database takes it from
-    /// nobody else. Of an address that was changed meanwhile it says nothing.
-    async fn say_theirs(self, address: &str, to: Option<OrganizationId>) -> Result<(Self, bool)> {
+    /// Notes that they said to these organizations that an address is theirs. Whether one of them shows it of
+    /// them. It is done in the scope of both, as joining is: the database takes it from nobody else. Of an
+    /// address that was changed meanwhile it says nothing.
+    async fn say_theirs(self, address: &str, to: &[OrganizationId]) -> Result<(Self, bool)> {
         let person = PersonId::from_uuid(self.person());
         let mut own = self;
         let shown_by: Vec<Uuid> = sqlx::query_scalar(
             "SELECT organization_id FROM memberships WHERE person_id = $1 AND ended_at IS NULL
-                AND address_key = lower($2 COLLATE \"C\") AND ($3 IS NULL OR organization_id = $3)
+                AND address_key = lower($2 COLLATE \"C\") AND organization_id = ANY ($3)
             ORDER BY organization_id",
         )
         .bind(person.as_uuid())
         .bind(address)
-        .bind(to.map(OrganizationId::as_uuid))
+        .bind(to.iter().map(|one| one.as_uuid()).collect::<Vec<_>>())
         .fetch_all(own.connection())
         .await?;
         let mut is_said = false;

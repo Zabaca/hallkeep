@@ -28,6 +28,10 @@ const FORMS: &[(&str, Leads)] = &[
         "/address",
         On("saying that an address is theirs leads on to the app"),
     ),
+    (
+        "/address/not-now",
+        On("going on without an address leads on to the app"),
+    ),
     ("/approvals/{organization}/{approval}", Here),
     ("/invitation/{link}", Here),
     ("/invitation/{link}/sign-in", Here),
@@ -92,35 +96,90 @@ const FORMS: &[(&str, Leads)] = &[
         "/ways-in/codes/{id}",
         On("showing an address leads on to an app that asks for no more"),
     ),
+    // Proxies ask there, by whatever method the browser came with.
+    ("ASKED_BY_NGINX", Others),
+    ("ASKED_BY_CADDY", Others),
+    ("ASKED_BY_TRAEFIK", Others),
+    ("&format!(\"{ASKED_BY_ENVOY}/\")", Others),
+    ("&format!(\"{ASKED_BY_ENVOY}/{{*path}}\")", Others),
     // On the app's own host, where none of our forms is.
     ("&format!(\"{OWN_PATH}sign-in\")", Others),
     ("&format!(\"{OWN_PATH}back\")", Others),
+    // These two say to any other method that they do not take it.
+    ("OidcAddresses::DISCOVERY", Others),
+    ("OidcAddresses::KEYS", Others),
     ("OidcAddresses::AUTHORIZATION", Others),
     ("OidcAddresses::SIGN_OUT", Others),
     ("OidcAddresses::TOKEN", Others),
     ("OidcAddresses::REVOCATION", Others),
     ("OidcAddresses::USERINFO", Others),
     ("OidcAddresses::INTROSPECTION", Others),
+    // What there is not, on the pages.
+    ("fallback async || Problem::NotFound", Here),
+    ("method_not_allowed_fallback async || Problem::Method", Here),
 ];
 
-/// The first argument of each `.route(..)` in it that takes a POST.
+/// What stands before the bracket that closes the one before it, and what comes after.
+fn to_the_end(text: &str) -> (&str, &str) {
+    let mut open = 1;
+    let end = text.find(|one| {
+        open += match one {
+            '(' => 1,
+            ')' => -1,
+            _ => 0,
+        };
+        open == 0
+    });
+    let (before, bracket) = text.split_at(end.unwrap());
+    (before, bracket.strip_prefix(')').unwrap())
+}
+
+/// The methods of `get(one).post(two)`, or none for something else, such as a function that makes them.
+fn methods(handlers: &str) -> Option<Vec<&str>> {
+    let mut rest = handlers.trim().trim_start_matches("axum::routing::");
+    let mut found = Vec::new();
+    while let Some((method, after)) = rest.split_once('(') {
+        let method = method.trim().trim_start_matches('.');
+        let is_known = ["get", "post", "any", "head", "options", "fallback"].contains(&method);
+        if !is_known {
+            return None;
+        }
+        found.push(method);
+        rest = to_the_end(after).1.trim();
+    }
+    (["", ","].contains(&rest) && !found.is_empty()).then_some(found)
+}
+
+/// The first argument of each `.route(..)` that can take a POST, and what else can answer one: a service, or
+/// what is asked for every address that there is not. One whose handlers cannot be read here is among them, so
+/// that whoever adds it says what it is.
 fn forms_in(text: &str) -> Vec<String> {
     let code = text.split("#[cfg(test)]\nmod ").next().unwrap();
+    let mut parts = code.split(".route(");
+    let mut others = parts.next().unwrap().to_owned();
     let mut found = Vec::new();
-    for after in code.split(".route(").skip(1) {
-        let mut open = 1;
-        let end = after.find(|one| {
-            open += match one {
-                '(' => 1,
-                ')' => -1,
-                _ => 0,
-            };
-            open == 0
-        });
-        let (address, handlers) = after.split_at(end.unwrap()).0.split_once(',').unwrap();
-        let takes = |word: &str| handlers.contains(word);
-        if takes("post(") || takes("post_service(") || takes("any(") || takes("on(") {
+    for after in parts {
+        let (route, after) = to_the_end(after);
+        others.push_str(after);
+        let (address, handlers) = route.split_once(',').unwrap();
+        let methods = methods(handlers);
+        let only_reads = |all: Vec<_>| {
+            all.iter()
+                .all(|one| ["get", "head", "options"].contains(one))
+        };
+        if !methods.is_some_and(only_reads) {
             found.push(address.trim().trim_matches('"').to_owned());
+        }
+    }
+    for way in [
+        "route_service",
+        "nest_service",
+        "fallback",
+        "fallback_service",
+        "method_not_allowed_fallback",
+    ] {
+        for after in others.split(&format!(".{way}(")).skip(1) {
+            found.push(format!("{way} {}", to_the_end(after).0.trim()));
         }
     }
     found
@@ -149,9 +208,27 @@ fn a_form_is_seen_however_it_is_added() {
         )
         .route(THREE, axum::routing::post(three))
         .route(\"/four\", any(four))
+        .route(\"/five\", get(five).head(async || no(\"GET\")))
+        .route(\"/six\", get(six).fallback(other))
+        .route(\"/seven\", ask(Way::Seven))
+        .route(\"/eight\", get(eight).merge(more))
+        .route(\"/nine\", on(MethodFilter::POST, nine))
+        .route_service(\"/ten\", ten)
+        .fallback(eleven)
 #[cfg(test)]
-mod tests { fn five() { Router::new().route(\"/five\", post(five)) }";
-    assert_eq!(forms_in(text), ["/two/{id}", "THREE", "/four"]);
+mod tests { fn twelve() { Router::new().route(\"/twelve\", post(twelve)) }";
+    let found = [
+        "/two/{id}",
+        "THREE",
+        "/four",
+        "/six",
+        "/seven",
+        "/eight",
+        "/nine",
+        "route_service \"/ten\", ten",
+        "fallback eleven",
+    ];
+    assert_eq!(forms_in(text), found);
 }
 
 /// The API and the MCP server take no forms: what they are sent is JSON.
@@ -166,6 +243,8 @@ fn every_form_says_where_it_leads_and_each_way_to_an_app_is_walked() {
         }
         let mut all = Vec::new();
         sources(one.join("src"), &mut all);
+        // Only a test, and the text that it is tried with.
+        all.retain(|path| !path.ends_with("strangers.rs"));
         for path in all {
             there.extend(forms_in(&std::fs::read_to_string(path).unwrap()));
         }

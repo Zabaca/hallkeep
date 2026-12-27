@@ -69,8 +69,6 @@ pub struct Return {
     /// The hash of the cookie it was found with.
     browser: [u8; 32],
     through: Option<OrganizationId>,
-    /// Whether they were asked for their address, and go on without it.
-    without_address: bool,
 }
 
 /// A request of an app that has nothing wrong with it.
@@ -141,8 +139,6 @@ pub struct GoOn {
     /// Text, so that one that is no id is none.
     request: String,
     through: Option<String>,
-    /// `address`, when they go on without it. Whoever writes this by hand has an app told less.
-    without: Option<String>,
 }
 
 pub async fn go_on<S: Storage, P: Pages>(
@@ -442,7 +438,6 @@ impl<S: Storage, P: Pages> App<S, P> {
             browser,
             // One that is no id is of no organization, and so not a choice.
             through: asked.through.as_deref().and_then(|id| id.parse().ok()),
-            without_address: asked.without.as_deref() == Some("address"),
         };
         Ok((kept, returned))
     }
@@ -501,11 +496,7 @@ impl<S: Storage, P: Pages> App<S, P> {
                 let (_, way) = how(granted.proofs());
                 if wanted.takes_way(way) {
                     // What an address says of them is not for whoever runs an outside login that signed them in.
-                    let may_ask = !wanted.quietly
-                        && session.has_own_sign_in()
-                        && !turn
-                            .returned
-                            .is_some_and(|returned| returned.without_address);
+                    let may_ask = !wanted.quietly && session.has_own_sign_in();
                     return self.issue(headers, &turn, granted, may_ask).await;
                 }
                 // It is asked for where it can help: a passkey does for all that there is.

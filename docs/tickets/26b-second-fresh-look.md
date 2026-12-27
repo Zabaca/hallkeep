@@ -59,7 +59,7 @@ Found on 2026-12-27 and tried: an admin who changes a member's address reads fro
 - An admin sees the same words whether or not it is shown elsewhere.
 - All other ways were looked for from every read of `person_emails`, and most of them tried. Closed by the same rule: the front check's headers, the letter to admins through an organization's own mail server, the answer's letter, and the entries `address_given_up`, `address_vouched` and `address_taken_back`, which an organization reads only of an address that it shows and that the person said here is theirs. Recovery that an admin starts takes the address by the same choice as when the person starts it. Not a way: the count when sign-in rules are weighed (480 pairs, none differ), approvals, the log of sign-ins. Left: whoever is invited again with another address accepts on a page that names it.
 
-Built on 2026-12-27 (hk-b18), refusal R41:
+Built on 2026-12-27 (hk-b18), refusal R43:
 
 - `memberships.address_said` holds the word. Another address takes it away; a new name, or the same address in other letters, does not. A trigger lets only a scope that names the organization and the person set it, so it is false for whatever an import or provisioning makes. Who was given another address before the migration is asked once.
 - The word is for one organization. A code that is asked for on "How you sign in", which names each organization that shows the address, is a word to each of them.

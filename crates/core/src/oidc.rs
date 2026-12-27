@@ -153,7 +153,7 @@ pub enum CodeIssued {
     /// which it is.
     Changed,
     /// The app asks for their address, and they have not said yet that the one which the organization shows is
-    /// theirs, but could. Nothing was kept, and the pending request is still there.
+    /// theirs, nor in this session that they go on without it. Nothing was kept, and the pending request is still there.
     AddressNotSaid,
 }
 

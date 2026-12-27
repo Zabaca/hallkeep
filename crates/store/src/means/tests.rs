@@ -913,7 +913,7 @@ async fn only_what_takes_something_away_ends_what_was_begun() {
         confirm(step),
         MeansChange::VerifyAddress {
             address: elsewhere,
-            to: None,
+            to: vec![],
         },
     ] {
         let done = store.change_means(&by, &change, now()).await;
@@ -1002,7 +1002,7 @@ async fn an_address_is_verified_for_one_person() {
     let by = full(store, member).await;
     let verify = |address: &str| MeansChange::VerifyAddress {
         address: address.to_owned(),
-        to: None,
+        to: vec![],
     };
     let person = member.person;
     let add = format!(
@@ -1028,7 +1028,7 @@ async fn an_address_is_verified_for_one_person() {
     assert_eq!(fixture.person_at(SHARED).await, Ok(Some(fixture.shared)));
 }
 
-/// Refusal R41. Two organizations show an address of the same person that they have shown to be theirs.
+/// Refusal R43. Two organizations show an address of the same person that they have shown to be theirs.
 #[tokio::test]
 async fn an_organization_is_told_of_an_address_only_what_the_person_says_to_it() {
     use hallkeep_core::Connections;
@@ -1070,8 +1070,9 @@ async fn an_organization_is_told_of_an_address_only_what_the_person_says_to_it()
         let say = MeansChange::SayAddress { address, to };
         store.change_means(&by, &say, now()).await.unwrap()
     };
-    let verify = async |to: Option<&Side>| {
-        let (address, to) = (WORK.to_owned(), to.map(|side| side.organization));
+    let verify = async |to: &[&Side]| {
+        let to = to.iter().map(|side| side.organization).collect();
+        let address = WORK.to_owned();
         let verify = MeansChange::VerifyAddress { address, to };
         let done = store.change_means(&by, &verify, now()).await;
         assert!(matches!(done, Ok(Changed::Done(_))), "{done:?}");
@@ -1082,7 +1083,7 @@ async fn an_organization_is_told_of_an_address_only_what_the_person_says_to_it()
     assert_eq!(say(WORK, a).await, Changed::Gone);
     assert_eq!(own().await, Some((false, vec![false, false])));
     // With the code they say it to the one that they were asked for.
-    verify(Some(a)).await;
+    verify(&[a]).await;
     assert_eq!(told().await, [true, false]);
     assert_eq!(own().await, Some((true, vec![true, false])));
     // It goes with the next address, and does not come back with this one.
@@ -1102,12 +1103,73 @@ async fn an_organization_is_told_of_an_address_only_what_the_person_says_to_it()
     assert_eq!(say(WORK, a).await, Changed::Gone);
     let back = format!("SET session_replication_role = replica; {}", ended("NULL"));
     database.run(back).await;
-    // From the page that names each, it is said to each. In other letters it is the same address.
-    verify(None).await;
+    // To no organization that the page did not name. In other letters it is the same address.
+    verify(&[]).await;
+    assert_eq!(told().await, [false, true]);
+    verify(&[a, b]).await;
     write("Work@Example.com").await;
     let said = "SELECT bool_and(address_said)::text FROM memberships WHERE address_key =";
     let said = format!("{said} '{WORK}'");
     assert_eq!(database.value(said).await, "true");
+}
+
+/// An admin writes their own address while they say in another tab that it is theirs. Both take the person first
+/// and then the membership, so that neither waits for the other without end.
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_changes_their_own_address_and_says_that_it_is_theirs_is_not_held_up() {
+    let fixture = Fixture::create().await;
+    let (a, me) = (&fixture.a, &fixture.a.admin);
+    let url = fixture.database.url();
+    let mut copies = Vec::new();
+    for _ in 0..2 {
+        copies.push(patient(&crate::testing::open(&url).await));
+    }
+    // The fixture shows it for somebody else.
+    let shown = format!(
+        "UPDATE person_emails SET verified_at = NULL WHERE address = '{SHARED}';
+        INSERT INTO person_emails (id, person_id, address, verified_at)
+        VALUES (gen_random_uuid(), '{}', '{SHARED}', now())",
+        me.person.as_uuid()
+    );
+    fixture.database.run(shown).await;
+    let by = acting(&copies[0], a, me).await;
+    let own = full(&copies[1], me).await;
+    let writes = async {
+        for at in 0..120 {
+            let address = if at % 2 == 0 {
+                SHARED
+            } else {
+                "nobody@example.com"
+            };
+            let change = hallkeep_core::MemberChange {
+                name: None,
+                address: Some(address.to_owned()),
+            };
+            let written = copies[0].change_person(&by, me.membership, None, &change);
+            written.await.unwrap();
+        }
+    };
+    let says = async {
+        for _ in 0..240 {
+            let say = MeansChange::SayAddress {
+                address: SHARED.to_owned(),
+                to: a.organization,
+            };
+            let said = copies[1].change_means(&own, &say, now()).await;
+            assert!(
+                matches!(said, Ok(Changed::Done(_) | Changed::Gone)),
+                "{said:?}"
+            );
+        }
+    };
+    tokio::join!(writes, says);
+    // Its counts are sure to be there only once they are closed.
+    for copy in &copies {
+        copy.pool.close().await;
+        copy.changing.pool.close().await;
+    }
+    let deadlocks = "SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()";
+    assert_eq!(fixture.database.value(deadlocks).await, "0");
 }
 
 /// The letter goes where it would have gone anyway: whoever wrote the address could read the mailbox, and so

@@ -31,3 +31,7 @@ END
 $$;
 CREATE TRIGGER keeps_address_said BEFORE UPDATE ON memberships
     FOR EACH ROW EXECUTE FUNCTION keep_address_said();
+
+-- The apps that they go on to in this session without saying whether an address is theirs, so that they are not
+-- asked at each opening. A session that replaces another takes this along. Nothing of the address is in it.
+ALTER TABLE sessions ADD COLUMN address_left_out uuid[] NOT NULL DEFAULT '{}';

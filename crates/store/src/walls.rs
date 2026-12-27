@@ -1484,7 +1484,7 @@ async fn rules_hold_whatever_the_program_does() {
     }
 }
 
-/// Refusal R41. Whoever may write an address may not say that it is somebody's.
+/// Refusal R43. Whoever may write an address may not say that it is somebody's.
 #[tokio::test]
 async fn only_the_person_says_that_an_address_is_theirs() {
     let fixture = Fixture::create().await;

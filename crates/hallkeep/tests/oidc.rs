@@ -483,10 +483,35 @@ async fn asked_first(browser: &mut Browser, app: &App) -> (String, Page) {
     (to, page)
 }
 
+/// They press "Not now", or "Go on without it", and the app is told nothing.
+async fn go_on_without(browser: &mut Browser, server: &Server, app: &App, to: &str, page: &Page) {
+    let (_, on) = to.split_once('?').unwrap();
+    let not_now = format!("/address/not-now?{on}");
+    let gone_on = browser.send_in(&not_now, &page.form_token(), &[]).await;
+    assert_eq!(gone_on.onward(), format!("/oauth/continue?{on}"));
+    let page = browser.get(&gone_on.onward()).await;
+    assert_eq!(address_told(server, app, &page).await, Value::Null);
+}
+
+/// The six digits in the first letter to this address.
+async fn digits_sent(mail: &TestServer, to: &str) -> String {
+    let letter = || {
+        let mut letters = mail.letters().into_iter();
+        letters
+            .find(|letter| letter.to == to)
+            .map(|letter| letter.text)
+    };
+    until("the letter with the code", async || letter().is_some()).await;
+    let letter = letter().unwrap();
+    let mut lines = letter.lines().map(str::trim);
+    let is_code = |line: &&str| line.len() == 6 && line.bytes().all(|b| b.is_ascii_digit());
+    lines.find(is_code).unwrap().to_owned()
+}
+
 const YES: &str = "Yes, it is mine";
 const SEND: &str = "Send a code to it";
 
-/// Refusal R41, from the person's side: a changed address costs them a press, and turns nobody away.
+/// Refusal R43, from the person's side: a changed address costs them a press, and turns nobody away.
 #[tokio::test]
 async fn whoever_opens_an_app_is_asked_whether_a_changed_address_is_theirs() {
     let mail = TestServer::start(Security::None, Answers::default()).await;
@@ -508,17 +533,30 @@ async fn whoever_opens_an_app_is_asked_whether_a_changed_address_is_theirs() {
     );
     assert!(page.body.contains("kim@example.com") && page.body.contains("Wiki asks for"));
     assert!(page.body.contains(SEND) && !page.body.contains(YES));
-    let (_, on) = to.split_once('?').unwrap();
-    let not_now = format!("/oauth/continue?{on}&without=address");
     assert!(
-        page.body
-            .replace("&#38;", "&")
-            .contains(&format!("{not_now}\">Not now")),
+        page.body.contains(">Not now</button>") && !page.body.contains("without it</button>"),
         "{}",
         page.body
     );
-    let page = browser.get(&not_now).await;
+    // Another site cannot say it for them, by an address or by a form that it made.
+    let (_, on) = to.split_once('?').unwrap();
+    let by_address = format!("/oauth/continue?{on}&without=address");
+    assert_eq!(browser.get(&by_address).await.onward(), to);
+    let made_up = browser.submit("/address/not-now", format!("form=x&{on}"));
+    assert_eq!(made_up.await.status, 403);
+    assert_eq!(browser.get(&asking).await.status, 303);
+    let (to, page) = asked_first(&mut browser, &app).await;
+    go_on_without(&mut browser, &server, &app, &to, &page).await;
+    // Nor are they asked at each opening. The page of their apps goes on saying it, and at another device they
+    // are asked, as in another app.
+    let page = browser.get(&asking).await;
     assert_eq!(address_told(&server, &app, &page).await, Value::Null);
+    let apps = browser.get("/apps").await.body;
+    assert!(apps.contains("Is it yours?"), "{apps}");
+    let another = connect(&server, "Notes", true).await;
+    asked_first(&mut browser, &another).await;
+    let forgotten = "UPDATE sessions SET address_left_out = '{}'";
+    server.database.run(forgotten).await;
 
     // Or show it, and are where they were going, with it.
     let (to, page) = asked_first(&mut browser, &app).await;
@@ -530,17 +568,8 @@ async fn whoever_opens_an_app_is_asked_whether_a_changed_address_is_theirs() {
         .await;
     let code = sent.onward();
     assert!(code.starts_with("/ways-in/codes/"), "{code}");
-    let letter = || {
-        let letters = mail.letters().into_iter();
-        let mut letters = letters.filter(|letter| letter.to == "kim@example.com");
-        letters.next().map(|letter| letter.text)
-    };
-    until("the letter with the code", async || letter().is_some()).await;
-    let letter = letter().unwrap();
-    let mut lines = letter.lines().map(str::trim);
-    let is_code = |line: &&str| line.len() == 6 && line.bytes().all(|b| b.is_ascii_digit());
-    let digits = lines.find(is_code).unwrap();
-    let done = browser.fill_in(&code, &[("code", digits)]).await;
+    let digits = digits_sent(&mail, "kim@example.com").await;
+    let done = browser.fill_in(&code, &[("code", &digits)]).await;
     assert_eq!(done.onward(), format!("/oauth/continue?{on}"));
     let page = browser.get(&done.onward()).await;
     assert_eq!(address_told(&server, &app, &page).await, "kim@example.com");
@@ -1823,15 +1852,16 @@ async fn visits_that_lead_nowhere_do_not_pile_up() {
     assert_eq!(server.database.value(begun).await, "2");
 }
 
-/// Another member, in a browser where they are signed in.
+/// Another member, who joined with their address, in a browser where they are signed in.
 async fn colleague(server: &Server) -> Browser {
     let person = PersonId::new();
     server
         .database
         .run(format!(
             "INSERT INTO people (id, name) VALUES ('{0}', 'Kim Aziz');
-            INSERT INTO memberships (id, organization_id, person_id, name, address)
-            SELECT gen_random_uuid(), id, '{0}', 'Kim Aziz', 'kim@example.com' FROM organizations",
+            INSERT INTO memberships (id, organization_id, person_id, name, address, address_said)
+            SELECT gen_random_uuid(), id, '{0}', 'Kim Aziz', 'kim@example.com', true
+            FROM organizations",
             person.as_uuid()
         ))
         .await;
@@ -2114,15 +2144,15 @@ async fn an_app_can_send_its_request_as_a_form() {
     }
 }
 
-/// A second organization that the app is opened to, where everyone is a member too. Its id.
+/// A second organization that the app is opened to, which everyone has joined with their address. Its id.
 async fn second_organization(server: &Server, app: &App) -> String {
     server
         .database
         .run(format!(
             "INSERT INTO organizations (id, name, title)
             VALUES (gen_random_uuid(), 'southwind', 'Southwind <Dental>');
-            INSERT INTO memberships (id, organization_id, person_id, name, address)
-            SELECT gen_random_uuid(), o.id, p.id, p.name, 'robin@example.com'
+            INSERT INTO memberships (id, organization_id, person_id, name, address, address_said)
+            SELECT gen_random_uuid(), o.id, p.id, p.name, 'robin@example.com', true
             FROM organizations o, people p
             WHERE o.name = 'southwind';
             INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
@@ -2480,4 +2510,84 @@ async fn an_attack_on_an_app_is_in_its_organizations_log_when_the_program_stops(
         WHERE l.kind = 'tries_refused' AND l.details->>'what' = 'app_secret'";
     let written = server.database.value(written).await;
     assert_eq!(written, format!("northwind-dental app_secret {held} Wiki"));
+}
+
+/// Refusal R43, where no mail is sent. The app asks in a frame that nobody sees, after each address that is written.
+#[tokio::test]
+async fn without_mail_the_way_into_an_app_does_not_tell_whose_an_address_is() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let theirs = "INSERT INTO person_emails (id, person_id, address, verified_at)
+            SELECT gen_random_uuid(), id, 'elsewhere@example.com', now() FROM people";
+    server.database.run(theirs).await;
+    let mut all = Vec::new();
+    for address in ["nobody@example.com", "elsewhere@example.com"] {
+        write(&mut browser, &server, address).await;
+        let page = browser.get(&app.asking(&[("scope", "openid email")])).await;
+        let to = page.header("location");
+        all.push(to.split_once('?').unwrap().0.to_owned());
+    }
+    assert_eq!(all[0], all[1]);
+}
+
+/// The same once they went on without it: the app comes back each time, whatever address there is by then, and
+/// the page before that says no more than they know themselves.
+#[tokio::test]
+async fn whoever_goes_on_without_an_address_is_asked_no_more_whatever_is_written() {
+    let mail = TestServer::start(Security::None, Answers::default()).await;
+    for port in [None, Some(mail.port)] {
+        let server = Server::start_with(port).await;
+        let (mut browser, _) = server.set_up().await;
+        let app = connect(&server, "Wiki", true).await;
+        let theirs = "INSERT INTO person_emails (id, person_id, address, verified_at)
+                SELECT gen_random_uuid(), id, 'elsewhere@example.com', now() FROM people";
+        server.database.run(theirs).await;
+        write(&mut browser, &server, "nobody@example.com").await;
+        let (to, page) = asked_first(&mut browser, &app).await;
+        if port.is_none() {
+            for said in ["Ask whoever runs it to vouch", ">Go on without it</button>"] {
+                assert!(page.body.contains(said), "{said}: {}", page.body);
+            }
+            assert!(!page.body.contains(YES) && !page.body.contains(SEND));
+        }
+        go_on_without(&mut browser, &server, &app, &to, &page).await;
+        for address in ["elsewhere@example.com", "third@example.com"] {
+            write(&mut browser, &server, address).await;
+            let page = browser.get(&app.asking(&[("scope", "openid email")])).await;
+            assert_eq!(address_told(&server, &app, &page).await, Value::Null);
+        }
+    }
+}
+
+/// Refusal R43. A code that is asked for on the page of how they sign in says it to each organization that the
+/// page named, and not to one that wrote the address while the page was open.
+#[tokio::test]
+async fn a_code_says_that_an_address_is_theirs_only_where_the_page_named_it() {
+    let mail = TestServer::start(Security::None, Answers::default()).await;
+    let server = Server::start_with(Some(mail.port)).await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let south = second_organization(&server, &app).await;
+    write(&mut browser, &server, "kim@example.com").await;
+    let page = browser.get("/ways-in").await;
+    let (_, form) = page.body.split_once(">kim@example.com<").unwrap();
+    let (_, form) = form.split_once("/ways-in/addresses/").unwrap();
+    let (id, form) = form.split_once('"').unwrap();
+    let named = support::field(form.split_once("</form>").unwrap().0, "named");
+    let there = "UPDATE memberships SET address = 'kim@example.com' WHERE organization_id =";
+    server.database.run(format!("{there} '{south}'")).await;
+    let path = format!("/ways-in/addresses/{id}");
+    let sent = [("named", named.as_str())];
+    let code = browser.send_in(&path, &page.form_token(), &sent).await;
+    let digits = digits_sent(&mail, "kim@example.com").await;
+    let code = code.onward();
+    // Wrong digits lose nothing of it.
+    let wrong = browser.fill_in(&code, &[("code", "")]).await;
+    assert_eq!(support::field(&wrong.body, "named"), named);
+    let done = browser.fill_in(&code, &[("code", &digits)]).await;
+    assert_eq!(done.onward(), "/ways-in?said=address-shown");
+    let said = "SELECT string_agg(o.name, ' ') FROM memberships m
+        JOIN organizations o ON o.id = m.organization_id WHERE m.address_said";
+    assert_eq!(server.database.value(said).await, "northwind-dental");
 }
