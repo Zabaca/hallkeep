@@ -7,6 +7,7 @@ import { buttonClass } from "../kit/Button.tsx";
 import { dayName } from "../lib/time.ts";
 import { Happened } from "../log/Happened.tsx";
 import type { AuditEntry } from "../log/Sentence.tsx";
+import { type Approval, answers } from "./AgentAsk.tsx";
 import { type AccessRequest, Asked, othersOf } from "./Asked.tsx";
 import { words } from "./Home.words.ts";
 import "./Home.css";
@@ -22,13 +23,26 @@ const titleOf = (entries: readonly AuditEntry[], more: boolean): string => {
 
 /** What waits for a yes, and what happened. */
 export default function Home() {
-  return useOrganization().may("manage_access") ? <WhoeverAnswers /> : <Shown />;
+  const { may } = useOrganization();
+  if (may("manage_access")) return <WhoeverAnswers />;
+  return may("read") ? <WhoeverReads /> : <Shown />;
 }
 
-const WhoeverAnswers = () => <Shown asked={useList("/access-requests", {})} />;
+const useWaiting = () => useList("/approvals", {}, { waiting: true });
+
+const WhoeverAnswers = () => (
+  <Shown asked={useList("/access-requests", {})} agents={useWaiting()} />
+);
+const WhoeverReads = () => <Shown agents={useWaiting()} />;
 
 /** What waits stands under the title, which then says how much does. */
-const Shown = ({ asked }: { asked?: ReadList<AccessRequest> }) => {
+const Shown = ({
+  asked,
+  agents,
+}: {
+  asked?: ReadList<AccessRequest>;
+  agents?: ReadList<Approval>;
+}) => {
   const organization = useOrganization();
   const log = useList("/audit-log", {}, {}, PAGE);
   const { open } = useOpen();
@@ -38,13 +52,20 @@ const Shown = ({ asked }: { asked?: ReadList<AccessRequest> }) => {
   const { load } = log;
   // Once something is open beside it, what happened is the list that it was chosen from.
   const list = open !== undefined;
+  // Only what the reader may answer waits for them.
   const waits =
-    asked?.load.state === "ready" ? othersOf(asked.load.value, organization.caller.id).length : 0;
+    (asked?.load.state === "ready"
+      ? othersOf(asked.load.value, organization.caller.id).length
+      : 0) +
+    (agents?.load.state === "ready"
+      ? agents.load.value.filter((one) => answers(organization.role, one)).length
+      : 0);
+  const unread = asked?.more !== undefined || agents?.more !== undefined;
   const happened =
     load.state === "ready" ? titleOf(load.value, log.more !== undefined) : words.plain;
   // What stands over the links grows when it is read: a title of two lines on a phone, and who waits.
   // A link that moves under a finger is not pressed, so none is offered before then.
-  const settled = load.state !== "loading" && asked?.load.state !== "loading";
+  const settled = [load, asked?.load, agents?.load].every((one) => one?.state !== "loading");
   return (
     <Page
       title={words.title}
@@ -58,9 +79,9 @@ const Shown = ({ asked }: { asked?: ReadList<AccessRequest> }) => {
       }
     >
       <ListHeading aria-live="polite">
-        {waits > 0 ? words.waiting(waits, asked?.more !== undefined) : happened}
+        {waits > 0 ? words.waiting(waits, unread) : happened}
       </ListHeading>
-      {asked !== undefined && <Asked of={asked} />}
+      <Asked of={asked} agents={agents} />
       {list ? (
         <div className="home-list">
           <Happened of={log} />

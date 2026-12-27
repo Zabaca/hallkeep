@@ -1,5 +1,7 @@
 export const words = {
-  who: "Who waits for access",
+  who: "What waits for an answer",
+  agentsUnread: "What agents ask for could not be read.",
+  accessUnread: "Who asks for access could not be read.",
   asks: "asks for access to",
   wrote: (why: string) => `They wrote: “${why}”`,
   yes: "Give access",
