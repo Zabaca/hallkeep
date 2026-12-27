@@ -15,6 +15,9 @@ export const words = {
   opens: (person: string, app: string) => `${person} can open ${app}.`,
   secondStep:
     "A second step is asked for here: whoever has set none up does that first, when they open it.",
+  secondReading: "Hallkeep is reading whether a second step is asked for here.",
+  secondUnread:
+    "Hallkeep could not read whether a second step is asked for here. If it is, whoever has set none up does that first, when they open it.",
   stays: (person: string, app: string) => `${person} is told that ${app} stays closed to them.`,
   all: (more: number) => `Show ${more} more`,
 } as const;

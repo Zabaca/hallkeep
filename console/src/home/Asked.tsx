@@ -60,11 +60,16 @@ const One = ({
   const { caller } = useOrganization();
   const [saysNo, setSaysNo] = useState(false);
   const rules = useRead("/rules", {});
-  // What somebody has set up is not told to the console, so it is said of whoever has not.
-  const asksMore =
-    rules.load.state === "ready" &&
-    rules.load.value.second_step &&
-    rules.load.value.methods.some((way) => way === "password" || way === "email_code");
+  // What somebody has set up is not told to the console, so it is said of whoever has not. Before
+  // the yes, and after it.
+  const second = () => {
+    if (rules.load.state === "loading") return words.secondReading;
+    if (rules.load.state === "failed") return words.secondUnread;
+    const { second_step, methods } = rules.load.value;
+    const typed = methods.some((way) => way === "password" || way === "email_code");
+    return second_step && typed ? words.secondStep : undefined;
+  };
+  const also = second();
   const { person, app } = of;
   const params = { request: of.id };
   const answered = (said: Answer["said"], outcome: string) => {
@@ -78,6 +83,7 @@ const One = ({
   };
   return (
     <Request
+      coming={rules.load.state === "loading"}
       ask={{
         id: of.id,
         sentence: (
@@ -87,6 +93,8 @@ const One = ({
           </>
         ),
         consequence: of.why === null ? undefined : words.wrote(of.why),
+        also,
+        waits: rules.load.state === "loading",
         choice: {
           yes: {
             label: words.yes,
@@ -94,7 +102,7 @@ const One = ({
             action: async () => {
               await api.post("/access-requests/{request}/accept", params, {});
               const opens = words.opens(person.name, app.title);
-              answered("yes", asksMore ? `${opens} ${words.secondStep}` : opens);
+              answered("yes", also === undefined ? opens : `${opens} ${also}`);
             },
           },
           no: { label: words.no, busyLabel: words.sayingNo, action: () => setSaysNo(true) },

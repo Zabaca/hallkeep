@@ -62,7 +62,10 @@ test("somebody asks with one press, and an admin lets them in with one", async (
   await page.goto(await hallkeep.mailbox.console("robin@example.com"));
   await expect(title(page)).toHaveText("One request waits");
   await expect(page.getByText("They wrote: “For <b>June</b>”")).toBeVisible();
-  await page.getByRole("button", { name: "Give access" }).focus();
+  const give = page.getByRole("button", { name: "Give access" });
+  // It waits for what is asked besides to be read.
+  await expect(give).toBeEnabled();
+  await give.focus();
   await page.keyboard.press("Enter");
   const said = page.getByText("You said yes. Sam Ito can open Wiki.");
   await expect(said).toBeVisible();
