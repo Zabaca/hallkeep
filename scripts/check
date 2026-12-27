@@ -59,8 +59,10 @@ part_browser() {
 case "${1:-}" in
   --part)
     # A part that CI did not run would be missed by nobody.
-    in_ci="part: [$(printf '%s, ' "${parts[@]}" | sed 's/, $//')]"
-    grep -qF "$in_ci" .github/workflows/ci.yml || fail "CI does not run all parts: ci.yml has no '$in_ci'."
+    for part in "${parts[@]}"; do
+      grep -qE "^ +part: \[(.*, )?$part(, .*)?\]$|scripts/check --part $part$" .github/workflows/{ci,browser}.yml ||
+        fail "CI does not run the part '$part': neither ci.yml nor browser.yml names it."
+    done
     [[ $# -eq 2 && " ${parts[*]} " == *" $2 "* ]] || fail "the parts are: ${parts[*]}"
     "part_$2"
     ;;

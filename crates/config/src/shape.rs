@@ -229,6 +229,11 @@ pub const SECTIONS: &[Section] = &[
                 "Whether the ID token names the person's groups and roles too.",
             ),
             setting(
+                "profile_in_id_token",
+                Takes::Flag,
+                "Whether the ID token has the person's name and address too, as far as the app asks for them.",
+            ),
+            setting(
                 "offline_access",
                 Takes::Flag,
                 "Whether it gets a refresh token when it asks for one.",
@@ -348,6 +353,10 @@ pub const COVERED: &[(&str, &str)] = &[
         "add_app.oidc.groups_in_id_token",
         "apps.*.groups_in_id_token",
     ),
+    (
+        "add_app.oidc.profile_in_id_token",
+        "apps.*.profile_in_id_token",
+    ),
     ("add_app.oidc.offline_access", "apps.*.offline_access"),
     ("add_app.oidc.outlasts_sign_out", "apps.*.outlasts_sign_out"),
     (
@@ -370,6 +379,10 @@ pub const COVERED: &[(&str, &str)] = &[
     (
         "change_app.oidc.groups_in_id_token",
         "apps.*.groups_in_id_token",
+    ),
+    (
+        "change_app.oidc.profile_in_id_token",
+        "apps.*.profile_in_id_token",
     ),
     ("change_app.oidc.offline_access", "apps.*.offline_access"),
     (

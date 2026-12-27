@@ -23,8 +23,14 @@ export interface Answer {
 export interface Ask {
   id: string;
   sentence: ReactNode;
+  /** What to look at before a yes: that it is not known who this is. */
+  doubts?: readonly string[] | undefined;
   /** What it does to people, before what it does to settings. */
   consequence?: string | undefined;
+  /** What a yes brings with it besides, or that this is not known. */
+  also?: string | undefined;
+  /** While that is still being read: the yes waits for it, or it would be given blind. */
+  waits?: boolean | undefined;
   /** The reason the agent gave, in its own words. */
   reason?: string | undefined;
   /** Under a longer thing: who it is for, until when, and how much more there is to read. */
@@ -80,7 +86,11 @@ const Waiting = ({
       <p className="ask-sentence" id={id}>
         {ask.sentence}
       </p>
+      {ask.doubts?.map((doubt) => (
+        <p key={doubt}>{doubt}</p>
+      ))}
       {ask.consequence !== undefined && <p>{ask.consequence}</p>}
+      {ask.also !== undefined && <p id={`${id}-also`}>{ask.also}</p>}
       {ask.reason !== undefined && <p>{words.reason(ask.reason)}</p>}
       {ask.instead ?? (
         <div className="buttons ask-buttons">
@@ -88,8 +98,8 @@ const Waiting = ({
             tone="main"
             busy={running === "yes"}
             busyLabel={choice.yes.busyLabel}
-            aria-disabled={running === "no"}
-            aria-describedby={id}
+            aria-disabled={running === "no" || ask.waits}
+            aria-describedby={ask.also === undefined ? id : `${id} ${id}-also`}
             onClick={() => run(choice.yes, "yes")}
           >
             {choice.yes.label}
@@ -118,7 +128,16 @@ const Waiting = ({
  * One request: waiting in the accent, then the answer written on the request itself. The
  * focus follows what the person did, so a keyboard is never dropped at the top of the page.
  */
-export const Request = ({ ask, now }: { ask: Ask; now?: Date | undefined }) => {
+export const Request = ({
+  ask,
+  now,
+  coming,
+}: {
+  ask: Ask;
+  now?: Date | undefined;
+  /** While something of it is on its way: what comes after waits with it. */
+  coming?: boolean | undefined;
+}) => {
   const { busy, problem, run } = useAction();
   const chosen = useRef<"yes" | "no" | "undo">(undefined);
   const item = useRef<HTMLLIElement>(null);
@@ -185,6 +204,7 @@ export const Request = ({ ask, now }: { ask: Ask; now?: Date | undefined }) => {
         {announced}
       </p>
       {problem !== undefined && <ProblemView problem={problem} />}
+      {coming === true && <span data-coming hidden />}
     </li>
   );
 };

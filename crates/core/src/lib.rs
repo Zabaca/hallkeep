@@ -114,6 +114,7 @@ mod roles;
 mod rules;
 mod session;
 mod signin;
+mod title;
 mod tokens;
 mod touches;
 mod tries;
@@ -123,7 +124,7 @@ pub use access::{
     AccessRows, AccessStorage, AppRow, AppSessionRows, Choice, Decision, FullySignedIn, Granted,
     MembershipRow, Missing, OrganizationRow, Place, Reason, Refused, SignInTells, StillThere,
     ThereRows, Tried, decide_access, decide_again, decide_fully_signed_in, decide_inside,
-    decide_trying, decide_while_there, judge_opening,
+    decide_inside_each, decide_trying, decide_while_there, judge_opening,
 };
 pub use audit::{
     Actor, Change, CodesGone, Entry, EntryActor, EntryFilter, Event, Named, RequestFault, ToldApp,
@@ -168,6 +169,9 @@ pub use mail::*;
 pub use means::*;
 pub use organization::*;
 pub use plans::*;
+pub use title::{
+    NAMELESS, NoTitle, TITLE_LENGTH, as_seen, has_marks, one_line, title, title_shown,
+};
 pub use tokens::*;
 pub use touches::{GetIn, JOINED_LATELY, Touches, Weighing, Worse};
 pub use tries::*;

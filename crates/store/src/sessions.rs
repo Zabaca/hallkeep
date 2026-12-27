@@ -10,6 +10,7 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::Store;
+use crate::called::Called;
 use crate::error::{Error, Result};
 use crate::scope::{AsPerson, InOrganization, Question, System, Tx};
 use crate::turns::Caller;
@@ -510,8 +511,8 @@ impl Tx<AsPerson> {
         let id = AppSessionId::new();
         let sid = sqlx::query_scalar(
             "INSERT INTO app_sessions (id, organization_id, app_id, membership_id, person_id,
-                session_id, issuer_id, auth_time, methods)
-            SELECT $1, $2, id, $4, $5, $6, issuer_id, $7, $8 FROM apps WHERE id = $3
+                session_id, issuer_id, auth_time, methods, asked_userinfo)
+            SELECT $1, $2, id, $4, $5, $6, issuer_id, $7, $8, false FROM apps WHERE id = $3
             RETURNING sid",
         )
         .bind(id.as_uuid())
@@ -651,8 +652,8 @@ impl Tx<AsPerson> {
     /// The person's sessions of which something is left, the latest first.
     async fn own_sessions(&mut self, now: OffsetDateTime) -> Result<OwnSessions> {
         // One whose time is up is left when an app was opened from it, which may go on still.
-        let ids: Vec<(Uuid, Option<String>, Option<OffsetDateTime>)> = sqlx::query_as(
-            "SELECT id, opened_by, opened_at FROM sessions s WHERE person_id = $1 AND revoked_at IS NULL
+        let ids: Vec<(Uuid, OffsetDateTime, Option<String>, Option<OffsetDateTime>)> = sqlx::query_as(
+            "SELECT id, created_at, opened_by, opened_at FROM sessions s WHERE person_id = $1 AND revoked_at IS NULL
                 AND (expires_at > $2 OR EXISTS (
                     SELECT FROM app_sessions a
                     WHERE a.person_id = $1 AND a.session_id = s.id AND a.ended_at IS NULL))
@@ -666,7 +667,7 @@ impl Tx<AsPerson> {
         let has_more = ids.len() as i64 > MOST_LISTED;
         let belongs_to = self.belongs_to().await?;
         let mut sessions = Vec::new();
-        for (id, opened_by, opened_at) in ids.into_iter().take(MOST_LISTED as usize) {
+        for (id, created_at, opened_by, opened_at) in ids.into_iter().take(MOST_LISTED as usize) {
             let id = SessionId::from_uuid(id);
             let Some(row) = self.session_row(id).await? else {
                 continue;
@@ -675,17 +676,13 @@ impl Tx<AsPerson> {
             if !is_open && !self.has_begun_sign_ins(id).await? {
                 continue;
             }
-            let signed_in = row.proofs.iter().filter_map(|proof| match proof.proven {
-                Proven::SignIn(by) => Some((proof.at, by.method())),
-                Proven::SecondStep(_) => None,
-            });
-            // Nothing is written down of one that an earlier version began.
-            let opened_by = opened_by.as_deref().map(way_in).transpose()?;
-            let opened = opened_at.zip(opened_by);
-            let first = || signed_in.min_by_key(|(at, _)| *at);
-            let Some((signed_in_at, signed_in_by)) = opened.or_else(first) else {
-                continue;
-            };
+            // Nothing is written down of one that an earlier version began. The proofs do not say by what,
+            // since they can be of what was set up since. Neither they nor the session itself are older than
+            // the sign-in, so the oldest is the nearest to it.
+            let signed_in_by = opened_by.as_deref().map(way_in).transpose()?;
+            let proven_at = row.proofs.iter().map(|proof| proof.at);
+            let signed_in_at =
+                opened_at.unwrap_or_else(|| proven_at.fold(created_at, OffsetDateTime::min));
             let seen_in = row.seen_in.iter().map(|seen| seen.last_seen_at);
             sessions.push(OwnSession {
                 id,
@@ -704,7 +701,7 @@ impl Tx<AsPerson> {
     async fn add_opened_apps(&mut self, sessions: &mut [OwnSession]) -> Result<()> {
         let ids: Vec<Uuid> = sessions.iter().map(|one| one.id.as_uuid()).collect();
         // An app that never exchanged its code does not know of the sign-in.
-        let opened: Vec<(Uuid, String, bool)> = sqlx::query_as(
+        let opened: Vec<(Uuid, Called, bool)> = sqlx::query_as(
             "SELECT s.session_id, a.title::text, bool_or(outlasts(s))
             FROM app_sessions s JOIN apps a ON a.id = s.app_id
             WHERE s.person_id = $1 AND s.session_id = ANY ($2) AND s.ended_at IS NULL
@@ -716,7 +713,7 @@ impl Tx<AsPerson> {
         .bind(ids)
         .fetch_all(self.connection())
         .await?;
-        for (session, title, stays) in opened {
+        for (session, Called(title), stays) in opened {
             let mut all = sessions.iter_mut();
             if let Some(one) = all.find(|one| one.id.as_uuid() == session) {
                 one.apps.push(SignedInApp { title, stays });

@@ -118,6 +118,8 @@ pub struct Held {
     pub person: PersonId,
     pub app_session: AppSessionId,
     pub profile: Profile,
+    /// Whether userinfo was asked before with a token of the same sign-in. None when nobody looked.
+    asked_userinfo: Option<bool>,
 }
 
 impl<S: Storage, P: Pages> App<S, P> {
@@ -145,6 +147,7 @@ impl<S: Storage, P: Pages> App<S, P> {
             person: found.person,
             app_session: found.app_session,
             profile: found.profile,
+            asked_userinfo: found.asked_userinfo,
         }))
     }
 
@@ -156,11 +159,18 @@ impl<S: Storage, P: Pages> App<S, P> {
             person,
             app_session,
             profile,
+            asked_userinfo,
         } = held.ok_or_else(wrong_token)?;
+        let storage = &self.asked_by(&app).storage;
+        if asked_userinfo == Some(false)
+            && let Err(error) = storage.asked_userinfo(person, app_session).await
+        {
+            // Only an explanation needs it, so the app gets its answer all the same.
+            tracing::warn!(%error, "it was not noted that an app asked userinfo");
+        }
 
         // From here on nothing is read: see the crate's documentation.
         let now = OffsetDateTime::now_utc();
-        let storage = &self.asked_by(&app).storage;
         let decided = decide_again(storage, person, app_session, now).await;
         let granted = match decided.map_err(Failed::stored::<S>)? {
             Ok(granted) if granted.app().id == app.app.id => granted,

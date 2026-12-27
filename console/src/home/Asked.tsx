@@ -47,6 +47,12 @@ const WhyNot = ({
   );
 };
 
+/** What a name does not say of whoever has it. */
+const doubtsAbout = (person: AccessRequest["person"]): string[] => [
+  ...(person.address_is_verified ? [] : [words.notShown]),
+  ...(person.name_is_shared ? [words.sameName(person.name)] : []),
+];
+
 const One = ({
   of,
   answer,
@@ -60,12 +66,21 @@ const One = ({
   const { caller } = useOrganization();
   const [saysNo, setSaysNo] = useState(false);
   const rules = useRead("/rules", {});
-  // What somebody has set up is not told to the console, so it is said of whoever has not.
-  const asksMore =
-    rules.load.state === "ready" &&
-    rules.load.value.second_step &&
-    rules.load.value.methods.some((way) => way === "password" || way === "email_code");
+  // What somebody has set up is not told to the console, so it is said of whoever has not. Before
+  // the yes, and after it.
+  const second = () => {
+    if (rules.load.state === "loading") return { ahead: words.secondReading };
+    if (rules.load.state === "failed") {
+      return { ahead: words.secondUnread, after: words.secondUnread };
+    }
+    const { second_step, methods } = rules.load.value;
+    const typed = methods.some((way) => way === "password" || way === "email_code");
+    return second_step && typed ? { ahead: words.secondAhead, after: words.secondStep } : {};
+  };
+  const { ahead, after } = second();
   const { person, app } = of;
+  // The address goes with it: once it is answered, nothing else says which of two it was.
+  const who = `${person.name} (${person.address})`;
   const params = { request: of.id };
   const answered = (said: Answer["said"], outcome: string) => {
     onAnswer({ said, outcome, by: caller.name, at: new Date().toISOString() });
@@ -74,37 +89,37 @@ const One = ({
   const no = async (reason: string) => {
     const body = reason === "" ? {} : { reason };
     await api.post("/access-requests/{request}/decline", params, body);
-    answered("no", words.stays(person.name, app.title));
+    answered("no", words.stays(who, app.title));
   };
   return (
     <Request
+      coming={rules.load.state === "loading"}
       ask={{
         id: of.id,
         sentence: (
           <>
-            <Handle kind="person" id={person.id} name={person.name} /> {words.asks}{" "}
-            <Handle kind="app" id={app.id} name={app.title} />
+            <Handle kind="person" id={person.id} name={person.name} /> <bdi>({person.address})</bdi>{" "}
+            {words.asks} <Handle kind="app" id={app.id} name={app.title} />
           </>
         ),
+        doubts: doubtsAbout(person),
         consequence: of.why === null ? undefined : words.wrote(of.why),
+        also: ahead,
+        waits: rules.load.state === "loading",
         choice: {
           yes: {
             label: words.yes,
             busyLabel: words.giving,
             action: async () => {
               await api.post("/access-requests/{request}/accept", params, {});
-              const opens = words.opens(person.name, app.title);
-              answered("yes", asksMore ? `${opens} ${words.secondStep}` : opens);
+              const opens = words.opens(who, app.title);
+              answered("yes", after === undefined ? opens : `${opens} ${after}`);
             },
           },
           no: { label: words.no, busyLabel: words.sayingNo, action: () => setSaysNo(true) },
         },
         instead: saysNo ? (
-          <WhyNot
-            title={words.noTo(person.name, app.title)}
-            onSay={no}
-            onLeave={() => setSaysNo(false)}
-          />
+          <WhyNot title={words.noTo(who, app.title)} onSay={no} onLeave={() => setSaysNo(false)} />
         ) : undefined,
         answer,
       }}

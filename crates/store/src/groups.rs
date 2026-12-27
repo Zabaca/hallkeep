@@ -6,6 +6,7 @@ use hallkeep_core::{
 use sqlx::Row;
 use sqlx::postgres::PgRow;
 
+use crate::called::name_in;
 use crate::error::{Error, Result, Taken};
 use crate::manage::{each, id_and_name, listed, missing, rows_of};
 use crate::scope::{InOrganization, Tx};
@@ -15,7 +16,7 @@ fn read(row: &PgRow) -> Result<Group> {
     Ok(Group {
         id: GroupId::from_uuid(row.try_get("id")?),
         name: row.try_get("name")?,
-        title: row.try_get("title")?,
+        title: name_in(row, "title")?,
         external_id: row.try_get("external_id")?,
         version: row.try_get("version")?,
         created_at: row.try_get("created_at")?,

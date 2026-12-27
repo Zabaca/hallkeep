@@ -25,7 +25,7 @@ export const FrontCheck = ({
 }: {
   read: Read<Check>;
   title: string;
-  users: Users | undefined;
+  users: Users;
 }) => (
   <Loaded of={read.load} what={words.title}>
     {(check) => <Setup read={read} check={check} title={title} users={users} />}
@@ -41,7 +41,7 @@ const Setup = ({
   read: Read<Check>;
   check: Check;
   title: string;
-  users: Users | undefined;
+  users: Users;
 }) => {
   const app = check.app.id;
   const [proxy, setProxy] = useState(chosenBefore);

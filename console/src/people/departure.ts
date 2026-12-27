@@ -50,6 +50,11 @@ export const onlyOf = (
   return only.report;
 };
 
+/** The agents whose requests are over, each once. */
+export const askersOf = (of: Departure): string[] => [
+  ...new Set(of.requests.map((one) => one.agent.name)),
+];
+
 /** The agents whose keys stop, each once. */
 export const agentsOf = (of: Departure): string[] => [
   ...new Set(of.keys.map((key) => key.agent.name)),
