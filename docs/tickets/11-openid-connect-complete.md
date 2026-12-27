@@ -78,6 +78,16 @@ Built 2026-12-24. An app that is set to have refresh tokens keeps someone signed
 
 Until the third look this held only where everybody had opened every app, which was the one shape that was measured. With 5,000 people who had opened 10 of the 40 apps, Postgres took another plan, compared every admission with every member and was given up after 15 s, with nothing saved. Now the function goes from the members to each one's admission by its index, written so that Postgres has no other way to choose, and the other functions of 0009 the same. The test counts the rows that are read, in two shapes, with and without statistics, on fresh connections; the function from before reads 1,001,000 admissions there.
 
+**What a sign-in to an app costs when Postgres counted long ago** (migration 0027), on a busy Mac, in an organization of 5,000 people, 200 groups with 11 for this person, and 100 apps, with 20,000 sign-ins open. Under 121 made-up counts of all tables at once, 11 times each: the median at the best and at the worst count, and the slowest of all.
+
+| | Before | After |
+|---|---|---|
+| To decide who gets in | 46 to 1,300 ms, 1,491 ms | 4 to 12 ms, 44 ms |
+| To begin the sign-in | 35 to 499 ms, 654 ms | 4 to 11 ms, 55 ms |
+| In that, to look for older ones of the same browser | 0.5 to 333 ms, 496 ms | 0.4 to 5 ms, 11 ms |
+
+With fresh counts the decision took 45 ms, and takes 5. Two things did it. A wall that asks for a person's groups read who is in every group, four times for one decision. And by some counts Postgres compiled the statement first, which took 820 ms; Hallkeep's transactions now turn that off. The last row needed nothing else: by some counts it still reads every open sign-in. The decision can still read all memberships, which took 1 ms of it here and grows with the people.
+
 A group's grant has a row to change for each member who loses the app. A mark that covers them all, as for an app, would have to know who has another way in.
 
 The other changes, measured in the second round with 10,000 and with 100,000 people: one member out of a group 19 and 18 ms, a membership ended 19 and 20 ms, an app turned off 20 and 36 ms, an app removed 22 and 40 ms. They were not measured again. Somebody else opened an app meanwhile and waited for no lock.

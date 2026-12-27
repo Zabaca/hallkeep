@@ -301,6 +301,33 @@ mod tests {
         answers.remove(0)
     }
 
+    /// Whoever signs in is looked up among those who are in the groups, and nobody else is read. That goes
+    /// for a database that counted its rows when they were few or none too.
+    #[tokio::test]
+    async fn who_gets_in_is_decided_without_reading_who_is_in_every_group() {
+        const PEOPLE: usize = 5000;
+        const TIMES: usize = 12;
+        let mut fixture = Fixture::create().await;
+        fixture.many_open_many(PEOPLE, 1).await;
+        let app = "SELECT app FROM public.opened";
+        let app = fixture.database.value(app).await.parse().unwrap();
+        let app = AppId::from_uuid(app);
+        let (person, session) = (fixture.a.member.person, fixture.a.member.session);
+        for (rows, pages, of_indexes) in [(0, 0, 2), (0, 1, 1), (3, 500, 1), (1000, 5000, 5000)] {
+            fixture.count_as(rows, pages, of_indexes).await;
+            let case = format!("{rows} rows on {pages} pages, {of_indexes} of indexes");
+            let before = fixture.all_read_of("group_members").await;
+            for _ in 0..TIMES {
+                let now = OffsetDateTime::now_utc();
+                let decision = decide_access(&fixture.store, person, app, None, session, now);
+                let decision = decision.await.unwrap();
+                assert!(matches!(decision, Decision::Granted(_)), "{case}");
+            }
+            let read = fixture.all_read_of("group_members").await - before;
+            assert!(read < 100 * TIMES, "{case}: {read}");
+        }
+    }
+
     async fn granted(fixture: &Fixture, member: &Member, app: AppId) -> Granted {
         match decide(fixture, member, app, None).await {
             Decision::Granted(granted) => granted,
