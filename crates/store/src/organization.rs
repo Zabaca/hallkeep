@@ -22,6 +22,7 @@ use uuid::Uuid;
 
 use crate::Store;
 use crate::apps::read_here;
+use crate::called::{if_name_in, name_in};
 use crate::error::{Error, Result, Taken};
 use crate::manage::{
     Judged, TakingAway, before, each, group_named, id_and_name, listed, mention, missing, rows_of,
@@ -599,7 +600,7 @@ fn read_role(row: &PgRow) -> Result<AppRole> {
     Ok(AppRole {
         id: RoleId::from_uuid(row.try_get("id")?),
         name: row.try_get("name")?,
-        title: row.try_get("title")?,
+        title: name_in(row, "title")?,
         version: row.try_get("version")?,
         grants: row.try_get("grants")?,
         created_at: row.try_get("created_at")?,
@@ -623,7 +624,7 @@ fn read_served(row: &PgRow) -> Result<Served> {
     let name: Option<String> = row.try_get("name")?;
     Ok(Served {
         organization: OrganizationId::from_uuid(row.try_get("id")?),
-        called: name.zip(row.try_get("title")?),
+        called: name.zip(if_name_in(row, "title")?),
         open: row.try_get("open")?,
         since: row.try_get("since")?,
     })
@@ -656,8 +657,8 @@ fn read_offer(row: &PgRow) -> Result<Offer> {
     Ok(Offer {
         id: OfferId::from_uuid(row.try_get("id")?),
         app: AppId::from_uuid(row.try_get("app_id")?),
-        app_title: row.try_get("app_title")?,
-        owner_title: row.try_get("organization_title")?,
+        app_title: name_in(row, "app_title")?,
+        owner_title: name_in(row, "organization_title")?,
         to: OrganizationId::from_uuid(row.try_get("served_organization_id")?),
         created_at: row.try_get("created_at")?,
     })
@@ -687,7 +688,7 @@ macro_rules! select_offers {
 fn read_opened(row: &PgRow) -> Result<OpenedApp> {
     Ok(OpenedApp {
         app: mention(row, ["id", "name", "title"], AppId::from_uuid)?,
-        owner_title: row.try_get("owner_title")?,
+        owner_title: if_name_in(row, "owner_title")?,
         enabled: row.try_get("enabled")?,
         since: row.try_get("since")?,
     })
@@ -1198,7 +1199,7 @@ impl Tx<InOrganization> {
             let id = row.try_get("id")?;
             let who = Named {
                 id: MembershipId::from_uuid(id),
-                name: row.try_get("name")?,
+                name: name_in(row, "name")?,
             };
             let grants = grants.remove(&(id, app.as_uuid())).unwrap_or_default();
             Ok((who, row.try_get("ended_at")?, grants))
@@ -1568,7 +1569,7 @@ impl Tx<InOrganization> {
         .await?;
         let id = OrganizationId::from_uuid(self.organization());
         let name: Option<String> = row.try_get("name")?;
-        Ok(match name.zip(row.try_get("title")?) {
+        Ok(match name.zip(if_name_in(&row, "title")?) {
             Some((name, title)) => Mention { id, name, title },
             None => known_by_id(id),
         })

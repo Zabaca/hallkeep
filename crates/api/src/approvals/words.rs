@@ -2,8 +2,8 @@
 //! roles. What others wrote stands in quotes.
 
 use hallkeep_core::{
-    Agent, AgentId, AppId, Asked, Before, Came, Change, Event, GroupId, Holder, InvitedBy, Known,
-    KnownKind, MembershipId, Mention, Named, OrganizationId, Risk, Role,
+    Agent, AgentId, AppId, Asked, Before, Came, Change, Event, Holder, InvitedBy, Known, KnownKind,
+    MembershipId, Mention, Named, OrganizationId, Risk, Role,
 };
 use time::OffsetDateTime;
 
@@ -52,10 +52,10 @@ pub fn title(asked: &Asked) -> String {
         risky().count()
     };
     match all.saturating_sub(1) {
-        0 => in_short(event, *gravest),
+        0 => in_short(event, *gravest, &asked.known),
         more => {
             let more = count(more, "more thing", "more things");
-            format!("{}, and {more}", in_short(event, *gravest))
+            format!("{}, and {more}", in_short(event, *gravest, &asked.known))
         }
     }
 }
@@ -67,14 +67,15 @@ fn opens(event: &Event) -> bool {
 }
 
 /// One risky change.
-fn in_short(event: &Event, risk: Risk) -> String {
+fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
+    let member = |one: &Named<MembershipId>| with_address(short(&one.name), one, known);
     match event {
-        Event::RoleGiven { to, role } => format!("Make {} {}", short(&to.name), a(*role)),
+        Event::RoleGiven { to, role } => format!("Make {} {}", member(to), a(*role)),
         Event::RoleTaken { from, role } => {
-            format!("Make {} no longer {}", short(&from.name), a(*role))
+            format!("Make {} no longer {}", member(from), a(*role))
         }
-        Event::MembershipEnded { member, .. } => {
-            format!("End the membership of {}", short(&member.name))
+        Event::MembershipEnded { member: one, .. } => {
+            format!("End the membership of {}", member(one))
         }
         Event::KeyMade { agent, .. } => format!("Give the agent {} a key", short(&agent.name)),
         Event::InvitationMade { address, .. } if risk == Risk::HandsLink => {
@@ -107,11 +108,11 @@ fn in_short(event: &Event, risk: Risk) -> String {
         Event::AppChanged { app, .. } => {
             format!("Replace every address of {}", short(&app.title))
         }
-        Event::MemberChanged { member, .. } => {
-            format!("Change the address of {}", short(&member.name))
+        Event::MemberChanged { member: one, .. } => {
+            format!("Change the address of {}", member(one))
         }
-        Event::RecoveryStarted { member } => {
-            format!("Start a recovery for {}", short(&member.name))
+        Event::RecoveryStarted { member: one } => {
+            format!("Start a recovery for {}", member(one))
         }
         Event::MailSettingsChanged { .. } | Event::MailSettingsRemoved => {
             "Change how letters are sent".to_owned()
@@ -250,9 +251,6 @@ fn together(kind: KnownKind, some: &[&Known]) -> String {
 /// How somebody came to be here.
 fn came(came: &Came) -> Vec<String> {
     let mut said = Vec::new();
-    if !came.shown {
-        said.push("never showed that this address is theirs".to_owned());
-    }
     let since = format!("belongs here since {}", day(came.since));
     said.push(match &came.invited {
         Some(invited) => {
@@ -300,7 +298,13 @@ fn is(known: &Known) -> Option<String> {
     match known.kind {
         KnownKind::App if !at.is_empty() => said.push(format!("leads to {}", listed(&at))),
         KnownKind::Person if !at.is_empty() => {
-            said.push(format!("has the address {}", listed(&at)));
+            let is_shown = known.came.as_ref().is_none_or(|came| came.shown);
+            let doubt = if is_shown {
+                ""
+            } else {
+                ", which nothing here shows to be theirs"
+            };
+            said.push(format!("has the address {}{doubt}", listed(&at)));
         }
         _ => {}
     }
@@ -332,7 +336,9 @@ fn is(known: &Known) -> Option<String> {
 
 fn losers(asked: &Asked) -> String {
     let names = asked.losers.iter().take(NAMED);
-    let mut names: Vec<_> = names.map(|loser| quoted(&loser.name)).collect();
+    let mut names: Vec<_> = names
+        .map(|loser| with_address(who(loser), loser, &asked.known))
+        .collect();
     let more = asked.lose.saturating_sub(names.len());
     if more > 0 {
         names.push(format!("{more} more"));
@@ -384,7 +390,7 @@ fn elsewhere(event: &Event) -> Option<String> {
                 )
             }
         }
-        other => format!("In another organization: {}", will(other)),
+        other => format!("In another organization: {}", will(other, &[])),
     };
     Some(said)
 }
@@ -406,10 +412,15 @@ fn who<I>(one: &Named<I>) -> String {
     quoted(&one.name)
 }
 
-fn holder(holder: &Holder<Named<MembershipId>, Mention<GroupId>>) -> String {
-    match holder {
-        Holder::Person(person) => who(person),
-        Holder::Group(group) => format!("everyone in the group {}", of(group)),
+/// A person as whoever answers has to know them: whoever joins types their own name, and can type somebody
+/// else's. It is the address from before the change, whole.
+fn with_address(called: String, one: &Named<MembershipId>, known: &[Known]) -> String {
+    let id = one.id.as_uuid();
+    let mut known = known.iter();
+    let known = known.find(|known| known.kind == KnownKind::Person && known.id == id);
+    match known.and_then(|known| known.at.first()) {
+        Some(address) if !address.is_empty() => format!("{called} ({})", quoted(address)),
+        _ => called,
     }
 }
 
@@ -446,7 +457,7 @@ fn apps(apps: &[Mention<AppId>]) -> String {
 
 /// The same with where people are sent from then on, when that is a new place for them.
 fn shall(event: &Event, asked: &Asked) -> String {
-    let will = will(event);
+    let will = will(event, &asked.known);
     if asked.risk_of(event) != Some(Risk::SendsElsewhere) {
         return will;
     }
@@ -475,11 +486,16 @@ fn shall(event: &Event, asked: &Asked) -> String {
 }
 
 /// What a change does, before it is done.
-fn will(event: &Event) -> String {
+fn will(event: &Event, known: &[Known]) -> String {
+    let person = |one: &Named<MembershipId>| with_address(who(one), one, known);
+    let holder = |holder: &Holder<_, _>| match holder {
+        Holder::Person(one) => person(one),
+        Holder::Group(group) => format!("everyone in the group {}", of(group)),
+    };
     match event {
         Event::RoleGiven { to, role } => format!(
             "Make {} {} of this organization, who can {}.",
-            who(to),
+            person(to),
             a(*role),
             can(*role)
         ),
@@ -487,13 +503,13 @@ fn will(event: &Event) -> String {
             format!(
                 "Take the role {} from {}, who can then no longer {}.",
                 role.as_str(),
-                who(from),
+                person(from),
                 can(*role)
             )
         }
         Event::MembershipEnded { member, .. } => format!(
             "End the membership of {}, who loses everything here.",
-            who(member)
+            person(member)
         ),
         Event::GroupAdded { group } => format!("Add the group {}.", of(group)),
         Event::GroupRemoved { group } => {
@@ -503,10 +519,10 @@ fn will(event: &Event) -> String {
             format!("Change the group {}. {}", of(group), settings::say(changes))
         }
         Event::GroupMemberAdded { group, member } => {
-            format!("Put {} into the group {}.", who(member), of(group))
+            format!("Put {} into the group {}.", person(member), of(group))
         }
         Event::GroupMemberRemoved { group, member } => {
-            format!("Take {} out of the group {}.", who(member), of(group))
+            format!("Take {} out of the group {}.", person(member), of(group))
         }
         Event::AppAdded { app } => format!("Add the app {}.", of(app)),
         Event::AppRemoved { app } => {
@@ -600,11 +616,11 @@ fn will(event: &Event) -> String {
             format!("End the invitation of {}.", quoted(address))
         }
         Event::MemberChanged { member, changes } => {
-            format!("Change {}. {}", who(member), settings::say(changes))
+            format!("Change {}. {}", person(member), settings::say(changes))
         }
         Event::RecoveryStarted { member } => format!(
             "Send {} a link with which whoever reads it gets in as them, also without what they sign in with now.",
-            who(member)
+            person(member)
         ),
         Event::MailSettingsChanged { changes } => format!(
             "Change the server that sends this organization's letters, which can read the links in them. {}",
@@ -840,12 +856,13 @@ mod tests {
         assert_eq!(is(&plain), None);
     }
 
-    /// Many who lose a role are put together, but for those whom an agent brought or who never showed that
-    /// their address is theirs.
+    /// Many who lose a role are put together, but for those whom an agent brought or of whom nothing
+    /// here shows that their address is theirs.
     #[test]
     fn whoever_an_agent_brought_is_told_by_themselves() {
         let person = |by_agent, shown| Known {
             before: Vec::new(),
+            at: vec!["sam@example.com".to_owned()],
             came: Some(Came {
                 since: OffsetDateTime::UNIX_EPOCH,
                 invited: Some(InvitedBy {
@@ -870,7 +887,7 @@ mod tests {
         assert_eq!(folds.len(), 1);
         assert_eq!(folds[0].1.len(), 7);
         assert!(says[1].contains("invited by the agent"), "{says:?}");
-        assert!(says[2].contains("never showed"), "{says:?}");
+        assert!(says[2].contains("nothing here shows"), "{says:?}");
     }
 
     #[test]
@@ -940,7 +957,7 @@ mod tests {
                 title: "Contoso \"B\"".to_owned(),
             }),
         };
-        assert!(will(&accepted).starts_with(
+        assert!(will(&accepted, &[]).starts_with(
             "Take in the app \"Wiki\", which belongs to the organization \"Contoso \\\"B\\\"\"."
         ));
     }
@@ -990,7 +1007,7 @@ mod tests {
                 "Add the agent \"ops\". Whatever key it gets later, it can never do more than change everything, also who the owners and admins are.",
             ]
         );
-        assert!(will(&key(true, None)).contains("see everything and change nothing"));
-        assert!(will(&key(false, Some(Vec::new()))).contains("change only no app"));
+        assert!(will(&key(true, None), &[]).contains("see everything and change nothing"));
+        assert!(will(&key(false, Some(Vec::new())), &[]).contains("change only no app"));
     }
 }

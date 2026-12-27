@@ -4,17 +4,18 @@ use hallkeep_core::{Home, HomeApp, HomePlace, OrganizationId, Role, Session, ToS
 use uuid::Uuid;
 
 use crate::access::role;
+use crate::called::Called;
 use crate::error::Result;
 use crate::scope::{AsPerson, Tx};
 
 impl Tx<AsPerson> {
     pub(crate) async fn home(&mut self, session: &Session) -> Result<Home> {
         let person = "SELECT name::text, recovered_at FROM people WHERE id = $1";
-        let (name, recovered_at) = sqlx::query_as(person)
+        let (Called(name), recovered_at) = sqlx::query_as(person)
             .bind(self.person())
             .fetch_one(self.connection())
             .await?;
-        let rows: Vec<(Uuid, String, Vec<String>)> = sqlx::query_as(
+        let rows: Vec<(Uuid, Called, Vec<String>)> = sqlx::query_as(
             "SELECT o.id, o.title::text, ARRAY(
                 SELECT r.key::text FROM membership_roles h
                 JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
@@ -27,7 +28,7 @@ impl Tx<AsPerson> {
         .fetch_all(self.connection())
         .await?;
         let (mut places, mut shown) = (Vec::new(), Vec::new());
-        for (id, organization, held) in rows {
+        for (id, Called(organization), held) in rows {
             if !session.tells_of(OrganizationId::from_uuid(id)) {
                 continue;
             }
@@ -41,7 +42,7 @@ impl Tx<AsPerson> {
                 role: held.into_iter().max().unwrap_or(Role::Member),
             });
         }
-        let apps: Vec<(String, Option<String>)> = sqlx::query_as(
+        let apps: Vec<(Called, Option<String>)> = sqlx::query_as(
             // From the person to the apps, each looked up for the one before, as in the decision.
             "SELECT a.title::text, a.launch_address FROM (
                 SELECT DISTINCT way.app_id FROM (
@@ -68,7 +69,7 @@ impl Tx<AsPerson> {
         .bind(&shown)
         .fetch_all(self.connection())
         .await?;
-        let to_show: Vec<(Uuid, String, String)> = sqlx::query_as(
+        let to_show: Vec<(Uuid, String, Called)> = sqlx::query_as(
             "SELECT coalesce(e.id, m.id), m.address::text, o.title::text FROM memberships m
             JOIN organizations o ON o.id = m.organization_id
             LEFT JOIN person_emails e ON e.person_id = m.person_id
@@ -82,12 +83,12 @@ impl Tx<AsPerson> {
         .fetch_all(self.connection())
         .await?;
         let to_show = to_show.into_iter();
-        let to_show = to_show.map(|(id, address, shown_by)| ToShow {
+        let to_show = to_show.map(|(id, address, Called(shown_by))| ToShow {
             id,
             address,
             shown_by,
         });
-        let app = |(title, launch_address)| HomeApp {
+        let app = |(Called(title), launch_address)| HomeApp {
             title,
             launch_address,
         };

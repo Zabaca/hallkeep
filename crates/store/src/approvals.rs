@@ -12,7 +12,7 @@ use hallkeep_core::{
     InvitedBy, KeyId, KeysOf, Known, KnownKind, LEADS, Listed, MOST_NAMED, MOST_WAIT,
     MOST_WAIT_OF_AGENT, MembershipId, NAMES_TOLD, Named, NotAllowed, OrganizationId, OwnKey, Page,
     Permission, PersonId, PlanId, Reach, Ref, Risk, Role, SessionId, Thing, Through, ToAsk, Yes,
-    judge_key, origins_in, signed_in_lately,
+    judge_key, origins_in, signed_in_lately, title_shown,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -21,6 +21,7 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::Store;
+use crate::called::{Called, as_they_joined, if_name_in, written};
 use crate::error::{Error, Result};
 use crate::manage::{each, id_and_name, listed, missing, role_in, rows_of};
 use crate::scope::{AsPerson, InOrganization, Tx};
@@ -56,6 +57,8 @@ pub(crate) struct Watched {
     did: Did,
     /// An app and a member who had a way into it that is taken with this.
     could: BTreeSet<(Uuid, Uuid)>,
+    /// Who had the address that they joined with until this change gave them another.
+    pub(crate) had_their_own: BTreeSet<Uuid>,
     allowed: Option<Allowed>,
 }
 
@@ -113,9 +116,10 @@ type CameRow = (
     Uuid,
     Uuid,
     String,
+    bool,
     OffsetDateTime,
     Option<String>,
-    Option<String>,
+    Option<Called>,
     Option<bool>,
     Vec<String>,
     Vec<Option<OffsetDateTime>>,
@@ -135,11 +139,11 @@ type RenamedRow = (
     Uuid,
     bool,
     String,
-    String,
-    String,
+    Called,
+    Called,
     OffsetDateTime,
     String,
-    Option<String>,
+    Option<Called>,
 );
 
 /// Something got another name or address.
@@ -649,6 +653,10 @@ impl Tx<InOrganization> {
         .fetch_one(self.connection())
         .await?;
         let losers: Vec<Json<Named<MembershipId>>> = row.try_get("losers")?;
+        let losers = losers.into_iter().map(|Json(loser)| Named {
+            name: title_shown(&loser.name),
+            ..loser
+        });
         let above: bool = row.try_get("above")?;
         let needs = if above { Role::Owner } else { did.needs() };
         let file = did.events.iter().find_map(|event| match event {
@@ -669,7 +677,7 @@ impl Tx<InOrganization> {
             events: shown.into_iter().cloned().collect(),
             elsewhere,
             lose: did.lose.len(),
-            losers: losers.into_iter().map(|Json(loser)| loser).collect(),
+            losers: losers.collect(),
             lately: did.lately,
             needs,
             known,
@@ -744,7 +752,7 @@ impl Tx<InOrganization> {
             all.not_known += usize::from(more.len() >= MOST_RENAMED);
             renamed.entry(id).or_default().extend(more);
         }
-        let rows: Vec<(Uuid, String, String)> = sqlx::query_as(
+        let rows: Vec<(Uuid, Called, String)> = sqlx::query_as(
             "SELECT id, title::text, '' FROM apps WHERE organization_id = $1 AND id = ANY($2)
             UNION ALL SELECT id, title::text, '' FROM groups
             WHERE organization_id = $1 AND id = ANY($2)
@@ -755,7 +763,9 @@ impl Tx<InOrganization> {
         .bind(&ids)
         .fetch_all(self.connection())
         .await?;
-        let rows = rows.into_iter().map(|(id, name, at)| (id, (name, at)));
+        let rows = rows
+            .into_iter()
+            .map(|(id, Called(name), at)| (id, (name, at)));
         let now: HashMap<Uuid, (String, String)> = rows.collect();
         let known = names.into_iter().map(|(kind, id, called)| {
             // What this very change removes is not there, and neither is what belongs to another
@@ -833,6 +843,7 @@ impl Tx<InOrganization> {
         // By an old count it would go through all that it found for each of them.
         self.loops(false).await?;
         let rows: Vec<CameRow> = sqlx::query_as(
+            concat!(
             "WITH joined AS (
                 SELECT DISTINCT ON (l.details #>> '{member,id}') l.details #>> '{member,id}' AS member,
                     l.details ->> 'invitation' AS invitation, l.at
@@ -861,7 +872,7 @@ impl Tx<InOrganization> {
             first_alike AS (
                 SELECT *, row_number() OVER (PARTITION BY member ORDER BY ended_at DESC, id) AS place
                 FROM alike)
-            SELECT m.id, m.person_id, m.address::text,
+            SELECT m.id, m.person_id, m.address::text, ", as_they_joined!(), ",
                 CASE WHEN m.last_ended_at IS NULL THEN m.created_at
                     ELSE greatest(j.at, m.last_ended_at) END,
                 i.actor, i.actor_name, i.handed,
@@ -872,7 +883,8 @@ impl Tx<InOrganization> {
             FROM memberships m
             LEFT JOIN joined j ON j.member = m.id::text
             LEFT JOIN invited i ON i.invitation = j.invitation
-            WHERE m.organization_id = $1 AND m.id = ANY($2)",
+            WHERE m.organization_id = $1 AND m.id = ANY($2)"
+            ),
         )
         .bind(self.organization())
         .bind(&people)
@@ -883,22 +895,28 @@ impl Tx<InOrganization> {
         self.loops(true).await?;
         let people = rows.iter().map(|row| PersonId::from_uuid(row.1)).collect();
         let shown = self.shown_addresses(&people).await?;
-        for (id, person, address, since, actor, by, handed, names, ended) in rows {
+        for (id, person, address, as_they_joined, since, actor, by, handed, names, ended) in rows {
             let theirs = shown.get(&PersonId::from_uuid(person));
-            let shown =
-                theirs.is_some_and(|all| all.iter().any(|one| one.eq_ignore_ascii_case(&address)));
+            // The address from before this change, as it stands beside the name. Of one that was changed here
+            // earlier it is not told: see `Asker::address_is_verified`.
+            let of_them = known.iter().find(|one| one.id == id);
+            let address = of_them.and_then(|one| one.at.first()).unwrap_or(&address);
+            let as_they_joined = as_they_joined || self.watched.had_their_own.contains(&id);
+            let shown = as_they_joined
+                && theirs
+                    .is_some_and(|all| all.iter().any(|one| one.eq_ignore_ascii_case(address)));
             let left = names.into_iter().zip(ended);
             let came = Came {
                 since,
                 invited: actor.map(|actor| InvitedBy {
-                    by,
+                    by: by.map(|Called(by)| by),
                     by_agent: actor == "agent",
                     handed: handed == Some(true),
                 }),
                 shown,
                 like_them: left
                     .map(|(was, until)| Before {
-                        was,
+                        was: title_shown(&was),
                         until,
                         by: None,
                         by_agent: false,
@@ -939,7 +957,7 @@ impl Tx<InOrganization> {
         .fetch_all(self.connection())
         .await?;
         let mut renamed: HashMap<Uuid, Vec<Renamed>> = HashMap::new();
-        for (id, of_role, field, from, to, at, actor, by) in rows {
+        for (id, of_role, field, Called(from), Called(to), at, actor, by) in rows {
             renamed.entry(id).or_default().push(Renamed {
                 of_role,
                 field,
@@ -947,7 +965,7 @@ impl Tx<InOrganization> {
                 before: Before {
                     was: from,
                     until: Some(at),
-                    by,
+                    by: by.map(|Called(by)| by),
                     by_agent: actor == "agent",
                 },
             });
@@ -1069,13 +1087,13 @@ fn read_approval(row: &PgRow) -> Result<Approval> {
     };
     let member = |id: &str, name: &str| -> Result<_> {
         let id: Option<Uuid> = row.try_get(id)?;
-        let name: Option<String> = row.try_get(name)?;
+        let name = if_name_in(row, name)?;
         let id = id.map(MembershipId::from_uuid);
         Ok(id.zip(name).map(|(id, name)| Named { id, name }))
     };
     // One that cannot be read keeps nobody from reading and answering the others.
     let Json(asked) = row.try_get::<Json<serde_json::Value>, _>("change")?;
-    let asked = serde_json::from_value(asked).unwrap_or_else(|error| {
+    let asked = serde_json::from_value(written(asked)).unwrap_or_else(|error| {
         tracing::warn!("what waits for approval was written by another version: {error}");
         Asked::unreadable()
     });
@@ -1391,7 +1409,7 @@ impl Tx<AsPerson> {
     pub(crate) async fn own_places(
         &mut self,
     ) -> Result<Vec<(OrganizationId, MembershipId, String)>> {
-        let rows: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
+        let rows: Vec<(Uuid, Uuid, Called)> = sqlx::query_as(
             "SELECT m.organization_id, m.id, o.title::text FROM memberships m
             JOIN organizations o ON o.id = m.organization_id
             WHERE m.person_id = $1 AND m.ended_at IS NULL ORDER BY m.organization_id",
@@ -1399,7 +1417,7 @@ impl Tx<AsPerson> {
         .bind(self.person())
         .fetch_all(self.connection())
         .await?;
-        let place = |(organization, membership, title)| {
+        let place = |(organization, membership, Called(title))| {
             let organization = OrganizationId::from_uuid(organization);
             (organization, MembershipId::from_uuid(membership), title)
         };

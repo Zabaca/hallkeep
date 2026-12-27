@@ -1,6 +1,9 @@
 //! What people read of an answer. Names and titles were typed by someone, so nothing in them may move
 //! the cursor, colour the screen or turn the direction of writing.
 
+use std::iter::Peekable;
+use std::str::Chars;
+
 use serde_json::Value;
 
 /// The text on one line, without what cannot be seen. A whole sequence that a terminal would obey
@@ -16,13 +19,23 @@ pub fn clean(text: &str) -> String {
             {}
             letters.next();
             shown.push('\u{fffd}');
-        } else if letter.is_control() || is_unseen(letter) {
+        } else if letter.is_control() || is_unseen(letter) && !is_written(&shown, letter, &letters)
+        {
             shown.push('\u{fffd}');
         } else {
             shown.push(letter);
         }
     }
     shown
+}
+
+/// Whether it is one of the two joiners, in the middle of a word that is written with them. In a name the
+/// server leaves no others.
+fn is_written(before: &str, letter: char, after: &Peekable<Chars<'_>>) -> bool {
+    let is_foreign = |one: char| !one.is_ascii() && !one.is_whitespace() && !is_unseen(one);
+    matches!(letter, '\u{200c}' | '\u{200d}')
+        && before.chars().next_back().is_some_and(is_foreign)
+        && after.clone().next().is_some_and(is_foreign)
 }
 
 fn is_unseen(letter: char) -> bool {
@@ -119,6 +132,8 @@ mod tests {
             ("\u{1b}[", "\u{fffd}"),
             ("\u{202e}ikiw", "\u{fffd}ikiw"),
             ("a\u{200b}b", "a\u{fffd}b"),
+            ("a\u{200c}b", "a\u{fffd}b"),
+            ("علی\u{200c}رضا", "علی\u{200c}رضا"),
             ("\u{9b}2J", "\u{fffd}2J"),
         ] {
             assert_eq!(clean(sent), shown);

@@ -10,6 +10,7 @@ use sqlx::postgres::PgRow;
 use sqlx::types::Json;
 use time::OffsetDateTime;
 
+use crate::called::name_in;
 use crate::error::Result;
 use crate::manage::{each, id_and_name, listed, mention, missing, rows_of};
 use crate::scope::{InOrganization, Tx};
@@ -40,7 +41,7 @@ pub(crate) fn read_app(row: &PgRow) -> Result<App> {
     Ok(App {
         id: AppId::from_uuid(row.try_get("id")?),
         name: row.try_get("name")?,
-        title: row.try_get("title")?,
+        title: name_in(row, "title")?,
         enabled: row.try_get("enabled")?,
         version: row.try_get("version")?,
         grants: row.try_get("grants")?,

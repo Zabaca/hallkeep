@@ -20,6 +20,7 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::Store;
+use crate::called::written;
 use crate::error::{Error, Result};
 use crate::oidc::SET_AT;
 use crate::scope::{InOrganization, System, Tx};
@@ -375,7 +376,7 @@ impl Read {
         if let Some(details) = details.as_object_mut() {
             details.insert("kind".to_owned(), kind.into());
         }
-        let Ok(event) = serde_json::from_value(details) else {
+        let Ok(event) = serde_json::from_value(written(details)) else {
             return Ok(None);
         };
         let who: Option<Uuid> = row.try_get("actor_id")?;

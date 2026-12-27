@@ -21,6 +21,7 @@ use uuid::Uuid;
 
 use crate::Store;
 use crate::access::role;
+use crate::called::{Called, if_name_in};
 use crate::error::{Error, Result, Taken};
 use crate::keys::made_by;
 use crate::manage::{before, listed, missing, role_in, rows_of, sorted};
@@ -186,6 +187,18 @@ impl Invitations for Store {
             let (becomes, changes) = was.changed(change);
             if changes.is_empty() {
                 return Ok((tx, was));
+            }
+            let as_they_joined: bool = sqlx::query_scalar(concat!(
+                "SELECT ",
+                crate::called::as_they_joined!(),
+                " FROM memberships m WHERE m.organization_id = $1 AND m.id = $2"
+            ))
+            .bind(tx.organization())
+            .bind(id.as_uuid())
+            .fetch_one(tx.connection())
+            .await?;
+            if as_they_joined {
+                tx.watched.had_their_own.insert(id.as_uuid());
             }
             let (person, agent) = match by.actor() {
                 Actor::Person(id) => (Some(id.as_uuid()), None),
@@ -914,7 +927,7 @@ impl Tx<InOrganization> {
     /// Whoever belonged here with this address last, of those who have left. As with
     /// [`Self::may_be_invited`], it is what the organization itself wrote down.
     async fn who_left(&mut self, address: &str) -> Result<Option<Named<MembershipId>>> {
-        let left: Option<(Uuid, String)> = sqlx::query_as(
+        let left: Option<(Uuid, Called)> = sqlx::query_as(
             "SELECT id, name::text FROM memberships WHERE organization_id = $1
                 AND ended_at IS NOT NULL
                 AND address_key = lower($2 COLLATE \"C\")
@@ -924,7 +937,7 @@ impl Tx<InOrganization> {
         .bind(address)
         .fetch_optional(self.connection())
         .await?;
-        Ok(left.map(|(id, name)| Named {
+        Ok(left.map(|(id, Called(name))| Named {
             id: MembershipId::from_uuid(id),
             name,
         }))
@@ -1121,7 +1134,7 @@ impl Tx<InOrganization> {
         let used = Used {
             id: InvitationId::from_uuid(row.try_get("id")?),
             address: row.try_get("address")?,
-            name: row.try_get("name")?,
+            name: if_name_in(&row, "name")?,
             role: role_in(&row, "role")?,
             by_mail: row.try_get("by_mail")?,
             letter: row
@@ -1264,7 +1277,7 @@ fn failed_letter(row: &PgRow) -> Result<FailedLetter> {
         id: JobId::from_uuid(row.try_get("letter_id")?),
         invitation: InvitationId::from_uuid(row.try_get("id")?),
         address: row.try_get("address")?,
-        name: row.try_get("name")?,
+        name: if_name_in(row, "name")?,
         written_at: row.try_get("letter_created_at")?,
         sending: sending(row)?,
         again_at: next_at.filter(|_| given_up_at.is_none()),
@@ -1273,8 +1286,8 @@ fn failed_letter(row: &PgRow) -> Result<FailedLetter> {
 }
 
 fn read(row: &PgRow) -> Result<Invitation> {
-    let Json(groups): Json<Vec<(Uuid, String, String)>> = row.try_get("groups")?;
-    let group = |(id, name, title)| Mention {
+    let Json(groups): Json<Vec<(Uuid, String, Called)>> = row.try_get("groups")?;
+    let group = |(id, name, Called(title))| Mention {
         id: GroupId::from_uuid(id),
         name,
         title,
@@ -1290,7 +1303,7 @@ fn read(row: &PgRow) -> Result<Invitation> {
     Ok(Invitation {
         id: InvitationId::from_uuid(row.try_get("id")?),
         address: row.try_get("address")?,
-        name: row.try_get("name")?,
+        name: if_name_in(row, "name")?,
         role: role_in(row, "role")?,
         groups: groups.into_iter().map(group).collect(),
         made_by: made_by(row)?,
@@ -1470,7 +1483,8 @@ impl Tx<AsPerson> {
     async fn name(&mut self) -> Result<String> {
         let name = sqlx::query_scalar("SELECT name::text FROM people WHERE id = $1");
         let name = name.bind(self.person());
-        Ok(name.fetch_one(self.connection()).await?)
+        let Called(name) = name.fetch_one(self.connection()).await?;
+        Ok(name)
     }
 }
 
@@ -1499,9 +1513,11 @@ impl Tx<Joining> {
     async fn begin_again(&mut self, id: MembershipId, name: &str, used: &Used) -> Result<()> {
         let (organization, person) = self.both();
         sqlx::query(
+            // The two times are one: what is changed later is told from this by it.
             "UPDATE memberships SET ended_at = NULL, external_id = NULL, name = $4, address = $5,
-                version = version + 1, back_since = clock_timestamp(),
-                changed_at = clock_timestamp(), changed_by_membership = $6, changed_by_agent = $7
+                version = version + 1, back_since = clock.now, changed_at = clock.now,
+                changed_by_membership = $6, changed_by_agent = $7
+            FROM (SELECT clock_timestamp() AS now OFFSET 0) clock
             WHERE organization_id = $1 AND person_id = $2 AND id = $3",
         )
         .bind(organization)
@@ -2505,6 +2521,13 @@ mod tests {
         assert_eq!(is.roles, BTreeSet::from([Role::Helper]));
         assert_eq!((is.groups, is.external_id), (vec![], None));
         assert_eq!(is.address, "back@example.com");
+        // Whoever answers what they ask for goes by this: an admin's change is told from the return, however
+        // soon it comes.
+        let as_joined = format!(
+            "SELECT changed_at = back_since FROM memberships WHERE id = '{}'",
+            robin.membership
+        );
+        assert_eq!(fixture.database.value(&*as_joined).await, "true");
         let reported = store.departure(&operator, robin.membership, now()).await;
         let Ok(hallkeep_core::Reported::Of(report)) = reported else {
             panic!("{reported:?}");
@@ -2514,6 +2537,9 @@ mod tests {
         let wrote = is.changed.unwrap().by;
         assert!(matches!(wrote, hallkeep_core::Maker::Person(one) if one.id == other));
         assert_eq!(fixture.database.value(&*subject).await, known_as);
+        let change = store.change_person(&operator, robin.membership, None, &called);
+        change.await.unwrap();
+        assert_eq!(fixture.database.value(&*as_joined).await, "false");
         let access = "SELECT count(*) FROM access WHERE membership_id = ";
         let access = format!("{access}'{}'", robin.membership);
         assert_eq!(fixture.database.value(access).await, "0");

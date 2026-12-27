@@ -450,6 +450,10 @@ const HELD: &[(&str, Held)] = &[
     ("tries::put_right", Not("someone whose try was good")),
     ("tries::note_one", Not("the program itself")),
     ("manage::organizations", Not("the machine itself")),
+    (
+        "asking::with_verified",
+        Not("someone who may read who asks for access, or the program itself"),
+    ),
     ("signing::check_key_ring", Not("the program itself")),
     ("signing::issuers", Not("the program itself")),
     ("signing::signing_keys", Not("the program itself")),

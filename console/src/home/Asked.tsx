@@ -47,6 +47,12 @@ const WhyNot = ({
   );
 };
 
+/** What a name does not say of whoever has it. */
+const doubtsAbout = (person: AccessRequest["person"]): string[] => [
+  ...(person.address_is_verified ? [] : [words.notShown]),
+  ...(person.name_is_shared ? [words.sameName(person.name)] : []),
+];
+
 const One = ({
   of,
   answer,
@@ -66,6 +72,8 @@ const One = ({
     rules.load.value.second_step &&
     rules.load.value.methods.some((way) => way === "password" || way === "email_code");
   const { person, app } = of;
+  // The address goes with it: once it is answered, nothing else says which of two it was.
+  const who = `${person.name} (${person.address})`;
   const params = { request: of.id };
   const answered = (said: Answer["said"], outcome: string) => {
     onAnswer({ said, outcome, by: caller.name, at: new Date().toISOString() });
@@ -74,7 +82,7 @@ const One = ({
   const no = async (reason: string) => {
     const body = reason === "" ? {} : { reason };
     await api.post("/access-requests/{request}/decline", params, body);
-    answered("no", words.stays(person.name, app.title));
+    answered("no", words.stays(who, app.title));
   };
   return (
     <Request
@@ -82,10 +90,11 @@ const One = ({
         id: of.id,
         sentence: (
           <>
-            <Handle kind="person" id={person.id} name={person.name} /> {words.asks}{" "}
-            <Handle kind="app" id={app.id} name={app.title} />
+            <Handle kind="person" id={person.id} name={person.name} /> <bdi>({person.address})</bdi>{" "}
+            {words.asks} <Handle kind="app" id={app.id} name={app.title} />
           </>
         ),
+        doubts: doubtsAbout(person),
         consequence: of.why === null ? undefined : words.wrote(of.why),
         choice: {
           yes: {
@@ -93,18 +102,14 @@ const One = ({
             busyLabel: words.giving,
             action: async () => {
               await api.post("/access-requests/{request}/accept", params, {});
-              const opens = words.opens(person.name, app.title);
+              const opens = words.opens(who, app.title);
               answered("yes", asksMore ? `${opens} ${words.secondStep}` : opens);
             },
           },
           no: { label: words.no, busyLabel: words.sayingNo, action: () => setSaysNo(true) },
         },
         instead: saysNo ? (
-          <WhyNot
-            title={words.noTo(person.name, app.title)}
-            onSay={no}
-            onLeave={() => setSaysNo(false)}
-          />
+          <WhyNot title={words.noTo(who, app.title)} onSay={no} onLeave={() => setSaysNo(false)} />
         ) : undefined,
         answer,
       }}

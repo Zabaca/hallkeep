@@ -21,6 +21,7 @@ mod approvals;
 mod apps;
 mod asking;
 mod audit;
+mod called;
 #[cfg(test)]
 mod changes;
 mod codes;

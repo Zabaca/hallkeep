@@ -14,6 +14,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::access::role;
+use crate::called::name_in;
 use crate::departures::Done;
 use crate::error::{Error, Result, Taken};
 use crate::manage::{Judged, TakingAway};
@@ -353,7 +354,7 @@ impl Tx<InOrganization> {
         Ok(Some(Whom {
             name: Named {
                 id,
-                name: row.try_get("name")?,
+                name: name_in(&row, "name")?,
             },
             person: PersonId::from_uuid(row.try_get("person_id")?),
             held: held

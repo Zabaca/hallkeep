@@ -3,13 +3,12 @@
 
 use std::net::{IpAddr, Ipv4Addr};
 
-use hallkeep_core::{OWN_PATH, is_unseen, origin_of};
+use hallkeep_core::{NoTitle, OWN_PATH, TITLE_LENGTH, origin_of};
 use ipnet::IpNet;
 use url::{Host, Url};
 use uuid::Uuid;
 
 const NAME_LENGTH: usize = 63;
-const TITLE_LENGTH: usize = 200;
 const ADDRESS_LENGTH: usize = 2000;
 const LONGEST_HOST: usize = 259;
 /// A network that is wider than this is nearly everybody.
@@ -111,35 +110,34 @@ pub fn name(sent: &str) -> Read<String> {
     Ok(sent.to_owned())
 }
 
-/// Marks that turn the direction of writing, with which a title can look like another.
-fn turns(letter: char) -> bool {
-    matches!(letter, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-}
-
-/// What people read.
+/// What people read, as it is kept: `hallkeep_core::title` says what is left out of it.
 pub fn title(sent: &str) -> Read<String> {
-    if sent.chars().all(is_unseen) {
-        return wrong(
+    hallkeep_core::title(sent).or_else(|why| match why {
+        NoTitle::Nothing => wrong(
             "There is nothing in this that can be seen.",
             "Give what people should read, such as \"Grafana\".",
-        );
-    }
-    if sent.chars().count() > TITLE_LENGTH {
-        return wrong(
+        ),
+        NoTitle::TooLong => wrong(
             format!("This is longer than {TITLE_LENGTH} characters."),
             "Make it shorter.",
-        );
+        ),
+        NoTitle::Hidden => wrong(
+            "This has a line break in it, a mark that cannot be seen and turns the direction of writing, or a character that not every device can show.",
+            "Give one line of plain text. Letters that are read from right to left need no such mark.",
+        ),
+    })
+}
+
+/// What another system calls something. It is compared exactly, so nothing is left out of it: what would be
+/// is refused.
+pub fn outside_id(sent: &str) -> Read<String> {
+    if title(sent)? == sent {
+        return Ok(sent.to_owned());
     }
-    if sent
-        .chars()
-        .any(|letter| letter.is_control() || turns(letter))
-    {
-        return wrong(
-            "This has a line break or another character in it that cannot be seen.",
-            "Give one line of plain text.",
-        );
-    }
-    Ok(sent.to_owned())
+    wrong(
+        "This has something in it that cannot be seen, or a space too many.",
+        "Give it as the other system shows it.",
+    )
 }
 
 /// An email address, as Hallkeep writes it.
@@ -394,6 +392,11 @@ mod tests {
         assert_eq!(title("Künstler & Co"), Ok("Künstler & Co".to_owned()));
         for bad in ["", "  ", "a\nb", "a\0", "\u{202e}ikiw", &"ä".repeat(201)] {
             assert!(title(bad).is_err(), "{bad:?}");
+        }
+        assert_eq!(title(" Pay\u{200b}roll\u{200e}").as_deref(), Ok("Payroll"));
+        assert_eq!(outside_id("e-1042").as_deref(), Ok("e-1042"));
+        for other in ["e-1042\u{200b}", " e-1042", "e-\u{202e}1042", ""] {
+            assert!(outside_id(other).is_err(), "{other:?}");
         }
         for unseen in [
             "\u{200b}",

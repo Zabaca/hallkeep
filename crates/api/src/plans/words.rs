@@ -4,7 +4,7 @@
 use hallkeep_config::values::{NO_EVERYONE, means_everyone};
 use hallkeep_core::{
     About, Change, Does, Effect, Elsewhere, Kind, MOST_APP_ROLES, Misfit, People, PlanEntry,
-    PlanFault, Spot, Tells, There, is_unseen,
+    PlanFault, Spot, Tells, There, as_seen, is_unseen,
 };
 
 use crate::problem::{Code, Fault};
@@ -16,13 +16,17 @@ pub const NAMED: usize = 10;
 /// What others wrote, in quotes that it cannot get out of, and with nothing in it that a terminal takes
 /// for an order or that nobody sees.
 pub fn quoted(text: &str) -> String {
+    // A name that is kept has none but the joiners that it is written with.
+    let is_clean = as_seen(text) == text;
     let mut quoted = String::from("\"");
     for letter in text.chars() {
         match letter {
             '"' => quoted.push_str("\\\""),
             '\\' => quoted.push_str("\\\\"),
             ' ' => quoted.push(' '),
-            hidden if hidden.is_control() || is_unseen(hidden) => quoted.push('\u{fffd}'),
+            hidden if !is_clean && (hidden.is_control() || is_unseen(hidden)) => {
+                quoted.push('\u{fffd}')
+            }
             letter => quoted.push(letter),
         }
     }

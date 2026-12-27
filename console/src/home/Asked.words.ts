@@ -3,6 +3,8 @@ export const words = {
   agentsUnread: "What agents ask for could not be read.",
   accessUnread: "Who asks for access could not be read.",
   asks: "asks for access to",
+  notShown: "Nothing here shows that this address is theirs.",
+  sameName: (name: string) => `Somebody else here is called ${name} too.`,
   wrote: (why: string) => `They wrote: “${why}”`,
   yes: "Give access",
   giving: "Giving access",

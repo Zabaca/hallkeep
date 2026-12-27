@@ -62,9 +62,12 @@ test("somebody asks with one press, and an admin lets them in with one", async (
   await page.goto(await hallkeep.mailbox.console("robin@example.com"));
   await expect(title(page)).toHaveText("One request waits");
   await expect(page.getByText("They wrote: “For <b>June</b>”")).toBeVisible();
+  await expect(page.getByText(/Sam Ito \(sam@example\.com\) asks for access to .*Wiki/)).toBeVisible();
+  // The link of the invitation was passed on by hand.
+  await expect(page.getByText("Nothing here shows that this address is theirs.")).toBeVisible();
   await page.getByRole("button", { name: "Give access" }).focus();
   await page.keyboard.press("Enter");
-  const said = page.getByText("You said yes. Sam Ito can open Wiki.");
+  const said = page.getByText("You said yes. Sam Ito (sam@example.com) can open Wiki.");
   await expect(said).toBeVisible();
   await expect(said).toBeFocused();
   // What else is asked of whoever was let in.
@@ -151,7 +154,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       await expect(page.getByRole("alert")).toBeVisible();
       await held(page, "home-no-wrong", at, true);
       await page.getByRole("button", { name: "Give access" }).first().click();
-      await expect(page.getByText("You said yes. Tomas Lind can open Patient recall.")).toBeVisible();
+      await expect(page.getByText(/^You said yes\. Tomas Lind \(.+@.+\) can open Patient recall\./)).toBeVisible();
       await expect(title(page)).toHaveText("Five requests wait");
       await held(page, "home-answered", at, true);
       // Somebody else was sooner.

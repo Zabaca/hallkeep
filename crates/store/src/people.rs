@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use crate::Store;
 use crate::access::role;
+use crate::called::{Called, name_in};
 use crate::error::{Error, Result, Taken};
 use crate::invitations::To;
 use crate::keys::made_by;
@@ -103,15 +104,15 @@ macro_rules! select_members {
 
 fn read(row: &PgRow) -> Result<Member> {
     let roles: Vec<String> = row.try_get("roles")?;
-    let Json(groups): Json<Vec<(Uuid, String, String)>> = row.try_get("groups")?;
-    let group = |(id, name, title)| Mention {
+    let Json(groups): Json<Vec<(Uuid, String, Called)>> = row.try_get("groups")?;
+    let group = |(id, name, Called(title))| Mention {
         id: GroupId::from_uuid(id),
         name,
         title,
     };
     Ok(Member {
         id: MembershipId::from_uuid(row.try_get("id")?),
-        name: row.try_get("name")?,
+        name: name_in(row, "name")?,
         address: row.try_get("address")?,
         external_id: row.try_get("external_id")?,
         version: row.try_get("version")?,
@@ -483,7 +484,7 @@ impl Tx<System> {
                 organization: mention(row, ORGANIZATION, OrganizationId::from_uuid)?,
                 member: Named {
                     id: MembershipId::from_uuid(row.try_get("member_id")?),
-                    name: row.try_get("member_name")?,
+                    name: name_in(row, "member_name")?,
                 },
                 shows_it: row.try_get("shows_it")?,
                 has_left: row.try_get("has_left")?,
@@ -634,7 +635,7 @@ impl Tx<InOrganization> {
         let organization = mention(&organization, ORGANIZATION, OrganizationId::from_uuid)?;
         let (name, address_is_verified) = match actor {
             Actor::Person(id) => {
-                let (name, person, address): (String, Uuid, String) = sqlx::query_as(
+                let (Called(name), person, address): (Called, Uuid, String) = sqlx::query_as(
                     "SELECT name::text, person_id, address::text FROM memberships
                     WHERE organization_id = $1 AND id = $2",
                 )

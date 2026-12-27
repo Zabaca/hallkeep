@@ -4,7 +4,7 @@
 
 use hallkeep_cli::OrganizationToCreate;
 use hallkeep_core::{
-    Acting, Failure, NewLink, OrganizationId, SignIns, day_and_time, mail_address,
+    Acting, Failure, NewLink, OrganizationId, SignIns, day_and_time, mail_address, title,
 };
 use hallkeep_keys::{RandomToken, TokenKind};
 use hallkeep_signin::PublicAddress;
@@ -106,6 +106,8 @@ fn which(address: Option<&str>, owners: &[Owner]) -> String {
     )
 }
 
+const NO_TITLE: &str = "The title has to be 1 to 200 characters on one line, without a mark that turns the direction of writing or a character that not every device can show, and the short name 1 to 63 small letters, digits and hyphens, with no hyphen at either end. Give a short name with --name if none can be made of the title. Nothing was made. [value_wrong]";
+
 /// Makes another organization, with a link that makes whoever has it its first owner. Whether anybody
 /// signs in with the address already is not known here, so it is not said.
 pub async fn create_organization(
@@ -122,7 +124,7 @@ pub async fn create_organization(
     let token = RandomToken::new(TokenKind::Invitation)
         .map_err(|error| format!("{error} [{}]", error.code()))?;
     let wanted = NewOrganization {
-        title: new.title.trim().to_owned(),
+        title: title(&new.title).map_err(|_| NO_TITLE.to_owned())?,
         name: new.name.clone(),
         owner: owner.clone(),
     };
@@ -135,7 +137,7 @@ pub async fn create_organization(
     let made = store.create_organization(&by, &wanted, &link, OffsetDateTime::now_utc());
     let (organization, invitation) = made.await.map_err(|error| match Failure::from(error.clone()) {
         Failure::NameTaken => "There is an organization with this short name. Give another with --name. Nothing was made. [name_taken]".to_owned(),
-        Failure::Invalid(_) => "The title has to be 1 to 200 characters on one line, and the short name 1 to 63 small letters, digits and hyphens, with no hyphen at either end. Give a short name with --name if none can be made of the title. Nothing was made. [value_wrong]".to_owned(),
+        Failure::Invalid(_) => NO_TITLE.to_owned(),
         _ => coded(error),
     })?;
     let link = format!("{}/invitation/{}", installation.issuer, token.expose());
