@@ -21,6 +21,9 @@ export default defineConfig({
   timeout: containers ? 8 * 60_000 : 30_000,
   expect: { timeout: containers ? 20_000 : 5_000 },
   fullyParallel: true,
+  // Of the four cores of CI's machine. The default is two, which takes 18 percent longer; four saves
+  // another 7, but leaves nothing free for what a test waits for.
+  workers: ci ? 3 : undefined,
   forbidOnly: ci,
   retries: 0,
   reporter: ci ? [["list"], ["github"]] : "list",
