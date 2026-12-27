@@ -15,10 +15,10 @@ use hallkeep_core::{
 use serde::Deserialize;
 use time::OffsetDateTime;
 
-use crate::pages::day;
 use crate::problem::Problem;
 use crate::sign_in::Asked;
 use crate::steps::Posted;
+use crate::when::{When, day};
 use crate::{App, Storage};
 
 /// What the pages say of one app that somebody asked for, or can ask for.
@@ -26,10 +26,10 @@ pub struct Ask {
     /// What it was called when they asked, or is called where they are asking.
     pub title: String,
     pub state: AskedState,
-    /// The day on which they asked. Empty when they have not.
-    pub asked_on: String,
+    /// The day on which they asked, if they have.
+    pub asked_on: Option<When>,
     /// The day of the no, and its reason in somebody's own words.
-    pub no: Option<(String, Option<String>)>,
+    pub no: Option<(When, Option<String>)>,
     /// Whether they can ask now.
     pub may: bool,
     /// Whether it is only for the others that they wait for that they cannot.
@@ -52,7 +52,7 @@ impl Ask {
         let no = before.and_then(|one| one.no.as_ref());
         Self {
             title: before.map_or(title, |one| &one.title).to_owned(),
-            asked_on: before.map(|one| day(&one.asked_at)).unwrap_or_default(),
+            asked_on: before.map(|one| day(&one.asked_at)),
             no: no.map(|no| (day(&no.at), no.reason.clone())),
             may: state.is_open() && !most,
             waits_for_most: state.is_open() && most,

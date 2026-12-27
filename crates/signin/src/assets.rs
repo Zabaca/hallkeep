@@ -1,4 +1,4 @@
-//! The styles, fonts and the one script, built into the program. The colours, type and fonts are the
+//! The styles, fonts and scripts, built into the program. The colours, type and fonts are the
 //! console's own files (ADR 0008).
 
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -14,7 +14,7 @@ const CSS: &str = "text/css; charset=utf-8";
 const FONT: &str = "font/woff2";
 
 /// Folder, file, kind and content. The folders are those that the styles name the fonts by.
-const FILES: [(&str, &str, &str, &[u8]); 7] = [
+const FILES: [(&str, &str, &str, &[u8]); 9] = [
     (
         "styles",
         "tokens.css",
@@ -38,6 +38,18 @@ const FILES: [(&str, &str, &str, &[u8]); 7] = [
         "passkey.js",
         "text/javascript; charset=utf-8",
         include_bytes!("../assets/passkey.js"),
+    ),
+    (
+        "scripts",
+        "times.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../assets/times.js"),
+    ),
+    (
+        "scripts",
+        "copy.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../assets/copy.js"),
     ),
     (
         "fonts",

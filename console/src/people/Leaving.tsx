@@ -12,7 +12,7 @@ import "../kit/Waiting.css";
 import { byName } from "../lib/by-name.ts";
 import { leaveFor } from "../lib/leaving.ts";
 import { ProblemError } from "../lib/problem.ts";
-import { agentsOf, type Departure, keepOnly, useDeparture } from "./departure.ts";
+import { agentsOf, askersOf, type Departure, keepOnly, useDeparture } from "./departure.ts";
 import { words } from "./Leaving.words.ts";
 import { OnlyReport } from "./Left.tsx";
 import { unreadOf } from "./Left.words.ts";
@@ -103,6 +103,7 @@ const Question = ({ it, read, gone, report }: Asked & { report: Departure }) => 
   const groups = report.groups.map((group) => group.title);
   const roles = report.roles.filter((role) => role !== "member").map((role) => shared.roles[role]);
   const agents = agentsOf(report);
+  const asked = report.requests.length;
   const sent = report.invitations.length;
   const named = (inEffect: boolean) =>
     report.files.filter((file) => file.in_effect === inEffect).map((file) => file.file);
@@ -118,6 +119,7 @@ const Question = ({ it, read, gone, report }: Asked & { report: Departure }) => 
     text.signIns,
     ...(roles.length === 0 ? [] : [text.roles(shared.list(roles))]),
     ...(agents.length === 0 ? [] : [text.keys(shared.list(agents))]),
+    ...(asked === 0 ? [] : [text.requests(asked, shared.list(askersOf(report)))]),
     ...(sent === 0 ? [] : [text.invitations(sent)]),
   ];
 

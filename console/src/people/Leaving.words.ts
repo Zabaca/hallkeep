@@ -16,6 +16,10 @@ const them = {
     signIns: "Their sign-ins to apps, with what renews them.",
     roles: (roles: string) => `Their role ${roles} in Hallkeep.`,
     keys: (agents: string) => `Keys that they made stop working: those of ${agents}.`,
+    requests: (n: number, agents: string) =>
+      n === 1
+        ? `1 request of ${agents} that waits for a yes is over.`
+        : `${n} requests of ${agents} that wait for a yes are over.`,
     invitations: (n: number) =>
       n === 1
         ? "1 invitation they sent stops working until somebody sends it again."
@@ -56,6 +60,7 @@ const you: typeof them = {
     signIns: "Your sign-ins to apps, with what renews them.",
     roles: (roles) => `Your role ${roles} in Hallkeep.`,
     keys: (agents) => `Keys that you made stop working: those of ${agents}.`,
+    requests: (n, agents) => them.once.requests(n, agents),
     invitations: (n) =>
       n === 1
         ? "1 invitation you sent stops working until somebody sends it again."

@@ -12,6 +12,7 @@ export const words = {
     "oidc.tell_sign_out_address": "Where it is told that someone signed out",
     "oidc.pkce_required": "PKCE is needed",
     "oidc.groups_in_id_token": "Groups and roles, also in the ID token",
+    "oidc.profile_in_id_token": "Name and address, also in the ID token",
     "oidc.offline_access": "It may stay signed in (refresh tokens)",
     "oidc.outlasts_sign_out": "It stays signed in after signing out of Hallkeep",
   },
@@ -27,6 +28,8 @@ export const words = {
     "oidc.tell_sign_out_address": "Its settings call this back-channel logout.",
     "oidc.pkce_required": "Turn off only for an app that cannot do PKCE.",
     "oidc.groups_in_id_token": "Only for an app that looks for them there.",
+    "oidc.profile_in_id_token":
+      "Only for an app that looks for them there. Turned on or off, it counts from the next sign-in to the app: until then the app gets what it got before, also when it refreshes.",
     "oidc.offline_access": "So that it can work while nobody is there.",
     "oidc.outlasts_sign_out": "Only together with refresh tokens.",
     host: "Such as wiki.example.com. With another host everyone signs in anew.",

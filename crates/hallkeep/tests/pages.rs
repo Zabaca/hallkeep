@@ -69,6 +69,11 @@ async fn no_page_is_framed_kept_or_sent_on() {
         for inline in ["<style", "style=", "onclick", "<script>", "javascript:"] {
             assert!(!page.body.contains(inline), "{inline}");
         }
+        // A time is that of the reader wherever there is one.
+        if page.body.contains("<time") {
+            assert!(page.body.contains("/scripts/times.js\"></script>"));
+        }
+        assert!(!page.body.contains("&#60;time"), "{}", page.body);
     }
 }
 
@@ -522,6 +527,41 @@ async fn a_person_is_told_why_an_app_does_not_open() {
         "app_refused no_access true"
     );
 
+    // Loaded again, it is the same visit, with the same number and one entry. Another visit has its own.
+    let again = browser.get(&path).await;
+    assert!(again.body.contains(&number[..9]), "{}", again.body);
+    let entries = "SELECT count(organization_id) FROM audit_log WHERE kind = 'app_refused'";
+    assert_eq!(server.database.value(entries).await, "1");
+    let another = pending(&server, &mut browser, Some(payroll.clone())).await;
+    let another = browser.get(&format!("/no-access?request={another}")).await;
+    assert!(!another.body.contains(&number[..9]), "{}", another.body);
+    assert_eq!(server.database.value(entries).await, "2");
+    // What is wrong now is another thing, so it is written down.
+    let off = "UPDATE apps SET disabled_at = now()";
+    server.database.run(off).await;
+    assert!(browser.get(&path).await.body.contains(&number[..9]));
+    browser.get(&path).await;
+    assert_eq!(server.database.value(entries).await, "3");
+    // What is wrong again is written again, though it says the same as the first.
+    server
+        .database
+        .run("UPDATE apps SET disabled_at = NULL")
+        .await;
+    browser.get(&path).await;
+    browser.get(&path).await;
+    assert_eq!(server.database.value(entries).await, "4");
+    // So it is when the app was open to them in between.
+    let give = "INSERT INTO access (id, organization_id, app_id, membership_id)
+        SELECT gen_random_uuid(), m.organization_id, a.id, m.id FROM memberships m, apps a
+        WHERE a.title = 'Payroll'";
+    server.database.run(give).await;
+    let on = browser.get(&path).await.onward();
+    assert_eq!(on, format!("/continue?request={id}"));
+    server.database.run("DELETE FROM access").await;
+    browser.get(&path).await;
+    browser.get(&path).await;
+    assert_eq!(server.database.value(entries).await, "5");
+
     // Someone else can go on from here with the same request.
     let form = page.form_token();
     let mut guest = browser.clone();
@@ -545,6 +585,10 @@ fn seen(page: &Page, request: &str) -> String {
     if page.body.contains("name=\"form\"") {
         body = body.replace(&page.form_token(), "FORM");
     }
+    // When it was, to the minute, and the pages are looked at one after the other.
+    let mut parts = body.split("datetime=\"");
+    let first = parts.next().unwrap_or_default().to_owned();
+    body = parts.fold(first, |all, part| all + part.split_once('"').unwrap().1);
     if let Some((before, after)) = body.split_once("give them this number: ") {
         body = format!("{before}{}", &after[9..]);
     }
@@ -616,13 +660,20 @@ async fn whoever_asks_for_access_learns_nothing_of_why_they_were_turned_away() {
         assert!(page.body.contains("You asked for <b>Payroll</b> on "));
         assert!(!page.body.contains("Ask for access"));
         told.push(seen(&page, &id));
-        let reason = "SELECT string_agg(DISTINCT details ->> 'reason', ' ') FROM audit_log
-            WHERE kind = 'app_refused'";
-        assert_eq!(server.database.value(reason).await, why);
+        // One entry in each log for the whole visit.
+        let reason = "SELECT concat_ws(' ', string_agg(DISTINCT details ->> 'reason', ' '),
+                count(*) - count(DISTINCT concat('in ', organization_id)))
+            FROM audit_log WHERE kind = 'app_refused'";
+        assert_eq!(server.database.value(reason).await, format!("{why} 0"));
         // On the page of their apps, which has their organizations as well.
         let apps = browser.get("/apps").await.body;
         let (_, asks) = apps.split_once("<div class=\"stack\">").unwrap();
-        told.push(asks.split_once("</div>").unwrap().0.to_owned());
+        let asks = asks.split_once("</div>").unwrap().0;
+        told.push(asks.split_once("<time").unwrap().0.to_owned());
+        // Of oneself one is told there that one belongs to none any more, and by the other page nothing.
+        let nowhere = "You belong to no organization here any more";
+        assert_eq!(apps.contains(nowhere), why == "ended", "{why}: {apps}");
+        assert_eq!(apps.contains("Looking for another app?"), why != "ended");
         // Their line goes on with the name that they saw, also when a no lets them ask again.
         let later = "SET session_replication_role = replica;
             UPDATE apps SET title = 'Wages';
@@ -696,6 +747,51 @@ async fn the_page_about_no_access_decides_again() {
         .await;
     let page = browser.get(&path).await;
     assert!(page.body.contains("Payroll is turned off"));
+
+    // Whoever could open it and whoever could not read the same of one that is gone, and nothing of who
+    // removed it.
+    let gone =
+        "SET session_replication_role = replica; DELETE FROM app_organizations; DELETE FROM apps";
+    server.database.run(gone).await;
+    let page = browser.get(&path).await;
+    let says = "That worked. Payroll was removed, so it opens for nobody.</p>";
+    assert!(page.body.contains(says), "{}", page.body);
+    assert!(page.body.contains("Payroll is not here any more"));
+    assert!(!page.body.contains("turned") && !page.body.contains("Ask for access"));
+    let left = "UPDATE memberships SET ended_at = now()";
+    server.database.run(left).await;
+    let after = browser.get(&path).await;
+    assert_eq!(seen(&after, &id), seen(&page, &id));
+}
+
+/// A name from before there was a rule for them is shown without what nobody sees.
+#[tokio::test]
+async fn an_old_name_is_shown_without_its_marks() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let payroll = app(&server, "Payroll").await;
+    let marked = "SET session_replication_role = replica;
+        UPDATE people SET name = U&'\\202EkraP\\202C miK';
+        UPDATE organizations SET title = U&'North\\200Bwind';
+        UPDATE apps SET title = U&'Pay\\2066roll'";
+    server.database.run(marked).await;
+    let title = "Pay\u{2066}roll".to_owned();
+    let request = Mention { title, ..payroll };
+    let id = pending(&server, &mut browser, Some(request)).await;
+    for (path, says) in [
+        ("/apps".to_owned(), ["kraP miK", "Northwind"]),
+        (format!("/no-access?request={id}"), ["kraP miK", "Payroll"]),
+        ("/ways-in".to_owned(), ["Northwind", "Northwind"]),
+    ] {
+        let page = browser.get(&path).await;
+        assert!(
+            says.iter().all(|one| page.body.contains(one)),
+            "{path}: {}",
+            page.body
+        );
+        let marks = ['\u{202e}', '\u{202c}', '\u{200b}', '\u{2066}'];
+        assert!(!page.body.contains(marks), "{path}");
+    }
 }
 
 /// Names are shown as they are and are never markup.

@@ -7,12 +7,13 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use hallkeep_core::{
-    APPROVAL_LASTS, Acting, Actor, Agent, AgentId, AppId, Approval, ApprovalFailure,
-    ApprovalFilter, ApprovalId, ApprovalState, Approvals, Asked, Before, Came, Did, Event, Failure,
-    InvitedBy, KeyId, KeysOf, Known, KnownKind, LEADS, Listed, MOST_NAMED, MOST_WAIT,
-    MOST_WAIT_OF_AGENT, MembershipId, NAMES_TOLD, Named, NotAllowed, OrganizationId, OwnKey, Page,
-    Permission, PersonId, PlanId, Reach, Ref, Risk, Role, SessionId, Thing, Through, ToAsk, Yes,
-    judge_key, origins_in, signed_in_lately,
+    APPROVAL_LASTS, Acting, Actor, Agent, AgentFilter, AgentId, AgentListed, AppId, Approval,
+    ApprovalFailure, ApprovalFilter, ApprovalId, ApprovalState, Approvals, Asked, Before, ByName,
+    Came, Did, Event, Failure, InvitedBy, Key, KeyId, KeysOf, Known, KnownKind, LEADS, Listed,
+    MOST_NAMED, MOST_WAIT, MOST_WAIT_OF_AGENT, MembershipId, NAMES_TOLD, Named, NotAllowed,
+    OrganizationId, OwnKey, Page, Permission, PersonId, PlanId, Reach, Ref, RequestLeft, Risk,
+    Role, SessionId, Sorted, Thing, Through, ToAsk, Yes, judge_key, origins_in, signed_in_lately,
+    title_shown,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -21,6 +22,7 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::Store;
+use crate::called::{Called, as_they_joined, if_name_in, written};
 use crate::error::{Error, Result};
 use crate::manage::{each, id_and_name, listed, missing, role_in, rows_of};
 use crate::scope::{AsPerson, InOrganization, Tx};
@@ -56,6 +58,8 @@ pub(crate) struct Watched {
     did: Did,
     /// An app and a member who had a way into it that is taken with this.
     could: BTreeSet<(Uuid, Uuid)>,
+    /// Who had the address that they joined with until this change gave them another.
+    pub(crate) had_their_own: BTreeSet<Uuid>,
     allowed: Option<Allowed>,
 }
 
@@ -118,9 +122,10 @@ type CameRow = (
     Uuid,
     Uuid,
     String,
+    bool,
     OffsetDateTime,
     Option<String>,
-    Option<String>,
+    Option<Called>,
     Option<bool>,
     Vec<String>,
     Vec<Option<OffsetDateTime>>,
@@ -140,11 +145,11 @@ type RenamedRow = (
     Uuid,
     bool,
     String,
-    String,
-    String,
+    Called,
+    Called,
     OffsetDateTime,
     String,
-    Option<String>,
+    Option<Called>,
 );
 
 /// Something got another name or address.
@@ -654,6 +659,10 @@ impl Tx<InOrganization> {
         .fetch_one(self.connection())
         .await?;
         let losers: Vec<Json<Named<MembershipId>>> = row.try_get("losers")?;
+        let losers = losers.into_iter().map(|Json(loser)| Named {
+            name: title_shown(&loser.name),
+            ..loser
+        });
         let above: bool = row.try_get("above")?;
         let needs = if above { Role::Owner } else { did.needs() };
         let file = did.events.iter().find_map(|event| match event {
@@ -674,7 +683,7 @@ impl Tx<InOrganization> {
             events: shown.into_iter().cloned().collect(),
             elsewhere,
             lose: did.lose.len(),
-            losers: losers.into_iter().map(|Json(loser)| loser).collect(),
+            losers: losers.collect(),
             lately: did.lately,
             needs,
             known,
@@ -749,7 +758,7 @@ impl Tx<InOrganization> {
             all.not_known += usize::from(more.len() >= MOST_RENAMED);
             renamed.entry(id).or_default().extend(more);
         }
-        let rows: Vec<(Uuid, String, String)> = sqlx::query_as(
+        let rows: Vec<(Uuid, Called, String)> = sqlx::query_as(
             "SELECT id, title::text, '' FROM apps WHERE organization_id = $1 AND id = ANY($2)
             UNION ALL SELECT id, title::text, '' FROM groups
             WHERE organization_id = $1 AND id = ANY($2)
@@ -760,7 +769,9 @@ impl Tx<InOrganization> {
         .bind(&ids)
         .fetch_all(self.connection())
         .await?;
-        let rows = rows.into_iter().map(|(id, name, at)| (id, (name, at)));
+        let rows = rows
+            .into_iter()
+            .map(|(id, Called(name), at)| (id, (name, at)));
         let now: HashMap<Uuid, (String, String)> = rows.collect();
         let known = names.into_iter().map(|(kind, id, called)| {
             // What this very change removes is not there, and neither is what belongs to another
@@ -838,6 +849,7 @@ impl Tx<InOrganization> {
         // By an old count it would go through all that it found for each of them.
         self.loops(false).await?;
         let rows: Vec<CameRow> = sqlx::query_as(
+            concat!(
             "WITH joined AS (
                 SELECT DISTINCT ON (l.details #>> '{member,id}') l.details #>> '{member,id}' AS member,
                     l.details ->> 'invitation' AS invitation, l.at
@@ -866,7 +878,7 @@ impl Tx<InOrganization> {
             first_alike AS (
                 SELECT *, row_number() OVER (PARTITION BY member ORDER BY ended_at DESC, id) AS place
                 FROM alike)
-            SELECT m.id, m.person_id, m.address::text,
+            SELECT m.id, m.person_id, m.address::text, ", as_they_joined!(), ",
                 CASE WHEN m.last_ended_at IS NULL THEN m.created_at
                     ELSE greatest(j.at, m.last_ended_at) END,
                 i.actor, i.actor_name, i.handed,
@@ -877,7 +889,8 @@ impl Tx<InOrganization> {
             FROM memberships m
             LEFT JOIN joined j ON j.member = m.id::text
             LEFT JOIN invited i ON i.invitation = j.invitation
-            WHERE m.organization_id = $1 AND m.id = ANY($2)",
+            WHERE m.organization_id = $1 AND m.id = ANY($2)"
+            ),
         )
         .bind(self.organization())
         .bind(&people)
@@ -888,22 +901,28 @@ impl Tx<InOrganization> {
         self.loops(true).await?;
         let people = rows.iter().map(|row| PersonId::from_uuid(row.1)).collect();
         let shown = self.shown_addresses(&people).await?;
-        for (id, person, address, since, actor, by, handed, names, ended) in rows {
+        for (id, person, address, as_they_joined, since, actor, by, handed, names, ended) in rows {
             let theirs = shown.get(&PersonId::from_uuid(person));
-            let shown =
-                theirs.is_some_and(|all| all.iter().any(|one| one.eq_ignore_ascii_case(&address)));
+            // The address from before this change, as it stands beside the name. Of one that was changed here
+            // earlier it is not told: see `Asker::address_is_verified`.
+            let of_them = known.iter().find(|one| one.id == id);
+            let address = of_them.and_then(|one| one.at.first()).unwrap_or(&address);
+            let as_they_joined = as_they_joined || self.watched.had_their_own.contains(&id);
+            let shown = as_they_joined
+                && theirs
+                    .is_some_and(|all| all.iter().any(|one| one.eq_ignore_ascii_case(address)));
             let left = names.into_iter().zip(ended);
             let came = Came {
                 since,
                 invited: actor.map(|actor| InvitedBy {
-                    by,
+                    by: by.map(|Called(by)| by),
                     by_agent: actor == "agent",
                     handed: handed == Some(true),
                 }),
                 shown,
                 like_them: left
                     .map(|(was, until)| Before {
-                        was,
+                        was: title_shown(&was),
                         until,
                         by: None,
                         by_agent: false,
@@ -944,7 +963,7 @@ impl Tx<InOrganization> {
         .fetch_all(self.connection())
         .await?;
         let mut renamed: HashMap<Uuid, Vec<Renamed>> = HashMap::new();
-        for (id, of_role, field, from, to, at, actor, by) in rows {
+        for (id, of_role, field, Called(from), Called(to), at, actor, by) in rows {
             renamed.entry(id).or_default().push(Renamed {
                 of_role,
                 field,
@@ -952,7 +971,7 @@ impl Tx<InOrganization> {
                 before: Before {
                     was: from,
                     until: Some(at),
-                    by,
+                    by: by.map(|Called(by)| by),
                     by_agent: actor == "agent",
                 },
             });
@@ -1074,13 +1093,13 @@ fn read_approval(row: &PgRow) -> Result<Approval> {
     };
     let member = |id: &str, name: &str| -> Result<_> {
         let id: Option<Uuid> = row.try_get(id)?;
-        let name: Option<String> = row.try_get(name)?;
+        let name = if_name_in(row, name)?;
         let id = id.map(MembershipId::from_uuid);
         Ok(id.zip(name).map(|(id, name)| Named { id, name }))
     };
     // One that cannot be read keeps nobody from reading and answering the others.
     let Json(asked) = row.try_get::<Json<serde_json::Value>, _>("change")?;
-    let asked = serde_json::from_value(asked).unwrap_or_else(|error| {
+    let asked = serde_json::from_value(written(asked)).unwrap_or_else(|error| {
         tracing::warn!("what waits for approval was written by another version: {error}");
         Asked::unreadable()
     });
@@ -1274,9 +1293,27 @@ fn agent_of(by: &Acting) -> Result<(AgentId, KeyId)> {
     }
 }
 
+/// An agent as it is found, before its keys are looked up.
+struct AgentHere {
+    agent: Named<AgentId>,
+    role: Role,
+    ended_at: Option<OffsetDateTime>,
+}
+
 impl Tx<InOrganization> {
+    async fn with_keys(&mut self, here: AgentHere, keys: Vec<Key>) -> Result<Agent> {
+        let key = self.key_of_agent(here.agent.id, &keys).await?;
+        Ok(Agent {
+            agent: here.agent,
+            role: here.role,
+            ended_at: here.ended_at,
+            keys,
+            key,
+        })
+    }
+
     /// The agent with this id or, among those that have not ended, with this name.
-    async fn agent_here(&mut self, agent: &Ref<AgentId>) -> Result<Agent> {
+    async fn agent_here(&mut self, agent: &Ref<AgentId>) -> Result<AgentHere> {
         let (id, name) = id_and_name(agent, AgentId::as_uuid);
         let row = sqlx::query(
             "SELECT a.id, a.name::text, a.ended_at, r.key::text AS role FROM agents a
@@ -1289,15 +1326,46 @@ impl Tx<InOrganization> {
         .fetch_optional(self.connection())
         .await?;
         let row = row.ok_or(missing(Thing::Agent))?;
-        Ok(Agent {
+        Ok(AgentHere {
             agent: Named {
                 id: AgentId::from_uuid(row.try_get("id")?),
                 name: row.try_get("name")?,
             },
             role: role_in(&row, "role")?,
             ended_at: row.try_get("ended_at")?,
-            keys: Vec::new(),
         })
+    }
+
+    /// What waits and was asked for with a key that goes back to this person, and stops when they leave. As
+    /// with [`Tx::keys_lowered`], nothing here says whether they are disabled.
+    pub(crate) async fn requests_from(&mut self, id: MembershipId) -> Result<Vec<RequestLeft>> {
+        let rows = sqlx::query(
+            "SELECT p.id, p.created_at, a.id AS agent_id, a.name::text AS agent_name
+            FROM approvals p
+            JOIN keys k ON k.organization_id = p.organization_id AND k.id = p.key_id
+            JOIN agents a ON a.organization_id = k.organization_id AND a.id = k.agent_id
+            JOIN memberships m ON m.organization_id = k.organization_id AND m.id = $2
+            WHERE p.organization_id = $1 AND coalesce(k.made_by_membership, k.goes_back_to) = $2
+                AND p.answered_at IS NULL AND p.outdated_at IS NULL AND p.expires_at > clock_timestamp()
+                AND k.ended_at IS NULL AND k.expires_at > clock_timestamp() AND a.ended_at IS NULL
+                AND k.created_at > coalesce(m.last_ended_at, '-infinity')
+            ORDER BY p.id",
+        )
+        .bind(self.organization())
+        .bind(id.as_uuid())
+        .fetch_all(self.connection())
+        .await?;
+        let read = |row: &PgRow| {
+            Ok(RequestLeft {
+                id: ApprovalId::from_uuid(row.try_get("id")?),
+                agent: Named {
+                    id: AgentId::from_uuid(row.try_get("agent_id")?),
+                    name: row.try_get("agent_name")?,
+                },
+                asked_at: row.try_get("created_at")?,
+            })
+        };
+        rows.iter().map(read).collect()
     }
 
     /// The keys of an agent that work, and those that one of its keys made, whether that works or not,
@@ -1396,7 +1464,7 @@ impl Tx<AsPerson> {
     pub(crate) async fn own_places(
         &mut self,
     ) -> Result<Vec<(OrganizationId, MembershipId, String)>> {
-        let rows: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
+        let rows: Vec<(Uuid, Uuid, Called)> = sqlx::query_as(
             "SELECT m.organization_id, m.id, o.title::text FROM memberships m
             JOIN organizations o ON o.id = m.organization_id
             WHERE m.person_id = $1 AND m.ended_at IS NULL ORDER BY m.organization_id",
@@ -1404,7 +1472,7 @@ impl Tx<AsPerson> {
         .bind(self.person())
         .fetch_all(self.connection())
         .await?;
-        let place = |(organization, membership, title)| {
+        let place = |(organization, membership, Called(title))| {
             let organization = OrganizationId::from_uuid(organization);
             (organization, MembershipId::from_uuid(membership), title)
         };
@@ -1470,12 +1538,27 @@ impl Approvals for Store {
         .await
     }
 
+    async fn agents(
+        &self,
+        by: &Acting,
+        filter: &AgentFilter,
+        page: &Page<ByName>,
+        now: OffsetDateTime,
+    ) -> Result<Sorted<AgentListed>> {
+        self.read(by, |mut tx| async move {
+            let agents = tx.agents(filter, page, now).await?;
+            Ok((tx, agents))
+        })
+        .await
+    }
+
     async fn agent(&self, by: &Acting, agent: &Ref<AgentId>, now: OffsetDateTime) -> Result<Agent> {
         self.read(by, |mut tx| async move {
             let agent = tx.agent_here(agent).await?;
             let keys = tx.keys_from(agent.agent.id, now).await?;
             let keys = tx.keys_by_id(&each(&keys, |(id, ..)| *id)).await?;
-            Ok((tx, Agent { keys, ..agent }))
+            let agent = tx.with_keys(agent, keys).await?;
+            Ok((tx, agent))
         })
         .await
     }
@@ -1496,6 +1579,7 @@ impl Approvals for Store {
             // As they are before they end, for whoever wants to know what it was.
             let ids = each(&keys, |(id, ..)| *id);
             let were = tx.keys_by_id(&ids).await?;
+            let agent = tx.with_keys(agent, were).await?;
             for (key, of, _) in keys {
                 tx.mark_key_ended(key, now).await?;
                 // The agent's own go without a word of their own.
@@ -1521,7 +1605,6 @@ impl Approvals for Store {
             }
             let ended = Agent {
                 ended_at: Some(agent.ended_at.unwrap_or(now)),
-                keys: were,
                 ..agent
             };
             Ok((tx, ended, Ended::no_access()))

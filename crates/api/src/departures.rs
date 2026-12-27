@@ -72,9 +72,11 @@ pub struct DepartureShown {
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, required = true, format = DateTime, example = "2027-01-10T14:08:11Z")]
     tokens_until: Option<OffsetDateTime>,
-    /// The keys that they made, or that were made with one of those, and that work no more. What waits for a yes and was
-    /// asked for with one of them is over, and is not listed here.
+    /// The keys that they made, or that were made with one of those, and that work no more.
     keys: Vec<KeyLeft>,
+    /// What was asked for with those keys and still waited for a yes. It is over, and nothing of it was done.
+    /// In a report from before Hallkeep kept these there are none.
+    requests: Vec<RequestLeftShown>,
     /// Whether the key that you ask with is one of them. It is known also when `unread` has `keys`.
     #[schema(example = false)]
     stops_your_key: bool,
@@ -250,6 +252,19 @@ pub struct KeyLeft {
     is_yours: bool,
 }
 
+/// What an agent asked for and nobody has answered.
+#[derive(Serialize, ToSchema)]
+#[schema(as = RequestLeft)]
+pub struct RequestLeftShown {
+    /// With it "GET .../approvals/{approval}" says what it was, for about a week.
+    #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
+    id: Uuid,
+    agent: Who,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime, example = "2027-01-10T09:30:00Z")]
+    asked_at: OffsetDateTime,
+}
+
 /// An invitation that does nothing until it is sent again.
 #[derive(Serialize, ToSchema)]
 #[schema(as = InvitationLeft)]
@@ -273,6 +288,7 @@ pub enum PartShown {
     /// What became of their sign-ins to each app whose state is `unknown`, or in the time since.
     SignIns,
     Keys,
+    Requests,
     Invitations,
     /// Whom every file names: see `files_unknown`.
     Files,
@@ -285,6 +301,7 @@ impl From<Part> for PartShown {
             Part::Access => Self::Access,
             Part::SignIns => Self::SignIns,
             Part::Keys => Self::Keys,
+            Part::Requests => Self::Requests,
             Part::Invitations => Self::Invitations,
             Part::Files => Self::Files,
         }
@@ -321,6 +338,7 @@ impl DepartureShown {
             agent: Who::of(key.agent, AgentId::as_uuid),
             is_yours: with == Some(key.id),
         };
+        let requests = departure.requests.into_iter();
         let groups = departure.groups.into_iter();
         let invitations = departure.invitations.into_iter();
         Self {
@@ -342,6 +360,13 @@ impl DepartureShown {
                 .collect(),
             apps: departure.apps.into_iter().map(AppLeftShown::from).collect(),
             keys: departure.keys.into_iter().map(key).collect(),
+            requests: requests
+                .map(|one| RequestLeftShown {
+                    id: one.id.as_uuid(),
+                    agent: Who::of(one.agent, AgentId::as_uuid),
+                    asked_at: one.asked_at,
+                })
+                .collect(),
             stops_your_key: departure.stops_asking_key,
             invitations: invitations
                 .map(|one| InvitationLeftShown {
