@@ -23,7 +23,7 @@
       },
       "where": {
         "text": "Admin console, Security, Authentication, SSO with third party IdP, Add OIDC profile. Save it, give Hallkeep the redirect URI it shows, then assign the profile to organizational units or groups.",
-        "address": "https://admin.google.com/"
+        "address": "https://admin.google.com/ac/security/sso"
       },
       "settings": [
         { "field": "Client ID", "value": "{client_id}" },
@@ -46,7 +46,7 @@
       "attributes": [],
       "where": {
         "text": "Admin console, Security, Authentication, SSO with third party IdP, Add SAML profile. Copy the Entity ID and ACS URL from its SP details.",
-        "address": "https://admin.google.com/"
+        "address": "https://admin.google.com/ac/security/sso"
       },
       "settings": [
         { "field": "IDP entity ID", "value": "{saml_issuer}" },

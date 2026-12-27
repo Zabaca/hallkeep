@@ -21,8 +21,7 @@
         { "name": "lastName", "value": "last_name", "required": false }
       ],
       "where": {
-        "text": "Settings > Administration > Security, under Authentication methods, Configure next to SAML & SCIM. Then add your email domain and prove it with a TXT record.",
-        "address": "https://linear.app/"
+        "text": "Settings > Administration > Security, under Authentication methods, Configure next to SAML & SCIM. Then add your email domain and prove it with a TXT record."
       },
       "settings": [
         { "field": "Metadata URL", "value": "{saml_metadata_address}", "note": "The XML itself can be pasted instead." }

@@ -27,8 +27,7 @@
         { "name": "profilePhoto", "value": "picture", "required": false }
       ],
       "where": {
-        "text": "Settings, Identity (Business) or the organization's General tab (Enterprise). Verify a domain, then turn on Enable SAML SSO.",
-        "address": "https://www.notion.com/"
+        "text": "Settings, Identity (Business) or the organization's General tab (Enterprise). Verify a domain, then turn on Enable SAML SSO."
       },
       "settings": [
         { "field": "IdP metadata URL", "value": "{saml_metadata_address}" }

@@ -53,7 +53,7 @@
     {
       "type": "front_check",
       "hallkeep": "ready",
-      "why": "It keeps strangers away from Jellyfin, which still asks for its own login. Apps on phones and televisions cannot sign in to Hallkeep, so they do not get through.",
+      "why": "It keeps strangers away from Jellyfin, which still asks for its own login. A program with no browser, such as an app on a television, cannot sign in at the front check.",
       "host": "{app_host}",
       "from": ["front-check"]
     }

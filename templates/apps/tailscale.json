@@ -27,7 +27,7 @@
       },
       "where": {
         "text": "Sign up with OIDC, on the sign-up page or in the admin console. Do the WebFinger setting first.",
-        "address": "https://login.tailscale.com/"
+        "address": "https://login.tailscale.com/start/oidc"
       },
       "settings": [
         {
@@ -35,7 +35,7 @@
           "value": "{issuer}",
           "note": "Serve at https://{email_domain}/.well-known/webfinger a JSON answer with subject acct: and the address, and one link with rel http://openid.net/specs/connect/1.0/issuer and this as its href."
         },
-        { "field": "Email address", "value": "admin@{email_domain}", "note": "The administrator's own address, at the domain that serves WebFinger." },
+        { "field": "Email address", "value": "Your own address at {email_domain}", "note": "The domain has to be the one that serves WebFinger." },
         { "field": "Client ID", "value": "{client_id}" },
         { "field": "Client secret", "value": "{client_secret}" }
       ],

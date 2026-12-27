@@ -30,8 +30,7 @@
         { "name": "urn:oid:2.5.4.42", "value": "first_name", "required": false }
       ],
       "where": {
-        "text": "Admin Center, Security and Trust, Single Sign-On.",
-        "address": "https://zoom.us/"
+        "text": "Admin Center, Security and Trust, Single Sign-On."
       },
       "settings": [
         { "field": "Issuer (IDP Entity ID)", "value": "{saml_issuer}" },

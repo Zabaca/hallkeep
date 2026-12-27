@@ -21,8 +21,7 @@
         { "name": "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/surname", "value": "last_name", "required": false }
       ],
       "where": {
-        "text": "Atlassian Administration > Security > User security > Identity providers, your directory, Set up SAML single sign-on. Then copy the two service provider addresses back, and turn on Enforce single sign-on in an authentication policy.",
-        "address": "https://admin.atlassian.com/"
+        "text": "Atlassian Administration > Security > User security > Identity providers, your directory, Set up SAML single sign-on. Then copy the two service provider addresses back, and turn on Enforce single sign-on in an authentication policy."
       },
       "settings": [
         { "field": "Identity provider Entity ID", "value": "{saml_issuer}" },

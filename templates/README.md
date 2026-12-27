@@ -22,5 +22,6 @@ In a value, `{name}` is a blank of the file or one of Hallkeep's own: `{issuer}`
 - **Invent nothing.** Every path, name and label comes from the product's own documentation or source, with its address in `sources`. What you did not find goes into `unknown`, with where you looked. A wrong redirect address costs somebody an hour, a missing one a minute.
 - **Nothing is taken from another login server's** documentation or code, and there are no logos or pictures.
 - Write settings in the product's words, and the rest in ours ([`CONTEXT.md`](../CONTEXT.md)).
+- Before `ready`, find out where the product reads the address. Hallkeep's ID token holds none unless the product asks for it by name (the parameter `claims`); userinfo does. When that is not to be found, say so in `unknown`.
 
 `scripts/test-templates` checks every file, without the network, and is part of `scripts/check`. `scripts/template-links` asks whether the sources are still there; it runs every week, and by hand.

@@ -19,8 +19,7 @@
       "name_id": { "value": "The person's email address, the same as their HubSpot user's." },
       "attributes": [],
       "where": {
-        "text": "As a super admin: the settings icon, Security, the Login tab, Single sign-on, Configure.",
-        "address": "https://app.hubspot.com/"
+        "text": "As a super admin: the settings icon, Security, the Login tab, Single sign-on, Configure."
       },
       "settings": [
         { "field": "Identity Provider Identifier or Issuer URL", "value": "{saml_issuer}" },

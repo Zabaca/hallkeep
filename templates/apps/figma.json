@@ -25,8 +25,7 @@
         { "name": "title", "value": "title", "required": false }
       ],
       "where": {
-        "text": "Admin in the file browser, then Settings, and SAML SSO under Log in and provisioning. Choose Other as the identity provider. Register each of your email domains first.",
-        "address": "https://www.figma.com/"
+        "text": "Admin in the file browser, then Settings, and SAML SSO under Log in and provisioning. Choose Other as the identity provider. Register each of your email domains first."
       },
       "settings": [
         { "field": "IdP Entity ID", "value": "{saml_issuer}" },
