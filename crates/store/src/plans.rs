@@ -50,11 +50,14 @@ impl Plans for Store {
         let (mut effort, _waits) = Effort::within(WORKS_LONGEST);
         let made = apart(move || {
             let mut planned = work_out(&rows.read()?, &wanted, now, &mut effort)?;
-            planned.tells.names = match names {
+            planned.tells.names = match &names {
                 None => NamesThen::New,
-                Some(names) if names == planned.named => NamesThen::Same,
+                Some(names) if *names == planned.named => NamesThen::Same,
                 Some(_) => NamesThen::Others,
             };
+            // Those who are named beside them.
+            let mut named = planned.named;
+            named.retain(|one| !names.as_ref().is_some_and(|names| names.contains(one)));
             let plan = Plan {
                 id: PlanId::new(),
                 file: wanted.file.clone(),
@@ -64,7 +67,7 @@ impl Plans for Store {
                 applied_at: None,
             };
             let (wanted, tells) = (json(&wanted)?, json(&plan.tells)?);
-            Ok((plan, planned.seen, planned.named, wanted, tells))
+            Ok((plan, planned.seen, named, wanted, tells))
         });
         let (plan, seen, named, wanted, tells) = &made.await?;
         self.read(by, |mut tx| async move {
@@ -155,6 +158,10 @@ impl Plans for Store {
         if matches!(tells, Err(Error::Reference)) {
             tells = self.do_plan(by, permission, takes_away, &work).await;
         }
+        // One statement or all of them: another try would take as long, and a part of it does not.
+        if tells == Err(Error::TooLong) || tells == Err(PlanFailure::TooLong.into()) {
+            return Err(plan.tells.took_too_long().into());
+        }
         Ok(Plan {
             tells: tells?,
             applied_at: Some(now),
@@ -178,6 +185,11 @@ type Seen = BTreeMap<String, String>;
 /// How long one file is worked on. While it is applied, everyone who changes something in the
 /// organization waits for that.
 const WORKS_LONGEST: Duration = Duration::from_secs(4);
+
+/// How many ways in to apps one statement takes away. Each can end the sign-ins of someone to every app
+/// there is, so a thousand at once ran into the limit on a statement, however often they were tried. What
+/// limits them all together is how long a plan may take.
+const WAYS_AT_ONCE: usize = 100;
 
 /// How many bytes the plans of one person or agent take while they wait to be applied. The oldest make
 /// room.
@@ -426,7 +438,7 @@ impl<'a> Work<'a> {
         if self.judged.taking().is_none() {
             return Err(PlanFailure::Changed(Vec::new()).into());
         }
-        for some in ways.chunks(ROWS_AT_ONCE) {
+        for some in ways.chunks(WAYS_AT_ONCE) {
             let ended = tx.take_ways(some).await?;
             self.ended.push(ended.ok_or(Error::Reference)?);
         }
@@ -885,11 +897,10 @@ impl Tx<InOrganization> {
         let named: Vec<Uuid> = named.iter().map(|one| one.as_uuid()).collect();
         sqlx::query(
             "INSERT INTO named_in_plans AS p (organization_id, file, membership_id, planned_at)
-            SELECT $1, $2, id, $4 FROM unnest($3::uuid[]) AS named (id)
-            WHERE (EXISTS (SELECT FROM known_files WHERE organization_id = $1 AND file = $2)
+            SELECT $1, $2, id, $4 FROM memberships
+            WHERE organization_id = $1 AND id = ANY ($3)
+                AND (EXISTS (SELECT FROM known_files WHERE organization_id = $1 AND file = $2)
                     OR EXISTS (SELECT FROM managed WHERE organization_id = $1 AND file = $2))
-                AND NOT EXISTS (SELECT FROM named_in_files
-                    WHERE organization_id = $1 AND file = $2 AND membership_id = id)
             ORDER BY id
             ON CONFLICT (organization_id, file, membership_id) DO UPDATE
                 SET planned_at = greatest(p.planned_at, excluded.planned_at)",
@@ -921,7 +932,13 @@ impl Tx<InOrganization> {
     /// Whom this file names now that it is applied, and nobody else whom it named before.
     async fn save_named(&mut self, file: &str, named: &BTreeSet<MembershipId>) -> Result<()> {
         self.forget_planned(file).await?;
-        let named: Vec<Uuid> = named.iter().map(|one| one.as_uuid()).collect();
+        // What changes is found here and not by the database, which compares each with each when it has not
+        // counted its rows yet.
+        let before = self.names_in(file).await?.unwrap_or_default();
+        let only = |these: &BTreeSet<MembershipId>, those| -> Vec<Uuid> {
+            these.difference(those).map(|one| one.as_uuid()).collect()
+        };
+        let (gone, new) = (only(&before, named), only(named, &before));
         sqlx::query(
             "INSERT INTO known_files (organization_id, file) VALUES ($1, $2) ON CONFLICT DO NOTHING",
         )
@@ -931,20 +948,21 @@ impl Tx<InOrganization> {
         .await?;
         sqlx::query(
             "DELETE FROM named_in_files WHERE organization_id = $1 AND file = $2
-                AND membership_id <> ALL ($3)",
+                AND membership_id = ANY ($3)",
         )
         .bind(self.organization())
         .bind(file)
-        .bind(&named)
+        .bind(&gone)
         .execute(self.connection())
         .await?;
         sqlx::query(
             "INSERT INTO named_in_files (organization_id, file, membership_id)
-            SELECT $1, $2, id FROM unnest($3::uuid[]) AS named (id) ON CONFLICT DO NOTHING",
+            SELECT $1, $2, id FROM memberships WHERE organization_id = $1 AND id = ANY ($3)
+            ON CONFLICT DO NOTHING",
         )
         .bind(self.organization())
         .bind(file)
-        .bind(&named)
+        .bind(&new)
         .execute(self.connection())
         .await?;
         Ok(())

@@ -1957,6 +1957,56 @@ mod tests {
         }
     }
 
+    /// That an app was queued counts for that transaction and not for the next on the same connection.
+    #[tokio::test]
+    async fn what_ends_is_queued_once_in_a_transaction_and_again_in_the_next() {
+        let fixture = Fixture::create().await;
+        let a = &fixture.a;
+        let own = crate::scope::InOrganization::from(a.organization);
+        let mut tx = fixture.store.begin(own).await.unwrap();
+        for one in [&a.member, &a.shared] {
+            let way = Gives::GroupMember(a.group, one.membership);
+            let _ = tx.end_what_rests_on(way).await.unwrap();
+        }
+        let queued = "SELECT count(*) FROM jobs WHERE kind = 'end_sign_ins_to_app'";
+        let queued: i64 = sqlx::query_scalar(queued)
+            .fetch_one(tx.connection())
+            .await
+            .unwrap();
+        assert_eq!(queued, 1);
+        let known = "SELECT coalesce(current_setting('hallkeep.queued', true), '')";
+        let mut now_known = Vec::new();
+        for end in ["SAVEPOINT here", "COMMIT"] {
+            tx.connection().execute(end).await.unwrap();
+            let known = sqlx::query_scalar(known).fetch_one(tx.connection());
+            let known: String = known.await.unwrap();
+            now_known.push(known.trim().to_owned());
+        }
+        assert_eq!(now_known, [a.app.to_string(), String::new()]);
+    }
+
+    /// Whoever leaves while something else ends what they had waits for that, and then leaves.
+    #[tokio::test]
+    async fn somebody_leaves_while_their_access_is_taken() {
+        let fixture = Fixture::create().await;
+        let (a, me) = (&fixture.a, &fixture.a.member);
+        let mut takes = fixture.database.superuser().await;
+        let take = format!(
+            "BEGIN; UPDATE admissions SET ended_at = now() - interval '1 minute'
+            WHERE membership_id = '{}' AND ended_at IS NULL",
+            me.membership
+        );
+        takes.execute(AssertSqlSafe(take)).await.unwrap();
+        let by = acting(a);
+        let leaves = end_membership(&fixture.store, &by, me.membership);
+        let taken = async {
+            fixture.database.until_one_waits().await;
+            takes.execute("COMMIT").await.unwrap();
+        };
+        let (left, ()) = tokio::join!(leaves, taken);
+        assert_eq!(left, Ok(()));
+    }
+
     /// Only the functions of migration 0009 go by this name, and it opens nothing more than they need.
     #[tokio::test]
     async fn the_scope_that_ends_sign_ins_may_do_no_more_than_that() {

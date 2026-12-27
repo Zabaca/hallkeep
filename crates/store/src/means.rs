@@ -1341,10 +1341,10 @@ impl Tx<AsPerson> {
             None => None,
         };
         let were_open: Vec<bool> = sqlx::query_scalar(
-            "UPDATE sessions SET revoked_at = $3 WHERE id IN (
+            "UPDATE sessions SET revoked_at = $3 WHERE id = ANY (ARRAY(
                 SELECT id FROM sessions
                 WHERE person_id = $1 AND revoked_at IS NULL AND id IS DISTINCT FROM $2
-                ORDER BY id FOR UPDATE)
+                ORDER BY id FOR UPDATE))
             RETURNING expires_at > $3",
         )
         .bind(self.person())

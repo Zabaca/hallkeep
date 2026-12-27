@@ -69,6 +69,18 @@ impl Limits {
         lock: Duration::from_secs(60),
         statement: Duration::from_secs(60),
     };
+
+    /// For the transaction from here on. Nobody waits for a lock for longer than until then.
+    fn sql(self, until: Instant) -> String {
+        let left = until.saturating_duration_since(Instant::now());
+        // Nothing would mean no limit.
+        let lock = left.clamp(Duration::from_millis(100), self.lock);
+        let statement = self.statement.as_millis();
+        format!(
+            "{}; SET LOCAL statement_timeout = {statement}",
+            limits(lock, IDLE)
+        )
+    }
 }
 
 /// How long a plan goes on while someone waits for it who takes something away...
@@ -161,6 +173,26 @@ impl System {
         }
     }
 
+    /// Whether who is found in it has shown a secret that is theirs: a session, a token, a key or a link.
+    /// Whoever is found by an address that somebody typed has shown nothing yet, and anybody can name an app.
+    fn finds_by_a_secret(self) -> bool {
+        match self {
+            Self::Setup
+            | Self::FindSession
+            | Self::FindToken
+            | Self::FindKey
+            | Self::FindInvitation => true,
+            Self::Operator
+            | Self::FindApp
+            | Self::FindPerson
+            | Self::SignIn
+            | Self::Signing
+            | Self::Jobs
+            | Self::Tries
+            | Self::Upkeep => false,
+        }
+    }
+
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Setup => "setup",
@@ -207,6 +239,12 @@ pub(crate) struct Settings {
 }
 
 impl Settings {
+    /// Without a session or a token there is no person, and the look goes on as one with the id zero.
+    fn names_someone(&self) -> bool {
+        let ids = [self.organization, self.person];
+        ids.iter().flatten().any(|id| !id.is_nil())
+    }
+
     /// Statements that hold until the transaction ends. A UUID and a name from [`System`] cannot
     /// hold a quote.
     pub(crate) fn sql(self) -> String {
@@ -275,6 +313,8 @@ pub struct Tx<S> {
     pub(crate) word: Word,
     /// As in [`Store`].
     pub(crate) sends_mail: bool,
+    /// Where it is not known yet who asks: in what they are being looked for, and until when they wait.
+    unknown: Option<(System, Instant)>,
     /// What a plan did so far. It is written down in the end: see [`Tx::record`].
     pub(crate) entries: Vec<(Actor, Event)>,
 }
@@ -326,6 +366,7 @@ impl<S> Tx<S> {
             inner: self.inner,
             scope: Anywhere,
             open: self.open,
+            unknown: self.unknown,
             by: self.by,
             word: self.word,
             sends_mail: self.sends_mail,
@@ -335,11 +376,22 @@ impl<S> Tx<S> {
 
     pub(crate) async fn enter<N: Copy + Into<Settings>>(mut self, scope: N) -> Result<Tx<N>> {
         let settings: Settings = scope.into();
-        self.inner.execute(AssertSqlSafe(settings.sql())).await?;
+        let mut sql = settings.sql();
+        if let Some((found_in, until)) = self.unknown {
+            if let Some(system) = settings.system {
+                self.unknown = Some((system, until));
+            } else if found_in.finds_by_a_secret() && settings.names_someone() {
+                // From here on they have the time that anybody has who is known.
+                self.unknown = None;
+                sql = format!("{}; {sql}", Limits::USUAL.sql(until));
+            }
+        }
+        self.inner.execute(AssertSqlSafe(sql)).await?;
         Ok(Tx {
             inner: self.inner,
             scope,
             open: self.open,
+            unknown: self.unknown,
             by: self.by,
             word: self.word,
             sends_mail: self.sends_mail,
@@ -750,6 +802,12 @@ impl Store {
         W: Fn(Tx<S>) -> F,
         F: Future<Output = Result<(Tx<E>, T)>>,
     {
+        // Somebody unknown has little time for a statement, and a slow moment takes that up as well. So
+        // it is tried once more, while most connections are free: what always takes too long would hold one
+        // for twice as long. Whoever turns out to be known on the way has the usual time from there, which
+        // is over once and not twice, since nobody waits for longer.
+        let settings: Settings = scope.into();
+        let mut may_take_long_once = self.limits_for(&settings) == Limits::STRANGER;
         loop {
             let attempt = async {
                 let tx = self.begin_by(deadline, mode, scope).await?;
@@ -759,7 +817,14 @@ impl Store {
             };
             let result = attempt.await;
             let over = Instant::now() >= deadline || !goes_on();
-            if !matches!(result, Err(Error::Unavailable)) || over {
+            let again = match result {
+                Err(Error::Unavailable) => true,
+                Err(Error::TooLong) => {
+                    std::mem::take(&mut may_take_long_once) && self.has_most_connections_free()
+                }
+                _ => false,
+            };
+            if !again || over {
                 return result;
             }
             sleep(Duration::from_millis(100)).await;
@@ -772,6 +837,19 @@ impl Store {
         self.begin_by(deadline, Mode::Changes, scope).await
     }
 
+    fn has_most_connections_free(&self) -> bool {
+        let open = self.open.load(Ordering::Relaxed);
+        open.saturating_mul(2) < self.pool.options().get_max_connections()
+    }
+
+    fn limits_for(&self, settings: &Settings) -> Limits {
+        let is_unknown = settings.system.is_some_and(System::is_for_strangers);
+        match self.limits {
+            Limits::USUAL if is_unknown => Limits::STRANGER,
+            limits => limits,
+        }
+    }
+
     async fn begin_by<S: Copy + Into<Settings>>(
         &self,
         deadline: Instant,
@@ -781,20 +859,13 @@ impl Store {
         #[cfg(any(test, feature = "testing"))]
         self.begun.fetch_add(1, Ordering::Relaxed);
         let settings: Settings = scope.into();
-        let is_unknown = settings.system.is_some_and(System::is_for_strangers);
-        let limits = match self.limits {
-            Limits::USUAL if is_unknown => Limits::STRANGER,
-            limits => limits,
-        };
-        let left = deadline.saturating_duration_since(Instant::now());
-        // Nothing would mean no limit.
-        let lock_wait = left.clamp(Duration::from_millis(100), limits.lock);
+        let limits = self.limits_for(&settings);
+        let unknown = settings.system.filter(|_| limits == Limits::STRANGER);
         let statement = format!(
-            "{}; {}; {}; SET LOCAL statement_timeout = {}; {}",
+            "{}; {}; {}; {}",
             mode.begin(),
             self.role.set_local(),
-            self::limits(lock_wait, IDLE),
-            limits.statement.as_millis(),
+            limits.sql(deadline),
             settings.sql()
         );
         let begun = timeout_at(deadline, self.pool.begin_with(AssertSqlSafe(statement))).await;
@@ -814,6 +885,7 @@ impl Store {
             inner,
             scope,
             open: Open::new(&self.open),
+            unknown: unknown.map(|system| (system, deadline)),
             by: None,
             word: Word::default(),
             sends_mail: self.sends_mail,
@@ -1376,6 +1448,63 @@ mod tests {
         }
     }
 
+    /// Whoever has shown a secret has the usual time. With one that nobody has, by an address that somebody
+    /// typed, or at an app that anybody can name, it stays short.
+    #[tokio::test]
+    async fn whoever_turns_out_to_be_known_has_the_usual_time() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let nobody = PersonId::from_uuid(Uuid::nil());
+        let sql =
+            "SELECT current_setting('lock_timeout') || ' ' || current_setting('statement_timeout')";
+        for system in System::ALL {
+            let short = match system {
+                System::FindApp | System::FindPerson | System::SignIn | System::Tries => "1s 2s",
+                _ => "4s 15s",
+            };
+            let without = match system {
+                System::Operator | System::Signing | System::Jobs | System::Upkeep => "4s 15s",
+                _ => "1s 2s",
+            };
+            for (person, expected) in [(a.member.person, short), (nobody, without)] {
+                let limits = store.system(*system, |tx| async move {
+                    let mut tx = tx.as_person(person).await?;
+                    let limits: String = sqlx::query_scalar(sql).fetch_one(tx.connection()).await?;
+                    Ok((tx, limits))
+                });
+                assert_eq!(limits.await.as_deref(), Ok(expected), "{system:?}");
+            }
+        }
+        // A front check begins with the app, and finds the person by their cookie after that.
+        let limits = store.system(System::FindApp, |tx| async move {
+            let tx = tx.enter(System::FindToken).await?.anywhere();
+            let mut tx = tx.in_organization(a.organization).await?;
+            let limits: String = sqlx::query_scalar(sql).fetch_one(tx.connection()).await?;
+            Ok((tx, limits))
+        });
+        assert_eq!(limits.await.as_deref(), Ok("4s 15s"));
+    }
+
+    /// A few that always take too long would hold twice as many connections otherwise.
+    #[tokio::test]
+    async fn what_took_too_long_is_not_tried_again_while_half_of_the_connections_are_taken() {
+        let fixture = Fixture::create().await;
+        let store = &fixture.store;
+        let half = store.pool.options().get_max_connections().div_ceil(2);
+        let mut taken = Vec::new();
+        for _ in 0..half {
+            taken.push(store.begin(System::Jobs).await.unwrap());
+        }
+        let runs = &AtomicU32::new(0);
+        let slow = store.system(System::FindApp, |mut tx| async move {
+            runs.fetch_add(1, SeqCst);
+            let slow = "SET LOCAL statement_timeout = 50; SELECT pg_sleep(600)";
+            tx.connection().execute(slow).await?;
+            Ok((tx, ()))
+        });
+        assert_eq!((slow.await, runs.load(SeqCst)), (Err(Error::TooLong), 1));
+    }
+
     #[tokio::test]
     async fn a_query_that_goes_on_is_ended_and_not_tried_again() {
         let fixture = Fixture::create().await;
@@ -1394,6 +1523,24 @@ mod tests {
             })
             .await;
         assert_eq!((result, runs.load(SeqCst)), (Err(Error::TooLong), 1));
+    }
+
+    /// A slow moment does not turn a visitor away, and a slow question does not hold a connection for
+    /// long either.
+    #[tokio::test]
+    async fn what_a_stranger_can_cause_is_tried_once_more_when_it_took_too_long() {
+        let fixture = Fixture::create().await;
+        for (slow, came, tries) in [(1, Ok(()), 2), (9, Err(Error::TooLong), 2)] {
+            let runs = &AtomicU32::new(0);
+            let result = fixture.store.system(System::FindApp, |mut tx| async move {
+                if runs.fetch_add(1, SeqCst) < slow {
+                    let slow = "SET LOCAL statement_timeout = 50; SELECT pg_sleep(600)";
+                    tx.connection().execute(slow).await?;
+                }
+                Ok((tx, ()))
+            });
+            assert_eq!((result.await, runs.load(SeqCst)), (came, tries));
+        }
     }
 
     /// Something else holds the name for longer than the caller is to wait.

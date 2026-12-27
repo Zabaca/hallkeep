@@ -78,6 +78,10 @@ CREATE TABLE told_to_read (
     organization_id uuid PRIMARY KEY REFERENCES organizations
 );
 
+-- A file names thousands of people at once. A foreign key would look up each of them, and as long as Postgres
+-- has not counted the members it can read all of them for each. So whoever writes here takes the people from
+-- the members of the organization, and nobody ever takes a member out of there.
+
 -- The files of which a plan was applied, and whom that named. The next plan of a file is refused when one of
 -- them has left.
 CREATE TABLE known_files (
@@ -90,8 +94,7 @@ CREATE TABLE named_in_files (
     file text NOT NULL,
     membership_id uuid NOT NULL,
     PRIMARY KEY (organization_id, file, membership_id),
-    FOREIGN KEY (organization_id, file) REFERENCES known_files ON DELETE CASCADE,
-    FOREIGN KEY (organization_id, membership_id) REFERENCES memberships (organization_id, id)
+    FOREIGN KEY (organization_id, file) REFERENCES known_files ON DELETE CASCADE
 );
 CREATE INDEX named_in_files_of_membership ON named_in_files (organization_id, membership_id);
 
@@ -102,8 +105,7 @@ CREATE TABLE named_in_plans (
     file text NOT NULL CHECK (length(file) BETWEEN 1 AND 200),
     membership_id uuid NOT NULL,
     planned_at timestamptz NOT NULL,
-    PRIMARY KEY (organization_id, file, membership_id),
-    FOREIGN KEY (organization_id, membership_id) REFERENCES memberships (organization_id, id)
+    PRIMARY KEY (organization_id, file, membership_id)
 );
 CREATE INDEX named_in_plans_of_membership ON named_in_plans (organization_id, membership_id);
 
@@ -257,8 +259,6 @@ ALTER TABLE jobs ADD COLUMN membership_id uuid, ADD COLUMN began_at timestamptz;
 CREATE INDEX jobs_telling_of ON jobs (membership_id)
     WHERE done_at IS NULL AND kind = 'tell_signed_out';
 
-CREATE INDEX admissions_ended_of_member ON admissions (membership_id) WHERE ended_at IS NOT NULL;
-
 -- Why a place was silent the last time.
 ALTER TABLE silent_lines ADD COLUMN why text;
 
@@ -406,16 +406,12 @@ BEGIN
             AND j.kind = 'tell_signed_out' AND s.membership_id = member AND s.created_at <= began_by
     ), unwritten AS MATERIALIZED (
         -- One of each admission, however many sign-ins there are.
-        SELECT DISTINCT a.app_id FROM (
-            SELECT * FROM hallkeep.admissions
-                WHERE organization_id = own AND membership_id = member AND ended_at IS NULL
-            UNION ALL SELECT * FROM hallkeep.admissions
-                WHERE organization_id = own AND membership_id = member AND ended_at IS NOT NULL) a
+        SELECT DISTINCT a.app_id FROM hallkeep.admissions a
         CROSS JOIN LATERAL (
             SELECT FROM hallkeep.app_sessions s
             WHERE s.admission_id = a.id AND s.ended_at IS NULL AND s.created_at <= began_by
             LIMIT 1) s
-        WHERE a.created_at <= began_by
+        WHERE a.organization_id = own AND a.membership_id = member AND a.created_at <= began_by
     ), all_of_them AS (
         SELECT w.app_id, max(w.last_error) AS last_error,
             (array_agg(w.called) FILTER (WHERE w.called IS NOT NULL))[1] AS called
