@@ -39,7 +39,7 @@ To measure the same: `scripts/large make` (about four minutes, 5 GB on disk, a c
 
 | What | How it is with 40,000 people | Why, as far as it is known |
 |---|---|---|
-| Whom a second step for all touches | over 40,000 statements, and stopped at 5 s: **nobody can turn it on in a large organization** | `what_members_have` goes through the members in a loop and takes each one's scope, since passkeys and passwords are behind the wall of the person |
+| ~~Whom a second step for all touches~~ | **Mended** (PR 121): 0.4 to 0.9 s, in one statement. It was stopped at 5 s, and nobody could turn it on | `what_members_have` went through the members in a loop, each in their own scope |
 | The log's first page when Postgres has no statistics yet | stopped at 1 s | it expects 62 entries of the organization, so it collects all 670,000 and sorts them, and does not go along `audit_log_pages` |
 | The whole organization for a file, without statistics | stopped at 1 s | it expects one person, so it puts the roles of all together again for each of them (`PEOPLE` in `plans/setup.rs`, the join with `GROUP BY`) |
 | The sweep of the log | 12 to 60 s with nothing to do, and once it gave up with old statistics | 13 statements in a transaction of its own for each of 5,000 organizations, whether it has something to remove or not |
