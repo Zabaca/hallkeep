@@ -1080,6 +1080,14 @@ async fn whom_it_is_about_is_told_by_their_address() {
     let asked = place.ask(Method::PATCH, &path, Some(changed), &agent).await;
     let says = asked.body["approval"]["says"].to_string();
     assert!(says.contains(theirs), "{says}");
+    // When an agent asks for another address, what is said is of the one from before, and not of the new one.
+    for address in ["someone@example.net", "elsewhere@example.org"] {
+        put("address = 'kim.park@example.com', changed_at = NULL").await;
+        let changed = json!({ "address": address });
+        let asked = place.ask(Method::PATCH, &path, Some(changed), &agent).await;
+        let says = asked.body["approval"]["says"].to_string();
+        assert!(says.contains(address) && !says.contains(theirs), "{says}");
+    }
     put("address = 'elsewhere@example.org', back_since = changed_at").await;
     let says = ask().await.body["approval"]["says"].to_string();
     assert!(!says.contains(theirs), "{says}");

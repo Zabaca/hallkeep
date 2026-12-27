@@ -57,6 +57,8 @@ pub(crate) struct Watched {
     did: Did,
     /// An app and a member who had a way into it that is taken with this.
     could: BTreeSet<(Uuid, Uuid)>,
+    /// Who had the address that they joined with until this change gave them another.
+    pub(crate) had_their_own: BTreeSet<Uuid>,
     allowed: Option<Allowed>,
 }
 
@@ -895,10 +897,14 @@ impl Tx<InOrganization> {
         let shown = self.shown_addresses(&people).await?;
         for (id, person, address, as_they_joined, since, actor, by, handed, names, ended) in rows {
             let theirs = shown.get(&PersonId::from_uuid(person));
-            // Of one that was changed here it is not told: see `Asker::address_is_verified`.
+            // The address from before this change, as it stands beside the name. Of one that was changed here
+            // earlier it is not told: see `Asker::address_is_verified`.
+            let of_them = known.iter().find(|one| one.id == id);
+            let address = of_them.and_then(|one| one.at.first()).unwrap_or(&address);
+            let as_they_joined = as_they_joined || self.watched.had_their_own.contains(&id);
             let shown = as_they_joined
                 && theirs
-                    .is_some_and(|all| all.iter().any(|one| one.eq_ignore_ascii_case(&address)));
+                    .is_some_and(|all| all.iter().any(|one| one.eq_ignore_ascii_case(address)));
             let left = names.into_iter().zip(ended);
             let came = Came {
                 since,

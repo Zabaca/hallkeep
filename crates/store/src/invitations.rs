@@ -188,6 +188,18 @@ impl Invitations for Store {
             if changes.is_empty() {
                 return Ok((tx, was));
             }
+            let as_they_joined: bool = sqlx::query_scalar(concat!(
+                "SELECT ",
+                crate::called::as_they_joined!(),
+                " FROM memberships m WHERE m.organization_id = $1 AND m.id = $2"
+            ))
+            .bind(tx.organization())
+            .bind(id.as_uuid())
+            .fetch_one(tx.connection())
+            .await?;
+            if as_they_joined {
+                tx.watched.had_their_own.insert(id.as_uuid());
+            }
             let (person, agent) = match by.actor() {
                 Actor::Person(id) => (Some(id.as_uuid()), None),
                 Actor::Agent(id) => (None, Some(id.as_uuid())),
