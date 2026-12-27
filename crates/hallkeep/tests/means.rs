@@ -918,7 +918,8 @@ async fn a_password_is_offered_again_only_where_it_is_enough() {
         VALUES (gen_random_uuid(), md5('kim')::uuid, 'totp', '\\x00', now())";
     let no_password =
         "DELETE FROM second_steps; DELETE FROM passwords WHERE person_id = md5('kim')::uuid";
-    let asks = "Payroll asks for a passkey, and you have none yet";
+    let asks = "Payroll asks for a passkey, and you have none yet. You can make one now, and then you may be asked to \
+        sign in once more.";
     for (rules, sql, is_main, is_other, says) in [
         (ONE_STEP, "SELECT 1", BY_PASSWORD, vec![BY_CODE], ONCE_MORE),
         ("{}", with_step, BY_PASSWORD, vec![], ONCE_MORE),
@@ -1146,6 +1147,121 @@ async fn whoever_has_no_passkey_is_offered_what_gets_them_to_a_change() {
         page.body
     );
     assert!(!page.body.contains(NOT_ENOUGH_HERE), "{}", page.body);
+
+    // Somebody else presses the button here, where nothing but that change was asked for. It was not theirs, so
+    // they begin at the sign-in page, and end where whoever signs in there does.
+    let form = page.form_token();
+    let to = kim
+        .submit("/sign-out", format!("form={form}"))
+        .await
+        .onward();
+    assert_eq!(to, "/sign-in?signed-out");
+    let page = kim.get(&to).await;
+    assert!(
+        page.body.contains("You are signed out of Hallkeep."),
+        "{}",
+        page.body
+    );
+    assert!(!page.body.contains("Kim"), "{}", page.body);
+    assert!(
+        page.body
+            .contains(&format!("href=\"{ISSUER}/sign-in/password\">{BY_PASSWORD}")),
+        "{}",
+        page.body
+    );
+    assert_eq!(password(&mut kim, ROBIN, PASSWORD).await.onward(), "/");
+}
+
+/// Which organization a sign-in is for, and what that one asks for, decide what the main button is for somebody
+/// who has no passkey and whose password is not enough.
+#[tokio::test]
+async fn the_main_button_goes_by_the_organization_that_asks() {
+    const GO: &str = "/console/_sign-in";
+    const DIGITS: &str = "Type the digits of your app";
+    let place = Place::with_a_password().await;
+    place.kim().await;
+    let app = place.payroll().await;
+    let mut kim = place.server.browser();
+    password(&mut kim, KIM, PASSWORD).await.onward();
+    let to = asks_for_a_code(&mut kim, KIM).await;
+    let digits = digits_in(&place.letter(KIM, 0).await);
+    kim.fill_in(&to, &[("code", &digits)]).await.onward();
+    // Both were shown, so by the code they are in where that is enough.
+    let main_at = async |from: &str| {
+        let mut kim = kim.clone();
+        let to = kim.get(from).await.onward();
+        let page = kim.get(&to).await;
+        let (_, after) = page.body.split_once("class=\"b yes").unwrap();
+        let (main, _) = after.split_once("</a>").unwrap();
+        let (_, words) = main.split_once('>').unwrap();
+        (words.to_owned(), page.body)
+    };
+    let shows = |what: &str| {
+        format!(
+            "DELETE FROM session_proofs WHERE method <> '{what}' AND person_id = md5('kim')::uuid"
+        )
+    };
+
+    // One organization lets them in, and the other wants a passkey. What is said is of the other, whichever of
+    // the two comes first.
+    place
+        .run(&format!(
+            "INSERT INTO organizations (id, name, title) VALUES
+                ('00000000-0000-7000-8000-000000000001', 'lakeside-vet', 'Lakeside Vet'),
+                ('ffffffff-ffff-7fff-bfff-ffffffffffff', 'harbor', 'Harbor Books');
+            INSERT INTO memberships (id, organization_id, person_id, name, address)
+                SELECT gen_random_uuid(), id, md5('kim')::uuid, 'Kim Aziz', '{KIM}' FROM organizations
+                WHERE name <> 'northwind-dental'"
+        ))
+        .await;
+    let by_code = r#"{"methods":["email_code"],"second_step":false}"#;
+    for wants in ["lakeside-vet", "harbor"] {
+        place.rules(by_code).await;
+        place
+            .run(&format!(
+                r#"UPDATE organizations SET rules = '{{"methods":["passkey"]}}' WHERE name = '{wants}'"#
+            ))
+            .await;
+        assert_eq!(place.inside(&mut kim.clone()).await, "in");
+        let (main, body) = main_at(GO).await;
+        assert_eq!(main, "Make a passkey", "{wants}: {body}");
+        assert!(
+            body.contains("You can make one now, and then it opens."),
+            "{body}"
+        );
+    }
+
+    // An app that opens through either of two is for both, until one is chosen.
+    place
+        .run(
+            "INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                SELECT a.organization_id, a.id, o.id FROM apps a, organizations o WHERE o.name = 'harbor';
+            INSERT INTO access (id, organization_id, app_id, membership_id)
+                SELECT gen_random_uuid(), m.organization_id, a.id, m.id
+                FROM memberships m JOIN organizations o ON o.id = m.organization_id, apps a
+                WHERE o.name = 'harbor'",
+        )
+        .await;
+    place.rules(ONE_STEP).await;
+    let (main, body) = main_at(&app).await;
+    assert_eq!(main, BY_PASSWORD, "{body}");
+
+    // They have a second step, showed a code alone, and a password is not taken: what is missing are the digits,
+    // and not the code once more. The app opens through one organization again.
+    place
+        .run("DELETE FROM access USING organizations o WHERE organization_id = o.id AND name = 'harbor'")
+        .await;
+    let step = "INSERT INTO second_steps (id, person_id, kind, sealed, confirmed_at)
+        VALUES (gen_random_uuid(), md5('kim')::uuid, 'totp', '\\x00', now())";
+    place.run(step).await;
+    place.run(&shows("email_code")).await;
+    place
+        .rules(r#"{"methods":["email_code"],"second_step":true}"#)
+        .await;
+    for from in [GO, &app] {
+        let (main, body) = main_at(from).await;
+        assert_eq!(main, DIGITS, "{from}: {body}");
+    }
 }
 
 /// Whoever sits down at a machine that was left open makes themselves no way in: both buttons for whoever has no

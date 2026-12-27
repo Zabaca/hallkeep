@@ -123,7 +123,7 @@ pub use access::{
     AccessRows, AccessStorage, AppRow, AppSessionRows, Choice, Decision, FullySignedIn, Granted,
     MembershipRow, Missing, OrganizationRow, Place, Reason, Refused, SignInTells, StillThere,
     ThereRows, Tried, decide_access, decide_again, decide_fully_signed_in, decide_inside,
-    decide_trying, decide_while_there, judge_opening,
+    decide_inside_each, decide_trying, decide_while_there, judge_opening,
 };
 pub use audit::{
     Actor, Change, CodesGone, Entry, EntryActor, EntryFilter, Event, Named, RequestFault, ToldApp,

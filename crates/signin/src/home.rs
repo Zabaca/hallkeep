@@ -9,7 +9,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
     Decision, Home, JustShown, Missing, Next, OrganizationId, OwnMeans, PendingRequest, PersonId,
     Proven, Reason, Refused, Role, Session, SetUp, Show, SignedInBy, Takes, Try, decide_access,
-    decide_inside, recovered_lately,
+    decide_inside_each, recovered_lately,
 };
 use hallkeep_keys::new_reference;
 use serde::Deserialize;
@@ -24,9 +24,6 @@ use crate::sign_in::{Asked, Own, onward};
 use crate::site::{Here, secret_value};
 use crate::steps::{Answer, Posted, Sent, Step, go};
 use crate::{App, Storage};
-
-/// How many of a person's organizations are asked whether they let them in, on the first page.
-const MOST_ASKED: usize = 20;
 
 /// The console for whoever does something in it, and everyone else's own apps.
 pub async fn front<S: Storage>(
@@ -97,12 +94,11 @@ impl<S: Storage> App<S> {
     async fn before_the_console(&self, session: &Session) -> Result<Option<&'static str>, Problem> {
         let means = self.storage.own_means(session.person).await;
         let means = means.map_err(Problem::stored::<S>)?;
+        let (person, now) = (session.person, OffsetDateTime::now_utc());
+        let decided = decide_inside_each(&self.storage, person, session.id, now).await;
         let mut first = None;
-        for row in means.belongs_to.iter().take(MOST_ASKED) {
-            let (organization, now) = (row.organization, OffsetDateTime::now_utc());
-            let (person, id) = (session.person, session.id);
-            let decided = decide_inside(&self.storage, person, organization, id, now).await;
-            match decided.map_err(Problem::stored::<S>)? {
+        for (organization, decided) in decided.map_err(Problem::stored::<S>)? {
+            match decided {
                 Ok(_) => return Ok(None),
                 Err(refused) => {
                     if let Reason::ProofMissing(missing) = &refused.reason {
@@ -171,7 +167,7 @@ impl<S: Storage> App<S> {
         let Some(request) = request else {
             return Ok(None);
         };
-        let asking = self.asking(session, means, asked, request).await?;
+        let asking = self.asking(session, asked, request).await?;
         let belongs_to = means.belongs_to.iter();
         let there = belongs_to.filter(|row| asking.iter().any(|(of, _)| *of == row.organization));
         let ways = there
@@ -210,7 +206,6 @@ impl<S: Storage> App<S> {
     async fn asking(
         &self,
         session: &Session,
-        means: &OwnMeans,
         asked: &Asked,
         request: &PendingRequest,
     ) -> Result<Vec<(OrganizationId, Missing)>, Problem> {
@@ -238,14 +233,9 @@ impl<S: Storage> App<S> {
             });
         }
         let (mut asking, mut lets_in) = (Vec::new(), Vec::new());
-        for (n, row) in means.belongs_to.iter().enumerate() {
-            let organization = row.organization;
-            if n >= MOST_ASKED {
-                lets_in.push(anew(organization));
-                continue;
-            }
-            let decided = decide_inside(&self.storage, person, organization, id, now).await;
-            match decided.map_err(Problem::stored::<S>)? {
+        let decided = decide_inside_each(&self.storage, person, id, now).await;
+        for (organization, decided) in decided.map_err(Problem::stored::<S>)? {
+            match decided {
                 Err(Refused {
                     reason: Reason::ProofMissing(missing),
                     ..
@@ -521,10 +511,19 @@ pub async fn passkey_finish<S: Storage>(
     Ok(go(&to, whole.map(|(_, cookie)| cookie)))
 }
 
+/// What a page says of what is missing.
+pub struct Words {
+    /// What is asked for.
+    pub asks: &'static str,
+    /// Whether they are told that they can make or set it now, and that it is enough then.
+    pub is_made_now: bool,
+    /// What the button says.
+    pub button: &'static str,
+}
+
 impl NoAccess {
-    /// What the page says of what is missing, and what the button says.
-    pub fn words(next: &Next) -> (&'static str, &'static str) {
-        match *next {
+    pub fn words(next: &Next) -> Words {
+        let (asks, button) = match *next {
             Next::Show(Show::Passkey) => ("a sign-in with your passkey", "Use your passkey"),
             Next::Show(Show::Password) => ("your password as well", "Type your password"),
             Next::Show(Show::EmailCode) => {
@@ -532,21 +531,26 @@ impl NoAccess {
             }
             Next::Show(Show::SecondStep) => ("your second step", "Type the digits of your app"),
             Next::SetUp(SetUp::Passkey) => (
-                "a passkey, and you have none yet. You can make one now, and then it opens",
+                "a passkey, and you have none yet. You can make one now",
                 "Make a passkey",
             ),
             Next::SetUp(SetUp::Password) => (
-                "a password, and you have none yet. You can set one now, and then it opens",
+                "a password, and you have none yet. You can set one now",
                 "Set a password",
             ),
             Next::SetUp(SetUp::SecondStep) => (
-                "a second step beside your sign-in, and you have none yet. You can set one up now, and then it opens",
+                "a second step beside your sign-in, and you have none yet. You can set one up now",
                 "Set up a second step",
             ),
             Next::SetUp(SetUp::Address) => (
                 "an address that is shown to be yours, and none is yet. You can have a code sent to it now",
                 "Show that it is yours",
             ),
+        };
+        Words {
+            asks,
+            is_made_now: matches!(next, Next::SetUp(what) if *what != SetUp::Address),
+            button,
         }
     }
 }

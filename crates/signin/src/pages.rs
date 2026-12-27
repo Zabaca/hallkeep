@@ -214,7 +214,7 @@ impl SignInPage {
         let to = |path: &str| format!("{}{}", self.frame.issuer, self.asked.at(path));
         match &self.instead {
             Some((Next::Show(Show::Passkey), _)) => None,
-            Some((next, address)) => Some((NoAccess::words(next).1, address.clone())),
+            Some((next, address)) => Some((NoAccess::words(next).button, address.clone())),
             None if self.has_passkey => None,
             None if self.takes_password => Some((BY_PASSWORD, to("/sign-in/password"))),
             None if self.takes_code => Some((BY_CODE, to("/sign-in/code"))),
