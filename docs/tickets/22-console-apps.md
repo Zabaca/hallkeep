@@ -42,7 +42,6 @@ Browser tests: add Grafana, copy, try, give access, sign in to the real one from
 - A new secret, a new proxy key, turning off and removing each say first who loses what, other organizations' people included. A secret is called saved only when somebody pressed "I have saved it" in this browser: one that was made and not saved, also when the answer was lost, is called lost, and another is offered. Turning off and removing are at the end of Advanced. A row of the list says something only when the app does not work, nobody can use it, or it is off.
 - *Copy as:* the commands and the part of a configuration file, with the app's roles, who was given which, and all of its front check. The file planned again changes nothing.
 - A wrong secret has the button for a new one where it is said. An app that cannot keep a secret is said to be possible, with the command, under "It asks for more addresses".
-- *Whether an app works* is read from `sign_ins`, and nothing is made of the log any more. An app that worked and stopped says so at its top, with why. Changed since anybody of the organization got in, and nobody lately, are said quietly; three sign-ins that nothing came of are said with "Why?" and the way to try it. A list row says "Does not work" only of an app that once did.
 - Every setting of an app and of its front check is under Advanced. Roles inside an app and offers to other organizations are not set here: the page says that they are there and which command changes them.
 
 **What a person reads and presses** from "Add an app" to "It works", with an app that comes back to `/login/generic_oauth`: nine presses in the console, before and after, and two fields typed. Words on the panel at each step, before the second round of changes and after it:
@@ -60,7 +59,8 @@ The counts of after were taken before the last changes, which add the allowed ad
 
 **The API does not say yet, so the page works it out or leaves it out**
 
-- *An address that is not shown to be theirs* is to be said on the console's home with a button to `/ways-in`. It comes by itself after ticket 12, whose page that is. A person's own log is in no route.
+- *Whether Hallkeep sends mail.* Without it `/ways-in` says that no code can be sent, and the console cannot say so before the button is pressed.
+- *A person's own log:* it is in no route.
 - *What an app would be told,* other than as the page of the test sign-in.
 - *An agent's change that waits:* there is no route for it yet, so nothing is shown. Its line belongs at the top of the app's page.
 
@@ -72,6 +72,8 @@ The counts of after were taken before the last changes, which add the allowed ad
 - Apps of other organizations that are open to this one are not in the list.
 
 **Touched outside.** `audit/Reference.tsx`: a button from a number to why it stopped. `log/Sentence.tsx`: "gave yourself access". `save/SavingForm.tsx`: "Cancel" for a new thing. `app/Lines.tsx`: what a screen reader hears for a line's button. `Dockerfile` and `.dockerignore`: the console's build reads `docs/front-check`. `tests/browser`: `app.ts` can be set up from pasted values; `held()` taken out of `pictures()`; `console.spec.ts` opens Advanced, where the fields that it saves now are; `playwright.config.ts` and `scripts/test-containers` run the Grafana test; `app.ts` can ignore who is sent back to it.
+
+**The console's home, for an address that is not shown to be theirs** (what ticket 12 left to this one): it says that no app is told it yet, with a button to `/ways-in`, until it is (`home/Home.tsx`, `console-home.spec.ts`). `api/organization.ts` says whether it is, and the sample of the parts page with it.
 
 **Home, beside something open** (found while 23 was built): what happened was dropped as soon as anything was opened. Wide, it is now the list on the left, as in every other area (`home/Home.tsx`, `console-home.spec.ts`). In every area, what is opened now stays in view beside its list and scrolls by itself, so the 40th row opens where the reader is (`frame/Beside.css`, and one line of `Beside.tsx` that starts each thing at its top). On a phone as before.
 
