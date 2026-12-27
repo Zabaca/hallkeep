@@ -195,6 +195,15 @@ impl ApprovalPage {
         }
     }
 
+    fn pieces(&self) -> Vec<Piece> {
+        pieces(&self.question())
+    }
+
+    /// Whether the question is set smaller.
+    fn long(&self) -> bool {
+        self.question().chars().count() > LONG
+    }
+
     fn yes(&self) -> String {
         format!("Yes, {}", lower(&self.told.title))
     }
@@ -247,6 +256,43 @@ impl ApprovalPage {
         let by = self.approval.answered_by.as_ref();
         by.map_or("Someone", |by| &by.name)
     }
+}
+
+/// From how many letters on a question is set smaller.
+const LONG: usize = 60;
+
+/// A part of a question as it is drawn.
+#[derive(Debug, PartialEq, Eq)]
+enum Piece {
+    Words(String),
+    /// What stands before the @ of an address, and from it on: it is broken there or not at all, so
+    /// that whoever answers reads it as one thing (R38).
+    Address(String, String),
+}
+
+fn pieces(text: &str) -> Vec<Piece> {
+    let mut all = Vec::new();
+    let mut words = String::new();
+    for chunk in text.split_inclusive(' ') {
+        let word = chunk.trim_end_matches(' ');
+        match word
+            .split_once('@')
+            .filter(|(before, _)| !before.is_empty())
+        {
+            Some((before, after)) => {
+                if !words.is_empty() {
+                    all.push(Piece::Words(std::mem::take(&mut words)));
+                }
+                all.push(Piece::Address(before.to_owned(), format!("@{after}")));
+                words.push_str(chunk.strip_prefix(word).unwrap_or_default());
+            }
+            None => words.push_str(chunk),
+        }
+    }
+    if !words.is_empty() {
+        all.push(Piece::Words(words));
+    }
+    all
 }
 
 /// A title in the middle of a sentence. All begin with a word of ours.
@@ -459,6 +505,20 @@ mod tests {
             assert_eq!(path("northwind", bad), None, "{bad}");
             assert_eq!(path(bad, id), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn an_address_in_a_question_is_one_thing_on_each_side_of_its_at() {
+        let words = |text: &str| Piece::Words(text.to_owned());
+        assert_eq!(
+            pieces("make \"Ana\" (\"ana@example.com\") an admin"),
+            [
+                words("make \"Ana\" "),
+                Piece::Address("(\"ana".to_owned(), "@example.com\")".to_owned()),
+                words(" an admin"),
+            ]
+        );
+        assert_eq!(pieces("open @here"), [words("open @here")]);
     }
 
     #[test]

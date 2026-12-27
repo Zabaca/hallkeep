@@ -20,7 +20,7 @@ export const Connect = ({
   app: AppInFull;
   step?: number | undefined;
   /** How many can open it, for what a new secret would stop. */
-  users: Users | undefined;
+  users: Users;
 }) => {
   const organization = useOrganization();
   const { settings } = app;

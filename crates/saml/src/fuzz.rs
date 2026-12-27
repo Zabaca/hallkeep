@@ -15,7 +15,8 @@ const REGISTERED: [&str; 2] = ["https://wiki.example.com/saml", "http://wiki:808
 /// The same app twice: its signature is checked, or not.
 static APPS: LazyLock<Result<[App; 2], Refusal>> = LazyLock::new(|| {
     // No certificate is from before 1970.
-    let certificate = NewKey::make(OffsetDateTime::UNIX_EPOCH + Duration::days(365))?.certificate;
+    let long_ago = OffsetDateTime::UNIX_EPOCH + Duration::days(365);
+    let certificate = NewKey::make("app", long_ago)?.certificate;
     let app = |requests| {
         let address = |(address, number): (&str, u16)| Address {
             address: address.to_owned(),

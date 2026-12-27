@@ -58,6 +58,28 @@ export const onceFor = (of: Organization, name: string, what: string): string =>
 export const forgetOnce = (of: Organization, name: string): void =>
   sessionStorage.removeItem(onceKeyOf(of, name));
 
+const freeKeyOf = (of: Organization, name: string) => `${keyOf(of, name)}#free`;
+
+/**
+ * For a form that looks before it adds: whether what goes with this `once` was found free. When it
+ * is sent again, what is found there may be what the first try made, and only the server can say.
+ */
+export const knownFree = (of: Organization, name: string, once: string): boolean => {
+  try {
+    return sessionStorage.getItem(freeKeyOf(of, name)) === once;
+  } catch {
+    return false;
+  }
+};
+
+export const markFree = (of: Organization, name: string, once: string): void => {
+  try {
+    sessionStorage.setItem(freeKeyOf(of, name), once);
+  } catch {
+    // Then a second try finds what the first one made, and says that there is one of that name.
+  }
+};
+
 /**
  * Which of these keys hold drafts of somebody else. An organization that wants another sign-in does
  * not say who the reader is there: what is kept for it stays, and nobody but its writer is shown it.

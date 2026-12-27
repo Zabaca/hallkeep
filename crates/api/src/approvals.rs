@@ -145,7 +145,8 @@ pub enum RiskShown {
     /// People of another organization lose an app.
     TakesFromOthers,
     /// An app that more than ten people have gets another secret, another key for its proxy or only new
-    /// addresses, or its front check ends. Nobody can sign in to it until it has been told.
+    /// addresses, or its front check ends. Nobody can sign in to it until it has been told. Or another key
+    /// signs for every app that uses SAML.
     StopsSignIn,
     /// An app gets an address on a host that it did not have, to which people are sent signed in.
     SendsElsewhere,
@@ -637,6 +638,7 @@ fn for_a_person(problem: &Problem) -> Option<String> {
         Code::PlanOutdated => return Some(problem.detail.clone()),
         // Nothing about it has changed, and the next time it can be quick enough.
         Code::PlanTooLong => return None,
+        Code::SamlKeySigns => "This key signs already.",
         code => match code.status() {
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
                 "This agent may not do this any more."
@@ -957,7 +959,7 @@ fn capital(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::PlanFailure;
+    use hallkeep_core::{PlanFailure, SamlKeyFailure};
 
     use super::*;
 
@@ -976,5 +978,19 @@ mod tests {
         }
         let changed = Problem::from(PlanFailure::Changed(Vec::new()));
         assert!(for_a_person(&changed).is_some());
+    }
+
+    /// When they said yes to another key for SAML, and somebody was there before them.
+    #[test]
+    fn whoever_lets_a_key_sign_is_told_that_it_signs_already_or_is_gone() {
+        let told = |why: SamlKeyFailure| for_a_person(&Problem::from(why)).unwrap();
+        assert_eq!(
+            told(SamlKeyFailure::Signs),
+            "This key signs already. Nothing was done."
+        );
+        assert_eq!(
+            told(SamlKeyFailure::NotThere),
+            "Something that this is about is not there any more. Nothing was done."
+        );
     }
 }

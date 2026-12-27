@@ -103,7 +103,11 @@ const All = ({ read, app, front }: Parts) => {
   const through = watch.gotIn !== undefined || (watch.seen !== undefined && isIn(watch.seen));
   /** Whether a try of the reader's own may be put as the next question of setting it up. */
   const mayAsk =
-    signIns?.ever_worked === false && !through && front === undefined && users?.others === 0;
+    signIns?.ever_worked === false &&
+    !through &&
+    front === undefined &&
+    typeof users === "object" &&
+    users.others === 0;
   const stage = stageOf({
     enabled: app.enabled,
     nowhere: app.notes.some((note) => note.code === "no_redirect_address"),

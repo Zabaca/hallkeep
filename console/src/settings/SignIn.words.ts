@@ -23,6 +23,8 @@ export const words = {
       "Whoever has no passkey and no second step may not get in any more and would then need a recovery.",
     secondWithoutMail:
       "There is no mail server, so whoever has a password and no second step cannot set one up: they would need a recovery.",
+    mailUnknown:
+      "Whether there is a mail server is not known here yet. Without one, whoever has a password and no second step cannot set one up.",
     secondOff: "A password or a code alone lets people in.",
     noPasskeyOnly:
       "Without passkeys, people who have only a passkey cannot sign in until they set up a password.",

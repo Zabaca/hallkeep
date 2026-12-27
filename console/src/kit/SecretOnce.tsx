@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { hold } from "../lib/holding.ts";
 import { Button } from "./Button.tsx";
@@ -16,11 +16,17 @@ import "./Waiting.css";
 export const SecretOnce = ({
   label,
   value,
+  first,
   onKept,
+  children,
 }: {
+  /** What stands large in place of the bare secret, which it holds: then that is among the rest. */
+  first?: { heading: string; value: string; what: string } | undefined;
   label: string;
   value: string;
   onKept?: (() => void) | undefined;
+  /** What is needed along with it. It goes when the secret does. */
+  children?: ReactNode;
 }) => {
   // Which secret was kept: a new one in the same place is shown again.
   const [keptValue, setKeptValue] = useState<string>();
@@ -56,10 +62,21 @@ export const SecretOnce = ({
     <section className="waiting secret" aria-labelledby={id}>
       <h2 id={id}>{words.title(label)}</h2>
       <p>{words.once}</p>
-      <div className="secret-value">
-        <code>{value}</code>
-        <CopyButton text={value} what={label} />
-      </div>
+      {first === undefined ? (
+        <div className="secret-value">
+          <code>{value}</code>
+          <CopyButton text={value} what={label} />
+        </div>
+      ) : (
+        <div>
+          <h3>{first.heading}</h3>
+          <div className="secret-value first">
+            <code>{first.value}</code>
+            <CopyButton text={first.value} what={first.what} />
+          </div>
+        </div>
+      )}
+      {children}
       <div className="buttons">
         <Button
           tone="main"

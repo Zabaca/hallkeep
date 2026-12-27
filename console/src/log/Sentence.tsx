@@ -77,6 +77,21 @@ const namedIn = (details: Details, by: string | null): Record<string, ReactNode>
   };
 };
 
+/** Who said yes to it, when it waited for that, so that the line names both. */
+const Allowed = ({ entry }: { entry: AuditEntry }) => {
+  const { caller } = useOrganization();
+  const by = entry.approved_by;
+  // The yes itself is an entry of its own, which already names whoever gave it.
+  if (by === null || entry.kind === "approval_answered") return null;
+  return (
+    <>
+      {words.allowedBy}
+      <Handle kind="person" id={by.id} name={by.name} />
+      {by.id === caller.id && words.markedYou}
+    </>
+  );
+};
+
 /** What happened, with everything it names as something to press. */
 export const Sentence = ({ entry }: { entry: AuditEntry }) => {
   const mine = useOrganization().caller.id === entry.actor.id;
@@ -104,6 +119,7 @@ export const Sentence = ({ entry }: { entry: AuditEntry }) => {
         // biome-ignore lint/suspicious/noArrayIndexKey: the parts of a sentence never move
         <Fragment key={at}>{part}</Fragment>
       ))}
+      <Allowed entry={entry} />
     </>
   );
 };

@@ -114,6 +114,7 @@ mod plans;
 mod record;
 mod roles;
 mod rules;
+mod saml_keys;
 mod session;
 mod signin;
 mod title;
@@ -126,11 +127,11 @@ pub use access::{
     AccessRows, AccessStorage, AppRow, AppSessionRows, Choice, Decision, FullySignedIn, Granted,
     MembershipRow, Missing, OrganizationRow, Place, Reason, Refused, SignInTells, StillThere,
     ThereRows, Tried, decide_access, decide_again, decide_fully_signed_in, decide_inside,
-    decide_trying, decide_while_there, judge_opening,
+    decide_inside_each, decide_trying, decide_while_there, judge_opening,
 };
 pub use audit::{
-    Actor, Change, CodesGone, Entry, EntryActor, EntryFilter, Event, Gravest, Named, RequestFault,
-    ToldApp, Word,
+    Actor, Change, CodesGone, EmailTold, Entry, EntryActor, EntryFilter, Event, Gravest, Named,
+    RequestFault, ToldApp, Word,
 };
 pub use id::*;
 pub use manage::{
@@ -173,6 +174,7 @@ pub use marks::{by_others, without_marks};
 pub use means::*;
 pub use organization::*;
 pub use plans::*;
+pub use saml_keys::*;
 pub use title::{
     NAMELESS, NoTitle, TITLE_LENGTH, as_seen, has_marks, one_line, title, title_shown,
 };

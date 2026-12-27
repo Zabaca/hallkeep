@@ -463,6 +463,26 @@ async fn an_app_is_told_what_its_organization_shows() {
         assert_eq!(shown(&app.opened_by(&mut browser).await), as_sam(told));
     }
     assert_eq!(all_said[0], all_said[1]);
+
+    // Nor does the log, which every admin reads, and each agent that may: of the one that is theirs in
+    // Southwind it says the same as of one that is nobody's. Only the app is told.
+    let mut log = Vec::new();
+    for (address, told) in [("nobody@example.com", None), (private, Some(private))] {
+        let changed = owner.patch(&sam, &json!({ "address": address })).await;
+        assert_eq!(changed.status, 200, "{}", changed.body);
+        assert_eq!(shown(&app.opened_by(&mut browser).await), as_sam(told));
+        let path = format!("{HERE}/audit-log?kind=app_opened&limit=1");
+        let mut one = owner.get(&path).await.json()["items"][0].take();
+        assert_eq!(one["details"]["email"], "not_said");
+        for differs in ["id", "at"] {
+            one[differs].take();
+        }
+        one["details"]["sign_in"].take();
+        log.push(one);
+    }
+    assert_eq!(log[0], log[1]);
+    let changed = owner.patch(&sam, &json!({ "address": work })).await;
+    assert_eq!(changed.status, 200, "{}", changed.body);
     let named = owner.patch(&sam, &json!({ "name": "Sam Ito" })).await;
     assert_eq!(named.json()["notes"], json!([]));
 
@@ -2587,4 +2607,54 @@ async fn an_admin_hears_of_who_asks_through_the_installations_mail_server() {
         text.contains("This is the only letter while anybody waits"),
         "{text}"
     );
+
+    // And each answer goes to whoever asked, once: also when nobody knew that they ask.
+    run(&server.database, &["vouch", SAM, "--yes"]);
+    let answers = || {
+        let all = mail.letters().into_iter();
+        let all = all.filter(|letter| letter.to == SAM);
+        all.map(|letter| letter.text.replace("\r\n", "\n"))
+            .collect::<Vec<_>>()
+    };
+    let requests = format!("{HERE}/access-requests");
+    let waits = owner.get(&requests).await.json();
+    let decline = format!(
+        "{requests}/{}/decline",
+        waits["items"][0]["id"].as_str().unwrap()
+    );
+    let reason = json!({ "reason": "Call pay.example.org." });
+    assert_eq!(owner.post(&decline, &reason).await.status, 200);
+    until("the answer no is there", async || answers().len() == 1).await;
+    let no = &answers()[0];
+    let says = "You asked for access to Wiki. The answer is no. The reason is with your apps";
+    assert!(
+        no.contains(says) && no.contains(&format!("{ISSUER}/apps")),
+        "{no}"
+    );
+    assert!(!no.contains("example.org"), "{no}");
+
+    server.database.run("DELETE FROM asked_access").await;
+    let asked = server.store.ask_for_access(
+        PersonId::from_uuid(person),
+        AppId::from_uuid(wiki),
+        "Wiki",
+        None,
+        OffsetDateTime::now_utc(),
+    );
+    asked.await.unwrap();
+    let give = json!({ "app": "wiki", "person": sam });
+    let given = owner.post(&format!("{HERE}/access"), &give).await;
+    assert_eq!(given.status, 201, "{}", given.body);
+    until("the answer yes is there", async || answers().len() == 2).await;
+    let yes = &answers()[1];
+    let says = "Hello Sam Ito,
+
+You asked for access to Wiki. The answer is yes: it is open to you.";
+    assert!(yes.contains(says), "{yes}");
+    let waiting = "SELECT count(*) FROM jobs WHERE done_at IS NULL";
+    until("nothing is left to do", async || {
+        server.database.value(waiting).await == "0"
+    })
+    .await;
+    assert_eq!(answers().len(), 2);
 }

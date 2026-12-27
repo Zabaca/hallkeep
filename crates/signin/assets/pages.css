@@ -194,6 +194,18 @@ code {
 .door h1 + .lede {
   margin-top: var(--space-6);
 }
+/* A question that names much, an address above all, is set smaller. */
+.door h1.long {
+  max-width: 13em;
+  font-size: 3rem;
+  line-height: 1.08;
+}
+/* Kept whole, and broken inside only where no line could hold it. */
+.unbroken {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
 .answer {
   display: flex;
   flex-direction: column;
@@ -818,6 +830,9 @@ noscript .trouble {
   }
   .door h1 + .lede {
     margin-top: var(--space-4);
+  }
+  .door h1.long {
+    font-size: 2.125rem;
   }
   .lede {
     font-size: 1.09375rem;

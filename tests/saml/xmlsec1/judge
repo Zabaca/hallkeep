@@ -32,4 +32,27 @@ while read -r file element; do
   count=$((count + 1))
 done <signatures
 [ "$count" -gt 300 ] || fail "there were only $count signatures"
+# Going over to another key: whoever trusts both certificates takes either, whichever comes first, and
+# whoever trusts one does not take the other.
+trusts() {
+  document="$1"
+  shift
+  xmlsec1 --verify --enabled-key-data x509 --enabled-reference-uris same-doc \
+    --id-attr:ID urn:oasis:names:tc:SAML:2.0:protocol:Response \
+    --id-attr:ID urn:oasis:names:tc:SAML:2.0:assertion:Assertion \
+    --node-xpath "/*[local-name()='Response']/*[local-name()='Signature']" \
+    "$@" "$document" >/tmp/said 2>&1
+}
+for order in "one two" "two one"; do
+  # shellcheck disable=SC2086
+  set -- $order
+  cat "$1.pem" "$2.pem" >/tmp/both.pem
+  for signed in one two; do
+    openssl verify -CAfile /tmp/both.pem "$signed.pem" >/tmp/said 2>&1 || fail "openssl refused $signed.pem with $order trusted"
+    trusts "$signed.signed" --trusted-pem "$1.pem" --trusted-pem "$2.pem" || fail "refused $signed.signed with $order trusted"
+  done
+  ! openssl verify -CAfile "$1.pem" "$2.pem" >/tmp/said 2>&1 || fail "openssl took $2.pem with $1.pem trusted"
+  ! trusts "$2.signed" --trusted-pem "$1.pem" || fail "took $2.signed with $1.pem trusted"
+done
+echo "xmlsec1 and openssl: of two certificates that are trusted, each is taken"
 echo "$(xmlsec1 --version): $count signatures are right, and wrong when altered or for another certificate"

@@ -106,7 +106,7 @@ Whether a member may sign in to an app, granted to them directly or through a gr
 _Avoid_: Assignment, binding, policy
 
 **Request for access**:
-What a member sends who was turned away from an app and asks to be let in, with a few words why. An admin says yes, which gives them access, or no. It is over after 30 days. What the person sees of it says only that they asked, and what the answer was.
+What a member sends who was turned away from an app and asks to be let in, with a few words why. An admin says yes, which gives them access, or no. It is over after 30 days. What the person sees of it says only that they asked, and what the answer was. Whoever is given access while they wait has a yes, whichever way it was given. A yes stands on their pages until they open the app, or for 7 days; and each answer goes to them in one letter.
 _Avoid_: Access request ticket, approval (which is a person's yes to what an agent wants to do)
 
 **Admission**:

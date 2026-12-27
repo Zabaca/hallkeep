@@ -7,7 +7,7 @@ use hallkeep_core::{
     Agent, AgentId, AppId, Asked, Before, Came, Change, Event, Holder, InvitedBy, Key, Known,
     KnownKind, MembershipId, Mention, Named, OrganizationId, Risk, Role, by_others,
 };
-use time::OffsetDateTime;
+use time::{OffsetDateTime, UtcOffset};
 use uuid::Uuid;
 
 use crate::log;
@@ -113,6 +113,10 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
             "Remove old entries of the audit log".to_owned()
         }
         Event::OrganizationChanged { .. } => "Change what agents may do alone".to_owned(),
+        Event::SamlKeyActivated { back: true, .. } => {
+            "Go back to the certificate for SAML from before".to_owned()
+        }
+        Event::SamlKeyActivated { .. } => "Change the certificate for SAML".to_owned(),
         // None of these is risky by itself.
         _ => "Change something".to_owned(),
     }
@@ -508,6 +512,12 @@ pub fn can(role: Role) -> &'static str {
     }
 }
 
+/// Where a day is not enough to tell one from another.
+fn minute(at: OffsetDateTime) -> String {
+    let at = at.to_offset(UtcOffset::UTC);
+    format!("{} at {:02}:{:02} UTC", day(at), at.hour(), at.minute())
+}
+
 fn day(at: OffsetDateTime) -> String {
     let (year, month, day) = at.to_calendar_date();
     format!("{day} {month} {year}")
@@ -766,6 +776,27 @@ fn will(event: &Event, known: &[Known]) -> String {
             of(app)
         ),
         Event::FrontCheckEnded { app } => format!("End the front check of the app {}.", of(app)),
+        Event::SamlKeyActivated {
+            fingerprint,
+            expires_at,
+            back,
+            since,
+            ..
+        } => {
+            let (since, ends) = (minute(*since), day(*expires_at));
+            let which = if *back {
+                format!(
+                    "Go back to the certificate that signed people in to every app that uses SAML until {since}."
+                )
+            } else {
+                format!(
+                    "Sign in to every app that uses SAML with the next certificate, which was made on {since}."
+                )
+            };
+            format!(
+                "{which} Its fingerprint (SHA-256) is {fingerprint}, and it ends on {ends}. An app that was not given this very one lets nobody in until it is."
+            )
+        }
         Event::PlanApplied { file, .. } if !file.is_empty() => {
             format!("Apply the configuration file {}.", quoted(file))
         }
@@ -814,6 +845,7 @@ pub fn ends(agent: &Agent) -> String {
 #[cfg(test)]
 mod tests {
     use hallkeep_core::{KeyId, without_marks};
+    use time::macros::datetime;
 
     use super::*;
 
@@ -1044,6 +1076,36 @@ mod tests {
         assert_eq!(
             title(&Asked::unreadable()),
             "Do something that this version of Hallkeep cannot show"
+        );
+    }
+
+    #[test]
+    fn another_key_for_saml_is_told_by_what_stops() {
+        let of = |back| {
+            asked(vec![Event::SamlKeyActivated {
+                key: hallkeep_core::SamlKeyId::new(),
+                fingerprint: "AB:CD".to_owned(),
+                expires_at: datetime!(2032-01-09 12:00 UTC),
+                back,
+                since: datetime!(2027-01-10 01:05 +2),
+            }])
+        };
+        assert_eq!(title(&of(false)), "Change the certificate for SAML");
+        assert_eq!(
+            says(&of(false), &ops()),
+            [
+                "Sign in to every app that uses SAML with the next certificate, which was made on 9 January 2027 at 23:05 UTC. Its fingerprint (SHA-256) is AB:CD, and it ends on 9 January 2032. An app that was not given this very one lets nobody in until it is."
+            ]
+        );
+        assert_eq!(
+            title(&of(true)),
+            "Go back to the certificate for SAML from before"
+        );
+        assert_eq!(
+            says(&of(true), &ops()),
+            [
+                "Go back to the certificate that signed people in to every app that uses SAML until 9 January 2027 at 23:05 UTC. Its fingerprint (SHA-256) is AB:CD, and it ends on 9 January 2032. An app that was not given this very one lets nobody in until it is."
+            ]
         );
     }
 

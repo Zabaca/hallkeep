@@ -2075,10 +2075,12 @@ async fn whom_it_is_about_is_told_by_their_address() {
     let page = admin.get(&asked.page()).await;
     let who = "make &#34;Kim Park&#34; (&#34;kim.park@example.com&#34;) an admin";
     let (_, title) = page.body.split_once("<h1").unwrap();
-    assert!(
-        title.split_once("</h1>").unwrap().0.contains(who),
-        "{title}"
-    );
+    // The address is held together on each side of its @ by what is drawn around it.
+    let mut title = title.split_once("</h1>").unwrap().0.to_owned();
+    for drawn in [r#"<span class="unbroken">"#, "</span>", "<wbr>"] {
+        title = title.replace(drawn, "");
+    }
+    assert!(title.contains(who), "{title}");
     assert!(
         admin
             .get("/approvals")

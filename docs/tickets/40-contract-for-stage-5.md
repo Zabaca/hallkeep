@@ -15,3 +15,34 @@
 ## Done when
 
 `scripts/check` passes, and `decide_access` on the large database takes no longer than twice what it takes on an empty one.
+
+## 40a. The large database, ahead of the rest (2026-12-27)
+
+Alone, since it needs nothing of stage 4. **Owns:** `scripts/large` (or a better name), `docs/numbers.md` or its place in what is there, one migration for indexes (0040), and in `store` only the queries that it shows to be slow.
+
+- A script that makes 100,000 people, 5,000 organizations and 1,000,000 sessions, with a log to match, in a few minutes and always the same. Uneven, as life is: one organization with 40,000 people, one person in 300 organizations, one app open to 2,000 organizations, a log of which one organization has a third.
+- The ten most used queries (a sign-in in each way, `decide_access`, the front check, a refresh, the first page, the lists of people, apps and log, a search by name, the sweeps), each with its plan and its time on the large and on an empty database, with cold and with old statistics. `decide_access` no more than twice the empty one.
+- Every place that lists, counts or searches people: what it does with 100,000. A whole list read into memory is a finding.
+- Where a number is bad, mend it when it is an index or a query of a few lines. A larger change is a finding for the lead.
+- In a container of its own with a limit on memory; never the shared test database.
+- One night a week in CI it is made again and the ten times are compared, if that can be done without red from machines of different speed: compare rows read and plans, not milliseconds.
+
+## 40b and 40c: what 40a found (2026-12-27, table in PR 119)
+
+Measured with 40,000 people in one organization, 65,000 organizations and 17,000 openings of apps to others. Deciding who gets in stays under twice the time of a small database; signing in, too.
+
+**40b, the wall on apps** (hk-b17, branch `40b-wall`, migration 0043, two reviewers who do not see each other). The `person` policy on `apps` reads every row of `app_organizations` at each look at an app; giving a code does so about ten times (120 ms and 175,000 rows). It is most of what code, refresh, front check, home and own sessions take. No index helps: the policy has to be written differently and let through exactly the same rows. Shown by comparing both on databases made by chance, for reading and writing, for every person.
+
+**40c, the rest.** In this order, since the first ones fail and do not only take long:
+
+| What | How it is with 40,000 people |
+|---|---|
+| Whom a second step for all touches | asks for each member on its own, over 40,000 statements, and is stopped at 5 s: **nobody can turn it on in a large organization** |
+| The log's first page and the whole organization for a file, when Postgres has no statistics yet | stopped at 1 s, cause not known |
+| The sweep of the log | goes through every organization by itself: 17 to 31 s with nothing to do |
+| Who cannot open an app | goes through all people in batches: about 1 s |
+| How sign-ins to 50 apps went; first page of keys | 0.7 to 1.2 s; about 0.9 s |
+| Lists of people | the whole organization is read into the program's memory, and each page counts everybody |
+| Somebody in 300 organizations | 16 to 24 ms for each decision, against 3 |
+
+Not measured: a cold disk, making a plan from a file.
