@@ -23,6 +23,8 @@ Rewritten by the lead at each step. Git wins where they disagree.
 
 **The four of 2026-12-27** (`26b-pages`, `35b-address`, `who-asks`, `agents-list`) were joined and tested as one before they went in; main at 00c9d31 is that tree and two sentences more. Whoever wants to know whether a red is new looks at main's run of 00c9d31 or later.
 
+**Going in together now:** `together`, PR 112 at 4ee8cf7: PR 103 (24b's pages), 106 (`no-rounds-2`), 108 (`opened-by`) and 109 (`asked-rules`), each cleared, joined without a conflict, 256 browser tests green. Its checks count for all four; their own runs were cancelled. Merging it merges them; then their worktrees and branches go.
+
 **Checks:** CI's long check is three jobs side by side since PR 88 (`rust`, `store`, `browser`): 13 to 16 minutes where it took up to 40. **Mutants:** no pull request waits for them. `scripts/mutants` judges each file with its own tests first (PR 86), twice as fast. A run each night on `main` is being built (hk-bmut, `mutants-nightly`), beginning with what came in since b218835. 17's first 15 survivors go into `agents-list`. On Linux each program gets 4 GiB at most.
 
 **On main since 33:** a failed browser test leaves its evidence (PR 32), and each test copies a ready-made database (PR 33): a test that reads `pg_locks` must name its database, since a table has the same id in each copy.
