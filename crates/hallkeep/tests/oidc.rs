@@ -493,6 +493,54 @@ async fn groups_and_roles_are_told_where_the_app_reads_them() {
     }
 }
 
+/// An app that takes no more than the ID token gets there what its scopes bring, when it is set to, and what
+/// it is told of the address is the same in both places: nothing, until the person showed it to be theirs.
+#[tokio::test]
+async fn name_and_address_are_told_where_the_app_reads_them() {
+    const OF_A_PROFILE: [&str; 3] = ["name", "email", "email_verified"];
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let address = ["email", "email_verified"];
+    for (set, scope, is_theirs, expected) in [
+        (false, ALL_SCOPES, true, &[][..]),
+        (true, ALL_SCOPES, true, &OF_A_PROFILE),
+        (true, "openid email", true, &address),
+        (true, "openid profile", true, &["name"]),
+        (true, "openid groups", true, &[]),
+        (true, ALL_SCOPES, false, &["name"]),
+        (true, "openid email", false, &[]),
+    ] {
+        let verified = if is_theirs { "now()" } else { "NULL" };
+        server
+            .database
+            .run(format!(
+                "UPDATE oidc_connections SET profile_in_id_token = {set};
+                UPDATE person_emails SET verified_at = {verified}"
+            ))
+            .await;
+        let page = browser.get(&app.asking(&[("scope", scope)])).await;
+        let tokens = app.tokens(&server, &app.code(&page)).await;
+        let id = claims(&server, &app, &tokens["id_token"], "JWT").await;
+        let told = userinfo(&server, &tokens["access_token"]).await.json();
+        let there = OF_A_PROFILE
+            .into_iter()
+            .filter(|name| id.get(name).is_some());
+        assert_eq!(there.collect::<Vec<_>>(), expected, "{set} {scope}");
+        assert!(id.get("groups").is_none() && id.get("roles").is_none());
+        for name in OF_A_PROFILE {
+            // Never something else than at userinfo, and all of that when the setting is on.
+            if set || id.get(name).is_some() {
+                assert_eq!(id.get(name), told.get(name), "{name} {scope}");
+            }
+        }
+        if expected.contains(&"email") {
+            assert_eq!(id["email"], "robin@example.com");
+            assert_eq!(id["email_verified"], true);
+        }
+    }
+}
+
 /// Refusals R1 and R2: whatever else is right or wrong, nobody leaves for an address that the app
 /// does not have.
 #[tokio::test]

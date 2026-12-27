@@ -8,7 +8,8 @@ use axum::Extension;
 use axum::extract::State;
 use axum::response::Response;
 use hallkeep_core::{
-    JustShown, MeansVersion, NewInstallation, NoAddress, PersonId, SignedInBy, Try, mail_address,
+    JustShown, MeansVersion, NewInstallation, NoAddress, NoTitle, PersonId, SignedInBy, Try,
+    mail_address, title,
 };
 use hallkeep_keys::{TokenHash, TokenKind};
 use serde::Deserialize;
@@ -91,12 +92,11 @@ pub async fn start<S: Storage>(
     let link = working(&app, &here, &link).await?;
     let mut wrong = Vec::new();
     let mut read = |name, value: &str| {
-        let value = value.trim();
-        if let Some(message) = wrong_title(value) {
+        typed_title(value).unwrap_or_else(|message| {
             let message = message.into();
             wrong.push(WrongField { name, message });
-        }
-        value.to_owned()
+            String::new()
+        })
     };
     let organization = read("organization", &fields.organization);
     let name = read("name", &fields.name);
@@ -170,17 +170,16 @@ pub async fn finish<S: Storage>(
     Ok(go(&here.link("/"), session))
 }
 
-/// What is wrong with a name that people will read.
-pub fn wrong_title(value: &str) -> Option<&'static str> {
-    if value.is_empty() {
-        Some("Fill this in.")
-    } else if value.chars().count() > 200 {
-        Some("Use at most 200 characters.")
-    } else if value.contains(char::is_control) {
-        Some("Leave out what cannot be seen, such as a line break.")
-    } else {
-        None
-    }
+/// The name that somebody typed, as it is kept, or what to say beside the field. `hallkeep_core::title` says
+/// what is left out of it.
+pub fn typed_title(typed: &str) -> Result<String, &'static str> {
+    title(typed).map_err(|why| match why {
+        NoTitle::Nothing => "Fill this in.",
+        NoTitle::TooLong => "Use at most 200 characters.",
+        NoTitle::Hidden => {
+            "There is a line break in this, a mark that turns the direction of writing, or a character that not every device can show. Type it here instead of pasting it."
+        }
+    })
 }
 
 /// The email address that somebody typed, as Hallkeep writes it, or what to say beside the field.
@@ -203,11 +202,19 @@ mod tests {
     #[test]
     fn a_name_is_something_people_can_read() {
         for good in ["R", "Robin Vega", &"é".repeat(200)] {
-            assert_eq!(wrong_title(good), None);
+            assert_eq!(typed_title(good).as_deref(), Ok(good));
         }
-        for bad in ["", "a\nb", "a\0b", &"é".repeat(201)] {
-            assert!(wrong_title(bad).is_some(), "{bad:?}");
+        for bad in [
+            "",
+            "\u{3164}",
+            "a\nb",
+            "a\0b",
+            "\u{202e}kraP miK",
+            &"é".repeat(201),
+        ] {
+            assert!(typed_title(bad).is_err(), "{bad:?}");
         }
+        assert_eq!(typed_title(" Kim\u{200b} Park ").as_deref(), Ok("Kim Park"));
     }
 
     #[test]

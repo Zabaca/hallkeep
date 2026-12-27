@@ -223,6 +223,7 @@ impl Writer<'_> {
             line(file, "logout_addresses", texts(&oidc.logout_addresses));
             line(file, "pkce_required", oidc.pkce_required);
             line(file, "groups_in_id_token", oidc.groups_in_id_token);
+            line(file, "profile_in_id_token", oidc.profile_in_id_token);
             line(file, "offline_access", oidc.offline_access);
             line(file, "outlasts_sign_out", oidc.outlasts_sign_out);
             let tell = or_none(&oidc.tell_sign_out_address);

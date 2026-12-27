@@ -20,6 +20,7 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::Store;
+use crate::called::written;
 use crate::error::{Error, Result};
 use crate::oidc::SET_AT;
 use crate::scope::{InOrganization, System, Tx};
@@ -109,6 +110,7 @@ impl Explains for Store {
                 event: entry.event,
                 opened: None,
                 fetched: Fetched::NotKnown,
+                asked_userinfo: None,
                 ended: None,
             });
             let (mut tx, works) = tx.works(&app).await?;
@@ -374,7 +376,7 @@ impl Read {
         if let Some(details) = details.as_object_mut() {
             details.insert("kind".to_owned(), kind.into());
         }
-        let Ok(event) = serde_json::from_value(details) else {
+        let Ok(event) = serde_json::from_value(written(details)) else {
             return Ok(None);
         };
         let who: Option<Uuid> = row.try_get("actor_id")?;
@@ -920,6 +922,10 @@ impl Tx<InOrganization> {
             }
             _ => None,
         };
+        let asked_userinfo = match sign_in {
+            Some(sign_in) => self.asked_userinfo(sign_in).await?,
+            None => None,
+        };
         let was_over = matches!(
             entry.event,
             Event::AppRequestRefused {
@@ -940,6 +946,7 @@ impl Tx<InOrganization> {
             event: entry.event,
             opened,
             fetched: fetched.unwrap_or(Fetched::NotKnown),
+            asked_userinfo,
             ended,
         })
     }
@@ -1033,6 +1040,18 @@ impl Tx<InOrganization> {
             Event::AppOpened { with, .. } => Some((entry.at, with)),
             _ => None,
         }))
+    }
+
+    /// None for a sign-in that is gone, too.
+    async fn asked_userinfo(&mut self, sign_in: Uuid) -> Result<Option<bool>> {
+        let asked: Option<Option<bool>> = sqlx::query_scalar(
+            "SELECT asked_userinfo FROM app_sessions WHERE organization_id = $1 AND sid = $2",
+        )
+        .bind(self.organization())
+        .bind(sign_in)
+        .fetch_optional(self.connection())
+        .await?;
+        Ok(asked.flatten())
     }
 
     /// Whether the app came for each of these sign-ins, which began then.
@@ -1562,6 +1581,11 @@ mod tests {
             (
                 "oidc_connections",
                 "groups_in_id_token = NOT groups_in_id_token",
+                false,
+            ),
+            (
+                "oidc_connections",
+                "profile_in_id_token = NOT profile_in_id_token",
                 false,
             ),
             (
