@@ -45,6 +45,7 @@ Browser tests go through each path, wrong turns included. A timing test over 200
 
 - Known against unknown address, 100 of each, by the order of their times (Mann and Whitney; above 4 the test fails). Two runs: a code 1.27 and 1.61 standard deviations, a recovery 1.83 and 0.32. In a debug build on a busy Mac. It would see a difference of one millisecond among times that are scattered over two.
 - By when one's own letter comes, after 12 others were asked for, with a mail server that takes 300 ms: 899, 899 and 898 ms in the middle for known addresses and two kinds that nobody has, at most 0.8 standard deviations apart (16 of each). At 1.5 s it was 1.6 (48 of each), at 3 s 0.4. When letters are taken as others end it is 4.8. Before the change one ask told, 30 of 30.
+- The same with a mail server that refuses only the others (at most 0.8), with one that is away while they are asked for (1.4, and 1.6 between two kinds that nobody has), and with 100 asked for from one network and one's own from another (0.6; the longest wait was a second).
 - By how many requests of one's own are answered in the 1.3 s after an ask, on a debug build with a quick mail server, 300 pairs twice: right in 53.8 and 52.0 of 100 (1.6 and 0.8 standard deviations). Before it was 56 to 58. That is not to be told from chance, and does not rule out that a little is left.
 - A wrong password for nobody's address, a hash of ours, one of authentik and one of bcrypt. On a Mac, alone 2.003 to 2.004 s and ten at once 4.44 to 4.46 s in the middle for all four, at most 1.02 standard deviations apart. On Linux with one processor, 2.004 s and 4.22 to 4.25 s, at most 1.06 apart.
 - Someone else's try beside slow hashes from elsewhere, on that one processor: 0.18 s, and 0.13 s beside none. In two runs before it was the other way round, 0.20 and 0.24 s, 0.23 and 0.28 s. With both kinds in one line it is 0.36 s against 0.05 s on the Mac.
@@ -80,7 +81,7 @@ Browser tests go through each path, wrong turns included. A timing test over 200
 - *Without a mail server* someone who is no owner and lost everything cannot come back, and someone with a password alone can set up a second step only within 15 minutes of setting the password.
 - *Someone who signs in by code alone and joins a strict organization* needs a recovery that an admin starts.
 - *Adding or changing an address* of one's own is not in this ticket.
-- *The letters tell whether an address is known while the mail server is away or refuses them,* since those to somebody are tried again, and while it is so slow that 50 are late (R13 in `docs/refusals.md`).
+- *The letters tell whether an address is known while the mail server is so slow that 50 are late.* Those to somebody that it refused are tried again, which did not show (R13 in `docs/refusals.md`).
 - *Up to 40 recovery letters to one address,* asked for from many networks within two seconds, can go out before the first of them counts.
 - *Guessing a code by email* is bounded by the letters: five tries each, 40 letters and one more each 14 minutes for a person, over all networks.
 - *A stranger with several networks can use up someone's letters.* That person then waits, or uses a passkey or a password. It is as 10b left it.
