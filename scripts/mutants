@@ -99,13 +99,23 @@ if [ "$passes" -eq 2 ]; then
     tr '/' '\n' | sort -u | sed -E '/^(lib|main|mod)$/d; s/.*/test(~&)/' | paste -sd '|' -)"
   # Those that go through all of crates/oidc are the program crates/hallkeep/tests/oidc.rs, and their
   # own names do not say so. They are many, so the quick ones go before them.
+  crates="$(sed -nE 's#^crates/([^/]+)/.*#\1#p' "$first/share.txt" | sort -u)"
   programs="$({
     sed -nE 's#^crates/([^/]+)/src/([^:]+)\.rs:.*#\1/\2#p' "$first/share.txt" | tr '/-' '\n_'
-    # What crates/signin shows is looked at in these.
-    ! grep -q '^crates/signin/' "$first/share.txt" || printf 'pages\npasskeys\n'
+    # What crates/signin shows is looked at in all those that are not named after another crate.
+    ! grep -qx signin <<<"$crates" ||
+      for file in crates/hallkeep/tests/*.rs; do
+        name="$(basename "$file" .rs)"
+        [ -d "crates/${name//_/-}" ] || echo "$name"
+      done
   } | sort -u | while read -r name; do
     [ ! -e "crates/hallkeep/tests/$name.rs" ] || echo "binary(=$name)"
   done | paste -sd '|' -)"
+  # Only what is built on a crate can notice a change in it. So the tests of the store, which are the
+  # slowest, are left out for the pages. Those that read the source of other crates are in
+  # crates/hallkeep, which is built on all.
+  near="--filterset=$(sed -E 's/^/hallkeep-/; s/^hallkeep-hallkeep$/hallkeep/; s/.*/rdeps(=&)/' <<<"$crates" |
+    paste -sd '|' -)"
   {
     cat .config/nextest.toml
     # Of two that fit a test the first one counts.
@@ -115,12 +125,12 @@ if [ "$passes" -eq 2 ]; then
   } >"$first/nextest.toml"
 
   # A test that fails on the code as it is would make every mutant look caught. cargo mutants tries
-  # beforehand only the tests of the crates that it changes, so this tries them all.
+  # beforehand only the tests of the crates that it changes, so this tries all that are to judge.
   export NEXTEST_PROFILE=mutants
   config="--config-file=$PWD/$first/nextest.toml"
   cargo test --quiet --workspace --no-run
   SECONDS=0
-  if ! cargo nextest run --workspace "$config"; then
+  if ! cargo nextest run --workspace "$config" "$near"; then
     echo "scripts/mutants: tests fail on the code as it is, so nothing is judged." >&2
     exit 4
   fi
@@ -129,7 +139,7 @@ if [ "$passes" -eq 2 ]; then
   [ -z "$limit" ] || limit="--timeout=$((SECONDS * 3 > least ? SECONDS * 3 : least))"
 
   cargo mutants --in-diff target/mutants.diff --output "$first" $say $baseline $limit \
-    --test-tool nextest --cargo-test-arg="$config" "$@" || code=$?
+    --test-tool nextest --cargo-test-arg="$config" --cargo-test-arg="$near" "$@" || code=$?
   # 2 is a survivor and 3 one that ran into the limit. Anything else judged nothing.
   case "$code" in
     0 | 2 | 3) ;;
