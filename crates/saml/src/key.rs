@@ -16,9 +16,6 @@ pub const LASTS_FOR: Duration = Duration::days(5 * 365);
 /// A certificate counts from a little before it is made, for an app whose clock is behind.
 const COUNTS_BEFORE: Duration = Duration::days(1);
 
-/// The name in every certificate. Apps show it to whoever set them up and look at nothing in it.
-const COMMON_NAME: &str = "Hallkeep";
-
 /// A private key as it is stored (PKCS #8), once it was sealed. `Debug` shows nothing of it, and
 /// dropping it wipes it.
 pub struct PrivateKey(Zeroizing<Vec<u8>>);
@@ -44,14 +41,19 @@ pub struct NewKey {
 
 impl NewKey {
     /// An RSA key of 2,048 bits, which every app takes.
-    pub fn make(now: OffsetDateTime) -> Result<Self, Refusal> {
+    ///
+    /// `id` is the key's own, and is in the name of its certificate. Two by one name are taken for one
+    /// by programs that look a certificate up by it, OpenSSL among them, and an app that was given both
+    /// would refuse whatever the second signs. It says nothing of whose the key is.
+    pub fn make(id: &str, now: OffsetDateTime) -> Result<Self, Refusal> {
         let pair = KeyPair::generate(KeySize::Rsa2048).map_err(|_| Refusal::NotMade)?;
         let pkcs8 = pair.as_der().map_err(|_| Refusal::NotMade)?;
         let private_key = PrivateKey(Zeroizing::new(pkcs8.as_ref().to_vec()));
         let from = now - COUNTS_BEFORE;
         let days = u32::try_from((LASTS_FOR + COUNTS_BEFORE).whole_days())
             .map_err(|_| Refusal::NotMade)?;
-        let certificate = library::certify(private_key.expose(), COMMON_NAME, from, days)?;
+        let name = format!("Hallkeep {id}");
+        let certificate = library::certify(private_key.expose(), &name, from, days)?;
         Ok(Self {
             private_key,
             certificate: Certificate::of(certificate),

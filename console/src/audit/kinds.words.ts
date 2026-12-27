@@ -1,16 +1,27 @@
 /** What a kind of entry is: the title of one, the word that filters by it, one of them and many. */
 export interface Kind {
   title: string;
-  /** Only for a kind that can be looked for. */
+  /** Only for a kind that can be looked for by what it counts. */
   look?: { word: string; one: string; many: string };
+  /**
+   * Words that stand in its lines and in none of the above: what its sentence names by a value, such as
+   * a role, and what the API says of a kind that has no sentence here.
+   */
+  also?: string;
 }
 
-const sought = (title: string, word: string, one: string, many: string): Kind => ({
+const sought = (title: string, word: string, one: string, many: string, also?: string): Kind => ({
   title,
   look: { word, one, many },
+  ...(also === undefined ? {} : { also }),
 });
 
-const told = (title: string): Kind => ({ title });
+const told = (title: string, also?: string): Kind => ({
+  title,
+  ...(also === undefined ? {} : { also }),
+});
+
+const ROLES = "member helper auditor admin owner";
 
 export const kinds: Record<string, Kind> = {
   app_opened: sought(
@@ -37,7 +48,7 @@ export const kinds: Record<string, Kind> = {
     "time too many tries were turned away",
     "times too many tries were turned away",
   ),
-  invitation_made: sought("Someone was invited", "invitations", "invitation", "invitations"),
+  invitation_made: sought("Someone was invited", "invitations", "invitation", "invitations", ROLES),
   invitation_accepted: sought(
     "Someone joined",
     "people who joined",
@@ -56,8 +67,8 @@ export const kinds: Record<string, Kind> = {
     "change of a name or address",
     "changes of names and addresses",
   ),
-  role_given: sought("A role was given", "roles given", "role given", "roles given"),
-  role_taken: sought("A role was taken", "roles taken", "role taken", "roles taken"),
+  role_given: sought("A role was given", "roles given", "role given", "roles given", ROLES),
+  role_taken: sought("A role was taken", "roles taken", "role taken", "roles taken", ROLES),
   recovery_started: sought(
     "A recovery was started",
     "recoveries",
@@ -104,7 +115,7 @@ export const kinds: Record<string, Kind> = {
     "new secret of an app",
     "new secrets of apps",
   ),
-  agent_added: sought("An agent was added", "agents added", "agent added", "agents added"),
+  agent_added: sought("An agent was added", "agents added", "agent added", "agents added", ROLES),
   key_made: sought("A key was made", "keys made", "key made", "keys made"),
   key_ended: sought("A key was ended", "keys ended", "key ended", "keys ended"),
   sign_in_rules_changed: sought(
@@ -173,7 +184,10 @@ export const kinds: Record<string, Kind> = {
   front_check_ended: told("A front check was ended"),
   proxy_key_made: told("A proxy got a new key"),
   host_freed: told("A host was freed"),
-  approval_asked: told("A yes was asked for"),
-  approval_answered: told("A yes or no was given"),
+  approval_asked: told("A yes was asked for", `asked for an approval ${ROLES}`),
+  approval_answered: told("A yes or no was given", "approved refused allowed answered"),
   agent_ended: told("An agent was ended"),
+  saml_key_added: told("A key for SAML was added"),
+  saml_key_activated: told("Another key for SAML began to sign"),
+  saml_key_ended: told("A key for SAML was ended"),
 };

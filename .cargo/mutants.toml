@@ -13,6 +13,7 @@ examine_globs = [
     "crates/keys/**",
     "crates/oidc/**",
     "crates/saml/**",
+    "crates/saml-sign-in/**",
     "crates/signin/**",
     "crates/store/**",
 ]

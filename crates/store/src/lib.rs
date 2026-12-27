@@ -43,6 +43,7 @@ mod organization;
 mod people;
 mod plans;
 mod roles;
+mod saml_keys;
 mod scope;
 mod sessions;
 mod setup;

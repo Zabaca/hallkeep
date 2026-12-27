@@ -60,6 +60,8 @@ pub enum Purpose {
     MailPassword,
     /// What an agent asked for, as it waits for a person's word. Its owner is the organization.
     Approval,
+    /// What an organization signs with for SAML. Its owner is the organization.
+    SamlKey,
 }
 
 /// Where a sealed value belongs. It opens nowhere else.
@@ -366,6 +368,7 @@ impl Purpose {
             Self::EmailCode => "email code",
             Self::MailPassword => "mail password",
             Self::Approval => "approval",
+            Self::SamlKey => "saml key",
         }
     }
 }

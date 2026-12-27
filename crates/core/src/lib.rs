@@ -112,6 +112,7 @@ mod plans;
 mod record;
 mod roles;
 mod rules;
+mod saml_keys;
 mod session;
 mod signin;
 mod title;
@@ -127,8 +128,8 @@ pub use access::{
     decide_inside_each, decide_trying, decide_while_there, judge_opening,
 };
 pub use audit::{
-    Actor, Change, CodesGone, Entry, EntryActor, EntryFilter, Event, Named, RequestFault, ToldApp,
-    Word,
+    Actor, Change, CodesGone, EmailTold, Entry, EntryActor, EntryFilter, Event, Named,
+    RequestFault, ToldApp, Word,
 };
 pub use id::*;
 pub use manage::{
@@ -169,6 +170,7 @@ pub use mail::*;
 pub use means::*;
 pub use organization::*;
 pub use plans::*;
+pub use saml_keys::*;
 pub use title::{
     NAMELESS, NoTitle, TITLE_LENGTH, as_seen, has_marks, one_line, title, title_shown,
 };
