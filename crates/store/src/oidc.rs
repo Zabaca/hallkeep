@@ -27,7 +27,7 @@ impl Store {
             let rows = sqlx::query(
                 "SELECT a.id, a.name::text, a.title::text, a.organization_id, c.client_id, c.client_secret_hash,
                     c.pkce_required, c.redirect_addresses, c.logout_addresses, c.groups_in_id_token,
-                    c.offline_access, f.host AS front_host
+                    c.profile_in_id_token, c.offline_access, f.host AS front_host
                 FROM oidc_connections c
                 JOIN apps a ON a.organization_id = c.organization_id AND a.id = c.app_id
                 LEFT JOIN front_checks f
@@ -102,25 +102,26 @@ impl Store {
     async fn app_sessions(self, sids: Vec<Uuid>) -> Result<HashMap<Uuid, FoundSignIn>> {
         let sids = &sids;
         self.system(System::FindToken, |mut tx| async move {
-            let found: Vec<(Uuid, Uuid, Uuid, Uuid, Option<Uuid>)> = sqlx::query_as(
-                "SELECT sid, person_id, organization_id, id, session_id FROM app_sessions
-                WHERE sid = ANY($1)",
+            let rows = sqlx::query(
+                "SELECT sid, person_id, organization_id, id, session_id, asked_userinfo
+                FROM app_sessions WHERE sid = ANY($1)",
             )
             .bind(sids)
             .fetch_all(tx.connection())
             .await?;
-            let found = found
-                .into_iter()
-                .map(|(sid, person, through, id, session)| {
-                    let found = FoundSignIn {
-                        person: PersonId::from_uuid(person),
-                        through: OrganizationId::from_uuid(through),
-                        app_session: AppSessionId::from_uuid(id),
-                        session: session.map(SessionId::from_uuid),
-                    };
-                    (sid, found)
-                });
-            Ok((tx, found.collect()))
+            let found = rows.iter().map(|row| {
+                let session: Option<Uuid> = row.try_get("session_id")?;
+                let found = FoundSignIn {
+                    person: PersonId::from_uuid(row.try_get("person_id")?),
+                    through: OrganizationId::from_uuid(row.try_get("organization_id")?),
+                    app_session: AppSessionId::from_uuid(row.try_get("id")?),
+                    session: session.map(SessionId::from_uuid),
+                    asked_userinfo: row.try_get("asked_userinfo")?,
+                };
+                Ok((row.try_get("sid")?, found))
+            });
+            let found = found.collect::<Result<_>>()?;
+            Ok((tx, found))
         })
         .await
     }
@@ -141,6 +142,7 @@ pub(crate) struct FoundSignIn {
     through: OrganizationId,
     app_session: AppSessionId,
     session: Option<SessionId>,
+    asked_userinfo: Option<bool>,
 }
 
 impl Connections for Store {
@@ -336,6 +338,7 @@ impl Connections for Store {
             through,
             app_session,
             session,
+            asked_userinfo,
         }) = found.await?
         else {
             return Ok(None);
@@ -348,12 +351,32 @@ impl Connections for Store {
                 app_session,
                 session,
                 profile: tx.profile(owner, Some(through)).await?,
+                asked_userinfo,
             };
             Ok((tx, known))
         });
         let known = known.await;
         turn.done();
         known.map(Some)
+    }
+
+    async fn asked_userinfo(&self, person: PersonId, app_session: AppSessionId) -> Result<()> {
+        let caller = Caller::SignedIn(app_session.as_uuid());
+        let (store, turn) = self.for_person(person, caller).await?;
+        let noted = store.as_person(person, |mut tx| async move {
+            sqlx::query(
+                "UPDATE app_sessions SET asked_userinfo = true
+                WHERE person_id = $1 AND id = $2 AND NOT asked_userinfo",
+            )
+            .bind(person.as_uuid())
+            .bind(app_session.as_uuid())
+            .execute(tx.connection())
+            .await?;
+            Ok((tx, ()))
+        });
+        let noted = noted.await;
+        turn.done();
+        noted
     }
 
     async fn profile(
@@ -503,6 +526,7 @@ fn connected_app(row: &PgRow) -> Result<ConnectedApp, sqlx::Error> {
         redirect_addresses,
         logout_addresses: row.try_get("logout_addresses")?,
         groups_in_id_token: row.try_get("groups_in_id_token")?,
+        profile_in_id_token: row.try_get("profile_in_id_token")?,
         offline_access: row.try_get("offline_access")?,
     })
 }
@@ -1165,8 +1189,29 @@ mod tests {
             app_session: code.sign_in.app_session,
             session: Some(me.session),
             profile: code.sign_in.profile.clone(),
+            asked_userinfo: Some(false),
         };
         assert_eq!(session, Ok(Some(found)));
+        // Another person changes nothing of it, and what nobody looked at stays so.
+        let asked = async |person| {
+            let asked = store.asked_userinfo(person, code.sign_in.app_session);
+            asked.await.unwrap();
+            let session = store.app_session(of.sid, a.organization).await;
+            session.unwrap().unwrap().asked_userinfo
+        };
+        assert_eq!(asked(a.admin.person).await, Some(false));
+        assert_eq!(asked(me.person).await, Some(true));
+        // The walls keep it so: nobody takes it back.
+        let back = "UPDATE app_sessions SET asked_userinfo = NULL";
+        let mut superuser = fixture.database.superuser().await;
+        for back in [back, "UPDATE app_sessions SET asked_userinfo = false"] {
+            let refused = sqlx::raw_sql(back).execute(&mut superuser).await;
+            let refused = refused.unwrap_err().into_database_error().unwrap();
+            assert_eq!(refused.code().unwrap(), "23001");
+        }
+        let before = format!("SET session_replication_role = replica; {back}");
+        fixture.database.run(before).await;
+        assert_eq!(asked(me.person).await, None);
         let none = store.app_session(Uuid::now_v7(), a.organization).await;
         assert_eq!(none, Ok(None));
         let holds = async || {

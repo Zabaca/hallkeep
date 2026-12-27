@@ -417,6 +417,7 @@ test("what is copied as a file, planned again, changes nothing", async ({
       logout_addresses: ["https://metrics.example.com/bye"],
       pkce_required: false,
       groups_in_id_token: true,
+      profile_in_id_token: true,
       offline_access: true,
       outlasts_sign_out: true,
       tell_sign_out_address: "https://metrics.example.com/out",
@@ -951,6 +952,7 @@ test("every setting that was made through the API is on the page and stays", asy
     logout_addresses: ["https://metrics.example.com/bye"],
     pkce_required: false,
     groups_in_id_token: true,
+    profile_in_id_token: true,
     offline_access: true,
     outlasts_sign_out: true,
     tell_sign_out_address: "https://metrics.example.com/out",
@@ -964,7 +966,7 @@ test("every setting that was made through the API is on the page and stays", asy
   await page.goto(`${home}/apps?open=app.${made.id}`);
   await expect(page.getByText("Nobody can use Metrics yet")).toBeVisible();
   await expect(page.locator("details.advanced")).not.toHaveAttribute("open");
-  await expect(page.getByText("10 settings, 6 not the usual")).toBeVisible();
+  await expect(page.getByText("11 settings, 7 not the usual")).toBeVisible();
   await page.locator("details.advanced > summary").click();
   const form = page.getByRole("form", { name: "Its settings" });
   for (const value of [...oidc.redirect_addresses, ...oidc.logout_addresses]) {

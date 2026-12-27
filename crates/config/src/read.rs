@@ -996,6 +996,9 @@ impl<'t> Reader<'t> {
             groups_in_id_token: self
                 .flag(&mut part, "groups_in_id_token")
                 .map(|flag| flag.is),
+            profile_in_id_token: self
+                .flag(&mut part, "profile_in_id_token")
+                .map(|flag| flag.is),
             offline_access: self.flag(&mut part, "offline_access").map(|flag| flag.is),
             outlasts_sign_out: self
                 .flag(&mut part, "outlasts_sign_out")

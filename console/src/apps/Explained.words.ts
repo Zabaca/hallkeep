@@ -81,5 +81,7 @@ export const words = {
   giving: "Giving access…",
   turnOn: (app: string) => `Turn ${app} on`,
   turning: "Turning on…",
+  mayMiss: (app: string) =>
+    `${app} has not asked Hallkeep for the name or the address yet. Only if it says that it has none: turn on "Name and address, also in the ID token" under Advanced and sign in again.`,
   underAdvanced: "You can add it on the app's page, under Advanced.",
 } as const;

@@ -3081,6 +3081,12 @@ export interface components {
             /** @example true */
             pkce_required: boolean;
             /**
+             * @description Whether the ID token has the person's name and address too, as far as the app asks for them, for
+             *     an app that reads them only there.
+             * @example false
+             */
+            profile_in_id_token: boolean;
+            /**
              * @description Whether the app cannot keep a secret, as in a browser or on a phone, and so has none.
              * @example false
              */
@@ -3117,6 +3123,11 @@ export interface components {
             /** @description Turn it off only for an app that cannot do PKCE. Without this, true. */
             pkce_required?: boolean;
             /**
+             * @description Whether the ID token has the person's name and address too, as far as the app asks for them, for
+             *     an app that reads them only there. Without this, false.
+             */
+            profile_in_id_token?: boolean;
+            /**
              * @description Whether the app cannot keep a secret, as in a browser or on a phone. It then gets none, and
              *     has to use PKCE. Without this, false.
              */
@@ -3139,6 +3150,7 @@ export interface components {
             /** @description For those who sign in to the app from then on. Whoever signed in before keeps what counted then. */
             outlasts_sign_out?: boolean;
             pkce_required?: boolean;
+            profile_in_id_token?: boolean;
             /**
              * @description All of them: those that are left out stop working. That of the app's front check is not among
              *     them and stays. Only with a front check can the list be empty.
@@ -5361,6 +5373,7 @@ export interface operations {
                      *             "offline_access": false,
                      *             "outlasts_sign_out": false,
                      *             "pkce_required": true,
+                     *             "profile_in_id_token": false,
                      *             "public": false,
                      *             "redirect_addresses": [
                      *               "https://grafana.example.com/login/generic_oauth"
@@ -5462,6 +5475,7 @@ export interface operations {
                      *         "offline_access": false,
                      *         "outlasts_sign_out": false,
                      *         "pkce_required": true,
+                     *         "profile_in_id_token": false,
                      *         "public": false,
                      *         "redirect_addresses": [
                      *           "https://grafana.example.com/login/generic_oauth"
@@ -5533,6 +5547,7 @@ export interface operations {
                      *         "offline_access": false,
                      *         "outlasts_sign_out": false,
                      *         "pkce_required": true,
+                     *         "profile_in_id_token": false,
                      *         "public": false,
                      *         "redirect_addresses": [
                      *           "https://grafana.example.com/login/generic_oauth"
@@ -5799,6 +5814,7 @@ export interface operations {
                      *         "offline_access": false,
                      *         "outlasts_sign_out": false,
                      *         "pkce_required": true,
+                     *         "profile_in_id_token": false,
                      *         "public": false,
                      *         "redirect_addresses": [
                      *           "https://grafana.example.com/login/generic_oauth"
@@ -5892,6 +5908,7 @@ export interface operations {
                      *         "offline_access": false,
                      *         "outlasts_sign_out": false,
                      *         "pkce_required": true,
+                     *         "profile_in_id_token": false,
                      *         "public": false,
                      *         "redirect_addresses": [
                      *           "https://grafana.example.com/login/generic_oauth"
@@ -6020,6 +6037,7 @@ export interface operations {
                      *         "offline_access": false,
                      *         "outlasts_sign_out": false,
                      *         "pkce_required": true,
+                     *         "profile_in_id_token": false,
                      *         "public": false,
                      *         "redirect_addresses": [
                      *           "https://grafana.example.com/login/generic_oauth"
@@ -7524,6 +7542,7 @@ export interface operations {
                      *         "offline_access": false,
                      *         "outlasts_sign_out": false,
                      *         "pkce_required": true,
+                     *         "profile_in_id_token": false,
                      *         "public": false,
                      *         "redirect_addresses": [
                      *           "https://grafana.example.com/login/generic_oauth"

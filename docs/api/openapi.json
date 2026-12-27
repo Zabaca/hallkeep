@@ -3802,6 +3802,11 @@
             "example": true,
             "type": "boolean"
           },
+          "profile_in_id_token": {
+            "description": "Whether the ID token has the person's name and address too, as far as the app asks for them, for\nan app that reads them only there.",
+            "example": false,
+            "type": "boolean"
+          },
           "public": {
             "description": "Whether the app cannot keep a secret, as in a browser or on a phone, and so has none.",
             "example": false,
@@ -3834,6 +3839,7 @@
           "front_check_address",
           "logout_addresses",
           "groups_in_id_token",
+          "profile_in_id_token",
           "offline_access",
           "outlasts_sign_out",
           "tell_sign_out_address"
@@ -3865,6 +3871,10 @@
           },
           "pkce_required": {
             "description": "Turn it off only for an app that cannot do PKCE. Without this, true.",
+            "type": "boolean"
+          },
+          "profile_in_id_token": {
+            "description": "Whether the ID token has the person's name and address too, as far as the app asks for them, for\nan app that reads them only there. Without this, false.",
             "type": "boolean"
           },
           "public": {
@@ -3910,6 +3920,9 @@
             "type": "boolean"
           },
           "pkce_required": {
+            "type": "boolean"
+          },
+          "profile_in_id_token": {
             "type": "boolean"
           },
           "redirect_addresses": {
@@ -7002,6 +7015,7 @@
                         "offline_access": false,
                         "outlasts_sign_out": false,
                         "pkce_required": true,
+                        "profile_in_id_token": false,
                         "public": false,
                         "redirect_addresses": [
                           "https://grafana.example.com/login/generic_oauth"
@@ -7107,6 +7121,7 @@
                     "offline_access": false,
                     "outlasts_sign_out": false,
                     "pkce_required": true,
+                    "profile_in_id_token": false,
                     "public": false,
                     "redirect_addresses": [
                       "https://grafana.example.com/login/generic_oauth"
@@ -7193,6 +7208,7 @@
                     "offline_access": false,
                     "outlasts_sign_out": false,
                     "pkce_required": true,
+                    "profile_in_id_token": false,
                     "public": false,
                     "redirect_addresses": [
                       "https://grafana.example.com/login/generic_oauth"
@@ -7513,6 +7529,7 @@
                     "offline_access": false,
                     "outlasts_sign_out": false,
                     "pkce_required": true,
+                    "profile_in_id_token": false,
                     "public": false,
                     "redirect_addresses": [
                       "https://grafana.example.com/login/generic_oauth"
@@ -7630,6 +7647,7 @@
                     "offline_access": false,
                     "outlasts_sign_out": false,
                     "pkce_required": true,
+                    "profile_in_id_token": false,
                     "public": false,
                     "redirect_addresses": [
                       "https://grafana.example.com/login/generic_oauth"
@@ -7772,6 +7790,7 @@
                     "offline_access": false,
                     "outlasts_sign_out": false,
                     "pkce_required": true,
+                    "profile_in_id_token": false,
                     "public": false,
                     "redirect_addresses": [
                       "https://grafana.example.com/login/generic_oauth"
@@ -9675,6 +9694,7 @@
                     "offline_access": false,
                     "outlasts_sign_out": false,
                     "pkce_required": true,
+                    "profile_in_id_token": false,
                     "public": false,
                     "redirect_addresses": [
                       "https://grafana.example.com/login/generic_oauth"
