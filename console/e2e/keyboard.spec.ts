@@ -89,6 +89,21 @@ test.describe("the frame", () => {
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   });
 
+  test("Tab that only passes the line opens nothing; an arrow or a press does", async ({
+    page,
+  }) => {
+    const line = page.getByRole("combobox", { name: /Find something/ });
+    await tabTo(page, line);
+    await expect(page.getByRole("listbox")).toBeHidden();
+    await expect(line).toHaveAttribute("aria-expanded", "false");
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByRole("option", { name: "Add an app" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("listbox")).toBeHidden();
+    await line.click();
+    await expect(page.getByRole("option", { name: "Add an app" })).toBeVisible();
+  });
+
   test("/ typed into a field stays in the field", async ({ page }) => {
     await visit(page, "parts");
     const field = page.getByRole("textbox", { name: "Name", exact: true });

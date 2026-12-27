@@ -1,5 +1,6 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect } from "react";
 import type { Load } from "../lib/load.ts";
+import { say } from "../lib/say.ts";
 import { words } from "./Loaded.words.ts";
 import { ProblemView } from "./ProblemView.tsx";
 import "./Loaded.css";
@@ -10,6 +11,9 @@ export interface Empty {
   /** What to do about that, when there is something. */
   children?: ReactNode;
 }
+
+/** Waited for longer than this, it is said what is loading. What comes at once speaks for itself. */
+const SAID_AFTER = 1_000;
 
 /**
  * The three things every part with data says before it has any: on its way, not coming and
@@ -30,9 +34,15 @@ export function Loaded<T>({
   rows?: number;
   children: (value: T) => ReactNode;
 }) {
-  if (of.state === "loading") {
+  const waiting = of.state === "loading";
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => say(words.loading(what)), SAID_AFTER);
+    return () => clearTimeout(timer);
+  }, [waiting, what]);
+  if (waiting) {
     return (
-      <div className="skeleton" role="status">
+      <div className="skeleton">
         <span className="visually-hidden">{words.loading(what)}</span>
         {Array.from({ length: rows }, (_, i) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: identical bars that never move

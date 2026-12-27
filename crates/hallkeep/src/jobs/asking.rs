@@ -62,7 +62,7 @@ fn letter(waits: &ToTell, issuer: &str) -> Mail {
         more => format!(" {more} more requests wait."),
     };
     let text = format!(
-        "{hello}\n\n{who} asks for access to {app} at {at}.{others} You can say yes or no in the console.\n\nYou get no letter for those who ask while somebody waits, and the next one when nobody does. A request goes by itself after 30 days."
+        "{hello}\n\n{who} asks for access to {app} at {at}.{others} You can say yes or no in the console.\n\nThis is the only letter while anybody waits, however many more ask. A request that nobody answers goes away after 30 days."
     );
     Mail {
         to: admin.address.clone(),

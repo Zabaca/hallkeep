@@ -2659,6 +2659,12 @@ export interface components {
         Me: {
             kind: components["schemas"]["CallerKind"];
             /**
+             * @description Whether the caller has one passkey and nothing else to sign in with, so that losing its device
+             *     shuts them out. False for an agent.
+             * @example false
+             */
+            only_one_passkey: boolean;
+            /**
              * @description Where they can call something. Its `id` or its `name` goes in the address of every other
              *     route.
              */
@@ -3933,6 +3939,7 @@ export interface operations {
                     /**
                      * @example {
                      *       "kind": "agent",
+                     *       "only_one_passkey": false,
                      *       "organizations": [
                      *         {
                      *           "address_is_verified": null,

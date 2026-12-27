@@ -32,7 +32,7 @@ export default function AddApp() {
     empty: {
       title: "",
       address: "",
-      sso: "yes" as "yes" | "no" | "unsure",
+      sso: "" as "" | "yes" | "no" | "unsure",
       who: [caller.id] as readonly string[],
     },
     send: async (values, once) => {
@@ -41,6 +41,7 @@ export default function AddApp() {
       const front = values.sso === "no";
       const at = front ? "host" : "oidc.redirect_addresses";
       if (values.address.trim() === "") throw missing(at, words.noAddress);
+      if (values.sso === "") throw missing("sso", words.notChosen);
       if (values.sso === "unsure") throw missing("sso", words.notSure);
       const address = withScheme(values.address);
       // For commands and files. It can be changed on the app's page.

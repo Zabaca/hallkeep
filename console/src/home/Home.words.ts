@@ -28,5 +28,8 @@ export const words = {
   unverified:
     "No app is told your address yet, because nothing has shown that it is yours. Some apps, Grafana among them, let nobody in without one.",
   verify: "Show that it is yours",
+  onePasskey:
+    "You have one passkey and no other way in. Without the device that holds it, you are locked out.",
+  addWay: "Add another way in",
   happened: "What happened",
 } as const;

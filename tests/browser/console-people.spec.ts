@@ -119,6 +119,9 @@ for (const width of [1440, 360]) {
     await expect(report).toContainText(
       "They can no longer sign in with Hallkeep to anything at Northwind Dental.",
     );
+    await expect(report).toContainText(
+      "Their sign-in to Hallkeep itself stays theirs, and nothing of Northwind Dental is behind it.",
+    );
     await expect(report).toContainText(/Ended today at \d\d:\d\d by you\./);
     // What they used stands open, what they never used is folded, and no app is named twice.
     await expect(report.getByRole("button", { name: /Time clock/ })).toHaveCount(1);
@@ -399,8 +402,9 @@ test("someone who left meanwhile is said to have, and the line finds who is leav
   );
   await ask(page, hallkeep, "DELETE", `/people/${people.get("Jonas Weber")}`);
   await page.getByRole("button", { name: "Yes, end Jonas Weber's membership" }).click();
-  await expect(beside(page)).toContainText("Find them again");
-  await page.reload();
+  // The report, which says by whom and when.
+  await expect(beside(page).getByRole("heading", { level: 1 })).toHaveText("Jonas Weber is out");
+  await page.goto(`${home}/people?open=leaving.${people.get("Jonas Weber")}`);
   await expect(beside(page)).toContainText("They left already");
 });
 
@@ -571,6 +575,10 @@ test("the focus follows what a press brought", async ({ hallkeep, device: _, pag
   await page.getByLabel("Email address").fill("lena@example.com");
   await page.getByRole("button", { name: "Send the invitation" }).press("Enter");
   await expect(page.getByRole("heading", { name: "lena@example.com is invited" })).toBeFocused();
+  // What a link made here does is said beside the button that makes it.
+  await expect(
+    page.locator(".action", { hasText: "Make a link to hand on instead" }),
+  ).toContainText("takes the place of the one in the letter");
   await page.getByRole("button", { name: "Make a link to hand on instead" }).press("Enter");
   await expect(page.locator("div[tabindex]").filter({ has: page.locator(".secret") })).toBeFocused();
   await page.getByRole("button", { name: "I have saved it" }).press("Enter");

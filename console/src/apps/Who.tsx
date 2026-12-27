@@ -160,13 +160,28 @@ const LetIn = ({ app, given, suggest }: { app: string; given: string[]; suggest:
         onChange={setTyped}
       />
       {(suggest || typed.trim() !== "") && (
-        <Candidates app={app} given={given} search={typed.trim() === "" ? "" : asked} />
+        <Candidates
+          app={app}
+          given={given}
+          search={typed.trim() === "" ? "" : asked}
+          onGiven={() => setTyped("")}
+        />
       )}
     </div>
   );
 };
 
-const Candidates = ({ app, given, search }: { app: string; given: string[]; search: string }) => {
+const Candidates = ({
+  app,
+  given,
+  search,
+  onGiven,
+}: {
+  app: string;
+  given: string[];
+  search: string;
+  onGiven: () => void;
+}) => {
   const api = useApi();
   const { caller } = useOrganization();
   const groups = useRead(
@@ -181,6 +196,7 @@ const Candidates = ({ app, given, search }: { app: string; given: string[]; sear
     busyLabel: words.giving,
     action: async () => {
       await api.post("/access", {}, { app, ...to });
+      onGiven();
       readAgain();
     },
   });
@@ -194,7 +210,9 @@ const Candidates = ({ app, given, search }: { app: string; given: string[]; sear
   const you = search === "" && !given.includes(caller.id);
   const more = search !== "" && (groups.load.value.next ?? people.load.value.next) !== null;
   if (offered.length === 0 && found.length === 0 && !you) {
-    return search === "" ? null : <p role="status">{words.noMatch}</p>;
+    if (search === "") return null;
+    const there = groups.load.value.items.length + people.load.value.items.length > 0;
+    return <p role="status">{there ? words.already : words.noMatch}</p>;
   }
   return (
     <div role="status">

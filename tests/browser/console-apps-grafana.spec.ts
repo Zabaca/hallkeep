@@ -63,6 +63,7 @@ test("Grafana is added in the console, tried, and opened", async ({ browser }) =
   await page.getByRole("link", { name: "Add an app" }).click();
   await page.getByLabel("What is it called?").fill("Grafana");
   await page.getByLabel("Its address").fill(grafana);
+  await page.getByLabel("Yes", { exact: true }).check();
   await page.getByRole("button", { name: "Add the app" }).click();
 
   const id = await copy(page, "Client ID");

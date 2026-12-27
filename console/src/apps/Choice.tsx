@@ -1,4 +1,6 @@
 import { useId } from "react";
+import { useFieldProblem } from "../kit/Form.tsx";
+import { ProblemView } from "../kit/ProblemView.tsx";
 
 export interface Option<T extends string> {
   id: T;
@@ -23,9 +25,14 @@ export function Choice<T extends string>({
   note?: string | undefined;
 }) {
   const id = useId();
+  const problem = useFieldProblem(name);
+  const described = [problem !== undefined && `${id}-error`, note !== undefined && `${id}-note`]
+    .filter(Boolean)
+    .join(" ");
   return (
-    <fieldset className="field" aria-describedby={note === undefined ? undefined : `${id}-note`}>
+    <fieldset className="field" aria-describedby={described === "" ? undefined : described}>
       <legend>{legend}</legend>
+      {problem !== undefined && <ProblemView problem={problem} id={`${id}-error`} />}
       <div className="choices">
         {options.map((option) => (
           <label key={option.id} className="choice">

@@ -11,13 +11,17 @@ use crate::jobs::{NotDone, With};
 pub async fn send(with: &With, id: Uuid) -> Result<(), NotDone> {
     let now = OffsetDateTime::now_utc();
     let code = with.store.code_to_send(id, now).await;
-    // It was used, it has run out, or nobody has the address.
+    // It was used, or it has run out.
     let Some(code) = code.map_err(NotDone::silence)? else {
         return Ok(());
     };
     let digits = open_digits(&with.ring, id, code.sealed.clone()).map_err(NotDone::silence)?;
     let digits = std::str::from_utf8(digits.expose()).map_err(NotDone::silence)?;
-    Ok(with.mailer.send(&letter(&code, digits)).await?)
+    let letter = letter(&code, digits);
+    if !code.has_somebody {
+        return Ok(with.mailer.write_for_nobody(&letter)?);
+    }
+    Ok(with.mailer.send(&letter).await?)
 }
 
 fn letter(code: &CodeToSend, digits: &str) -> Mail {
@@ -63,6 +67,7 @@ mod tests {
                 sealed: Vec::new(),
                 expires_at: OffsetDateTime::UNIX_EPOCH,
                 is_taken,
+                has_somebody: true,
             };
             let mail = letter(&code, "123456");
             assert_eq!(mail.code.is_some(), is_taken);

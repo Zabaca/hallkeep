@@ -6,10 +6,10 @@
 use std::collections::BTreeSet;
 
 use hallkeep_core::{
-    Acting, Attempt, CODE_LASTS, Changed, CodeFor, CodeToSend, CodesGone, Event, FIRST_STEP_LASTS,
-    FirstStep, FullySignedIn, Has, JobId, KeptPasskey, KeptPassword, KeptTotp, LINK_LASTS,
-    MOST_LINKS, MailedCode, Means, MeansChange, MeansVersion, MembershipId, Method, NewJob,
-    NewMeans, NotAllowed, Opens, OrganizationId, OwnAddress, OwnKey, OwnMeans, OwnPlace,
+    Acting, Attempt, CODE_LASTS, CameFrom, Changed, CodeFor, CodeToSend, CodesGone, Event,
+    FIRST_STEP_LASTS, FirstStep, FullySignedIn, Has, JobId, KeptPasskey, KeptPassword, KeptTotp,
+    LINK_LASTS, MOST_LINKS, MailedCode, Means, MeansChange, MeansVersion, MembershipId, Method,
+    NewJob, NewMeans, NotAllowed, Opens, OrganizationId, OwnAddress, OwnKey, OwnMeans, OwnPlace,
     Permission, PersonId, RecoverWith, Recovering, RecoveryRow, RequestId, SecondStep, SessionId,
     SignedInBy, StartedBy, Thing, ToRecover, TriedCode, UsedCode, WaysIn, highest, recovery_needs,
 };
@@ -24,6 +24,7 @@ use crate::manage::missing;
 use crate::scope::{AsPerson, System, Tx};
 use crate::sessions::{hold, not_disabled, still_open};
 use crate::tokens::Ended;
+use crate::tries::{person as of_person, site};
 
 /// For how long after a recovery was started it is written down that it was stopped. A letter is given up only
 /// when a try fails after a day. The next try can be some hours after the last one before that, and the link
@@ -266,7 +267,14 @@ impl Means for Store {
         .await
     }
 
-    async fn keep_code(&self, code: &MailedCode, job: &NewJob, now: OffsetDateTime) -> Result<()> {
+    async fn keep_code(
+        &self,
+        code: &MailedCode,
+        job: &NewJob,
+        from: Option<CameFrom>,
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        let asked_from = &code.person.map_or_else(|| site(from), of_person);
         self.system(System::SignIn, |mut tx| async move {
             sqlx::query(
                 "INSERT INTO email_codes (id, browser_hash, person_id, address, purpose, sealed,
@@ -283,7 +291,7 @@ impl Means for Store {
             .bind(now + CODE_LASTS)
             .execute(tx.connection())
             .await?;
-            tx.queue(job).await?;
+            tx.queue_from(job, asked_from).await?;
             Ok((tx, ()))
         })
         .await
@@ -410,9 +418,10 @@ impl Means for Store {
         }
     }
 
-    async fn ask_recovery(&self, job: &NewJob) -> Result<()> {
+    async fn ask_recovery(&self, job: &NewJob, from: Option<CameFrom>) -> Result<()> {
+        let asked_from = &site(from);
         self.system(System::SignIn, |mut tx| async move {
-            tx.queue(job).await?;
+            tx.queue_from(job, asked_from).await?;
             Ok((tx, ()))
         })
         .await
@@ -438,7 +447,10 @@ impl Means for Store {
             }
             // By the address that the organization shows. Where the letter goes is not for it to know.
             tx.has_room_for_recovery(member, now).await?;
-            tx.queue(job).await?;
+            // An agent asks for its organization, which goes in turn with people and networks.
+            let own = PersonId::from_uuid(by.organization().as_uuid());
+            let asked_from = of_person(tx.on_the_word_of().unwrap_or(own));
+            tx.queue_from(job, &asked_from).await?;
             let event = Event::RecoveryStarted { member: whom.name };
             tx.record(by.actor(), &event).await?;
             Ok((tx, ()))
@@ -654,6 +666,7 @@ impl Store {
                 expires_at: row.try_get("expires_at")?,
                 purpose: CodeFor::Verify,
                 is_taken: true,
+                has_somebody: true,
                 to,
             };
             if verifies {
@@ -662,9 +675,9 @@ impl Store {
                 return Ok((tx, Some(code)));
             }
             let mut tx = tx.enter(System::FindPerson).await?;
-            let Some(person) = tx.person_at(&code.to).await? else {
-                return Ok((tx.enter(System::SignIn).await?, None));
-            };
+            // The same is asked where nobody has the address: none has the id zero.
+            let person = tx.person_at(&code.to).await?;
+            let person = person.unwrap_or_else(nobody);
             let mut tx = tx.as_person(person).await?;
             let enabled = not_disabled(person).fetch_optional(tx.connection()).await?;
             let belongs_to = tx.belongs_to().await?;
@@ -675,8 +688,8 @@ impl Store {
             // As a second thing beside a password it counts wherever they belong.
             let has = tx.has().await?;
             code.is_taken |= has.password_since.is_some() && !has.second_step;
-            let is_sent = enabled == Some(true);
-            Ok((tx.enter(System::SignIn).await?, is_sent.then_some(code)))
+            code.has_somebody = enabled == Some(true);
+            Ok((tx.enter(System::SignIn).await?, Some(code)))
         })
         .await
     }
@@ -711,9 +724,8 @@ impl Store {
                 }
                 _ => (None, String::new()),
             };
-            let Some(person) = person else {
-                return Ok((tx, None));
-            };
+            // The same is asked where there is nobody: none has the id zero.
+            let person = person.unwrap_or_else(nobody);
             let mut tx = tx.as_person(person).await?;
             // The one that was asked for, if it is shown to be theirs, or else another of theirs.
             let found: Option<(String, String)> = sqlx::query_as(
@@ -735,30 +747,25 @@ impl Store {
             .bind(job.as_uuid())
             .fetch_optional(tx.connection())
             .await?;
-            let to = match found {
-                Some((address, name)) => {
-                    let mut recovery = tx.recovery_row(None, now).await?;
-                    match started {
-                        Some(by) => _ = recovery.vouched_by.insert(by.organization),
-                        None => recovery.vouched_by.clear(),
-                    }
-                    let (belongs_to, has) = (tx.belongs_to().await?, tx.has().await?);
-                    Some(ToRecover {
-                        person,
-                        address,
-                        name,
-                        needs: recovery_needs(&belongs_to, &has, &recovery),
-                    })
-                }
-                None => None,
-            };
+            let mut recovery = tx.recovery_row(None, now).await?;
+            match started {
+                Some(by) => _ = recovery.vouched_by.insert(by.organization),
+                None => recovery.vouched_by.clear(),
+            }
+            let (belongs_to, has) = (tx.belongs_to().await?, tx.has().await?);
+            let to = found.map(|(address, name)| ToRecover {
+                person,
+                address,
+                name,
+                needs: recovery_needs(&belongs_to, &has, &recovery),
+            });
             Ok((tx.enter(System::FindPerson).await?, to))
         })
         .await
     }
 
     /// Keeps the hash of a link that is about to be sent, so that it works when the letter comes. It
-    /// counts among those that wait once [`Store::link_was_sent`]: while the mail server is away each try
+    /// counts among those that wait once [`Jobs::letters_done`] says that it was sent: while the mail server is away each try
     /// makes another, and nobody has those. False when it is not to be sent, because the recovery was stopped
     /// meanwhile.
     pub async fn add_link_to_send(
@@ -798,33 +805,18 @@ impl Store {
         .await
     }
 
-    /// Notes that the mail server took the letter with this link, or may have taken it. Those that the same
-    /// job sent before end here: whoever asked once has one link that works.
-    pub async fn link_was_sent(
-        &self,
-        link: [u8; 32],
-        to: PersonId,
-        now: OffsetDateTime,
-    ) -> Result<()> {
-        self.as_person(to, |mut tx| async move {
-            sqlx::query(
-                "UPDATE recovery_links SET sent_at = $3 WHERE person_id = $1 AND token_hash = $2",
-            )
-            .bind(tx.person())
-            .bind(link.as_slice())
-            .bind(now)
-            .execute(tx.connection())
-            .await?;
-            sqlx::query(
-                "UPDATE recovery_links SET used_at = $3
-                WHERE person_id = $1 AND token_hash <> $2 AND used_at IS NULL AND job_id = (
-                    SELECT job_id FROM recovery_links WHERE person_id = $1 AND token_hash = $2)",
-            )
-            .bind(tx.person())
-            .bind(link.as_slice())
-            .bind(now)
-            .execute(tx.connection())
-            .await?;
+    /// Where no link is made, as much is written in its place, and as often: whoever writes waits for the
+    /// disk, and others wait with them.
+    pub async fn add_no_link(&self, job: JobId) -> Result<()> {
+        self.system(System::Jobs, |mut tx| async move {
+            sqlx::query("SELECT done_at IS NOT NULL FROM jobs WHERE id = $1 FOR SHARE")
+                .bind(job.as_uuid())
+                .fetch_optional(tx.connection())
+                .await?;
+            sqlx::query("UPDATE jobs SET last_error = last_error WHERE id = $1")
+                .bind(job.as_uuid())
+                .execute(tx.connection())
+                .await?;
             Ok((tx, ()))
         })
         .await
