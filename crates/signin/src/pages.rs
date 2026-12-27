@@ -185,8 +185,8 @@ pub struct SignInPage {
     pub app: Option<String>,
     pub asked: Asked,
     pub signed_out: bool,
-    /// Whether they are signed in, and it was not enough.
-    pub is_in: bool,
+    /// Who is signed in, when that was not enough. Somebody else may sit there by now.
+    pub name: Option<String>,
     /// What is asked for in place of the password that they have, and where they show it or set it up.
     pub instead: Option<(Next, String)>,
     /// Where they make a passkey, when they have none and it would do as well as what is asked for.

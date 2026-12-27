@@ -279,12 +279,15 @@ async fn shown<S: Storage>(
     if request.is_none() && asked.own().is_none() && session.is_some() {
         return Ok(Redirect::to(&here.link("/")).into_response());
     }
-    let offered = match &session {
+    let (name, offered) = match &session {
         Some(session) => {
+            let means = app.storage.own_means(session.person).await;
+            let means = means.map_err(Problem::stored::<S>)?;
             let request = request.as_ref().map(|(_, request)| request);
-            app.offered(session, &asked, request).await?
+            let offered = app.offered(session, &means, &asked, request).await?;
+            (Some(means.name), offered)
         }
-        None => None,
+        None => (None, None),
     };
     let (ways, instead, or_new_passkey) = match offered {
         Some(Offered {
@@ -303,7 +306,7 @@ async fn shown<S: Storage>(
         frame,
         app: app_title.map(|app| app.title),
         signed_out: asked.signed_out.is_some(),
-        is_in: session.is_some(),
+        name,
         new_passkey: or_new_passkey
             .then(|| here.link(&asked.at(page_of(Next::SetUp(SetUp::Passkey))))),
         instead: instead.map(|next| (next, here.link(&asked.at(page_of(next))))),

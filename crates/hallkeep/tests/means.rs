@@ -28,7 +28,7 @@ const BY_CODE: &str = "Get a code by email";
 const PASSWORD: &str = "seven green boats";
 const BY_PASSWORD: &str = "Use your password";
 /// What it says to somebody who is signed in and whose password would not get them further.
-const NOT_ENOUGH_HERE: &str = "You are signed in already, and your password is not enough here.";
+const NOT_ENOUGH_HERE: &str = ", and your password is not enough here.";
 /// What an organization takes that wants one thing and no more.
 const ONE_STEP: &str = r#"{"methods":["passkey","password","email_code"],"second_step":false}"#;
 const TWO_STEPS: &str = r#"{"methods":["passkey","password","email_code"],"second_step":true}"#;
@@ -167,6 +167,27 @@ impl Place {
                 SELECT md5('kim here')::uuid, id, md5('kim')::uuid, 'Kim Aziz', '{KIM}' FROM organizations"
         ))
         .await;
+    }
+
+    /// An app that everybody here may open. Gives the address at which it asks for a new sign-in.
+    async fn payroll(&self) -> String {
+        self.run(
+            "INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                SELECT md5('payroll')::uuid, o.id, i.id, 'payroll', 'Payroll' FROM organizations o, issuers i;
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                SELECT organization_id, id, organization_id FROM apps;
+            INSERT INTO oidc_connections (organization_id, app_id, client_id, redirect_addresses)
+                SELECT organization_id, id, id, '{https://payroll.example.com/callback}' FROM apps;
+            INSERT INTO access (id, organization_id, app_id, membership_id)
+                SELECT gen_random_uuid(), m.organization_id, a.id, m.id FROM memberships m, apps a"
+        )
+        .await;
+        let app = self.value("SELECT md5('payroll')::uuid").await;
+        format!(
+            "/oauth/authorize?client_id={app}&redirect_uri=https%3A%2F%2Fpayroll.example.com%2Fcallback\
+        &response_type=code&scope=openid&state=s&nonce=n&code_challenge_method=S256\
+        &code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&prompt=login"
+        )
     }
 
     /// Whether the organization lets this browser in, and the code of the refusal if not. A member may
@@ -798,23 +819,10 @@ async fn a_password_is_offered_again_only_where_it_is_enough() {
     place
         .run(&format!(
             "UPDATE passwords SET changed_at = now() - interval '1 day';
-            {KIM_IS_ADMIN};
-            INSERT INTO apps (id, organization_id, issuer_id, name, title)
-                SELECT md5('payroll')::uuid, o.id, i.id, 'payroll', 'Payroll' FROM organizations o, issuers i;
-            INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
-                SELECT organization_id, id, organization_id FROM apps;
-            INSERT INTO oidc_connections (organization_id, app_id, client_id, redirect_addresses)
-                SELECT organization_id, id, id, '{{https://payroll.example.com/callback}}' FROM apps;
-            INSERT INTO access (id, organization_id, app_id, membership_id)
-                SELECT gen_random_uuid(), m.organization_id, a.id, m.id FROM memberships m, apps a"
+            {KIM_IS_ADMIN}"
         ))
         .await;
-    let app = place.value("SELECT md5('payroll')::uuid").await;
-    let app = format!(
-        "/oauth/authorize?client_id={app}&redirect_uri=https%3A%2F%2Fpayroll.example.com%2Fcallback\
-        &response_type=code&scope=openid&state=s&nonce=n&code_challenge_method=S256\
-        &code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&prompt=login"
-    );
+    let app = place.payroll().await;
     let page_at = async |browser: &mut Browser, from: &str| {
         let to = browser.get(from).await.onward();
         assert!(to.starts_with("/sign-in?"), "{from}: {to}");
@@ -935,7 +943,11 @@ async fn a_password_is_offered_again_only_where_it_is_enough() {
         let told = [NOT_ENOUGH_HERE, "Lost your passkey?", "asks for"];
         let body = page_at(&mut place.server.browser(), from).await;
         has(&body, &[BY_PASSWORD, "I cannot get in"], &told);
-        has(&body, &[], &["You are signed in already"]);
+        has(
+            &body,
+            &[],
+            &["You are signed in as", "Sign in as someone else"],
+        );
         let body = page_at(&mut through_outside, from).await;
         has(&body, &[ONCE_MORE, BY_PASSWORD, "I cannot get in"], &told);
     }
@@ -987,6 +999,108 @@ async fn a_password_is_offered_again_only_where_it_is_enough() {
     has(&body, &[ONCE_MORE, BY_PASSWORD], &[NOT_ENOUGH_HERE]);
     let body = page_at(&mut robin, GO).await;
     has(&body, &passkey, &[BY_PASSWORD, BY_CODE, ONCE_MORE]);
+}
+
+/// Whoever sits down where somebody else is still signed in sees who that is, and gets on as themselves with
+/// what they have, whatever the other one has. What they were on their way to is kept.
+#[tokio::test]
+async fn somebody_else_gets_on_where_one_is_still_signed_in() {
+    const SOMEONE_ELSE: &str = "Sign in as someone else";
+    let mut place = Place::with_a_password().await;
+    place.kim().await;
+    let app = place.payroll().await;
+    let kims_step = "INSERT INTO second_steps (id, person_id, kind, sealed, confirmed_at)
+        VALUES (gen_random_uuid(), md5('kim')::uuid, 'totp', '\\x00', now())";
+    let only_kims = "DELETE FROM second_steps;
+        DELETE FROM passwords WHERE person_id <> md5('kim')::uuid";
+    // (the rules, what each has, whether Robin is offered a password, where Kim's leads)
+    for (rules, sql, is_offered, leads) in [
+        (ONE_STEP, "SELECT 1", true, "/oauth/continue"),
+        ("{}", kims_step, false, "/sign-in/second-step"),
+        (ONE_STEP, only_kims, false, "/oauth/continue"),
+    ] {
+        place.rules(rules).await;
+        place.run(sql).await;
+        let mut there = place.server.browser();
+        there.sign_in("/sign-in", &mut place.passkey).await.onward();
+        let robins = there.clone();
+        let to = there.get(&app).await.onward();
+        let page = there.get(&to).await;
+        assert!(
+            page.body.contains("You are signed in as <b>Robin Vega</b>"),
+            "{}",
+            page.body
+        );
+        assert_eq!(page.body.matches(SOMEONE_ELSE).count(), 1, "{}", page.body);
+        assert_eq!(page.body.contains(BY_PASSWORD), is_offered, "{}", page.body);
+
+        // The button, with what its form holds.
+        let (_, form) = page.body.split_once("/sign-out\">").unwrap();
+        let (form, _) = form.split_once("</form>").unwrap();
+        assert!(form.contains(SOMEONE_ELSE), "{form}");
+        let value = |name: &str| {
+            let (_, after) = form
+                .split_once(&format!("name=\"{name}\" value=\""))
+                .unwrap();
+            after.split_once('"').unwrap().0.to_owned()
+        };
+        let sent = format!("form={}&request={}", value("form"), value("request"));
+        let to = there.submit("/sign-out", sent).await.onward();
+        assert!(to.starts_with("/sign-in?request="), "{to}");
+        let page = there.get(&to).await;
+        for word in ["Robin", "You are signed in", SOMEONE_ELSE] {
+            assert!(!page.body.contains(word), "{word}: {}", page.body);
+        }
+        assert!(page.body.contains(BY_PASSWORD), "{}", page.body);
+        assert_eq!(robins.clone().get("/apps").await.onward(), "/sign-in");
+
+        let typed = to.replace("/sign-in", "/sign-in/password");
+        let sent = [("address", KIM), ("password", PASSWORD)];
+        let next = there.fill_in(&typed, &sent).await.onward();
+        assert!(next.starts_with(leads), "{next}");
+        if leads == "/oauth/continue" {
+            let done = there.get(&next).await;
+            let back = done.header("location");
+            assert!(
+                back.starts_with("https://payroll.example.com/callback?code="),
+                "{back}"
+            );
+        }
+    }
+}
+
+/// "Sign in another way", on the way to a change of how they sign in, leads whoever has no passkey to what gets
+/// them further: the next of two things of theirs.
+#[tokio::test]
+async fn whoever_has_no_passkey_is_offered_what_gets_them_to_a_change() {
+    let place = Place::with_a_password().await;
+    place.kim().await;
+    let mut kim = place.server.browser();
+    password(&mut kim, KIM, PASSWORD).await.onward();
+    let to = kim.get("/ways-in/second-step").await.onward();
+    assert_eq!(to, "/sign-in/code?then=second-step");
+    let page = kim.get("/sign-in?then=second-step").await;
+    let code = format!("href=\"{ISSUER}{to}\">{BY_CODE}</a>");
+    let code = code.replace('&', "&amp;");
+    assert_eq!(page.body.matches(BY_CODE).count(), 1, "{}", page.body);
+    assert!(page.body.contains(&code), "{}", page.body);
+    assert!(page.body.contains(NOT_ENOUGH_HERE), "{}", page.body);
+    assert!(!page.body.contains("Use your passkey"), "{}", page.body);
+
+    // What they showed is too old, so they begin with the password again.
+    place
+        .run("UPDATE session_proofs SET proven_at = now() - interval '1 hour'")
+        .await;
+    let to = kim.get("/ways-in/second-step").await.onward();
+    assert_eq!(to, "/sign-in/password?then=second-step");
+    let page = kim.get("/sign-in?then=second-step").await;
+    assert!(
+        page.body
+            .contains(&format!("href=\"{ISSUER}{to}\">{BY_PASSWORD}</a>")),
+        "{}",
+        page.body
+    );
+    assert!(!page.body.contains(NOT_ENOUGH_HERE), "{}", page.body);
 }
 
 /// The passkey after a password: what counts as shown, where it leads, and whose it is.
@@ -1045,10 +1159,8 @@ async fn the_passkey_after_a_password_counts_once_it_is_shown() {
         "/console/northwind-dental/people"
     );
 
-    // Somebody else's passkey on the same page: nobody becomes two. The page has a button for it where the
-    // password of the one who is signed in is enough.
+    // Somebody else's passkey on the same page: nobody becomes two.
     place.kim().await;
-    place.rules(ONE_STEP).await;
     let mut kim = place.server.browser();
     password(&mut kim, KIM, PASSWORD).await.onward();
     let asks = kim.get("/console/_sign-in").await.onward();

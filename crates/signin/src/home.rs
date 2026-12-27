@@ -16,7 +16,7 @@ use serde::Deserialize;
 use time::OffsetDateTime;
 use webauthn_rs::prelude::RegisterPublicKeyCredential;
 
-use crate::means::{Said, fresh, fresh_to_change, page_for};
+use crate::means::{Said, fresh, fresh_to_change, next_shown, page_for};
 use crate::pages::{AppsPage, Frame, NoAccess, NoAccessPage, PasskeyPage, day, show};
 use crate::problem::{Problem, WrongField};
 use crate::setup::wrong_title;
@@ -124,19 +124,32 @@ impl<S: Storage> App<S> {
     pub async fn offered(
         &self,
         session: &Session,
+        means: &OwnMeans,
         asked: &Asked,
         request: Option<&PendingRequest>,
     ) -> Result<Option<Offered>, Problem> {
         if !session.has_own_sign_in() {
             return Ok(None);
         }
-        let means = self.storage.own_means(session.person).await;
-        let means = means.map_err(Problem::stored::<S>)?;
         let has = &means.has;
         let lacks = |ways: Takes| has.password_since.is_some() && !ways.password;
         if asked.own().is_some() {
-            let ways = has.enough_for_own(&means.belongs_to, OffsetDateTime::now_utc());
-            let instead = (lacks(ways) && has.passkeys > 0).then_some(Next::Show(Show::Passkey));
+            let now = OffsetDateTime::now_utc();
+            let mut ways = has.enough_for_own(&means.belongs_to, now);
+            let mut instead = None;
+            if has.passkeys > 0 {
+                instead = lacks(ways).then_some(Next::Show(Show::Passkey));
+            } else {
+                // Without a passkey it can take two of theirs, one after the other.
+                match next_shown(session, means, now) {
+                    Some(Show::EmailCode) if lacks(ways) => {
+                        instead = Some(Next::Show(Show::EmailCode));
+                    }
+                    Some(Show::EmailCode) => ways.email_code = true,
+                    Some(Show::Password) => ways.password = true,
+                    _ => {}
+                }
+            }
             return Ok(Some(Offered {
                 ways,
                 instead,
@@ -146,7 +159,7 @@ impl<S: Storage> App<S> {
         let Some(request) = request else {
             return Ok(None);
         };
-        let asking = self.asking(session, &means, asked, request).await?;
+        let asking = self.asking(session, means, asked, request).await?;
         let belongs_to = means.belongs_to.iter();
         let there = belongs_to.filter(|row| asking.iter().any(|(of, _)| *of == row.organization));
         let ways = there
@@ -158,7 +171,7 @@ impl<S: Storage> App<S> {
         Ok(ways.map(|ways| {
             let mut next = asking
                 .iter()
-                .filter_map(|(of, missing)| Some((*of, self.next(session, &means, *of, missing)?)));
+                .filter_map(|(of, missing)| Some((*of, self.next(session, means, *of, missing)?)));
             let first = next.next().filter(|_| lacks(ways));
             let passkey = [Proven::SignIn(SignedInBy::Passkey)];
             let or_new_passkey = first.is_some_and(|(of, next)| {
