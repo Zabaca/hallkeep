@@ -40,6 +40,26 @@ Built 2026-12-26 (`for-the-console-3`), for the log and the settings.
 - **One entry of the log:** `GET /audit-log/{entry}`. The log has no network address of whoever did something, and none was added: `Event` says what is told of each kind, and that is a decision by itself.
 - **Letters that failed:** `GET /mail/failed-letters`, those of all invitations whatever became of them. A recovery or a code by mail is not among them: that it failed would tell an admin what somebody did to sign in, and which address they have.
 
+## Result of 24a
+
+The log and the settings.
+
+- **Settings** (`console/src/settings`): five lines, each with how it is now, and a title that says how many are not the usual. Sign-in rules, how long a sign-in counts, the mail server with its test letter, how long the log is kept, and the name. Before Save, what the change does to people: for the ways to sign in, what gets worse with how many people it is, the gravest first, counted by `POST /rules/touches`, and how many who joined in the last seven days are not counted. What Save would be refused with is said before it is pressed. A line that a configuration file sets says which, and so does its panel. Letters of invitations that failed are listed with why and what becomes of them. The mail password is typed, sent once, and never kept in the browser.
+- **The log** (`console/src/audit`): a title that says what is shown, one field that finds a name, an app or a kind of entry, the rest behind Filter, what is looked for as words that can be taken away, all of it in the address. The time of a line opens its entry, read by its id, beside the list, under a title that says what happened. The download follows what is shown.
+
+Measured on a laptop with 300,000 entries: a page of the log is answered in under 50 ms for every filter tried but one, and drawn in under a second. The one is an app or a group together with a kind that it never has: 0.8 s, since everything about it is read. The whole log downloads as 113 MB in 9 s.
+
+Changed outside these folders:
+
+- The words of the refused sign-in rules, in `crates/api/src/organization.rs`: a way to sign in is called what people call it. The refusal about owners says what main says, "Then send this again." with it.
+- A link in the More menu or the account menu loaded the whole console again. `App.tsx` now gives React Aria a router (`goTo` in `lib/address-bar.ts`).
+- Groups stands under More once that menu has more than one place, so the walk in `console.spec.ts` goes there through it.
+- The API client keeps `Hallkeep-Warning`, and the browser tests can start Hallkeep with more in its environment.
+
+Nothing counts who is signed in, so what a change does to them is said without a number. The made-up counts in one browser test are for the orders that are hard to bring about; the walk asks the program.
+
+Not there, since the API does not say it: the network address that somebody did something from, and how long an invitation lasts. Which file sets something is said for the sign-in rules and for the organization, not for the mail server. A refusal stays at its field until Save is pressed again or the change is put back, as with every form of the console. What needs approval comes with 24b.
+
 ## 24b, how it looks (agreed before building)
 
 - **Home** has one list of what waits, people's requests for access and agents' requests alike. An agent's leads to the approval page by "Read and answer"; the console never says yes itself. In the accent only what the reader may answer. A list that could not be read says so.
