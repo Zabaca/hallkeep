@@ -912,6 +912,37 @@ async fn a_password_is_offered_again_only_where_it_is_enough() {
             );
         }
     }
+    // Only asked to show again what is enough, they get that. (the rules, what changes for Kim, the main button,
+    // what else there is, what it says)
+    let with_step = "INSERT INTO second_steps (id, person_id, kind, sealed, confirmed_at)
+        VALUES (gen_random_uuid(), md5('kim')::uuid, 'totp', '\\x00', now())";
+    let no_password =
+        "DELETE FROM second_steps; DELETE FROM passwords WHERE person_id = md5('kim')::uuid";
+    let asks = "Payroll asks for a passkey, and you have none yet";
+    for (rules, sql, is_main, is_other, says) in [
+        (ONE_STEP, "SELECT 1", BY_PASSWORD, vec![BY_CODE], ONCE_MORE),
+        ("{}", with_step, BY_PASSWORD, vec![], ONCE_MORE),
+        (ONE_STEP, no_password, BY_CODE, vec![], ONCE_MORE),
+        ("{}", "SELECT 1", make, vec![], asks),
+    ] {
+        place.rules(rules).await;
+        place.run(sql).await;
+        let body = page_at(&mut kim, &app).await;
+        let not = [
+            "Use your passkey",
+            "Lost your passkey?",
+            "scripts/passkey.js",
+            NOT_ENOUGH_HERE,
+        ];
+        has(&body, &[says, is_main, "I cannot get in"], &not);
+        let (main, more) = halves(&body);
+        has(&main, &[is_main], &is_other);
+        has(
+            &more,
+            &[&is_other[..], &["I cannot get in"]].concat(),
+            &[is_main],
+        );
+    }
     place.rules("{}").await;
     let body = page_at(&mut robin, GO).await;
     let (main, _) = halves(&body);
@@ -943,6 +974,7 @@ async fn a_password_is_offered_again_only_where_it_is_enough() {
         let told = [NOT_ENOUGH_HERE, "Lost your passkey?", "asks for"];
         let body = page_at(&mut place.server.browser(), from).await;
         has(&body, &[BY_PASSWORD, "I cannot get in"], &told);
+        has(&halves(&body).0, &["Use your passkey"], &[BY_PASSWORD]);
         has(
             &body,
             &[],
@@ -950,6 +982,7 @@ async fn a_password_is_offered_again_only_where_it_is_enough() {
         );
         let body = page_at(&mut through_outside, from).await;
         has(&body, &[ONCE_MORE, BY_PASSWORD, "I cannot get in"], &told);
+        has(&halves(&body).0, &["Use your passkey"], &[BY_PASSWORD]);
     }
 
     // Where it is enough by itself.
@@ -960,6 +993,11 @@ async fn a_password_is_offered_again_only_where_it_is_enough() {
             &body,
             &[ONCE_MORE, BY_PASSWORD, BY_CODE],
             &[NOT_ENOUGH_HERE],
+        );
+        has(
+            &halves(&body).0,
+            &["Use your passkey"],
+            &[BY_PASSWORD, BY_CODE],
         );
     }
     // And with their second step, which is asked for along with it.
@@ -1108,6 +1146,74 @@ async fn whoever_has_no_passkey_is_offered_what_gets_them_to_a_change() {
         page.body
     );
     assert!(!page.body.contains(NOT_ENOUGH_HERE), "{}", page.body);
+}
+
+/// Whoever sits down at a machine that was left open makes themselves no way in: both buttons for whoever has no
+/// passkey ask for the password again, and then for a code from their mail, however the page was reached.
+#[tokio::test]
+async fn an_open_machine_gives_nobody_a_way_in_of_their_own() {
+    let place = Place::with_a_password().await;
+    place.kim().await;
+    let has = "SELECT (SELECT count(*) FROM passkeys WHERE person_id = md5('kim')::uuid)
+        + (SELECT count(*) FROM second_steps
+            WHERE person_id = md5('kim')::uuid AND confirmed_at IS NOT NULL)";
+    for (rules, path, own) in [
+        ("{}", "/ways-in/second-step", "second-step"),
+        (r#"{"methods":["passkey"]}"#, "/passkeys/new", "passkey"),
+    ] {
+        place.rules(rules).await;
+        let mut there = place.server.browser();
+        password(&mut there, KIM, PASSWORD).await.onward();
+        // They had shown all that such a change takes, and went away sixteen minutes ago, still signed in.
+        place
+            .run(
+                "INSERT INTO session_proofs (id, session_id, person_id, method, proven_at)
+                    SELECT gen_random_uuid(), id, person_id, 'email_code', now() FROM sessions
+                    WHERE person_id = md5('kim')::uuid AND revoked_at IS NULL
+                    ORDER BY created_at DESC LIMIT 1",
+            )
+            .await;
+        let left_open = there.get(path).await;
+        assert_eq!(left_open.status, 200, "{path}: {}", left_open.body);
+        place
+            .run("UPDATE session_proofs SET proven_at = now() - interval '16 minutes'")
+            .await;
+        let asks = there.get("/console/_sign-in").await.onward();
+        let page = there.get(&asks).await;
+        let button = format!("class=\"b yes\" href=\"{ISSUER}");
+        let (_, to) = page.body.split_once(&button).unwrap();
+        let to = to.split('"').next().unwrap().to_owned();
+        assert!(to.starts_with(path), "{to}");
+        let first = there.get(&to).await.onward();
+        assert!(first.starts_with("/sign-in/password?request="), "{first}");
+        assert!(first.ends_with(&format!("&then={own}")), "{first}");
+
+        // The page of the change itself was left open too, and what is sent from it is right.
+        let form = left_open.form_token();
+        let refused = if own == "passkey" {
+            let sent = json!({ "form": form, "data": { "name": "Phone" } });
+            there.post("/passkeys/new/start", &sent).await
+        } else {
+            let id = between(&left_open.body, "name=\"id\" value=\"", "\"");
+            let phone = Phone::with(between(&left_open.body, "<code class=\"secret\">", "<"));
+            let sent = [("id", id), ("code", &phone.shows(0))];
+            there.send_in(path, &form, &sent).await
+        };
+        assert_eq!(refused.status, 403, "{own}: {}", refused.body);
+        assert!(
+            refused.body.contains("Sign in again first"),
+            "{own}: {}",
+            refused.body
+        );
+        assert_eq!(place.value(has).await, "0");
+
+        // With the password there is still the code.
+        let sent = [("address", KIM), ("password", PASSWORD)];
+        let next = there.fill_in(&first, &sent).await.onward();
+        let next = there.get(&next).await.onward();
+        assert!(next.starts_with("/sign-in/code?"), "{next}");
+        assert_eq!(place.value(has).await, "0");
+    }
 }
 
 /// The passkey after a password: what counts as shown, where it leads, and whose it is.

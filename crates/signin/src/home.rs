@@ -57,8 +57,11 @@ pub fn looks_after_something(home: &Home) -> bool {
 pub struct Offered {
     /// Which ways besides a passkey are enough where they are going.
     pub ways: Takes,
-    /// What is asked for there. Only for someone who has a password, when that is not enough.
+    /// What is asked for there, when the password that they have is not enough. Of whoever has neither a
+    /// password nor a passkey, when a code by mail is not.
     pub instead: Option<Next>,
+    pub has_passkey: bool,
+    pub has_password: bool,
     /// Whether a passkey that they have yet to make would open it as well.
     pub or_new_passkey: bool,
 }
@@ -132,17 +135,24 @@ impl<S: Storage> App<S> {
             return Ok(None);
         }
         let has = &means.has;
-        let lacks = |ways: Takes| has.password_since.is_some() && !ways.password;
+        let (has_passkey, has_password) = (has.passkeys > 0, has.password_since.is_some());
+        let lacks = |ways: Takes| {
+            if has_password {
+                !ways.password
+            } else {
+                !has_passkey && !ways.email_code
+            }
+        };
         if asked.own().is_some() {
             let now = OffsetDateTime::now_utc();
             let mut ways = has.enough_for_own(&means.belongs_to, now);
             let mut instead = None;
-            if has.passkeys > 0 {
+            if has_passkey {
                 instead = lacks(ways).then_some(Next::Show(Show::Passkey));
             } else {
                 // Without a passkey it can take two of theirs, one after the other.
                 match next_shown(session, means, now) {
-                    Some(Show::EmailCode) if lacks(ways) => {
+                    Some(Show::EmailCode) if has_password && !ways.password => {
                         instead = Some(Next::Show(Show::EmailCode));
                     }
                     Some(Show::EmailCode) => ways.email_code = true,
@@ -153,6 +163,8 @@ impl<S: Storage> App<S> {
             return Ok(Some(Offered {
                 ways,
                 instead,
+                has_passkey,
+                has_password,
                 or_new_passkey: false,
             }));
         }
@@ -176,7 +188,7 @@ impl<S: Storage> App<S> {
             let passkey = [Proven::SignIn(SignedInBy::Passkey)];
             let or_new_passkey = first.is_some_and(|(of, next)| {
                 let mut there = means.belongs_to.iter();
-                has.passkeys == 0
+                !has_passkey
                     && next != Next::SetUp(SetUp::Passkey)
                     && there
                         .any(|row| row.organization == of && row.rules.take(of, &passkey).is_ok())
@@ -184,6 +196,8 @@ impl<S: Storage> App<S> {
             Offered {
                 ways,
                 instead: first.map(|(_, next)| next),
+                has_passkey,
+                has_password,
                 or_new_passkey,
             }
         }))

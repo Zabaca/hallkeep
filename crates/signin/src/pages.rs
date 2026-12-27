@@ -189,11 +189,17 @@ pub struct SignInPage {
     pub name: Option<String>,
     /// What is asked for in place of the password that they have, and where they show it or set it up.
     pub instead: Option<(Next, String)>,
+    /// Whether they have one, or may have one when it is not known who they are.
+    pub has_passkey: bool,
+    pub has_password: bool,
     /// Where they make a passkey, when they have none and it would do as well as what is asked for.
     pub new_passkey: Option<String>,
     pub takes_password: bool,
     pub takes_code: bool,
 }
+
+const BY_PASSWORD: &str = "Use your password";
+const BY_CODE: &str = "Get a code by email";
 
 impl SignInPage {
     /// Whether nothing but a passkey helps somebody who may have lost it, so that the way back stands in the
@@ -202,17 +208,23 @@ impl SignInPage {
         matches!(self.instead, Some((Next::Show(Show::Passkey), _)))
     }
 
-    /// What the main button does when a passkey of theirs is not what gets them in: what it says, and where
-    /// it leads.
-    fn main(&self) -> Option<(&'static str, &str)> {
-        let (next, address) = self.instead.as_ref()?;
-        (!self.is_for_a_passkey()).then(|| (NoAccess::words(next).1, address.as_str()))
+    /// What the main button says and where it leads, when it is not for a passkey. It is something that they
+    /// have and that is enough, or the nearest thing that gets them in. A passkey, for whoever may have one.
+    fn main(&self) -> Option<(&'static str, String)> {
+        let to = |path: &str| format!("{}{}", self.frame.issuer, self.asked.at(path));
+        match &self.instead {
+            Some((Next::Show(Show::Passkey), _)) => None,
+            Some((next, address)) => Some((NoAccess::words(next).1, address.clone())),
+            None if self.has_passkey => None,
+            None if self.takes_password => Some((BY_PASSWORD, to("/sign-in/password"))),
+            None if self.takes_code => Some((BY_CODE, to("/sign-in/code"))),
+            None => None,
+        }
     }
 
-    /// Whether a code by mail stands under "Another way", and not on the main button already.
-    fn also_takes_code(&self) -> bool {
-        let is_main = matches!(self.instead, Some((Next::Show(Show::EmailCode), _)));
-        self.takes_code && !is_main
+    /// Whether this stands under "Another way", and not on the main button already.
+    fn is_other(&self, words: &str) -> bool {
+        self.main().is_none_or(|(main, _)| main != words)
     }
 }
 
