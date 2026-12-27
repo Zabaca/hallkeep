@@ -118,7 +118,7 @@ fn of_the_organization<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<RulesTouches>(),
             weigh_rules,
         )
-        .more("Send what you would send to change them. What would be refused then is refused here in the same words. Who it is that a count speaks of is never told: what somebody has set up is theirs. Ask again just before the change, since people come, go and set things up meanwhile.")
+        .more("Send what you would send to change them. What would be refused then is refused here in the same words. Who it is that a count speaks of is never told: what somebody has set up is theirs. How many are signed in and would have to sign in again is not told either: it would show when somebody did. Ask again just before the change, since people come, go and set things up meanwhile.")
         .takes::<RulesToChange>()
         .versioned(),
     ]
@@ -487,19 +487,22 @@ pub struct RulesTouches {
     /// All who belong to the organization.
     #[schema(example = 42)]
     people: u64,
+    /// Of them, who joined or came back within the last seven days. They are in none of the other counts,
+    /// since what somebody new has set up would tell whether they were here before.
+    #[schema(example = 2)]
+    joined_lately: u64,
     /// By the rules as they are now.
     now: PeopleByRules,
     /// By the rules as they would be.
     then: PeopleByRules,
-    has: PeopleWithLittle,
-    signed_in: PeopleSignedIn,
+    worse: PeopleWorseOff,
 }
 
-/// How many people get in by some rules. Each of them is in one of these four.
+/// How many people get in by some rules. Each who did not join lately is in one of these four.
 #[derive(Serialize, ToSchema)]
 pub struct PeopleByRules {
     /// They have what the rules want.
-    #[schema(example = 34)]
+    #[schema(example = 32)]
     ready: u64,
     /// They get in, and are asked to set up a second step first.
     #[schema(example = 4)]
@@ -513,39 +516,19 @@ pub struct PeopleByRules {
     no_way: u64,
 }
 
-/// How many people have little to sign in with, whatever the rules want. One can be in several.
+/// How many people get in less easily by the new rules than by those of now. Each is in one of these, by
+/// where they would stand then.
 #[derive(Serialize, ToSchema)]
-pub struct PeopleWithLittle {
-    /// Neither a second step nor a passkey, which is two steps by itself.
+pub struct PeopleWorseOff {
+    /// They would be asked to set up a second step.
     #[schema(example = 4)]
-    no_second_step: u64,
-    /// A passkey, and no password.
-    #[schema(example = 9)]
-    only_passkey: u64,
-    /// A password, and neither a passkey nor a second step.
-    #[schema(example = 3)]
-    only_password: u64,
-}
-
-/// What becomes of the people who are signed in.
-#[derive(Serialize, ToSchema)]
-pub struct PeopleSignedIn {
-    /// Who has a session that opens the organization now.
-    #[schema(example = 17)]
-    people: u64,
-    /// Of them, who has one that would not any more, so they would sign in again or prove more. The next
-    /// three say why. One can be in several, and in none where only all that changes ends it together.
-    #[schema(example = 5)]
-    again: u64,
-    /// They signed in longer ago than `longest_hours`.
-    #[schema(example = 2)]
-    too_long: u64,
-    /// They were away for longer than `idle_minutes`.
-    #[schema(example = 3)]
-    away_too_long: u64,
-    /// They did not sign in with one of `methods`, or without the second step.
+    second_step: u64,
+    /// They would have to set up something else first, such as a passkey.
     #[schema(example = 0)]
-    proved_too_little: u64,
+    another_way: u64,
+    /// They would not get in any more, and need a recovery.
+    #[schema(example = 0)]
+    no_way: u64,
 }
 
 impl From<GetIn> for PeopleByRules {
@@ -561,22 +544,16 @@ impl From<GetIn> for PeopleByRules {
 
 impl From<Touches> for RulesTouches {
     fn from(touches: Touches) -> Self {
-        let (has, signed_in) = (touches.has, touches.signed_in);
+        let worse = touches.worse;
         Self {
             people: touches.people,
+            joined_lately: touches.joined_lately,
             now: touches.now.into(),
             then: touches.then.into(),
-            has: PeopleWithLittle {
-                no_second_step: has.no_second_step,
-                only_passkey: has.only_passkey,
-                only_password: has.only_password,
-            },
-            signed_in: PeopleSignedIn {
-                people: signed_in.people,
-                again: signed_in.again,
-                too_long: signed_in.too_long,
-                away_too_long: signed_in.away_too_long,
-                proved_too_little: signed_in.proved_too_little,
+            worse: PeopleWorseOff {
+                second_step: worse.second_step,
+                another_way: worse.another_way,
+                no_way: worse.no_way,
             },
         }
     }

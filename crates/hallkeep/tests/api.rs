@@ -374,8 +374,18 @@ async fn settings_say_which_file_sets_them_and_whom_a_change_touches() {
     assert_eq!(get("/rules").await.good()["set_by_file"], "sign-in.toml");
 
     let was = get("/rules").await.good();
+    // Everybody here has just joined, and of those nothing more is said.
+    let nothing = json!({ "ready": 0, "second_step": 0, "another_way": 0, "no_way": 0 });
     let change = json!({ "methods": ["password"], "second_step": true });
     let touches = format!("{home}/rules/touches");
+    let lately = api.post(&touches, change.clone(), &admin).await.good();
+    assert_eq!(
+        (&lately["people"], &lately["joined_lately"]),
+        (&json!(3), &json!(3))
+    );
+    assert_eq!((&lately["now"], &lately["then"]), (&nothing, &nothing));
+    let long_ago = "UPDATE memberships SET created_at = now() - interval '30 days'";
+    api.fixture.database.run(long_ago).await;
     let said = api.post(&touches, change, &admin).await.good();
     let (now, then) = (&said["now"], &said["then"]);
     assert_eq!((&said["people"], &now["ready"]), (&json!(3), &json!(3)));
@@ -389,7 +399,13 @@ async fn settings_say_which_file_sets_them_and_whom_a_change_touches() {
         (&then["ready"], &then["second_step"]),
         (&json!(0), &json!(3))
     );
-    assert_eq!(said["signed_in"]["proved_too_little"], 3);
+    let worse = json!({ "second_step": 3, "another_way": 0, "no_way": 0 });
+    assert_eq!(
+        (&said["worse"], &said["joined_lately"]),
+        (&worse, &json!(0))
+    );
+    let told: Vec<_> = said.as_object().unwrap().keys().collect();
+    assert_eq!(told, ["joined_lately", "now", "people", "then", "worse"]);
     let text = said.to_string();
     for theirs in ["example.com", &a.member.membership.to_string(), "Member"] {
         assert!(!text.contains(theirs), "{text}");

@@ -3217,7 +3217,7 @@
         "type": "string"
       },
       "PeopleByRules": {
-        "description": "How many people get in by some rules. Each of them is in one of these four.",
+        "description": "How many people get in by some rules. Each who did not join lately is in one of these four.",
         "properties": {
           "another_way": {
             "description": "They get in, and have to set up something else first, such as a passkey.",
@@ -3235,7 +3235,7 @@
           },
           "ready": {
             "description": "They have what the rules want.",
-            "example": 34,
+            "example": 32,
             "format": "int64",
             "minimum": 0,
             "type": "integer"
@@ -3278,83 +3278,35 @@
         ],
         "type": "object"
       },
-      "PeopleSignedIn": {
-        "description": "What becomes of the people who are signed in.",
+      "PeopleWorseOff": {
+        "description": "How many people get in less easily by the new rules than by those of now. Each is in one of these, by\nwhere they would stand then.",
         "properties": {
-          "again": {
-            "description": "Of them, who has one that would not any more, so they would sign in again or prove more. The next\nthree say why. One can be in several, and in none where only all that changes ends it together.",
-            "example": 5,
-            "format": "int64",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "away_too_long": {
-            "description": "They were away for longer than `idle_minutes`.",
-            "example": 3,
-            "format": "int64",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "people": {
-            "description": "Who has a session that opens the organization now.",
-            "example": 17,
-            "format": "int64",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "proved_too_little": {
-            "description": "They did not sign in with one of `methods`, or without the second step.",
+          "another_way": {
+            "description": "They would have to set up something else first, such as a passkey.",
             "example": 0,
             "format": "int64",
             "minimum": 0,
             "type": "integer"
           },
-          "too_long": {
-            "description": "They signed in longer ago than `longest_hours`.",
-            "example": 2,
+          "no_way": {
+            "description": "They would not get in any more, and need a recovery.",
+            "example": 0,
             "format": "int64",
             "minimum": 0,
             "type": "integer"
-          }
-        },
-        "required": [
-          "people",
-          "again",
-          "too_long",
-          "away_too_long",
-          "proved_too_little"
-        ],
-        "type": "object"
-      },
-      "PeopleWithLittle": {
-        "description": "How many people have little to sign in with, whatever the rules want. One can be in several.",
-        "properties": {
-          "no_second_step": {
-            "description": "Neither a second step nor a passkey, which is two steps by itself.",
+          },
+          "second_step": {
+            "description": "They would be asked to set up a second step.",
             "example": 4,
             "format": "int64",
             "minimum": 0,
             "type": "integer"
-          },
-          "only_passkey": {
-            "description": "A passkey, and no password.",
-            "example": 9,
-            "format": "int64",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "only_password": {
-            "description": "A password, and neither a passkey nor a second step.",
-            "example": 3,
-            "format": "int64",
-            "minimum": 0,
-            "type": "integer"
           }
         },
         "required": [
-          "no_second_step",
-          "only_passkey",
-          "only_password"
+          "second_step",
+          "another_way",
+          "no_way"
         ],
         "type": "object"
       },
@@ -4045,8 +3997,12 @@
       "RulesTouches": {
         "description": "Whom a change of the sign-in rules would touch.",
         "properties": {
-          "has": {
-            "$ref": "#/components/schemas/PeopleWithLittle"
+          "joined_lately": {
+            "description": "Of them, who joined or came back within the last seven days. They are in none of the other counts,\nsince what somebody new has set up would tell whether they were here before.",
+            "example": 2,
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
           },
           "now": {
             "$ref": "#/components/schemas/PeopleByRules",
@@ -4059,20 +4015,20 @@
             "minimum": 0,
             "type": "integer"
           },
-          "signed_in": {
-            "$ref": "#/components/schemas/PeopleSignedIn"
-          },
           "then": {
             "$ref": "#/components/schemas/PeopleByRules",
             "description": "By the rules as they would be."
+          },
+          "worse": {
+            "$ref": "#/components/schemas/PeopleWorseOff"
           }
         },
         "required": [
           "people",
+          "joined_lately",
           "now",
           "then",
-          "has",
-          "signed_in"
+          "worse"
         ],
         "type": "object"
       },
@@ -11121,7 +11077,7 @@
     },
     "/api/v1/organizations/{organization}/rules/touches": {
       "post": {
-        "description": "Send what you would send to change them. What would be refused then is refused here in the same words. Who it is that a count speaks of is never told: what somebody has set up is theirs. Ask again just before the change, since people come, go and set things up meanwhile. Needs the permission `change_organization`.",
+        "description": "Send what you would send to change them. What would be refused then is refused here in the same words. Who it is that a count speaks of is never told: what somebody has set up is theirs. How many are signed in and would have to sign in again is not told either: it would show when somebody did. Ask again just before the change, since people come, go and set things up meanwhile. Needs the permission `change_organization`.",
         "operationId": "weigh_rules",
         "parameters": [
           {
@@ -11165,29 +11121,23 @@
             "content": {
               "application/json": {
                 "example": {
-                  "has": {
-                    "no_second_step": 4,
-                    "only_passkey": 9,
-                    "only_password": 3
-                  },
+                  "joined_lately": 2,
                   "now": {
                     "another_way": 1,
                     "no_way": 3,
-                    "ready": 34,
+                    "ready": 32,
                     "second_step": 4
                   },
                   "people": 42,
-                  "signed_in": {
-                    "again": 5,
-                    "away_too_long": 3,
-                    "people": 17,
-                    "proved_too_little": 0,
-                    "too_long": 2
-                  },
                   "then": {
                     "another_way": 1,
                     "no_way": 3,
-                    "ready": 34,
+                    "ready": 32,
+                    "second_step": 4
+                  },
+                  "worse": {
+                    "another_way": 0,
+                    "no_way": 0,
                     "second_step": 4
                   }
                 },

@@ -1044,7 +1044,7 @@ export interface paths {
         put?: never;
         /**
          * Says whom a change of the sign-in rules would touch, in counts, and changes nothing.
-         * @description Send what you would send to change them. What would be refused then is refused here in the same words. Who it is that a count speaks of is never told: what somebody has set up is theirs. Ask again just before the change, since people come, go and set things up meanwhile. Needs the permission `change_organization`.
+         * @description Send what you would send to change them. What would be refused then is refused here in the same words. Who it is that a count speaks of is never told: what somebody has set up is theirs. How many are signed in and would have to sign in again is not told either: it would show when somebody did. Ask again just before the change, since people come, go and set things up meanwhile. Needs the permission `change_organization`.
          */
         post: operations["weigh_rules"];
         delete?: never;
@@ -2603,7 +2603,7 @@ export interface components {
          * @enum {string}
          */
         Outcome: "opened" | "stopped" | "would_open" | "would_stop";
-        /** @description How many people get in by some rules. Each of them is in one of these four. */
+        /** @description How many people get in by some rules. Each who did not join lately is in one of these four. */
         PeopleByRules: {
             /**
              * Format: int64
@@ -2621,7 +2621,7 @@ export interface components {
             /**
              * Format: int64
              * @description They have what the rules want.
-             * @example 34
+             * @example 32
              */
             ready: number;
             /**
@@ -2641,60 +2641,29 @@ export interface components {
              */
             who: components["schemas"]["WhoShown"][];
         };
-        /** @description What becomes of the people who are signed in. */
-        PeopleSignedIn: {
+        /**
+         * @description How many people get in less easily by the new rules than by those of now. Each is in one of these, by
+         *     where they would stand then.
+         */
+        PeopleWorseOff: {
             /**
              * Format: int64
-             * @description Of them, who has one that would not any more, so they would sign in again or prove more. The next
-             *     three say why. One can be in several, and in none where only all that changes ends it together.
-             * @example 5
-             */
-            again: number;
-            /**
-             * Format: int64
-             * @description They were away for longer than `idle_minutes`.
-             * @example 3
-             */
-            away_too_long: number;
-            /**
-             * Format: int64
-             * @description Who has a session that opens the organization now.
-             * @example 17
-             */
-            people: number;
-            /**
-             * Format: int64
-             * @description They did not sign in with one of `methods`, or without the second step.
+             * @description They would have to set up something else first, such as a passkey.
              * @example 0
              */
-            proved_too_little: number;
+            another_way: number;
             /**
              * Format: int64
-             * @description They signed in longer ago than `longest_hours`.
-             * @example 2
+             * @description They would not get in any more, and need a recovery.
+             * @example 0
              */
-            too_long: number;
-        };
-        /** @description How many people have little to sign in with, whatever the rules want. One can be in several. */
-        PeopleWithLittle: {
+            no_way: number;
             /**
              * Format: int64
-             * @description Neither a second step nor a passkey, which is two steps by itself.
+             * @description They would be asked to set up a second step.
              * @example 4
              */
-            no_second_step: number;
-            /**
-             * Format: int64
-             * @description A passkey, and no password.
-             * @example 9
-             */
-            only_passkey: number;
-            /**
-             * Format: int64
-             * @description A password, and neither a passkey nor a second step.
-             * @example 3
-             */
-            only_password: number;
+            second_step: number;
         };
         /** @description A person, as this organization knows them. */
         Person: {
@@ -3072,7 +3041,13 @@ export interface components {
         };
         /** @description Whom a change of the sign-in rules would touch. */
         RulesTouches: {
-            has: components["schemas"]["PeopleWithLittle"];
+            /**
+             * Format: int64
+             * @description Of them, who joined or came back within the last seven days. They are in none of the other counts,
+             *     since what somebody new has set up would tell whether they were here before.
+             * @example 2
+             */
+            joined_lately: number;
             /** @description By the rules as they are now. */
             now: components["schemas"]["PeopleByRules"];
             /**
@@ -3081,9 +3056,9 @@ export interface components {
              * @example 42
              */
             people: number;
-            signed_in: components["schemas"]["PeopleSignedIn"];
             /** @description By the rules as they would be. */
             then: components["schemas"]["PeopleByRules"];
+            worse: components["schemas"]["PeopleWorseOff"];
         };
         /** @description A setting that changes. A secret is never among them. */
         SettingShown: {
@@ -8416,29 +8391,23 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "has": {
-                     *         "no_second_step": 4,
-                     *         "only_passkey": 9,
-                     *         "only_password": 3
-                     *       },
+                     *       "joined_lately": 2,
                      *       "now": {
                      *         "another_way": 1,
                      *         "no_way": 3,
-                     *         "ready": 34,
+                     *         "ready": 32,
                      *         "second_step": 4
                      *       },
                      *       "people": 42,
-                     *       "signed_in": {
-                     *         "again": 5,
-                     *         "away_too_long": 3,
-                     *         "people": 17,
-                     *         "proved_too_little": 0,
-                     *         "too_long": 2
-                     *       },
                      *       "then": {
                      *         "another_way": 1,
                      *         "no_way": 3,
-                     *         "ready": 34,
+                     *         "ready": 32,
+                     *         "second_step": 4
+                     *       },
+                     *       "worse": {
+                     *         "another_way": 0,
+                     *         "no_way": 0,
                      *         "second_step": 4
                      *       }
                      *     }

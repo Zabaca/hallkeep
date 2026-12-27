@@ -161,7 +161,7 @@ pub use means::*;
 pub use organization::*;
 pub use plans::*;
 pub use tokens::*;
-pub use touches::{GetIn, HasOnly, StillIn, Touches, Weighing};
+pub use touches::{GetIn, JOINED_LATELY, Touches, Weighing, Worse};
 pub use tries::*;
 pub use waiting::*;
 
