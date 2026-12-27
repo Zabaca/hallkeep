@@ -107,7 +107,7 @@ fn first(report: &Value) -> String {
     let left = format!("{who} left the organization at {at}. {by} ended it");
     if !flag(report, "/person/is_here") {
         return format!(
-            "{left}, and they open none of its apps any more. To have them back, invite them again."
+            "{left}, and Hallkeep lets them into none of its apps any more. To have them back, invite them again."
         );
     }
     let since = match time(report, "/person/back_since") {
@@ -166,13 +166,24 @@ fn apps(report: &Value) -> String {
     } else {
         format!("Sign-ins are known since {since}. That is as far as the log goes back.")
     };
-    format!(
+    let mut said = format!(
         "Hallkeep sees no account inside an app. Look in each of these for theirs, and remove it there. {known}\n\n{}",
         table(
             ["APP", "NAME", "LAST SIGNED IN", "ACCESS", "SIGN-INS"],
             rows.collect()
         )
-    )
+    );
+    if apps.iter().any(can_keep_them) {
+        said.push_str("\n\nAn app that was not told can keep them signed in until it ends that itself. Sign them out there.");
+    }
+    said
+}
+
+/// Whether they can still be in it by what the app made of a sign-in that is over. Behind a proxy that asks
+/// Hallkeep they are not.
+fn can_keep_them(app: &Value) -> bool {
+    let state = text(app, "/sign_ins/state");
+    matches!(state.as_str(), "ended" | "telling" | "not_told") && !flag(app, "/front_check")
 }
 
 /// When not all of it is known.
@@ -333,7 +344,7 @@ mod tests {
             "unread": ["keys", "files"],
             "kept_until": "2028-01-10T14:03:11Z",
         });
-        let expected = "Ana Duarte (ana@example.com) left the organization at 2027-01-10 14:03 UTC. Robin Vega ended it, and they open none of its apps any more. To have them back, invite them again.
+        let expected = "Ana Duarte (ana@example.com) left the organization at 2027-01-10 14:03 UTC. Robin Vega ended it, and Hallkeep lets them into none of its apps any more. To have them back, invite them again.
 
 Hallkeep sees no account inside an app. Look in each of these for theirs, and remove it there. Sign-ins are known since 2026-01-10 00:00 UTC. That is as far as the log goes back.
 
@@ -346,6 +357,8 @@ Mail    mail    2027-01-08 09:30 UTC  group staff             ended, app is bein
 Shop    shop    2027-01-08 09:30 UTC  group staff             ended, app is being told
 Status  status  2027-01-08 09:30 UTC  group staff             ended, app is not told; its proxy turns them away
 Wiki    wiki    2027-01-08 09:30 UTC  own, group staff        ended, app NOT told 2027-01-11 14:03 UTC: The app answered with 500.
+
+An app that was not told can keep them signed in until it ends that itself. Sign them out there.
 
 These configuration files name them, and the next plan of each is refused until they are out of it: hallkeep.toml.
 
@@ -373,6 +386,17 @@ This report can be read until 2028-01-10 14:03 UTC, with \"hallkeep person depar
 
 This is not complete. Hallkeep does not know which keys they made, nor whom every configuration file names.";
         assert_eq!(departure(&report), expected);
+
+        // It is said for each of these alone, and of no app that they cannot be in.
+        let all = std::mem::take(&mut report["apps"]);
+        for one in all.as_array().unwrap() {
+            let (name, state) = (text(one, "/name"), text(one, "/sign_ins/state"));
+            report["apps"] = json!([one]);
+            let is_said = departure(&report).contains("can keep them signed in");
+            let can = ["ended", "telling", "not_told"].contains(&&*state) && name != "status";
+            assert_eq!(is_said, can, "{name}");
+        }
+        report["apps"] = all;
 
         // They are back, and the report was not kept.
         report["person"]["is_here"] = json!(true);
