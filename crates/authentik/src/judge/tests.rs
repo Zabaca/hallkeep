@@ -1,0 +1,729 @@
+use proptest::prelude::*;
+use serde_json::{Value, json};
+
+use super::*;
+use crate::{Differs, Secret};
+
+/// Ids by a number that a test can read.
+fn id(number: u128) -> Value {
+    json!(Uuid::from_u128(number))
+}
+
+const SIGN_IN: u128 = 900;
+const CONSENT: u128 = 901;
+const APP: u128 = 1000;
+
+fn read<T: serde::de::DeserializeOwned>(value: Value) -> T {
+    serde_json::from_value(value).unwrap()
+}
+
+fn user(number: i64, groups: &[u128]) -> crate::theirs::User {
+    read(json!({
+        "pk": number, "uuid": id(number.unsigned_abs().into()), "uid": format!("hash-{number}"),
+        "username": format!("person{number}"), "name": "", "email": format!("person{number}@example.com"),
+        "is_active": true, "type": "internal", "attributes": {}, "password_locked": false,
+        "groups": groups.iter().map(|group| id(*group)).collect::<Vec<_>>(),
+    }))
+}
+
+fn group(number: u128, above: &[u128]) -> crate::theirs::Group {
+    let above: Vec<_> = above.iter().map(|group| id(*group)).collect();
+    read(json!({ "pk": id(number), "name": format!("Group {number}"), "parents": above }))
+}
+
+/// A link, named app0 and so on. What is bound to it names it by its number and 1000.
+fn link(number: u128, mode: &str) -> Application {
+    read(json!({
+        "pk": id(number), "pbm_uuid": id(APP + number), "name": format!("App {number}"),
+        "slug": format!("app{number}"), "policy_engine_mode": mode, "meta_launch_url": "",
+        "provider": null, "provider_obj": null, "backchannel_providers_obj": [], "meta_hide": false,
+    }))
+}
+
+fn provider(kind: &str) -> Value {
+    json!({
+        "pk": 1, "verbose_name": "Some kind", "meta_model_name": kind, "authentication_flow": null,
+        "authorization_flow": id(CONSENT), "property_mappings": [],
+    })
+}
+
+fn signed_in_to(number: u128) -> Application {
+    let provider = provider("authentik_providers_oauth2.oauth2provider");
+    Application {
+        provider_obj: read(provider),
+        ..link(number, "any")
+    }
+}
+
+fn binding(number: u128, target: u128, what: &Value) -> Binding {
+    let mut all = json!({
+        "pk": id(5000 + number), "target": id(target), "policy": null, "group": null, "user": null,
+        "negate": false, "enabled": true, "dry_run": false, "expiring": false, "expires": null,
+        "order": number, "timeout": 30, "failure_result": false,
+    });
+    let what = what.as_object().unwrap().clone();
+    all.as_object_mut().unwrap().extend(what);
+    read(all)
+}
+
+fn stage(number: u128, flow: u128, kind: &str) -> StageBinding {
+    read(json!({
+        "pk": id(6000 + number), "policybindingmodel_ptr_id": id(7000 + number), "target": id(flow),
+        "stage": id(8000 + number), "order": number,
+        "stage_obj": { "name": format!("Stage {number}"), "verbose_name": "Kind", "meta_model_name": kind },
+    }))
+}
+
+fn flow(number: u128, slug: &str, designation: &str, authentication: &str) -> Flow {
+    read(json!({
+        "pk": id(number), "policybindingmodel_ptr_id": id(number + 50), "name": slug, "slug": slug,
+        "designation": designation, "authentication": authentication, "title": "",
+    }))
+}
+
+/// An authentik with its own two flows, as they are from the beginning.
+fn theirs() -> Theirs {
+    let oauth2 = json!({
+        "pk": 1, "client_type": "confidential", "client_id": "app", "client_secret": "hush",
+        "redirect_uris": [{
+            "matching_mode": "strict", "url": "https://app.example.com/in", "redirect_uri_type": "authorization",
+        }],
+        "sub_mode": "hashed_user_id", "logout_uri": "", "logout_method": "backchannel",
+        "include_claims_in_id_token": true,
+    });
+    Theirs {
+        version: "2026.11.1".to_owned(),
+        flows: vec![
+            flow(SIGN_IN, "sign-in", "authentication", "none"),
+            flow(CONSENT, "consent", "authorization", "require_authenticated"),
+        ],
+        stages: vec![
+            stage(
+                1,
+                SIGN_IN,
+                "authentik_stages_identification.identificationstage",
+            ),
+            stage(2, SIGN_IN, "authentik_stages_password.passwordstage"),
+            stage(
+                3,
+                SIGN_IN,
+                "authentik_stages_authenticator_validate.authenticatorvalidatestage",
+            ),
+            stage(4, SIGN_IN, "authentik_stages_user_login.userloginstage"),
+            stage(5, CONSENT, "authentik_stages_consent.consentstage"),
+        ],
+        validate: vec![read(
+            json!({ "pk": id(8003), "not_configured_action": "skip" }),
+        )],
+        policies: vec![read(
+            json!({ "pk": id(1), "name": "By code", "verbose_name": "Expression Policy" }),
+        )],
+        brands: vec![read(
+            json!({ "brand_uuid": id(1), "flow_authentication": id(SIGN_IN) }),
+        )],
+        oauth2: vec![read(oauth2)],
+        ..Theirs::default()
+    }
+}
+
+fn judged(theirs: &Theirs) -> Moving {
+    judge(theirs, &[]).unwrap()
+}
+
+fn who(moving: &Moving, app: &str) -> Vec<i64> {
+    let app = &moving.apps[&TheirApp(app.to_owned())];
+    app.access
+        .who(&moving.groups)
+        .into_iter()
+        .map(|person| person.0)
+        .collect()
+}
+
+fn because(moving: &Moving, app: &str) -> Vec<Condition> {
+    match &moving.apps[&TheirApp(app.to_owned())].access {
+        Access::Nobody { because, .. } => because.clone(),
+        other => panic!("it is not for nobody: {other:?}"),
+    }
+}
+
+/// Three groups below each other, 1 above 2 above 3, one person in each, and a fourth in none.
+fn three_deep() -> Theirs {
+    Theirs {
+        groups: vec![group(1, &[]), group(2, &[1]), group(3, &[2])],
+        users: vec![user(1, &[1]), user(2, &[2]), user(3, &[3]), user(4, &[])],
+        ..theirs()
+    }
+}
+
+fn with(mode: &str, bound: &[Value]) -> Theirs {
+    let bindings = bound.iter().enumerate();
+    Theirs {
+        applications: vec![link(0, mode)],
+        bindings: bindings
+            .map(|(number, what)| binding(number as u128, APP, what))
+            .collect(),
+        ..three_deep()
+    }
+}
+
+#[test]
+fn a_group_opens_an_app_for_those_below_it_and_nobody_is_moved_up() {
+    let moving = judged(&with("any", &[json!({ "group": id(2) })]));
+    assert_eq!(who(&moving, "app0"), [2, 3]);
+    let above = &moving.groups[&TheirGroup(Uuid::from_u128(2))];
+    assert_eq!(above.members, BTreeSet::from([TheirPerson(2)]));
+    let below: Vec<_> = moving
+        .left
+        .iter()
+        .filter(|left| matches!(left.why, Why::Below(_)))
+        .collect();
+    assert_eq!(below.len(), 2);
+    assert!(below[0].why.to_string().contains("\"Group 1\""));
+}
+
+#[test]
+fn what_does_not_count_there_does_not_close_it_and_is_not_let_in_by() {
+    let off = json!({ "group": id(3), "enabled": false });
+    let dry = json!({ "user": 4, "dry_run": true });
+    // With nothing left it is open to everybody.
+    let moving = judged(&with("any", &[off.clone(), dry.clone()]));
+    assert_eq!(who(&moving, "app0"), [1, 2, 3, 4]);
+    assert!(matches!(
+        moving.apps[&TheirApp("app0".to_owned())].access,
+        Access::Made {
+            from: Frozen::OpenToAll,
+            ..
+        }
+    ));
+    let moving = judged(&with("any", &[off, dry, json!({ "user": 1 })]));
+    assert_eq!(who(&moving, "app0"), [1]);
+}
+
+#[test]
+fn an_app_with_a_policy_is_for_nobody_and_names_those_who_surely_could() {
+    let bound = [json!({ "policy": id(1) }), json!({ "group": id(2) })];
+    let moving = judged(&with("any", &bound));
+    assert_eq!(who(&moving, "app0"), Vec::<i64>::new());
+    let policy = Condition::Policy {
+        called: "By code".to_owned(),
+        kind: "Expression Policy".to_owned(),
+    };
+    assert_eq!(because(&moving, "app0"), [policy]);
+    let surely = |moving: &Moving| match &moving.apps[&TheirApp("app0".to_owned())].access {
+        Access::Nobody { surely, .. } => surely.len(),
+        _ => panic!("it is open"),
+    };
+    // The group and the one below it.
+    assert_eq!(surely(&moving), 2);
+    // Where all have to say yes, the group alone is not enough.
+    let moving = judged(&with("all", &bound));
+    assert_eq!(who(&moving, "app0"), Vec::<i64>::new());
+    assert_eq!(surely(&moving), 0);
+}
+
+#[test]
+fn what_is_new_or_ends_or_names_nothing_is_for_nobody() {
+    let in_group = json!({ "group": id(1) });
+    let odd = [
+        json!({ "group": id(1), "expiring": true }),
+        json!({ "group": id(1), "expires": "2027-01-01T00:00:00Z" }),
+        json!({ "group": id(1), "only_on_mondays": true }),
+        json!({ "group": id(1), "user": 1 }),
+        json!({}),
+        json!({ "policy": id(77) }),
+    ];
+    for odd in odd {
+        for mode in ["any", "all"] {
+            for bound in [vec![odd.clone()], vec![in_group.clone(), odd.clone()]] {
+                let moving = judged(&with(mode, &bound));
+                assert!(who(&moving, "app0").is_empty(), "{mode} {bound:?}");
+                assert_eq!(because(&moving, "app0").len(), 1);
+            }
+        }
+    }
+    let moving = judged(&with("most", &[in_group]));
+    assert_eq!(
+        because(&moving, "app0"),
+        [Condition::Unknown("most".to_owned())]
+    );
+    let mut theirs = with("any", &[]);
+    theirs.applications = vec![read(json!({
+        "pk": id(0), "pbm_uuid": id(APP), "name": "App", "slug": "app0", "policy_engine_mode": "any",
+        "meta_launch_url": "", "provider_obj": null, "backchannel_providers_obj": [], "locked": true,
+    }))];
+    let moving = judged(&theirs);
+    assert_eq!(
+        because(&moving, "app0"),
+        [Condition::Unknown("locked".to_owned())]
+    );
+}
+
+#[test]
+fn whoever_cannot_sign_in_there_does_not_come() {
+    let mut theirs = with("any", &[json!({ "group": id(1) })]);
+    theirs.users[0].is_active = false;
+    theirs.users[1].kind = "service_account".to_owned();
+    theirs.users[2].kind = "something_new".to_owned();
+    let moving = judged(&theirs);
+    assert_eq!(who(&moving, "app0"), Vec::<i64>::new());
+    assert_eq!(moving.people.keys().collect::<Vec<_>>(), [&TheirPerson(4)]);
+    assert!(moving.groups.values().all(|group| group.members.is_empty()));
+    let left = |why: &Why| moving.left.iter().filter(|left| left.why == *why).count();
+    assert_eq!((left(&Why::Disabled), left(&Why::Program)), (1, 2));
+    // By name too, and when the app is open to all.
+    theirs.bindings = vec![binding(0, APP, &json!({ "user": 1 }))];
+    assert_eq!(who(&judged(&theirs), "app0"), Vec::<i64>::new());
+    theirs.bindings.clear();
+    assert_eq!(who(&judged(&theirs), "app0"), [4]);
+}
+
+#[test]
+fn two_with_one_address_stop_the_move() {
+    let mut theirs = with("any", &[]);
+    theirs.users[0].email = "Robin@Example.com".to_owned();
+    theirs.users[1].email = "robin@example.com".to_owned();
+    theirs.users[2].email = "\"odd one\"@example.com".to_owned();
+    let moving = judged(&theirs);
+    let stops: Vec<_> = moving.stopped_by().collect();
+    assert_eq!(stops.len(), 1);
+    assert_eq!(
+        stops[0].why,
+        Why::SameAddress(vec![TheirPerson(1), TheirPerson(2)])
+    );
+    assert_eq!(moving.people[&TheirPerson(3)].address, None);
+    // One of them who left does not count.
+    theirs.users[0].is_active = false;
+    assert_eq!(judged(&theirs).stopped_by().count(), 0);
+}
+
+/// Everybody can open the app, by a flow of its own and one to sign in with.
+fn behind_flows() -> Theirs {
+    Theirs {
+        applications: vec![signed_in_to(0)],
+        ..three_deep()
+    }
+}
+
+#[test]
+fn flows_as_every_authentik_has_them_close_nothing() {
+    let mut theirs = behind_flows();
+    // Whether a password and a second step are asked for is worked out by code from the beginning.
+    let by_code = json!({ "policy": id(1) });
+    theirs.bindings = vec![binding(1, 7002, &by_code), binding(2, 7003, &by_code)];
+    let moving = judged(&theirs);
+    assert_eq!(moving.gates, []);
+    assert_eq!(who(&moving, "app0"), [1, 2, 3, 4]);
+}
+
+type Change<'a> = Box<dyn Fn(&mut Theirs) + 'a>;
+
+#[test]
+fn a_flow_that_can_turn_people_away_closes_the_apps_behind_it() {
+    let by_code = json!({ "policy": id(1) });
+    let deny = "authentik_stages_deny.denystage";
+    let cases: Vec<(&str, Change)> = vec![
+        (
+            "consent",
+            Box::new(|t| {
+                t.bindings
+                    .push(binding(1, CONSENT + 50, &json!({ "group": id(1) })))
+            }),
+        ),
+        (
+            "sign-in",
+            Box::new(|t| t.bindings.push(binding(1, SIGN_IN + 50, &by_code))),
+        ),
+        (
+            "consent",
+            Box::new(|t| t.stages.push(stage(9, CONSENT, deny))),
+        ),
+        (
+            "sign-in",
+            Box::new(|t| t.stages.push(stage(9, SIGN_IN, deny))),
+        ),
+        // Whom these are not shown to, nobody signs in.
+        (
+            "sign-in",
+            Box::new(|t| t.bindings.push(binding(1, 7004, &by_code))),
+        ),
+        (
+            "sign-in",
+            Box::new(|t| t.bindings.push(binding(1, 7001, &by_code))),
+        ),
+        (
+            "sign-in",
+            Box::new(|t| t.stages.retain(|one| one.stage != Uuid::from_u128(8004))),
+        ),
+        (
+            "sign-in",
+            Box::new(|t| t.validate[0].not_configured_action = "deny".to_owned()),
+        ),
+        ("sign-in", Box::new(|t| t.validate.clear())),
+        (
+            "consent",
+            Box::new(|t| t.flows[1].authentication = "require_superuser".to_owned()),
+        ),
+        (
+            "sign-in",
+            Box::new(|t| t.flows[0].authentication = "require_token".to_owned()),
+        ),
+        // A stage that asks for a proof has nothing to do in the app's own flow.
+        (
+            "consent",
+            Box::new(|t| {
+                t.stages
+                    .push(stage(9, CONSENT, "authentik_stages_password.passwordstage"))
+            }),
+        ),
+        (
+            "sign-in",
+            Box::new(|t| {
+                t.flows[0]
+                    .rest
+                    .insert("closed_at".to_owned(), serde::de::IgnoredAny);
+            }),
+        ),
+        (
+            "consent",
+            Box::new(|t| {
+                t.stages[4]
+                    .rest
+                    .insert("only_if".to_owned(), serde::de::IgnoredAny);
+            }),
+        ),
+        // The one that a brand has by itself, when it names none.
+        (
+            "sign-in",
+            Box::new(|t| {
+                t.stages.push(stage(9, SIGN_IN, deny));
+                t.brands[0].flow_authentication = None;
+            }),
+        ),
+    ];
+    for (number, (slug, change)) in cases.into_iter().enumerate() {
+        let mut theirs = behind_flows();
+        change(&mut theirs);
+        let moving = judged(&theirs);
+        assert!(who(&moving, "app0").is_empty(), "case {number} is open");
+        let flow = Condition::Flow {
+            flow: slug.to_owned(),
+        };
+        assert_eq!(because(&moving, "app0"), [flow], "case {number}");
+        assert_eq!(moving.gates.len(), 1, "case {number}");
+        assert!(!moving.gates[0].turns_away.is_empty());
+        // Said once, and not again at the app.
+        assert!(
+            !moving
+                .left
+                .iter()
+                .any(|left| matches!(left.why, Why::ForNobody(_)))
+        );
+
+        // A yes to this one flow opens it for those it was given to, and is written at it.
+        let moving = judge(&theirs, &[slug.to_owned()]).unwrap();
+        assert_eq!(who(&moving, "app0"), [1, 2, 3, 4], "case {number}");
+        let app = &moving.apps[&TheirApp("app0".to_owned())];
+        assert_eq!(app.let_past, [slug]);
+        assert!(moving.gates[0].let_past);
+    }
+}
+
+#[test]
+fn a_yes_is_for_one_flow_and_for_nothing_else() {
+    let mut theirs = behind_flows();
+    theirs.bindings = vec![
+        binding(1, SIGN_IN + 50, &json!({ "policy": id(1) })),
+        binding(2, CONSENT + 50, &json!({ "policy": id(1) })),
+        binding(3, APP + 1, &json!({ "policy": id(1) })),
+    ];
+    theirs.applications.push(signed_in_to(1));
+    let one = judge(&theirs, &["sign-in".to_owned()]).unwrap();
+    let flow = Condition::Flow {
+        flow: "consent".to_owned(),
+    };
+    assert_eq!(because(&one, "app0"), [flow]);
+    let both = ["sign-in".to_owned(), "consent".to_owned()];
+    let both = judge(&theirs, &both).unwrap();
+    assert_eq!(who(&both, "app0"), [1, 2, 3, 4]);
+    // The app's own policy still stands.
+    assert!(who(&both, "app1").is_empty());
+    for name in ["*", "all", "Sign-in", ""] {
+        let refused = judge(&theirs, &[name.to_owned()]).unwrap_err();
+        assert_eq!(refused, NotRead::NoSuchGate(name.to_owned()));
+    }
+    // Nor one that turns nobody away.
+    theirs.bindings.remove(1);
+    assert!(judge(&theirs, &["consent".to_owned()]).is_err());
+}
+
+#[test]
+fn what_is_named_and_not_there_was_changed_meanwhile() {
+    let mut cases = vec![with("any", &[json!({ "group": id(77) })])];
+    let mut theirs = behind_flows();
+    theirs.flows.pop();
+    cases.push(theirs);
+    let mut theirs = behind_flows();
+    theirs.oauth2.clear();
+    cases.push(theirs);
+    let mut theirs = three_deep();
+    theirs.users[0].groups.push(Uuid::from_u128(77));
+    cases.push(theirs);
+    let mut theirs = three_deep();
+    theirs.groups[0].parents.push(Uuid::from_u128(77));
+    cases.push(theirs);
+    let mut theirs = three_deep();
+    theirs.applications = vec![link(0, "any"), link(0, "any")];
+    cases.push(theirs);
+    for (number, theirs) in cases.iter().enumerate() {
+        assert_eq!(
+            judge(theirs, &[]).unwrap_err(),
+            NotRead::Changed,
+            "{number}"
+        );
+    }
+}
+
+#[test]
+fn groups_below_each_other_in_a_ring_come_to_an_end() {
+    let mut theirs = with("any", &[json!({ "group": id(3) })]);
+    theirs.groups[0].parents.push(Uuid::from_u128(3));
+    assert_eq!(who(&judged(&theirs), "app0"), [1, 2, 3]);
+}
+
+#[test]
+fn what_would_take_for_ever_is_refused() {
+    // Each of 3,000 apps is open to all of 3,000 people.
+    let many = Theirs {
+        users: (0..3000).map(|number| user(number, &[])).collect(),
+        applications: (0..3000).map(|number| link(number, "any")).collect(),
+        ..theirs()
+    };
+    let refused = Err(NotRead::TooMuch("ways into apps"));
+    assert_eq!(judge(&many, &[]).map(|_| ()), refused);
+    // A chain of 5,000 groups, and each end of it bound to 1,000 apps.
+    let chain = Theirs {
+        groups: (1..5000)
+            .map(|number| group(number, if number == 1 { &[] } else { &[1] }))
+            .collect(),
+        applications: (0..1000).map(|number| link(number, "any")).collect(),
+        bindings: (0..1000)
+            .map(|number| binding(number, APP + number, &json!({ "group": id(1) })))
+            .collect(),
+        ..theirs()
+    };
+    assert_eq!(judge(&chain, &[]).map(|_| ()), refused);
+}
+
+#[test]
+fn a_short_name_that_leads_elsewhere_is_not_read() {
+    let too_long = "a".repeat(101);
+    for slug in [
+        "../../core/users",
+        "a/b",
+        "",
+        "a b",
+        "a\u{202e}b",
+        "%2e%2e",
+        "a?b",
+        &too_long,
+    ] {
+        let mut theirs = with("any", &[]);
+        theirs.applications[0].slug = slug.to_owned();
+        assert!(
+            matches!(judge(&theirs, &[]), Err(NotRead::Unreadable(_))),
+            "{slug}"
+        );
+    }
+}
+
+#[test]
+fn a_connection_comes_as_far_as_hallkeep_has_it() {
+    let mut theirs = behind_flows();
+    theirs.oauth2[0].redirect_uris = read(json!([
+        { "matching_mode": "strict", "url": "https://a.example.com/in", "redirect_uri_type": "authorization" },
+        { "matching_mode": "strict", "url": "https://a.example.com/in", "redirect_uri_type": "authorization" },
+        { "matching_mode": "strict", "url": "https://a.example.com/out", "redirect_uri_type": "logout" },
+        { "matching_mode": "regex", "url": "https://.*", "redirect_uri_type": "authorization" },
+        { "matching_mode": "new", "url": "https://b.example.com/in", "redirect_uri_type": "authorization" },
+        { "matching_mode": "strict", "url": "http://c.example.com/in", "redirect_uri_type": "authorization" },
+        { "matching_mode": "strict", "url": "https://*.example.com/", "redirect_uri_type": "authorization" },
+    ]));
+    let app = |moving: &Moving| moving.apps[&TheirApp("app0".to_owned())].clone();
+    let moving = judged(&theirs);
+    let Connection::Oidc(oidc) = app(&moving).connection else {
+        panic!("it is no OIDC");
+    };
+    assert_eq!(oidc.redirect_addresses, ["https://a.example.com/in"]);
+    assert_eq!(oidc.logout_addresses, ["https://a.example.com/out"]);
+    assert_eq!(oidc.secret, Some(Secret::new("hush".to_owned())));
+    assert_eq!(app(&moving).known_by, Some(KnownBy::Hashed));
+    let whys: Vec<_> = moving.left.iter().map(|left| &left.why).collect();
+    let patterns = ["https://.*", "https://b.example.com/in"]
+        .map(str::to_owned)
+        .to_vec();
+    assert!(whys.contains(&&Why::Pattern(patterns)), "{whys:?}");
+    let not_taken = ["http://c.example.com/in", "https://*.example.com/"]
+        .map(str::to_owned)
+        .to_vec();
+    assert!(whys.contains(&&Why::NotTaken(not_taken)), "{whys:?}");
+
+    // A way to know people that is new would make a second account of everybody.
+    theirs.oauth2[0].sub_mode = "user_shoe_size".to_owned();
+    theirs.oauth2[0].client_secret = Some(Secret::new(String::new()));
+    let moving = judged(&theirs);
+    assert_eq!(app(&moving).known_by, None);
+    let why = |why: Why| moving.left.iter().any(|left| left.why == why);
+    assert!(why(Why::KnownBy("user_shoe_size".to_owned())) && why(Why::SecretNotSeen));
+}
+
+#[test]
+fn a_front_check_is_for_one_host() {
+    let proxy = |mode: &str, paths: &str| {
+        let mut theirs = behind_flows();
+        theirs.applications[0].provider_obj =
+            read(provider("authentik_providers_proxy.proxyprovider"));
+        theirs.proxies = vec![read(json!({
+            "pk": 1, "mode": mode, "external_host": "https://Rota.example.com/", "skip_path_regex": paths,
+        }))];
+        let moving = judged(&theirs);
+        let connection = moving.apps[&TheirApp("app0".to_owned())].connection.clone();
+        let host = match connection {
+            Connection::FrontCheck { host } => Some(host),
+            _ => None,
+        };
+        let whys = moving
+            .left
+            .into_iter()
+            .filter(|left| left.about != About::Installation);
+        (host, whys.map(|left| left.why).collect::<Vec<_>>())
+    };
+    let host = Some("rota.example.com".to_owned());
+    let (found, whys) = proxy("forward_single", "");
+    assert_eq!(found, host);
+    assert!(!whys.contains(&Why::OwnProxy) && !whys.contains(&Why::OpenPaths));
+    let (found, whys) = proxy("proxy", "^/api");
+    assert_eq!(found, host);
+    assert!(whys.contains(&Why::OwnProxy) && whys.contains(&Why::OpenPaths));
+    let (found, whys) = proxy("forward_domain", "");
+    assert_eq!(found, None);
+    assert!(whys.contains(&Why::WholeDomain));
+}
+
+/// Who can open an app by authentik's documentation, written down apart from the code above and from the
+/// other end: for one person, each binding is asked, and what is not known here says nothing (None).
+fn by_the_book(theirs: &Theirs, person: i64) -> Option<bool> {
+    let user = theirs.users.iter().find(|user| user.pk == person).unwrap();
+    let is_in = |group: Uuid| {
+        let mut own = user.groups.clone();
+        for _ in 0..theirs.groups.len() {
+            for one in own.clone() {
+                let one = theirs.groups.iter().find(|group| group.pk == one).unwrap();
+                own.extend(&one.parents);
+            }
+            own.sort();
+            own.dedup();
+        }
+        own.contains(&group)
+    };
+    let counts = theirs
+        .bindings
+        .iter()
+        .filter(|one| one.enabled && !one.dry_run);
+    let answers = counts.map(|one| {
+        let answer = match (one.group, one.user, one.policy) {
+            (Some(group), _, _) => is_in(group),
+            (_, Some(user), _) => user == person,
+            _ => return None,
+        };
+        Some(answer != one.negate)
+    });
+    let answers: Vec<_> = answers.collect();
+    if answers.is_empty() {
+        return Some(true);
+    }
+    let any = theirs.applications[0].policy_engine_mode == "any";
+    if answers.contains(&Some(any)) {
+        return Some(any);
+    }
+    if answers.contains(&None) {
+        None
+    } else {
+        Some(!any)
+    }
+}
+
+fn some_authentik() -> impl Strategy<Value = Theirs> {
+    let bound = (0..3_u8, 0..5_u8, any::<bool>(), 0..8_u8, 0..8_u8).prop_map(
+        |(kind, which, negate, off, dry)| {
+            let mut what = json!({ "negate": negate, "enabled": off != 0, "dry_run": dry == 0 });
+            match kind {
+                0 if which == 0 => what["policy"] = id(1),
+                1 => what["user"] = json!(i64::from(which) + 1),
+                _ => what["group"] = id(u128::from(which) + 1),
+            }
+            what
+        },
+    );
+    let groups = proptest::collection::vec(proptest::collection::btree_set(1..6_u128, 0..3), 5);
+    let people = proptest::collection::vec(
+        (proptest::collection::btree_set(1..6_u128, 0..3), 0..6_u8),
+        5,
+    );
+    let mode = prop_oneof![Just("any"), Just("all")];
+    let bound = proptest::collection::vec(bound, 0..4);
+    (groups, people, mode, bound).prop_map(|(groups, people, mode, bound)| {
+        let mut theirs = with(mode, &bound);
+        // Rings too, which authentik does not make.
+        theirs.groups = (1..)
+            .zip(groups)
+            .map(|(number, above)| group(number, &Vec::from_iter(above)))
+            .collect();
+        theirs.users = (1..)
+            .zip(people)
+            .map(|(number, (groups, disabled))| {
+                let mut user = user(number, &Vec::from_iter(groups));
+                user.is_active = disabled != 0;
+                user
+            })
+            .collect();
+        theirs
+    })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(4000))]
+
+    /// Nobody gets into something they could not open before, and whoever loses it is told why.
+    #[test]
+    fn nobody_gets_in_who_could_not(theirs in some_authentik()) {
+        let moving = judged(&theirs);
+        let app = &moving.apps[&TheirApp("app0".to_owned())];
+        let ours = app.access.who(&moving.groups);
+        let closed = matches!(app.access, Access::Nobody { .. });
+        for user in &theirs.users {
+            let could = by_the_book(&theirs, user.pk);
+            let can = ours.contains(&TheirPerson(user.pk));
+            if can {
+                prop_assert_eq!(could, Some(true));
+                prop_assert!(user.is_active);
+            } else if user.is_active && !closed {
+                prop_assert_eq!(could, Some(false));
+            }
+        }
+        // It is closed for a policy that counts, and for nothing else.
+        let by_code = theirs.bindings.iter().any(|one| one.in_force() && one.policy.is_some());
+        prop_assert_eq!(closed, by_code);
+        // Whoever surely could, could.
+        if let Access::Nobody { surely, .. } = &app.access {
+            for person in Access::To(surely.clone()).who(&moving.groups) {
+                prop_assert_eq!(by_the_book(&theirs, person.0), Some(true));
+            }
+        }
+        // Held against what authentik says itself, only what was announced differs.
+        let says = moving.people.keys().filter(|one| by_the_book(&theirs, one.0) != Some(false));
+        let opens = BTreeMap::from([(TheirApp("app0".to_owned()), says.copied().collect())]);
+        for one in moving.against(&crate::Said { opens }) {
+            prop_assert_eq!(one.is, Differs::Announced);
+        }
+    }
+}

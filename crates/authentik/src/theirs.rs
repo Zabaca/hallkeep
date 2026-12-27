@@ -1,0 +1,388 @@
+//! What authentik sends, as far as it is read: names of its own, and nothing judged yet. A field that is
+//! missing here and has no default stops the reading, since nobody can say what its absence means.
+
+use std::collections::BTreeMap;
+
+use serde::Deserialize;
+use serde::de::IgnoredAny;
+use uuid::Uuid;
+
+/// Fields that stand there beside those that are read.
+pub type Rest = BTreeMap<String, IgnoredAny>;
+
+/// Something in a list, by what tells it apart from the others.
+pub trait Listed {
+    type Key: Ord;
+    fn key(&self) -> Self::Key;
+}
+
+macro_rules! listed {
+    ($($what:ident by $field:ident: $key:ty),* $(,)?) => {$(
+        impl Listed for $what {
+            type Key = $key;
+            fn key(&self) -> $key { self.$field }
+        }
+    )*};
+}
+
+listed!(
+    User by pk: i64,
+    Group by pk: Uuid,
+    Application by pk: Uuid,
+    Binding by pk: Uuid,
+    Policy by pk: Uuid,
+    OAuth2 by pk: i64,
+    Saml by pk: i64,
+    Proxy by pk: i64,
+    Flow by pk: Uuid,
+    StageBinding by pk: Uuid,
+    ValidateStage by pk: Uuid,
+    Brand by brand_uuid: Uuid,
+    Entitlement by pbm_uuid: Uuid,
+    Mapping by pk: Uuid,
+    Source by pk: Uuid,
+    Outpost by pk: Uuid,
+    Permission by id: i64,
+);
+
+#[derive(Debug, Deserialize)]
+pub struct Page<T> {
+    pub pagination: Pagination,
+    pub results: Vec<T>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Pagination {
+    pub count: usize,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Me {
+    pub user: MeUser,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MeUser {
+    pub is_superuser: bool,
+    pub roles: Vec<MeRole>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MeRole {
+    pub pk: Uuid,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Permission {
+    pub id: i64,
+    pub codename: String,
+    pub app_label: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Version {
+    pub version_current: String,
+}
+
+/// Its answer on whether somebody can open an app.
+#[derive(Debug, Deserialize)]
+pub struct Passing {
+    pub passing: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct User {
+    pub pk: i64,
+    pub uuid: Uuid,
+    pub uid: String,
+    pub username: String,
+    pub name: String,
+    pub email: String,
+    pub is_active: bool,
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// The groups they are in themselves.
+    pub groups: Vec<Uuid>,
+    pub attributes: Attributes,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Attributes {
+    #[serde(default)]
+    pub upn: Option<serde_json::Value>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Group {
+    pub pk: Uuid,
+    pub name: String,
+    pub parents: Vec<Uuid>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Application {
+    pub pk: Uuid,
+    /// What bindings call it.
+    pub pbm_uuid: Uuid,
+    pub name: String,
+    pub slug: String,
+    pub policy_engine_mode: String,
+    pub meta_launch_url: String,
+    pub provider_obj: Option<Provider>,
+    pub backchannel_providers_obj: Vec<Provider>,
+    #[serde(flatten)]
+    pub rest: Rest,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Provider {
+    pub pk: i64,
+    pub verbose_name: String,
+    /// Such as `authentik_providers_oauth2.oauth2provider`.
+    pub meta_model_name: String,
+    pub authentication_flow: Option<Uuid>,
+    pub authorization_flow: Option<Uuid>,
+    pub property_mappings: Vec<Uuid>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Binding {
+    pub pk: Uuid,
+    pub target: Uuid,
+    pub policy: Option<Uuid>,
+    pub group: Option<Uuid>,
+    pub user: Option<i64>,
+    pub negate: bool,
+    pub enabled: bool,
+    /// Since 2026.11.
+    #[serde(default)]
+    pub dry_run: bool,
+    pub expiring: bool,
+    pub expires: Option<IgnoredAny>,
+    #[serde(flatten)]
+    pub rest: Rest,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Policy {
+    pub pk: Uuid,
+    pub name: String,
+    pub verbose_name: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct OAuth2 {
+    pub pk: i64,
+    pub client_type: String,
+    pub client_id: String,
+    /// Empty when the token may not see it.
+    pub client_secret: Option<crate::Secret>,
+    pub redirect_uris: Vec<RedirectUri>,
+    pub sub_mode: String,
+    pub logout_uri: Option<String>,
+    pub logout_method: String,
+    pub include_claims_in_id_token: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RedirectUri {
+    pub matching_mode: String,
+    pub url: String,
+    pub redirect_uri_type: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Saml {
+    pub pk: i64,
+    pub acs_url: String,
+    pub audience: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Proxy {
+    pub pk: i64,
+    pub mode: String,
+    pub external_host: String,
+    pub skip_path_regex: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Flow {
+    pub pk: Uuid,
+    /// What bindings call it.
+    pub policybindingmodel_ptr_id: Uuid,
+    pub name: String,
+    pub slug: String,
+    pub designation: String,
+    pub authentication: String,
+    #[serde(flatten)]
+    pub rest: Rest,
+}
+
+/// A stage at its place in a flow.
+#[derive(Debug, Deserialize)]
+pub struct StageBinding {
+    pub pk: Uuid,
+    /// What bindings call it.
+    pub policybindingmodel_ptr_id: Uuid,
+    pub target: Uuid,
+    pub stage: Uuid,
+    pub stage_obj: Stage,
+    #[serde(flatten)]
+    pub rest: Rest,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Stage {
+    pub name: String,
+    pub verbose_name: String,
+    /// Such as `authentik_stages_deny.denystage`.
+    pub meta_model_name: String,
+}
+
+/// The stage that asks for a second step.
+#[derive(Debug, Deserialize)]
+pub struct ValidateStage {
+    pub pk: Uuid,
+    pub not_configured_action: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Brand {
+    pub brand_uuid: Uuid,
+    pub flow_authentication: Option<Uuid>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Entitlement {
+    pub pbm_uuid: Uuid,
+    pub name: String,
+    pub app: Uuid,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Mapping {
+    pub pk: Uuid,
+    pub name: String,
+    pub managed: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Source {
+    pub pk: Uuid,
+    pub name: String,
+    pub enabled: bool,
+    pub managed: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Outpost {
+    pub pk: Uuid,
+    pub name: String,
+}
+
+/// All of it, as it was sent.
+#[derive(Debug, Default)]
+pub struct Theirs {
+    pub version: String,
+    pub users: Vec<User>,
+    pub groups: Vec<Group>,
+    pub applications: Vec<Application>,
+    pub bindings: Vec<Binding>,
+    pub policies: Vec<Policy>,
+    pub oauth2: Vec<OAuth2>,
+    pub saml: Vec<Saml>,
+    pub proxies: Vec<Proxy>,
+    pub flows: Vec<Flow>,
+    pub stages: Vec<StageBinding>,
+    pub validate: Vec<ValidateStage>,
+    pub brands: Vec<Brand>,
+    pub entitlements: Vec<Entitlement>,
+    pub mappings: Vec<Mapping>,
+    pub sources: Vec<Source>,
+    pub outposts: Vec<Outpost>,
+}
+
+/// The fields that these versions have and that do not bear on who gets in. One that is not here is new,
+/// and nobody can say yet what it does.
+const APPLICATION: &[&str] = &[
+    "backchannel_providers",
+    "group",
+    "launch_url",
+    "meta_description",
+    "meta_hide",
+    "meta_icon",
+    "meta_icon_themed_urls",
+    "meta_icon_url",
+    "meta_publisher",
+    "open_in_new_tab",
+    "provider",
+];
+/// How long a policy may take and what counts when it fails bear on it, and a policy is never judged here.
+const BINDING: &[&str] = &[
+    "failure_result",
+    "group_obj",
+    "order",
+    "policy_obj",
+    "timeout",
+    "user_obj",
+];
+const FLOW: &[&str] = &[
+    "background",
+    "background_themed_urls",
+    "background_url",
+    "cache_count",
+    "compatibility_mode",
+    "denied_action",
+    "export_url",
+    "layout",
+    "policies",
+    "policy_engine_mode",
+    "stages",
+    "title",
+];
+const STAGE_BINDING: &[&str] = &[
+    "evaluate_on_plan",
+    "invalid_response_action",
+    "order",
+    "policy_engine_mode",
+    "re_evaluate_policies",
+];
+
+fn unknown<'a>(rest: &'a Rest, known: &'a [&str]) -> impl Iterator<Item = &'a str> {
+    let names = rest.keys().map(String::as_str);
+    names.filter(move |name| !known.contains(name))
+}
+
+impl Application {
+    pub fn unknown(&self) -> impl Iterator<Item = &str> {
+        unknown(&self.rest, APPLICATION)
+    }
+}
+
+impl Binding {
+    /// Whether it counts at all.
+    pub fn in_force(&self) -> bool {
+        self.enabled && !self.dry_run
+    }
+
+    pub fn ends(&self) -> bool {
+        self.expiring || self.expires.is_some()
+    }
+
+    pub fn unknown(&self) -> impl Iterator<Item = &str> {
+        unknown(&self.rest, BINDING)
+    }
+}
+
+impl Flow {
+    pub fn unknown(&self) -> impl Iterator<Item = &str> {
+        unknown(&self.rest, FLOW)
+    }
+}
+
+impl StageBinding {
+    pub fn unknown(&self) -> impl Iterator<Item = &str> {
+        unknown(&self.rest, STAGE_BINDING)
+    }
+}

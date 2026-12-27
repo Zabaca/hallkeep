@@ -74,6 +74,8 @@ pub struct App {
     /// What authentik answers when it is asked. It asks neither whether somebody can sign in nor what the
     /// app's flow does.
     pub authentik_says: fn(&Person) -> bool,
+    /// Whether nobody can open it here, whatever that is, because of what it rests on.
+    pub for_nobody: bool,
 }
 
 enum Connection {
@@ -93,7 +95,7 @@ enum Bound {
     Person(&'static str),
     /// A policy written as code.
     Code(&'static str),
-    /// Judged there and not counted.
+    /// Judged there and not counted. 2026.8 has no such thing.
     DryRun(&'static str),
     /// Turned off.
     Off(&'static str),
@@ -116,6 +118,7 @@ pub const APPS: [App; 12] = [
         ),
         bound: &[Bound::Group("Clinic"), Bound::Person("person007")],
         authentik_says: |person| person.is_in("Clinic") || person.login == "person007",
+        for_nobody: false,
     },
     // Open to all, a program and a contractor too.
     App {
@@ -130,6 +133,7 @@ pub const APPS: [App; 12] = [
         ),
         bound: &[],
         authentik_says: |_| true,
+        for_nobody: false,
     },
     App {
         name: "payroll",
@@ -137,6 +141,7 @@ pub const APPS: [App; 12] = [
         connection: Connection::Oidc("user_id", &[("strict", "https://payroll.example.com/in")]),
         bound: &[Bound::Code(EVEN)],
         authentik_says: is_even,
+        for_nobody: true,
     },
     // Some could open it whatever the code says.
     App {
@@ -145,6 +150,7 @@ pub const APPS: [App; 12] = [
         connection: Connection::Oidc("user_uuid", &[("strict", "https://charts.example.com/in")]),
         bound: &[Bound::Group("Surgery"), Bound::Code(EVEN)],
         authentik_says: |person| person.is_in("Surgery") || is_even(person),
+        for_nobody: true,
     },
     App {
         name: "rota",
@@ -152,6 +158,7 @@ pub const APPS: [App; 12] = [
         connection: Connection::Proxy,
         bound: &[Bound::Group("Office")],
         authentik_says: |person| person.is_in("Office"),
+        for_nobody: false,
     },
     App {
         name: "ledger",
@@ -159,6 +166,7 @@ pub const APPS: [App; 12] = [
         connection: Connection::Saml,
         bound: &[Bound::Group("Accounts")],
         authentik_says: |person| person.is_in("Accounts"),
+        for_nobody: false,
     },
     // Only reception is in both.
     App {
@@ -170,6 +178,7 @@ pub const APPS: [App; 12] = [
         ),
         bound: &[Bound::Group("Clinic"), Bound::Group("Office")],
         authentik_says: |person| person.is_in("Clinic") && person.is_in("Office"),
+        for_nobody: false,
     },
     App {
         name: "lounge",
@@ -177,6 +186,7 @@ pub const APPS: [App; 12] = [
         connection: Connection::None,
         bound: &[Bound::NotGroup("Contractors")],
         authentik_says: |person| !person.is_in("Contractors"),
+        for_nobody: false,
     },
     // What is bound to it counts for nothing, so it is open to all.
     App {
@@ -185,6 +195,7 @@ pub const APPS: [App; 12] = [
         connection: Connection::Oidc("user_upn", &[("strict", "https://archive.example.com/in")]),
         bound: &[Bound::DryRun("Accounts"), Bound::Off("Surgery")],
         authentik_says: |_| true,
+        for_nobody: false,
     },
     // authentik says yes, and nobody gets in.
     App {
@@ -193,6 +204,7 @@ pub const APPS: [App; 12] = [
         connection: Connection::Guarded,
         bound: &[Bound::Group("Staff")],
         authentik_says: |person| person.is_in("Staff"),
+        for_nobody: true,
     },
     App {
         name: "scanner",
@@ -200,6 +212,7 @@ pub const APPS: [App; 12] = [
         connection: Connection::Ldap,
         bound: &[Bound::Group("Surgery")],
         authentik_says: |person| person.is_in("Surgery"),
+        for_nobody: false,
     },
     App {
         name: "x-rays",
@@ -210,14 +223,15 @@ pub const APPS: [App; 12] = [
         ),
         bound: &[Bound::Group("Staff"), Bound::Code(EVEN)],
         authentik_says: |person| person.is_in("Staff") && is_even(person),
+        for_nobody: true,
     },
 ];
 
 /// The authentik that scripts/test-authentik started, with the right to do everything.
 pub struct Authentik {
     http: Client,
-    at: String,
-    token: String,
+    pub at: String,
+    pub token: String,
 }
 
 impl Authentik {
@@ -248,7 +262,7 @@ impl Authentik {
         request.bearer_auth(&self.token)
     }
 
-    async fn get(&self, path: &str) -> Value {
+    pub async fn get(&self, path: &str) -> Value {
         let answer = self.request(Method::GET, path).send().await.unwrap();
         assert!(answer.status().is_success(), "{path}: {}", answer.status());
         answer.json().await.unwrap()
@@ -305,6 +319,42 @@ impl Authentik {
         ids
     }
 
+    /// A program of its own with a role that has these rights, and its token.
+    pub async fn token_with(&self, name: &str, rights: &[&str]) -> (String, Value) {
+        let person = json!({ "username": name, "name": name, "type": "service_account" });
+        let person = self.make("core/users/", person).await["pk"].clone();
+        let role = self.make("rbac/roles/", json!({ "name": name })).await["pk"].clone();
+        self.give(&role, json!({ "permissions": rights })).await;
+        let members = format!("rbac/roles/{}/add_user/", role.as_str().unwrap());
+        let added = self
+            .request(Method::POST, &members)
+            .json(&json!({ "pk": person }));
+        assert!(added.send().await.unwrap().status().is_success());
+        let token =
+            json!({ "identifier": name, "intent": "api", "user": person, "expiring": false });
+        self.make("core/tokens/", token).await;
+        let token = self.get(&format!("core/tokens/{name}/view_key/")).await;
+        (token["key"].as_str().unwrap().to_owned(), role)
+    }
+
+    pub async fn give(&self, role: &Value, rights: Value) {
+        let role = role.as_str().unwrap();
+        let path = format!("rbac/permissions/assigned_by_roles/{role}/assign/");
+        self.make(&path, rights).await;
+    }
+
+    /// What an app is told of somebody: the id that it knows them by.
+    pub async fn told(&self, app: &str, person: i64) -> String {
+        let app = self.get(&format!("core/applications/{app}/")).await;
+        let path = format!(
+            "providers/oauth2/{}/preview_user/?for_user={person}",
+            app["provider"]
+        );
+        let told = self.get(&path).await;
+        let sub = &told["preview"]["sub"];
+        sub.as_str().map_or_else(|| sub.to_string(), str::to_owned)
+    }
+
     async fn add(&self, app: &App, groups: &BTreeMap<&str, Value>, people: &[Person], ids: &[i64]) {
         let connection = self.connect(app).await;
         let body = json!({
@@ -330,6 +380,7 @@ impl Authentik {
                         json!({ "name": format!("{} by code", app.name), "expression": code });
                     body["policy"] = self.make("policies/expression/", policy).await["pk"].clone();
                 }
+                Bound::DryRun(_) if !self.has_dry_runs().await => continue,
                 Bound::DryRun(group) => {
                     body["group"] = groups[group].clone();
                     body["dry_run"] = json!(true);
@@ -382,6 +433,14 @@ impl Authentik {
             }
         };
         self.make(&format!("providers/{kind}/"), body).await["pk"].clone()
+    }
+
+    async fn has_dry_runs(&self) -> bool {
+        let version = self.get("admin/version/").await;
+        !version["version_current"]
+            .as_str()
+            .unwrap()
+            .starts_with("2026.8.")
     }
 
     async fn guarded(&self, app: &App) -> Value {

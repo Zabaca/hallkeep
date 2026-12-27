@@ -17,13 +17,19 @@
 //! says yes for somebody disabled, who cannot sign in, and for an app whose flow lets nobody through. It
 //! is the most that somebody could open, and what comes here is never more than that.
 
+mod client;
+mod file;
+mod judge;
 mod left;
 mod moving;
 mod secret;
+mod theirs;
 
-pub use left::{About, Condition, Left, NotRead, Why};
+pub use client::{Authentik, RIGHTS};
+pub use file::File;
+pub use left::{About, Condition, Gate, Left, NotRead, Turns, Why, seen};
 pub use moving::{
-    Access, App, Connection, Frozen, Group, KnownAs, KnownBy, Moving, Oidc, Person, Said, Saml,
-    TheirApp, TheirGroup, TheirPerson,
+    Access, App, Connection, Difference, Differs, Frozen, Group, KnownAs, KnownBy, Moving, Oidc,
+    Person, Said, Saml, TheirApp, TheirGroup, TheirPerson,
 };
 pub use secret::Secret;

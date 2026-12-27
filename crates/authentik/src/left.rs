@@ -1,4 +1,19 @@
-use crate::{TheirApp, TheirGroup, TheirPerson};
+use std::fmt;
+
+use crate::{Frozen, TheirApp, TheirGroup, TheirPerson};
+
+/// The longest text from there that is shown.
+const LONGEST: usize = 200;
+
+/// Text from an authentik, as it can be shown, logged and written to a file: one line of it, not too long,
+/// and nothing in it that a reader does not see.
+pub fn seen(text: &str) -> String {
+    let shown = text.chars().take(LONGEST).map(|letter| {
+        let hidden = letter != ' ' && (letter.is_control() || hallkeep_core::is_unseen(letter));
+        if hidden { '\u{fffd}' } else { letter }
+    });
+    shown.collect()
+}
 
 /// Something that does not come across, or comes and needs a look.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -14,61 +29,142 @@ pub enum About {
     Person(TheirPerson),
     Group(TheirGroup),
     App(TheirApp),
-    /// A flow, a source or an outpost.
+    /// What belongs to no single one of them.
     Installation,
 }
 
 /// What the access to an app rests on there, and Hallkeep cannot judge.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Condition {
-    #[error("The policy \"{called}\" ({kind}) decides who can open it.")]
+    #[error("the policy \"{called}\" ({kind}) decides who can open it")]
     Policy { called: String, kind: String },
-    /// authentik's own answer on who can open the app says nothing of this one.
-    #[error("The flow \"{flow}\", which people go through on their way to it, can turn them away.")]
+    /// By its short name: what in it does so is said once, in [`Gate`].
+    #[error("the flow {flow} can turn people away on their way to it")]
     Flow { flow: String },
-    #[error("Access was given until a day, and there is more than one condition.")]
+    #[error("somebody's access to it ends by itself")]
     Ends,
-    #[error("A binding has \"{field}\", which this Hallkeep does not know.")]
-    Unknown { field: String },
+    #[error("its access has \"{0}\" in it, which this Hallkeep does not know")]
+    Unknown(String),
 }
 
+/// A flow that can turn people away, for all the apps behind it at once.
+///
+/// authentik's own answer on who can open an app says nothing of its flow, so these apps are for nobody
+/// until whoever imports has looked at this one flow and names it. Then they are for those they were given
+/// to, as if the flow let everybody through. There is no yes to all flows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Gate {
+    /// Its short name, which a yes names.
+    pub flow: String,
+    pub called: String,
+    /// Never empty.
+    pub turns_away: Vec<Turns>,
+    pub apps: Vec<TheirApp>,
+    /// Whether somebody said yes.
+    pub let_past: bool,
+}
+
+/// What in a flow can turn somebody away.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Turns {
+    /// The flow is only for some, as authentik names it, such as `require_superuser`.
+    Only(String),
+    /// The flow itself asks for this.
+    Bound(String),
+    /// A stage that may stop them, and what is asked before it is shown.
+    Stage {
+        called: String,
+        kind: String,
+        by: Vec<String>,
+    },
+    /// This stage turns away whoever has no second step.
+    WithoutSecondStep(String),
+    /// Nobody is signed in at its end.
+    SignsNobodyIn,
+    /// A field that is new.
+    Unknown(String),
+}
+
+impl fmt::Display for Turns {
+    fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Only(whom) => write!(to, "It is only for some: {whom}."),
+            Self::Bound(what) => write!(to, "It asks for {what}."),
+            Self::Stage { called, kind, by } if by.is_empty() => {
+                write!(to, "Its stage \"{called}\" ({kind}) can stop everybody.")
+            }
+            Self::Stage { called, kind, by } => write!(
+                to,
+                "Its stage \"{called}\" ({kind}) depends on {}.",
+                by.join(" and ")
+            ),
+            Self::WithoutSecondStep(stage) => write!(
+                to,
+                "Its stage \"{stage}\" turns away whoever has no second step."
+            ),
+            Self::SignsNobodyIn => write!(to, "Nobody is signed in at its end."),
+            Self::Unknown(field) => {
+                write!(to, "It has \"{field}\", which this Hallkeep does not know.")
+            }
+        }
+    }
+}
+
+/// Why something is left, or needs a look.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Why {
     // People.
-    #[error("They are disabled there, so they cannot sign in.")]
+    /// A member here who is not disabled gets in, and only an operator can disable somebody, for all
+    /// organizations at once.
+    #[error("They are disabled there, so they do not come.")]
     Disabled,
     #[error("This is a program and no person.")]
     Program,
     #[error("They have no address that Hallkeep takes.")]
     NoAddress,
-    /// Until this is settled the move stops: nobody can say who of them an address stands for.
-    #[error("Somebody else there has the same address.")]
-    SameAddress { with: Vec<TheirPerson> },
+    #[error("{} people there have this address, so nobody can say whose it is.", .0.len())]
+    SameAddress(Vec<TheirPerson>),
+
+    // Groups.
+    #[error("It is below {} there. Here a group is in no other: its members keep the apps they could open by it, and get none that is given to the other group later.", quoted(.0))]
+    Below(Vec<String>),
 
     // Access.
-    #[error("Nobody can open it here: {0}")]
+    #[error("Nobody can open it here, because {0}.")]
     ForNobody(Condition),
-    #[error("It was open to everybody there, and is here for those who are there now.")]
-    WasOpen,
-    #[error("Its rule there is here a list of those who fit it now.")]
-    Frozen,
-    #[error("Somebody's access to it ends by itself there, so it does not come.")]
-    AccessEnds,
+    #[error("{0}")]
+    Frozen(Frozen),
 
-    // The connection.
+    // Connections.
     #[error("It is connected by {0}, which Hallkeep has not.")]
     Connection(String),
-    #[error("It has no connection. There it is a link.")]
+    #[error("It has no connection. It is a link there.")]
     Link,
-    #[error("Some of its redirect addresses are patterns, which Hallkeep does not take.")]
-    Pattern(Vec<String>),
-    #[error("Some of its paths are open to everybody there without a sign-in. Here none is.")]
+    #[error("It is connected by SAML, which no configuration file sets.")]
+    Saml,
+    #[error(
+        "One connection there guards a whole domain. Hallkeep has a front check for each host."
+    )]
+    WholeDomain,
+    #[error("authentik itself is the proxy before it. Hallkeep needs one of yours there.")]
+    OwnProxy,
+    #[error("Some of its paths are open there without a sign-in. Here none is.")]
     OpenPaths,
+    #[error("Some of its redirect addresses are patterns, and Hallkeep compares whole addresses: {}.", .0.join(", "))]
+    Pattern(Vec<String>),
+    #[error("Hallkeep does not take these of its addresses: {}.", .0.join(", "))]
+    NotTaken(Vec<String>),
+    #[error("It has no redirect address, so nobody can sign in to it.")]
+    NoWayBack,
     #[error("The token may not see its secret.")]
     SecretNotSeen,
-    #[error("It is told things about people that are worked out by \"{0}\".")]
+    #[error(
+        "It knows people by \"{0}\", which Hallkeep does not know, so it would take them for new ones."
+    )]
+    KnownBy(String),
+    #[error("It is told things about people that \"{0}\" works out.")]
     ToldMore(String),
-    #[error("It has entitlements, which would be roles of the app here.")]
+    #[error("Some there have more rights in it: {}. Those would be roles of the app here.", quoted(.0))]
     Entitlements(Vec<String>),
 
     // The installation.
@@ -76,24 +172,151 @@ pub enum Why {
     Flow,
     #[error("People sign in there through this other login.")]
     Source,
-    #[error("An outpost does not come. A front check does what it did for a proxy.")]
+    #[error("An outpost does not come. Your own proxy asks Hallkeep.")]
     Outpost,
 }
 
-/// Why there is nothing to show. The token is in none of them.
+fn quoted(names: &[String]) -> String {
+    let names: Vec<_> = names.iter().map(|name| format!("\"{name}\"")).collect();
+    names.join(" and ")
+}
+
+impl fmt::Display for Frozen {
+    fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let was = match self {
+            Self::OpenToAll => "It is open to everybody there.",
+            Self::AllBut => "It is open there to everybody but some.",
+            Self::InAllOf => "It is open there to whoever is in each of several groups.",
+        };
+        write!(
+            to,
+            "{was} Here it is for those who can open it now, and nobody joins them by themselves."
+        )
+    }
+}
+
+impl Why {
+    /// What to do about it.
+    pub fn fix(&self) -> &'static str {
+        match self {
+            Self::Disabled => "Nothing, if they left. Otherwise invite them.",
+            Self::Program => "If it asks Hallkeep's API, make an agent for it.",
+            Self::NoAddress => "Give them a working address in authentik, and read it again.",
+            Self::SameAddress(_) => {
+                "Give each of them an address of their own in authentik, or disable those who left, and read it again."
+            }
+            Self::Below(_) => "Give an app to each group that is to have it.",
+            Self::ForNobody(_) => "Decide who is to open it, and give it to a group or to people.",
+            Self::Frozen(_) => {
+                "Look at who is in the group that was made for it, or give the app to another."
+            }
+            Self::Connection(_) => "See whether the app can do OpenID Connect.",
+            Self::Link => "Add it with the way it signs people in, or keep the link elsewhere.",
+            Self::Saml => "Add its SAML connection by hand.",
+            Self::WholeDomain => "Make a front check for each of its hosts.",
+            Self::OwnProxy => "Put one before it, as docs/front-check says.",
+            Self::OpenPaths => {
+                "Let your proxy pass those paths by itself, if they are to stay open."
+            }
+            Self::Pattern(_) => "Give each address in full.",
+            Self::NotTaken(_) => "Give each as a whole address that begins with https://.",
+            Self::NoWayBack => "Give the address where the app takes people back.",
+            Self::SecretNotSeen => {
+                "Read it with a token that may change OAuth2 providers, or give the app a new secret."
+            }
+            Self::KnownBy(_) => "Ask for a newer Hallkeep before you move this app.",
+            Self::ToldMore(_) => {
+                "See whether the app needs it. Hallkeep tells what its scopes say."
+            }
+            Self::Entitlements(_) => "Make the roles for the app, and give them with the access.",
+            Self::Flow => "Set the rules of the organization.",
+            Self::Source => "They sign in with a passkey or a password of their own here.",
+            Self::Outpost => "Set up your proxy as docs/front-check says.",
+        }
+    }
+}
+
+/// Why there is nothing to show. None of them has the token in it, nor what authentik sent.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum NotRead {
-    #[error("No authentik answers at this address.")]
+    #[error("This is not the address of an authentik.")]
+    NoAddress,
+    #[error(
+        "The address begins with http://, so anyone on the way could read the token and use it."
+    )]
+    NotHttps,
+    #[error("No authentik answers there, or it broke off.")]
     Unreachable,
+    #[error("The address sends on to another, and the token does not follow.")]
+    SendsOn,
     #[error("authentik does not take this token.")]
     TokenRefused,
-    /// Not merely less to show: what a token cannot see is left out without a word.
-    #[error("The token does not see all of: {}.", .0.join(", "))]
+    /// Not merely less to show: what a token cannot see is left out without a word, and an app whose
+    /// access is left out looks open to everybody.
+    #[error("The token may not see everything. It has no right to: {}.", .0.join(", "))]
     TooFewRights(Vec<String>),
-    #[error("This authentik is {0}, which is too old to be read.")]
-    TooOld(String),
+    #[error(
+        "This takes the token of a superuser. authentik answers others with less, and does not say so."
+    )]
+    NeedsSuperuser,
+    #[error("This authentik is {0}, and Hallkeep reads 2026.11, and 2026.8 from 2026.8.7 on.")]
+    Version(String),
     #[error("Something changed there while it was read.")]
     Changed,
-    #[error("authentik answered something at {0} that Hallkeep cannot read.")]
+    #[error("There is more of this than Hallkeep reads: {0}.")]
+    TooMuch(&'static str),
+    #[error("It took too long.")]
+    TooLong,
+    #[error("Hallkeep cannot read what authentik answers at {0}.")]
     Unreadable(String),
+    #[error("No app waits for a yes to the flow \"{0}\".")]
+    NoSuchGate(String),
+}
+
+impl NotRead {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NoAddress => "authentik_address_wrong",
+            Self::NotHttps => "authentik_not_https",
+            Self::Unreachable => "authentik_unreachable",
+            Self::SendsOn => "authentik_sends_on",
+            Self::TokenRefused => "authentik_token_refused",
+            Self::TooFewRights(_) => "authentik_too_few_rights",
+            Self::NeedsSuperuser => "authentik_needs_superuser",
+            Self::Version(_) => "authentik_version",
+            Self::Changed => "authentik_changed",
+            Self::TooMuch(_) => "authentik_too_much",
+            Self::TooLong => "authentik_too_slow",
+            Self::Unreadable(_) => "authentik_unreadable",
+            Self::NoSuchGate(_) => "authentik_no_such_flow",
+        }
+    }
+
+    pub fn fix(&self) -> &'static str {
+        match self {
+            Self::NoAddress => "Give one such as https://authentik.example.com.",
+            Self::NotHttps => {
+                "Give the address that begins with https://. If the network is yours alone, allow http."
+            }
+            Self::Unreachable => "See whether it opens in a browser on this machine.",
+            Self::SendsOn => "Give the address that opens in the browser in the end.",
+            Self::TokenRefused => {
+                "Make one in authentik, under Directory, Tokens and App passwords, with the intent API Token."
+            }
+            Self::TooFewRights(_) | Self::NeedsSuperuser => {
+                "The simplest is a token of one of authentik's superusers: make it under Directory, Tokens and App passwords, with the intent API Token, let it end tomorrow, and remove it when the move is done. With 2026.11 another person's token can read too, when a role of theirs has each of these rights for all objects and not for single ones. To hold Hallkeep's answer against authentik's own it takes a superuser's."
+            }
+            Self::Version(_) => "Bring authentik up to one of these first.",
+            Self::Changed => "Try again when nobody works on it.",
+            Self::TooMuch(_) | Self::TooLong => {
+                "Look at what is in there that nobody needs. If all of it is, tell us how much it is."
+            }
+            Self::Unreadable(_) => {
+                "See whether this is the address of authentik itself, and of nothing before it."
+            }
+            Self::NoSuchGate(_) => {
+                "Take one of the flows that the report names, as it is written there."
+            }
+        }
+    }
 }

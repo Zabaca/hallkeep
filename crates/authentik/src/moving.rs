@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use hallkeep_core::Holder;
 use uuid::Uuid;
 
-use crate::{Condition, Left, Secret};
+use crate::{Condition, Gate, Left, Secret, Why};
 
 /// The number that authentik has for somebody.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -25,6 +25,8 @@ pub struct Moving {
     pub people: BTreeMap<TheirPerson, Person>,
     pub groups: BTreeMap<TheirGroup, Group>,
     pub apps: BTreeMap<TheirApp, App>,
+    /// The flows that can turn people away, each once, with the apps that are behind it.
+    pub gates: Vec<Gate>,
     pub left: Vec<Left>,
 }
 
@@ -77,6 +79,9 @@ pub struct App {
     /// None when it is told of nobody, as an app without a connection.
     pub known_by: Option<KnownBy>,
     pub access: Access,
+    /// The flows that can turn people away on their way to it there, and that somebody said yes to. Who can
+    /// open it here may be more than could there by as many as those flows turned away.
+    pub let_past: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -94,12 +99,18 @@ pub enum Connection {
 #[derive(Clone, Debug)]
 pub struct Oidc {
     pub client_id: String,
+    /// Whether it cannot keep a secret, as in a browser or on a phone.
+    pub public: bool,
     /// None for an app that cannot keep one.
     pub secret: Option<Secret>,
     /// Those that are written out there. A pattern is in `left`, and never becomes an address.
     pub redirect_addresses: Vec<String>,
     pub logout_addresses: Vec<String>,
+    /// Where it is told that someone signed out.
+    pub tell_sign_out_address: Option<String>,
     pub offline_access: bool,
+    /// Whether the ID token says who somebody is, and not only their id.
+    pub told_in_id_token: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -176,6 +187,56 @@ pub struct Said {
     pub opens: BTreeMap<TheirApp, BTreeSet<TheirPerson>>,
 }
 
+/// Where Hallkeep and authentik say different things about one person and one app.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Difference {
+    pub app: TheirApp,
+    pub person: TheirPerson,
+    pub is: Differs,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Differs {
+    /// They could open it here, and authentik says no. It must never be: nothing is applied then.
+    GetsIn,
+    /// They could open it there, and cannot here, since nobody can. The report says why.
+    Announced,
+    /// The same, and nothing says why. Somebody changed something there, or this is a fault of Hallkeep.
+    LosesIt,
+}
+
+impl Moving {
+    /// Each pair on which authentik's own answer is another one.
+    pub fn against(&self, said: &Said) -> Vec<Difference> {
+        let nobody = BTreeSet::new();
+        let mut differences = Vec::new();
+        for (id, app) in &self.apps {
+            let ours = app.access.who(&self.groups);
+            let theirs = said.opens.get(id).unwrap_or(&nobody);
+            let announced = matches!(app.access, Access::Nobody { .. });
+            let loses = if announced {
+                Differs::Announced
+            } else {
+                Differs::LosesIt
+            };
+            let gets = ours.difference(theirs).map(|who| (*who, Differs::GetsIn));
+            let lost = theirs.difference(&ours).map(|who| (*who, loses));
+            differences.extend(gets.chain(lost).map(|(person, is)| Difference {
+                app: id.clone(),
+                person,
+                is,
+            }));
+        }
+        differences
+    }
+
+    /// What has to be settled in authentik before anything can come: two people with one address.
+    pub fn stopped_by(&self) -> impl Iterator<Item = &Left> {
+        let left = self.left.iter();
+        left.filter(|left| matches!(left.why, Why::SameAddress(_)))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -216,10 +277,13 @@ mod tests {
     fn a_secret_is_not_in_what_is_logged() {
         let app = Oidc {
             client_id: "wiki".to_owned(),
+            public: false,
             secret: Some(Secret::new("open-sesame".to_owned())),
             redirect_addresses: Vec::new(),
             logout_addresses: Vec::new(),
+            tell_sign_out_address: None,
             offline_access: false,
+            told_in_id_token: false,
         };
         assert!(!format!("{app:?}").contains("sesame"));
     }

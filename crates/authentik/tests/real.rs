@@ -3,31 +3,222 @@
 
 mod filled;
 
-use filled::{APPS, Authentik, company};
+use std::collections::BTreeSet;
 
-/// The filling is what the other tests rest on, so authentik itself says of each person and each app
-/// whether it is as written down here.
+use filled::{APPS, Authentik, Person, company};
+use hallkeep_authentik::{
+    Connection, Differs, KnownBy, Moving, NotRead, Secret, TheirApp, TheirPerson, Why,
+};
+use serde_json::json;
+
+fn as_reader(authentik: &Authentik, token: &str) -> hallkeep_authentik::Authentik {
+    let token = Secret::new(token.to_owned());
+    hallkeep_authentik::Authentik::at(&authentik.at, token, false).unwrap()
+}
+
+fn comes(person: &Person) -> bool {
+    !person.disabled && person.kind != "service_account"
+}
+
+fn who(moving: &Moving, app: &str) -> BTreeSet<TheirPerson> {
+    let app = &moving.apps[&TheirApp(app.to_owned())];
+    app.access.who(&moving.groups)
+}
+
+/// One after the other, since filling one takes longer than all that is asked of it.
 #[tokio::test]
 #[ignore = "needs the authentik of scripts/test-authentik"]
-async fn a_company_is_there_as_it_is_written_down() {
+async fn a_real_one_is_read_and_nobody_gets_in_who_could_not() {
     let authentik = Authentik::started().await;
     let people = company();
     let ids = authentik.fill(&people).await;
+    let ids: Vec<_> = people
+        .iter()
+        .zip(ids.into_iter().map(TheirPerson))
+        .collect();
+    let reader = as_reader(&authentik, &authentik.token);
+    let moving = reader.read(&[]).await.unwrap();
+
+    access(&authentik, &reader, &moving, &ids).await;
+    a_yes_to_one_flow(&reader, &ids).await;
+    what_does_not_come(&moving, &ids);
+    each_app_knows_them_by_what_it_did(&authentik, &moving, &ids).await;
+    the_plan_reads_the_file(&moving);
+    tokens(&authentik, &moving).await;
+}
+
+async fn access(
+    authentik: &Authentik,
+    reader: &hallkeep_authentik::Authentik,
+    moving: &Moving,
+    ids: &[(&Person, TheirPerson)],
+) {
+    // The filling is what all of this rests on, so authentik itself says whether it is as written down.
+    let said = reader.says(moving).await.unwrap();
     let mut wrong = Vec::new();
-    let mut open = 0;
     for app in &APPS {
-        for (person, id) in people.iter().zip(&ids) {
-            let said = authentik.says(app.name, *id).await;
-            open += usize::from(said);
-            if said != (app.authentik_says)(person) {
-                wrong.push(format!("{} and {}: {said}", app.name, person.login));
+        let id = TheirApp(app.name.to_owned());
+        for (person, number) in ids {
+            let says = if comes(person) {
+                said.opens[&id].contains(number)
+            } else {
+                authentik.says(app.name, number.0).await
+            };
+            let is_written = (app.authentik_says)(person);
+            let can = who(moving, app.name).contains(number);
+            if says != is_written || can != (is_written && comes(person) && !app.for_nobody) {
+                wrong.push((app.name, &person.login, says, can));
             }
         }
     }
-    assert!(wrong.is_empty(), "{} are not so: {wrong:#?}", wrong.len());
-    println!(
-        "{} people, {} apps, and {open} times a yes",
-        people.len(),
-        APPS.len()
+    assert!(wrong.is_empty(), "{} are not so: {wrong:?}", wrong.len());
+
+    let differences = moving.against(&said);
+    assert!(!differences.is_empty());
+    for one in differences {
+        assert_eq!(one.is, Differs::Announced, "{one:?}");
+        assert!(
+            APPS.iter()
+                .any(|app| app.name == one.app.0 && app.for_nobody)
+        );
+    }
+}
+
+async fn a_yes_to_one_flow(reader: &hallkeep_authentik::Authentik, ids: &[(&Person, TheirPerson)]) {
+    let before = reader.read(&[]).await.unwrap();
+    // Named once, and the one to sign in with is not among them.
+    assert_eq!(before.gates.len(), 1, "{:?}", before.gates);
+    assert_eq!(before.gates[0].flow, "vault-closed");
+    assert_eq!(before.gates[0].apps, [TheirApp("vault".to_owned())]);
+    assert!(who(&before, "vault").is_empty());
+
+    let moving = reader.read(&["vault-closed".to_owned()]).await.unwrap();
+    let staff = ids
+        .iter()
+        .filter(|(person, _)| comes(person) && person.is_in("Staff"));
+    assert_eq!(who(&moving, "vault"), staff.map(|(_, id)| *id).collect());
+    for app in APPS.iter().filter(|app| app.name != "vault") {
+        assert_eq!(who(&moving, app.name), who(&before, app.name));
+    }
+}
+
+fn what_does_not_come(moving: &Moving, ids: &[(&Person, TheirPerson)]) {
+    for (person, id) in ids {
+        assert_eq!(
+            moving.people.contains_key(id),
+            comes(person),
+            "{}",
+            person.login
+        );
+    }
+    let left = |called: &str, why: &dyn Fn(&Why) -> bool| {
+        let found = moving
+            .left
+            .iter()
+            .any(|left| left.called == called && why(&left.why));
+        assert!(found, "{called} is not in {:#?}", moving.left);
+    };
+    left("person003", &|why| *why == Why::Disabled);
+    left("person004", &|why| *why == Why::NoAddress);
+    left("person006", &|why| *why == Why::Program);
+    left("robin@example.com", &|why| {
+        *why == Why::SameAddress(vec![ids[1].1, ids[2].1])
+    });
+    left("handbook", &|why| matches!(why, Why::Pattern(_)));
+    left("scanner", &|why| matches!(why, Why::Connection(_)));
+    left("ledger", &|why| *why == Why::Saml);
+    left("lounge", &|why| *why == Why::Link);
+    left(
+        "Reception",
+        &|why| matches!(why, Why::Below(above) if above.len() == 2),
     );
+    // What every authentik has from the beginning is no news.
+    let news = moving
+        .left
+        .iter()
+        .filter(|left| matches!(left.why, Why::Flow | Why::ToldMore(_)));
+    assert_eq!(news.count(), 0, "{:#?}", moving.left);
+    let connection = |app: &str| &moving.apps[&TheirApp(app.to_owned())].connection;
+    assert!(
+        matches!(connection("rota"), Connection::FrontCheck { host } if host == "rota.example.com")
+    );
+}
+
+/// Or they would get a second account in it.
+async fn each_app_knows_them_by_what_it_did(
+    authentik: &Authentik,
+    moving: &Moving,
+    ids: &[(&Person, TheirPerson)],
+) {
+    let mut ways = Vec::new();
+    for (name, app) in &moving.apps {
+        let Some(known_by) = app.known_by else {
+            continue;
+        };
+        for (_, id) in ids.iter().skip(1).step_by(37) {
+            let Some(person) = moving.people.get(id) else {
+                continue;
+            };
+            let known_as = &person.known_as;
+            let ours = match known_by {
+                KnownBy::Hashed => known_as.hashed.clone(),
+                KnownBy::Number => known_as.number.0.to_string(),
+                KnownBy::Uuid => known_as.uuid.to_string(),
+                KnownBy::Login => known_as.login.clone(),
+                KnownBy::Address => known_as.address.clone(),
+                KnownBy::Upn => known_as.upn.clone().unwrap_or(known_as.hashed.clone()),
+            };
+            assert_eq!(ours, authentik.told(&name.0, id.0).await, "{name:?}");
+        }
+        if !ways.contains(&known_by) {
+            ways.push(known_by);
+        }
+    }
+    assert_eq!(ways.len(), 6);
+}
+
+fn the_plan_reads_the_file(moving: &Moving) {
+    let file = moving.file("northwind");
+    let read = hallkeep_config::read(&file.text, "authentik.toml", None);
+    let read = read.unwrap_or_else(|faults| panic!("{faults:?}\n{}", file.text));
+    let without: Vec<_> = file.without.iter().map(|app| app.0.as_str()).collect();
+    assert_eq!(without, ["ledger", "lounge", "scanner"]);
+    assert_eq!(read.wanted.apps.len(), 9);
+    assert_eq!(read.secrets.len(), file.secrets.len());
+    assert_eq!(file.secrets.len(), 8);
+    for (name, secret) in &file.secrets {
+        assert!(secret.show().len() > 20, "{name} is empty");
+        assert!(!file.text.contains(secret.show()));
+    }
+}
+
+/// A token of a role reads the same as a superuser's, or it is refused.
+async fn tokens(authentik: &Authentik, moving: &Moving) {
+    let all = hallkeep_authentik::RIGHTS;
+    let (token, _) = authentik.token_with("sees-all", all).await;
+    let read = as_reader(authentik, &token).read(&[]).await;
+    if moving.version.starts_with("2026.8.") {
+        assert_eq!(read.unwrap_err(), NotRead::NeedsSuperuser);
+        return;
+    }
+    let read = read.unwrap();
+    assert_eq!(read.apps.len(), moving.apps.len());
+    for app in moving.apps.keys() {
+        assert_eq!(who(&read, &app.0), who(moving, &app.0));
+    }
+    assert!(read.left.iter().any(|left| left.why == Why::SecretNotSeen));
+    let says = as_reader(authentik, &token).says(moving).await;
+    assert_eq!(says.unwrap_err(), NotRead::NeedsSuperuser);
+
+    // One binding of all, and no word about the others: it would open every app to everybody.
+    let right = "authentik_policies.view_policybinding";
+    let some: Vec<_> = all.iter().copied().filter(|one| *one != right).collect();
+    let (token, role) = authentik.token_with("sees-one", &some).await;
+    let binding = authentik.get("policies/bindings/?page_size=1").await["results"][0]["pk"].clone();
+    let one = json!({
+        "permissions": [right], "model": "authentik_policies.policybinding", "object_pk": binding,
+    });
+    authentik.give(&role, one).await;
+    let refused = as_reader(authentik, &token).read(&[]).await.unwrap_err();
+    assert_eq!(refused, NotRead::TooFewRights(vec![right.to_owned()]));
 }
