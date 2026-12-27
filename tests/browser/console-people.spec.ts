@@ -326,6 +326,7 @@ test("a helper starts a recovery and changes nothing else; it is told while it i
   await expect(beside(kim)).toContainText(
     /by you\. The link works until (today at|\d{1,2} [A-Z][a-z]+ at) /,
   );
+  await expect(beside(kim)).toContainText("If no letter comes, whoever runs Hallkeep has to help");
   await shown(kim, "recovery");
   const link = await hallkeep.mailbox.link("lena@example.com");
 
