@@ -62,8 +62,10 @@ Found on 2026-12-27 and tried: an admin who changes a member's address reads fro
 Built on 2026-12-27 (hk-b18), refusal R43:
 
 - `memberships.address_said` holds the word. Another address takes it away; a new name, or the same address in other letters, does not. A trigger lets only a scope that names the organization and the person set it, so it is false for whatever an import or provisioning makes. Who was given another address before the migration is asked once.
-- The word is for one organization. A code that is asked for on "How you sign in", which names each organization that shows the address, is a word to each of them.
-- "Not now" is not remembered: they are asked at the next opening. Nobody is asked where there is nothing to press: when the address is not shown to be theirs and no mail is sent. "My apps" says it then.
+- The word is for one organization. A code that is asked for on "How you sign in", which names each organization that shows the address, is a word to each of those, and not to one that wrote the address after the page was drawn.
+- Everybody whose address is not said is asked, with mail or without. At first nobody was where there was nothing to press, and hk-r12-1 found that this gave it away: without mail only those were asked who had shown the address, so an app in a frame that nobody sees read it from who came straight back. Where no mail is sent the page now says whom to ask, and "Go on without it" is the way on.
+- "Not now" holds for one session and one app, and for whatever takes the place of that session. It is kept on the session, by a form that no other site can send, and nothing of the address is in it, so a new address does not end it either. "My apps" goes on saying it.
+- Saying that an address is theirs and changing one's own address waited for each other (34 deadlocks in 150 writes against 250 presses). Both take the person first now.
 - Whoever came through an outside login is not asked until they sign in with something of their own, and `whoami` told such a session whether the address is shown. It does not any more.
 - A word of the operator that an organization may not read stands in the operator's log alone.
 - Found on the way: the connection test said of every app that asks for the address that it gets none, since it did not name the organization. And a mail login with a character that nobody sees was shown without it to whoever had to say yes to it, and kept with it: it is refused now.

@@ -460,6 +460,13 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
         ]),
     ),
     (
+        "signin \"/address/not-now\"",
+        Ok(&[|they| {
+            let sent = format!("through={}", Uuid::now_v7());
+            they.fills_in("/address/not-now", &sent)
+        }]),
+    ),
+    (
         "signin \"/ways-in/sessions/end\"",
         Ok(&[|they| {
             let sent = format!("session={}", Uuid::now_v7());

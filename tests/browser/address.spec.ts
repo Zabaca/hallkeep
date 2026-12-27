@@ -4,7 +4,7 @@
 import type { Page } from "@playwright/test";
 import { App } from "./app.ts";
 import { held, northwind, title } from "./console.ts";
-import { expect, type Hallkeep, test } from "./hallkeep.ts";
+import { expect, Hallkeep, test } from "./hallkeep.ts";
 
 const KIM = "kim@example.com";
 
@@ -46,11 +46,17 @@ test("a changed address costs a code or a press on the way into an app", async (
   await page.goto(app.address);
   await expect(question).toBeVisible();
   await expect(page.locator("main")).toContainText(KIM);
-  await expect(page.locator("main")).toContainText("Northwind Dental shows it as yours, and Wiki asks for it.");
+  await expect(page.locator("main")).toContainText(
+    "Northwind Dental shows it as yours, and Wiki asks for it.",
+  );
   await plainToRead(page, "address-code");
-  await page.getByRole("link", { name: "Not now" }).click();
+  await page.getByRole("button", { name: "Not now" }).click();
   await expect(page.getByText("Hello Robin Vega")).toBeVisible();
   expect(app.told).not.toHaveProperty("email");
+  // Not at each opening. At another sign-in they are asked again.
+  await page.goto(app.address);
+  await expect(page.getByText("Hello Robin Vega")).toBeVisible();
+  await hallkeep.database`UPDATE sessions SET address_left_out = '{}'`;
 
   // With the keyboard alone, and past a sign-in that is too old to say so.
   await hallkeep.database`UPDATE session_proofs SET proven_at = now() - interval '16 minutes'`;
@@ -86,4 +92,41 @@ test("a changed address costs a code or a press on the way into an app", async (
   await page.goto(`${hallkeep.address}/apps`);
   await expect(title(page)).toBeVisible();
   await expect(page.getByRole("link", { name: "Is it yours?" })).toHaveCount(0);
+});
+
+test("without a mail server they are asked as well, and go on", async ({ device: _, page }) => {
+  const hallkeep = await Hallkeep.start({
+    HALLKEEP_MAIL_HOST: undefined,
+    HALLKEEP_MAIL_PORT: undefined,
+    HALLKEEP_MAIL_SECURITY: undefined,
+    HALLKEEP_MAIL_SENDER: undefined,
+  });
+  try {
+    await northwind(hallkeep, page);
+    hallkeep.manage();
+    const app = await App.add(hallkeep, "notes");
+    hallkeep.run("access", "grant", "--app", "notes", "--person", "robin@example.com");
+    await write(hallkeep, page, KIM);
+    await page.goto(app.address);
+    await expect(page.locator("main")).toContainText(
+      "Ask whoever runs it to vouch that the address is yours",
+    );
+    await plainToRead(page, "address-no-mail");
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("button", { name: "Go on without it" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByText("Hello Robin Vega")).toBeVisible();
+    expect(app.told).not.toHaveProperty("email");
+    // Whoever writes the next address learns nothing from what the app is answered then.
+    await hallkeep.database`INSERT INTO person_emails (id, person_id, address, verified_at)
+      SELECT gen_random_uuid(), id, 'elsewhere@example.com', now() FROM people WHERE name = 'Robin Vega'`;
+    for (const address of ["elsewhere@example.com", "nobody@example.com"]) {
+      await write(hallkeep, page, address);
+      await page.goto(app.address);
+      await expect(page.getByText("Hello Robin Vega")).toBeVisible();
+      expect(app.told).not.toHaveProperty("email");
+    }
+  } finally {
+    await hallkeep.stop();
+  }
 });

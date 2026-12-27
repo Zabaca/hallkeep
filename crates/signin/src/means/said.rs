@@ -1,5 +1,5 @@
-//! Whether an address that an organization shows is somebody's: they are asked on the way into an app that asks
-//! for it, or from the page of their apps. Until they say so, no app is told it (refusal R43).
+//! Whether an address that an organization shows is somebody's: everybody is asked on the way into an app that
+//! asks for it, or from the page of their apps. Until they say so, no app is told it (refusal R43).
 
 use axum::Extension;
 use axum::extract::rejection::QueryRejection;
