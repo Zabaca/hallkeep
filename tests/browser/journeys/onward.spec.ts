@@ -1,0 +1,219 @@
+// Whoever fills in a form on the way to an app comes to the app. Browsers hold the page's policy against every
+// address that the answer to a form leads to, and stop at the app's without a word, so only they can tell. The
+// names of these tests stand in crates/hallkeep/tests/forms.rs, beside each address that takes a form.
+
+import type { Page } from "@playwright/test";
+import { App, anotherOrganization } from "../app.ts";
+import { held } from "../console.ts";
+import { expect, type Hallkeep, setUp, test } from "../hallkeep.ts";
+import { digitsOf } from "../post.ts";
+
+const ROBIN = "robin@example.com";
+const PASSWORD = "seven green boats";
+const ACCESS = ["--app", "wiki", "--person", ROBIN];
+
+/** By keyboard: in WebKit Playwright's mouse lands elsewhere than where it is aimed. */
+const press = (page: Page, name: string) => page.getByRole("button", { name }).press("Enter");
+const follow = (page: Page, name: string) => page.getByRole("link", { name }).press("Enter");
+const hello = (page: Page) => page.getByText("Hello Robin Vega, on the first page.");
+
+/** An app that Robin may open, in an organization that asks for this. Their address is shown to be theirs. */
+async function begin(hallkeep: Hallkeep, page: Page, methods: string[], secondStep = false) {
+  await page.context().credentials.install();
+  await setUp(hallkeep, page);
+  hallkeep.manage();
+  const app = await App.add(hallkeep, "wiki");
+  hallkeep.run("access", "grant", ...ACCESS);
+  hallkeep.run("vouch", ROBIN, "--yes");
+  const rules = JSON.stringify({ methods, second_step: secondStep });
+  await hallkeep.database`UPDATE organizations SET rules = ${rules}::text::jsonb`;
+  return app;
+}
+
+async function setPassword(page: Page) {
+  await follow(page, "Set a password");
+  await page.getByLabel("Your new password").fill(PASSWORD);
+  await press(page, "Set it");
+}
+
+/** In a browser that knows nothing of them. */
+async function signInAgain(page: Page, app: App) {
+  await page.context().clearCookies();
+  await page.goto(app.address);
+  await page.getByText("Another way", { exact: true }).press("Enter");
+  await follow(page, "Use your password");
+  await page.getByLabel("Your email address").fill(ROBIN);
+  await page.getByLabel("Your password").fill(PASSWORD);
+  await page.keyboard.press("Enter");
+}
+
+test("a password that is set on the way leads on to the app", async ({ hallkeep, page }) => {
+  const app = await begin(hallkeep, page, ["password"]);
+  await page.goto(app.address);
+  await setPassword(page);
+  await expect(hello(page)).toBeVisible();
+});
+
+test("a password leads on to the app, and going back sends nothing again", async ({
+  hallkeep,
+  page,
+}) => {
+  const app = await begin(hallkeep, page, ["password"]);
+  await page.goto(app.address);
+  await setPassword(page);
+  await expect(hello(page)).toBeVisible();
+  await signInAgain(page, app);
+  await expect(hello(page)).toBeVisible();
+
+  // The page in between is not among the pages to go back to.
+  let sent = 0;
+  page.on("request", (request) => {
+    if (request.method() === "POST") sent += 1;
+  });
+  await page.goBack();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Sign in with your password");
+  expect(sent).toBe(0);
+});
+
+/** Gives the key of the app that shows the digits, and one of the recovery codes. */
+async function setSecondStep(page: Page): Promise<[string, string]> {
+  await follow(page, "Set up a second step");
+  await page.getByText("I cannot use the picture").press("Enter");
+  const key = await page.locator("code.secret").innerText();
+  await page.getByLabel("The six digits it shows now").fill(digitsOf(key));
+  await press(page, "Turn it on");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Write these codes down");
+  const code = await page.locator(".codes code").first().innerText();
+  await follow(page, "I have written them down");
+  return [key, code];
+}
+
+test("a second step leads on to the app, and so does a recovery code", async ({
+  hallkeep,
+  page,
+}) => {
+  const app = await begin(hallkeep, page, ["password"], true);
+  await page.goto(app.address);
+  await setPassword(page);
+  const [key, code] = await setSecondStep(page);
+  await expect(hello(page)).toBeVisible();
+
+  for (const typed of [digitsOf(key, 1), code]) {
+    await signInAgain(page, app);
+    await page.getByLabel("The six digits, or a recovery code").fill(typed);
+    await page.keyboard.press("Enter");
+    await expect(hello(page)).toBeVisible();
+  }
+});
+
+test("a second step that is asked for later leads on to the app", async ({ hallkeep, page }) => {
+  const app = await begin(hallkeep, page, ["password"], true);
+  await page.goto(app.address);
+  await setPassword(page);
+  const [key] = await setSecondStep(page);
+  await expect(hello(page)).toBeVisible();
+  // As for whoever signed in where nobody asked for one.
+  await hallkeep.database`DELETE FROM session_proofs WHERE method = 'totp'`;
+  await page.goto(app.address);
+  await page.getByLabel("The six digits, or a recovery code").fill(digitsOf(key, 1));
+  await page.keyboard.press("Enter");
+  await expect(hello(page)).toBeVisible();
+});
+
+test("a code by mail leads on to the app", async ({ hallkeep, page }) => {
+  const app = await begin(hallkeep, page, ["email_code"]);
+  await page.context().clearCookies();
+  await page.goto(app.address);
+  await page.getByText("Another way", { exact: true }).press("Enter");
+  await follow(page, "Get a code by email");
+  await page.getByLabel("Your email address").fill(ROBIN);
+  await page.keyboard.press("Enter");
+  await page.getByLabel("The six digits").fill(await hallkeep.mailbox.digits(ROBIN));
+  await page.keyboard.press("Enter");
+  await expect(hello(page)).toBeVisible();
+});
+
+test("showing an address leads on to an app that asks for no more", async ({ hallkeep, page }) => {
+  const app = await begin(hallkeep, page, ["password"]);
+  await hallkeep.database`UPDATE person_emails SET verified_at = NULL`;
+  await page.goto(app.address);
+  await follow(page, "Show that it is yours");
+  await hallkeep.database`UPDATE organizations SET rules = '{"methods": ["passkey"]}'`;
+  await press(page, "Send a code to it");
+  await page.getByLabel("The six digits").fill(await hallkeep.mailbox.digits(ROBIN));
+  await page.keyboard.press("Enter");
+  await expect(hello(page)).toBeVisible();
+});
+
+test("asking for access leads on to an app that is open by then", async ({ hallkeep, page }) => {
+  const app = await begin(hallkeep, page, ["passkey"]);
+  hallkeep.run("access", "remove", ...ACCESS);
+  await page.goto(app.address);
+  await expect(page.getByRole("button", { name: "Ask for access" })).toBeVisible();
+  hallkeep.run("access", "grant", ...ACCESS);
+  await press(page, "Ask for access");
+  await expect(hello(page)).toBeVisible();
+});
+
+test("whoever has to choose an organization after a password comes to the app", async ({
+  hallkeep,
+  page,
+}) => {
+  const app = await begin(hallkeep, page, ["password"]);
+  await page.goto(`${hallkeep.address}/ways-in`);
+  await setPassword(page);
+  await expect(page.getByRole("status")).toBeVisible();
+  await anotherOrganization(hallkeep);
+  await signInAgain(page, app);
+  await follow(page, "Open it in Northwind Dental");
+  await expect(hello(page)).toBeVisible();
+});
+
+test("signing out leads back to the app", async ({ hallkeep, page }) => {
+  const app = await begin(hallkeep, page, ["passkey"]);
+  await page.goto(app.address);
+  await expect(hello(page)).toBeVisible();
+  await page.goto(await app.signOut(false));
+  await press(page, "Yes, sign me out");
+  await follow(page, "Go back to Wiki");
+  await expect(page.getByText("Bye.")).toBeVisible();
+});
+
+test("the page in between says where it goes, for whoever stays on it", async ({
+  hallkeep,
+  page,
+}) => {
+  const app = await begin(hallkeep, page, ["password"]);
+  await page.goto(app.address);
+  await follow(page, "Set a password");
+  await page.getByLabel("Your new password").fill(PASSWORD);
+  // As in a browser that lets no page go on by itself.
+  await page.route("**/ways-in/password", async (route) => {
+    const answer = await route.fetch({ maxRedirects: 0 });
+    const body = (await answer.text()).replace(/<meta http-equiv="refresh"[^>]*>/, "");
+    await route.fulfill({ response: answer, body });
+  });
+  await press(page, "Set it");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Going on to Wiki");
+  for (const colorScheme of ["dark", "light"] as const) {
+    await page.emulateMedia({ colorScheme });
+    for (const width of [360, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await held(page, "going-on", `${width}-${colorScheme}`, true);
+    }
+  }
+  await follow(page, "Go on to Wiki");
+  await expect(hello(page)).toBeVisible();
+});
+
+test("a password leads on to the app without a script", async ({ hallkeep, page, browser }) => {
+  const app = await begin(hallkeep, page, ["password"]);
+  await page.goto(`${hallkeep.address}/ways-in`);
+  await setPassword(page);
+  await expect(page.getByRole("status")).toBeVisible();
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  const plain = await context.newPage();
+  await signInAgain(plain, app);
+  await expect(hello(plain)).toBeVisible();
+  await context.close();
+});

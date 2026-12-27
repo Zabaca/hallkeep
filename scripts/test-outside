@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Has people come from a real outside login, a Keycloak that knows nothing of Hallkeep but its address.
+# Its people and apps are in tests/outside/keycloak. Needs Docker. It is gone afterwards.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+# Named with its content, because a tag can be moved.
+image=quay.io/keycloak/keycloak:26.8.4@sha256:d6fa62cdbf02f731d58ecc23d26dc90d3696a7bd839d6452189ad19b454bb165
+container="hallkeep-outside-$$"
+trap 'docker rm --force --volumes "$container" >/dev/null 2>&1 || true' EXIT
+
+docker pull --quiet "$image" >/dev/null
+# It calls itself https://keycloak.example.com, and the test says that a proxy before it was asked there.
+docker run --detach --name "$container" --publish 127.0.0.1::8080 \
+  --volume "$PWD/tests/outside/keycloak:/opt/keycloak/data/import:ro" \
+  --env KC_HOSTNAME=https://keycloak.example.com --env KC_PROXY_HEADERS=xforwarded \
+  "$image" start-dev --import-realm >/dev/null
+base="http://$(docker port "$container" 8080/tcp)"
+
+tries=0
+until curl --silent --fail --output /dev/null "$base/realms/northwind/.well-known/openid-configuration"; do
+  tries=$((tries + 1))
+  if [ "$tries" -ge 180 ]; then
+    docker logs "$container" >&2
+    echo "scripts/test-outside: Keycloak did not start in three minutes." >&2
+    exit 1
+  fi
+  sleep 1
+done
+HALLKEEP_KEYCLOAK="$base" cargo test --quiet --locked --package hallkeep-outside --test keycloak -- --ignored

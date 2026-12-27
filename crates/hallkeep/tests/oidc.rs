@@ -6,6 +6,7 @@
 
 mod ended;
 mod explained;
+mod outside;
 mod support;
 #[path = "../src/mail/test_server.rs"]
 mod test_server;

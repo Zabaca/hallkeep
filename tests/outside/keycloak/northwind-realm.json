@@ -1,0 +1,92 @@
+{
+  "realm": "northwind",
+  "enabled": true,
+  "clients": [
+    {
+      "clientId": "hallkeep-rs256",
+      "secret": "secret-of-rs256",
+      "redirectUris": [
+        "https://id.example.org/outside/keycloak/back"
+      ],
+      "standardFlowEnabled": true,
+      "publicClient": false,
+      "attributes": {
+        "id.token.signed.response.alg": "RS256",
+        "pkce.code.challenge.method": "S256"
+      }
+    },
+    {
+      "clientId": "hallkeep-ps256",
+      "secret": "secret-of-ps256",
+      "redirectUris": [
+        "https://id.example.org/outside/keycloak/back"
+      ],
+      "standardFlowEnabled": true,
+      "publicClient": false,
+      "attributes": {
+        "id.token.signed.response.alg": "PS256",
+        "pkce.code.challenge.method": "S256"
+      },
+      "protocolMappers": [
+        {
+          "name": "company",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-hardcoded-claim-mapper",
+          "config": {
+            "claim.name": "company",
+            "claim.value": "northwind",
+            "jsonType.label": "String",
+            "id.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "hallkeep-es256",
+      "secret": "secret-of-es256",
+      "redirectUris": [
+        "https://id.example.org/outside/keycloak/back"
+      ],
+      "standardFlowEnabled": true,
+      "publicClient": false,
+      "attributes": {
+        "id.token.signed.response.alg": "ES256",
+        "pkce.code.challenge.method": "S256"
+      }
+    }
+  ],
+  "users": [
+    {
+      "id": "0b0f6f0e-3c5b-4d0a-9a52-6f1d7a3f4c01",
+      "username": "robin",
+      "enabled": true,
+      "email": "robin@example.com",
+      "emailVerified": true,
+      "firstName": "Robin",
+      "lastName": "Vega",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "password-of-robin",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "id": "0b0f6f0e-3c5b-4d0a-9a52-6f1d7a3f4c02",
+      "username": "ana",
+      "enabled": true,
+      "email": "ana@example.com",
+      "emailVerified": false,
+      "firstName": "Ana",
+      "lastName": "Costa",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "password-of-ana",
+          "temporary": false
+        }
+      ]
+    }
+  ]
+}
