@@ -996,7 +996,7 @@ test("the settings of a front check are on the page too", async ({
   };
   await ask(page, hallkeep, "POST", there, check);
   await page.goto(`${home}/apps?open=app.${apps.get("wiki")}`);
-  await expect(page.getByText("13 settings, 2 not the usual")).toBeVisible();
+  await expect(page.getByText("14 settings, 2 not the usual")).toBeVisible();
   await expect(page.getByText("does not look whether a visitor sent headers")).toBeVisible();
   await page.locator("details.advanced > summary").click();
   const form = page.getByRole("form", { name: "Its front check" });
@@ -1277,6 +1277,46 @@ test("an app that shows its own address is given it, and the first try goes thro
   await expect(tab.getByText("Hello Robin Vega")).toBeVisible();
   await tab.close();
   await expect(page.getByText("It works.")).toBeVisible();
+  await expect(page.getByText("has not asked Hallkeep for the name")).toHaveCount(0);
+  app.stop();
+});
+
+test("an app that never asks who came is let be, and the page says what to try", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  await setUp(hallkeep, page);
+  await page.goto(`${hallkeep.address}/console/northwind-dental/apps?open=new-app`);
+  const app = await App.listen();
+  app.asksNothing = true;
+  await add(page, "Metrics", `${app.address}/callback`);
+  const made = await ask<Made>(page, hallkeep, "GET", "/apps/metrics");
+  const secret = await page.locator(".secret-value code").innerText();
+  app.use({ ...made.settings, client_secret: secret });
+  await hallkeep.database`UPDATE person_emails SET verified_at = now()`;
+  const comes = async (says: string) => {
+    const tab = await open(page, /^Open Metrics/);
+    await expect(tab.getByText(says)).toBeVisible();
+    await tab.close();
+    await expect(page.getByText("You signed in to Metrics just now.")).toBeVisible();
+  };
+  await comes("No address for you.");
+  // Nothing is wrong as far as anybody here knows.
+  await expect(page.getByText("It works.")).toBeVisible();
+  const hint = page.getByText("has not asked Hallkeep for the name or the address yet");
+  await expect(hint).toContainText("Only if it says that it has none");
+
+  await page.locator("details.advanced > summary").click();
+  await page.getByRole("checkbox", { name: /^Name and address, also in the ID token/ }).check();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect
+    .poll(async () => (await ask<Made>(page, hallkeep, "GET", "/apps/metrics")).oidc)
+    .toMatchObject({ profile_in_id_token: true, groups_in_id_token: false });
+  await page.reload();
+  await page.locator("details.connection > summary").click();
+  await comes("Hello robin@example.com");
+  await expect(hint).toHaveCount(0);
   app.stop();
 });
 
