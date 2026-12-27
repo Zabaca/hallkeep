@@ -1,0 +1,23 @@
+[package]
+name = "hallkeep-outside"
+description = "Outside logins: taking another login server's word for who somebody is"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+aws-lc-rs.workspace = true
+base64.workspace = true
+hallkeep-keys.workspace = true
+jsonwebtoken.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+time.workspace = true
+url.workspace = true
+zeroize.workspace = true
+
+[lints]
+workspace = true

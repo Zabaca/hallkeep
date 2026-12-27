@@ -1536,6 +1536,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "hallkeep-outside"
+version = "0.0.0"
+dependencies = [
+ "aws-lc-rs",
+ "base64 0.23.1",
+ "hallkeep-keys",
+ "jsonwebtoken",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+ "time",
+ "url",
+ "zeroize",
+]
+
+[[package]]
 name = "hallkeep-saml"
 version = "0.0.0"
 dependencies = [
