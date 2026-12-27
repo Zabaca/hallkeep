@@ -50,6 +50,7 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Whoever asked for an app gets no letter when the answer is yes | They see it when they look | 26, first look |
 | The API's answers are not compressed | Only lists of 200 names would be felt: 66 KB, about 0.3 s on a slow phone | 26, for stage 6 |
 | **Before the first real mail server:** a letter that failed once waits for as long as a flood brings 25 new ones a second | A mail server that turns first tries away keeps codes from everybody during a flood, unless they ask again. One or two places a second for such letters would end it, but must not tell whether an address is known | PR 62 |
+| **Before the first real mail server:** `HALLKEEP_LETTERS_AT_ONCE` does not count the letters of the common loop (invitations, letters to admins) | With 900 letters to admins the mail server saw up to 113 connections at once; one that takes few would turn some away, codes among them (not tried) | PR 62 |
 | A copy of the program that stands still while it gives turns holds up the letters of all copies for 5 s | Rare, and it ends by itself | PR 62 |
 | Behind one address (an office, a proxy that is not named) somebody who asks for 450 codes holds up their neighbours' for 18 s, after 500 the answer is 429 for them too | Others are not touched; name the proxy | PR 62 |
 | **Tests** | | |
