@@ -1,0 +1,102 @@
+# What a large database costs
+
+Made and measured with `scripts/large` (2026-12-27): 100,000 people, 5,000 organizations, 1,000,000 sessions and 2,000,000 entries of the log. One organization has 40,000 people and a third of the log, one person belongs to 300 organizations, and one app is open to 2,000.
+
+Each cell is the time in the middle of nine, in milliseconds, and the rows that were read, with those of the walls. The calls that change something were timed one to five times. The times are from a Mac on which others were working, in a container with 4 GB of memory, and can be off by a factor of two. The rows are what to go by. `Small` has 200 people in 6 organizations.
+
+Postgres plans by what it counted. **Counted**: just now. **Not yet**: nothing was counted, as right after a large import. **Old**: it goes by the counts of the small database.
+
+What is too long or goes too far, and why, is in [ticket 40](tickets/40-contract-for-stage-5.md), under 40c. Not measured: a disk that is cold, and making a plan from a file. The front check is asked by somebody who is turned away on the large one for want of a second step, so a request that it lets through is not measured there. The call with an agent's key looks the key up twice, and a request does it once.
+
+## Mended by it
+
+| Call | Before | After |
+|---|---|---|
+| a request with an agent's key | 38.2 / 81,313 | 7.7 / 1,315 |
+| keys: first page | 803.5 / 2,004,103 | 12.3 / 4,153 |
+| agents: first page | too long | 24.8 / 15,551 |
+| what waits for a yes | 21.7 / 40,151 | 3.2 / 201 |
+| the whole organization, for a file | 225.9 / 407,116 | 222.8 / 362,203 |
+| somebody leaves | 228.7 / 1,211,822 | 166.1 / 91,290 |
+| sweep: what is over, again | 145.6 / 380,242 | 150.2 / 50,565 |
+
+Two rules came of it, and tests hold them:
+
+- Behind a wall Postgres uses no index for `id = coalesce(a, b)`. The value is worked out first, in a `LATERAL` of its own with `OFFSET 0`.
+- Whoever is looked up by an id is looked up by the id alone, and their organization is compared after. With old counts Postgres goes through everybody in the organization otherwise.
+
+One night a week `scripts/large check` compares the rows with `scripts/large.rows`.
+
+## All calls
+
+| Call | Small | Counted | Not yet | Old |
+|---|---|---|---|---|
+| sign in: a try is counted | 2.3 / 0 | 5.7 / 0 | 8.3 / 0 | 3.4 / 0 |
+| sign in: password of an address | 2.0 / 132 | 1.6 / 4 | 6.6 / 4 | 2.8 / 4 |
+| sign in: password of nobody | 1.8 / 129 | 1.3 / 0 | 6.5 / 0 | 2.1 / 0 |
+| sign in: passkeys of a person | 1.8 / 1 | 1.2 / 1 | 3.3 / 1 | 1.8 / 1 |
+| sign in: a session begins | 5.6 / 14 | 9.6 / 8 | 14.9 / 8 | 4.9 / 8 |
+| sign in: a session begins, 300 organizations | 4.9 / 53 | 5.9 / 905 | 10.4 / 905 | 4.3 / 5,605 |
+| session by its cookie | 5.5 / 8 | 2.4 / 8 | 8.1 / 8 | 2.9 / 8 |
+| decide_access | 4.0 / 902 | 4.6 / 589 | 10.1 / 199 | 3.9 / 687 |
+| decide_access, 300 organizations | 3.9 / 3,003 | 17.7 / 13,870 | 31.6 / 14,170 | 13.2 / 15,387 |
+| decide_access, app of 2,000 organizations | 4.3 / 1,019 | 2.9 / 105 | 24.8 / 72 | 2.4 / 86 |
+| open an app: app by its client id | 3.0 / 136 | 1.5 / 95 | 10.0 / 3 | 1.5 / 95 |
+| open an app: decide and give a code | 15.5 / 2,061 | 86.4 / 174,757 | 103.3 / 174,367 | 80.6 / 174,855 |
+| open an app: code taken | 12.0 / 246 | 19.9 / 17,429 | 27.5 / 17,429 | 17.3 / 17,429 |
+| refresh | 13.8 / 1,305 | 63.9 / 121,746 | 65.8 / 121,737 | 57.8 / 122,338 |
+| front check: each request | 14.4 / 1,207 | 18.8 / 18,225 | 28.7 / 17,745 | 17.5 / 18,665 |
+| a request with an agent's key | 10.2 / 971 | 7.7 / 1,315 | 10.5 / 1,315 | 8.9 / 1,215 |
+| home | 8.0 / 1,213 | 12.3 / 17,798 | 16.8 / 17,802 | 12.8 / 17,798 |
+| home, 300 organizations | 5.6 / 5,461 | 26.7 / 32,089 | 36.3 / 33,289 | 32.9 / 41,190 |
+| own sessions | 31.0 / 6,438 | 272.5 / 730,443 | 337.8 / 730,442 | 300.9 / 730,442 |
+| own sessions of somebody with many | 29.0 / 5,149 | 147.4 / 384,730 | 194.9 / 384,729 | 158.6 / 389,430 |
+| people: first page | 6.3 / 3,952 | 60.5 / 61,061 | 121.5 / 81,010 | 95.3 / 302,189 |
+| people: page in the middle | 5.5 / 2,975 | 65.7 / 61,060 | 113.7 / 61,009 | 95.0 / 302,188 |
+| people: a name | 4.4 / 490 | 68.8 / 113,981 | 128.0 / 173,290 | 109.1 / 355,109 |
+| people: one letter | 5.8 / 4,212 | 67.1 / 137,869 | 122.7 / 234,420 | 100.7 / 378,997 |
+| people: nobody of that name | 3.6 / 318 | 69.2 / 156,706 | 74.8 / 156,706 | 73.6 / 156,706 |
+| people: by address | 3.4 / 209 | 23.0 / 80,706 | 7.0 / 316 | 6.4 / 5,467 |
+| people: of a group of everybody | 4.5 / 4,136 | 95.3 / 137,765 | 216.1 / 157,714 | 149.1 / 378,893 |
+| a person | 4.1 / 129 | 3.3 / 707 | 8.3 / 315 | 5.6 / 5,466 |
+| a person, with what is known of them | 2.9 / 21 | 1.9 / 1 | 4.1 / 1 | 2.9 / 1 |
+| what somebody can open | 9.1 / 1,053 | 16.2 / 17,192 | 28.0 / 16,800 | 42.4 / 77,559 |
+| who can open an app of everybody | 6.2 / 642 | 28.8 / 18,064 | 36.9 / 46,691 | 34.7 / 73,999 |
+| who cannot open an app of everybody | 7.1 / 764 | 968.3 / 5,577,767 | 838.1 / 832,006 | 1145.1 / 5,725,006 |
+| groups: first page | 2.3 / 13 | 2.0 / 51 | 5.5 / 400 | 2.1 / 51 |
+| apps: first page | 3.0 / 816 | 2.5 / 3,217 | 7.9 / 1,120 | 2.9 / 2,968 |
+| apps: a name | 2.7 / 168 | 19.6 / 1,763 | 4.1 / 1,257 | 2.5 / 1,763 |
+| apps: how sign-ins to them went | 20.3 / 8,912 | 766.9 / 325,667 | 1199.0 / 353,284 | 809.0 / 325,588 |
+| app served to 2,000: first page | 3.5 / 168 | 3.9 / 4,033 | 5.9 / 4,033 | 4.4 / 2,033 |
+| access: first page | 4.4 / 470 | 36.0 / 74,088 | 44.5 / 456,447 | 70.7 / 123,986 |
+| access: of an app | 3.3 / 226 | 2.0 / 309 | 4.1 / 309 | 1.9 / 621 |
+| invitations: first page | 3.9 / 212 | 11.6 / 7,995 | 16.5 / 10,935 | 13.4 / 42,855 |
+| access requests: first page | 4.6 / 132 | 6.4 / 2,255 | 5.8 / 603 | 15.0 / 17,365 |
+| what waits for a yes | 4.3 / 262 | 3.2 / 201 | 4.0 / 201 | 3.0 / 2,651 |
+| agents: first page | 13.6 / 22,967 | 24.8 / 15,551 | 13.8 / 15,551 | 10.5 / 7,307 |
+| keys: first page | 7.0 / 8,162 | 12.3 / 4,153 | 7.7 / 4,301 | 6.3 / 1,175 |
+| log: first page | 3.2 / 53 | 4.0 / 55 | too long | 2.1 / 55 |
+| log: of a kind | 2.9 / 139 | 4.3 / 51 | 237.4 / 66,728 | 2.0 / 51 |
+| log: of a kind that there is none of | 2.1 / 0 | 1.3 / 0 | 5.1 / 0 | 2.1 / 0 |
+| log: about a person | 2.2 / 0 | 1.9 / 0 | 4.2 / 0 | 1.4 / 0 |
+| log: about an app | 2.3 / 106 | 2.0 / 104 | 4.5 / 104 | 2.0 / 104 |
+| log: about a group and a person | 3.6 / 3 | 2.3 / 3 | 4.6 / 3 | 2.4 / 3 |
+| log: about an app by a person | 3.9 / 344 | 10.9 / 6,784 | 16.6 / 6,784 | 10.4 / 6,784 |
+| log: about an app of a kind that there is none of | 3.2 / 344 | 11.1 / 6,784 | 16.5 / 6,784 | 10.2 / 6,784 |
+| log: by a reference | 2.7 / 1 | 2.2 / 1 | 7.9 / 1 | 1.9 / 1 |
+| log: 200 days ago | 3.1 / 379 | 2.8 / 55 | 334.5 / 203,734 | 1.9 / 55 |
+| why somebody did not get in | 21.2 / 1,864 | 29.6 / 9,646 | 96.3 / 9,011 | 28.3 / 14,805 |
+| rules: whom a second step touches | 17.9 / 711 | too long | too long | too long |
+| the whole organization, for a file | 19.8 / 11,471 | 222.8 / 362,203 | too long | 345.2 / 375,889 |
+| what goes with somebody who leaves | 53.8 / 3,027 | 98.3 / 85,781 | 955.1 / 1,173,932 | 140.0 / 204,012 |
+| somebody leaves | 72.0 / 4,220 | 166.1 / 91,290 | 1296.1 / 1,179,344 | 266.9 / 209,527 |
+| an app is taken from everybody | nothing to do it to | 546.3 / 274,100 | 775.5 / 274,100 | 620.8 / 274,100 |
+| an app is given to a group | nothing to do it to | 19.7 / 17,722 | 25.0 / 7,399 | 20.8 / 17,722 |
+| a group is removed | nothing to do it to | 16.5 / 18,308 | 34.3 / 18,308 | 20.1 / 18,308 |
+| work that waits | 8.2 / 109 | 6.8 / 112 | 20.0 / 112 | 13.2 / 112 |
+| sweep: what is over, first | 91.8 / 382 | 16974.8 / 52,493 | 67810.7 / 907,659 | 18215.0 / 53,212 |
+| sweep: what is over, again | 69.8 / 382 | 150.2 / 50,565 | 541.6 / 904,628 | 204.6 / 51,055 |
+| sweep: the log, first | 54.1 / 2,260 | 15785.8 / 676,337 | 61657.9 / 448,871 | 32219.9 / 1,694,220 |
+| sweep: the log, again | 46.3 / 1,566 | 19702.4 / 478,867 | 60765.8 / 448,867 | too long |
+| sweep: the log read further | 3.6 / 0 | 5.6 / 0 | 5.2 / 0 | 9.7 / 0 |
+| sweep: salts | 5.1 / 0 | 3.3 / 0 | 3.8 / 0 | 3.6 / 0 |

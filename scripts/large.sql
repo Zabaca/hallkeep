@@ -275,6 +275,12 @@ INSERT INTO keys (id, organization_id, agent_id, hash, created_at, expires_at, m
         large.hash('key', (o * 1000 + n) * 10 + k), now() - interval '10 days', now() + interval '80 days', m.id
     FROM large.organizations o, generate_series(1, CASE o WHEN 1 THEN 50 ELSE o % 2 END) n, generate_series(1, 3) k,
         LATERAL (SELECT id FROM large.members WHERE o = o.o AND place = 1) m;
+-- Each agent waits for a yes to what it asked for last.
+INSERT INTO approvals (id, organization_id, agent_id, key_id, kind, change, seen, request, request_hash, expires_at)
+    SELECT large.id('approval', row_number() OVER (ORDER BY k.id)), k.organization_id, k.agent_id, k.id, 'makes_admin',
+        '{"risks": ["makes_admin"], "plan": null, "events": [], "elsewhere": [], "lose": 0, "losers": [], "lately": 0,
+            "needs": "admin", "seen": ""}', '', '', sha256(k.id::text::bytea), now() + interval '1 day'
+    FROM (SELECT DISTINCT ON (agent_id) * FROM keys ORDER BY agent_id, id) k;
 INSERT INTO invitations (id, organization_id, address, name, role_id, token_hash, created_at, expires_at, used_at)
     SELECT large.id('invitation', n), o.id, 'invited' || n || '@example.com', 'Invited ' || n, large.id('role', o * 10 + 5),
         large.hash('invitation', n), t.at, t.at + interval '7 days', CASE WHEN n % 2 = 0 THEN t.at + interval '1 day' END

@@ -1,0 +1,32 @@
+# One night a week: does a call read more of a large database than it did? Rows are compared and not times, which
+# are others on every machine. What it makes and measures: scripts/large. Actions are pinned by commit, as in ci.yml.
+name: large
+
+on:
+  schedule:
+    - cron: '37 2 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: large-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  large:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - run: scripts/large make
+      - run: scripts/large check
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: large
+          path: target/large

@@ -12,7 +12,7 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 use hallkeep_core::*;
-use serde_json::{Value, json};
+use serde_json::Value;
 use sqlx::postgres::PgPool;
 use sqlx::{AssertSqlSafe, Executor, FromRow};
 use time::{Duration, OffsetDateTime};
@@ -815,6 +815,19 @@ fn calls(ready: &Ready) -> Vec<Case> {
                 .await,
         )
     });
+    case!(TIMES, "what waits for a yes", |store, i, r, by| listed(
+        store
+            .approvals(
+                &by,
+                ApprovalFilter::default(),
+                Page {
+                    after: None,
+                    limit: 50
+                },
+                r.now
+            )
+            .await
+    ));
     case!(TIMES, "agents: first page", |store, i, r, by| sorted(
         store
             .agents(
@@ -1062,20 +1075,39 @@ async fn what_each_call_reads() {
         let first = took[0];
         took.sort_by(f64::total_cmp);
         TOLD.lock().unwrap().clear();
-        let mut line = json!({"call": case.name, "first_ms": first, "ms": took[took.len() / 2], "answer": answer});
         let told_too = (case.call)(telling.clone(), case.times).await;
         let told = std::mem::take(&mut *TOLD.lock().unwrap());
         let mut read: Vec<Read> = told.iter().filter_map(|told| read_by(told)).collect();
-        line["statements"] = json!(read.len());
-        line["rows"] = json!(read.iter().map(|one| one.rows).sum::<f64>());
-        line["answer_with_plans"] = json!(told_too);
+        let rows: f64 = read
+            .iter()
+            .map(|one| one.rows)
+            .fold(0.0, |all, one| all + one);
         read.sort_by(|one, other| other.rows.total_cmp(&one.rows));
         let most = read.iter().take(2).map(|one| {
             let sql: String = one.sql.chars().take(160).collect();
-            json!({"rows": one.rows, "where": one.most.1, "sql": sql})
+            format!("{:.0} by {} of {sql}", one.rows, one.most.1)
         });
-        line["most"] = most.collect();
-        println!("{line}");
+        let most = most.collect::<Vec<_>>().join("; ");
+        // An error either time is told.
+        let answer = if told_too.starts_with("ERROR") {
+            told_too
+        } else {
+            answer
+        };
+        let (ms, statements) = (took[took.len() / 2], read.len());
+        let known = [
+            case.name.to_owned(),
+            format!("{first:.1}"),
+            format!("{ms:.1}"),
+            format!("{rows:.0}"),
+            format!("{statements}"),
+            answer,
+            most,
+        ];
+        println!(
+            "{}",
+            known.map(|one| one.replace(['\t', '\n'], " ")).join("\t")
+        );
     }
     plans(&admin, false).await;
 }

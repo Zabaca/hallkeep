@@ -1071,9 +1071,11 @@ macro_rules! select_approvals {
             FROM approvals p
             JOIN agents a ON a.organization_id = p.organization_id AND a.id = p.agent_id
             JOIN keys k ON k.organization_id = p.organization_id AND k.id = p.key_id
-            LEFT JOIN memberships m ON m.organization_id = p.organization_id
-                AND m.id = coalesce(k.made_by_membership, k.goes_back_to)
-            LEFT JOIN memberships w ON w.organization_id = p.organization_id AND w.id = p.answered_by
+            CROSS JOIN LATERAL (SELECT coalesce(k.made_by_membership, k.goes_back_to) AS id OFFSET 0) word
+            LEFT JOIN LATERAL (SELECT * FROM memberships WHERE id = word.id OFFSET 0) m
+                ON m.organization_id = p.organization_id
+            LEFT JOIN LATERAL (SELECT * FROM memberships WHERE id = p.answered_by OFFSET 0) w
+                ON w.organization_id = p.organization_id
             WHERE p.organization_id = $1 ",
             $rest
         )
