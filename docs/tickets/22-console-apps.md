@@ -70,6 +70,8 @@ The counts of after were taken before the last changes, which add the allowed ad
 - The line of the connection says when the app was added, which is the day that is known.
 - An app that cannot keep a secret is added with the command (`--public`): the new form asks nothing of it, and it cannot be changed later.
 - Apps of other organizations that are open to this one are not in the list.
+- A try is told only against what there was at the press. That is asked again while the new tab waits, and when it does not come in 2.5 seconds nothing is watched and the page says so. Before, one read that broke off made the page take the try itself for what was there before, and say nothing of it.
+- After five minutes the page no longer says that it waits, since it looks no more.
 
 **Touched outside.** `audit/Reference.tsx`: a button from a number to why it stopped. `log/Sentence.tsx`: "gave yourself access". `save/SavingForm.tsx`: "Cancel" for a new thing. `app/Lines.tsx`: what a screen reader hears for a line's button. `Dockerfile` and `.dockerignore`: the console's build reads `docs/front-check`. `tests/browser`: `app.ts` can be set up from pasted values; `held()` taken out of `pictures()`; `console.spec.ts` opens Advanced, where the fields that it saves now are; `playwright.config.ts` and `scripts/test-containers` run the Grafana test; `app.ts` can ignore who is sent back to it.
 
