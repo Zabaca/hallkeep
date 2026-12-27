@@ -2,12 +2,45 @@
 //! in their own scope and say of nobody who it was. What comes of them, `core` says.
 
 use hallkeep_core::{Acting, Has, JOINED_LATELY, RulesChange, Touches, Weighing};
-use sqlx::Row;
+use sqlx::postgres::PgRow;
+use sqlx::{Executor, Row};
 use time::OffsetDateTime;
 
 use crate::Store;
 use crate::error::Result;
 use crate::scope::{InOrganization, Tx};
+
+/// What each member who joined by then has to sign in with, as `has` in src/means.rs asks it of one, and
+/// how many have the same. Of the others nothing is even asked, so that not the time that it takes tells
+/// anything of them either.
+///
+/// What people have set up is theirs, and no wall is opened for this: the statement goes into the scope of
+/// each person itself, before it asks anything of them. It is one statement, because one for each person
+/// takes ten times as long.
+///
+/// So it matters in what order Postgres does this, and only what is here makes sure of it:
+/// - `CASE` asks nothing before its condition is met.
+/// - Each question compares with `m.person_id` and gives a value, so it is asked anew for each person. An
+///   `EXISTS` there could be answered for all at once, in the scope of whoever comes first, and would say of
+///   everybody else that they have nothing.
+const WHAT_MEMBERS_HAVE: &str = "SELECT has, count(*) AS people FROM (
+        SELECT CASE WHEN set_config('hallkeep.person', m.person_id::text, true) <> '' THEN ARRAY[
+            (SELECT count(*) > 0 FROM passkeys k WHERE k.person_id = m.person_id
+                AND k.passkey_domain = (SELECT passkey_domain FROM issuers)),
+            (SELECT count(*) > 0 FROM passwords p WHERE p.person_id = m.person_id),
+            (SELECT count(*) > 0 FROM second_steps s WHERE s.person_id = m.person_id
+                AND s.kind = 'totp' AND s.confirmed_at IS NOT NULL),
+            (SELECT count(*) > 0 FROM person_emails e WHERE e.person_id = m.person_id
+                AND e.verified_at IS NOT NULL),
+            (SELECT count(*) > 0 FROM person_emails e WHERE e.person_id = m.person_id
+                AND e.verified_at IS NULL)
+            OR (SELECT count(*) > 0 FROM memberships o WHERE o.person_id = m.person_id
+                AND o.ended_at IS NULL AND NOT EXISTS (SELECT FROM person_emails e
+                    WHERE e.person_id = m.person_id AND e.address_key = o.address_key))
+        ] END AS has
+        FROM memberships m WHERE m.organization_id = $1 AND m.ended_at IS NULL
+            AND greatest(m.created_at, m.came_back_at) <= $2
+    ) asked GROUP BY has";
 
 impl Store {
     /// See [`hallkeep_core::Organizations::weigh_rules`].
@@ -26,8 +59,8 @@ impl Store {
                     .leaves_someone_in(by, by.role(), &was, &becomes, now)
                     .await?;
             }
-            // It goes from one person to the next, which with thousands takes a small server longer than a
-            // list may.
+            // It asks about each person, which with a hundred thousand takes a small server longer than a list
+            // may.
             sqlx::query("SET LOCAL statement_timeout = '5s'")
                 .execute(tx.connection())
                 .await?;
@@ -60,36 +93,50 @@ impl Tx<InOrganization> {
         joined_by: OffsetDateTime,
     ) -> Result<()> {
         let sends_mail = self.sends_mail;
-        let rows = sqlx::query(
-            "SELECT passkey, password, second_step, address, not_shown, count(*) AS people
-            FROM what_members_have($1) GROUP BY 1, 2, 3, 4, 5",
-        )
-        .bind(joined_by)
-        .fetch_all(self.connection())
-        .await?;
-        for row in rows {
-            let is_so = |column| row.try_get::<bool, _>(column);
-            let address = is_so("address")?;
+        for row in self.what_members_have(joined_by).await? {
+            let has: [bool; 5] = row.try_get("has")?;
+            let [passkey, password, second_step, address, not_shown] = has;
             let has = Has {
-                passkeys: is_so("passkey")?.into(),
+                passkeys: usize::from(passkey),
                 // When it was set says nothing here.
-                password_since: is_so("password")?.then_some(OffsetDateTime::UNIX_EPOCH),
-                second_step: is_so("second_step")?,
+                password_since: password.then_some(OffsetDateTime::UNIX_EPOCH),
+                second_step,
                 recovery_codes: 0,
                 address,
                 gets_codes: address && sends_mail,
-                to_show: sends_mail && is_so("not_shown")?,
+                to_show: sends_mail && not_shown,
             };
             let people: i64 = row.try_get("people")?;
             weighing.add_people(&has, people.unsigned_abs());
         }
         Ok(())
     }
+
+    /// Asks [`WHAT_MEMBERS_HAVE`], and comes back to the organization from the person who was last.
+    async fn what_members_have(&mut self, joined_by: OffsetDateTime) -> Result<Vec<PgRow>> {
+        // Each question is about one person. When Postgres counted a table while it was empty it would read
+        // all of it each time, so here it always goes by an index.
+        let settings = "SET LOCAL enable_seqscan = off; SET LOCAL jit = off";
+        self.connection().execute(settings).await?;
+        let organization = self.organization();
+        let rows = sqlx::query(WHAT_MEMBERS_HAVE)
+            .bind(organization)
+            .bind(joined_by)
+            .fetch_all(self.connection())
+            .await;
+        let returned = self.come_back().await;
+        // What failed first says why. The way back fails after it in any case.
+        let rows = rows?;
+        returned?;
+        Ok(rows)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::{Duration, Instant};
 
     use hallkeep_core::{
@@ -703,12 +750,14 @@ mod tests {
                 .begin(InOrganization::from(a.organization))
                 .await
                 .unwrap();
-            let all: Vec<(bool, bool, bool, bool, bool)> =
-                sqlx::query_as("SELECT * FROM what_members_have(now())")
-                    .fetch_all(tx.connection())
-                    .await
-                    .unwrap();
-            let mut all: Vec<_> = all.into_iter().map(<[bool; 5]>::from).collect();
+            let mut all = Vec::new();
+            for row in tx.what_members_have(now()).await.unwrap() {
+                let has: [bool; 5] = row.get("has");
+                all.extend(vec![
+                    has;
+                    usize::try_from(row.get::<i64, _>("people")).unwrap()
+                ]);
+            }
             one_by_one.sort_unstable();
             all.sort_unstable();
             assert_eq!(all, one_by_one);
@@ -727,23 +776,34 @@ mod tests {
     async fn nothing_is_said_of_whoever_belongs_elsewhere() {
         let fixture = Fixture::create().await;
         let (store, a) = (&fixture.store, &fixture.a);
+        // Always of this organization, whoever asks.
         let asked = async |tx: &mut sqlx::PgConnection| {
-            let have = "SELECT count(*) FROM what_members_have(now())";
-            let have: i64 = sqlx::query_scalar(have).fetch_one(tx).await.unwrap();
-            have
+            let rows = sqlx::query(WHAT_MEMBERS_HAVE)
+                .bind(a.organization.as_uuid())
+                .bind(now());
+            let rows = rows.fetch_all(tx).await.unwrap();
+            rows.iter()
+                .map(|row| row.get::<i64, _>("people"))
+                .sum::<i64>()
         };
         let mut tx = store
             .begin(InOrganization::from(a.organization))
             .await
             .unwrap();
         assert_eq!(asked(tx.connection()).await, 3);
+        let mut tx = store
+            .begin(InOrganization::from(fixture.b.organization))
+            .await
+            .unwrap();
+        assert_eq!(asked(tx.connection()).await, 0);
         let mut tx = store.begin(System::FindSession).await.unwrap();
         assert_eq!(asked(tx.connection()).await, 0);
+        // A person sees that they belong there themselves, and what they have is theirs to see.
         let mut tx = store
             .begin(crate::scope::AsPerson::new(a.admin.person))
             .await
             .unwrap();
-        assert_eq!(asked(tx.connection()).await, 0);
+        assert_eq!(asked(tx.connection()).await, 1);
     }
 
     #[tokio::test]
@@ -814,6 +874,178 @@ mod tests {
                 .iter()
                 .all(|one| one.kind != "sign_in_rules_changed")
         );
+    }
+
+    /// People in three organizations, each with what chance gave them of all that is asked about. Some left, or
+    /// came back, or joined lately, and some are known here by an address that is somebody else's.
+    const BY_CHANCE: &str = "SET session_replication_role = replica;
+        CREATE FUNCTION public.dice(below int) RETURNS int LANGUAGE sql VOLATILE
+            RETURN floor(random() * below)::int;
+        CREATE TABLE public.chance AS SELECT n, gen_random_uuid() AS id, public.dice(4) AS keys,
+            public.dice(4) AS steps, public.dice(4) AS addresses FROM generate_series(1, 90) n;
+        INSERT INTO people (id, name) SELECT id, 'Robin ' || n FROM public.chance;
+        INSERT INTO passkeys (id, person_id, passkey_domain, credential_id, credential, name)
+            SELECT gen_random_uuid(), id, CASE public.dice(2) WHEN 0 THEN 'old.example.com'
+                ELSE (SELECT passkey_domain FROM issuers) END, (n || ' ' || k)::bytea, '{}', 'laptop'
+            FROM public.chance, generate_series(1, 3) k WHERE k <= keys;
+        INSERT INTO passwords (person_id, hash)
+            SELECT id, 'not a hash' FROM public.chance WHERE public.dice(2) = 0;
+        INSERT INTO second_steps (id, person_id, kind, sealed, confirmed_at)
+            SELECT gen_random_uuid(), id, 'totp', '', CASE public.dice(2) WHEN 0 THEN now() END
+            FROM public.chance, generate_series(1, 2) k WHERE k <= steps;
+        INSERT INTO second_steps (id, person_id, kind, code_hash, confirmed_at)
+            SELECT gen_random_uuid(), id, 'recovery_code', sha256((n || ' ' || k)::bytea), now()
+            FROM public.chance, generate_series(1, 3) k WHERE public.dice(2) = 0;
+        INSERT INTO person_emails (id, person_id, address, verified_at)
+            SELECT gen_random_uuid(), id, 'Robin' || n || '-' || k || '@example.com',
+                CASE WHEN public.dice(3) > 0 THEN now() END
+            FROM public.chance, generate_series(1, 3) k WHERE k <= addresses;
+        INSERT INTO memberships (id, organization_id, person_id, name, address, created_at, came_back_at, ended_at)
+            SELECT gen_random_uuid(), o.id, c.id, 'Robin',
+                'robin' || c.n + public.dice(8) / 7 || '-' || 1 + public.dice(2) || '@Example.com',
+                now() - public.dice(20) * interval '1 day',
+                CASE public.dice(4) WHEN 0 THEN now() - public.dice(20) * interval '1 day' END,
+                CASE public.dice(5) WHEN 0 THEN now() END
+            FROM public.chance c, organizations o WHERE public.dice(3) > 0";
+
+    /// The function of the database that asked one person after the other, in a statement for each, says the
+    /// same as the one statement for all, by whatever way Postgres comes to the answer.
+    #[tokio::test]
+    async fn one_statement_says_of_all_what_one_for_each_said() {
+        type Answers = Vec<(Vec<bool>, i64)>;
+        const WAYS: [&str; 10] = [
+            "seqscan",
+            "indexscan",
+            "indexonlyscan",
+            "bitmapscan",
+            "nestloop",
+            "hashjoin",
+            "mergejoin",
+            "hashagg",
+            "material",
+            "sort",
+        ];
+        let rounds = std::env::var("HALLKEEP_ROUNDS").map_or(3, |rounds| rounds.parse().unwrap());
+        let mut kinds = BTreeSet::new();
+        for round in 0..rounds {
+            let fixture = Fixture::create().await;
+            let seed = fixture.database.value("SELECT random()").await;
+            let fill = format!("SELECT setseed({seed}); {BY_CHANCE}");
+            fixture.database.run(fill).await;
+            // What Postgres knows of the tables is right in one round and nothing in the next.
+            if round % 2 == 0 {
+                fixture.database.run("ANALYZE").await;
+            }
+            for side in [&fixture.a, &fixture.b] {
+                for without in 0..=WAYS.len() {
+                    let scope = InOrganization::from(side.organization);
+                    let mut tx = fixture.store.begin(scope).await.unwrap();
+                    let joined_by = now() - time::Duration::days(i64::try_from(without).unwrap());
+                    let before: Answers = sqlx::query_as(
+                        "SELECT ARRAY[passkey, password, second_step, address, not_shown], count(*)
+                        FROM what_members_have($1) GROUP BY 1 ORDER BY 1",
+                    )
+                    .bind(joined_by)
+                    .fetch_all(tx.connection())
+                    .await
+                    .unwrap();
+                    if let Some(way) = WAYS.get(without) {
+                        let off = format!("SET LOCAL enable_{way} = off");
+                        let off = sqlx::AssertSqlSafe(off);
+                        tx.connection().execute(off).await.unwrap();
+                    }
+                    let mut after: Answers = sqlx::query_as(WHAT_MEMBERS_HAVE)
+                        .bind(side.organization.as_uuid())
+                        .bind(joined_by)
+                        .fetch_all(tx.connection())
+                        .await
+                        .unwrap();
+                    after.sort_unstable();
+                    assert_eq!(
+                        after,
+                        before,
+                        "seed {seed}, without {:?}",
+                        WAYS.get(without)
+                    );
+                    kinds.extend(after.into_iter().map(|(has, _)| has));
+                }
+            }
+        }
+        // Of the 32 there can be, all but a few that are rare.
+        assert!(kinds.len() > 20, "{kinds:?}");
+    }
+
+    /// Counts the statements that Postgres says it has done, also those within a function.
+    #[derive(Clone, Default)]
+    struct Statements(Arc<AtomicUsize>);
+
+    impl tracing::Subscriber for Statements {
+        fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
+            metadata.target() == "sqlx::postgres::notice"
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::Id {
+            tracing::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::Id, _: &tracing::Id) {}
+        fn event(&self, _: &tracing::Event<'_>) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+        fn enter(&self, _: &tracing::Id) {}
+        fn exit(&self, _: &tracing::Id) {}
+    }
+
+    /// With four times the people it does not one statement more, and reads for each of them no more than
+    /// what is theirs. What grows with each is what stopped it in a large organization.
+    #[tokio::test]
+    async fn more_people_take_no_more_statements() {
+        let mut fixture = joined_long_ago().await;
+        let tell = "DO $$ DECLARE s text; BEGIN
+            FOREACH s IN ARRAY ARRAY['session_preload_libraries = auto_explain',
+                'auto_explain.log_min_duration = 0', 'auto_explain.log_nested_statements = on',
+                'auto_explain.log_level = notice'] LOOP
+                EXECUTE format('ALTER DATABASE %I SET ', current_database()) || s;
+            END LOOP; END $$";
+        fixture.database.run(tell).await;
+        let change = RulesChange {
+            second_step: Some(true),
+            ..RulesChange::default()
+        };
+        let mut found = Vec::new();
+        for more in [200, 600] {
+            let fill = format!(
+                "CREATE TEMP TABLE new AS SELECT gen_random_uuid() AS id, gen_random_uuid()::text AS name
+                    FROM generate_series(1, {more});
+                INSERT INTO people (id, name) SELECT id, name FROM new;
+                INSERT INTO person_emails (id, person_id, address, verified_at)
+                    SELECT gen_random_uuid(), id, name || '@example.com', now() FROM new;
+                INSERT INTO memberships (id, organization_id, person_id, name, address, created_at)
+                    SELECT gen_random_uuid(), '{}', id, name, name || '@example.com',
+                        now() - interval '30 days' FROM new;
+                INSERT INTO passwords (person_id, hash) SELECT id, 'not a hash' FROM new;
+                INSERT INTO passkeys (id, person_id, passkey_domain, credential_id, credential, name)
+                    SELECT gen_random_uuid(), id, 'login.example.com', name::bytea, '{{}}', 'laptop' FROM new",
+                fixture.a.organization
+            );
+            fixture.database.run(fill).await;
+            // It also opens the store anew, whose connections then tell of what they do.
+            let read = fixture.all_read().await;
+            let statements = Statements::default();
+            let people = {
+                let _counts = tracing::subscriber::set_default(statements.clone());
+                weighed(&fixture, &fixture.a, &change).await.people
+            };
+            let statements = statements.0.load(Ordering::Relaxed);
+            found.push((people, statements, fixture.all_read().await - read));
+        }
+        let [(few, before, read), (many, after, read_more)] = found[..] else {
+            unreachable!()
+        };
+        assert_eq!((few, many), (203, 803));
+        assert!(before > 0, "Postgres tells of no statement");
+        assert_eq!(after, before);
+        let each = (read_more - read) / 600;
+        assert!(each <= 18, "{each} for each person");
     }
 
     /// With 5,000 people, whom Postgres does not know of yet. It believes the tables are empty, as they
