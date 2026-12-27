@@ -42,6 +42,6 @@ Rewritten by the lead at each step. Git wins where they disagree.
 
 **To keep in mind:** the claim `organization` costs one warning in the OpenID suite (`oidcc-server`, a claim not asked for), kept on purpose, since many apps read only the ID token. The console's kit is at 143 KB of its 150 (`console/scripts/size.ts`): what one area alone needs is loaded with that area. All specs to the end are written; a spec is brought up to date before its builder starts.
 
-**Waits on the owner:** one question about where the private trial's pages may be opened (asked 2026-12-27, kept outside this repository). Nothing else waits for the answer.
+**Waits on the owner:** nothing. He said yes (2026-12-27) to how the private trial's pages may be opened; what exactly is kept outside this repository. It is opened when 27 reaches that step, not before.
 
 **Held:** nothing.
