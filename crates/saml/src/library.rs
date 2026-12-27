@@ -7,7 +7,9 @@ use samael::attribute::{Attribute, AttributeValue};
 use samael::crypto::{CertificateParams, CryptoError, UrlVerifierError};
 use samael::idp::{self, AuthnResponseParams, UnverifiedAuthnRequest};
 use samael::key_info::{KeyInfo, X509Data};
-use samael::metadata::{Endpoint, HTTP_POST_BINDING, IdpSsoDescriptor, KeyDescriptor};
+use samael::metadata::{
+    Endpoint, EntityDescriptorType, HTTP_POST_BINDING, IdpSsoDescriptor, KeyDescriptor,
+};
 use samael::ns::{NAMEID_FORMAT_ENTITY, SAML_PROTOCOL_NS};
 use samael::schema::{
     AttributeStatement, AuthnContextComparison, AuthnContextRefs, AuthnRequest, Issuer, Response,
@@ -16,9 +18,9 @@ use samael::schema::{
 use samael::signature::Signature;
 use samael::url::{percent_decode_form_strict, validate_http_endpoint_url};
 use samael::{
-    Binding, C14nAlgorithm, DigestAlgorithm, EntitiesDescriptor, EntityDescriptor,
-    IdentityProvider, NameIdFormat, ParseError, PrivateKey, SignatureAlgorithm, SignaturePolicy,
-    SigningCredentials, Timestamp, ToXmlDocument, sign_xml,
+    Binding, C14nAlgorithm, DigestAlgorithm, EntityDescriptor, IdentityProvider, NameIdFormat,
+    ParseError, PrivateKey, SignatureAlgorithm, SignaturePolicy, SigningCredentials, Timestamp,
+    ToXmlDocument, sign_xml,
 };
 use time::{Duration, OffsetDateTime};
 
@@ -180,7 +182,9 @@ fn wants(request: &mut AuthnRequest) -> Wants {
 }
 
 fn named(sent: &str) -> WantedFormat {
-    if sent == NameIdFormat::Unspecified.uri() {
+    // The standard writes it in both ways.
+    let any = "urn:oasis:names:tc:SAML:2.0:nameid-format:unspecified";
+    if [NameIdFormat::Unspecified.uri(), any].contains(&sent) {
         return WantedFormat::Any;
     }
     let mut ours = [NameFormat::Email, NameFormat::Persistent].into_iter();
@@ -377,7 +381,6 @@ impl Outer<'_> {
             WhyNot::Denied => ("Responder", Some("RequestDenied")),
             WhyNot::AnotherWay => ("Responder", Some("NoAuthnContext")),
             WhyNot::AnotherName => ("Requester", Some("InvalidNameIDPolicy")),
-            WhyNot::NotDoneHere => ("Responder", Some("RequestUnsupported")),
             WhyNot::Failed => ("Responder", None),
         };
         let code = |name, nested| StatusCode {
@@ -519,23 +522,24 @@ pub fn write_metadata(
 }
 
 pub fn read_metadata(sent: &str, longest: usize) -> Result<AppMetadata, Refusal> {
-    let read_whole = EntityDescriptor::from_xml_with_max_bytes(sent, longest);
-    let metadata = read_whole.map_err(|why| {
-        if EntitiesDescriptor::from_xml_with_max_bytes(sent, longest).is_ok() {
-            Refusal::SeveralApps
-        } else {
-            read(idp::Error::ParseMetadata(why))
-        }
-    })?;
+    let whole = EntityDescriptorType::from_xml_with_max_bytes(sent, longest);
+    let whole = whole.map_err(|why| read(idp::Error::ParseMetadata(why)))?;
     let speaks = |protocols: &Option<String>| {
         let mut protocols = protocols
             .iter()
             .flat_map(|all| all.split_ascii_whitespace());
         protocols.any(|one| one == SAML_PROTOCOL_NS)
     };
-    let mut roles = metadata.sp_sso_descriptors.iter();
-    let role = roles.find(|role| speaks(&role.protocol_support_enumeration));
-    let role = role.ok_or(Refusal::NotAnApp)?;
+    // A file can hold many. Login servers among them do not count.
+    let mut apps = whole.iter().filter_map(|(one, _)| {
+        let mut roles = one.sp_sso_descriptors.iter();
+        let role = roles.find(|role| speaks(&role.protocol_support_enumeration))?;
+        Some((one, role))
+    });
+    let (metadata, role) = apps.next().ok_or(Refusal::NotAnApp)?;
+    if apps.next().is_some() {
+        return Err(Refusal::SeveralApps);
+    }
 
     let mut services: Vec<_> = role.assertion_consumer_services.iter().collect();
     services.retain(|one| one.binding.trim() == POST);

@@ -276,6 +276,8 @@ fn what_an_app_asks_for_beyond_an_answer_is_told_to_whoever_answers() {
         "",
         r#"AllowCreate="true""#,
         &format("1.1:nameid-format:unspecified"),
+        &format("2.0:nameid-format:unspecified"),
+        &format!(r#"SPNameQualifier="{WIKI}""#),
     ] {
         assert_eq!(name(nothing), None, "{nothing}");
     }
@@ -294,6 +296,13 @@ fn what_an_app_asks_for_beyond_an_answer_is_told_to_whoever_answers() {
         name(r#"SPNameQualifier="https://slack.com""#),
         named(WantedFormat::Any, Some("https://slack.com"))
     );
+
+    let both = format!(
+        r#"{} SPNameQualifier="{WIKI}""#,
+        format("2.0:nameid-format:persistent")
+    );
+    let persistent = WantedFormat::One(NameFormat::Persistent);
+    assert_eq!(name(&both), named(persistent, None));
 
     let limits = r#"<saml:Conditions NotOnOrAfter="2026-12-27T10:01:00Z"/>"#;
     let conditions = Wants {
@@ -330,6 +339,23 @@ fn where_an_app_asks_to_be_answered_is_told_before_it_is_known() {
         asked(r#"AssertionConsumerServiceIndex="7""#),
         Ok(AnswerAt::Number(7))
     );
+    // What a log and an admin see of it.
+    let hostile = "https://evil.example.net/&#10;&lt;script&gt;\u{202e}";
+    let long = format!("{hostile}{}", "a".repeat(40_000));
+    for (sent, shown) in [
+        (hostile, "https://evil.example.net/%0A%3Cscript%3E%E2%80%AE"),
+        (&long, " (cut)"),
+    ] {
+        let at = asked(&format!(r#"AssertionConsumerServiceURL="{sent}""#)).unwrap();
+        let (to_people, to_us) = (at.to_string(), format!("{at:?}"));
+        assert!(
+            to_people.ends_with(shown) && to_people.len() < 400,
+            "{to_people}"
+        );
+        assert_eq!(to_people, to_us);
+    }
+    assert_eq!(AnswerAt::Number(7).to_string(), "its address number 7");
+    assert_eq!(AnswerAt::First.to_string(), "its first address");
     // Asking for it is not enough.
     let app = app(Requests::Unchecked);
     for other in [AnswerAt::Address(elsewhere.to_owned()), AnswerAt::Number(1)] {
@@ -357,6 +383,12 @@ fn what_an_app_wants_back_is_not_printed() {
         assert!(!shown.contains("hidden"), "{shown}");
         assert!(!shown.contains(&form) && !shown.contains(&query), "{shown}");
     }
+    let name = format!(r#"<samlp:NameIDPolicy Format="{}"/>"#, "a".repeat(40_000));
+    let long = common::query(&request_of(USUAL, &format!("{FROM_WIKI}{name}")));
+    let request = taken(Sent::Redirect { query: &long }, &app).unwrap();
+    let shown = format!("{request:?}");
+    assert!(shown.contains("Wants(") && shown.contains("aaa (cut)"));
+    assert!(shown.len() < 1000);
 }
 
 #[test]

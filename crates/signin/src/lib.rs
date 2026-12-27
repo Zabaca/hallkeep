@@ -16,11 +16,14 @@ use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::middleware::{from_fn, from_fn_with_state};
 use axum::routing::{get, post};
-use hallkeep_core::{AccessStorage, Asks, Invitations, Means, Sessions, SignIns, Tries, Waiting};
+use hallkeep_core::{
+    AccessStorage, Approvals, Approves, Asks, Invitations, Means, Sessions, SignIns, Tries, Waiting,
+};
 use hallkeep_keys::{KeyRing, KeysNow};
 use tokio::sync::Notify;
 
 mod address;
+mod approvals;
 mod asking;
 mod assets;
 mod hashing;
@@ -52,7 +55,17 @@ const LONGEST_BODY: usize = 64 * 1024;
 
 /// What the pages need of the database.
 pub trait Storage:
-    SignIns + Waiting + Sessions + AccessStorage + Tries + Means + Invitations + Asks + Clone + 'static
+    SignIns
+    + Waiting
+    + Sessions
+    + AccessStorage
+    + Tries
+    + Means
+    + Invitations
+    + Approvals
+    + Asks
+    + Clone
+    + 'static
 {
 }
 
@@ -64,6 +77,7 @@ impl<S> Storage for S where
         + Tries
         + Means
         + Invitations
+        + Approvals
         + Asks
         + Clone
         + 'static
@@ -85,7 +99,7 @@ struct App<S> {
 }
 
 /// The pages. `address` counts until setup has stored it, and `set_up` is told when that is done:
-/// setup ends when the first of `keys` is there.
+/// setup ends when the first of `keys` is there. `approver` makes the changes that a person allows here.
 pub fn routes<S: Storage>(
     storage: S,
     address: PublicAddress,
@@ -93,6 +107,7 @@ pub fn routes<S: Storage>(
     keys: KeysNow,
     ring: Arc<KeyRing>,
     sends_mail: bool,
+    approver: impl Approves,
 ) -> Router {
     let app = App {
         storage,
@@ -149,6 +164,7 @@ pub fn routes<S: Storage>(
         .route("/setup/{link}/finish", post(setup::finish::<S>))
         .merge(means::routes())
         .merge(invitations::routes())
+        .merge(approvals::routes(approver))
         .method_not_allowed_fallback(async || Problem::Method)
         .route_layer(from_fn_with_state(app.clone(), site::enter::<S>))
         .route("/assets/{version}/{folder}/{file}", get(assets::send))

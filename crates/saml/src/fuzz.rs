@@ -249,6 +249,9 @@ mod tests {
             metadata(&altered(METADATA, &changes));
             let without = METADATA.replace("<ds:X509Certificate>AAAA</ds:X509Certificate>", "");
             metadata(&altered(&without, &changes));
+            let list = "EntitiesDescriptor xmlns:md=\"urn:oasis:names:tc:SAML:2.0:metadata\"";
+            let list = format!("<md:{list}>{without}</md:EntitiesDescriptor>");
+            metadata(&altered(&list, &changes));
         }
     }
 }

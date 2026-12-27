@@ -1660,7 +1660,14 @@ async fn nobody_vouches_for_themselves() {
         "{}",
         refused.body
     );
-    // Nor with a key they made, or with one that such a key made.
+    // Nor with a key they made, or with one that such a key made. A key takes a sign-in from now, and here
+    // agents wait for nobody, so that it is this that refuses them.
+    place
+        .run(
+            "UPDATE session_proofs SET proven_at = now();
+            UPDATE organizations SET agents_need_approval = false",
+        )
+        .await;
     let http = reqwest::Client::new();
     let mut by = None::<String>;
     for agent in ["first", "second"] {

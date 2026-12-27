@@ -200,7 +200,6 @@ fn what_is_signed_is_written_for_others_to_judge() {
         WhyNot::Denied,
         WhyNot::AnotherWay,
         WhyNot::AnotherName,
-        WhyNot::NotDoneHere,
         WhyNot::Failed,
     ] {
         let answer = NoAnswer {

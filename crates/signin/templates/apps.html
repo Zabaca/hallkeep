@@ -14,6 +14,7 @@
 <p class="lede">You are signed in as <b>{{ home.name }}</b>{% if !home.places.is_empty() %}, {{ self.places() }}{% endif %}.</p>
 {% if let Some(day) = recovered %}{% include "came_back.html" %}
 {% endif %}{% if crate::home::looks_after_something(home) %}<p class="quiet"><a href="{{ frame.issuer }}/console">Go to the console</a></p>
+<p class="quiet"><a href="{{ frame.issuer }}/approvals">See what agents ask for</a></p>
 {% endif %}</section>
 <section class="leaf sheet" aria-label="My apps">
 {% if home.apps.is_empty() %}

@@ -271,6 +271,7 @@ impl Store {
             people: Arc::new(Turns::with(half(signing_in))),
             noting: Arc::new(Semaphore::new(NOTING)),
             asked_by: None,
+            yes: None,
             sends_mail: false,
             kept: None,
             memory: Arc::default(),
