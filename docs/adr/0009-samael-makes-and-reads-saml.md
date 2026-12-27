@@ -33,7 +33,7 @@ A wrong signature here does not let anyone in: the app refuses it, and someone n
 **The module that uses it has to:**
 
 - give its own limit of 64 KiB for a request. `samael`'s own is 4 MiB, and it then accepts a `RelayState` of 3.9 MB. It has no limit of its own on the length of a request's ID, so we set one;
-- take U+0085, U+2028 and control characters out of values before signing. node-saml refuses a signature over the first two, because its XML reader changes them to line breaks. `samael` refuses to build with control characters, so a stray one in a name would otherwise stop that person's sign-in;
+- take U+0085, U+2028 and control characters out of values before signing. node-saml refuses a signature over the first two, because its XML reader changes them to line breaks. `samael` refuses to build with control characters, so a stray one in a name would otherwise stop that person's sign-in. What decides who somebody is at the app (the name id and its qualifiers) is refused and not cleaned, since a cleaned one can be somebody else's;
 - set `NotBefore` a little before now, and Slack's name qualifiers, on `samael`'s template before it is signed. The ready-made call offers neither. A template for two signatures is signed twice, and one signed once still looks whole, so the module refuses to return a document with an empty signature in it;
 - decide what a signed request means when the admin gave no certificate. `samael` refuses to read one as unsigned;
 - write its own errors, because `samael`'s repeat parts of what was sent.

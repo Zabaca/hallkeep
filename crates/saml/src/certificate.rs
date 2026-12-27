@@ -1,0 +1,49 @@
+//! Certificates, ours and those of apps. SAML uses one only to carry a public key, so nobody asks who
+//! issued it.
+
+use std::fmt;
+
+use time::OffsetDateTime;
+
+use crate::{Refusal, library};
+
+/// A certificate that reads, with a key that is long enough.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Certificate(library::Certificate);
+
+impl Certificate {
+    /// From the form it is stored in (DER). That it has ended is no reason to refuse it: apps go on
+    /// with such a one for years, and what counts is whether an admin still trusts the key.
+    pub fn from_der(der: &[u8]) -> Result<Self, Refusal> {
+        library::certificate(der).map(Self)
+    }
+
+    pub(crate) fn of(certificate: library::Certificate) -> Self {
+        Self(certificate)
+    }
+
+    pub(crate) fn inner(&self) -> &library::Certificate {
+        &self.0
+    }
+
+    /// The form to store it in.
+    pub fn der(&self) -> &[u8] {
+        self.0.as_der()
+    }
+
+    /// The form that the settings of most apps ask for.
+    pub fn pem(&self) -> Result<String, Refusal> {
+        library::pem(&self.0)
+    }
+
+    /// The last second it counts. Apps that look at it refuse every sign-in from then on.
+    pub fn ends(&self) -> Result<OffsetDateTime, Refusal> {
+        library::ends(&self.0)
+    }
+}
+
+impl fmt::Debug for Certificate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Certificate({} bytes)", self.der().len())
+    }
+}
