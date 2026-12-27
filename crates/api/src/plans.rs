@@ -361,8 +361,12 @@ impl PlanShown {
                 "Once this was applied, the file before sets nothing of that any more. Do not plan it again.",
             ));
         }
-        // Any other plan is applied for what it does.
-        if tells.is_empty() && tells.takes_up == 0 && tells.takes_from.is_none() {
+        // Any other plan is applied for what it does, and once this one is, they are kept.
+        if plan.applied_at.is_none()
+            && tells.is_empty()
+            && tells.takes_up == 0
+            && tells.takes_from.is_none()
+        {
             let file = words::quoted(&plan.file);
             let detail = match tells.names {
                 NamesThen::Same => None,

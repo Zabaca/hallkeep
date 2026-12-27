@@ -169,7 +169,7 @@ pub struct SignInsShown {
 pub enum SignInsState {
     /// Not read, or not yet: `unread` has `sign_ins`.
     Unknown,
-    /// They never signed in to it since `log_since`, or it has been told of every end.
+    /// They never signed in to it since `log_since`.
     None,
     /// They are signed in to it. Only before they leave.
     Open,
@@ -178,10 +178,13 @@ pub enum SignInsState {
     Ended,
     /// Hallkeep ended them, now or before, and is telling the app.
     Telling,
-    /// Hallkeep ended them, and the app took it.
+    /// Hallkeep ended them, now or before. The app took the last one that it was told of, and Hallkeep knows of
+    /// none that it could not tell it. It does not know of one from a time when the app wanted to be told of
+    /// nothing.
     Told,
-    /// Hallkeep ended them, now or before, and could not tell the app, which was told nothing since. It is not
-    /// tried again.
+    /// Hallkeep ended them, now or before, and could not tell the app of one, which is not tried again. They can
+    /// still be in the app by that one, also when it was told of another since. That is known for as long as the
+    /// audit log is kept.
     NotTold,
 }
 
