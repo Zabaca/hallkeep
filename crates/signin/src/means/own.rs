@@ -5,8 +5,8 @@ use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
-    Changed, FullySignedIn, MeansChange, MeansVersion, Method, Proven, Session, SessionId, Show,
-    decide_fully_signed_in, recovered_lately,
+    Changed, FullySignedIn, MeansChange, MeansVersion, Method, OwnMeans, Proven, Session,
+    SessionId, Show, decide_fully_signed_in, recovered_lately,
 };
 use serde::Deserialize;
 use time::{Duration, OffsetDateTime};
@@ -49,6 +49,14 @@ async fn just_shown<S: Storage>(
     Ok(full.filter(|full| is_fresh(full.auth_time(), now)))
 }
 
+/// What they show next to change how they sign in, after what they showed lately.
+pub fn next_shown(session: &Session, means: &OwnMeans, now: OffsetDateTime) -> Option<Show> {
+    let proofs = session.proofs.iter();
+    let recent = proofs.filter(|proof| is_fresh(proof.at, now));
+    let recent: Vec<Proven> = recent.map(|proof| proof.proven).collect();
+    means.has.next_of_own(&means.belongs_to, &recent)
+}
+
 /// Why someone is not known well enough for what they are about to do.
 pub enum NotFresh {
     /// They show something first, on this page.
@@ -84,12 +92,7 @@ pub async fn who_is_fresh<S: Storage>(
     }
     let means = app.storage.own_means(session.person).await;
     let means = means.map_err(Problem::stored::<S>)?;
-    let recent = session
-        .proofs
-        .iter()
-        .filter(|proof| is_fresh(proof.at, now));
-    let recent: Vec<Proven> = recent.map(|proof| proof.proven).collect();
-    match means.has.next_of_own(&means.belongs_to, &recent) {
+    match next_shown(&session, &means, now) {
         Some(show) => show_first(show),
         None => Ok(Err(NotFresh::NotEnough)),
     }
