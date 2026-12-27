@@ -4,6 +4,7 @@
 #
 #   scripts/mutants                  changes since origin/main, in files git knows (git add new ones)
 #   scripts/mutants <base> <args>    since another commit; the rest goes to cargo mutants
+#   scripts/mutants --left           names what the last run here did not judge, when it was cut off
 #
 # With nextest a mutant is done at the first test that fails, where `cargo test` finishes the test
 # program it is in. The tests that are named after the files of these mutants go first, then the quick
@@ -13,15 +14,37 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+first=target/mutants.first
+
+# without_verdict <names, sorted> <mutants.out>
+without_verdict() {
+  { cat "$2"/{caught,unviable,missed,timeout}.txt 2>/dev/null || true; } | LC_ALL=C sort | LC_ALL=C comm -23 "$1" -
+}
+
 # all_judged <names, sorted> <mutants.out>: a mutant without a verdict must not pass for a caught one.
 all_judged() {
   local unjudged
-  unjudged="$(LC_ALL=C sort "$2"/{caught,unviable,missed,timeout}.txt | LC_ALL=C comm -23 "$1" -)"
+  unjudged="$(without_verdict "$1" "$2")"
   if [ -n "$unjudged" ]; then
     printf 'scripts/mutants: these were not judged, which is a fault of this script:\n%s\n' "$unjudged" >&2
     exit 1
   fi
 }
+
+if [ "${1:-}" = --left ]; then
+  if [ ! -e "$first/listed" ]; then
+    echo "scripts/mutants: there is no run here that got as far as its list, so nothing was judged." >&2
+    exit 1
+  fi
+  unjudged="$(for names in "$first"/*.txt; do without_verdict "$names" "${names%.txt}/mutants.out"; done)"
+  missed="$({ cat "$first"/*/mutants.out/missed.txt 2>/dev/null || true; } | LC_ALL=C sort |
+    without_verdict - target/mutants.out)"
+  [ -z "$unjudged" ] || printf 'Not judged, %s:\n%s\n' "$(wc -l <<<"$unjudged" | tr -d ' ')" "$unjudged"
+  [ -z "$missed" ] || printf 'No test caught these, and those of documentation were still to come:\n%s\n' "$missed"
+  [ -z "$unjudged$missed" ] || exit 1
+  echo "Every mutant was judged."
+  exit 0
+fi
 
 base="${1:-origin/main}"
 shift || true
@@ -81,7 +104,6 @@ for argument in "$@"; do
 done
 
 mkdir -p target
-first=target/mutants.first
 rm -rf target/mutants.out "$first"
 git diff --merge-base "$base" >target/mutants.diff
 
@@ -92,6 +114,7 @@ if [ "$passes" -eq 2 ]; then
     git diff --merge-base "$base" -- "$part" >"$out.diff"
     cargo mutants --list --in-diff "$out.diff" "$@" | LC_ALL=C sort >"$out.txt"
   done
+  touch "$first/listed"
   # What can notice a change in one of these crates.
   can_notice() {
     sed -nE 's#^crates/([^/]+)/.*#hallkeep-\1#p' "$@" | sort -u |

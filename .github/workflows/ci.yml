@@ -73,9 +73,8 @@ jobs:
     # Not for a draft: they take many machines for up to two hours each.
     if: github.event_name == 'pull_request' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
-    # A share takes 14 to 114 minutes: all tests run on each mutant that survives. One that is cut off has
-    # to be judged all over again.
-    timeout-minutes: 200
+    # More than its longest step has, so that a share that is cut off can still say what it did not judge.
+    timeout-minutes: 210
     strategy:
       # One run names every survivor.
       fail-fast: false
@@ -99,8 +98,12 @@ jobs:
       # In place, because nobody else works in this checkout, so it can use the build cache.
       # In turn, since survivors are neighbours: a share of neighbours got 16 of 74, and was cut off.
       - run: scripts/mutants "origin/$GITHUB_BASE_REF" --in-place --shard "$SHARD/16" --sharding round-robin
+        timeout-minutes: 190
         env:
           SHARD: ${{ matrix.shard }}
+      # By name, so that only those have to be judged again.
+      - run: scripts/mutants --left
+        if: ${{ !success() }}
 
   dependencies:
     runs-on: ubuntu-latest
