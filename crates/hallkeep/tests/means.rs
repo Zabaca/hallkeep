@@ -2578,8 +2578,8 @@ async fn no_clock_tells_a_known_address_from_an_unknown_one() {
             INSERT INTO person_emails (id, person_id, address, verified_at)
                 SELECT gen_random_uuid(), md5('p' || n)::uuid, 'known' || n || '@example.com', now()
                 FROM generate_series(1, {EACH}) n;
-            INSERT INTO memberships (id, organization_id, person_id, name, address)
-                SELECT gen_random_uuid(), id, md5('p' || n)::uuid, 'Person', 'known' || n || '@example.com'
+            INSERT INTO memberships (id, organization_id, person_id, name, address, address_said)
+                SELECT gen_random_uuid(), id, md5('p' || n)::uuid, 'Person', 'known' || n || '@example.com', true
                 FROM organizations, generate_series(1, {EACH}) n"
         ))
         .await;
@@ -3146,8 +3146,8 @@ async fn known_people(place: &Place, count: usize) {
             INSERT INTO person_emails (id, person_id, address, verified_at)
                 SELECT gen_random_uuid(), md5('p' || n)::uuid, 'known' || n || '@example.com', now()
                 FROM generate_series(1, {count}) n;
-            INSERT INTO memberships (id, organization_id, person_id, name, address)
-                SELECT gen_random_uuid(), id, md5('p' || n)::uuid, 'Person', 'known' || n || '@example.com'
+            INSERT INTO memberships (id, organization_id, person_id, name, address, address_said)
+                SELECT gen_random_uuid(), id, md5('p' || n)::uuid, 'Person', 'known' || n || '@example.com', true
                 FROM organizations, generate_series(1, {count}) n"
         ))
         .await;

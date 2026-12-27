@@ -573,7 +573,7 @@ mod tests {
         let sid = format!("SELECT sid FROM app_sessions WHERE id = '{id}'");
         let profile = fixture
             .store
-            .profile(member.person, member.session, side.organization);
+            .profile(member.person, member.session, side.organization, None);
         let shown = format!(
             "SELECT name FROM memberships WHERE id = '{}'",
             member.membership
@@ -894,7 +894,7 @@ mod tests {
         assert_eq!(out, Err(Error::Busy));
         assert!(matches!(
             hurried
-                .profile(person, a.member.session, a.organization)
+                .profile(person, a.member.session, a.organization, None)
                 .await,
             Err(Error::Busy)
         ));
@@ -905,7 +905,7 @@ mod tests {
         let unknown = refresh(store, [9; 32]).await;
         assert_eq!(unknown, Ok(Refreshed::Unknown));
         let theirs = store
-            .profile(b.member.person, b.member.session, b.organization)
+            .profile(b.member.person, b.member.session, b.organization, None)
             .await;
         assert!(theirs.is_ok());
         drop(others);
@@ -946,7 +946,7 @@ mod tests {
         // Nor of the person in their own browser.
         assert_eq!(answers(store).await, all);
         let session = fixture.shared_session;
-        let profile = store.profile(person, session, b.organization).await;
+        let profile = store.profile(person, session, b.organization, None).await;
         assert!(profile.is_ok());
         drop(line);
         // And the person not of an app.
@@ -993,7 +993,9 @@ mod tests {
         let (me, line) = (&a.member, a.member.person.as_uuid());
         let begin = async || {
             let asks = store.in_one_turn();
-            let profile = asks.profile(me.person, me.session, a.organization).await;
+            let profile = asks
+                .profile(me.person, me.session, a.organization, None)
+                .await;
             assert!(profile.is_ok());
             (asks, hold_line(store, line).await)
         };
@@ -1014,7 +1016,7 @@ mod tests {
         let (asks, others) = begin().await;
         let (admin, owner) = (&a.admin, a.organization);
         assert!(
-            asks.profile(admin.person, admin.session, owner)
+            asks.profile(admin.person, admin.session, owner, None)
                 .await
                 .is_ok()
         );

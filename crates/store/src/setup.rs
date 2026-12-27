@@ -1362,6 +1362,45 @@ mod tests {
         before.run(&mut connection).await.unwrap();
     }
 
+    /// Nobody noted whether they had said that an address is theirs. Whoever joined with it had.
+    #[tokio::test]
+    async fn an_address_that_was_changed_before_is_asked_about_once() {
+        let login = TestLogin::create("").await;
+        let database = TestDatabase::create_for(&login).await;
+        let url = database.url_as(&login);
+        migrate_before(42, &url).await;
+        let mut rows = "SET search_path = hallkeep;
+            INSERT INTO organizations (id, name, title) VALUES (md5('org')::uuid, 'org', 'Org');"
+            .to_owned();
+        for (name, changed_at, back_since) in [
+            ("joined", "NULL", "NULL"),
+            ("changed", "now()", "NULL"),
+            ("back", "now()", "now()"),
+            ("changed since", "now()", "now() - interval '1 day'"),
+        ] {
+            rows += &format!(
+                "INSERT INTO people (id, name) VALUES (md5('{name}')::uuid, '{name}');
+                INSERT INTO memberships
+                    (id, organization_id, person_id, name, address, changed_at, back_since)
+                VALUES (gen_random_uuid(), md5('org')::uuid, md5('{name}')::uuid, '{name}',
+                    'sam@example.com', {changed_at}, {back_since});"
+            );
+        }
+        superuser(&database, rows).await;
+        open(&url).await.unwrap();
+        let said =
+            "SELECT string_agg(name, ', ' ORDER BY name) FROM memberships WHERE address_said";
+        assert_eq!(database.value(said).await, "back, joined");
+        // From now on, nothing is told of one that is made without a thought of it.
+        let more = "SET search_path = hallkeep;
+            INSERT INTO people (id, name) VALUES (md5('new')::uuid, 'new');
+            INSERT INTO memberships (id, organization_id, person_id, name, address)
+            VALUES (gen_random_uuid(), md5('org')::uuid, md5('new')::uuid, 'new', 'new@example.com')";
+        superuser(&database, more.to_owned()).await;
+        assert_eq!(database.value(said).await, "back, joined");
+        assert_eq!(forced(&database).await.len(), walled(&database).await);
+    }
+
     /// One organization's mistake from before it was refused holds nobody up.
     #[tokio::test]
     async fn rules_from_before_that_nobody_can_meet_do_not_keep_hallkeep_from_starting() {

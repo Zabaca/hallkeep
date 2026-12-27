@@ -129,9 +129,9 @@ pub struct Asker {
     pub name: String,
     /// The one that the organization wrote down.
     pub address: String,
-    /// Whether they have shown that it is theirs, since the organization wrote it down for the last time when
-    /// they joined. Of one that was changed after that it is not said: whoever may change it could try one
-    /// address after the other, and learn which they have elsewhere.
+    /// Whether they have shown that it is theirs, and have said so to the organization. Until they
+    /// did, it is not said: whoever may write it could try one address after the other, and learn which they
+    /// have elsewhere.
     pub address_is_verified: bool,
     /// Whether somebody else who belongs here now has the same name, but for capitals and marks on letters.
     pub name_is_shared: bool,

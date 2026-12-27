@@ -140,7 +140,9 @@ mod tests {
         let (store, a) = (&fixture.store, &fixture.a);
         let (me, line) = (&a.member, a.member.person.as_uuid());
         let asks = store.in_one_turn();
-        let profile = asks.profile(me.person, me.session, a.organization).await;
+        let profile = asks
+            .profile(me.person, me.session, a.organization, None)
+            .await;
         assert!(profile.is_ok());
         let _others = hold_line(store, line).await;
         let first = tokio::spawn(async move { asks.together(|_| &NOTHING, 1, never_ends).await });
