@@ -414,7 +414,8 @@ const Results = ({
             : text.some(made.length, outcomes.length)}
       </h2>
 
-      {signIn !== undefined && <ProblemView problem={signIn} />}
+      {/* What was said of the one request, that nothing was changed, is not so of the list. */}
+      {signIn !== undefined && <ProblemView problem={{ ...signIn, detail: "" }} />}
 
       {byLink.length > 0 && (
         <div ref={links} tabIndex={-1} className="stack-tight">
