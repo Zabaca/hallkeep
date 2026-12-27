@@ -640,7 +640,7 @@ mod tests {
     /// An answer as it was meant, and the document of it.
     fn made() -> (Response, String) {
         let now = OffsetDateTime::from_unix_timestamp(1_798_365_600).unwrap();
-        let new = NewKey::make(now).unwrap();
+        let new = NewKey::make("ours", now).unwrap();
         let key = Key::open(new.private_key.expose(), new.certificate.inner()).unwrap();
         let to = "https://wiki.example.com/";
         let mut asked = AuthnResponseParams::new("us", "wiki", to, "zoe");
