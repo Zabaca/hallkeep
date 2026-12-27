@@ -23,6 +23,7 @@ use crate::scope::{AsPerson, InOrganization, System, Tx};
 use crate::tries::ToNote;
 
 mod names;
+mod same_id;
 
 use crate::turns::Caller;
 use names::NameOf;
@@ -192,7 +193,10 @@ impl SamlApps for Store {
             tx.save_saml_connection(id, &new.connection).await?;
             tx.record(by.actor(), &Event::AppAdded { app: app.clone() })
                 .await?;
-            tx.tell_shared_id(by, app).await?;
+            if new.another_account {
+                tx.say_another_account(id).await?;
+            }
+            tx.tell_shared_id(by, app, &new.connection).await?;
             tx.begin_saml(by, key, now).await?;
             let app = tx.saml_app(&Ref::Id(id)).await?;
             Ok((tx, Made::Now(app)))
@@ -212,17 +216,22 @@ impl SamlApps for Store {
             let was = tx.saml_app(&Ref::Id(id)).await?;
             expected(version, was.version)?;
             let (becomes, changes) = was.connection.changed(change);
-            if changes.is_empty() {
+            if !changes.is_empty() {
+                tx.save_saml_connection(id, &becomes).await?;
+                let app = was.app.clone();
+                tx.record(by.actor(), &Event::AppChanged { app, changes })
+                    .await?;
+            } else if !change.another_account {
                 return Ok((tx, was));
             }
-            tx.save_saml_connection(id, &becomes).await?;
-            tx.count_app_change(id).await?;
-            let app = was.app.clone();
-            tx.record(by.actor(), &Event::AppChanged { app, changes })
-                .await?;
-            if becomes.id != was.connection.id {
-                tx.tell_shared_id(by, was.app).await?;
+            if change.another_account
+                && !tx.say_another_account(id).await?
+                && becomes == was.connection
+            {
+                return Ok((tx, was));
             }
+            tx.count_app_change(id).await?;
+            tx.tell_shared_id(by, was.app, &becomes).await?;
             let is = tx.saml_app(&Ref::Id(id)).await?;
             Ok((tx, is))
         })
@@ -285,14 +294,16 @@ impl SamlApps for Store {
                 return Err(NotAllowed::AboveOwnRole.into());
             }
             let from = tx.replace_saml_person_id(app.id, member, id).await?;
-            if from.as_deref() != id {
-                let had = match id {
-                    Some(id) => {
-                        tx.take_saml_name(app.id, id, member, from.as_deref())
-                            .await?
-                    }
-                    None => Vec::new(),
-                };
+            let had = match id {
+                Some(id) => {
+                    tx.take_saml_name(app.id, id, member, from.as_deref())
+                        .await?
+                }
+                None => Vec::new(),
+            };
+            // What they have can be somebody else's by now, at another app with the same id. Then to give it
+            // to them again is no less than to give it.
+            if from.as_deref() != id || !had.is_empty() {
                 for one in &had {
                     // The member is this person at the app, so it takes whoever may change them.
                     let one = tx.person_here(one.id).await?;
@@ -380,6 +391,8 @@ impl Tx<InOrganization> {
     /// The connection as it becomes. Its addresses go first, or those that it had would meet those of an app
     /// with the id that it gets.
     async fn save_saml_connection(&mut self, app: AppId, is: &SamlConnection) -> Result<()> {
+        // Of two that get one id at once, the second has to see the first.
+        self.hold_saml("id", &is.id).await?;
         sqlx::query("DELETE FROM saml_addresses WHERE organization_id = $1 AND app_id = $2")
             .bind(self.organization())
             .bind(app.as_uuid())
@@ -436,29 +449,6 @@ impl Tx<InOrganization> {
             Err(Error::Taken(Taken::SamlAddress)) => Err(SamlFailure::AddressTaken.into()),
             added => added.map(drop),
         }
-    }
-
-    /// Says in the log which other apps have the id of this one, if any do. That waits where an agent did it.
-    async fn tell_shared_id(&mut self, by: &Acting, app: Mention<AppId>) -> Result<()> {
-        let rows = sqlx::query(
-            "SELECT a.id, a.name::text, a.title::text FROM saml_connections c
-            JOIN saml_connections o ON o.organization_id = $1 AND o.entity_id = c.entity_id
-                AND o.app_id <> c.app_id
-            JOIN apps a ON a.organization_id = $1 AND a.id = o.app_id
-            WHERE c.organization_id = $1 AND c.app_id = $2 ORDER BY a.id",
-        )
-        .bind(self.organization())
-        .bind(app.id.as_uuid())
-        .fetch_all(self.connection())
-        .await?;
-        let others = rows.iter();
-        let others = others.map(|row| mention(row, ["id", "name", "title"], AppId::from_uuid));
-        let others: Vec<_> = others.collect::<Result<_>>()?;
-        if others.is_empty() {
-            return Ok(());
-        }
-        self.record(by.actor(), &Event::SamlIdShared { app, others })
-            .await
     }
 
     /// Gives what the person was called at the app before, if it was anything of their own.
@@ -539,17 +529,11 @@ impl Tx<InOrganization> {
         .bind(person.as_uuid())
         .fetch_optional(self.connection())
         .await?;
-        // It was made theirs when it was given to them.
-        if let Some(name) = kept {
-            return Ok(Called::So {
-                name,
-                is_new: false,
-            });
-        }
-        let own = match app.connection.naming.from {
+        // Also what they were given can be somebody else's by now, at another app with the same id.
+        let own = kept.or_else(|| match app.connection.naming.from {
             SamlNameFrom::Address => profile.address.clone(),
             SamlNameFrom::PermanentId => profile.subject.map(|subject| subject.to_string()),
-        };
+        });
         let Some(name) = own else {
             return Ok(Called::NoAddress);
         };
@@ -750,7 +734,7 @@ mod tests {
         }
     }
 
-    fn filled(name: &str, from: SamlSource) -> SamlAttribute {
+    pub(super) fn filled(name: &str, from: SamlSource) -> SamlAttribute {
         SamlAttribute {
             name: name.to_owned(),
             from,
@@ -780,6 +764,7 @@ mod tests {
             title: name.to_uppercase(),
             launch_address: None,
             connection,
+            another_account: false,
         }
     }
 

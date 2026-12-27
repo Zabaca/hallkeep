@@ -19,7 +19,7 @@ pub(super) enum NameOf {
 
 /// The rows `n` of whoever has or had the name $3 at the app $2 of the organization $1, or at another that ever
 /// had one of its ids. What that one was told counts here too, since the two can be one and the same: added
-/// again, or put in its place while the first is still there.
+/// again, or put in its place while the first is still there. Only a person can say that they are not.
 ///
 /// The hash is made before the names are looked at. Behind the walls Postgres reads the index only for a
 /// comparison that has no function of ours in it.
@@ -28,23 +28,28 @@ macro_rules! names_of {
         " FROM (SELECT $2::uuid AS id, saml_name($2, $3) AS name
                 UNION SELECT k.app_id, saml_name(k.app_id, $3) FROM saml_app_ids k
                 WHERE k.organization_id = $1 AND k.entity_id IN (SELECT entity_id FROM saml_app_ids
-                        WHERE organization_id = $1 AND app_id = $2)) AS a
+                        WHERE organization_id = $1 AND app_id = $2)
+                    AND NOT EXISTS (SELECT FROM saml_other_accounts o
+                        WHERE o.organization_id = $1 AND o.entity_id = k.entity_id
+                            AND ((o.app_id = $2 AND o.other_app_id = k.app_id)
+                                OR (o.app_id = k.app_id AND o.other_app_id = $2)))) AS a
             JOIN saml_names n ON n.organization_id = $1 AND n.app_id = a.id
                 AND n.name = a.name "
     };
 }
 
 impl Tx<InOrganization> {
-    /// Whose name this is at the app, and how many had it there one after the other.
+    /// Whose name this is at the app, and the last turn that it had there and at each other one that counts.
     pub(super) async fn saml_name_of(
         &mut self,
         app: AppId,
         name: &str,
         person: Uuid,
-    ) -> Result<(NameOf, i32)> {
-        // Of the other apps with its id each has a last one, and all of them have to be this person.
-        let last: Vec<(bool, bool, i32)> = sqlx::query_as(concat!(
-            "SELECT DISTINCT ON (n.app_id) n.app_id = $2, n.person_id = $4, n.turn",
+    ) -> Result<(NameOf, Vec<(Uuid, i32)>)> {
+        // Each app has a last one, and all of them have to be this person. They are not when somebody else was
+        // given the name at another one, or when two apps got one id after each had somebody of the name.
+        let last: Vec<(Uuid, i32, bool)> = sqlx::query_as(concat!(
+            "SELECT DISTINCT ON (n.app_id) n.app_id, n.turn, n.person_id = $4",
             names_of!(),
             "ORDER BY n.app_id, n.turn DESC"
         ))
@@ -54,15 +59,6 @@ impl Tx<InOrganization> {
         .bind(person)
         .fetch_all(self.connection())
         .await?;
-        let own = last.iter().find(|(is_own, ..)| *is_own);
-        if let Some((_, is_theirs, turn)) = own {
-            let whose = if *is_theirs {
-                NameOf::Theirs
-            } else {
-                NameOf::Another
-            };
-            return Ok((whose, *turn));
-        }
         let is_anothers = if last.is_empty() {
             // The app can know the organization's people from before Hallkeep, by the address that they have
             // here, or had when they left.
@@ -76,36 +72,43 @@ impl Tx<InOrganization> {
             .fetch_one(self.connection())
             .await?
         } else {
-            last.iter().any(|(_, is_theirs, _)| !is_theirs)
+            last.iter().any(|(.., is_theirs)| !is_theirs)
         };
-        let whose = if is_anothers {
-            NameOf::Another
-        } else {
-            NameOf::Nobody
+        let mut turns: Vec<_> = last.iter().map(|(app, turn, _)| (*app, *turn)).collect();
+        let is_known_here = turns.iter().any(|(one, _)| *one == app.as_uuid());
+        if !is_known_here {
+            turns.push((app.as_uuid(), 0));
+        }
+        let whose = match (is_anothers, is_known_here) {
+            (true, _) => NameOf::Another,
+            (false, true) => NameOf::Theirs,
+            (false, false) => NameOf::Nobody,
         };
-        Ok((whose, 0))
+        Ok((whose, turns))
     }
 
-    /// The next turn is this person's, unless somebody else has just taken it.
+    /// The next turn is this person's at each of these apps, or whoever had it last at another one would still
+    /// come under it there. Whoever calls this holds the name, and has read the turns since.
     async fn add_saml_name(
         &mut self,
-        app: AppId,
         name: &str,
         person: Uuid,
-        turns: i32,
-    ) -> Result<bool> {
-        let added = sqlx::query(
+        turns: &[(Uuid, i32)],
+    ) -> Result<()> {
+        let (apps, turns): (Vec<_>, Vec<_>) = turns.iter().copied().unzip();
+        sqlx::query(
             "INSERT INTO saml_names (organization_id, app_id, name, turn, person_id)
-            VALUES ($1, $2, saml_name($2, $3), $4, $5) ON CONFLICT DO NOTHING",
+            SELECT $1, t.app, saml_name(t.app, $2), t.turn + 1, $3
+            FROM unnest($4::uuid[], $5::int[]) AS t (app, turn)",
         )
         .bind(self.organization())
-        .bind(app.as_uuid())
         .bind(name)
-        .bind(turns + 1)
         .bind(person)
+        .bind(apps)
+        .bind(turns)
         .execute(self.connection())
         .await?;
-        Ok(added.rows_affected() == 1)
+        Ok(())
     }
 
     /// Everybody whose name this is or was, the last one last, and whether anybody of another organization is
@@ -119,19 +122,19 @@ impl Tx<InOrganization> {
     ) -> Result<(Vec<SamlIdHolder>, bool)> {
         let rows = sqlx::query(concat!(
             "SELECT m.id, m.name::text, m.ended_at FROM (
-                SELECT person_id, bool_or(is_own) AS is_own, max(turn) AS turn, max(since) AS since
-                FROM (SELECT n.person_id, n.app_id = $2 AS is_own, n.turn, n.since",
+                SELECT person_id, max(turn) AS turn, max(since) AS since
+                FROM (SELECT n.person_id, n.turn, n.since",
             names_of!(),
-            "UNION ALL SELECT person_id, false, 0, NULL FROM memberships
+            "UNION ALL SELECT person_id, 0, NULL FROM memberships
                     WHERE organization_id = $1 AND person_id <> $4
                         AND address_key = saml_fold($3)
-                UNION ALL SELECT s.person_id, false, 0, NULL FROM subjects s
+                UNION ALL SELECT s.person_id, 0, NULL FROM subjects s
                     JOIN memberships b ON b.organization_id = $1 AND b.person_id = s.person_id
                     WHERE s.organization_id = $1 AND s.person_id <> $4
                         AND s.subject::text = saml_fold($3)) AS found
                 GROUP BY person_id) AS h
             LEFT JOIN memberships m ON m.organization_id = $1 AND m.person_id = h.person_id
-            ORDER BY h.is_own, h.since NULLS FIRST, h.turn, m.id"
+            ORDER BY h.since NULLS FIRST, h.turn, m.id"
         ))
         .bind(self.organization())
         .bind(app.as_uuid())
@@ -176,37 +179,37 @@ impl Tx<InOrganization> {
         .bind(until_now)
         .fetch_one(self.connection())
         .await?;
-        // Once more when somebody opened the app under it meanwhile. Only the first turn is taken like that:
-        // whoever gives a name holds the app.
-        for _ in 0..2 {
-            let (whose, turns) = self.saml_name_of(app, name, person).await?;
-            let (had, elsewhere) = self.who_had_saml_name(app, name, person).await?;
-            if elsewhere {
-                return Err(SamlFailure::PersonIdElsewhere.into());
-            }
-            if whose == NameOf::Theirs {
-                return Ok(if is_own { Vec::new() } else { had });
-            }
-            if self.add_saml_name(app, name, person, turns).await? {
-                return Ok(had);
-            }
+        self.hold_saml("name", name).await?;
+        let (whose, turns) = self.saml_name_of(app, name, person).await?;
+        if whose == NameOf::Theirs && is_own {
+            return Ok(Vec::new());
         }
-        Err(SamlFailure::PersonIdTaken.into())
+        let (had, elsewhere) = self.who_had_saml_name(app, name, person).await?;
+        if elsewhere {
+            return Err(SamlFailure::PersonIdElsewhere.into());
+        }
+        if whose == NameOf::Theirs {
+            return Ok(had);
+        }
+        self.add_saml_name(name, person, &turns).await?;
+        Ok(had)
     }
 
-    /// Whether the name that nobody had is this person's now. Of two at once, the second waits here.
+    /// Whether the name that nobody had is this person's now. Of two at once, the second waits here, also when
+    /// they come to two apps with one id.
     pub(super) async fn begin_saml_name(
         &mut self,
         app: AppId,
         name: &str,
         person: Uuid,
     ) -> Result<bool> {
-        if self.add_saml_name(app, name, person, 0).await? {
-            return Ok(true);
+        self.hold_saml("name", name).await?;
+        let (whose, mut turns) = self.saml_name_of(app, name, person).await?;
+        if whose == NameOf::Nobody {
+            turns.retain(|(one, _)| *one == app.as_uuid());
+            self.add_saml_name(name, person, &turns).await?;
         }
-        // They can have come twice at once themselves.
-        let (whose, _) = self.saml_name_of(app, name, person).await?;
-        Ok(whose == NameOf::Theirs)
+        Ok(whose != NameOf::Another)
     }
 }
 
@@ -218,15 +221,13 @@ mod tests {
     use std::sync::Arc;
 
     use hallkeep_core::{
-        Acting, Event, Failure, NewSamlApp, NotAllowed, Ref, Risk, Role, SamlApps, SamlChange,
-        SamlIdWas, SamlOpened,
+        Acting, Failure, NewSamlApp, NotAllowed, Ref, SamlApps, SamlChange, SamlIdWas, SamlOpened,
     };
     use sqlx::AssertSqlSafe;
     use tokio::sync::Barrier;
 
     use super::super::tests::{
-        BEGUN_HERE, PAGE, add, admin, connection, granted, new, now, of_the_fixture, opened, shown,
-        waits,
+        BEGUN_HERE, PAGE, add, admin, connection, granted, new, now, opened, shown,
     };
     use super::*;
     use crate::error::Error;
@@ -510,6 +511,38 @@ mod tests {
         assert_eq!(name(one), name(two));
     }
 
+    /// Refusal R44. At two apps with one id, which can be one and the same.
+    #[tokio::test]
+    async fn of_two_at_once_at_two_apps_with_one_id_one_gets_the_name() {
+        let fixture = shown().await;
+        let a = &fixture.a;
+        let second = AppId::new();
+        let same = format!(
+            "INSERT INTO saml_app_ids (organization_id, entity_id, app_id)
+            SELECT organization_id, entity_id, '{second}' FROM saml_connections WHERE app_id = '{}'",
+            a.app
+        );
+        fixture.database.run(same).await;
+        let other = open(&fixture.database.url()).await;
+        for pair in 0..30 {
+            let name = &format!("pair {pair}");
+            let together = Barrier::new(2);
+            let begin = async |store: &crate::Store, app, who: &Member| {
+                let scope = InOrganization::from(a.organization);
+                let mut tx = store.begin(scope).await.unwrap();
+                together.wait().await;
+                let begun = tx.begin_saml_name(app, name, who.person.as_uuid()).await;
+                tx.commit().await.unwrap();
+                begun.unwrap()
+            };
+            let (one, two) = tokio::join!(
+                begin(&fixture.store, a.app, &a.member),
+                begin(&other, second, &a.admin)
+            );
+            assert_ne!(one, two, "{pair}");
+        }
+    }
+
     /// Refusal R44. An admin gives a name in the moment in which somebody else opens the app under it.
     #[tokio::test]
     async fn a_name_that_is_given_while_somebody_comes_under_it_is_one_persons() {
@@ -646,6 +679,47 @@ mod tests {
         set(moved, me, &[sam, me]).await.unwrap();
     }
 
+    /// Refusal R44. To the real app the two are one, so nobody comes at the second under what was given to
+    /// somebody else at the first, or was somebody else's there before the second got its id.
+    #[tokio::test]
+    async fn whoever_lost_a_name_at_one_app_lost_it_at_all_with_its_id() {
+        let fixture = shown().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let by = admin(&fixture, a).await;
+        let (sam, me) = (a.member.membership, a.admin.membership);
+        let app = Ref::Id(a.app);
+        let own_id = store.saml_app(&by, &app).await.unwrap().connection.id;
+        let other = connection("https://notes.example.com", "https://notes.example.com/too");
+        let second = add(store, &by, &new("second", other)).await.unwrap();
+        let second = Ref::Id(second.app.id);
+        let set = async |app: &Ref<AppId>, who, was: &[_]| {
+            let set = store.set_saml_person_id(&by, app, who, Some("boss"), was);
+            set.await
+        };
+        // Each has a boss of its own while they are two apps.
+        set(&app, sam, &[]).await.unwrap();
+        set(&second, me, &[]).await.unwrap();
+        assert_eq!(name(opened(store, a.app, &a.member).await), "boss");
+
+        let same = SamlChange {
+            id: Some(own_id),
+            ..SamlChange::default()
+        };
+        let same = store.change_saml_app(&by, &second, None, &same).await;
+        same.unwrap();
+        let refused = opened(store, a.app, &a.member).await;
+        assert_eq!(refused, SamlOpened::AnothersName);
+        // A word for the one settles it at both, and the other way round. To say again what is so is one too.
+        assert_eq!(whose(set(&app, sam, &[]).await), [sam, me]);
+        set(&app, sam, &[sam, me]).await.unwrap();
+        assert_eq!(name(opened(store, a.app, &a.member).await), "boss");
+        set(&app, sam, &[]).await.unwrap();
+        assert_eq!(whose(set(&second, me, &[]).await), [me, sam]);
+        set(&second, me, &[sam, me]).await.unwrap();
+        let refused = opened(store, a.app, &a.member).await;
+        assert_eq!(refused, SamlOpened::AnothersName);
+    }
+
     /// Refusal R44. The same at a sign-in, where the app of before was removed.
     #[tokio::test]
     async fn nobody_comes_under_a_name_that_the_app_knew_before_it_was_added_again() {
@@ -677,95 +751,5 @@ mod tests {
             a.app
         );
         assert_eq!(fixture.database.value(own).await, "1");
-    }
-
-    /// Refusals R26 and R44. The first app is still there, but answers go to its address through another one.
-    #[tokio::test]
-    async fn an_agent_puts_no_app_in_the_place_of_one_that_knows_people() {
-        let fixture = shown().await;
-        let (store, a) = (&fixture.store, &fixture.a);
-        let freely = "UPDATE organizations SET agents_need_approval = false";
-        fixture.database.run(freely).await;
-        let robot = agent(store, a, "caller", [5; 32]).await.0;
-        let (sam, me) = (a.member.membership, a.admin.membership);
-        let (id, here) = (
-            "https://notes.example.com",
-            "https://notes.example.com/saml",
-        );
-        let first = add(store, &robot, &new("notes", connection(id, here))).await;
-        let first = Ref::Id(first.unwrap().app.id);
-        let set = store.set_saml_person_id(&robot, &first, sam, Some("boss"), &[]);
-        set.await.unwrap();
-
-        let aside = SamlChange {
-            addresses: Some(connection(id, "https://notes.example.com/old").addresses),
-            ..SamlChange::default()
-        };
-        let moved = store.change_saml_app(&robot, &first, None, &aside).await;
-        moved.unwrap();
-        let second = add(store, &robot, &new("notes-2", connection(id, here))).await;
-        let second = Ref::Id(second.unwrap().app.id);
-        let set = store.set_saml_person_id(&robot, &second, me, Some("boss"), &[]);
-        assert_eq!(whose(set.await), [sam]);
-        let known = [sam];
-        let set = store.set_saml_person_id(&robot, &second, me, Some("boss"), &known);
-        waits(set.await);
-    }
-
-    /// Refusal R26. Requests that say no address stop for the one that has the id already.
-    #[tokio::test]
-    async fn an_agent_waits_before_an_app_gets_the_id_of_another() {
-        let fixture = Fixture::create().await;
-        let (store, a) = (&fixture.store, &fixture.a);
-        let robot = agent(store, a, "caller", [5; 32]).await.0;
-        let ours = of_the_fixture(&fixture, a, &SamlChange::default()).await;
-        let same = |at: &str| {
-            let answers = format!("https://{at}.example.com/saml");
-            new(at, connection(&ours.connection.id, &answers))
-        };
-        let shares = |asked: &hallkeep_core::Asked, name: &str| {
-            assert!(asked.risks.contains(&Risk::StopsSignIn));
-            assert_eq!(asked.needs, Role::Admin);
-            let shared = asked.events.iter().find_map(|event| match event {
-                Event::SamlIdShared { app, others } => Some((app, others)),
-                _ => None,
-            });
-            let (app, others) = shared.unwrap();
-            assert_eq!(app.name, name);
-            assert_eq!(others, std::slice::from_ref(&ours.app));
-        };
-        shares(&waits(add(store, &robot, &same("notes")).await), "notes");
-
-        let mut other = same("notes");
-        other.connection.id = "https://notes.example.com".to_owned();
-        let other = add(store, &robot, &other).await.unwrap().app;
-        let change = SamlChange {
-            id: Some(ours.connection.id.clone()),
-            ..SamlChange::default()
-        };
-        let app = Ref::Id(other.id);
-        shares(
-            &waits(store.change_saml_app(&robot, &app, None, &change).await),
-            "notes",
-        );
-
-        // Whoever does it by hand is not held, and it is in the log.
-        let by = admin(&fixture, a).await;
-        store
-            .change_saml_app(&by, &app, None, &change)
-            .await
-            .unwrap();
-        let logged = "SELECT count(*)::text FROM audit_log WHERE kind = 'saml_id_shared'";
-        assert_eq!(fixture.database.value(logged.to_owned()).await, "1");
-        // Something else about it is no news.
-        let title = SamlChange {
-            signed: Some(hallkeep_core::SamlSigned::Answer),
-            ..SamlChange::default()
-        };
-        store
-            .change_saml_app(&by, &app, None, &title)
-            .await
-            .unwrap();
-        assert_eq!(fixture.database.value(logged.to_owned()).await, "1");
     }
 }

@@ -180,8 +180,8 @@ impl Event {
             Self::SamlPersonIdChanged { .. } => Some(Risk::ChangesWhoIsWho),
             // Each app has the certificate, and not every one is known to have the next.
             Self::SamlKeyActivated { .. } => Some(Risk::StopsSignIn),
-            // A request that does not say where its answer goes is of none of them any more.
-            Self::SamlIdShared { .. } => Some(Risk::StopsSignIn),
+            // Whoever the real app knew by the others, it knows by this one.
+            Self::SamlIdShared { .. } => Some(Risk::ChangesWhoIsWho),
             Self::OrganizationChanged { changes } => {
                 let shorter = |from: &str, to: &str| match (from.parse(), to.parse::<u32>()) {
                     (Ok(from), Ok(to)) => to < from,
@@ -293,10 +293,26 @@ impl Event {
         })
     }
 
-    /// Whether somebody opens at an app what was somebody's, by the id that this one had there. It waits for a
-    /// person also where agents do everything else at once: whose it was is all that says whether it is right.
+    /// Whether somebody can open at an app what was somebody's: by the id that this one had there, or since it is
+    /// another app that takes the place of the one they had. It waits for a person also where agents do
+    /// everything else at once: whose it was is all that says whether it is right.
     pub fn takes_over(&self) -> bool {
-        matches!(self, Self::SamlPersonIdChanged { was, .. } if !was.is_empty())
+        match self {
+            Self::SamlPersonIdChanged { was, .. } => !was.is_empty(),
+            Self::SamlIdShared { .. } => true,
+            _ => false,
+        }
+    }
+
+    /// The same without what is another number from one hour to the next, for the hash of what a yes is for.
+    pub fn without_counts(&self) -> Self {
+        let mut same = self.clone();
+        if let Self::SamlIdShared { others, .. } = &mut same {
+            for one in others {
+                one.people = 0;
+            }
+        }
+        same
     }
 
     /// Whether an app takes sign-ins at none of the addresses where it did.
@@ -365,7 +381,9 @@ impl Event {
                     was.map(|was| (KnownKind::Person, was.id.as_uuid(), was.name.as_str())),
                 );
             }
-            Self::SamlIdShared { others, .. } => names.extend(others.iter().map(app)),
+            Self::SamlIdShared { others, .. } => {
+                names.extend(others.iter().map(|one| app(&one.app)))
+            }
             Self::GroupAdded { group: one }
             | Self::GroupChanged { group: one, .. }
             | Self::GroupRemoved { group: one } => names.push(group(one)),
@@ -532,7 +550,7 @@ impl Did {
         if matches!(event, Event::SamlKeyActivated { .. }) && self.saml_given == Some(false) {
             return None;
         }
-        // It is the others that people have, and not the one that it is about.
+        // Whether anybody had the others is not known of those that are gone, and this one is often new.
         if matches!(event, Event::SamlIdShared { .. }) {
             return Some(risk);
         }
@@ -1524,14 +1542,25 @@ mod tests {
         };
         assert_eq!(given(0, false).risk_of(&called), who);
         assert!(called.changes_who_is_who());
-        // The app that gets the id is new, and it is those that have it whom people cannot reach.
-        let shared = Event::SamlIdShared {
+        // To the real app it is the one that was there before, so it does not matter who has this one.
+        let shared = |people| Event::SamlIdShared {
             app: app.clone(),
-            others: vec![app.clone()],
+            saml_id: "https://wiki.example.com".to_owned(),
+            answers_to: Vec::new(),
+            attributes: Vec::new(),
+            others: vec![crate::SamlAppBefore {
+                app: app.clone(),
+                now: crate::SamlAppNow::Removed,
+                people,
+                attributes: Vec::new(),
+                another_account: false,
+            }],
         };
         for did in [given(0, false), given(1, false), Did::default()] {
-            assert_eq!(did.risk_of(&shared), stops);
+            assert_eq!(did.risk_of(&shared(0)), who);
         }
+        assert!(shared(0).takes_over());
+        assert_eq!(shared(7).without_counts(), shared(0));
 
         let over = Event::SamlKeyActivated {
             key: crate::SamlKeyId::new(),

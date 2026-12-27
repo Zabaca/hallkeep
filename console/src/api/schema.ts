@@ -1568,6 +1568,25 @@ export interface components {
              */
             version: number;
         };
+        AppBefore: {
+            /** @description Whether a person said that this is another account there, with people of its own. */
+            another_account: boolean;
+            attributes: string[];
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /**
+             * @description `there`, `another_id` when it calls itself something else by now, or `removed`.
+             * @example there
+             */
+            now: string;
+            /**
+             * Format: int32
+             * @description How many people it was told a name of.
+             */
+            people: number;
+            title: string;
+        };
         /** @description An app of another organization that is open to this one. */
         AppFromOther: {
             /**
@@ -2008,6 +2027,7 @@ export interface components {
             agent?: components["schemas"]["Who"];
             /** @description What would have been right, when that is a list. */
             allowed?: string[];
+            answers_to?: string[];
             app?: components["schemas"]["Short"];
             /**
              * Format: uuid
@@ -2021,6 +2041,12 @@ export interface components {
              * @example sign_in
              */
             asked_at?: string;
+            /**
+             * @example [
+             *       "role=groups"
+             *     ]
+             */
+            attributes?: string[];
             /** @description Whether its key signed before, so that this was the way back. */
             back?: boolean;
             /** @description Whose app was offered, in the log of whoever answered. */
@@ -2077,8 +2103,8 @@ export interface components {
             /** @description Who was put in the group or taken out of it, whose membership ended, or who it is about. */
             member?: components["schemas"]["Who"];
             organization?: components["schemas"]["Short"];
-            /** @description The apps that have the same id as this one. */
-            others?: components["schemas"]["Short"][];
+            /** @description Those others. To the real app they are the same one as this. */
+            others?: components["schemas"]["AppBefore"][];
             /** @description Who the link was made for. */
             owner?: components["schemas"]["Who"];
             /**
@@ -2096,6 +2122,12 @@ export interface components {
             role?: string;
             /** @description Those that the member had until then. */
             roles?: components["schemas"]["Role"][];
+            /**
+             * @description What an app calls itself, when others have or had that id too, where it has people sent after signing in,
+             *     and what it is told of them, as `name=source`.
+             * @example https://wiki.example.com
+             */
+            saml_id?: string;
             /** @description What the app asked to be told of the person. */
             scopes?: string[];
             /** @description What the app sent that was wrong. It is cut, and never a secret, a code or a token. */

@@ -8,8 +8,8 @@ use uuid::Uuid;
 
 use crate::{
     AgentId, AppId, ApprovalId, AskedAt, EntryId, GroupId, Holder, InvitationId, KeyId,
-    MembershipId, Mention, OrganizationId, PlanId, Proven, Reason, Role, SamlIdHolder, SamlKeyId,
-    SignInRefusal, SignedInBy,
+    MembershipId, Mention, OrganizationId, PlanId, Proven, Reason, Role, SamlAppBefore,
+    SamlIdHolder, SamlKeyId, SignInRefusal, SignedInBy,
 };
 
 /// Who did something.
@@ -543,10 +543,16 @@ pub enum Event {
         /// It was somebody's of another organization too, whom nobody here can see.
         elsewhere: bool,
     },
-    /// An app got the id that others have as well, so that a request can be of any of them.
+    /// An app was added or changed whose id others have or had, so to the real app it is the same as those. It
+    /// says how it is set up now, since an entry that an app was added does not.
     SamlIdShared {
         app: Mention<AppId>,
-        others: Vec<Mention<AppId>>,
+        saml_id: String,
+        /// Where people are sent after signing in.
+        answers_to: Vec<String>,
+        /// Each as `name=source`.
+        attributes: Vec<String>,
+        others: Vec<SamlAppBefore>,
     },
 }
 
@@ -1563,9 +1569,25 @@ mod tests {
             (
                 Event::SamlIdShared {
                     app: app.clone(),
-                    others: vec![app.clone()],
+                    saml_id: "https://wiki.example.com".to_owned(),
+                    answers_to: vec!["https://wiki.example.com/saml".to_owned()],
+                    attributes: vec!["role=name".to_owned()],
+                    others: vec![SamlAppBefore {
+                        app: app.clone(),
+                        now: crate::SamlAppNow::AnotherId,
+                        people: 2,
+                        attributes: Vec::new(),
+                        another_account: false,
+                    }],
                 },
-                json!({ "kind": "saml_id_shared", "app": wiki, "others": [wiki] }),
+                json!({
+                    "kind": "saml_id_shared", "app": wiki, "saml_id": "https://wiki.example.com",
+                    "answers_to": ["https://wiki.example.com/saml"], "attributes": ["role=name"],
+                    "others": [{
+                        "id": wiki["id"], "name": wiki["name"], "title": wiki["title"],
+                        "now": "another_id", "people": 2, "attributes": [], "another_account": false,
+                    }],
+                }),
             ),
         ] {
             assert_eq!(serde_json::to_value(&event).unwrap(), stored);

@@ -159,6 +159,8 @@ pub struct SamlChange {
     pub naming: Option<SamlNaming>,
     pub attributes: Option<Vec<SamlAttribute>>,
     pub signed: Option<SamlSigned>,
+    /// See [`NewSamlApp::another_account`]. It is said once, and never taken back.
+    pub another_account: bool,
 }
 
 /// What the settings are called where a change is written down. What a change to one means is judged by these
@@ -276,7 +278,7 @@ fn both_of(addresses: &[SamlAddress]) -> [String; 2] {
 }
 
 impl SamlAttribute {
-    fn shown(&self) -> String {
+    pub fn shown(&self) -> String {
         format!("{}={}", self.name, self.from.as_str())
     }
 }
@@ -307,6 +309,33 @@ pub struct NewSamlApp {
     pub title: String,
     pub launch_address: Option<String>,
     pub connection: SamlConnection,
+    /// Whether it is another account at the same service than every app with its id that there is or was, with
+    /// people of its own. Until a person says so, all of them count as one app, and ask about each other's
+    /// names. It is said of those, and of none that comes later.
+    pub another_account: bool,
+}
+
+/// An app that has or had the id of another one. To the real app both are the same.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SamlAppBefore {
+    #[serde(flatten)]
+    pub app: Mention<AppId>,
+    pub now: SamlAppNow,
+    /// How many people it was told a name of.
+    pub people: u32,
+    /// What it is told of people beside that, or was when it was removed, each as `name=source`.
+    pub attributes: Vec<String>,
+    /// Whether a person said that the other one is another account there, or says so with this.
+    pub another_account: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SamlAppNow {
+    There,
+    /// It is there and calls itself something else by now.
+    AnotherId,
+    Removed,
 }
 
 /// What a person is called at one app because they were called so there before Hallkeep.
@@ -534,6 +563,7 @@ mod tests {
         let was = connection();
         assert_eq!(was.changed(&SamlChange::default()), (was.clone(), vec![]));
         let same = SamlChange {
+            another_account: false,
             id: Some(was.id.clone()),
             addresses: Some(was.addresses.clone()),
             certificates: Some(Vec::new()),
@@ -579,6 +609,7 @@ mod tests {
             signed: SamlSigned::Assertion,
         };
         let change = SamlChange {
+            another_account: false,
             id: Some(becomes.id.clone()),
             addresses: Some(becomes.addresses.clone()),
             certificates: Some(becomes.certificates.clone()),

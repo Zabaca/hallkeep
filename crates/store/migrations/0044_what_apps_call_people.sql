@@ -13,7 +13,7 @@ CREATE FUNCTION saml_name(app uuid, called text) RETURNS sha256 LANGUAGE sql STA
 
 -- Who was called so, one after the other. Whoever has the last turn has the name. Rows are only added, so
 -- that everybody who had it can be named: when an id is taken away, it is still theirs until somebody else is
--- given it. Two who come under a new name at one moment want the same turn, and one of them gets it.
+-- given it.
 --
 -- A row belongs to the organization whose app it is, and outlives the app, its connection and anybody's
 -- membership: `app_id` is no foreign key, and nobody is ever removed from `people`. No version removes an
@@ -32,18 +32,44 @@ CREATE TABLE saml_names (
 
 -- What an app ever called itself. An app that is added again has another id here and is the same one to its
 -- people, and so is one that is put in the place of the first while that is still there. So what any app with
--- the same id was told counts for each of them.
+-- the same id was told counts for each of them, unless a person said otherwise: see `saml_other_accounts`.
 CREATE TABLE saml_app_ids (
     organization_id uuid NOT NULL REFERENCES organizations,
     entity_id text NOT NULL,
     app_id uuid NOT NULL,
+    -- What it was called and told when it was removed, for whoever is asked about another one with its id.
+    was jsonb,
     PRIMARY KEY (organization_id, entity_id, app_id)
+);
+
+CREATE FUNCTION remember_saml_app() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    UPDATE hallkeep.saml_app_ids SET was = jsonb_build_object('name', OLD.name, 'title', OLD.title,
+        'attributes', (SELECT coalesce(jsonb_agg(o.name || '=' || o.source ORDER BY o.place), '[]')
+            FROM hallkeep.saml_connections c
+            CROSS JOIN unnest(c.attributes, c.sources) WITH ORDINALITY AS o (name, source, place)
+            WHERE c.organization_id = OLD.organization_id AND c.app_id = OLD.id))
+    WHERE organization_id = OLD.organization_id AND app_id = OLD.id;
+    RETURN OLD;
+END
+$$;
+CREATE TRIGGER remembered BEFORE DELETE ON apps FOR EACH ROW EXECUTE FUNCTION remember_saml_app();
+
+-- Of two apps with one id, a person said that `app_id` is another account at the same service, with people of
+-- its own, like a second workspace at Slack. Only then do their names not count for each other. It is said of
+-- the ones that there were, so a third one meets the names of both.
+CREATE TABLE saml_other_accounts (
+    organization_id uuid NOT NULL REFERENCES organizations,
+    entity_id text NOT NULL,
+    app_id uuid NOT NULL,
+    other_app_id uuid NOT NULL,
+    PRIMARY KEY (organization_id, entity_id, app_id, other_app_id)
 );
 
 DO $$
 DECLARE one text;
 BEGIN
-    FOREACH one IN ARRAY ARRAY['saml_names', 'saml_app_ids'] LOOP
+    FOREACH one IN ARRAY ARRAY['saml_names', 'saml_app_ids', 'saml_other_accounts'] LOOP
         EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', one);
         EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', one);
         EXECUTE format(
@@ -55,3 +81,5 @@ BEGIN
     END LOOP;
 END
 $$;
+CREATE POLICY organization_changes ON saml_app_ids FOR UPDATE
+    USING (organization_id = scope_organization()) WITH CHECK (organization_id = scope_organization());

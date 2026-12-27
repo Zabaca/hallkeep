@@ -692,6 +692,7 @@ async fn side(
         "INSERT INTO saml_person_ids (organization_id, app_id, membership_id, called) VALUES ($1, $2, $7, 'called before')",
         "INSERT INTO saml_names (organization_id, app_id, name, turn, person_id) SELECT $1, $2, $8, row_number() OVER (ORDER BY id), person_id FROM memberships WHERE organization_id = $1",
         "INSERT INTO saml_app_ids (organization_id, entity_id, app_id) VALUES ($1, 'https://wiki.example.com', $2)",
+        "INSERT INTO saml_other_accounts (organization_id, entity_id, app_id, other_app_id) VALUES ($1, 'https://before.example.com', $2, $2)",
         "INSERT INTO saml_requests (organization_id, app_id, hash, expires_at) VALUES ($1, $2, $8, now() + interval '1 hour')",
         "INSERT INTO named_in_files (organization_id, file, membership_id) VALUES ($1, 'main', $7)",
         "INSERT INTO named_in_plans (organization_id, file, membership_id, planned_at) VALUES ($1, 'main', $7, '2026-01-01')",

@@ -589,6 +589,51 @@
         ],
         "type": "object"
       },
+      "AppBefore": {
+        "properties": {
+          "another_account": {
+            "description": "Whether a person said that this is another account there, with people of its own.",
+            "type": "boolean"
+          },
+          "attributes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "now": {
+            "description": "`there`, `another_id` when it calls itself something else by now, or `removed`.",
+            "example": "there",
+            "type": "string"
+          },
+          "people": {
+            "description": "How many people it was told a name of.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "title",
+          "now",
+          "people",
+          "attributes",
+          "another_account"
+        ],
+        "type": "object"
+      },
       "AppFromOther": {
         "description": "An app of another organization that is open to this one.",
         "properties": {
@@ -1483,6 +1528,12 @@
             },
             "type": "array"
           },
+          "answers_to": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "app": {
             "$ref": "#/components/schemas/Short"
           },
@@ -1498,6 +1549,15 @@
             "description": "Where the app came with a wrong request: `sign_in`, `token`, `refresh`, `revocation`,\n`introspection` or `sign_out`.",
             "example": "sign_in",
             "type": "string"
+          },
+          "attributes": {
+            "example": [
+              "role=groups"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "back": {
             "description": "Whether its key signed before, so that this was the way back.",
@@ -1587,9 +1647,9 @@
             "$ref": "#/components/schemas/Short"
           },
           "others": {
-            "description": "The apps that have the same id as this one.",
+            "description": "Those others. To the real app they are the same one as this.",
             "items": {
-              "$ref": "#/components/schemas/Short"
+              "$ref": "#/components/schemas/AppBefore"
             },
             "type": "array"
           },
@@ -1617,6 +1677,11 @@
               "$ref": "#/components/schemas/Role"
             },
             "type": "array"
+          },
+          "saml_id": {
+            "description": "What an app calls itself, when others have or had that id too, where it has people sent after signing in,\nand what it is told of them, as `name=source`.",
+            "example": "https://wiki.example.com",
+            "type": "string"
           },
           "scopes": {
             "description": "What the app asked to be told of the person.",

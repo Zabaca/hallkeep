@@ -119,6 +119,12 @@ fn told(from: &str, to: &str) -> (String, Option<String>) {
     (now, Some(before))
 }
 
+/// An attribute, as `name=source`: what of a person the app is told, and as what.
+pub fn attribute(one: &str) -> String {
+    let (name, of) = one.rsplit_once('=').unwrap_or((one, ""));
+    format!("{} as {}", source(of), quoted(name))
+}
+
 /// What of a person an app that uses SAML is told.
 fn source(word: &str) -> String {
     match word {

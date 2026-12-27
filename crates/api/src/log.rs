@@ -322,9 +322,33 @@ pub struct Details {
     /// Whether somebody of another organization is called so too, whom nobody here can see.
     #[schema(nullable = false)]
     elsewhere: Option<bool>,
-    /// The apps that have the same id as this one.
+    /// What an app calls itself, when others have or had that id too, where it has people sent after signing in,
+    /// and what it is told of them, as `name=source`.
+    #[schema(nullable = false, example = "https://wiki.example.com")]
+    saml_id: Option<String>,
     #[schema(nullable = false)]
-    others: Option<Vec<Short>>,
+    answers_to: Option<Vec<String>>,
+    #[schema(nullable = false, example = json!(["role=groups"]))]
+    attributes: Option<Vec<String>>,
+    /// Those others. To the real app they are the same one as this.
+    #[schema(nullable = false)]
+    others: Option<Vec<AppBefore>>,
+}
+
+#[derive(ToSchema)]
+#[allow(dead_code, reason = "it describes what the log holds")]
+pub struct AppBefore {
+    id: Uuid,
+    name: String,
+    title: String,
+    /// `there`, `another_id` when it calls itself something else by now, or `removed`.
+    #[schema(example = "there")]
+    now: String,
+    /// How many people it was told a name of.
+    people: u32,
+    attributes: Vec<String>,
+    /// Whether a person said that this is another account there, with people of its own.
+    another_account: bool,
 }
 
 #[derive(ToSchema)]
@@ -692,9 +716,19 @@ pub fn did(event: &Event) -> String {
                 app(one)
             )
         }
-        Event::SamlIdShared { app: one, others } => {
-            let others: Vec<_> = others.iter().map(app).collect();
-            format!("gave {} the id that {} has", app(one), others.join(" and "))
+        Event::SamlIdShared {
+            app: one, others, ..
+        } => {
+            let each = others.iter().map(|other| {
+                let other_account = if other.another_account {
+                    ", as another account there"
+                } else {
+                    ""
+                };
+                app(&other.app) + other_account
+            });
+            let each = each.collect::<Vec<_>>().join(" and ");
+            format!("set up {} with the id of {each}", app(one))
         }
         // 10b
         Event::TriesRefused {

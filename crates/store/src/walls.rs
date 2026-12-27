@@ -76,10 +76,11 @@ refresh_tokens    | su   | siu  | su   |      | find_token s, upkeep s
 removed_apps      |      |      |      |      | upkeep sd
 roles             | siud | s    |      |      | operator s
 saml_addresses    | siud |      |      |      | find_app s
-saml_app_ids      | si   |      |      |      |
+saml_app_ids      | siu  |      |      |      |
 saml_connections  | siud |      |      |      | find_app s
 saml_keys         | siud |      |      |      |
 saml_names        | si   |      |      |      |
+saml_other_accounts | si   |      |      |      |
 saml_person_ids   | siud |      |      |      |
 saml_requests     | si   |      |      |      |
 second_steps      |      | siud | siud |      |

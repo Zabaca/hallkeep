@@ -3,7 +3,7 @@
 
 use hallkeep_core::{
     Agent, AgentId, AppId, Asked, Before, Came, Change, Event, Holder, InvitedBy, Key, Known,
-    KnownKind, MembershipId, Mention, Named, OrganizationId, Risk, Role, SamlIdHolder,
+    KnownKind, MembershipId, Mention, Named, OrganizationId, Risk, Role, SamlAppNow, SamlIdHolder,
 };
 use time::{OffsetDateTime, UtcOffset};
 
@@ -118,7 +118,7 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
             app, member: one, ..
         } => format!("Change who {} is in {}", member(one), short(&app.title)),
         Event::SamlIdShared { app, .. } => {
-            format!("Give {} the id of another app", short(&app.title))
+            format!("Let {} be the same as an app before it", short(&app.title))
         }
         Event::MemberChanged { member: one, .. } => {
             format!("Change the address of {}", member(one))
@@ -818,12 +818,60 @@ fn will(event: &Event, known: &[Known]) -> String {
             });
             each.collect::<Vec<_>>().join(" ")
         }
-        Event::SamlIdShared { app, others } => {
-            let others = others.iter().map(of).collect::<Vec<_>>().join(" and ");
-            format!(
-                "Let the app {} have the same id as {others}. A request to sign in to any of them that does not say where its answer goes is refused from then on, so people may not get in any more.",
-                of(app)
-            )
+        Event::SamlIdShared {
+            app,
+            saml_id,
+            answers_to,
+            attributes,
+            others,
+        } => {
+            let told = |attributes: &[String]| {
+                if attributes.is_empty() {
+                    "nothing more of people".to_owned()
+                } else {
+                    let each = attributes.iter().map(|one| settings::attribute(one));
+                    each.collect::<Vec<_>>().join(" and ")
+                }
+            };
+            let answers_to = answers_to.iter().map(|one| quoted(one));
+            let answers_to = answers_to.collect::<Vec<_>>().join(" and ");
+            let mut text = format!(
+                "Let the app {} use the id {}, which others have or had. It sends people to {answers_to} and tells {}.",
+                of(app),
+                quoted(saml_id),
+                told(attributes)
+            );
+            for one in others {
+                let (now, knows) = match one.now {
+                    SamlAppNow::There => ("is still there", "knows"),
+                    SamlAppNow::AnotherId => ("is still there with another id", "knows"),
+                    SamlAppNow::Removed => ("was removed", "knew"),
+                };
+                let people = match one.people {
+                    0 => "nobody yet".to_owned(),
+                    1 => "1 person".to_owned(),
+                    some => format!("{some} people"),
+                };
+                let tells = if one.now == SamlAppNow::Removed {
+                    "told"
+                } else {
+                    "tells"
+                };
+                let is_apart = if one.another_account {
+                    "It counts as another account there, with people of its own: a name from one can then be given at the other without a question."
+                } else {
+                    "Whoever has a name there is the same person at this one."
+                };
+                text += &format!(
+                    " {} {now}, {knows} {people} and {tells} {}. {is_apart}",
+                    of(&one.app),
+                    told(&one.attributes)
+                );
+            }
+            if others.iter().any(|one| one.now == SamlAppNow::There) {
+                text += " While two have the id, a request to sign in that does not say where its answer goes is refused.";
+            }
+            text
         }
         Event::PlanApplied { file, .. } => {
             format!("Apply the configuration file {}.", quoted(file))
@@ -872,7 +920,7 @@ pub fn ends(agent: &Agent) -> String {
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::KeyId;
+    use hallkeep_core::{KeyId, SamlAppBefore};
     use time::macros::datetime;
 
     use super::*;
@@ -1174,17 +1222,42 @@ mod tests {
             assert_eq!(told, format!("{takes} {words}"));
         }
 
-        let shared = Event::SamlIdShared {
-            app: app("Wiki"),
-            others: vec![app("Notes")],
+        let before = |now, people, attributes: &[&str], another_account| SamlAppBefore {
+            app: app("Notes"),
+            now,
+            people,
+            attributes: attributes.iter().map(|one| (*one).to_owned()).collect(),
+            another_account,
         };
+        let shared = |attributes: &[&str], others| Event::SamlIdShared {
+            app: app("Wiki"),
+            saml_id: "https://wiki.example.com".to_owned(),
+            answers_to: vec!["https://wiki.example.com/saml".to_owned()],
+            attributes: attributes.iter().map(|one| (*one).to_owned()).collect(),
+            others,
+        };
+        let begins = "Let the app \"Wiki\" (wiki) use the id \"https://wiki.example.com\", which others have or had. It sends people to \"https://wiki.example.com/saml\" and tells";
+        let gone = before(SamlAppNow::Removed, 3, &["role=groups"], false);
+        let first = shared(&["role=name"], vec![gone]);
         assert_eq!(
-            in_short(&shared, Risk::StopsSignIn, &[]),
-            "Give \"Wiki\" the id of another app"
+            in_short(&first, Risk::ChangesWhoIsWho, &[]),
+            "Let \"Wiki\" be the same as an app before it"
         );
         assert_eq!(
-            will(&shared, &[]),
-            "Let the app \"Wiki\" (wiki) have the same id as \"Notes\" (wiki). A request to sign in to any of them that does not say where its answer goes is refused from then on, so people may not get in any more."
+            will(&first, &[]),
+            format!(
+                "{begins} their name as \"role\". \"Notes\" (wiki) was removed, knew 3 people and told their groups as \"role\". Whoever has a name there is the same person at this one."
+            )
+        );
+        let others = vec![
+            before(SamlAppNow::There, 1, &[], true),
+            before(SamlAppNow::AnotherId, 0, &[], false),
+        ];
+        assert_eq!(
+            will(&shared(&[], others), &[]),
+            format!(
+                "{begins} nothing more of people. \"Notes\" (wiki) is still there, knows 1 person and tells nothing more of people. It counts as another account there, with people of its own: a name from one can then be given at the other without a question. \"Notes\" (wiki) is still there with another id, knows nobody yet and tells nothing more of people. Whoever has a name there is the same person at this one. While two have the id, a request to sign in that does not say where its answer goes is refused."
+            )
         );
 
         let changed = |field: &str, from: &str, to: &str| {
