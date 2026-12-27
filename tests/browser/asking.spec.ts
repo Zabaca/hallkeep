@@ -75,7 +75,15 @@ test("somebody asks with one press, and an admin lets them in with one", async (
   // Nobody waits any more, and the title says what is under it now.
   await expect(title(page)).toHaveText("One thing to do");
 
+  // The answer is where it was promised, with the way into the app.
+  await sams.goto(`${hallkeep.address}/apps`);
+  await expect(sams.getByText("You asked for Wiki, and the answer is yes")).toBeVisible();
+  await plainToRead(sams, "yes-apps");
   await sams.goto(asked);
+  await expect(sams.getByRole("heading", { name: "Wiki is open to you" })).toBeVisible();
+  await plainToRead(sams, "yes");
+  await sams.getByRole("link", { name: "Open Wiki" }).focus();
+  await sams.keyboard.press("Enter");
   await expect(sams.getByText("Hello Sam Ito")).toBeVisible();
   await sams.goto(`${hallkeep.address}/apps`);
   await expect(sams.getByText("You asked for")).toHaveCount(0);

@@ -650,6 +650,79 @@ async fn whoever_asks_for_access_learns_nothing_of_why_they_were_turned_away() {
     }
 }
 
+/// The page that turned them away promises the answer there and with their apps. A yes stands in both, with the
+/// way into the app, until they open it.
+#[tokio::test]
+async fn a_yes_stands_where_it_was_promised_until_the_app_is_opened() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let payroll = app(&server, "Payroll").await;
+    let id = pending(&server, &mut browser, Some(payroll.clone())).await;
+    let path = format!("/no-access?request={id}");
+    let form = browser.get(&path).await.form_token();
+    let fields = format!("form={form}&request={id}");
+    let asked = browser.submit("/no-access/ask", fields).await;
+    assert_eq!(asked.onward(), path);
+    let page = browser.get(&path).await;
+    assert!(
+        page.body
+            .contains("The answer will be here and with your apps.")
+    );
+
+    let give = format!(
+        "INSERT INTO access (id, organization_id, app_id, membership_id)
+        SELECT gen_random_uuid(), organization_id, '{}', id FROM memberships",
+        payroll.id
+    );
+    server.database.run(give).await;
+    let run = async |sql: &str| server.database.run(sql).await;
+    let onward = format!("/continue?request={id}\">Open Payroll</a>");
+    let says = "You asked for Payroll, and the answer is yes.";
+    for _ in 0..2 {
+        let page = browser.get(&path).await;
+        assert_eq!(page.status, 200);
+        assert!(page.body.contains("<h1>Payroll is open to you</h1>"));
+        assert!(
+            page.body.contains(says) && page.body.contains(&onward),
+            "{}",
+            page.body
+        );
+    }
+    let yes = "You asked for <b>Payroll</b>, and the answer is yes: it is open to you.";
+    let apps = browser.get("/apps").await.body;
+    assert!(
+        apps.contains(&format!("{yes} You open it at its own address.</p>")),
+        "{apps}"
+    );
+    assert!(!apps.contains("Ask for Payroll"), "{apps}");
+    run("UPDATE apps SET launch_address = 'https://payroll.example.com/'").await;
+    let apps = browser.get("/apps").await.body;
+    let way = "<a class=\"b\" href=\"https://payroll.example.com/\">Open Payroll</a>";
+    assert!(apps.contains(&format!("{yes}</p>\n{way}")), "{apps}");
+
+    // It is open to them, and asks for something else.
+    run(r#"UPDATE organizations SET rules = '{"methods": ["outside_login"]}'"#).await;
+    let page = browser.get(&path).await.body;
+    assert!(
+        page.contains("Payroll asks for another way to sign in") && page.contains(says),
+        "{page}"
+    );
+    run("UPDATE organizations SET rules = '{}'; UPDATE apps SET disabled_at = now()").await;
+    let page = browser.get(&path).await.body;
+    assert!(
+        page.contains("Payroll is turned off") && !page.contains("the answer"),
+        "{page}"
+    );
+    assert!(!browser.get("/apps").await.body.contains("You asked for"));
+    run("UPDATE apps SET disabled_at = NULL").await;
+
+    // What was opened goes from there with the first sign-in to it: the store's tests see to that.
+    run("DELETE FROM asked_access").await;
+    let to = browser.get(&path).await.onward();
+    assert_eq!(to, format!("/continue?request={id}"));
+    assert!(!browser.get("/apps").await.body.contains("You asked for"));
+}
+
 #[tokio::test]
 async fn the_page_about_no_access_decides_again() {
     let server = Server::start().await;
