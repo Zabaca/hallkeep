@@ -2099,6 +2099,13 @@ async fn whoever_asked_for_access_is_answered_once() {
     let own = list(format!("app=notes&person={}", a.admin.membership)).await;
     assert_eq!((member.len(), own.len()), (1, 1));
     assert_eq!(member[0]["why"], "For <b>June</b>");
+    // The fixture's people joined with addresses that nobody has shown to be theirs.
+    let person = &member[0]["person"];
+    assert_eq!(person["address"], "member@example.com");
+    assert_eq!(
+        (&person["address_is_verified"], &person["name_is_shared"]),
+        (&json!(false), &json!(false))
+    );
     for (filter, code) in [
         ("app=nots".to_owned(), "app_not_found"),
         (format!("person={}", GroupId::new()), "person_not_found"),
@@ -2183,6 +2190,86 @@ async fn whoever_asked_for_access_is_answered_once() {
     let told = api.post(&path(&own[0], "decline"), said, &admin).await;
     assert_eq!(told.good(), own[0]);
     assert_eq!(list(String::new()).await.len(), 0);
+}
+
+/// Nobody is called something that a reader does not see, by whichever field it is sent.
+#[tokio::test]
+async fn a_name_that_reads_like_another_is_not_taken() {
+    let api = Api::start().await;
+    let admin = api.admin(&api.fixture.a).await;
+    let here = "/api/v1/organizations/org-a";
+    let member = format!("{here}/people/{}", api.fixture.a.member.membership);
+    let made = json!({ "name": "front", "title": "Front" });
+    api.post(&format!("{here}/groups"), made, &admin)
+        .await
+        .good();
+    for (path, field) in [
+        (here.to_owned(), "title"),
+        (format!("{here}/apps/wiki"), "title"),
+        (format!("{here}/groups/front"), "title"),
+        (member, "name"),
+    ] {
+        for bad in [
+            "\u{202e}kraP miK",
+            "Kim\u{2066} Park",
+            "Kim\u{2028}Park",
+            "\u{3164}",
+        ] {
+            let said = api.patch(&path, json!({ field: bad }), &admin).await;
+            assert_eq!(said.problem(), "request_wrong", "{path} {bad:?}");
+            assert_eq!(said.json()["field"], field);
+        }
+        for (sent, kept) in [
+            ("Kim\u{200b}\u{a0}Park\u{200f}", "Kim Park"),
+            ("علی\u{200c}رضا", "علی\u{200c}رضا"),
+            ("דוד בן־גוריון", "דוד בן־גוריון"),
+        ] {
+            let said = api.patch(&path, json!({ field: sent }), &admin).await;
+            assert_eq!(said.good()[field], kept, "{path}");
+        }
+    }
+}
+
+/// What stands in a database from before there was a rule for names is read without its marks, whatever the
+/// question is, and nothing fails over it.
+#[tokio::test]
+async fn an_old_name_is_told_without_its_marks() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let mark = r#"SET session_replication_role = replica;
+        DO $$ DECLARE one record; BEGIN
+            FOR one IN SELECT c.table_name, c.column_name FROM information_schema.columns c
+                JOIN information_schema.tables t USING (table_schema, table_name)
+                WHERE c.table_schema = 'hallkeep' AND c.domain_name = 'title'
+                    AND t.table_type = 'BASE TABLE'
+            LOOP
+                EXECUTE format('UPDATE hallkeep.%I SET %2$I = U&''\202E'' || %2$I || U&''\200B''
+                    WHERE %2$I IS NOT NULL', one.table_name, one.column_name);
+            END LOOP;
+        END $$;
+        UPDATE audit_log SET actor_name = U&'\202E' || actor_name;
+        UPDATE audit_log SET details = replace(details::text, '"title": "', U&'"title": "\202E')::jsonb"#;
+    let ids = api.ids(a).await;
+    api.fixture.database.run(mark).await;
+    let marked = "SELECT count(*) FROM apps WHERE title LIKE U&'\\202E%\\200B'";
+    assert_ne!(api.fixture.database.value(marked).await, "0");
+    let mut said = 0;
+    for route in table::<Store>() {
+        if route.method == Method::GET {
+            let asked = asked(&route, &ids, "org-a");
+            let admin = api.admin(a).await;
+            let told = api.ask(&Method::GET, &asked, &admin).await;
+            assert_eq!(told.status, 200, "{}: {}", route.id, told.text);
+            assert!(
+                !told.text.contains(['\u{202e}', '\u{200b}']),
+                "{}: {}",
+                route.id,
+                told.text
+            );
+            said += 1;
+        }
+    }
+    assert!(said > 20, "{said}");
 }
 
 /// What is typed is only ever looked for, and only among what the organization has (refusal R17).
