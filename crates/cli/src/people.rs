@@ -8,10 +8,11 @@ use clap::Subcommand;
 use serde_json::{Value, json};
 
 use crate::commands::Once;
+use crate::departures::{before, departure};
 use crate::organization::{ItsVersion, given, some_of};
 use crate::place::Place;
 use crate::problem::{Exit, Problem, with_commands};
-use crate::run::{ALL, Done, Said, group_names, keys_that_do_less, named, notes, person_id};
+use crate::run::{ALL, Done, Said, group_names, named, notes, person_among, person_id};
 use crate::server::{Ask, Server};
 use crate::shown::{items, pairs, table, text, time};
 
@@ -73,10 +74,22 @@ pub enum Membership {
         #[command(flatten)]
         version: ItsVersion,
     },
-    /// End a person's place in the organization. They are signed out of its apps, and keep nothing.
+    /// End a person's place in the organization. They are signed out of its apps, and keep nothing. Without
+    /// --yes it shows what would end, and changes nothing.
     End {
         /// Their email address or id
         person: String,
+        /// You have looked at what ends with it
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Show the report on somebody who left: what ended, whether each app was told, and what is left to do.
+    Departure {
+        /// Their email address or id
+        person: String,
+        /// They have not left. Show what would end if they did
+        #[arg(long)]
+        before: bool,
     },
 }
 
@@ -215,16 +228,32 @@ pub(crate) async fn membership(server: &Server, command: &Membership) -> Done {
                 )
             }))
         }
-        Membership::End { person } => {
+        Membership::End { person, yes } => {
             let id = person_id(server, person).await?;
-            let ask = Ask::delete(&["people", &id]);
-            Ok(Said::new(server.ask(ask).await?, |person| {
-                format!(
-                    "{} has left the organization, and opens none of its apps any more. To have them back, invite them again.{}",
-                    text(person, "/name"),
-                    keys_that_do_less(person)
+            if !yes {
+                let would = server.ask(before(&id)).await?;
+                return Err(Problem::new(
+                    Exit::Usage,
+                    "not_sure",
+                    "Nothing was changed.",
+                    "If that is what you want, say so with --yes.",
                 )
-            }))
+                .with_departure(would));
+            }
+            let ask = Ask::delete(&["people", &id]);
+            Ok(Said::new(server.ask(ask).await?, departure))
+        }
+        Membership::Departure {
+            person,
+            before: true,
+        } => {
+            let id = person_id(server, person).await?;
+            Ok(Said::new(server.ask(before(&id)).await?, departure))
+        }
+        Membership::Departure { person, .. } => {
+            let id = person_among(server, person, true).await?;
+            let ask = Ask::get(&["people", &id, "departure"]);
+            Ok(Said::new(server.ask(ask).await?, departure))
         }
     }
 }

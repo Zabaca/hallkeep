@@ -1,9 +1,12 @@
 //! People as their organization knows them, which is by their memberships, and whoever is asking.
 
+use std::collections::BTreeSet;
+
 use hallkeep_core::{
-    Acting, Actor, Event, GroupId, Invitation, InvitationId, Listed, Member, MemberChanged,
-    MemberFilter, MembershipId, Mention, Named, NewLink, OrganizationId, Page, PersonId, Role,
-    Thing, Through, Whoami,
+    Acting, Actor, ByName, Event, GroupId, Invitation, InvitationId, LINK_LASTS, Member,
+    MemberChanged, MemberFilter, MemberKnown, MembershipId, Mention, Named, NewLink,
+    OrganizationId, Page, Permission, PersonId, RecoveryUnderWay, Role, Sorted, Thing, Through,
+    Whoami, Words, plain_part,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -16,16 +19,64 @@ use crate::access::role;
 use crate::error::{Error, Result, Taken};
 use crate::invitations::To;
 use crate::keys::made_by;
-use crate::manage::{listed, mention, missing, rows_of};
+use crate::manage::{mention, missing, rows_of, sorted};
+use crate::oidc::HAS_SHOWN;
 use crate::scope::{AsPerson, InOrganization, System, Tx};
 use crate::sessions::hold;
 use crate::signin::short_name;
 
+/// Whether somebody is called by each of the words that were typed, as [`Looked`] has them. A name goes by its
+/// key, as the lists do, and an address is in plain letters.
+macro_rules! is_called {
+    ($typed:literal, $plain:literal) => {
+        concat!(
+            "NOT EXISTS (
+                SELECT FROM unnest(ARRAY(SELECT name_key(typed)
+                    FROM unnest(",
+            $typed,
+            "::text[]) WITH ORDINALITY t (typed, n) ORDER BY n), ",
+            $plain,
+            "::text[]) words (word, plain)
+                WHERE strpos(m.name_key || ' ' || m.address_key, word) = 0
+                    AND strpos(m.address_key, lower(plain)) = 0)"
+        )
+    };
+}
+pub(crate) use is_called;
+
+/// What somebody typed to find people, and the same as it stands in an address.
+pub(crate) struct Looked<'a> {
+    pub(crate) typed: Option<&'a [String]>,
+    pub(crate) plain: Option<Vec<String>>,
+}
+
+impl<'a> Looked<'a> {
+    pub(crate) fn for_words(words: Option<&'a Words>) -> Self {
+        let typed = words.map(|words| words.0.as_slice());
+        let plain = typed.map(|all| all.iter().map(|one| plain_part(one)).collect());
+        Self { typed, plain }
+    }
+}
+
+/// Whom a filter lets through. $1 is the organization.
+macro_rules! members_like {
+    () => {
+        concat!(
+            "($2::text IS NULL OR m.address_key = lower($2 COLLATE \"C\"))
+        AND ($3::uuid IS NULL OR EXISTS (SELECT FROM group_members i
+            WHERE i.organization_id = $1 AND i.group_id = $3 AND i.membership_id = m.id))
+        AND ($4 OR m.ended_at IS NULL)
+        AND ",
+            is_called!("$5", "$6")
+        )
+    };
+}
+
 /// $1 is the organization.
 macro_rules! select_members {
-    ($rest:literal) => {
+    ($($rest:expr),*) => {
         concat!(
-            "SELECT m.id, m.name::text, m.address::text, m.external_id, m.version, m.created_at,
+            "SELECT m.id, m.name_key, m.address_key, m.name::text, m.address::text, m.external_id, m.version, m.created_at,
                 m.ended_at, m.changed_at, m.changed_by_membership AS made_by_membership,
                 m.changed_by_agent AS made_by_agent,
                 coalesce(
@@ -45,7 +96,7 @@ macro_rules! select_members {
                     WHERE i.organization_id = m.organization_id AND i.membership_id = m.id
                 ) AS groups
             FROM memberships m WHERE m.organization_id = $1 ",
-            $rest
+            $($rest),*
         )
     };
 }
@@ -103,15 +154,18 @@ pub struct Holder {
     pub shown_by: Vec<String>,
     /// They typed the address themselves, or accepted an invitation to it.
     pub gave_it: bool,
+    /// When they said that it is not theirs after all.
+    pub gave_it_up_at: Option<OffsetDateTime>,
 }
 
 /// What came of saying that an address is somebody's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Vouched {
-    /// It would be this one's. Nothing was changed, because it was only asked.
-    Would(Holder),
-    /// It counts as theirs from now on.
-    Now(Holder),
+    /// It would be the first one's. Nothing was changed, because it was only asked. The other has shown that
+    /// it is theirs, belongs to no organization now, and would lose it.
+    Would(Holder, Option<Holder>),
+    /// It counts as the first one's from now on, and no longer as the other's.
+    Now(Holder, Option<Holder>),
     /// They have shown it before, or somebody vouched for it.
     Before(Holder),
     /// It was not said of whom, and these have it.
@@ -121,7 +175,10 @@ pub enum Vouched {
     /// Only an organization shows it of these, who belong to others too. Its admins would decide what
     /// counts as theirs there.
     OnlyShown(Vec<Holder>),
-    /// Somebody else has shown that it is theirs, who belongs to no organization now.
+    /// Somebody has shown that it is theirs who belongs to no organization and is disabled. They keep it, as
+    /// they do when somebody new is invited to it.
+    Disabled(Holder),
+    /// Somebody else has shown at the same moment that it is theirs.
     Another,
 }
 
@@ -129,7 +186,9 @@ pub enum Vouched {
 struct Candidate {
     person: PersonId,
     is_verified: bool,
+    is_disabled: bool,
     gave_it: bool,
+    gave_it_up_at: Option<OffsetDateTime>,
     places: Vec<HeldPlace>,
 }
 
@@ -156,13 +215,19 @@ impl Candidate {
                 .map(|place| place.organization.name.clone())
                 .collect(),
             gave_it: self.gave_it,
+            gave_it_up_at: self.gave_it_up_at,
         }
     }
 
+    fn belongs(&self) -> bool {
+        self.places.iter().any(|place| !place.has_left)
+    }
+
     /// Whether the operator's word is enough. An address that only an organization shows is what its admins
-    /// say, and a verified one counts everywhere: so no other organization may be opened by it.
+    /// say, and a verified one counts everywhere: so no other organization may be opened by it. One that
+    /// they gave up came from them once, and the operator is told to ask them.
     fn can_be_vouched_for(&self) -> bool {
-        self.is_verified || self.gave_it || self.places.len() == 1
+        self.is_verified || self.gave_it || self.gave_it_up_at.is_some() || self.places.len() == 1
     }
 }
 
@@ -230,8 +295,12 @@ impl Store {
             if let Some(name) = organization {
                 all.retain(|one| one.places.iter().any(|at| at.organization.name == name));
             }
-            let (all, only_shown): (Vec<_>, Vec<_>) =
+            let (mut all, only_shown): (Vec<_>, Vec<_>) =
                 all.into_iter().partition(Candidate::can_be_vouched_for);
+            // Whoever gave it up is not in the way of somebody who did not.
+            if all.iter().any(|one| one.gave_it_up_at.is_none()) {
+                all.retain(|one| one.gave_it_up_at.is_none());
+            }
             let one = match all.as_slice() {
                 [] if !only_shown.is_empty() => {
                     let shown = only_shown.iter().map(Candidate::shown).collect();
@@ -247,13 +316,23 @@ impl Store {
             if one.is_verified {
                 return Ok((tx, Vouched::Before(one.shown())));
             }
+            // If anybody, somebody who belongs nowhere: of the others, whoever has shown it is the one.
+            let from = tx.who_has_shown(address).await?;
+            if let Some(from) = from.as_ref().filter(|from| from.is_disabled) {
+                return Ok((tx, Vouched::Disabled(from.shown())));
+            }
             if !is_sure {
-                return Ok((tx, Vouched::Would(one.shown())));
+                let from = from.as_ref().map(Candidate::shown);
+                return Ok((tx, Vouched::Would(one.shown(), from)));
             }
             // They may be joining another organization at this moment. Nobody does from here on.
-            let mut own = tx.as_person(one.person).await?;
-            hold(one.person).fetch_optional(own.connection()).await?;
-            let mut tx = own.enter(System::Operator).await?;
+            let both = from.iter().map(|from| from.person).chain([one.person]);
+            for person in both.collect::<BTreeSet<_>>() {
+                let mut own = tx.as_person(person).await?;
+                hold(person).fetch_optional(own.connection()).await?;
+                tx = own.enter(System::Operator).await?;
+            }
+            let gave_it_up_at = one.gave_it_up_at;
             let now_there = tx.places_with(address, false).await?;
             let now_there = now_there.into_iter().find(|now| now.person == one.person);
             let one = match &now_there {
@@ -261,13 +340,34 @@ impl Store {
                 Some(now) => return Ok((tx, Vouched::OnlyShown(vec![now.shown()]))),
                 None => return Ok((tx, Vouched::Nobody)),
             };
+            if one.gave_it_up_at != gave_it_up_at {
+                let from = from.as_ref().map(Candidate::shown);
+                return Ok((tx, Vouched::Would(one.shown(), from)));
+            }
+            let from_now = tx.who_has_shown(address).await?;
+            let is_same = from_now.as_ref().map(|now| now.person) == from.map(|from| from.person);
+            if !is_same || from_now.iter().any(Candidate::belongs) {
+                return Ok((tx, Vouched::Another));
+            }
+            if let Some(from) = from_now.as_ref().filter(|from| from.is_disabled) {
+                return Ok((tx, Vouched::Disabled(from.shown())));
+            }
+            if let Some(from) = &from_now {
+                let own = tx.as_person(from.person).await?;
+                let own = own.take_back(address, None, now).await?;
+                tx = own.enter(System::Operator).await?;
+                let event = |member| Event::AddressTakenBack { member };
+                tx = tx.record_of(from, event).await?;
+            }
             let mut own = tx.as_person(one.person).await?;
-            own.has_address(address, false).await?;
+            // They told the operator that it is theirs after all.
+            own.has_address(address, one.gave_it_up_at.is_some())
+                .await?;
             let mut tx = own.enter(System::Operator).await?;
             sqlx::query(
                 "UPDATE person_emails SET verified_at = $3 WHERE verified_at IS NULL AND id = (
                     SELECT id FROM person_emails WHERE person_id = $1
-                        AND lower(address COLLATE \"C\") = lower($2 COLLATE \"C\")
+                        AND address_key = lower($2 COLLATE \"C\")
                     ORDER BY id LIMIT 1)",
             )
             .bind(one.person.as_uuid())
@@ -277,7 +377,8 @@ impl Store {
             .await?;
             let event = |member| Event::AddressVouched { member };
             let tx = tx.record_of(one, event).await?;
-            Ok((tx, Vouched::Now(one.shown())))
+            let from = from_now.as_ref().map(Candidate::shown);
+            Ok((tx, Vouched::Now(one.shown(), from)))
         });
         match vouched.await {
             Err(Error::Taken(Taken::Address)) => Ok(Vouched::Another),
@@ -287,17 +388,21 @@ impl Store {
 
     /// Takes back that an address counts as somebody's, whether it was vouched for or a letter showed it,
     /// and says whose it was. Also from someone who has left, who would keep it from whoever it belongs to.
-    pub async fn take_back_address(&self, address: &str) -> Result<Option<Holder>> {
+    pub async fn take_back_address(
+        &self,
+        address: &str,
+        now: OffsetDateTime,
+    ) -> Result<Option<Holder>> {
         self.system(System::Operator, |mut tx| async move {
-            let all = tx.places_with(address, true).await?;
-            let Some(one) = all.iter().find(|one| one.is_verified) else {
+            let Some(one) = tx.who_has_shown(address).await? else {
                 return Ok((tx, None));
             };
             let mut own = tx.as_person(one.person).await?;
-            own.take_back(address).await?;
+            hold(one.person).fetch_optional(own.connection()).await?;
+            let own = own.take_back(address, None, now).await?;
             let tx = own.enter(System::Operator).await?;
             let event = |member| Event::AddressTakenBack { member };
-            let tx = tx.record_of(one, event).await?;
+            let tx = tx.record_of(&one, event).await?;
             Ok((tx, Some(one.shown())))
         })
         .await
@@ -313,7 +418,7 @@ impl Tx<System> {
         event: impl Fn(Named<MembershipId>) -> Event,
     ) -> Result<Self> {
         let mut tx = self;
-        let belongs = one.places.iter().any(|place| !place.has_left);
+        let belongs = one.belongs();
         for place in &one.places {
             if belongs && place.has_left {
                 continue;
@@ -337,24 +442,34 @@ impl Tx<System> {
         Ok(all)
     }
 
+    /// Whoever has shown that it is theirs, also when they have left.
+    async fn who_has_shown(&mut self, address: &str) -> Result<Option<Candidate>> {
+        let all = self.places_with(address, true).await?;
+        Ok(all.into_iter().find(|one| one.is_verified))
+    }
+
     /// The same with every place of theirs, and with those that they have left if that is asked for.
     async fn places_with(&mut self, address: &str, with_left: bool) -> Result<Vec<Candidate>> {
         let rows = sqlx::query(
             "SELECT m.person_id, m.id AS member_id, m.name::text AS member_name,
                 o.id, o.name::text, o.title::text,
-                lower(m.address COLLATE \"C\") = lower($1 COLLATE \"C\") AS shows_it,
+                m.address_key = lower($1 COLLATE \"C\") AS shows_it,
                 m.ended_at IS NOT NULL AS has_left,
                 EXISTS (SELECT FROM person_emails g WHERE g.person_id = m.person_id
-                    AND lower(g.address COLLATE \"C\") = lower($1 COLLATE \"C\") AND g.given) AS gave_it,
+                    AND g.address_key = lower($1 COLLATE \"C\") AND g.given) AS gave_it,
                 EXISTS (SELECT FROM person_emails v WHERE v.person_id = m.person_id
-                    AND lower(v.address COLLATE \"C\") = lower($1 COLLATE \"C\")
-                    AND v.verified_at IS NOT NULL) AS is_verified
+                    AND v.address_key = lower($1 COLLATE \"C\")
+                    AND v.verified_at IS NOT NULL) AS is_verified,
+                (SELECT max(u.given_up_at) FROM person_emails u WHERE u.person_id = m.person_id
+                    AND u.address_key = lower($1 COLLATE \"C\")) AS gave_it_up_at,
+                EXISTS (SELECT FROM people p WHERE p.id = m.person_id
+                    AND p.disabled_at IS NOT NULL) AS is_disabled
             FROM memberships m JOIN organizations o ON o.id = m.organization_id
             WHERE (m.ended_at IS NULL OR $2) AND m.person_id IN (
                 SELECT person_id FROM person_emails
-                WHERE lower(address COLLATE \"C\") = lower($1 COLLATE \"C\")
+                WHERE address_key = lower($1 COLLATE \"C\")
                 UNION SELECT person_id FROM memberships
-                WHERE lower(address COLLATE \"C\") = lower($1 COLLATE \"C\") AND ended_at IS NULL)
+                WHERE address_key = lower($1 COLLATE \"C\") AND ended_at IS NULL)
             ORDER BY m.person_id, o.name",
         )
         .bind(address)
@@ -378,7 +493,9 @@ impl Tx<System> {
                 None => all.push(Candidate {
                     person,
                     is_verified: row.try_get("is_verified")?,
+                    is_disabled: row.try_get("is_disabled")?,
                     gave_it: row.try_get("gave_it")?,
+                    gave_it_up_at: row.try_get("gave_it_up_at")?,
                     places: vec![place],
                 }),
             }
@@ -391,28 +508,99 @@ impl Tx<InOrganization> {
     pub(crate) async fn people(
         &mut self,
         filter: &MemberFilter,
-        page: Page<MembershipId>,
-    ) -> Result<Listed<Member>> {
-        let rows = sqlx::query(select_members!(
-            "AND ($2::uuid IS NULL OR m.id > $2)
-            AND ($4::text IS NULL OR lower(m.address COLLATE \"C\") = lower($4 COLLATE \"C\"))
-            AND ($5::uuid IS NULL OR EXISTS (SELECT FROM group_members i
-                WHERE i.organization_id = $1 AND i.group_id = $5 AND i.membership_id = m.id))
-            AND ($6 OR m.ended_at IS NULL)
-            AND NOT EXISTS (SELECT FROM unnest($7::text[]) word
-                WHERE strpos(lower(m.name || ' ' || m.address), lower(word)) = 0)
-            ORDER BY m.id LIMIT $3"
+        page: &Page<ByName>,
+    ) -> Result<Sorted<Member>> {
+        let looked = Looked::for_words(filter.search.as_ref());
+        let group = filter.group.map(GroupId::as_uuid);
+        let total = sqlx::query_scalar(concat!(
+            "SELECT count(*) FROM memberships m WHERE m.organization_id = $1 AND ",
+            members_like!()
         ))
         .bind(self.organization())
-        .bind(page.after.map(MembershipId::as_uuid))
-        .bind(rows_of(page))
         .bind(&filter.address)
-        .bind(filter.group.map(GroupId::as_uuid))
+        .bind(group)
         .bind(filter.ended)
-        .bind(filter.search.as_ref().map(|words| &words.0))
+        .bind(looked.typed)
+        .bind(&looked.plain)
+        .fetch_one(self.connection())
+        .await?;
+        let after = page.after.as_ref();
+        let rows = sqlx::query(select_members!(
+            "AND ",
+            members_like!(),
+            " AND ($7::text IS NULL OR (m.name_key, m.address_key, m.id) > ($7, $8, $9))
+            ORDER BY m.name_key, m.address_key, m.id LIMIT $10"
+        ))
+        .bind(self.organization())
+        .bind(&filter.address)
+        .bind(group)
+        .bind(filter.ended)
+        .bind(looked.typed)
+        .bind(&looked.plain)
+        .bind(after.map(|after| &after.name))
+        .bind(after.map(|after| &after.address))
+        .bind(after.map(|after| after.id))
+        .bind(rows_of(page))
         .fetch_all(self.connection())
         .await?;
-        listed(rows, page.limit, read)
+        sorted(rows, page.limit, total, read)
+    }
+
+    /// Of somebody who has left there is nothing to do any more.
+    pub(crate) async fn person_known(
+        &mut self,
+        by: &Acting,
+        id: MembershipId,
+        now: OffsetDateTime,
+    ) -> Result<MemberKnown> {
+        let is_here: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM memberships
+                WHERE organization_id = $1 AND id = $2 AND ended_at IS NULL)",
+        )
+        .bind(self.organization())
+        .bind(id.as_uuid())
+        .fetch_one(self.connection())
+        .await?;
+        if !is_here || !by.may(Permission::StartRecovery) {
+            return Ok(MemberKnown::default());
+        }
+        let recovery = self.recovery_under_way(id, now - LINK_LASTS).await?;
+        Ok(MemberKnown { recovery })
+    }
+
+    /// The last that was started here after this, unless it was stopped. It is told from the log, which says
+    /// nothing of what came of it.
+    pub(crate) async fn recovery_under_way(
+        &mut self,
+        id: MembershipId,
+        after: OffsetDateTime,
+    ) -> Result<Option<RecoveryUnderWay>> {
+        let row = sqlx::query(
+            "SELECT l.at, l.kind, CASE l.actor WHEN 'person' THEN l.actor_id END AS made_by_membership,
+                CASE l.actor WHEN 'agent' THEN l.actor_id END AS made_by_agent,
+                l.actor_name AS made_by_name
+            FROM audit_log l
+            WHERE l.organization_id = $1 AND l.kind IN ('recovery_started', 'recovery_stopped')
+                AND l.at > $3 AND l.details #>> '{member,id}' = $2::uuid::text
+            ORDER BY l.at DESC, l.id DESC LIMIT 1",
+        )
+        .bind(self.organization())
+        .bind(id.as_uuid())
+        .bind(after)
+        .fetch_optional(self.connection())
+        .await?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        if row.try_get::<&str, _>("kind")? != "recovery_started" {
+            return Ok(None);
+        }
+        let started_at: OffsetDateTime = row.try_get("at")?;
+        Ok(Some(RecoveryUnderWay {
+            started_at,
+            by: made_by(&row)?,
+            until: started_at + LINK_LASTS,
+        }))
     }
 
     /// Also someone whose membership has ended.
@@ -444,28 +632,37 @@ impl Tx<InOrganization> {
                 .fetch_one(self.connection())
                 .await?;
         let organization = mention(&organization, ORGANIZATION, OrganizationId::from_uuid)?;
-        let (sql, id) = match actor {
-            Actor::Person(id) => (
-                "SELECT name::text FROM memberships WHERE organization_id = $1 AND id = $2",
-                id.as_uuid(),
-            ),
-            Actor::Agent(id) => (
-                "SELECT name::text FROM agents WHERE organization_id = $1 AND id = $2",
-                id.as_uuid(),
-            ),
-            Actor::Operator | Actor::System => {
-                return Ok(Whoami {
-                    organization,
-                    name: "Hallkeep".to_owned(),
-                });
+        let (name, address_is_verified) = match actor {
+            Actor::Person(id) => {
+                let (name, person, address): (String, Uuid, String) = sqlx::query_as(
+                    "SELECT name::text, person_id, address::text FROM memberships
+                    WHERE organization_id = $1 AND id = $2",
+                )
+                .bind(self.organization())
+                .bind(id.as_uuid())
+                .fetch_one(self.connection())
+                .await?;
+                let has_shown = sqlx::query_scalar(HAS_SHOWN).bind(person).bind(address);
+                let has_shown = self.ask_as(PersonId::from_uuid(person), has_shown).await?;
+                (name, Some(has_shown))
             }
+            Actor::Agent(id) => {
+                let name = sqlx::query_scalar(
+                    "SELECT name::text FROM agents WHERE organization_id = $1 AND id = $2",
+                )
+                .bind(self.organization())
+                .bind(id.as_uuid())
+                .fetch_one(self.connection())
+                .await?;
+                (name, None)
+            }
+            Actor::Operator | Actor::System => ("Hallkeep".to_owned(), None),
         };
-        let name = sqlx::query_scalar(sql)
-            .bind(self.organization())
-            .bind(id)
-            .fetch_one(self.connection())
-            .await?;
-        Ok(Whoami { organization, name })
+        Ok(Whoami {
+            organization,
+            name,
+            address_is_verified,
+        })
     }
 }
 
@@ -483,5 +680,196 @@ impl Tx<AsPerson> {
         rows.iter()
             .map(|row| mention(row, ORGANIZATION, OrganizationId::from_uuid))
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use hallkeep_core::{InvitationFilter, InvitationKind, Invitations, Management, Words};
+
+    use super::*;
+    use crate::testing::Fixture;
+
+    fn page(after: Option<ByName>, limit: u16) -> Page<ByName> {
+        Page { after, limit }
+    }
+
+    /// In one way on every server, whatever language it was set up in.
+    #[tokio::test]
+    async fn names_are_sorted_without_regard_to_capitals_or_marks() {
+        let fixture = Fixture::create().await;
+        for (name, key) in [
+            ("Robin Vega", "robin vega"),
+            ("ÉVA", "eva"),
+            // Written with the mark beside the letter.
+            ("E\u{301}va", "eva"),
+            ("İnci Işık", "inci isik"),
+            ("Łukasz Ørsted", "lukasz orsted"),
+            ("Ægir Œuvre", "aegir oeuvre"),
+            ("Straße", "strasse"),
+            ("Ｋｉｍ", "kim"),
+            ("ひらがな", "ひらか\u{3099}な"),
+            ("O'Neil", "o'neil"),
+        ] {
+            let sql = format!("SELECT name_key('{}')", name.replace('\'', "''"));
+            assert_eq!(fixture.database.value(sql).await, key, "{name}");
+        }
+    }
+
+    /// Refusal R17: another organization's are neither among them nor in the number.
+    #[tokio::test]
+    async fn people_are_listed_by_name_and_counted_in_all() {
+        let fixture = Fixture::create().await;
+        let (a, b, store) = (&fixture.a, &fixture.b, &fixture.store);
+        let names = [
+            ("zoe", "a@example.com"),
+            ("Éva Lind", "c@example.com"),
+            ("eva lind", "B@example.com"),
+            ("Eva Lind", "d@example.com"),
+            ("Adam", "e@example.com"),
+            ("Ödön", "f@example.com"),
+            ("Otto", "g@example.com"),
+        ];
+        let rows: Vec<_> = names
+            .iter()
+            .map(|(name, address)| format!("(gen_random_uuid(), '{name}', '{address}')"))
+            .collect();
+        for organization in [a.organization, b.organization] {
+            let sql = format!(
+                "SET session_replication_role = replica;
+                DELETE FROM memberships WHERE organization_id = '{organization}';
+                INSERT INTO memberships (id, organization_id, person_id, name, address)
+                SELECT gen_random_uuid(), '{organization}', id, name, address
+                FROM (VALUES {}) AS one (id, name, address)",
+                rows.join(", ")
+            );
+            fixture.database.run(sql).await;
+        }
+        let by = Acting::operator(a.organization);
+        let all = async |filter: &MemberFilter, limit| {
+            let (mut found, mut next) = (Vec::new(), None);
+            for _ in 0..20 {
+                let part = store.people(&by, filter, &page(next, limit)).await.unwrap();
+                assert!(part.items.len() <= limit.into());
+                let shown = part.items.into_iter();
+                found.extend(shown.map(|one| format!("{} {}", one.name, one.address)));
+                next = part.next;
+                if next.is_none() {
+                    return (found, part.total);
+                }
+            }
+            panic!("the list has no end");
+        };
+        let expected = [
+            "Adam e@example.com",
+            "eva lind B@example.com",
+            "Éva Lind c@example.com",
+            "Eva Lind d@example.com",
+            "Ödön f@example.com",
+            "Otto g@example.com",
+            "zoe a@example.com",
+        ];
+        let everybody = MemberFilter::default();
+        for limit in [1, 2, 3, 6, 7, 8] {
+            let (found, total) = all(&everybody, limit).await;
+            assert_eq!(
+                (found.as_slice(), total),
+                (&expected.map(str::to_owned)[..], 7),
+                "{limit}"
+            );
+        }
+        let search = MemberFilter {
+            search: Some(Words(vec!["lind".to_owned()])),
+            ..MemberFilter::default()
+        };
+        assert_eq!(all(&search, 2).await.1, 3);
+        // What is typed finds whoever stands there, with a mark or without one.
+        for (typed, found) in [
+            ("eva", 3),
+            ("ÉVA", 3),
+            ("éva", 3),
+            ("evi", 0),
+            ("B@EXAMPLE", 1),
+        ] {
+            let search = MemberFilter {
+                search: Some(Words(vec![typed.to_owned()])),
+                ..MemberFilter::default()
+            };
+            assert_eq!(all(&search, 2).await.1, found, "{typed}");
+        }
+        let end = "UPDATE memberships SET ended_at = now() WHERE name = 'Adam'";
+        fixture.database.run(end).await;
+        assert_eq!(all(&everybody, 7).await.1, 6);
+        let ended = MemberFilter {
+            ended: true,
+            ..MemberFilter::default()
+        };
+        assert_eq!(all(&ended, 7).await.1, 7);
+
+        // It goes on in the same place, though the last one is called something else by then.
+        let first = store.people(&by, &ended, &page(None, 2)).await.unwrap();
+        let renamed = "UPDATE memberships SET name = 'Zz' WHERE name = 'eva lind'";
+        fixture.database.run(renamed).await;
+        let second = store
+            .people(&by, &ended, &page(first.next, 2))
+            .await
+            .unwrap();
+        let names: Vec<_> = second.items.iter().map(|one| one.name.as_str()).collect();
+        assert_eq!(names, ["Éva Lind", "Eva Lind"]);
+    }
+
+    /// Somebody without a name stands where their address does.
+    #[tokio::test]
+    async fn invitations_are_listed_by_name_and_counted_in_all() {
+        let fixture = Fixture::create().await;
+        let (a, store) = (&fixture.a, &fixture.store);
+        let invited = format!(
+            "SET session_replication_role = replica; DELETE FROM invitations;
+            INSERT INTO invitations (id, organization_id, name, address, role_id, token_hash,
+                expires_at)
+            SELECT gen_random_uuid(), '{0}', name, address, '{1}', pg_catalog.sha256(address::bytea),
+                now() + days * interval '1 day'
+            FROM (VALUES ('Zoe', 'a@example.com', 1), (NULL, 'Kim@example.com', 1),
+                ('Édith', 'c@example.com', 1), ('Lena', 'd@example.com', -1)) AS one (name, address, days);
+            INSERT INTO invitations (id, organization_id, name, address, role_id, token_hash,
+                expires_at)
+            VALUES (gen_random_uuid(), '{2}', 'Adam', 'e@example.com', '{3}',
+                pg_catalog.sha256('e'::bytea), now() + interval '1 day')",
+            a.organization, a.roles.member, fixture.b.organization, fixture.b.roles.member
+        );
+        fixture.database.run(invited).await;
+        let by = Acting::operator(a.organization);
+        let now = OffsetDateTime::now_utc();
+        let list = async |state, after, limit| {
+            let filter = InvitationFilter {
+                state,
+                address: None,
+            };
+            let found = store
+                .invitations(&by, &filter, &page(after, limit), now)
+                .await;
+            let found = found.unwrap();
+            let shown = found.items.into_iter().map(|one| one.address);
+            (shown.collect::<Vec<_>>(), found.next, found.total)
+        };
+        let (first, next, total) = list(None, None, 2).await;
+        assert_eq!(
+            (first, total),
+            (
+                vec!["c@example.com".to_owned(), "Kim@example.com".to_owned()],
+                4
+            )
+        );
+        let (second, next, total) = list(None, next, 2).await;
+        assert_eq!(
+            (second, total),
+            (
+                vec!["d@example.com".to_owned(), "a@example.com".to_owned()],
+                4
+            )
+        );
+        assert_eq!(next, None);
+        assert_eq!(list(Some(InvitationKind::Open), None, 1).await.2, 3);
+        assert_eq!(list(Some(InvitationKind::Expired), None, 1).await.2, 1);
     }
 }

@@ -40,6 +40,8 @@ The last one counts all agents of the organization together, over a day. Ten peo
 
 An app that nobody was ever given can be set up without a yes.
 
+Somebody else has to say yes to a recovery than the person whom it lets back in: it says that you know them, and nobody can say that of themselves.
+
 It is the same whether the agent uses the command, the API or a configuration file. A plan waits as a whole when one line of it does.
 
 Everything else is done at once, and `hallkeep audit` names the agent and the person its key goes back to.

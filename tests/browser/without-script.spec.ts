@@ -5,6 +5,7 @@ import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
 import { Device, linkIn } from "./device.ts";
 import { expect, setUp, test } from "./hallkeep.ts";
+import { tour } from "./tour.ts";
 
 /** Opens the page without its script, presses the button, and then finds the script there again. */
 async function pressWithout(
@@ -12,13 +13,14 @@ async function pressWithout(
   address: string,
   button: string,
   typed: [string, string][],
-  look = async () => {},
+  { chosen = [], look = async () => {} }: { chosen?: RegExp[]; look?: () => Promise<void> } = {},
 ) {
   const script = "**/scripts/passkey.js";
   await page.route(script, (route) => route.abort("connectionreset"));
   await page.goto(address);
   const heading = await page.getByRole("heading", { level: 1 }).innerText();
   for (const [label, value] of typed) await page.getByLabel(label).fill(value);
+  for (const name of chosen) await page.getByRole("radio", { name }).check();
   await page.unroute(script);
   await page.getByRole("button", { name: button }).click();
 
@@ -29,6 +31,7 @@ async function pressWithout(
   await expect(trouble).toBeFocused();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(heading);
   for (const [label, value] of typed) await expect(page.getByLabel(label)).toHaveValue(value);
+  for (const name of chosen) await expect(page.getByRole("radio", { name })).toBeChecked();
   expect(new URL(page.url()).search).toBe("");
   const { violations } = await new AxeBuilder({ page }).analyze();
   expect(violations).toEqual([]);
@@ -48,14 +51,17 @@ test("setup, another passkey, sign-in and recovery", async ({ hallkeep, device, 
   await pressWithout(page, `${hallkeep.address}/passkeys/new`, "Make a passkey", [
     ["What to call it", "Phone"],
   ]);
-  await expect(page).toHaveURL(`${hallkeep.address}/apps`);
+  await expect(page).toHaveURL(`${hallkeep.address}/ways-in?said=passkey-added`);
 
+  await page.goto(`${hallkeep.address}/apps`);
   await page.getByRole("button", { name: "Sign out" }).click();
   await pressWithout(page, `${hallkeep.address}/sign-in`, "Use your passkey", []);
   await expect(page).toHaveURL(`${hallkeep.address}/console/northwind-dental`);
 
   await device.forgetAll();
-  await pressWithout(page, hallkeep.recoveryLink(), "Make your passkey", []);
+  await pressWithout(page, hallkeep.recoveryLink(), "Make your passkey", [], {
+    chosen: [/^Keep it/],
+  });
   await expect(page).toHaveURL(`${hallkeep.address}/console/northwind-dental`);
 });
 
@@ -87,6 +93,24 @@ test("with JavaScript off only that is said, and nothing touches it", async ({
   await context.close();
 });
 
+test("every page that needs no passkey works with JavaScript off", async ({
+  hallkeep,
+  device: _,
+  page,
+  context,
+  browser,
+}) => {
+  test.slow();
+  await setUp(hallkeep, page);
+  // Signed in as they are, in a browser that runs nothing.
+  const off = await browser.newContext({
+    javaScriptEnabled: false,
+    storageState: await context.storageState(),
+  });
+  await tour(hallkeep, await off.newPage(), async () => {}, { script: false });
+  await off.close();
+});
+
 test("an invitation, for somebody new and for someone who has no passkey", async ({
   hallkeep,
   device,
@@ -109,9 +133,11 @@ test("an invitation, for somebody new and for someone who has no passkey", async
   await device.forgetAll();
   const link = invite("Eastwind");
   await hallkeep.database`UPDATE organizations SET rules = '{}' WHERE name = 'eastwind'`;
-  await pressWithout(page, link, "Make a passkey and join", [], async () => {
-    const above = 'form[data-passkey] p:not(.trouble)';
-    expect(await between(page, above, ".trouble[role=alert]")).toBeGreaterThan(12);
+  await pressWithout(page, link, "Make a passkey and join", [], {
+    look: async () => {
+      const above = "form[data-passkey] p:not(.trouble)";
+      expect(await between(page, above, ".trouble[role=alert]")).toBeGreaterThan(12);
+    },
   });
   await expect(page).toHaveURL(new RegExp(`^${hallkeep.address}/console`));
 });

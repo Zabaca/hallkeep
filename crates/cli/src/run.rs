@@ -327,6 +327,7 @@ fn apps_shown(apps: &Value) -> String {
                 text(app, "/title"),
                 state.to_owned(),
                 grants,
+                sign_ins(app),
                 text(app, "/id"),
             ]
         })
@@ -334,7 +335,66 @@ fn apps_shown(apps: &Value) -> String {
     if rows.is_empty() {
         return "There are no apps yet. Add one with \"hallkeep app add\".".to_owned();
     }
-    table(["NAME", "TITLE", "IS", "ACCESS", "ID"], rows)
+    table(["NAME", "TITLE", "IS", "ACCESS", "SIGNING IN", "ID"], rows)
+}
+
+/// Whether an app gets people in, in a few words. An older server does not say.
+fn sign_ins(app: &Value) -> String {
+    match text(app, "/sign_ins/state").as_str() {
+        "never_tried" => "never tried".to_owned(),
+        "works" => match time(app, "/sign_ins/last_at") {
+            at if at.is_empty() => "works".to_owned(),
+            at => format!("works, last {at}"),
+        },
+        "stopped" if flag(app, "/sign_ins/ever_worked") => {
+            format!("stopped, since {}", time(app, "/sign_ins/stopped_since"))
+        }
+        "stopped" => format!(
+            "nobody got in yet, tried since {}",
+            time(app, "/sign_ins/stopped_since")
+        ),
+        "not_known" => match text(app, "/sign_ins/why").as_str() {
+            "changed" => format!("not known, changed {}", time(app, "/sign_ins/why_since")),
+            "unfinished" => format!(
+                "not known, the last {} were not finished",
+                text(app, "/sign_ins/unfinished")
+            ),
+            _ => "not known".to_owned(),
+        },
+        _ => String::new(),
+    }
+}
+
+/// The same in whole sentences, with what explains it.
+fn signing_in(app: &Value) -> String {
+    let since = || time(app, "/sign_ins/why_since");
+    let stands = match text(app, "/sign_ins/why").as_str() {
+        "changed" => format!(
+            "nobody of this organization has got in since it was changed on {}",
+            since()
+        ),
+        "long_ago" => {
+            "not known any more, the last sign-in that is known is too long ago".to_owned()
+        }
+        "unfinished" => format!(
+            "it is not known whether it still works: the last {} sign-ins were begun and not finished, since {}",
+            text(app, "/sign_ins/unfinished"),
+            since()
+        ),
+        _ => sign_ins(app),
+    };
+    let reference = text(app, "/sign_ins/reference");
+    if reference.is_empty() {
+        return stands;
+    }
+    let explain = format!("hallkeep explain {reference}");
+    let is_its_own =
+        text(app, "/sign_ins/state") == "stopped" || text(app, "/sign_ins/why") == "unfinished";
+    if is_its_own {
+        format!("{stands} ({explain})")
+    } else {
+        format!("{stands}. Something in its name went wrong since ({explain})")
+    }
 }
 
 fn app_shown(app: &Value) -> String {
@@ -353,6 +413,7 @@ fn app_shown(app: &Value) -> String {
         ("Version", text(app, "/version")),
         ("Turned on", yes("/enabled")),
         ("Access given", text(app, "/grants")),
+        ("Signing in", signing_in(app)),
         (
             "After sign-in",
             joined(app, "/oidc/redirect_addresses", "nowhere"),
@@ -475,7 +536,9 @@ pub(crate) async fn person_among(
 
 /// An admin may not make an owner, and can change with which address and name somebody is shown.
 fn owner_by_address(address: &str) -> Problem {
-    let address = crate::shown::clean(address.trim());
+    let address = address.trim();
+    let address = hallkeep_config::values::mail_address(address)
+        .unwrap_or_else(|_| crate::shown::clean(address));
     Problem::new(
         Exit::Refused,
         "owner_by_address",
@@ -893,6 +956,15 @@ async fn person(server: &Server, command: &PersonCommand) -> Done {
                 let left = time(person, "/ended_at");
                 if !left.is_empty() {
                     about.push(("Left", left));
+                }
+                let started = time(person, "/recovery/started_at");
+                if !started.is_empty() {
+                    let by = whoever(person, "/recovery/by");
+                    let until = time(person, "/recovery/until");
+                    about.push((
+                        "Recovery",
+                        format!("started {started}, {by}, its link works until {until}"),
+                    ));
                 }
                 let changed = time(person, "/changed/at");
                 if !changed.is_empty() {

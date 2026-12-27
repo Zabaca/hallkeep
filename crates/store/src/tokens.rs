@@ -119,9 +119,9 @@ impl Tokens for Store {
     async fn forget_salts(&self, now: OffsetDateTime) -> Result<u64> {
         self.system(System::Upkeep, |mut tx| async move {
             let forgotten = sqlx::query(
-                "UPDATE refresh_tokens SET salt = NULL WHERE hash IN (
+                "UPDATE refresh_tokens SET salt = NULL WHERE hash = ANY (ARRAY(
                     SELECT hash FROM refresh_tokens WHERE salt IS NOT NULL AND used_at <= $1
-                    ORDER BY used_at LIMIT 10000 FOR NO KEY UPDATE SKIP LOCKED)",
+                    ORDER BY used_at LIMIT 10000 FOR NO KEY UPDATE SKIP LOCKED))",
             )
             .bind(now - SALT_KEPT_FOR)
             .execute(tx.connection())
@@ -476,8 +476,9 @@ mod tests {
     use std::collections::BTreeSet;
 
     use hallkeep_core::{
-        AccessStorage, Acting, AppChange, ClaimsAsked, Connections, Management, Organizations,
-        Proven, Ref, SecondStep, Sessions, SignedInBy, decide_again, decide_inside,
+        AccessStorage, Acting, AppChange, ClaimsAsked, Connections, Management, Means, NewMeans,
+        Organizations, Proven, RecoverWith, Ref, SecondStep, Sessions, SignedInBy, decide_again,
+        decide_inside,
     };
     use sqlx::{AssertSqlSafe, Executor};
     use time::Duration;
@@ -1086,6 +1087,10 @@ mod tests {
     #[derive(Clone, Copy, Debug, PartialEq)]
     enum End {
         SignedOut,
+        /// A recovery with a new password, which keeps the rest.
+        NewPassword,
+        /// A recovery that takes away whatever they had.
+        Recovered,
         Membership,
         Access,
         LeftGroup,
@@ -1096,8 +1101,10 @@ mod tests {
     }
 
     impl End {
-        const ALL: [Self; 8] = [
+        const ALL: [Self; 10] = [
             Self::SignedOut,
+            Self::NewPassword,
+            Self::Recovered,
             Self::Membership,
             Self::Access,
             Self::LeftGroup,
@@ -1107,12 +1114,40 @@ mod tests {
             Self::AppRemoved,
         ];
 
+        /// Whether they are signed out by it, and nothing more.
+        fn is_sign_out(self) -> bool {
+            matches!(self, Self::SignedOut | Self::NewPassword)
+        }
+
         async fn happens(self, fixture: &Fixture) {
             let (store, a) = (&fixture.store, &fixture.a);
             let (me, app) = (&a.member, Ref::Id(a.app));
             let operator = Acting::operator(a.organization);
             match self {
                 Self::SignedOut => store.end_session(me.person, me.session, now()).await,
+                Self::NewPassword | Self::Recovered => {
+                    let link = [77; 32];
+                    let vouched = format!(
+                        "INSERT INTO recovery_links
+                            (token_hash, person_id, sent_to, started_in, expires_at)
+                        SELECT decode(repeat('4d', 32), 'hex'), person_id, address, '{}',
+                            now() + interval '1 hour'
+                        FROM person_emails WHERE person_id = '{}'",
+                        a.organization,
+                        me.person.as_uuid()
+                    );
+                    fixture.database.run(vouched).await;
+                    let recovery = RecoverWith {
+                        link,
+                        browser: [78; 32],
+                        person: me.person,
+                        means: NewMeans::Password("new".to_owned()),
+                        keeps_old: self == Self::NewPassword,
+                        letter: None,
+                    };
+                    let done = store.recover(&recovery, now()).await;
+                    done.map(|done| assert!(done.is_some()))
+                }
                 Self::Membership => end_membership(store, &operator, me.membership).await,
                 Self::Access => {
                     let id = format!("SELECT id FROM access WHERE group_id = '{}'", a.group);
@@ -1216,8 +1251,8 @@ mod tests {
             assert_eq!(fixture.database.value(open).await, "0", "{end:?}");
             fixture
         }
-        let [a, b, c, d, e, f, g, h] = End::ALL.map(ends_soon);
-        let _until_all_are_done = tokio::join!(a, b, c, d, e, f, g, h);
+        let [a, b, c, d, e, f, g, h, i, j] = End::ALL.map(ends_soon);
+        let _until_all_are_done = tokio::join!(a, b, c, d, e, f, g, h, i, j);
     }
 
     /// More than one portion of them.
@@ -1286,7 +1321,7 @@ mod tests {
                 let (is_over, ()) = tokio::join!(refresh, ends);
                 assert!(!is_open(&fixture, &sign_in).await, "{end:?}");
                 // Who signs out in that moment did so after it.
-                assert!(is_over || end == End::SignedOut, "{end:?}, first: {first}");
+                assert!(is_over || end.is_sign_out(), "{end:?}, first: {first}");
             }
         }
     }
@@ -1605,7 +1640,7 @@ mod tests {
                     assert!(give(store, &sign_in).await);
                 }
                 end.happens(&fixture).await;
-                let outlasts = end == End::SignedOut && holds && settings == both;
+                let outlasts = end.is_sign_out() && holds && settings == both;
                 let what = format!("{end:?} {settings} {later} {holds}");
                 // At once, and when the app was told.
                 let mut token = FIRST;
@@ -1974,6 +2009,56 @@ mod tests {
         }
     }
 
+    /// That an app was queued counts for that transaction and not for the next on the same connection.
+    #[tokio::test]
+    async fn what_ends_is_queued_once_in_a_transaction_and_again_in_the_next() {
+        let fixture = Fixture::create().await;
+        let a = &fixture.a;
+        let own = crate::scope::InOrganization::from(a.organization);
+        let mut tx = fixture.store.begin(own).await.unwrap();
+        for one in [&a.member, &a.shared] {
+            let way = Gives::GroupMember(a.group, one.membership);
+            let _ = tx.end_what_rests_on(way).await.unwrap();
+        }
+        let queued = "SELECT count(*) FROM jobs WHERE kind = 'end_sign_ins_to_app'";
+        let queued: i64 = sqlx::query_scalar(queued)
+            .fetch_one(tx.connection())
+            .await
+            .unwrap();
+        assert_eq!(queued, 1);
+        let known = "SELECT coalesce(current_setting('hallkeep.queued', true), '')";
+        let mut now_known = Vec::new();
+        for end in ["SAVEPOINT here", "COMMIT"] {
+            tx.connection().execute(end).await.unwrap();
+            let known = sqlx::query_scalar(known).fetch_one(tx.connection());
+            let known: String = known.await.unwrap();
+            now_known.push(known.trim().to_owned());
+        }
+        assert_eq!(now_known, [a.app.to_string(), String::new()]);
+    }
+
+    /// Whoever leaves while something else ends what they had waits for that, and then leaves.
+    #[tokio::test]
+    async fn somebody_leaves_while_their_access_is_taken() {
+        let fixture = Fixture::create().await;
+        let (a, me) = (&fixture.a, &fixture.a.member);
+        let mut takes = fixture.database.superuser().await;
+        let take = format!(
+            "BEGIN; UPDATE admissions SET ended_at = now() - interval '1 minute'
+            WHERE membership_id = '{}' AND ended_at IS NULL",
+            me.membership
+        );
+        takes.execute(AssertSqlSafe(take)).await.unwrap();
+        let by = acting(a);
+        let leaves = end_membership(&fixture.store, &by, me.membership);
+        let taken = async {
+            fixture.database.until_one_waits().await;
+            takes.execute("COMMIT").await.unwrap();
+        };
+        let (left, ()) = tokio::join!(leaves, taken);
+        assert_eq!(left, Ok(()));
+    }
+
     /// Only the functions of migration 0009 go by this name, and it opens nothing more than they need.
     #[tokio::test]
     async fn the_scope_that_ends_sign_ins_may_do_no_more_than_that() {
@@ -1987,12 +2072,13 @@ mod tests {
             WHERE schemaname = 'hallkeep' AND policyname LIKE 'ending%'";
         assert_eq!(
             fixture.database.value(policies).await,
-            "access SELECT, admissions ALL, app_organizations SELECT, app_sessions SELECT, \
-            app_sessions UPDATE, apps SELECT, auth_codes SELECT, auth_codes UPDATE, \
-            group_members SELECT, jobs INSERT, oidc_connections SELECT, refresh_tokens SELECT, \
-            refresh_tokens UPDATE, removed_apps INSERT, removed_apps SELECT, sessions SELECT, \
-            silent_lines DELETE, silent_lines SELECT, \
-            subjects SELECT"
+            "access SELECT, admissions ALL, app_organizations SELECT, app_sessions SELECT, app_sessions UPDATE, \
+            apps SELECT, auth_codes SELECT, auth_codes UPDATE, departure_apps SELECT, departure_apps UPDATE, \
+            departures SELECT, front_checks SELECT, group_members SELECT, jobs INSERT, last_opened INSERT, \
+            last_opened SELECT, last_opened UPDATE, last_told INSERT, last_told SELECT, last_told UPDATE, \
+            log_to_read DELETE, log_to_read SELECT, log_to_read UPDATE, oidc_connections SELECT, refresh_tokens SELECT, \
+            refresh_tokens UPDATE, removed_apps INSERT, removed_apps SELECT, sessions SELECT, silent_lines DELETE, \
+            silent_lines SELECT, subjects SELECT"
         );
         for hidden in [
             "people",

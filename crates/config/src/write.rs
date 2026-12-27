@@ -5,8 +5,6 @@ use std::fmt::Write;
 
 use hallkeep_core::{AppThere, GrantThere, GroupId, Holder, MembershipId, Role, Setup};
 
-use crate::values;
-
 /// Longer lists have a line for each.
 const ON_ONE_LINE: usize = 3;
 
@@ -58,7 +56,7 @@ fn quoted(text: &str) -> String {
             '"' => quoted.push_str("\\\""),
             '\\' => quoted.push_str("\\\\"),
             ' ' => quoted.push(' '),
-            letter if letter.is_control() || values::is_unseen(letter) => {
+            letter if letter.is_control() || hallkeep_core::is_unseen(letter) => {
                 let _ = write!(quoted, "\\U{:08X}", u32::from(letter));
             }
             letter => quoted.push(letter),
@@ -71,7 +69,7 @@ fn quoted(text: &str) -> String {
 /// The same for a comment, which has no such way.
 fn seen(text: &str) -> String {
     let seen = text.chars().map(|letter| {
-        let hidden = letter != ' ' && (letter.is_control() || values::is_unseen(letter));
+        let hidden = letter != ' ' && (letter.is_control() || hallkeep_core::is_unseen(letter));
         if hidden { '\u{fffd}' } else { letter }
     });
     seen.collect()

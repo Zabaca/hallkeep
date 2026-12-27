@@ -1,6 +1,6 @@
 //! What a person sees of themselves (ticket 14 has the page lead to the apps).
 
-use hallkeep_core::{Home, HomeApp, HomePlace, OrganizationId, Role, Session};
+use hallkeep_core::{Home, HomeApp, HomePlace, OrganizationId, Role, Session, ToShow};
 use uuid::Uuid;
 
 use crate::access::role;
@@ -9,7 +9,8 @@ use crate::scope::{AsPerson, Tx};
 
 impl Tx<AsPerson> {
     pub(crate) async fn home(&mut self, session: &Session) -> Result<Home> {
-        let name = sqlx::query_scalar("SELECT name::text FROM people WHERE id = $1")
+        let person = "SELECT name::text, recovered_at FROM people WHERE id = $1";
+        let (name, recovered_at) = sqlx::query_as(person)
             .bind(self.person())
             .fetch_one(self.connection())
             .await?;
@@ -55,12 +56,37 @@ impl Tx<AsPerson> {
         .bind(&shown)
         .fetch_all(self.connection())
         .await?;
+        let to_show: Vec<(Uuid, String, String)> = sqlx::query_as(
+            "SELECT coalesce(e.id, m.id), m.address::text, o.title::text FROM memberships m
+            JOIN organizations o ON o.id = m.organization_id
+            LEFT JOIN person_emails e ON e.person_id = m.person_id
+                AND e.address_key = m.address_key
+            WHERE m.person_id = $1 AND m.ended_at IS NULL AND e.verified_at IS NULL
+                AND m.organization_id = ANY($2)
+            ORDER BY o.title, m.id",
+        )
+        .bind(self.person())
+        .bind(&shown)
+        .fetch_all(self.connection())
+        .await?;
+        let to_show = to_show.into_iter();
+        let to_show = to_show.map(|(id, address, shown_by)| ToShow {
+            id,
+            address,
+            shown_by,
+        });
         let app = |(title, launch_address)| HomeApp {
             title,
             launch_address,
         };
         let apps = apps.into_iter().map(app).collect();
-        Ok(Home { name, places, apps })
+        Ok(Home {
+            name,
+            places,
+            apps,
+            recovered_at,
+            to_show: to_show.collect(),
+        })
     }
 }
 

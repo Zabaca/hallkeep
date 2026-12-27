@@ -13,7 +13,7 @@ const text = words.adding;
 
 export default function AddGroup() {
   const api = useApi();
-  const { show } = useOpen();
+  const { show, close } = useOpen();
   const adding = useAdding({
     name: "new-group",
     empty: { title: "", name: "" },
@@ -29,6 +29,10 @@ export default function AddGroup() {
       {() => (
         <SavingForm
           saving={adding}
+          cancel={() => {
+            adding.undo();
+            close();
+          }}
           label={text.form}
           submit={text.submit}
           busy={text.busy}

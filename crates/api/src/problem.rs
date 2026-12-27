@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use hallkeep_core::{
-    ApprovalFailure, Failure, KeyRefused, MOST_KEYS, MOST_KEYS_OF_AGENT, Missing, NotAllowed,
-    Permission, Reason, Role, Thing,
+    ApprovalFailure, Failure, KeyRefused, LETTERS_TO_ONE_IN_A_DAY, MOST_KEYS, MOST_KEYS_OF_AGENT,
+    Missing, NotAllowed, Permission, Reason, Role, Thing,
 };
 use serde::Serialize;
 use time::OffsetDateTime;
@@ -59,6 +59,7 @@ codes! {
     NotPermitted "not_permitted" FORBIDDEN "The caller's role does not allow this",
     RoleAboveOwn "role_above_own" FORBIDDEN "This is about a role above the caller's",
     LastOwner "last_owner" CONFLICT "An organization always has an owner",
+    OwnRecovery "own_recovery" FORBIDDEN "Nobody starts their own recovery",
     TooManyRequests "too_many_requests" TOO_MANY_REQUESTS "Too many requests",
 
     // What is asked for.
@@ -72,6 +73,7 @@ codes! {
     KeyNotFound "key_not_found" NOT_FOUND "There is no such key here",
     // 13
     InvitationNotFound "invitation_not_found" NOT_FOUND "There is no such invitation here",
+    EntryNotFound "entry_not_found" NOT_FOUND "There is no such entry here",
     // 14
     RoleNotFound "role_not_found" NOT_FOUND "The app has no such role",
     OfferNotFound "offer_not_found" NOT_FOUND "There is no such offer here",
@@ -82,6 +84,9 @@ codes! {
     ApprovalNotFound "approval_not_found" NOT_FOUND "There is no such approval here",
     // 18
     SignInNotFound "sign_in_not_found" NOT_FOUND "There is no such sign-in here",
+    // 34
+    DepartureNotFound "departure_not_found" NOT_FOUND "There is no report on them",
+    DepartureNotWritten "departure_not_written" NOT_FOUND "The report on them was not written",
 
     // What was sent.
     ContentTypeWrong "content_type_wrong" UNSUPPORTED_MEDIA_TYPE "The body has to be JSON",
@@ -138,7 +143,7 @@ codes! {
     RulesNobodyMeets "rules_nobody_meets" UNPROCESSABLE_ENTITY "Nobody could sign in by these rules",
     RulesUnreadable "rules_unreadable" CONFLICT "The stored rules cannot be read",
     RulesShutOutMaker "rules_shut_out_maker" CONFLICT "These rules would shut out whoever makes them",
-    RulesShutOutOwners "rules_shut_out_owners" CONFLICT "These rules would shut out every owner",
+    RulesShutOutOwners "rules_shut_out_owners" CONFLICT "These rules would shut out every owner who counts",
     RulesFirst "rules_first" CONFLICT "The sign-in rules have to be mended first",
     NobodyToOffer "nobody_to_offer" UNPROCESSABLE_ENTITY "There is no organization with this id",
     AlreadyOffered "already_offered" CONFLICT "The app was offered before",
@@ -407,6 +412,8 @@ impl Problem {
             Thing::Approval => (Code::ApprovalNotFound, "approval", "approvals"),
             // 18
             Thing::SignIn => (Code::SignInNotFound, "sign-in", "sign-ins"),
+            // 24
+            Thing::Entry => (Code::EntryNotFound, "entry in its audit log", "audit-log"),
         };
         let by = match thing {
             Thing::App | Thing::Group | Thing::Role | Thing::Agent => "id or short name",
@@ -417,7 +424,8 @@ impl Problem {
             | Thing::Offer
             | Thing::Plan
             | Thing::Approval
-            | Thing::SignIn => "id",
+            | Thing::SignIn
+            | Thing::Entry => "id",
         };
         Self::new(
             code,
@@ -526,6 +534,11 @@ impl From<NotAllowed> for Problem {
                 Code::LastOwner,
                 "This is the last owner who can sign in by the organization's rules, and there is always one.",
                 "Make someone else an owner first, who has what the sign-in rules ask for. If there is another owner, they have to add it, such as a passkey.",
+            ),
+            NotAllowed::OwnRecovery => Self::new(
+                Code::OwnRecovery,
+                "Starting a recovery says that someone else knows the person, and takes the place of their second step. A key counts as whoever made it.",
+                "Ask another admin of the organization to start it. If there is none, whoever runs Hallkeep can make a link for an owner with \"hallkeep recover-owner\".",
             ),
         }
     }
@@ -675,6 +688,14 @@ impl From<Failure> for Problem {
                 "End those it does not use any more, or choose another name to make a new agent. \"GET /api/v1/organizations/{organization}/keys\" lists them, with when each was used last.",
             )
             .as_problem(),
+            Failure::TooManyRecoveries => Self {
+                retry_after: Some(60 * 60),
+                ..Self::new(
+                    Code::TooManyLetters,
+                    format!("{LETTERS_TO_ONE_IN_A_DAY} letters were asked for within a day for this person, which is the most there can be. No recovery was started."),
+                    "Ask them to look for the letter where unwanted mail goes, and go on tomorrow. If nothing comes, whoever runs Hallkeep can make a link for an owner with \"hallkeep recover-owner\".",
+                )
+            },
             Failure::TooMuchToRead => Self::new(
                 Code::TooMuchToRead,
                 "Hallkeep stopped looking after a second. Nothing is wrong with what was asked, but there is too much to look through.",

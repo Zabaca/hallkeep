@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use std::future::Future;
 
 use time::OffsetDateTime;
+use uuid::Uuid;
 
 use crate::{
     AccessId, Acting, AgentId, AppId, ApprovalFailure, Change, Entry, EntryFilter, EntryId,
@@ -35,6 +36,26 @@ pub struct Page<I> {
     pub limit: u16,
 }
 
+/// Where a list that is sorted by name goes on: after the one with these. It holds what they were sorted by,
+/// so the list goes on in the same place when that one is called something else since, or is gone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ByName {
+    pub name: String,
+    pub address: String,
+    pub id: Uuid,
+}
+
+/// Part of a list that is sorted by name and then by address, without regard to capitals or to marks on
+/// letters.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sorted<T> {
+    pub items: Vec<T>,
+    /// Where it goes on. None when there are no others after these.
+    pub next: Option<ByName>,
+    /// How many there are in all, on every page.
+    pub total: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Listed<T> {
     pub items: Vec<T>,
@@ -59,6 +80,9 @@ pub struct Whoami {
     pub organization: Mention<OrganizationId>,
     /// The name of the agent or of the membership.
     pub name: String,
+    /// Whether the address that the organization shows of them is a verified one, which is when apps are
+    /// told it. None for whoever is no person.
+    pub address_is_verified: Option<bool>,
 }
 
 /// A person as their organization knows them.
@@ -78,6 +102,23 @@ pub struct Member {
     /// None while the name and the address are as they were when the person first joined. For whoever left
     /// and came back it is the invitation, and whoever made it.
     pub changed: Option<MemberChanged>,
+}
+
+/// What is known of a person who belongs here beside what their organization wrote.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MemberKnown {
+    /// The recovery that was started here last, while its link can still work, for whoever may start one.
+    pub recovery: Option<RecoveryUnderWay>,
+}
+
+/// A recovery that somebody of the organization started. Whether the link was sent or used is not in it: the
+/// person can have shown an address to be theirs somewhere else.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecoveryUnderWay {
+    pub started_at: OffsetDateTime,
+    pub by: Maker,
+    /// When its link stops working, if the letter went out at once.
+    pub until: OffsetDateTime,
 }
 
 /// The last change of what somebody is called or shown with.
@@ -328,7 +369,7 @@ pub struct KeyLowered {
 }
 
 /// Who made something, as the organization calls them now.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Maker {
     Person(Named<MembershipId>),
     Agent(Named<AgentId>),
@@ -409,6 +450,10 @@ pub enum Thing {
 
     // 18
     SignIn,
+
+    // 24
+    /// An entry of the audit log.
+    Entry,
 }
 
 /// How many keys of one organization work at once. Each can ask for as much as any other, so whoever
@@ -446,6 +491,9 @@ pub enum Failure {
     TooManyKeys,
     /// The agent has [`MOST_KEYS_OF_AGENT`] that work.
     AgentHasTooManyKeys,
+    /// They were sent [`crate::LETTERS_TO_ONE_IN_A_DAY`] letters within a day, or were to be, invitations and
+    /// recoveries together.
+    TooManyRecoveries,
     /// It would take too long to find what was asked for.
     TooMuchToRead,
     /// The [`Once`] key was sent before, with another request.
@@ -494,14 +542,22 @@ pub trait Management: Storage<Error: Into<Failure>> {
         &self,
         by: &Acting,
         filter: &MemberFilter,
-        page: Page<MembershipId>,
-    ) -> impl Future<Output = Result<Listed<Member>, Self::Error>> + Send;
+        page: &Page<ByName>,
+    ) -> impl Future<Output = Result<Sorted<Member>, Self::Error>> + Send;
 
     fn person(
         &self,
         by: &Acting,
         id: MembershipId,
     ) -> impl Future<Output = Result<Member, Self::Error>> + Send;
+
+    /// What is known of a person beside that, as far as whoever asks may do something about it.
+    fn person_known(
+        &self,
+        by: &Acting,
+        id: MembershipId,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<MemberKnown, Self::Error>> + Send;
 
     fn groups(
         &self,
@@ -657,6 +713,12 @@ pub trait Management: Storage<Error: Into<Failure>> {
         filter: &EntryFilter,
         page: Page<EntryId>,
     ) -> impl Future<Output = Result<Listed<Entry>, Self::Error>> + Send;
+
+    fn entry(
+        &self,
+        by: &Acting,
+        id: EntryId,
+    ) -> impl Future<Output = Result<Entry, Self::Error>> + Send;
 }
 
 #[cfg(test)]

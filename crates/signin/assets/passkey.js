@@ -124,12 +124,16 @@ function describe(input) {
 
 function tell({ title, detail, fields = [], reference }) {
   const marked = fields.map(({ name, message }) => {
-    const input = form.elements.namedItem(name);
+    const found = form.elements.namedItem(name);
+    // A choice is several inputs of one name, and what is wrong with it stands below them all.
+    const input = found instanceof RadioNodeList ? found[0] : found;
     const wrong = document.createElement("p");
     wrong.className = "wrong";
     wrong.id = `${input.id}-wrong`;
     wrong.textContent = message;
-    input.after(wrong);
+    const choice = input.closest("fieldset");
+    if (choice) choice.append(wrong);
+    else input.after(wrong);
     input.setAttribute("aria-invalid", "true");
     describe(input);
     return input;
@@ -170,7 +174,13 @@ form.addEventListener("submit", async (event) => {
     check();
     // A page with nothing to fill in sends nothing.
     const data = "empty" in form.dataset ? null : Object.fromEntries(new FormData(form));
-    const { step, options } = await send("start", data);
+    const { step, options } = await send("start", data).catch((error) => {
+      // A page that wants a sign-in from a moment ago: there and back, with what was typed.
+      if (error.code === "sign_in_again" && form.dataset.again) {
+        location.assign(form.dataset.again);
+      }
+      throw error;
+    });
     const credential = await (passkey === "new" ? make(options) : use(options));
     const { go } = await send("finish", { step, credential });
     location.assign(go);

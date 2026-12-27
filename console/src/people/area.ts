@@ -1,30 +1,51 @@
 import { type Area, MOST_FOUND } from "../app/area.ts";
-import { words } from "./Person.words.ts";
+import { words } from "./area.words.ts";
+import { inReach } from "./roles.ts";
 
-/** Its page comes with ticket 23. A person opens beside whatever names them. */
+const LEAVING = /^(.*?\S)(?:\s+is)?\s+(?:leaving|leaves|leave)$/i;
+
 export const area: Area = {
   path: "people",
   title: words.people,
   place: "bar",
   order: 20,
   needs: "read",
+  screen: () => import("./People.tsx"),
   things: {
-    person: { title: words.kind, needs: "read", part: () => import("./Person.tsx") },
+    person: { title: words.person, needs: "read", part: () => import("./Person.tsx") },
+    "new-person": { title: words.adding, needs: "manage_people", part: () => import("./Add.tsx") },
+    invitation: { title: words.invitation, needs: "read", part: () => import("./Invitation.tsx") },
+    leaving: { title: words.leaving, needs: "manage_people", part: () => import("./Leaving.tsx") },
   },
+  jobs: [
+    {
+      title: words.adding,
+      words: words.otherWords,
+      needs: "manage_people",
+      to: "people?open=new-person",
+    },
+  ],
   finds: {
     title: words.people,
     order: 20,
     needs: "read",
-    look: async (api, search, signal) => {
+    look: async (api, typed, signal, organization) => {
+      // "Lena is leaving" finds the way to end Lena's membership, for who may.
+      const leaving = LEAVING.exec(typed)?.[1];
+      const search = leaving ?? typed;
+      const may = leaving !== undefined && organization.may("manage_people");
       const { value } = await api.get("/people", {}, { search, limit: MOST_FOUND }, { signal });
       return {
         more: value.next !== null,
-        items: value.items.map((one) => ({
-          id: `person.${one.id}`,
-          kind: "person",
-          title: one.name,
-          note: one.address,
-        })),
+        items: value.items.map((one) => {
+          const ends = may && inReach(organization.role, one.roles);
+          return {
+            id: ends ? `leaving.${one.id}` : `person.${one.id}`,
+            kind: "person",
+            title: ends ? words.isLeaving(one.name) : one.name,
+            note: one.address,
+          };
+        }),
       };
     },
   },

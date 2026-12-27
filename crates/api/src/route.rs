@@ -15,10 +15,12 @@ use axum::extract::{Path, Request};
 use axum::http::request::Parts;
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use hallkeep_core::{Acting, Actor, Once, Page, Permission, Postbox, Ref, Thing, Words};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use hallkeep_core::{Acting, Actor, ByName, Once, Page, Permission, Postbox, Ref, Thing, Words};
 use hallkeep_keys::{KeyRing, TokenKind};
 use serde::Serialize;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use time::OffsetDateTime;
 use tokio::time::timeout;
 use url::form_urlencoded;
@@ -672,6 +674,13 @@ pub fn page<I>(query: &mut Fields, id: fn(Uuid) -> I) -> Page<I> {
             |uuid| Ok(id(uuid)),
         )
     });
+    Page {
+        after,
+        limit: limit(query),
+    }
+}
+
+fn limit(query: &mut Fields) -> u16 {
     let limit = query.may("limit", |value| {
         let limit = value.as_str().and_then(|text| text.parse().ok());
         limit
@@ -686,10 +695,7 @@ pub fn page<I>(query: &mut Fields, id: fn(Uuid) -> I) -> Page<I> {
                 Ok,
             )
     });
-    Page {
-        after,
-        limit: limit.unwrap_or(USUAL_LIMIT),
-    }
+    limit.unwrap_or(USUAL_LIMIT)
 }
 
 /// An id in a parameter or a body. `from` is where to find one.
@@ -731,6 +737,38 @@ pub fn search(query: &mut Fields) -> Option<Words> {
         }
         Ok(Words(words.split_whitespace().map(str::to_owned).collect()))
     })
+}
+
+/// The same for a list that is sorted by name. Where it goes on is made of what the last one was sorted by,
+/// which whoever reads `next` has read already. It is packed so that nobody takes it apart.
+pub fn page_by_name(query: &mut Fields) -> Page<ByName> {
+    let after = query.may("after", |value| {
+        value.as_str().and_then(unpacked).map_or_else(
+            || {
+                wrong(
+                    "This is not where this list can go on.",
+                    "Give \"next\" from the answer before, as it is. Leave it out to begin.",
+                )
+            },
+            Ok,
+        )
+    });
+    Page {
+        after,
+        limit: limit(query),
+    }
+}
+
+pub fn packed(at: &ByName) -> String {
+    URL_SAFE_NO_PAD.encode(json!([at.name, at.address, at.id]).to_string())
+}
+
+fn unpacked(text: &str) -> Option<ByName> {
+    let read = URL_SAFE_NO_PAD.decode(text).ok()?;
+    let (name, address, id): (String, String, Uuid) = serde_json::from_slice(&read).ok()?;
+    // The database takes no text with one.
+    let is_text = !name.contains('\0') && !address.contains('\0');
+    is_text.then_some(ByName { name, address, id })
 }
 
 /// An id or a short name in a parameter or a body.

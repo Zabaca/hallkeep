@@ -7,9 +7,10 @@ use axum::body::Body;
 use axum::http::Method;
 use futures_util::stream;
 use hallkeep_core::{
-    Actor, AppId, ApprovalId, Change, Entry, EntryFilter, EntryId, Event, GroupId, Holder, KeyId,
-    Listed, MembershipId, Mention, Named, NotAllowed, OrganizationId, Page, Permission, PlanId,
-    Proven, RequestFault, SecondStep, SignInRefusal, Through, ToldApp, decide_inside,
+    Actor, AppId, ApprovalId, Change, CodesGone, Entry, EntryFilter, EntryId, Event, GroupId,
+    Holder, KeyId, Listed, MembershipId, Mention, Named, NotAllowed, OrganizationId, Page,
+    Permission, PlanId, Proven, RequestFault, SecondStep, SignInRefusal, Thing, Through, ToldApp,
+    decide_inside,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -42,6 +43,16 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
         .lists(FILTERS),
         Route::inside(
             Method::GET,
+            "/audit-log/{entry}",
+            "get_audit_entry",
+            "Shows one entry of the audit log.",
+            Permission::ReadAuditLog,
+            Shape::of::<EntryShown>(),
+            show,
+        )
+        .more("An entry stays as long as the organization keeps its log, and never changes."),
+        Route::inside(
+            Method::GET,
             "/audit-log/export",
             "export_audit_log",
             "Gives the whole log, or all of it that the filters leave, with one entry on each line.",
@@ -54,6 +65,9 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
         .in_lines(),
     ]
 }
+
+/// What the names in its paths stand for.
+pub const NAMES: &[(&str, &str)] = &[("entry", "The entry's id, from the audit log.")];
 
 /// What the list and the export can be narrowed by.
 const FILTERS: &[Parameter] = &[
@@ -447,6 +461,9 @@ pub fn did(event: &Event) -> String {
             match why {
                 SignInRefusal::PasskeyUnknown => "the passkey is not known",
                 SignInRefusal::PasskeyFailed => "the passkey's answer was wrong",
+                SignInRefusal::PasswordWrong => "the password was wrong",
+                SignInRefusal::EmailCodeWrong => "the code from the email was wrong or had run out",
+                SignInRefusal::SecondStepWrong => "the code of the second step was wrong",
                 SignInRefusal::PersonDisabled => "their sign-in is turned off",
                 SignInRefusal::NotAMember =>
                     "they are no member of the organization whose login it was",
@@ -616,7 +633,22 @@ pub fn did(event: &Event) -> String {
         Event::SecondStepSet => "set up a second step".to_owned(),
         Event::SecondStepRemoved => "removed their second step".to_owned(),
         Event::RecoveryCodesMade => "made new recovery codes".to_owned(),
+        Event::RecoveryCodesRemoved { why } => {
+            let why = match why {
+                CodesGone::StepRemoved => "removed their second step",
+                CodesGone::Recovered => "came back by a recovery",
+                CodesGone::Joined => {
+                    "joined another organization and did not say that they are theirs"
+                }
+            };
+            format!("lost their recovery codes, because they {why}")
+        }
+        Event::SignedOutElsewhere => {
+            "was signed out on their other devices, because they joined another organization"
+                .to_owned()
+        }
         Event::RecoveryStarted { member } => format!("started a recovery for {}", member.name),
+        Event::RecoveryStopped { member } => format!("stopped the recovery of {}", member.name),
         Event::Recovered => "came back by a recovery".to_owned(),
         // 13
         Event::InvitationMade { address, role, .. } => {
@@ -633,6 +665,9 @@ pub fn did(event: &Event) -> String {
         }
         Event::AddressTakenBack { member } => {
             format!("took back that the address is {}'s", member.name)
+        }
+        Event::AddressGivenUp { address } => {
+            format!("said that {address} is not theirs any more")
         }
         Event::MailSettingsChanged { changes } => {
             format!("changed {} of the mail settings", fields(changes))
@@ -991,6 +1026,12 @@ async fn export<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         }
     });
     Ok(Answer::lines(Body::from_stream(lines)))
+}
+
+async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let id = call.id("entry", EntryId::from_uuid, Thing::Entry)?;
+    let entry = call.storage.entry(&call.by, id).await.map_err(failed)?;
+    Ok(Answer::of(&EntryShown::from(entry)))
 }
 
 async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {

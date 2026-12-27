@@ -3,10 +3,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use hallkeep_core::{
-    AppChange, At, FrontCheckChange, FrontChecks, GroupChange, GroupId, Holder, Invitations, Made,
-    Management, Mention, NewApp, NewFrontCheck, NewInvitation, NewKey, NewLink, Organizations,
-    Plans, RulesChange, Sessions, SettingsChange, SignedInBy, Spot, Wanted, WantedApp, WantedGroup,
-    decide_key,
+    AppChange, At, FrontCheckChange, FrontChecks, GroupChange, GroupId, Holder, Invitations, JobId,
+    Made, Management, Means, Mention, NewApp, NewFrontCheck, NewInvitation, NewJob, NewKey,
+    NewLink, Organizations, Plans, RulesChange, Sessions, SettingsChange, SignedInBy, Spot,
+    StartedBy, Wanted, WantedApp, WantedGroup, Whose, Work, decide_key,
 };
 use tokio::task::JoinSet;
 use tokio::time::timeout;
@@ -1030,6 +1030,146 @@ async fn whoever_an_agent_works_for_answers_as_anyone_with_their_role() {
     assert_eq!(no.state, ApprovalState::Refused);
 }
 
+/// Refusal: a recovery that someone begins for themselves by an agent. It stands in for their second step,
+/// because somebody else says who they are. So neither whoever made the key says so of themselves, nor
+/// whoever says yes.
+#[tokio::test]
+async fn nobody_says_yes_to_their_own_recovery() {
+    let fixture = Fixture::create().await;
+    let (store, database, a) = (&fixture.store, &fixture.database, &fixture.a);
+    let operator = Acting::operator(a.organization);
+    let admin = inside(store, a, &a.admin).await;
+    let whom = a.admin.membership;
+    let id = JobId::new();
+    let started = StartedBy {
+        organization: a.organization,
+        membership: whom,
+    };
+    let job = NewJob {
+        id,
+        whose: Whose::Nobody,
+        app: None,
+        key: id.to_string(),
+        work: Work::SendRecovery {
+            started: Some(started),
+        },
+        sealed: None,
+    };
+    let own = Err(Error::from(NotAllowed::OwnRecovery));
+
+    // Whoever made the key that asks. It is refused at once, and nobody is asked.
+    let mine = key_for("mine", Role::Admin, 1);
+    fixture.agents_need_no_approval().await;
+    store.add_key(&admin, &mine, None, now()).await.unwrap();
+    database
+        .run("UPDATE organizations SET agents_need_approval = true")
+        .await;
+    let mine = with(store, 1).await;
+    assert_eq!(store.start_recovery(&mine, whom, &job, now()).await, own);
+
+    // Whoever says yes to an agent that somebody else gave a key.
+    let theirs = key_for("theirs", Role::Admin, 2);
+    store
+        .add_key(&operator, &theirs, None, now())
+        .await
+        .unwrap();
+    let agent = with(store, 2).await;
+    let asked = waits(store.start_recovery(&agent, whom, &job, now()).await);
+    let ask = async |asked: &Asked| {
+        let approval = store.ask(&agent, &to_ask(asked.clone()), now()).await;
+        approval.unwrap().id
+    };
+    let answers = async |approval: ApprovalId, by: &Acting| {
+        let yes = store.with_yes(Yes {
+            approval,
+            by: by.clone(),
+            seen: asked.seen.clone(),
+        });
+        yes.start_recovery(&agent, whom, &job, now()).await
+    };
+    let approval = ask(&asked).await;
+    assert_eq!(store.may_allow(&admin, approval).await, own);
+    assert_eq!(answers(approval, &admin).await, own);
+    // The change says so by itself, whatever was kept of it.
+    let silent = ask(&Asked {
+        events: Vec::new(),
+        ..asked.clone()
+    })
+    .await;
+    assert_eq!(store.may_allow(&admin, silent).await, Ok(()));
+    assert_eq!(answers(silent, &admin).await, own);
+    let sent = "SELECT count(*) FROM jobs WHERE kind = 'send_recovery'";
+    assert_eq!(database.value(sent).await, "0");
+
+    // It waits still, for somebody else.
+    store
+        .give_role(&operator, a.member.membership, Role::Admin)
+        .await
+        .unwrap();
+    let other = inside(store, a, &a.member).await;
+    assert_eq!(store.may_allow(&other, approval).await, Ok(()));
+    assert_eq!(answers(approval, &other).await, Ok(()));
+    assert_eq!(database.value(sent).await, "1");
+}
+
+/// Where Postgres last counted few, it goes through what it has found once for each person, and through all of
+/// it each time.
+#[tokio::test]
+async fn how_many_people_came_is_read_once_for_all_of_them() {
+    const PEOPLE: usize = 300;
+    let mut fixture = Fixture::create().await;
+    let (own, admin) = (fixture.a.organization, fixture.a.admin.membership);
+    let joined = format!(
+        "SET session_replication_role = replica;
+        CREATE TABLE public.many AS SELECT n, gen_random_uuid() AS member, gen_random_uuid() AS person,
+            gen_random_uuid() AS invitation FROM generate_series(1, {PEOPLE}) n;
+        INSERT INTO people (id, name) SELECT person, 'Many' FROM public.many;
+        INSERT INTO memberships (id, organization_id, person_id, name, address)
+            SELECT member, '{own}', person, 'Many ' || n, 'many' || n || '@example.com' FROM public.many;
+        INSERT INTO audit_log (id, organization_id, at, actor, actor_id, actor_name, kind, details)
+            SELECT gen_random_uuid(), '{own}', now() - interval '2 days', 'person', '{admin}', 'Robin',
+                'invitation_made', jsonb_build_object('invitation', invitation) FROM public.many;
+        INSERT INTO audit_log (id, organization_id, at, actor, kind, details)
+            SELECT gen_random_uuid(), '{own}', now() - interval '1 day', 'system', 'invitation_accepted',
+                jsonb_build_object('invitation', invitation,
+                    'member', jsonb_build_object('id', member, 'name', 'Many')) FROM public.many"
+    );
+    fixture.database.run(joined).await;
+    let ids: Vec<Uuid> = sqlx::query_scalar("SELECT member FROM public.many")
+        .fetch_all(&mut fixture.database.superuser().await)
+        .await
+        .unwrap();
+    for (rows, pages, of_indexes) in [(0, 0, 2), (0, 500, 200), (1000, 500, 200)] {
+        fixture.count_as(rows, pages, of_indexes).await;
+        let before = fixture.all_read().await;
+        let by = Acting::operator(own);
+        let ids = &ids;
+        let known = fixture.store.read(&by, |mut tx| async move {
+            let one = |id: &Uuid| Known {
+                id: *id,
+                kind: KnownKind::Person,
+                name: String::new(),
+                before: Vec::new(),
+                at: Vec::new(),
+                was_at: Vec::new(),
+                people: None,
+                came: None,
+            };
+            let mut known: Vec<Known> = ids.iter().map(one).collect();
+            tx.how_they_came(&mut known).await?;
+            Ok((tx, known))
+        });
+        let known = known.await.unwrap();
+        let by_robin = |known: &Known| {
+            let invited = known.came.as_ref().and_then(|came| came.invited.as_ref());
+            invited.is_some_and(|invited| invited.by.as_deref() == Some("Robin"))
+        };
+        assert!(known.iter().all(by_robin), "{:?}", known[0]);
+        let read = fixture.all_read().await - before;
+        assert!(read < 20 * PEOPLE, "{rows} rows on {pages} pages: {read}");
+    }
+}
+
 /// Refusal R26. Of many who say yes at once, one makes the change, and it is made once.
 #[tokio::test]
 async fn a_yes_that_is_said_many_times_at_once_counts_once() {
@@ -1906,12 +2046,15 @@ async fn all_keys_of_a_person_or_an_organization_end_in_one_step() {
         let acting = decide_key(store, [number; 32], now).await.unwrap();
         acting.map_err(|refused| refused.to_string())
     };
-    // The admin's, one made with it, and one made with that.
+    // The admin's, one made with it, and one made with that. The first agent has another key, from
+    // someone else, and what it makes with that is not the admin's.
     let first = make(&admin, "one", 101).await;
     let second = make(&with(101).await.unwrap(), "two", 102).await;
     store.end_key(&owner, first, now).await.unwrap();
     let third = make(&with(102).await.unwrap(), "three", 103).await;
     let another = make(&owner, "four", 104).await;
+    make(&owner, "one", 105).await;
+    make(&with(105).await.unwrap(), "five", 106).await;
 
     let nobody = store.end_keys(&owner, KeysOf::Person(MembershipId::new()), now);
     assert!(nobody.await.is_err());
@@ -1919,6 +2062,7 @@ async fn all_keys_of_a_person_or_an_organization_end_in_one_step() {
     let ended = store.end_keys(&owner, theirs, now).await;
     assert_eq!(ended, Ok(vec![second, third]));
     assert!(with(102).await.is_err() && with(103).await.is_err());
+    assert!(with(105).await.is_ok() && with(106).await.is_ok());
     assert_eq!(store.end_keys(&owner, theirs, now).await, Ok(vec![]));
 
     // Nothing ends when one is above whoever asks.
@@ -1935,7 +2079,7 @@ async fn all_keys_of_a_person_or_an_organization_end_in_one_step() {
         .end_keys(&by, KeysOf::Organization, now)
         .await
         .unwrap();
-    assert!(ended.contains(&another) && ended.len() == 2, "{ended:?}");
+    assert!(ended.contains(&another) && ended.len() == 4, "{ended:?}");
     assert!(with(104).await.is_err());
     let refused = store.end_keys(&by, KeysOf::Organization, now).await;
     assert_eq!(refused, Err(Error::NotAllowed(NotAllowed::Permission)));
@@ -1945,7 +2089,7 @@ async fn all_keys_of_a_person_or_an_organization_end_in_one_step() {
     assert_eq!(working(a.organization).await, "0");
     assert_eq!(working(b.organization).await, "1");
     let noted = "SELECT count(*) FROM audit_log WHERE kind = 'key_ended'";
-    assert_eq!(fixture.database.value(noted).await, "5");
+    assert_eq!(fixture.database.value(noted).await, "7");
 }
 
 /// Whoever has stolen a key makes others with it, and more with those, while an owner ends them all.

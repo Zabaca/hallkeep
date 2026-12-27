@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
 import { addPeople, ask, beside, northwind, pictures, title } from "./console.ts";
 import { type Device, expect, type Hallkeep, setUp, test } from "./hallkeep.ts";
 
@@ -148,11 +148,14 @@ test.describe("two people change one app", () => {
   const save = (page: Page) => page.getByRole("button", { name: "Save", exact: true });
   const both = (page: Page) => page.getByText("Someone changed this while you were at it");
   const tick = (page: Page) => page.getByRole("checkbox", { name: /Groups and roles/ });
+  /** An app's settings are under Advanced, which is closed. */
+  const advanced = (page: Page) => page.getByText("Advanced", { exact: true }).click();
 
   const opened = async (hallkeep: Hallkeep, page: Page, _device: Device) => {
     const { apps, home } = await northwind(hallkeep, page);
     const path = `/apps/${apps.get("wiki")}`;
     await page.goto(`${home}?open=app.${apps.get("wiki")}`);
+    await advanced(page);
     const now = () =>
       ask<{ title: string; version: string; oidc: { groups_in_id_token: boolean } }>(
         page,
@@ -306,7 +309,9 @@ test.describe("two people change one app", () => {
     const line = await page.locator(".offline-banner").boundingBox();
     const under = (line?.y ?? 0) + (line?.height ?? 0);
     await save(page).focus();
-    for (const before of [tick(page), field(page)]) {
+    const last = page.getByLabel("Where it is told that someone signed out");
+    const another = page.getByRole("button", { name: "Add another" }).last();
+    for (const before of [last, another]) {
       await page.keyboard.press("Shift+Tab");
       await expect(before).toBeFocused();
       const top = () => before.evaluate((it) => it.getBoundingClientRect().top);
@@ -379,6 +384,7 @@ test.describe("two people change one app", () => {
       await route.fulfill({ response: answer, json: app });
     });
     await page.reload();
+    await advanced(page);
     await expect(page.getByText("One more setting is set that has no place here")).toContainText(
       "oidc.later",
     );
@@ -650,6 +656,56 @@ test("a server that is away, and one that was updated", async ({
   await page.unroute("**/_assets/AddGroup*");
   await page.getByRole("button", { name: "Load the page again" }).click();
   await expect(page.getByLabel("What people call it")).toBeVisible();
+});
+
+// Firefox and Safari drop what is loading as soon as somebody goes elsewhere, and Chromium when the
+// network changes just then.
+test("whoever leaves while a screen loads gets where they were going", async ({
+  hallkeep,
+  device: _,
+  page,
+  complaints,
+}) => {
+  await setUp(hallkeep, page);
+  await page.clock.install();
+  const part = "**/_assets/Groups-*.js";
+  const apps = `${hallkeep.address}/apps`;
+  const held = new Map<string, Route>();
+  for (const what of [part, apps]) await page.route(what, (route) => void held.set(what, route));
+  const isHeld = (what: string) => expect.poll(() => held.has(what)).toBe(true);
+  const leaves = async () => {
+    await page.getByRole("button", { name: "Robin Vega" }).click();
+    // It waits for the page that it leads to.
+    await page.getByRole("menuitem", { name: "My apps, and signing out" }).click();
+  };
+  const loads: string[] = [];
+  const loses = async () => {
+    const lost = page.waitForEvent("requestfailed", (one) => one.url().includes("/_assets/Groups-"));
+    await held.get(part)?.abort();
+    await lost;
+  };
+
+  await page.goto(`${hallkeep.address}/console`);
+  page.on("request", (one) => {
+    if (one.isNavigationRequest()) loads.push(new URL(one.url()).pathname);
+  });
+  await page.getByRole("link", { name: "Groups", exact: true }).click();
+  await isHeld(part);
+  const left = leaves();
+  await isHeld(apps);
+  await loses();
+  // Nothing comes of it, so they stay, are told, and can go on.
+  await held.get(apps)?.fulfill({ status: 204 });
+  await left;
+  await page.clock.runFor(15_000);
+  await expect(page.getByRole("button", { name: "Load the page again" })).toBeVisible();
+  expect(complaints.splice(0).join()).toContain("A part of the console did not arrive");
+  expect(loads).toEqual(["/apps"]);
+
+  await page.unroute(apps);
+  await page.getByRole("button", { name: "Robin Vega" }).click();
+  await page.getByRole("menuitem", { name: "My apps, and signing out" }).click();
+  await expect(page).toHaveURL(apps);
 });
 
 test("going back and forth with the browser, and with the keyboard", async ({

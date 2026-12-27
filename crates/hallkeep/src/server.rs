@@ -77,6 +77,7 @@ pub fn router(
     post: Arc<dyn Postbox>,
     limits: Limits,
 ) -> Router {
+    let store = &store.with_mail(post.has_server());
     let health = Router::new()
         .route("/healthz", get(async || health(StatusCode::OK, "ok\n")))
         .route("/readyz", get(ready))

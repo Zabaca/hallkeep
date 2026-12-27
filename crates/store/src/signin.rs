@@ -4,9 +4,9 @@
 use std::collections::HashMap;
 
 use hallkeep_core::{
-    Actor, AppId, Event, FullySignedIn, Home, Installation, IssuerId, LINK_LASTS, MembershipId,
-    Mention, Named, NewInstallation, NewPasskey, OrganizationId, PersonId, Refused, Role, RoleId,
-    Session, SignInRefusal, SignIns,
+    Actor, AppId, Event, FullySignedIn, Home, Installation, IssuerId, LINK_LASTS, MeansVersion,
+    MembershipId, Mention, Named, NewInstallation, NewPasskey, OrganizationId, Outage, PersonId,
+    Refused, Role, RoleId, Session, SignInRefusal, SignIns, Storage, Takes,
 };
 use sqlx::Row;
 use time::OffsetDateTime;
@@ -114,66 +114,25 @@ impl SignIns for Store {
         .await
     }
 
-    async fn recovering(
-        &self,
-        link: [u8; 32],
-        now: OffsetDateTime,
-    ) -> Result<Option<(PersonId, String)>> {
-        self.system(System::FindPerson, |mut tx| async move {
-            let person: Option<Uuid> = sqlx::query_scalar(
-                "SELECT person_id FROM recovery_links
-                WHERE token_hash = $1 AND used_at IS NULL AND expires_at > $2",
-            )
-            .bind(link.as_slice())
-            .bind(now)
-            .fetch_optional(tx.connection())
-            .await?;
-            // Without a link there is no person either, and none has the id zero.
-            let person = PersonId::from_uuid(person.unwrap_or_default());
-            let mut tx = tx.as_person(person).await?;
-            let name = tx.name_of_owner().await?;
-            Ok((tx, name.map(|name| (person, name))))
-        })
-        .await
-    }
-
-    async fn recover(
-        &self,
-        link: [u8; 32],
-        person: PersonId,
-        passkey: &NewPasskey,
-        now: OffsetDateTime,
-    ) -> Result<bool> {
-        self.as_person(person, |mut tx| async move {
-            if tx.name_of_owner().await?.is_none() || !tx.use_recovery_link(&link, now).await? {
-                return Ok((tx, false));
-            }
-            let domain: String = sqlx::query_scalar("SELECT passkey_domain FROM issuers")
-                .fetch_one(tx.connection())
-                .await?;
-            tx.add_passkey(&domain, passkey, now).await?;
-            Ok((tx, true))
-        })
-        .await
-    }
-
     async fn passkey(
         &self,
         person: PersonId,
         domain: &str,
         credential_id: &[u8],
-    ) -> Result<Option<String>> {
+    ) -> Result<Option<(String, MeansVersion)>> {
         self.as_person(person, |mut tx| async move {
-            let passkey = sqlx::query_scalar(
-                "SELECT credential::text FROM passkeys
-                WHERE person_id = $1 AND passkey_domain = $2 AND credential_id = $3",
+            let passkey: Option<(String, i64)> = sqlx::query_as(
+                "SELECT k.credential::text, p.means_version
+                FROM passkeys k JOIN people p ON p.id = k.person_id
+                WHERE k.person_id = $1 AND k.passkey_domain = $2 AND k.credential_id = $3",
             )
             .bind(tx.person())
             .bind(domain)
             .bind(credential_id)
             .fetch_optional(tx.connection())
             .await?;
-            Ok((tx, passkey))
+            let found = |(passkey, version)| (passkey, MeansVersion::from_i64(version));
+            Ok((tx, passkey.map(found)))
         })
         .await
     }
@@ -199,16 +158,18 @@ impl SignIns for Store {
         domain: &str,
         passkey: &NewPasskey,
         now: OffsetDateTime,
-    ) -> Result<bool> {
+    ) -> Result<Option<MeansVersion>> {
         self.as_person(by.person(), |mut tx| async move {
             // Whoever ends the session or disables the person waits, and those who did are seen here.
             let open = still_open(by.person(), by.session());
             let still = tx.hold_enabled().await?
                 && open.fetch_optional(tx.connection()).await? == Some(true);
-            if still {
-                tx.add_passkey(domain, passkey, now).await?;
+            if !still {
+                return Ok((tx, None));
             }
-            Ok((tx, still))
+            tx.add_passkey(domain, passkey, now).await?;
+            let version = tx.means_version().await?;
+            Ok((tx, Some(version)))
         })
         .await
     }
@@ -313,6 +274,11 @@ impl SignIns for Store {
 
 /// What goes when its time is over, a thousand at a time where there can be many. What hangs on others
 /// is before them.
+///
+/// What is found first is an array and no `IN`, for the reason that `remove` in `waiting` has. And what
+/// is asked of each row says after `WHERE` only by what it is found, and all else in `bool_or`. By an old
+/// count any other index would seem as good, such as that of when something is over, and a join of all
+/// with all as good as a question for each.
 const EXPIRED: [&str; 23] = [
     "DELETE FROM setup_links WHERE expires_at < now()",
     "DELETE FROM recovery_links WHERE expires_at < now()",
@@ -338,43 +304,42 @@ const EXPIRED: [&str; 23] = [
     "DELETE FROM approvals WHERE expires_at < now() - interval '7 days'",
     "DELETE FROM access_lost WHERE expires_at < now()",
     // 11
-    "DELETE FROM jobs WHERE id IN (
-        SELECT id FROM jobs WHERE done_at < now() - interval '30 days' LIMIT 1000)",
+    "DELETE FROM jobs WHERE id = ANY (ARRAY(
+        SELECT id FROM jobs WHERE done_at < now() - interval '30 days' LIMIT 1000))",
     // What waited for the app was told or given up long ago.
     "DELETE FROM removed_apps WHERE removed_at < now() - interval '30 days'",
-    "DELETE FROM refresh_tokens WHERE hash IN (
-        SELECT hash FROM refresh_tokens WHERE expires_at < now() ORDER BY expires_at LIMIT 1000)",
+    "DELETE FROM refresh_tokens WHERE hash = ANY (ARRAY(
+        SELECT hash FROM refresh_tokens WHERE expires_at < now() ORDER BY expires_at LIMIT 1000))",
     // Sign-ins to apps, with all that hangs on them. A day after the end nobody asks about one.
-    "DELETE FROM app_sessions WHERE id IN (
+    "DELETE FROM app_sessions WHERE id = ANY (ARRAY(
         SELECT id FROM app_sessions WHERE ended_at < now() - interval '1 day'
-        ORDER BY ended_at LIMIT 1000)",
+        ORDER BY ended_at LIMIT 1000))",
     // The app never fetched what the code was for, so it knows of no sign-in.
-    "DELETE FROM app_sessions WHERE id IN (
+    "DELETE FROM app_sessions WHERE id = ANY (ARRAY(
         SELECT app_session_id FROM auth_codes
         WHERE used_at IS NULL AND expires_at < now() - interval '1 hour'
-        ORDER BY expires_at LIMIT 1000)",
+        ORDER BY expires_at LIMIT 1000))",
     // Nobody ended these. Without the session no sign-out reaches them, and without a token the app
     // has nothing of us that works.
-    "DELETE FROM app_sessions WHERE id IN (
+    "DELETE FROM app_sessions WHERE id = ANY (ARRAY(
         SELECT s.id FROM app_sessions s
         WHERE s.ended_at IS NULL AND s.created_at < now() - interval '30 days'
-            AND (s.session_id IS NULL OR EXISTS (
-                SELECT FROM sessions o WHERE o.id = s.session_id AND o.expires_at < now()))
-            AND NOT EXISTS (
-                SELECT FROM refresh_tokens t WHERE t.app_session_id = s.id
-                    AND t.used_at IS NULL AND t.revoked_at IS NULL AND t.expires_at > now())
-            AND NOT EXISTS (SELECT FROM front_sessions f WHERE f.app_session_id = s.id)
-        ORDER BY s.created_at LIMIT 1000)",
+            AND (s.session_id IS NULL OR (
+                SELECT bool_or(o.expires_at < now()) FROM sessions o WHERE o.id = s.session_id))
+            AND (SELECT bool_or(t.used_at IS NULL AND t.revoked_at IS NULL AND t.expires_at > now())
+                FROM refresh_tokens t WHERE t.app_session_id = s.id) IS NOT TRUE
+            AND (SELECT count(*) FROM front_sessions f WHERE f.app_session_id = s.id) = 0
+        ORDER BY s.created_at LIMIT 1000))",
     // Its policy says when nothing that came of one can still be in use. One that was never used goes
     // with its sign-in, because it is how that is known.
-    "DELETE FROM auth_codes WHERE hash IN (
+    "DELETE FROM auth_codes WHERE hash = ANY (ARRAY(
         SELECT hash FROM auth_codes WHERE used_at IS NOT NULL AND expires_at < now()
-        ORDER BY expires_at LIMIT 1000)",
+        ORDER BY expires_at LIMIT 1000))",
     // Its policy keeps those that a sign-in still hangs on.
-    "DELETE FROM sessions WHERE id IN (
-        SELECT o.id FROM sessions o WHERE o.expires_at < now() AND NOT EXISTS (
-            SELECT FROM app_sessions s WHERE s.session_id = o.id AND s.ended_at IS NULL)
-        ORDER BY o.expires_at LIMIT 1000)",
+    "DELETE FROM sessions WHERE id = ANY (ARRAY(
+        SELECT o.id FROM sessions o WHERE o.expires_at < now() AND (
+            SELECT bool_or(s.ended_at IS NULL) FROM app_sessions s WHERE s.session_id = o.id) IS NOT TRUE
+        ORDER BY o.expires_at LIMIT 1000))",
 ];
 
 /// What is done at the machine itself, and by the program on its own.
@@ -447,28 +412,56 @@ impl Store {
     }
 
     /// Removes links, passkey steps, requests, codes, sessions, sign-ins to apps and what was created
-    /// once, when their time is over, and says how many.
+    /// once, when their time is over, and says how many. Where one of them cannot be
+    /// removed the others still are, and what was wrong first is said at the end.
     pub async fn remove_expired(&self) -> Result<u64> {
         // 10b. What is over goes also when this fails.
-        let noted = self.note_refused().await;
+        let mut failed = self.note_refused().await.err();
         let mut removed = 0;
         for sql in EXPIRED {
-            // Each time in a transaction of its own, so that nobody waits for long behind it. What is
-            // more than a hundred of them goes the next time.
-            for _ in 0..100 {
-                let portion = self.system(System::Upkeep, |mut tx| async move {
-                    let gone = sqlx::query(sql).execute(tx.connection()).await?;
-                    Ok((tx, gone.rows_affected()))
-                });
-                let portion = portion.await?;
-                removed += portion;
-                if portion != 1000 {
-                    break;
+            match self.remove_all(sql, &mut removed).await {
+                Ok(()) => {}
+                // Without a database each of the others would only wait as well.
+                Err(error) if matches!(Self::outage(&error), Some(Outage::Away)) => {
+                    return Err(failed.unwrap_or(error));
+                }
+                Err(error) => {
+                    let what = sql.split_whitespace().nth(2);
+                    tracing::warn!(
+                        code = error.code(),
+                        what,
+                        "Not all that is over was removed."
+                    );
+                    failed.get_or_insert(error);
                 }
             }
         }
-        removed += self.remove_kept_hosts().await?;
-        noted.map(|()| removed)
+        match self.remove_kept_hosts().await {
+            Ok(hosts) => removed += hosts,
+            Err(error) => _ = failed.get_or_insert(error),
+        }
+        failed.map_or(Ok(removed), Err)
+    }
+
+    /// Each time in a transaction of its own, so that nobody waits for long behind it. What is more than
+    /// a hundred of them goes the next time.
+    async fn remove_all(&self, sql: &'static str, removed: &mut u64) -> Result<()> {
+        for _ in 0..100 {
+            let portion = self.system(System::Upkeep, |mut tx| async move {
+                // Where Postgres expects much, it compiles a statement first, which takes longer than doing it.
+                sqlx::query("SELECT set_config('jit', 'off', true)")
+                    .execute(tx.connection())
+                    .await?;
+                let gone = sqlx::query(sql).execute(tx.connection()).await?;
+                Ok((tx, gone.rows_affected()))
+            });
+            let portion = portion.await?;
+            *removed += portion;
+            if portion != 1000 {
+                break;
+            }
+        }
+        Ok(())
     }
 
     /// 15b. Whoever runs the installation kept these for somebody, and has to hear that nobody took them.
@@ -526,20 +519,28 @@ struct FoundOwner {
 
 impl Tx<System> {
     async fn installation(&mut self) -> Result<Option<Installation>> {
-        let row: Option<(String, String, Option<String>)> = sqlx::query_as(
+        // An organization that says nothing of its methods takes the usual ones (`Rules`).
+        let row: Option<(String, String, Option<String>, bool, bool)> = sqlx::query_as(
             "SELECT origin, passkey_domain, (
-                SELECT min(title::text) FROM organizations HAVING count(*) = 1)
+                    SELECT min(title::text) FROM organizations HAVING count(*) = 1),
+                EXISTS (SELECT FROM organizations
+                    WHERE coalesce(rules -> 'methods' ? 'password', true)),
+                EXISTS (SELECT FROM organizations WHERE rules -> 'methods' ? 'email_code')
             FROM issuers ORDER BY id LIMIT 1",
         )
         .fetch_optional(self.connection())
         .await?;
-        Ok(
-            row.map(|(issuer, passkey_domain, organization)| Installation {
+        Ok(row.map(
+            |(issuer, passkey_domain, organization, password, email_code)| Installation {
                 issuer,
                 passkey_domain,
                 organization,
-            }),
-        )
+                takes: Takes {
+                    password,
+                    email_code,
+                },
+            },
+        ))
     }
 
     async fn use_setup_link(&mut self, link: &[u8; 32], now: OffsetDateTime) -> Result<bool> {
@@ -714,7 +715,7 @@ impl Tx<AsPerson> {
     }
 
     /// The person's name, if they are an owner now and not disabled.
-    async fn name_of_owner(&mut self) -> Result<Option<String>> {
+    pub(crate) async fn name_of_owner(&mut self) -> Result<Option<String>> {
         let name = sqlx::query_scalar(
             "SELECT p.name::text FROM people p
             WHERE p.id = $1 AND p.disabled_at IS NULL AND EXISTS (
@@ -733,7 +734,11 @@ impl Tx<AsPerson> {
 
     /// Uses a link up, and with it every other one of the person's. Of two used at once, the second
     /// waits for the first and then finds none left to use.
-    async fn use_recovery_link(&mut self, link: &[u8; 32], now: OffsetDateTime) -> Result<bool> {
+    pub(crate) async fn use_recovery_link(
+        &mut self,
+        link: &[u8; 32],
+        now: OffsetDateTime,
+    ) -> Result<bool> {
         let used = sqlx::query(
             "UPDATE recovery_links SET used_at = $3
             WHERE person_id = $1 AND used_at IS NULL AND EXISTS (
@@ -771,8 +776,8 @@ pub(crate) fn short_name(title: &str) -> String {
 #[cfg(test)]
 mod tests {
     use hallkeep_core::{
-        HomePlace, Place, ProofRow, Proven, Reason, SessionId, SignedInBy, Waiting,
-        decide_fully_signed_in,
+        HomePlace, Means, NewMeans, Place, ProofRow, Proven, Reason, RecoverWith, SessionId,
+        SignedInBy, Waiting, decide_fully_signed_in,
     };
     use tokio::task::JoinSet;
 
@@ -793,6 +798,36 @@ mod tests {
             credential: r#"{"counter": 1}"#.to_owned(),
             name: "Laptop".to_owned(),
         }
+    }
+
+    /// Whom a link is for, by its name, in a browser that has shown nothing.
+    async fn recovering(
+        store: &Store,
+        link: [u8; 32],
+        at: OffsetDateTime,
+    ) -> Result<Option<(PersonId, String)>> {
+        let found = store.recovering(link, BROWSER, at).await?;
+        Ok(found.map(|found| (found.person, found.name)))
+    }
+
+    /// What they had goes on working.
+    async fn recover(
+        store: &Store,
+        link: [u8; 32],
+        person: PersonId,
+        passkey: &NewPasskey,
+        at: OffsetDateTime,
+    ) -> Result<bool> {
+        let recovery = RecoverWith {
+            link,
+            browser: BROWSER,
+            person,
+            means: NewMeans::Passkey(passkey.clone()),
+            keeps_old: true,
+            letter: None,
+        };
+        let done = store.recover(&recovery, at).await;
+        done.map(|done| done.is_some())
     }
 
     fn installation() -> NewInstallation {
@@ -847,7 +882,11 @@ mod tests {
         };
         assert_eq!((home.name, home.places), (new.name, vec![place]));
         let found = store.passkey(new.person, &new.passkey_domain, &[1; 16]);
-        assert_eq!(found.await.unwrap(), Some(new.passkey.credential));
+        let found = found.await.unwrap();
+        assert_eq!(
+            found,
+            Some((new.passkey.credential, MeansVersion::default()))
+        );
 
         let name = "SELECT name FROM organizations";
         assert_eq!(database.value(name).await, "northwind-dental-co");
@@ -1015,26 +1054,26 @@ mod tests {
 
         let person = fixture.shared;
         let found = Some((person, "shared".to_owned()));
-        assert_eq!(store.recovering(LINK, made).await, Ok(found));
+        assert_eq!(recovering(store, LINK, made).await, Ok(found));
         let late = made + LINK_LASTS;
-        assert_eq!(store.recovering(LINK, late).await, Ok(None));
-        assert_eq!(store.recovering([9; 32], made).await, Ok(None));
+        assert_eq!(recovering(store, LINK, late).await, Ok(None));
+        assert_eq!(recovering(store, [9; 32], made).await, Ok(None));
         for (link, whose, at) in [
             (LINK, person, late),
             ([9; 32], person, made),
             (LINK, a.admin.person, made),
         ] {
-            let done = store.recover(link, whose, &passkey(2), at).await;
+            let done = recover(store, link, whose, &passkey(2), at).await;
             assert_eq!(done, Ok(false));
         }
         let mut tries = JoinSet::new();
         for at in 0..20 {
             let store = store.clone();
-            tries.spawn(async move { store.recover(LINK, person, &passkey(at), made).await });
+            tries.spawn(async move { recover(&store, LINK, person, &passkey(at), made).await });
         }
         let won = tries.join_all().await;
         assert_eq!(won.iter().filter(|done| **done == Ok(true)).count(), 1);
-        assert_eq!(store.recovering(LINK, made).await, Ok(None));
+        assert_eq!(recovering(store, LINK, made).await, Ok(None));
         let ids = store.passkey_ids(person, "login.example.com").await;
         assert_eq!(ids.unwrap().len(), 2);
     }
@@ -1058,16 +1097,17 @@ mod tests {
         // One that does not work ends nothing.
         let late = now() + LINK_LASTS;
         for (link, at) in [([99; 32], now()), ([0; 32], late), (elsewhere, now())] {
-            let done = store.recover(link, fixture.shared, &passkey(50), at).await;
+            let done = recover(store, link, fixture.shared, &passkey(50), at).await;
             assert_eq!(done, Ok(false));
         }
-        let works = async |link| store.recovering(link, now()).await.unwrap().is_some();
+        let works = async |link| recovering(store, link, now()).await.unwrap().is_some();
         assert!(works([0; 32]).await && works([1; 32]).await);
 
         let mut tries = JoinSet::new();
         for at in 0..20 {
             let (store, person) = (store.clone(), fixture.shared);
-            tries.spawn(async move { store.recover([at; 32], person, &passkey(at), now()).await });
+            tries
+                .spawn(async move { recover(&store, [at; 32], person, &passkey(at), now()).await });
         }
         let won = tries.join_all().await;
         assert_eq!(won.iter().filter(|done| **done == Ok(true)).count(), 1);
@@ -1090,16 +1130,14 @@ mod tests {
             let fixture = Fixture::create().await;
             let (store, a) = (&fixture.store, &fixture.a);
             own(&fixture, a.organization, own_membership(&fixture)).await;
-            store
-                .add_recovery_link(None, None, LINK, now())
-                .await
-                .unwrap();
-            assert!(store.recovering(LINK, now()).await.unwrap().is_some());
+            let made = store.add_recovery_link(None, None, LINK, now()).await;
+            assert!(matches!(made, Ok(Recovery::Made(_))));
+            assert!(recovering(store, LINK, now()).await.unwrap().is_some());
             let id = own_membership(&fixture).to_string();
             fixture.database.run(change.replace("{}", &id)).await;
-            assert_eq!(store.recovering(LINK, now()).await, Ok(None), "{change}");
+            assert_eq!(recovering(store, LINK, now()).await, Ok(None), "{change}");
             let key = passkey(2);
-            let done = store.recover(LINK, a.member.person, &key, now()).await;
+            let done = recover(store, LINK, a.member.person, &key, now()).await;
             assert_eq!(done, Ok(false), "{change}");
             let none = store.add_recovery_link(None, None, [6; 32], now()).await;
             assert_eq!(none, Ok(Recovery::Which(vec![])), "{change}");
@@ -1123,12 +1161,12 @@ mod tests {
             let names: Vec<_> = owners.iter().map(|owner| owner.name.as_str()).collect();
             assert_eq!(names, ["member", "shared"]);
         }
-        assert_eq!(store.recovering(LINK, now()).await, Ok(None));
+        assert_eq!(recovering(store, LINK, now()).await, Ok(None));
         let made = store
             .add_recovery_link(Some("Member@Example.com"), None, LINK, now())
             .await;
         assert!(matches!(made, Ok(Recovery::Made(owner)) if owner.name == "member"));
-        let (person, _) = store.recovering(LINK, now()).await.unwrap().unwrap();
+        let (person, _) = recovering(store, LINK, now()).await.unwrap().unwrap();
         assert_eq!(person, a.member.person);
     }
 
@@ -1143,7 +1181,7 @@ mod tests {
         let domain = "login.example.com";
         let by = full(store, &fixture.a.member).await;
         let added = store.add_passkey(&by, domain, &passkey(1), now()).await;
-        assert_eq!(added, Ok(true));
+        assert_eq!(added, Ok(Some(MeansVersion::default())));
         let find = async |person, domain, id: u8| {
             let found = store.passkey(person, domain, &[id; 16]).await;
             found.unwrap().is_some()
@@ -1166,7 +1204,7 @@ mod tests {
         let by = full(store, &fixture.a.member).await;
         let domain = "login.example.com";
         let added = store.add_passkey(&by, domain, &passkey(1), now()).await;
-        assert_eq!(added, Ok(true));
+        assert_eq!(added, Ok(Some(MeansVersion::default())));
         let (one, two) = (r#"{"counter": 1}"#, r#"{"counter": 2}"#);
         let used = async |person, was, becomes| {
             let used = store.passkey_used(person, &[1; 16], was, becomes, now());
@@ -1281,7 +1319,7 @@ mod tests {
             fixture.database.run(&change).await;
             let domain = "login.example.com";
             let added = store.add_passkey(&by, domain, &passkey(1), now()).await;
-            assert_eq!(added, Ok(false), "{change}");
+            assert_eq!(added, Ok(None), "{change}");
             let have = store.passkey_ids(me.person, domain).await.unwrap();
             assert!(!have.contains(&passkey(1).credential_id), "{change}");
         }
@@ -1347,5 +1385,140 @@ mod tests {
         assert_eq!(store.is_set_up().await, Ok(true));
         fixture.database.run("TRUNCATE issuers CASCADE").await;
         assert_eq!(store.is_set_up().await, Ok(false));
+    }
+
+    /// Postgres can have counted when there was nothing. Upkeep then reads what is over a few times, and
+    /// not once more for each row.
+    #[tokio::test]
+    async fn upkeep_reads_no_table_again_and_again_whatever_postgres_counted() {
+        const MANY: u32 = 1_500;
+        for (pages, of_indexes) in [(0, 2), (500, 200)] {
+            let mut fixture = Fixture::create().await;
+            fixture.fill_all(MANY).await;
+            // All of it was over long ago.
+            for one in [
+                "setup_links SET expires_at",
+                "recovery_links SET expires_at",
+                "passkey_steps SET expires_at",
+                "pending_requests SET expires_at",
+                "tries SET kept_until",
+                "front_sessions SET expires_at",
+                "plans SET expires_at",
+                "approvals SET expires_at",
+                "jobs SET done_at",
+                "removed_apps SET removed_at",
+                "refresh_tokens SET expires_at",
+                "auth_codes SET expires_at",
+                "sessions SET expires_at",
+                "app_sessions SET ended_at",
+            ] {
+                let over = format!("UPDATE {one} = now() - interval '60 days'");
+                let over = format!("SET session_replication_role = replica; {over}");
+                fixture.database.run(over).await;
+            }
+            fixture.count_as(0, pages, of_indexes).await;
+            let before = fixture.all_read().await;
+            let removed = fixture.store.remove_expired().await.unwrap();
+            let read = fixture.all_read().await - before;
+            assert!(removed > u64::from(MANY) * 5, "{removed}");
+            let most = 200 * MANY as usize;
+            assert!(read < most, "counted on {pages} pages: {read}");
+        }
+    }
+
+    /// On a Monday many sessions are over, and many sign-ins of others are open. Whether one hangs on a
+    /// session is looked up for each, and all that are open are not gone through each time.
+    #[tokio::test]
+    async fn upkeep_does_not_go_through_all_open_sign_ins_for_each_session() {
+        const MANY: usize = 600;
+        for (pages, of_indexes, people) in [(0, 2, 0), (500, 200, 0), (500, 2, 100_000)] {
+            let mut fixture = Fixture::create().await;
+            fixture
+                .database
+                .run(format!(
+                    "SET session_replication_role = replica;
+                    INSERT INTO sessions (id, person_id, cookie_hash, expires_at)
+                    SELECT uuidv7(), person_id, sha256(n::text::bytea),
+                        now() + CASE WHEN n > {MANY} THEN interval '1 day' ELSE '-1 hour' END
+                    FROM (SELECT * FROM sessions LIMIT 1) one, generate_series(1, 2 * {MANY}) n;
+                    INSERT INTO app_sessions (id, organization_id, app_id, membership_id, person_id,
+                        session_id, issuer_id, auth_time, methods)
+                    SELECT uuidv7(), a.organization_id, a.app_id, a.membership_id, a.person_id, s.id,
+                        a.issuer_id, a.auth_time, a.methods
+                    FROM (SELECT * FROM app_sessions LIMIT 1) a, sessions s
+                    WHERE s.expires_at > now()"
+                ))
+                .await;
+            fixture.count_as(0, pages, of_indexes).await;
+            let more = format!(
+                "SELECT pg_restore_relation_stats('schemaname', 'hallkeep', 'relname', 'people',
+                    'relpages', 1, 'reltuples', {people}::real)"
+            );
+            fixture.database.run(more).await;
+            let before = fixture.all_read().await;
+            assert_eq!(fixture.store.remove_expired().await, Ok(MANY as u64));
+            let read = fixture.all_read().await - before;
+            assert!(read < 50 * MANY, "counted on {pages} pages: {read}");
+        }
+    }
+
+    /// Nobody ended these sign-ins, and what each hangs on is looked up by itself, whatever was counted.
+    #[tokio::test]
+    async fn upkeep_looks_once_for_each_sign_in_that_nobody_ended() {
+        const MANY: usize = 1_200;
+        for (pages, of_indexes) in [(0, 2), (500, 200)] {
+            let mut fixture = Fixture::create().await;
+            fixture
+                .database
+                .run(format!(
+                    "SET session_replication_role = replica;
+                    UPDATE refresh_tokens SET used_at = NULL, revoked_at = NULL;
+                    CREATE TABLE public.token AS SELECT * FROM refresh_tokens LIMIT 1;
+                    INSERT INTO sessions (id, person_id, cookie_hash, expires_at)
+                    SELECT md5('s' || n)::uuid, person_id, sha256(n::text::bytea),
+                        now() + CASE WHEN n % 2 = 0 THEN interval '1 day' ELSE '-1 hour' END
+                    FROM (SELECT * FROM sessions LIMIT 1) one, generate_series(1, {MANY}) n;
+                    INSERT INTO app_sessions (id, organization_id, app_id, membership_id, person_id,
+                        session_id, issuer_id, auth_time, methods, created_at)
+                    SELECT md5('a' || n)::uuid, organization_id, app_id, membership_id, person_id,
+                        md5('s' || n)::uuid, issuer_id, auth_time, methods, now() - interval '40 days'
+                    FROM (SELECT * FROM app_sessions LIMIT 1) one, generate_series(1, {MANY}) n;
+                    INSERT INTO refresh_tokens
+                    SELECT (jsonb_populate_record(t, jsonb_build_object(
+                        'hash', sha256(n::text::bytea), 'app_session_id', md5('a' || n)::uuid,
+                        'expires_at', now() + CASE WHEN n % 3 = 0 THEN interval '1 day' ELSE '-1 hour' END
+                    ))).* FROM public.token t, generate_series(1, {MANY}) n"
+                ))
+                .await;
+            fixture.count_as(0, pages, of_indexes).await;
+            let before = fixture.all_read().await;
+            fixture.store.remove_expired().await.unwrap();
+            let read = fixture.all_read().await - before;
+            assert!(read < 100 * MANY, "counted on {pages} pages: {read}");
+            // Those stay whose session goes on, and those with a token that works.
+            let left = "SELECT count(*) FROM app_sessions a, generate_series(1, 1200) n
+                WHERE a.id = md5('a' || n)::uuid AND n % 2 <> 0 AND n % 3 <> 0";
+            assert_eq!(fixture.database.value(left).await, "0");
+            let kept = "SELECT count(*) FROM app_sessions a, generate_series(1, 1200) n
+                WHERE a.id = md5('a' || n)::uuid";
+            assert_eq!(fixture.database.value(kept).await, "800");
+        }
+    }
+
+    /// Each has little to do with the others, and there are twenty.
+    #[tokio::test]
+    async fn what_cannot_be_removed_keeps_nothing_else_from_being_removed() {
+        let fixture = Fixture::create().await;
+        let over = "UPDATE setup_links SET expires_at = now() - interval '1 hour';
+            UPDATE pending_requests SET expires_at = now() - interval '1 hour';
+            CREATE FUNCTION public.refuses() RETURNS trigger LANGUAGE plpgsql AS
+                $$ BEGIN RAISE EXCEPTION 'no'; END $$;
+            CREATE TRIGGER refuses BEFORE DELETE ON setup_links
+                FOR EACH ROW EXECUTE FUNCTION public.refuses()";
+        fixture.database.run(over).await;
+        let removed = fixture.store.remove_expired().await;
+        assert!(matches!(removed, Err(Error::Refused { .. })), "{removed:?}");
+        let left = "SELECT (SELECT count(*) FROM setup_links) || ' ' || (SELECT count(*) FROM pending_requests)";
+        assert_eq!(fixture.database.value(left).await, "1 0");
     }
 }

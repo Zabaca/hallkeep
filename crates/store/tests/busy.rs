@@ -998,9 +998,10 @@ impl<'a> Stolen<'a> {
 }
 
 /// Whether an end was answered in under a second. A small machine on which others sign in takes longer
-/// for each thing it does, and then it may take about as long as at the same moment on a quiet server.
+/// for each thing it does, and then it may take so many times as long as at the same moment on a quiet
+/// server. There it takes some 0.2 s on a quick machine, which makes it the same second.
 fn in_time(took: Duration, usual: Duration) -> bool {
-    took < Duration::from_secs(1) || took <= usual + MORE
+    took < Duration::from_secs(1) || took <= 5 * usual
 }
 
 /// Refusal R25: one machine tries all there is, for as long as it likes, over two copies. Meanwhile

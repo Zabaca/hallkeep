@@ -374,6 +374,49 @@ async fn whoever_an_agent_works_for_can_allow_what_it_asked_for() {
     );
 }
 
+/// Refusal: an agent starts the recovery of an admin, who says yes to it. Somebody else has to say who they are.
+#[tokio::test]
+async fn an_admin_is_not_asked_whether_they_may_be_let_back_in() {
+    let mut place = Place::new().await;
+    // Nothing listens there, so the letter only waits.
+    place.server.restart_with(Some(1));
+    let agent = place.agent(Role::Admin).await;
+    let mut admin = place.signed_in(place.a.admin.person).await;
+    let recovery = format!("/people/{}/recovery", place.a.admin.membership);
+    let asked = place.post(&recovery, json!({}), &agent).await;
+    let path = asked.page();
+    let page = admin.get(&path).await;
+    assert!(
+        page.body.contains("This is about how you get in yourself"),
+        "{}",
+        page.body
+    );
+    assert!(!page.body.contains(r#"value="yes""#), "{}", page.body);
+
+    // They send a yes all the same.
+    place.make_admin(place.a.shared.membership.as_uuid()).await;
+    let mut other = place.signed_in(place.a.shared.person).await;
+    let shown = other.get(&path).await;
+    let sent = format!(
+        "form={}&seen={}&answer=yes",
+        page.form_token(),
+        field(&shown.body, "seen")
+    );
+    let refused = admin.submit(&path, sent).await;
+    assert!(
+        refused
+            .body
+            .contains("This is about how you get in yourself"),
+        "{}",
+        refused.body
+    );
+    let letters = "SELECT count(*) FROM jobs WHERE kind = 'send_recovery'";
+    assert_eq!(place.server.database.value(letters).await, "0");
+
+    assert_eq!(other.submit(&path, sends(&shown, "yes")).await.status, 303);
+    assert_eq!(place.server.database.value(letters).await, "1");
+}
+
 /// An agent gives an app a harmless name, asks to open it to others, and gives it its name back. Whoever
 /// is asked reads what it was called, and what it is.
 #[tokio::test]
@@ -633,7 +676,6 @@ async fn somebody_with_the_name_of_another_who_is_here_is_told_from_them() {
 /// Refusal: an address with a letter of another alphabet that looks like the one of somebody here, as an
 /// admin at once and as a member first. It is refused, or shown so that the two pages differ.
 #[tokio::test]
-#[ignore = "an address is kept in plain letters when plain-addresses is joined, and not before"]
 async fn an_address_that_looks_like_anothers_is_shown_for_what_it_is() {
     let place = Place::new().await;
     let agent = place.agent(Role::Admin).await;

@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use hallkeep_core::{
-    Acting, Actor, AgentId, Event, KeyId, KeyLowered, MembershipId, Named, NotAllowed,
+    Acting, Actor, AgentId, Departure, Event, KeyId, KeyLowered, MembershipId, Named, NotAllowed,
     OrganizationFailure, Permission, PersonId, Role, RoleChange, Standing, Through, highest,
     within_key, within_makers,
 };
@@ -14,6 +14,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::access::role;
+use crate::departures::Done;
 use crate::error::{Error, Result, Taken};
 use crate::manage::{Judged, TakingAway};
 use crate::scope::{InOrganization, Tx};
@@ -21,10 +22,10 @@ use crate::sessions::{hold, open_now};
 use crate::tokens::Ended;
 
 /// The member that a change is about.
-struct Whom {
-    name: Named<MembershipId>,
-    person: PersonId,
-    held: BTreeSet<Role>,
+pub(crate) struct Whom {
+    pub name: Named<MembershipId>,
+    pub person: PersonId,
+    pub held: BTreeSet<Role>,
 }
 
 impl Tx<InOrganization> {
@@ -95,18 +96,18 @@ impl Tx<InOrganization> {
     /// Roles, groups and access go too, so that someone who comes back begins with nothing. The
     /// database sees to all of this but the sessions.
     ///
-    /// The keys they made do nothing from then on, and it says which of them did something until now.
+    /// What they had is read before that, and the report of it is saved with the end.
     pub async fn end_membership(
         mut self,
         _: &TakingAway,
         by: &Acting,
         id: MembershipId,
         now: OffsetDateTime,
-    ) -> Result<(Self, Vec<KeyLowered>, Ended)> {
+    ) -> Result<(Self, Departure, Ended)> {
         let whom = self.may_change(by, id, RoleChange::End).await?;
         self.ask_as(whom.person, hold(whom.person)).await?;
-        // Before it ends, since nothing goes back to someone who left.
-        let keys = self.keys_lowered(&whom, None).await?;
+        // Before it ends, since whoever left has nothing any more.
+        let has = self.what_ends(by, &whom, Done::Ends).await?;
         sqlx::query("UPDATE memberships SET ended_at = $3 WHERE organization_id = $1 AND id = $2")
             .bind(self.organization())
             .bind(id.as_uuid())
@@ -118,13 +119,14 @@ impl Tx<InOrganization> {
             roles: whom.held,
         };
         self.record(by.actor(), &event).await?;
+        let departure = self.save_departure(by, has, now).await?;
         // Whoever leaves by themselves may end the session that they do it with.
         self.confirm().await?;
 
         let mut tx = self.as_person(whom.person).await?;
         tx.part_with(by.organization(), now).await?;
         let tx = tx.in_organization(by.organization()).await?;
-        Ok((tx, keys, Ended::by_the_database()))
+        Ok((tx, departure, Ended::by_the_database()))
     }
 
     /// Reads who stands where, while nobody else changes it, and lets `core` judge.
@@ -136,6 +138,17 @@ impl Tx<InOrganization> {
     ) -> Result<Whom> {
         // Whoever may not change anything learns nothing about who is here.
         let own = self.still_may(by, Permission::ManagePeople).await?;
+        self.judge_change(own, by, id, change).await
+    }
+
+    /// The same for somebody whose role is known, also without a change.
+    pub(crate) async fn judge_change(
+        &mut self,
+        own: Role,
+        by: &Acting,
+        id: MembershipId,
+        change: RoleChange,
+    ) -> Result<Whom> {
         let whom = self.member(id).await?.ok_or(Error::Reference)?;
         // Another owner who is here right now has shown that they can get in.
         let is_here =
@@ -171,10 +184,7 @@ impl Tx<InOrganization> {
         let role = if by.organization().as_uuid() != organization {
             None
         } else {
-            sqlx::query("SELECT FROM organizations WHERE id = $1 FOR NO KEY UPDATE")
-                .bind(organization)
-                .execute(self.connection())
-                .await?;
+            self.hold().await?;
             match (by.actor(), by.through()) {
                 (Actor::Person(id), Through::Session { person, session })
                     if self.is_enabled(person).await?
@@ -202,6 +212,15 @@ impl Tx<InOrganization> {
             .ok_or_else(|| NotAllowed::Permission.into())
     }
 
+    /// Waits until no other change is being made in this organization, and lets none begin.
+    pub(crate) async fn hold(&mut self) -> Result<()> {
+        sqlx::query("SELECT FROM organizations WHERE id = $1 FOR NO KEY UPDATE")
+            .bind(self.organization())
+            .execute(self.connection())
+            .await?;
+        Ok(())
+    }
+
     /// What a key does now, with its agent's role and its makers' looked at, and the person it goes back
     /// to.
     pub(crate) async fn role_of_key(
@@ -216,7 +235,11 @@ impl Tx<InOrganization> {
 
     /// The keys that work and go back to someone, and do less now that this is their highest role, or
     /// that they left. Whether they are disabled is not said here, so it shows in nothing.
-    async fn keys_lowered(&mut self, whom: &Whom, now: Option<Role>) -> Result<Vec<KeyLowered>> {
+    pub(crate) async fn keys_lowered(
+        &mut self,
+        whom: &Whom,
+        now: Option<Role>,
+    ) -> Result<Vec<KeyLowered>> {
         let rows = sqlx::query(
             "SELECT k.id, k.read_only, a.id AS agent_id, a.name::text AS agent_name, r.key::text AS role,
                 s.key::text AS agent_role
@@ -275,32 +298,32 @@ impl Tx<InOrganization> {
 
     /// The owners who are not disabled, but for one. Nobody is told who these are.
     pub(crate) async fn owners(&mut self, but: Option<MembershipId>) -> Result<Vec<PersonId>> {
-        self.whose_role_reaches(Role::Owner, but).await
+        let owners = self.owners_since(but).await?;
+        Ok(owners.into_iter().map(|(owner, _)| owner).collect())
     }
 
-    async fn whose_role_reaches(
+    /// The same with when each joined or came back, whoever is here longest first.
+    pub(crate) async fn owners_since(
         &mut self,
-        least: Role,
         but: Option<MembershipId>,
-    ) -> Result<Vec<PersonId>> {
-        let roles = Role::ALL.into_iter().filter(|role| role.reaches(least));
-        let roles: Vec<_> = roles.map(Role::as_str).collect();
-        let owners: Vec<Uuid> = sqlx::query_scalar(
-            "SELECT DISTINCT m.person_id FROM memberships m
+    ) -> Result<Vec<(PersonId, OffsetDateTime)>> {
+        let owners: Vec<(Uuid, OffsetDateTime)> = sqlx::query_as(
+            "SELECT m.person_id, greatest(m.created_at, m.came_back_at) AS since FROM memberships m
             JOIN membership_roles h ON h.organization_id = m.organization_id AND h.membership_id = m.id
             JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
             WHERE m.organization_id = $1 AND m.id IS DISTINCT FROM $2 AND m.ended_at IS NULL
-                AND r.app_id IS NULL AND r.key = ANY($3)",
+                AND r.key = 'owner'
+            ORDER BY since, m.id",
         )
         .bind(self.organization())
         .bind(but.map(MembershipId::as_uuid))
-        .bind(roles)
         .fetch_all(self.connection())
         .await?;
         let mut enabled = Vec::new();
-        for owner in owners.into_iter().map(PersonId::from_uuid) {
+        for (owner, since) in owners {
+            let owner = PersonId::from_uuid(owner);
             if self.is_enabled(owner).await? {
-                enabled.push(owner);
+                enabled.push((owner, since));
             }
         }
         Ok(enabled)
@@ -312,7 +335,7 @@ impl Tx<InOrganization> {
     }
 
     /// Someone whose membership here has not ended.
-    async fn member(&mut self, id: MembershipId) -> Result<Option<Whom>> {
+    pub(crate) async fn member(&mut self, id: MembershipId) -> Result<Option<Whom>> {
         let row = sqlx::query(
             "SELECT m.name::text, m.person_id, ARRAY(
                 SELECT r.key::text FROM membership_roles h

@@ -67,7 +67,8 @@ MCP, and the transcript of a real agent, come with the second part (`17b-mcp`).
 **Left**
 
 - **For 24:** a page to turn approval off, a list of agents, and who allowed a change in the console's log. Until then it takes the API.
-- **For 12:** a recovery waits by the entry that it writes (`recovery_started`), which only a test of the rule itself has seen so far.
+- **A recovery waits** since 12 is joined. Nobody says yes to their own (`own_recovery`), whether the agent works for them or for somebody else, as nobody starts one for themselves. Their page says so and offers a no alone.
+- **For whoever changes the sign-in rules by an agent's request:** by hand, the rules are refused when they shut out whoever changes them. With an agent that goes for the owners alone, and not for whoever says yes.
 - An agent that sets up an app gives access last, or the first address and the front check wait too.
 - **For 23:** a button in the console with which a person makes a new link for somebody who was invited. Until then it takes the API with their session, or the agent asks.
 - An agent that waits out 30 days after a new name is not found out by the name any more, only by where the app leads and how many have it.

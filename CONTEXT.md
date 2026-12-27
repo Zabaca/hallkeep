@@ -174,6 +174,9 @@ _Avoid_: Token
 An admin's offer of a membership, which becomes one when the person accepts. It is made to an address, and its link works once, for whoever has it, for as long as whoever made it may still give what it gives. When they may not, it is **suspended**: its link does nothing and its letter is not sent, until somebody sends it again.
 _Avoid_: Invite (as a noun), sign-up link
 
+**Address** (of a person):
+An email address in plain letters, the only way Hallkeep keeps, compares and shows one. A domain in another alphabet is written as `xn--`, however it was typed, and before the `@` no letter of another alphabet is taken. So no address looks like somebody else's.
+
 **Verified address**:
 An address that is known to be a person's: a link or a code that Hallkeep itself sent there came back, or the operator **vouched** for it. Only such an address is told to apps, and only the one that the organization shows through which the person came. The address that an organization shows of a member proves nothing by itself.
 _Avoid_: Confirmed email
@@ -181,6 +184,10 @@ _Avoid_: Confirmed email
 **Vouch**:
 To take the operator's word, at the machine itself, that an address belongs to the person who gave it, or of whom the only organization that they belong to shows it. No admin can, because it counts in every organization. It can be taken back, and for an address that the person never gave it ends when they join another organization.
 _Avoid_: Confirm, approve
+
+**Departure**:
+The report on somebody who left: what they had, what ended with it, whether each app was told, and what is left to do by hand. Hallkeep makes it in the change that ends the membership and keeps it for as long as the audit log. The same report can be had before, of what would end.
+_Avoid_: Leaver report, deprovisioning
 
 **Offboarding**:
 The one action that ends a membership, the sessions that rest on it, and, where an app has provisioning, the person's account in that app. It reports each app where something is left to do by hand.

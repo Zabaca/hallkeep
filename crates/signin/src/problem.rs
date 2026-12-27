@@ -1,6 +1,8 @@
 //! What people are told when something is not as it should be. A page for a person, and JSON for the
 //! script of the passkey button, both with a code that never changes.
 
+use std::borrow::Cow;
+
 use askama::Template;
 use axum::Json;
 use axum::extract::Request;
@@ -14,11 +16,11 @@ use time::Duration;
 use crate::assets;
 
 /// A field that cannot be taken as it was filled in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct WrongField {
     /// The field's name on the page.
     pub name: &'static str,
-    pub message: &'static str,
+    pub message: Cow<'static, str>,
 }
 
 /// Words that a module keeps beside its own pages, so that not every one of them is below.
@@ -28,6 +30,15 @@ pub struct Told {
     pub code: &'static str,
     pub title: &'static str,
     pub detail: &'static str,
+}
+
+impl From<&'static Told> for Problem {
+    fn from(told: &'static Told) -> Self {
+        Self::Told {
+            told,
+            reference: None,
+        }
+    }
 }
 
 /// Everything that can be wrong, with the words for it. None of them says whether a person exists.
@@ -116,6 +127,17 @@ struct Shown<'a> {
 struct ProblemPage<'a> {
     assets: &'static str,
     shown: Shown<'a>,
+}
+
+impl ProblemPage<'_> {
+    /// Whether what they were doing goes on from the page about how they sign in. It asks for a new
+    /// sign-in first, where that is what is missing.
+    fn is_about_ways_in(&self) -> bool {
+        matches!(
+            self.shown.code,
+            "sign_in_again" | "last_way_in" | "means_gone" | "address_not_shown" | "address_taken"
+        )
+    }
 }
 
 impl Problem {
@@ -232,12 +254,12 @@ impl Problem {
             Self::PersonDisabled { .. } => (
                 "person_disabled",
                 "Your sign-in is turned off",
-                "Your passkey is right, and nobody can sign in as you at the moment. Someone who runs Hallkeep can turn it on again.",
+                "What you showed is right, and nobody can sign in as you at the moment. Someone who runs Hallkeep can turn it on again.",
             ),
             Self::SignInAgain => (
                 "sign_in_again",
                 "Sign in again first",
-                "A new passkey opens everything you can open, so Hallkeep asks for a sign-in from the last few minutes. Load the page again.",
+                "Nothing was changed. How you sign in opens everything you can open, so to change it Hallkeep asks for a sign-in from the last few minutes. Go to the page about how you sign in: it asks you for one, and then you can do this again.",
             ),
             Self::AppUnknown { .. } => (
                 "app_unknown",
@@ -273,13 +295,13 @@ impl Problem {
             Self::TooManyTries { .. } => (
                 "too_many_tries",
                 "That was tried too often",
-                "Nothing was done with this try. Wait a few minutes, then try again.",
+                "Nothing was done with this try. Wait a few minutes, then try again. If you have a passkey, that can get you in meanwhile.",
             ),
             Self::Told { told, .. } => (told.code, told.title, told.detail),
             Self::TookTooLong => (
                 "took_too_long",
                 "Hallkeep could not answer in time",
-                "Try again in a moment. Look first whether what you did was done.",
+                "Try again in a moment. If you were changing something, look first whether it was done.",
             ),
             Self::Outage {
                 outage: Outage::Away,
@@ -287,7 +309,7 @@ impl Problem {
             } => (
                 "database_unavailable",
                 "Hallkeep cannot reach its database",
-                "Try again in a moment. Look first whether what you did was done. If this goes on, tell whoever runs Hallkeep.",
+                "Try again in a moment. If you were changing something, look first whether it was done. If this goes on, tell whoever runs Hallkeep.",
             ),
             Self::Outage {
                 outage: Outage::Busy,
@@ -295,7 +317,7 @@ impl Problem {
             } => (
                 "database_busy",
                 "Hallkeep is doing as much as it can",
-                "Try again in a moment. Look first whether what you did was done.",
+                "Try again in a moment. If you were changing something, look first whether it was done.",
             ),
             Self::Outage {
                 outage: Outage::Starting,

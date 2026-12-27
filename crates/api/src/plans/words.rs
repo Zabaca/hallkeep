@@ -1,10 +1,10 @@
 //! What a plan says to people: each thing that it does in one sentence, and what does not fit with what
 //! to write in its place.
 
-use hallkeep_config::values::{NO_EVERYONE, is_unseen, means_everyone};
+use hallkeep_config::values::{NO_EVERYONE, means_everyone};
 use hallkeep_core::{
     About, Change, Does, Effect, Elsewhere, Kind, MOST_APP_ROLES, Misfit, People, PlanEntry,
-    PlanFault, Spot, Tells, There,
+    PlanFault, Spot, Tells, There, is_unseen,
 };
 
 use crate::problem::{Code, Fault};

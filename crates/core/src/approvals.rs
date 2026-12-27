@@ -221,6 +221,9 @@ impl Event {
             | Self::SecondStepSet
             | Self::SecondStepRemoved
             | Self::RecoveryCodesMade
+            | Self::RecoveryCodesRemoved { .. }
+            | Self::SignedOutElsewhere
+            | Self::RecoveryStopped { .. }
             | Self::Recovered
             | Self::InvitationEnded { .. }
             | Self::InvitationAccepted { .. }
@@ -228,6 +231,7 @@ impl Event {
             | Self::AddressTakenBack { .. }
             | Self::HostFreed { .. }
             | Self::AddressVouched { .. }
+            | Self::AddressGivenUp { .. }
             | Self::GroupChanged { .. }
             | Self::AppRoleAdded { .. }
             | Self::AppRoleChanged { .. }
@@ -300,6 +304,7 @@ impl Event {
             | Self::AddressTakenBack { member }
             | Self::InvitationAccepted { member, .. }
             | Self::RecoveryStarted { member }
+            | Self::RecoveryStopped { member }
             | Self::RecoveryLinkMade { owner: member } => names.push(person(member)),
             Self::GroupAdded { group: one }
             | Self::GroupChanged { group: one, .. }
@@ -631,6 +636,12 @@ impl Asked {
         event.risk().filter(has).or(stops.filter(has))
     }
 
+    /// Whether it starts a recovery of this person, who is not the one to say who they are.
+    pub fn recovers(&self, member: MembershipId) -> bool {
+        let is_theirs = |event: &Event| matches!(event, Event::RecoveryStarted { member: whom } if whom.id == member);
+        self.events.iter().any(is_theirs)
+    }
+
     /// Who gets a role by it. Whoever answers has to have read who each of them is.
     pub fn get_a_role(&self) -> BTreeSet<Uuid> {
         let events = self.events.iter();
@@ -731,9 +742,8 @@ pub struct Yes {
 pub enum KeysOf {
     /// All there are, also the one that this is asked with.
     Organization,
-    /// Those that a member made, and those made with one of them, and so on: whoever has stolen one can
-    /// have made others. It goes by the agent that made a key, so what someone else's key for the
-    /// same agent made ends as well.
+    /// Those that a member made, and those made with one of them, and so on: whoever has stolen one can have
+    /// made others. What the same agent made with a key of somebody else is not among them.
     Person(MembershipId),
 }
 
