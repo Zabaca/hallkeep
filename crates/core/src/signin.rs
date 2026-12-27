@@ -6,7 +6,8 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::{
-    AppId, FullySignedIn, MeansVersion, Mention, PersonId, RequestId, Role, Session, Storage, Takes,
+    AppId, FullySignedIn, MeansVersion, Mention, OrganizationId, PersonId, RequestId, Role,
+    Session, Storage, Takes,
 };
 
 /// How long a link from the machine itself is good for.
@@ -57,18 +58,23 @@ pub struct Home {
     pub apps: Vec<HomeApp>,
     /// When they last came back by a recovery. If that was not them, they are to see it.
     pub recovered_at: Option<OffsetDateTime>,
-    /// The addresses that no app is told yet.
+    /// The addresses that apps are not told yet.
     pub to_show: Vec<ToShow>,
 }
 
-/// An address that an organization shows of somebody, and that nothing has shown to be theirs.
+/// An address that an organization shows of somebody, and that nothing has shown to be theirs, or that they
+/// have not said there to be theirs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ToShow {
     /// As in [`crate::OwnAddress`].
     pub id: Uuid,
     pub address: String,
-    /// The title of an organization that shows it.
+    pub organization: OrganizationId,
+    /// The title of that organization.
     pub shown_by: String,
+    /// Whether they said there that it is theirs. When they did not, nothing here says whether it is shown to
+    /// be: whoever runs an outside login could sign in as them and read it.
+    pub is_said: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -6,12 +6,13 @@
 use std::collections::BTreeSet;
 
 use hallkeep_core::{
-    Acting, Attempt, CODE_LASTS, CameFrom, Changed, CodeFor, CodeToSend, CodesGone, Event,
+    Acting, AppId, Attempt, CODE_LASTS, CameFrom, Changed, CodeFor, CodeToSend, CodesGone, Event,
     FIRST_STEP_LASTS, FirstStep, FullySignedIn, Has, JobId, KeptPasskey, KeptPassword, KeptTotp,
     LINK_LASTS, MOST_LINKS, MailedCode, Means, MeansChange, MeansVersion, MembershipId, Method,
     NewJob, NewMeans, NotAllowed, Opens, OrganizationId, OwnAddress, OwnKey, OwnMeans, OwnPlace,
     Permission, PersonId, RecoverWith, Recovering, RecoveryRow, RequestId, SecondStep, SessionId,
-    SignedInBy, StartedBy, Thing, ToRecover, TriedCode, UsedCode, WaysIn, highest, recovery_needs,
+    ShownBy, SignedInBy, StartedBy, Thing, ToRecover, TriedCode, UsedCode, WaysIn, highest,
+    recovery_needs,
 };
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
@@ -22,6 +23,7 @@ use crate::Store;
 use crate::called::{Called, name_in};
 use crate::error::{Error, Result, Taken};
 use crate::manage::missing;
+use crate::oidc::HAS_SHOWN;
 use crate::scope::{AsPerson, System, Tx};
 use crate::sessions::{hold, not_disabled, still_open};
 use crate::tokens::Ended;
@@ -393,6 +395,31 @@ impl Means for Store {
         .await
     }
 
+    async fn leave_address_out(
+        &self,
+        person: PersonId,
+        session: SessionId,
+        app: AppId,
+    ) -> Result<()> {
+        self.as_person(person, |mut tx| async move {
+            hold(person).fetch_optional(tx.connection()).await?;
+            // In another tab it may have been replaced already.
+            if let Some(last) = tx.last_session(session).await? {
+                sqlx::query(
+                    "UPDATE sessions SET address_left_out = address_left_out || $3
+                    WHERE person_id = $1 AND id = $2 AND $3 <> ALL (address_left_out)",
+                )
+                .bind(person.as_uuid())
+                .bind(last.as_uuid())
+                .bind(app.as_uuid())
+                .execute(tx.connection())
+                .await?;
+            }
+            Ok((tx, ()))
+        })
+        .await
+    }
+
     async fn change_means(
         &self,
         by: &FullySignedIn,
@@ -411,7 +438,16 @@ impl Means for Store {
                 return Ok((tx, Changed::SessionOver));
             }
             let changed = tx.change_means(change, session, now).await?;
-            Ok((tx, changed))
+            Ok(match change {
+                MeansChange::VerifyAddress { address, to } => {
+                    (tx.say_theirs(address, to).await?.0, changed)
+                }
+                MeansChange::SayAddress { address, to } if changed != Changed::Gone => {
+                    let (tx, is_said) = tx.say_theirs(address, &[*to]).await?;
+                    (tx, if is_said { changed } else { Changed::Gone })
+                }
+                _ => (tx, changed),
+            })
         });
         match changed.await {
             Err(Error::Taken(Taken::Address)) => Ok(Changed::Taken),
@@ -711,8 +747,11 @@ impl Store {
                 (Some(address), None) => (tx.person_at(address).await?, address.to_owned()),
                 (None, Some(by)) => {
                     let mut there = tx.in_organization(by.organization).await?;
+                    // One that they have not said to be theirs counts for nothing. Whoever wrote it could
+                    // read where the letter goes, and so whether they have shown it elsewhere.
                     let member: Option<(Uuid, String)> = sqlx::query_as(
-                        "SELECT person_id, address::text FROM memberships
+                        "SELECT person_id, CASE WHEN address_said THEN address::text ELSE '' END
+                        FROM memberships
                         WHERE organization_id = $1 AND id = $2 AND ended_at IS NULL",
                     )
                     .bind(there.organization())
@@ -903,6 +942,42 @@ pub(crate) async fn has(
 }
 
 impl Tx<AsPerson> {
+    /// Notes that they said to these organizations that an address is theirs. Whether one of them shows it of
+    /// them. It is done in the scope of both, as joining is: the database takes it from nobody else. Of an
+    /// address that was changed meanwhile it says nothing.
+    async fn say_theirs(self, address: &str, to: &[OrganizationId]) -> Result<(Self, bool)> {
+        let person = PersonId::from_uuid(self.person());
+        let mut own = self;
+        let shown_by: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT organization_id FROM memberships WHERE person_id = $1 AND ended_at IS NULL
+                AND address_key = lower($2 COLLATE \"C\") AND organization_id = ANY ($3)
+            ORDER BY organization_id",
+        )
+        .bind(person.as_uuid())
+        .bind(address)
+        .bind(to.iter().map(|one| one.as_uuid()).collect::<Vec<_>>())
+        .fetch_all(own.connection())
+        .await?;
+        let mut is_said = false;
+        for organization in shown_by {
+            let organization = OrganizationId::from_uuid(organization);
+            let mut both = own.joining(organization, person).await?;
+            let said = sqlx::query(
+                "UPDATE memberships SET address_said = true
+                WHERE organization_id = $1 AND person_id = $2 AND ended_at IS NULL
+                    AND address_key = lower($3 COLLATE \"C\")",
+            )
+            .bind(organization.as_uuid())
+            .bind(person.as_uuid())
+            .bind(address)
+            .execute(both.connection())
+            .await?;
+            is_said |= said.rows_affected() == 1;
+            own = both.as_person(person).await?;
+        }
+        Ok((own, is_said))
+    }
+
     pub(crate) async fn has(&mut self) -> Result<Has> {
         let (person, sends_mail) = (PersonId::from_uuid(self.person()), self.sends_mail);
         has(self.connection(), person, sends_mail).await
@@ -928,15 +1003,20 @@ impl Tx<AsPerson> {
                 shown_by: Vec::new(),
             })
             .collect();
-        let shown: Vec<(Uuid, String, Called)> = sqlx::query_as(
-            "SELECT m.id, m.address::text, o.title::text FROM memberships m
+        let shown: Vec<(Uuid, String, Uuid, Called, bool)> = sqlx::query_as(
+            "SELECT m.id, m.address::text, o.id, o.title::text, m.address_said FROM memberships m
             JOIN organizations o ON o.id = m.organization_id
             WHERE m.person_id = $1 AND m.ended_at IS NULL ORDER BY o.title, m.id",
         )
         .bind(self.person())
         .fetch_all(self.connection())
         .await?;
-        for (id, address, Called(title)) in shown {
+        for (id, address, organization, Called(title), is_said) in shown {
+            let title = ShownBy {
+                organization: OrganizationId::from_uuid(organization),
+                title,
+                is_said,
+            };
             let mut same = all.iter_mut();
             if let Some(same) = same.find(|one| one.address.eq_ignore_ascii_case(&address)) {
                 same.shown_by.push(title);
@@ -1209,7 +1289,19 @@ impl Tx<AsPerson> {
                 self.next_means_version().await?;
                 return self.done().await;
             }
-            MeansChange::VerifyAddress { address } => {
+            // Saying it is done by the caller, in another scope. It counts once it is shown to be theirs.
+            MeansChange::SayAddress { address, .. } => {
+                let has_shown = sqlx::query_scalar(HAS_SHOWN)
+                    .bind(self.person())
+                    .bind(address);
+                let has_shown: bool = has_shown.fetch_one(self.connection()).await?;
+                return if has_shown {
+                    self.done().await
+                } else {
+                    Ok(Changed::Gone)
+                };
+            }
+            MeansChange::VerifyAddress { address, .. } => {
                 // Whoever showed it themselves gave it, whoever wrote it down first.
                 self.gives(address).await?;
                 sqlx::query(

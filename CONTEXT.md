@@ -185,7 +185,7 @@ _Avoid_: Invite (as a noun), sign-up link
 An email address in plain letters, the only way Hallkeep keeps, compares and shows one. A domain in another alphabet is written as `xn--`, however it was typed, and before the `@` no letter of another alphabet is taken. So no address looks like somebody else's.
 
 **Verified address**:
-An address that is known to be a person's: a link or a code that Hallkeep itself sent there came back, or the operator **vouched** for it. Only such an address is told to apps, and only the one that the organization shows through which the person came. The address that an organization shows of a member proves nothing by itself.
+An address that is known to be a person's: a link or a code that Hallkeep itself sent there came back, or the operator **vouched** for it. Only such an address is told to apps, and only the one that the organization shows through which the person came, once they have **said** to that organization that it is theirs: by joining with it, or on the page that asks. Whoever writes another address ends that. "Not now" on that page is no word either way: the app is told no address, and does not have them asked again while they stay signed in. The address that an organization shows of a member proves nothing by itself.
 _Avoid_: Confirmed email
 
 **Vouch**:

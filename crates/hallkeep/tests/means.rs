@@ -2578,8 +2578,8 @@ async fn no_clock_tells_a_known_address_from_an_unknown_one() {
             INSERT INTO person_emails (id, person_id, address, verified_at)
                 SELECT gen_random_uuid(), md5('p' || n)::uuid, 'known' || n || '@example.com', now()
                 FROM generate_series(1, {EACH}) n;
-            INSERT INTO memberships (id, organization_id, person_id, name, address)
-                SELECT gen_random_uuid(), id, md5('p' || n)::uuid, 'Person', 'known' || n || '@example.com'
+            INSERT INTO memberships (id, organization_id, person_id, name, address, address_said)
+                SELECT gen_random_uuid(), id, md5('p' || n)::uuid, 'Person', 'known' || n || '@example.com', true
                 FROM organizations, generate_series(1, {EACH}) n"
         ))
         .await;
@@ -3146,8 +3146,8 @@ async fn known_people(place: &Place, count: usize) {
             INSERT INTO person_emails (id, person_id, address, verified_at)
                 SELECT gen_random_uuid(), md5('p' || n)::uuid, 'known' || n || '@example.com', now()
                 FROM generate_series(1, {count}) n;
-            INSERT INTO memberships (id, organization_id, person_id, name, address)
-                SELECT gen_random_uuid(), id, md5('p' || n)::uuid, 'Person', 'known' || n || '@example.com'
+            INSERT INTO memberships (id, organization_id, person_id, name, address, address_said)
+                SELECT gen_random_uuid(), id, md5('p' || n)::uuid, 'Person', 'known' || n || '@example.com', true
                 FROM organizations, generate_series(1, {count}) n"
         ))
         .await;
@@ -3334,6 +3334,140 @@ async fn letters_to_admins_leave_room_for_codes() {
         place.letter(&format!("known{n}@example.com"), 0).await;
     }
     assert_eq!(place.mail.most_open(), 1);
+}
+
+/// Refusal R13: a mail server that takes three connections, and the usual setting. Whoever asks for a code for
+/// somebody and for three of their own at once has one turned away, whether that somebody is known or not. From
+/// then on no more go at once than it takes, and a letter for nobody makes no connection.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_mail_server_that_takes_few_connections_tells_nothing() {
+    let mut place = Place::alone().await;
+    place.rules(ONE_STEP).await;
+    known_people(&place, 20).await;
+    place.mail.answer(Answers {
+        at_once: 3,
+        ..Answers::default()
+    });
+    let mut own = 0;
+    for target in ["known20@example.com", "nobody@example.com"] {
+        // It begins with what is set, and knows nothing of the server.
+        place.server.stop();
+        place.server.start_again();
+        for (round, turned_away) in [(0, 1), (1, 0)] {
+            place.run("DELETE FROM tries; DELETE FROM jobs").await;
+            let before = (place.mail.turned_away(), place.mail.connections());
+            let mut asked = vec![target.to_owned()];
+            asked.extend((1..=3).map(|n| format!("known{}@example.com", own + n)));
+            own += 3;
+            let mut pages = Vec::new();
+            for address in asked {
+                let mut browser = place.server.browser();
+                pages.push(tokio::spawn(async move {
+                    browser
+                        .fill_in("/sign-in/code", &[("address", &address)])
+                        .await
+                }));
+            }
+            for page in pages {
+                assert_eq!(page.await.unwrap().status, 303);
+            }
+            place.all_sent().await;
+            let away = place.mail.turned_away() - before.0;
+            assert_eq!(away, turned_away, "{target}, {round}");
+            let made = place.mail.connections() - before.1;
+            let to_somebody = if target.starts_with("known") { 4 } else { 3 };
+            if round == 1 {
+                assert_eq!(made, to_somebody, "{target}");
+            }
+        }
+    }
+}
+
+/// Refusal R13: a letter that takes a second and a half is still on its way when the next ones go, and only one
+/// to somebody is. That makes no trial, and no end of one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_slow_mail_server_does_not_tell_who_is_known() {
+    let mut place = Place::alone().await;
+    place.rules(ONE_STEP).await;
+    known_people(&place, 20).await;
+    place.mail.answer(Answers {
+        takes: Duration::from_millis(1500),
+        ..Answers::default()
+    });
+    let mut own = 0;
+    let mut made = Vec::new();
+    for target in ["known20@example.com", "nobody@example.com"] {
+        place.server.stop();
+        place.server.start_again();
+        place.run("DELETE FROM tries; DELETE FROM jobs").await;
+        // One of one's own, so that the server was seen to take one.
+        own += 1;
+        ask(&place, vec![format!("known{own}@example.com")]).await;
+        place.all_sent().await;
+        sleep(Duration::from_secs(4)).await;
+        // The target, and in the next second one for nobody.
+        ask(&place, vec![target.to_owned()]).await;
+        sleep(Duration::from_secs(1)).await;
+        ask(&place, vec!["none1@example.com".to_owned()]).await;
+        place.all_sent().await;
+        sleep(Duration::from_secs(4)).await;
+        // One of one's own beside another for nobody: only in a trial does that one make a connection.
+        let before = place.mail.connections();
+        own += 1;
+        ask(
+            &place,
+            vec![
+                format!("known{own}@example.com"),
+                "none2@example.com".to_owned(),
+            ],
+        )
+        .await;
+        place.all_sent().await;
+        made.push(place.mail.connections() - before);
+    }
+    assert_eq!(
+        made[0], made[1],
+        "a trial or none, by whether the target is known"
+    );
+}
+
+async fn ask(place: &Place, addresses: Vec<String>) {
+    let mut pages = Vec::new();
+    for address in addresses {
+        let mut browser = place.server.browser();
+        pages.push(tokio::spawn(async move {
+            browser
+                .fill_in("/sign-in/code", &[("address", &address)])
+                .await
+        }));
+    }
+    for page in pages {
+        assert_eq!(page.await.unwrap().status, 303);
+    }
+}
+
+/// A letter to an admin that is on its way when the program stops is not sent again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_letter_to_an_admin_is_written_down_when_the_program_stops() {
+    let mut place = Place::new().await;
+    known_people(&place, 1).await;
+    place.mail.answer(Answers {
+        takes: Duration::from_millis(400),
+        ..Answers::default()
+    });
+    place.only_known_people_are_admins().await;
+    let waiting = place.turned_away_from_an_app_of("name <> ''").await;
+    let page = format!("/no-access?request={waiting}");
+    let form = place.browser.get(&page).await.form_token();
+    let press = format!("form={form}&request={waiting}&why=For+work.");
+    let asked = place.browser.submit("/no-access/ask", press).await;
+    assert_eq!(asked.status, 303, "{}", asked.body);
+    // The mail server has it, and has not said so.
+    place.letter("known1@example.com", 0).await;
+    let left = "SELECT count(*) FROM jobs WHERE kind = 'tell_who_waits' AND done_at IS NULL";
+    assert_eq!(place.value(left).await, "1", "it was too slow to see");
+    place.server.stop();
+    assert_eq!(place.value(left).await, "0");
 }
 
 /// What came of a letter is written down two seconds later. Whoever stops the program before then has

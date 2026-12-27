@@ -8,8 +8,8 @@ SELECT gen_random_uuid(), other.id, r.key, r.title
 FROM roles r JOIN organizations one ON one.id = r.organization_id, organizations other
 WHERE r.app_id IS NULL AND one.name = 'northwind-dental' AND other.name = 'southwind';
 INSERT INTO people (id, name) VALUES (gen_random_uuid(), 'Sam Ito');
-INSERT INTO memberships (id, organization_id, person_id, name, address)
-SELECT gen_random_uuid(), o.id, p.id, p.name, 'sam@example.com'
+INSERT INTO memberships (id, organization_id, person_id, name, address, address_said)
+SELECT gen_random_uuid(), o.id, p.id, p.name, 'sam@example.com', true
 FROM organizations o, people p WHERE o.name = 'southwind' AND p.name = 'Sam Ito';
 INSERT INTO sessions (id, person_id, cookie_hash, expires_at)
 SELECT gen_random_uuid(), id, pg_catalog.sha256('{session}'::bytea), now() + interval '1 hour'

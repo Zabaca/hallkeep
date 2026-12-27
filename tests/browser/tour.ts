@@ -126,8 +126,8 @@ export async function tour(
   const vet = crypto.randomUUID();
   await db`INSERT INTO organizations (id, name, title, rules) VALUES (${vet}, 'lakeside-vet',
     'Lakeside Vet', '{"methods": ["passkey"], "second_step": false}')`;
-  await db`INSERT INTO memberships (id, organization_id, person_id, name, address)
-    SELECT gen_random_uuid(), ${vet}, person_id, name, 'robin.vega@vet.example.com' FROM memberships`;
+  await db`INSERT INTO memberships (id, organization_id, person_id, name, address, address_said)
+    SELECT gen_random_uuid(), ${vet}, person_id, name, 'robin.vega@vet.example.com', true FROM memberships`;
   await open("/ways-in");
   for (const part of await page.locator("summary").all()) await part.click();
   await at("ways-in-two-places");

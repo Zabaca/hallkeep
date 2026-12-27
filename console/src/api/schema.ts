@@ -1985,8 +1985,8 @@ export interface components {
              */
             address: string;
             /**
-             * @description Whether they have shown that the address is theirs. False also when the name or the address was changed
-             *     here after they joined: whether they have shown such a one is not told.
+             * @description Whether they have shown that the address is theirs. False also while they have not said so here of an
+             *     address that somebody else wrote: whether they have shown such a one is not told.
              * @example true
              */
             address_is_verified: boolean;
@@ -2052,9 +2052,9 @@ export interface components {
             count?: number;
             /**
              * @description What it was told of their address, when it asked for that: `told`, `not_shown` when they have not shown
-             *     that the one they have here is theirs, or `not_said`. An address that was changed after they joined, and
-             *     one in an entry of an older version, is `not_said` whether it was told or not: else whoever may change it
-             *     could learn here which addresses somebody has elsewhere.
+             *     that the one they have here is theirs, or `not_said` when they have not said here that it is, whether or not they
+             *     have shown it elsewhere: else whoever may write it could learn which addresses somebody has. An entry of an
+             *     older version is `not_said` whatever the app was told.
              * @example told
              */
             email?: string;
@@ -3113,7 +3113,7 @@ export interface components {
         /** @description An organization, and the caller in it. */
         MyOrganization: {
             /**
-             * @description Whether the address that the organization shows of the caller is known to be theirs. Only then is
+             * @description Whether the address that the organization shows of the caller is known to be theirs, and they said so here. Only then is
              *     an app told it, and some apps let nobody in without one. Null for an agent, and when `role` is.
              * @example null
              */

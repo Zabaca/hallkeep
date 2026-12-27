@@ -142,7 +142,8 @@ const Naming = ({
       </SavingForm>
       {note !== undefined && (
         <p role="status">
-          {note.detail} {!noServer && note.fix.includes("/ways-in") ? text.waysIn : text.noServer}
+          {note.detail}{" "}
+          {noServer || note.fix.includes("hallkeep vouch") ? text.noServer : text.asked}
         </p>
       )}
     </div>

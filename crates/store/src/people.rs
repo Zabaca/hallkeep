@@ -201,6 +201,8 @@ struct HeldPlace {
     member: Named<MembershipId>,
     /// Whether the organization shows the person with this address.
     shows_it: bool,
+    /// Whether they said there that the address which it shows is theirs.
+    is_said: bool,
     has_left: bool,
 }
 
@@ -414,8 +416,10 @@ impl Store {
 }
 
 impl Tx<System> {
-    /// Writes it down in every organization that they belong to, since it counts there, or else in those that
-    /// they have left: somewhere it has to be.
+    /// Writes it down in every organization that they belong to, or else in those that they have left, but only
+    /// where the address is shown and they said that it is theirs. Any other would learn that they have one that
+    /// it does not know of, or that one is theirs which an admin there wrote. Somewhere it has to be: where there
+    /// is no such place, only whoever runs the machine reads it.
     async fn record_of(
         self,
         one: &Candidate,
@@ -423,10 +427,16 @@ impl Tx<System> {
     ) -> Result<Self> {
         let mut tx = self;
         let belongs = one.belongs();
-        for place in &one.places {
-            if belongs && place.has_left {
-                continue;
+        let is_to_know =
+            |place: &&HeldPlace| place.shows_it && place.is_said && !(belongs && place.has_left);
+        if !one.places.iter().any(|place| is_to_know(&place)) {
+            if let Some(place) = one.places.first() {
+                tx.record(Actor::Operator, &event(place.member.clone()))
+                    .await?;
             }
+            return Ok(tx);
+        }
+        for place in one.places.iter().filter(is_to_know) {
             let mut inside = tx.in_organization(place.organization.id).await?;
             let event = event(place.member.clone());
             inside.record(Actor::Operator, &event).await?;
@@ -458,7 +468,7 @@ impl Tx<System> {
             "SELECT m.person_id, m.id AS member_id, m.name::text AS member_name,
                 o.id, o.name::text, o.title::text,
                 m.address_key = lower($1 COLLATE \"C\") AS shows_it,
-                m.ended_at IS NOT NULL AS has_left,
+                m.address_said, m.ended_at IS NOT NULL AS has_left,
                 EXISTS (SELECT FROM person_emails g WHERE g.person_id = m.person_id
                     AND g.address_key = lower($1 COLLATE \"C\") AND g.given) AS gave_it,
                 EXISTS (SELECT FROM person_emails v WHERE v.person_id = m.person_id
@@ -490,6 +500,7 @@ impl Tx<System> {
                     name: name_in(row, "member_name")?,
                 },
                 shows_it: row.try_get("shows_it")?,
+                is_said: row.try_get("address_said")?,
                 has_left: row.try_get("has_left")?,
             };
             match all.last_mut().filter(|one| one.person == person) {
@@ -676,17 +687,20 @@ impl Tx<InOrganization> {
         let organization = mention(&organization, ORGANIZATION, OrganizationId::from_uuid)?;
         let (name, address_is_verified) = match actor {
             Actor::Person(id) => {
-                let (Called(name), person, address): (Called, Uuid, String) = sqlx::query_as(
-                    "SELECT name::text, person_id, address::text FROM memberships
+                let me: (Called, Uuid, String, bool) = sqlx::query_as(
+                    "SELECT name::text, person_id, address::text, address_said FROM memberships
                     WHERE organization_id = $1 AND id = $2",
                 )
                 .bind(self.organization())
                 .bind(id.as_uuid())
                 .fetch_one(self.connection())
                 .await?;
+                // An outside login that their organization runs can have signed them in, so it is told no
+                // more than an app is.
+                let (Called(name), person, address, is_said) = me;
                 let has_shown = sqlx::query_scalar(HAS_SHOWN).bind(person).bind(address);
                 let has_shown = self.ask_as(PersonId::from_uuid(person), has_shown).await?;
-                (name, Some(has_shown))
+                (name, Some(has_shown && is_said))
             }
             Actor::Agent(id) => {
                 let name = sqlx::query_scalar(

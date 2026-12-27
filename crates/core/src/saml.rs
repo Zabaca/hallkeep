@@ -396,7 +396,8 @@ pub enum SamlOpened {
     SentAgain,
     /// The app does not use SAML any more, or not at this address.
     AddressGone,
-    /// They are to be called by their address, and have not shown that they have one.
+    /// They are to be called by their address, and have not shown that they have one, or not said to the
+    /// organization that the one which it shows is theirs. Which of the two it is, is told to nobody.
     NoAddress,
     /// Somebody else is called at the app what this person would be.
     AnothersName,

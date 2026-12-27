@@ -9,15 +9,6 @@ use sqlx::error::BoxDynError;
 use sqlx::postgres::{PgRow, PgTypeInfo, PgValueRef};
 use sqlx::{Decode, Postgres, Row, Type};
 
-/// Whether the membership `m` shows the address that its person joined with, or came back with. Only of such
-/// a one an organization is told whether they have shown it to be theirs: ADR 0002 says why.
-macro_rules! as_they_joined {
-    () => {
-        "(m.changed_at IS NULL OR m.changed_at IS NOT DISTINCT FROM m.back_since)"
-    };
-}
-pub(crate) use as_they_joined;
-
 /// A name or a title. `String` in its place would show it as it is stored.
 #[derive(Deserialize)]
 #[serde(from = "String")]

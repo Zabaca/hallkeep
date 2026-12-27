@@ -241,9 +241,9 @@ pub struct Details {
     #[schema(nullable = false)]
     scopes: Option<Vec<String>>,
     /// What it was told of their address, when it asked for that: `told`, `not_shown` when they have not shown
-    /// that the one they have here is theirs, or `not_said`. An address that was changed after they joined, and
-    /// one in an entry of an older version, is `not_said` whether it was told or not: else whoever may change it
-    /// could learn here which addresses somebody has elsewhere.
+    /// that the one they have here is theirs, or `not_said` when they have not said here that it is, whether or not they
+    /// have shown it elsewhere: else whoever may write it could learn which addresses somebody has. An entry of an
+    /// older version is `not_said` whatever the app was told.
     #[schema(nullable = false, example = "told")]
     email: Option<String>,
     /// How the person had signed in, as the app is told: `passkey`, `password`, `email_code`,
