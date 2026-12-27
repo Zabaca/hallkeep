@@ -19,7 +19,7 @@ use webauthn_rs::prelude::RegisterPublicKeyCredential;
 use crate::means::{Said, fresh, fresh_to_change, next_shown, page_for};
 use crate::pages::{AppsPage, Frame, NoAccess, NoAccessPage, PasskeyPage, show};
 use crate::problem::{Problem, WrongField};
-use crate::setup::wrong_title;
+use crate::setup::typed_title;
 use crate::sign_in::{Asked, Own, onward};
 use crate::site::{Here, secret_value};
 use crate::steps::{Answer, Posted, Sent, Step, go};
@@ -334,6 +334,7 @@ pub async fn no_access<S: Storage>(
             Some(next) => NoAccess::Next(next, here.link(&asked.at(page_of(next)))),
             None => NoAccess::AnotherProof,
         },
+        Reason::AppOff if refused.is_of_removed_app() => NoAccess::AppGone,
         Reason::AppOff => NoAccess::AppOff,
         Reason::Disabled | Reason::NotAMember | Reason::Ended | Reason::NoAccess => {
             NoAccess::NotGiven
@@ -449,13 +450,10 @@ pub async fn passkey_start<S: Storage>(
         }
         Err(other) => return Err(other),
     };
-    if let Some(message) = wrong_title(&name) {
-        let name = "name";
-        return Err(Problem::Fields(vec![WrongField {
-            name,
-            message: message.into(),
-        }]));
-    }
+    let name = typed_title(&name).map_err(|message| {
+        let (name, message) = ("name", message.into());
+        Problem::Fields(vec![WrongField { name, message }])
+    })?;
     let means = app.storage.own_means(person).await;
     let means = means.map_err(Problem::stored::<S>)?;
     let have = app.storage.passkey_ids(person, &here.site.domain);

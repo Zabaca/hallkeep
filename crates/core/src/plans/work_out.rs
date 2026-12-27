@@ -756,6 +756,7 @@ impl Work<'_> {
             || goes(&was.logout_addresses, &is.logout_addresses)
             || (was.offline_access && !is.offline_access)
             || (was.groups_in_id_token && !is.groups_in_id_token)
+            || (was.profile_in_id_token && !is.profile_in_id_token)
             || (was.tell_sign_out_address.is_some() && is.tell_sign_out_address.is_none())
             || (!was.pkce_required && is.pkce_required)
     }
@@ -1022,6 +1023,7 @@ impl Work<'_> {
             redirect_addresses: redirect,
             logout_addresses: wanted.logout_addresses.clone().unwrap_or_default(),
             groups_in_id_token: wanted.groups_in_id_token.unwrap_or(false),
+            profile_in_id_token: wanted.profile_in_id_token.unwrap_or(false),
             launch_address: wanted.launch_address.as_deref().and_then(or_none),
             offline_access: wanted.offline_access.unwrap_or(false),
             outlasts_sign_out: wanted.outlasts_sign_out.unwrap_or(false),
@@ -1043,6 +1045,7 @@ impl Work<'_> {
             redirect_addresses: Some(new.redirect_addresses.clone()),
             logout_addresses: Some(new.logout_addresses.clone()),
             groups_in_id_token: Some(new.groups_in_id_token),
+            profile_in_id_token: Some(new.profile_in_id_token),
             launch_address: Some(new.launch_address.clone()),
             offline_access: Some(new.offline_access),
             outlasts_sign_out: Some(new.outlasts_sign_out),
@@ -1129,6 +1132,7 @@ impl Work<'_> {
             redirect_addresses: redirect.cloned(),
             logout_addresses: wanted.logout_addresses.clone(),
             groups_in_id_token: wanted.groups_in_id_token,
+            profile_in_id_token: wanted.profile_in_id_token,
             launch_address: wanted.launch_address.as_deref().map(or_none),
             offline_access: wanted.offline_access,
             outlasts_sign_out: wanted.outlasts_sign_out,
@@ -1922,6 +1926,7 @@ fn usual(id: AppId, new: &NewApp, now: OffsetDateTime) -> App {
             redirect_addresses: Vec::new(),
             logout_addresses: Vec::new(),
             groups_in_id_token: false,
+            profile_in_id_token: false,
             offline_access: false,
             outlasts_sign_out: false,
             tell_sign_out_address: None,

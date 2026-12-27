@@ -8,6 +8,7 @@ use sqlx::Row;
 use sqlx::postgres::PgRow;
 
 use crate::Store;
+use crate::called::if_name_in;
 use crate::error::{Error, Result};
 use crate::organization::expected;
 use crate::scope::{InOrganization, System, Tx};
@@ -126,9 +127,7 @@ fn server(row: &PgRow) -> Result<MailServer> {
         security: MailSecurity::from_name(row.try_get("security")?).ok_or_else(unknown)?,
         login: row.try_get("login")?,
         sender: row.try_get("sender")?,
-        sender_name: row
-            .try_get::<Option<_>, _>("sender_name")?
-            .unwrap_or_default(),
+        sender_name: if_name_in(row, "sender_name")?.unwrap_or_default(),
     })
 }
 

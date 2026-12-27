@@ -25,6 +25,7 @@ export const words = {
     "oidc.logout_addresses": "where people are sent after signing out",
     "oidc.pkce_required": "whether PKCE is needed",
     "oidc.groups_in_id_token": "whether the ID token names groups and roles",
+    "oidc.profile_in_id_token": "whether the ID token has the name and address",
     "oidc.offline_access": "whether it gets a refresh token",
     "oidc.outlasts_sign_out": "whether its refresh token goes on after signing out",
     "oidc.tell_sign_out_address": "where it is told that someone signed out",

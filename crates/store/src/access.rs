@@ -14,6 +14,7 @@ use sqlx::{Error as SqlError, FromRow, Row};
 use uuid::Uuid;
 
 use crate::Store;
+use crate::called::{if_name_in, name_in};
 use crate::error::Result;
 use crate::scope::{AsPerson, Mode, System, Tx};
 use crate::turns::Caller;
@@ -133,7 +134,7 @@ struct Read<T>(T);
 impl FromRow<'_, PgRow> for Read<MembershipRow> {
     fn from_row(row: &PgRow) -> Result<Self, SqlError> {
         let name: Option<String> = row.try_get("name")?;
-        let title: Option<String> = row.try_get("title")?;
+        let title = if_name_in(row, "title")?;
         let stored: Option<Value> = row.try_get("rules")?;
         let organization = OrganizationId::from_uuid(row.try_get("organization_id")?);
         let inside: Vec<String> = row.try_get("inside")?;
@@ -261,7 +262,7 @@ impl Tx<System> {
             name: Mention {
                 id,
                 name: row.try_get("name")?,
-                title: row.try_get("title")?,
+                title: name_in(&row, "title")?,
             },
             owner: OrganizationId::from_uuid(row.try_get("organization_id")?),
             disabled_at: row.try_get("disabled_at")?,

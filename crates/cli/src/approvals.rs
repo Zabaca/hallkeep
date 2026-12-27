@@ -46,6 +46,15 @@ pub enum ApprovalCommand {
 
 #[derive(Subcommand)]
 pub enum AgentCommand {
+    /// List the agents by name, with what each can do now.
+    List {
+        /// Only those whose name has this in it
+        #[arg(long)]
+        search: Option<String>,
+        /// Also those that have ended
+        #[arg(long)]
+        ended: bool,
+    },
     /// Show an agent, with every key that ends when it does.
     Show {
         /// The agent's short name or its id
@@ -124,6 +133,12 @@ fn one(approval: &Value) -> String {
 
 async fn agent(server: &Server, command: &AgentCommand) -> Done {
     match command {
+        AgentCommand::List { search, ended } => {
+            let ended = ended.then_some("true");
+            let ask = || Ask::get(&["agents"]).with("search", search.as_deref());
+            let found = server.list(|| ask().with("ended", ended), ALL).await?;
+            Ok(Said::new(found, listed))
+        }
         AgentCommand::Show { agent } => {
             let found = server.ask(Ask::get(&["agents", named(agent)?])).await?;
             Ok(Said::new(found, |agent| {
@@ -157,6 +172,33 @@ async fn agent(server: &Server, command: &AgentCommand) -> Done {
             }))
         }
     }
+}
+
+fn listed(found: &Value) -> String {
+    let or = |said: String, none: &str| {
+        Some(said)
+            .filter(|said| !said.is_empty())
+            .unwrap_or_else(|| none.to_owned())
+    };
+    let rows = items(found, "/items").iter().map(|agent| {
+        let ended = time(agent, "/ended_at");
+        let state = text(agent, "/key/state");
+        let until = match state.as_str() {
+            _ if !ended.is_empty() => format!("ended {ended}"),
+            "works" => time(agent, "/key/expires_at"),
+            _ => "no key works".to_owned(),
+        };
+        [
+            text(agent, "/name"),
+            agent.get("key").map(does).unwrap_or_default(),
+            until,
+            or(time(agent, "/last_used_at"), "never"),
+            maker(agent),
+            text(agent, "/id"),
+        ]
+    });
+    let headings = ["NAME", "DOES", "UNTIL", "LAST USED", "MADE BY", "ID"];
+    table(headings, rows.collect())
 }
 
 fn keys(agent: &Value) -> String {

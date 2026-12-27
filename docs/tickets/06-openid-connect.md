@@ -60,7 +60,7 @@ Built 2026-12-24. An app that is given the issuer, its client id and its secret 
 - *A request sent as a form is always kept, and answered with a redirect to our own address,* since browsers leave our cookies out of another site's form.
 - *Through which organization* is chosen by a link, because the pages may not send a form that ends at an app.
 - *`prompt`:* `select_account` is a new sign-in, and `consent` is passed over. With `none` the app gets `login_required`, `interaction_required` or `access_denied`. A hint that does not check counts only with `none`. When someone else signs in than the app meant, it gets `login_required`.
-- *What scopes ask for is told at userinfo,* and in the ID token only through the claims parameter or, for groups and roles, the app's setting.
+- *What scopes ask for is told at userinfo,* and in the ID token only through the claims parameter or, by a setting of the app: one for groups and roles, one for name and address (35b).
 - *`acr`* is `phr` for a passkey, `mfa` or `sfa`. An app that insists on one (`essential` in `claims`) gets exactly that or `unmet_authentication_requirements`, so one that insists on `mfa` alone does not take a passkey.
 - *How long a request may be:* 2 KiB for each parameter and 4 KiB together, but 8 KiB for `id_token_hint`, which is looked at and not kept. What is kept is what was understood, and it is held against the app again when the person comes back.
 - *How many wait:* ten for a browser, the oldest goes, with its cookie; 20,000 in all, and then 503. With that many a request takes 9 ms instead of 4.

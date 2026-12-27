@@ -18,6 +18,9 @@ _Avoid_: Tenant, realm, workspace, company (for the record)
 What something is called in addresses and commands, such as `wiki`. That of an organization is unique in the installation and public: anyone may learn that one is in use. Its title is not, and is told only to those it deals with.
 _Avoid_: Slug, handle, key
 
+**Title**:
+What people read for an app, a group or an organization, as a name is for a person. Both are kept by one rule, without anything in them that a reader does not see.
+
 **Membership**:
 A person's place in one organization, holding their roles there. Ending it ends their access through that organization and leaves the person's other memberships alone.
 _Avoid_: Account, seat

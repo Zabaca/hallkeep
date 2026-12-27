@@ -536,6 +536,9 @@ impl ChoosePage {
 pub enum NoAccess {
     NotGiven,
     AppOff,
+    /// It was removed. Said to whoever still had a request for it, whoever they are and whatever they could
+    /// open, as it is said of one that is off.
+    AppGone,
     /// Something of theirs opens it, on the page that this leads to.
     Next(Next, String),
     AnotherProof,

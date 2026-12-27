@@ -6,6 +6,7 @@ pub const PART: Part = Part {
     needs: "
 GET    /api/v1/organizations/{organization}/approvals                     read
 GET    /api/v1/organizations/{organization}/approvals/{approval}          read
+GET    /api/v1/organizations/{organization}/agents                        read
 GET    /api/v1/organizations/{organization}/agents/{agent}                read
 DELETE /api/v1/organizations/{organization}/agents/{agent}                manage_agents
 ",

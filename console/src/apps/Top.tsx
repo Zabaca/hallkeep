@@ -9,7 +9,7 @@ import { Loaded } from "../kit/Loaded.tsx";
 import { Steps } from "../kit/Steps.tsx";
 import { ready } from "../lib/load.ts";
 import { hostOf } from "./address.ts";
-import { Explained, type Explanation, offers } from "./Explained.tsx";
+import { Explained, type Explanation, MayMiss, offers } from "./Explained.tsx";
 import { heldTo } from "./held-to.ts";
 import { fresh, keep, unseen } from "./made.ts";
 import { Open } from "./Open.tsx";
@@ -154,7 +154,14 @@ export const Top = ({
           </div>
         );
       case "works":
-        return <Works app={app} just={stage.just} at={stage.at} />;
+        return (
+          <>
+            <Works app={app} just={stage.just} at={stage.at} />
+            {stage.seen !== undefined && organization.may("manage_apps") && (
+              <MayMiss of={stage.seen} />
+            )}
+          </>
+        );
       case "changed":
         return (
           <div className="stack-tight">

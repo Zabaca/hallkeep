@@ -23,6 +23,8 @@ export interface Answer {
 export interface Ask {
   id: string;
   sentence: ReactNode;
+  /** What to look at before a yes: that it is not known who this is. */
+  doubts?: readonly string[] | undefined;
   /** What it does to people, before what it does to settings. */
   consequence?: string | undefined;
   /** The reason the agent gave, in its own words. */
@@ -80,6 +82,9 @@ const Waiting = ({
       <p className="ask-sentence" id={id}>
         {ask.sentence}
       </p>
+      {ask.doubts?.map((doubt) => (
+        <p key={doubt}>{doubt}</p>
+      ))}
       {ask.consequence !== undefined && <p>{ask.consequence}</p>}
       {ask.reason !== undefined && <p>{words.reason(ask.reason)}</p>}
       {ask.instead ?? (
