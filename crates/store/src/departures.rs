@@ -4,6 +4,7 @@
 //! The end does not wait for the report. Each part of it is read in the time that is left, and one that takes
 //! longer is said to be missing.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Duration;
 
@@ -688,13 +689,13 @@ fn became(rows: &[PgRow]) -> Result<HashMap<AppId, SignInsLeft>> {
         let told: Option<OffsetDateTime> = row.try_get("told_at")?;
         let not_told: Option<OffsetDateTime> = row.try_get("not_told_at")?;
         let why: Option<String> = row.try_get("why")?;
-        let became = match (told, not_told) {
-            (_, Some(at)) if told < not_told => SignInsLeft::NotTold {
+        let became = match (told.cmp(&not_told), told, not_told) {
+            (Ordering::Less, _, Some(at)) => SignInsLeft::NotTold {
                 at,
                 why: why.unwrap_or_default(),
             },
-            (Some(at), _) => SignInsLeft::Told { at },
-            (None, _) => continue,
+            (_, Some(at), _) => SignInsLeft::Told { at },
+            _ => continue,
         };
         all.insert(AppId::from_uuid(row.try_get("app_id")?), became);
     }
@@ -1700,7 +1701,7 @@ mod tests {
                 FROM generate_series(1, 5000) n, (SELECT min(id::text)::uuid AS o FROM organizations) one;
             INSERT INTO last_opened (organization_id, membership_id, app_id, at, name, title)
                 SELECT o, md5('m' || n)::uuid, md5('a' || k)::uuid,
-                    now() - make_interval(days => CASE WHEN k = 1 THEN 5000 ELSE 0 END), 'a', 'A'
+                    now() - make_interval(days => CASE WHEN k < 4 THEN 5000 ELSE 0 END), 'a', 'A'
                 FROM generate_series(1, 5000) n, generate_series(1, 230) k,
                     (SELECT min(id::text)::uuid AS o FROM organizations) one;
             INSERT INTO audit_log (id, organization_id, at, kind, actor, details)

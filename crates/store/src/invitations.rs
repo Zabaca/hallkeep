@@ -2404,6 +2404,12 @@ mod tests {
         assert_eq!(is.roles, BTreeSet::from([Role::Helper]));
         assert_eq!((is.groups, is.external_id), (vec![], None));
         assert_eq!(is.address, "back@example.com");
+        let reported = store.departure(&operator, robin.membership, now()).await;
+        let Ok(hallkeep_core::Reported::Of(report)) = reported else {
+            panic!("{reported:?}");
+        };
+        let ago = now() - report.back_since.unwrap();
+        assert!(report.is_here && ago.abs() < Duration::MINUTE, "{ago}");
         let wrote = is.changed.unwrap().by;
         assert!(matches!(wrote, hallkeep_core::Maker::Person(one) if one.id == other));
         assert_eq!(fixture.database.value(&*subject).await, known_as);
