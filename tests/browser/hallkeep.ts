@@ -130,6 +130,11 @@ export class Hallkeep {
     this.env.HALLKEEP_SERVER = `http://127.0.0.1:${this.port}`;
   }
 
+  /** For what is not about approval: a command does at once what would wait for a person. */
+  async agentsWaitForNobody() {
+    await this.database.unsafe("UPDATE hallkeep.organizations SET agents_need_approval = false");
+  }
+
   recoveryLink(): string {
     return linkIn(this.run("recover-owner"));
   }

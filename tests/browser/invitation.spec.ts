@@ -243,9 +243,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       // For somebody who was there before.
       hallkeep.manage("northwind-dental");
       // An agent gets the link only when a person allows it, which is not what this is about.
-      await hallkeep.database.unsafe(
-        "UPDATE hallkeep.organizations SET agents_need_approval = false",
-      );
+      await hallkeep.agentsWaitForNobody();
       const invite = () =>
         linkIn(hallkeep.run("person", "invite", "sam@example.com", "--hand-me-the-link"));
       const sams = await somebody(browser);
