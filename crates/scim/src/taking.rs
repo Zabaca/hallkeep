@@ -13,8 +13,8 @@ use time::OffsetDateTime;
 use crate::matching::Whose;
 use crate::reading::{self, Asked, Read, field, key};
 use crate::{
-    AccountId, App, AppAccount, By, Changes, Closing, Difference, Fault, Field, Method, Person,
-    Profile, Sends, Should, Step, Unclear, matching,
+    AccountId, App, AppAccount, By, Changes, Closing, Difference, ExternalIds, Fault, Field,
+    Method, Person, Profile, Sends, Should, Step, Unclear, matching,
 };
 
 const USER: &str = "urn:ietf:params:scim:schemas:core:2.0:User";
@@ -49,7 +49,7 @@ impl App {
                 }
             }
             Step::Nothing => Ok(None),
-            Step::Unclear(Unclear::LeftOut) => Err(Fault::NotSure),
+            Step::Unclear(Unclear::LeftOut | Unclear::NoLongerFits(_)) => Err(Fault::NotSure),
             Step::Unclear(_) => Err(Fault::Unclear),
             Step::Make(profile) => self.make(sends, person, profile, now).await.map(Some),
             Step::Change { account, .. } => self
@@ -60,6 +60,48 @@ impl App {
                 self.close(sends, person, account, now).await.map(|()| None)
             }
         }
+    }
+
+    /// Takes over an account that has an id from somewhere else ([`Unclear::AnotherId`]): our id takes the
+    /// place of the other one, and the rest is made to fit. Only a person's yes to this account for this
+    /// person allows it, and nothing here calls it by itself. `seen` is the account as they saw it. When
+    /// anything about it is different by now, it is [`Fault::Different`].
+    pub async fn take_over(
+        &self,
+        sends: &impl Sends,
+        person: &Person,
+        seen: &AppAccount,
+        now: OffsetDateTime,
+    ) -> Result<AppAccount, Fault> {
+        let Should::Have(profile) = &person.should else {
+            return Err(Fault::Different);
+        };
+        // Where our id cannot take its place, the account would go on saying that it is somebody else's.
+        if self.ways().external_ids != ExternalIds::Kept {
+            return Err(Fault::Unclear);
+        }
+        match self.look_up(sends, person, now).await? {
+            Step::Unclear(Unclear::AnotherId(there)) if there == *seen => {}
+            // Done before, when nobody was there any more to hear of it.
+            Step::Matched { account, by } | Step::Change { account, by, .. }
+                if by == By::ExternalId && account.id == seen.id =>
+            {
+                return Ok(account);
+            }
+            _ => return Err(Fault::Different),
+        }
+        let there = self.read_again(sends, person, seen, now).await?;
+        let there = there.filter(|there| there.account == *seen);
+        let there = there.ok_or(Fault::Different)?;
+        let differences = matching::differences(person, profile, &there.account, self.ways());
+        let changed = changed(&differences, profile, &there.raw);
+        let written = self.write(sends, &seen.id, there, changed, now).await;
+        let (after, fault) = self.after(sends, person, seen, written, now).await?;
+        let after = after.ok_or(Fault::Different)?;
+        if matching::whose(person, &after, self.ways()) == Whose::Theirs(By::ExternalId) {
+            return Ok(after);
+        }
+        Err(fault.unwrap_or(Fault::NotSure))
     }
 
     async fn make(
@@ -129,6 +171,7 @@ impl App {
     fn is_made(&self, named: &Person, account: &AppAccount, by: By, is_new: bool) -> bool {
         match by {
             By::ExternalId => true,
+            By::Account if self.ways().external_ids != ExternalIds::NotKept => false,
             By::Account => is_new && matching::has_their_address(named, account, self.ways()),
             By::Address => false,
         }
@@ -188,8 +231,11 @@ impl App {
             return Ok(());
         }
         // Whose it is has to be the same. What else changed about it is no reason to leave it open.
-        let is_theirs = matches!(self.step_now(person, &there.account), Step::Close { .. });
-        if !is_theirs || there.account.external_id != seen.external_id {
+        let now_is = self.step_now(person, &there.account);
+        if matches!(now_is, Step::Unclear(Unclear::NoLongerFits(_))) {
+            return Err(Fault::NotSure);
+        }
+        if !matches!(now_is, Step::Close { .. }) || there.account.external_id != seen.external_id {
             return Err(Fault::Different);
         }
         let written = match self.closing() {

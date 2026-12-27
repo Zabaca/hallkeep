@@ -54,8 +54,8 @@ impl AccountId {
     }
 }
 
-/// Somebody here, as far as this app goes.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Somebody here, as far as this app goes. `Debug` shows none of their addresses.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Person {
     /// Our id for them in the app, `externalId`. It is their membership's, so two organizations that use
     /// the same app do not show it that they share the person (ADR 0002).
@@ -63,7 +63,20 @@ pub struct Person {
     /// The account that was made or matched for them before. It says where to look, and whose the account
     /// there is by now is asked each time.
     pub account: Option<AccountId>,
+    /// The addresses and the user name that this account had when it was last taken, and those that the app
+    /// was told of them since. An app that does not say whose an account is can give its id to somebody
+    /// else, and then none of these fits it any more. Nothing of it is sent.
+    #[serde(default)]
+    pub known_as: Vec<String>,
     pub should: Should,
+}
+
+impl fmt::Debug for Person {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut person = f.debug_struct("Person");
+        person.field("id", &self.id).field("account", &self.account);
+        person.field("should", &self.should).finish_non_exhaustive()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

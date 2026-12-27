@@ -174,6 +174,7 @@ async fn held(app: &App, sends: &Anything<'_>, should: Should, is_over: &Cell<bo
     let mut person = Person {
         id: MembershipId::from_uuid(PERSON),
         account: None,
+        known_as: vec![ADDRESS.to_owned()],
         should,
     };
     let mut listing = Listing::new();
@@ -288,6 +289,7 @@ mod tests {
         let person = Person {
             id: MembershipId::from_uuid(PERSON),
             account: None,
+            known_as: Vec::new(),
             should: Should::HaveNone,
         };
         let preview = app.preview(&[person], &listing).unwrap();

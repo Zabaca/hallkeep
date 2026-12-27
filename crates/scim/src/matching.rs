@@ -25,29 +25,44 @@ pub enum Whose {
     Theirs(By),
     /// Something leads to it from this person, and it has an id from somewhere else.
     HasAnotherId,
+    /// It was theirs before. By now nothing in it is, and they should have none.
+    NoLongerFits,
     /// Nothing leads to it from this person.
     NotTheirs,
 }
 
 /// Whether an account is this person's, from what it says itself. It is asked right before anything is
 /// written, whatever was found before. That it was theirs once is no more than where to look, wherever the
-/// app could say whose it is.
+/// app takes our id. Where it does not, that counts for as long as the account still fits them.
 pub fn whose(person: &Person, account: &AppAccount, ways: &Ways) -> Whose {
     let was_theirs = person.account.as_ref() == Some(&account.id);
     let is_led_to = was_theirs || has_their_address(person, account, ways);
-    if ways.external_ids == ExternalIds::NotKept {
-        return match (was_theirs, is_led_to) {
-            (true, _) => Whose::Theirs(By::Account),
-            (false, true) => Whose::Theirs(By::Address),
-            (false, false) => Whose::NotTheirs,
-        };
-    }
-    match &account.external_id {
+    let says = account.external_id.as_ref();
+    let says = says.filter(|_| ways.external_ids != ExternalIds::NotKept);
+    match says {
         Some(id) if is_ours(id, person) => Whose::Theirs(By::ExternalId),
         _ if !is_led_to => Whose::NotTheirs,
-        None => Whose::Theirs(By::Address),
         Some(_) => Whose::HasAnotherId,
+        None if !was_theirs || ways.external_ids == ExternalIds::Kept => Whose::Theirs(By::Address),
+        None if fits(person, account) => Whose::Theirs(By::Account),
+        // A person can still say yes to it for somebody who should have one.
+        None if person.should != Should::HaveNone => Whose::Theirs(By::Address),
+        None => Whose::NoLongerFits,
     }
+}
+
+/// Whether an account still has an address or the user name of who had it.
+fn fits(person: &Person, account: &AppAccount) -> bool {
+    let told = match &person.should {
+        Should::Have(profile) => Some(&profile.address),
+        Should::HaveNone => None,
+    };
+    let there = account.leads_from();
+    let mut known = person.known_as.iter().chain(told);
+    known.any(|one| {
+        let is_name = !one.is_empty() && shown(one).eq_ignore_ascii_case(&account.user_name);
+        is_name || compared(one).is_some_and(|one| there.contains(&one))
+    })
 }
 
 /// Whether the account holds the address of somebody who should have one.
@@ -103,7 +118,7 @@ impl<'a> Accounts<'a> {
             let is_owner = match whose {
                 Whose::Theirs(By::ExternalId | By::Account) => true,
                 Whose::Theirs(By::Address) => person.account.as_ref() == Some(&account.id),
-                Whose::HasAnotherId | Whose::NotTheirs => false,
+                Whose::HasAnotherId | Whose::NoLongerFits | Whose::NotTheirs => false,
             };
             (whose != Whose::NotTheirs).then_some(Found {
                 at,
@@ -146,10 +161,10 @@ pub fn steps(
         let found = accounts.of_person(person, address.as_deref(), ways);
         for one in &found {
             somebodys.insert(one.at);
-            let all = if one.is_owner {
-                &mut owners
-            } else {
-                &mut others_there
+            let all = match one.whose {
+                _ if one.is_owner => &mut owners,
+                Whose::NoLongerFits => continue,
+                _ => &mut others_there,
             };
             all.entry(one.at).or_default().push(person.id);
         }
@@ -176,7 +191,7 @@ pub fn steps(
                 same.extend(owners);
             } else if let Some(owner) = owners.first() {
                 somebody_elses = somebody_elses.or(Some(*owner));
-            } else if one.whose != Whose::HasAnotherId {
+            } else if one.whose != Whose::NoLongerFits {
                 // One address of it is this person's, and another one somebody else's.
                 same.extend(others(others_there.get(&one.at), person));
             }
@@ -193,8 +208,9 @@ pub fn steps(
         });
         let theirs = found.iter().filter_map(|one| match one.whose {
             Whose::Theirs(by) => Some((one.account, by)),
-            Whose::HasAnotherId | Whose::NotTheirs => None,
+            Whose::HasAnotherId | Whose::NoLongerFits | Whose::NotTheirs => None,
         });
+        let changed_hands = found.iter().find(|one| one.whose == Whose::NoLongerFits);
         let theirs: Vec<_> = theirs.collect();
         let step = if !same.is_empty() {
             Step::Unclear(Unclear::SeveralPeople(same))
@@ -202,6 +218,8 @@ pub fn steps(
             Step::Unclear(Unclear::SomebodyElses(other))
         } else if let Some(another) = another {
             Step::Unclear(Unclear::AnotherId(another.account.clone()))
+        } else if let (Some(one), []) = (changed_hands, theirs.as_slice()) {
+            Step::Unclear(Unclear::NoLongerFits(one.account.clone()))
         } else {
             match theirs.as_slice() {
                 [] => match &person.should {
@@ -240,7 +258,7 @@ fn step(person: &Person, account: &AppAccount, by: By, ways: &Ways) -> Step {
     }
 }
 
-fn differences(
+pub fn differences(
     person: &Person,
     profile: &Profile,
     account: &AppAccount,

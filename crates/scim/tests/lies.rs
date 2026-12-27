@@ -537,6 +537,7 @@ async fn nothing_that_is_shown_in_a_log_says_who_it_is() {
         has(KIM, "Kim Lee"),
         has("lee@example.com", "Lee Park"),
     ];
+    people[0].known_as = vec![ROBIN.to_owned()];
     people[0].account = Some(ROBIN.to_owned().try_into().unwrap());
     app.ask_for(&peer, &people, &mut listing, NOW)
         .await
@@ -554,6 +555,7 @@ async fn nothing_that_is_shown_in_a_log_says_who_it_is() {
         "Make(Profile)",
         "AnotherId(AppAccount(open))",
         "account: Some(AccountId)",
+        "should: Have(Profile)",
         "Listing(2 of 2, over: true)",
         "Token",
     ];

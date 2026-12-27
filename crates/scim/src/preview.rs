@@ -80,7 +80,7 @@ impl Step {
     }
 
     /// Whether nothing in the account says that it is theirs, though the app could say so: it has no id of
-    /// ours, and only an address, or an id of the app's that was kept, leads to it. After the first preview
+    /// ours, and only an address leads to it, or an id of the app's that was kept and that says no more. After the first preview
     /// nobody looks at each step any more, so whoever takes them by itself lets one like this wait for a
     /// person.
     pub fn is_new_to_us(&self) -> bool {
@@ -98,12 +98,13 @@ impl Step {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum By {
-    /// It was theirs before, in an app that keeps no id of ours.
+    /// It was theirs before, in an app that does not take our id for it, and it still has an address or
+    /// the user name of theirs. That a person said yes to it once counts for as long as that is so.
     Account,
     /// It has our id for them.
     ExternalId,
-    /// It could have our id and has none. It has their address, or it was theirs before. Somebody who
-    /// should have no account is led to one only by the latter.
+    /// It has no id of ours, and it has their address, or it was theirs before and does not say so any
+    /// more. Somebody who should have no account is led to one only by the latter.
     Address,
 }
 
@@ -154,8 +155,12 @@ pub enum Unclear {
     /// here.
     SomebodyElses(MembershipId),
     /// That account has an id from somewhere else: another system looks after it, or the app gave its own id
-    /// out a second time. It is left alone until that id is taken out in the app.
+    /// out a second time. Its `external_id` says which. It is left alone until a person says yes to it for
+    /// them, which is [`App::take_over`](crate::App), or takes that id out in the app.
     AnotherId(AppAccount),
+    /// The account was theirs before, in an app that does not say whose one is, and nothing in it is theirs
+    /// any more. They should have none, and it cannot be made sure that this is still the one to close.
+    NoLongerFits(AppAccount),
     /// The app's list leaves accounts out, and theirs may be one of them. [`App::ask_for`](crate::App) asks
     /// for the ones that are known, and [`App::look_up`](crate::App) for one person.
     LeftOut,

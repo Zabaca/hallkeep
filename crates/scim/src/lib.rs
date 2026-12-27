@@ -27,8 +27,10 @@
 //! gone is believed only when the app says so in SCIM's own form and does not show it in another way either.
 //!
 //! **Whose an account is** is asked again before each write and each taking over, from what it says itself.
-//! In an app that keeps our id, one with that id is theirs, one with none is new to us, and one with another
-//! is never touched. The app's id that was kept says only where to look.
+//! In an app that takes our id, one with that id is theirs, one with none is new to us, and one with another
+//! is touched by [`App::take_over`] alone, which is for a person's yes to that account. The app's id that was
+//! kept says only where to look. In an app that does not take ours, it counts while the account still has
+//! something of theirs ([`Person::known_as`]).
 //!
 //! **No second account.** Before one is made it is looked up, by our id first and by address after. When
 //! the answer to making one is lost, it is looked up and never sent a second time.

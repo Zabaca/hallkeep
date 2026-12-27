@@ -347,12 +347,14 @@ impl App {
     /// address, one of those that lead to the account ([`AppAccount::leads_from`]), or the id of it. When it
     /// is just as much theirs, or theirs alone, the step is [`Step::Unclear`].
     pub fn beside(&self, person: &Person, step: &Step, others: &[Person]) -> Step {
-        if matches!(step, Step::Unclear(_) | Step::Nothing) {
-            return step.clone();
-        }
+        let account = match step {
+            Step::Unclear(Unclear::AnotherId(account)) => Some(account),
+            Step::Unclear(_) | Step::Nothing => return step.clone(),
+            _ => step.account(),
+        };
         let others = others.iter().filter(|other| other.id != person.id);
         let people: Vec<_> = std::iter::once(person).chain(others).cloned().collect();
-        let account = step.account().map(std::slice::from_ref);
+        let account = account.map(std::slice::from_ref);
         let (steps, _) = matching::steps(&people, account.unwrap_or_default(), &self.ways);
         match steps.into_iter().next() {
             Some((_, unclear @ Step::Unclear(_))) => unclear,

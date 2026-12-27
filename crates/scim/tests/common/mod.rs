@@ -597,6 +597,7 @@ pub fn has(address: &str, name: &str) -> Person {
     Person {
         id: MembershipId::new(),
         account: None,
+        known_as: Vec::new(),
         should: Should::Have(Profile {
             address: address.to_owned(),
             name: name.to_owned(),
@@ -608,10 +609,12 @@ pub fn has(address: &str, name: &str) -> Person {
 
 /// The same person, who should no longer have an account.
 pub fn left(person: &Person) -> Person {
-    Person {
-        should: Should::HaveNone,
-        ..person.clone()
+    let mut left = person.clone();
+    if let Should::Have(profile) = &person.should {
+        left.known_as.push(profile.address.clone());
     }
+    left.should = Should::HaveNone;
+    left
 }
 
 pub fn id(person: &Person) -> String {

@@ -294,6 +294,7 @@ async fn what_is_there_stays(peer: &impl Peer, ways: &Ways) {
         .await;
     let mut robin = robin;
     robin.account = Some(theirs.try_into().unwrap());
+    robin.known_as = vec!["old@example.com".to_owned()];
     let step = job(&app, peer, &robin).await.unwrap();
     assert!(
         matches!(
@@ -502,7 +503,7 @@ async fn stopped_at_each_request<P: Peer>(new: &impl AsyncFn() -> P, ways: &Ways
             }
             match work {
                 "change" => person.should = has("robin.roy@example.com", "Robin Roy").should,
-                "close" | "delete" => person.should = Should::HaveNone,
+                "close" | "delete" => person = left(&person),
                 _ => {}
             }
             let (asked, done) = broken(&peer, &app, &person, how, after).await;
