@@ -124,6 +124,7 @@ fn parameters<S: Storage>(route: &Route<S>) -> Vec<Value> {
         // A number and a switch are written without quotes.
         let example = match one.takes {
             Takes::Number(..) | Takes::Flag => serde_json::from_str(one.example).ok(),
+            Takes::Ids(_) => Some(json!([one.example])),
             _ => None,
         };
         all.push(json!({
@@ -159,6 +160,9 @@ fn what_it_takes(takes: Takes) -> Value {
     match takes {
         Takes::Text => json!({ "type": "string" }),
         Takes::Id => json!({ "type": "string", "format": "uuid" }),
+        Takes::Ids(most) => json!({
+            "type": "array", "maxItems": most, "items": { "type": "string", "format": "uuid" },
+        }),
         Takes::Time => json!({ "type": "string", "format": "date-time" }),
         Takes::Flag => json!({ "type": "boolean" }),
         Takes::Number(from, to) => json!({ "type": "integer", "minimum": from, "maximum": to }),
