@@ -2,22 +2,18 @@
 // two values into it, try it, answer the one question, and let others in. scripts/test-containers
 // runs it, on a copy of compose.yaml and examples/grafana.
 
-import { execFileSync } from "node:child_process";
 import { rmSync, writeFileSync } from "node:fs";
 import { expect, type Page, test } from "@playwright/test";
 import { Device, linkIn, setUpAt } from "./device.ts";
+import { compose as composeIn } from "./network.ts";
 
 const checkout = process.env.CHECKOUT ?? "";
 const example = `${checkout}/examples/grafana`;
 const hallkeep = `http://localhost:${process.env.HALLKEEP_PORT}`;
 const grafana = `http://localhost:${process.env.GRAFANA_PORT}`;
 
-function run(cwd: string, words: string[]): string {
-  return execFileSync("docker", words, { cwd, encoding: "utf8" });
-}
-
-const compose = (...words: string[]) => run(checkout, ["compose", ...words]);
-const composeThere = (...words: string[]) => run(example, ["compose", ...words]);
+const compose = (...words: string[]) => composeIn(checkout, words);
+const composeThere = (...words: string[]) => composeIn(example, words);
 
 async function copy(page: Page, what: string): Promise<string> {
   await page.getByRole("button", { name: `Copy ${what}`, exact: true }).click();

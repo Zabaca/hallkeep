@@ -15,15 +15,21 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Deciding who gets in reads the roles of all members | 14 of 17 ms at 50,000 people, and it grows with them | PR 63 |
 | By some old counts the list of 5,000 people passes 15 s, and that of 50,000 grants takes 4 to 7 s | The page fails until Postgres has counted anew | PR 63 |
 | 1,000,000 entries that Postgres never counted take 52 s to read after an update | Until then the report on somebody who leaves says since when the log is known | PR 52 |
-| Under full load an update can run out of its minute | It changes nothing and is started again | PR 52 |
+| Under full load an update can run out of its minute, since sign-ins take `people` and `sessions` in both orders | It changes nothing and is started again; once in about 30 starts, 138 s. One order in all sign-ins would end it | PR 52 |
+| A long read, a dump, a `VACUUM` or a `CREATE INDEX CONCURRENTLY` on any table stops an update after a minute | The old version goes on until that is over. For the index the message says that the database went away, which is not what happened | PR 52 |
+| An update that writes a table anew shows "no access" for a moment to some who sign in during it. 0025 does | They are sent on by themselves, but for an app that asks quietly (`prompt=none`). Nobody gets in by it. Only an installation from before 0025 meets it; a test should keep later migrations from it | PR 52, 56 |
 | **Words and small gaps** | | |
 | The command cannot start or stop somebody's recovery | It takes the console or the API | 12 |
 | The settings of the mail server are not part of a configuration file | Two installations are kept alike by hand | 13 |
 | A letter can outlast two days when Hallkeep was off for days, and stopping the recovery then writes no entry | The link ends all the same | PR 56 |
 | A newer text of a file that was refused is not kept | The report on somebody who leaves does not say that it names them | PR 52 |
 | "If you were changing something" is shown to whoever pressed Join or Sign out | They may not think of that as a change | PR 54 |
+| In the console, a refused change of the rules stays at its field while the counts below are about what is typed now | Somebody reads two things about two changes | 24a |
+| An hour after a recovery began the console shows none, though a letter that had to wait may still go | No "Stop it" there; the API stops it | 23 |
 | **Tests** | | |
 | No test of the walls notices when `person_groups()` itself is wrong; a second wall holds it | A mistake there would be seen only by the time it takes | PR 63 |
+| No test notices when `forget_departures` finds its rows with `IN` again | It would be slow by an old count | PR 52 |
 | The source test for `IN` does not see `AND id IN (SELECT` or `NOT IN (SELECT` | A slow statement could come in unnoticed | PR 54 |
 | `console.spec.ts:558` and `a_code_that_cannot_be_sent...` failed once each on a busy machine, cause unknown | A red run that says nothing | 12 |
 | Not judged by mutants: what 12 changed since bf4b03e | A line there may have no test | 12 |
+| The container job compiles the image a second time, most likely in the test's own `compose build` | Five minutes more for each pull request; not on the longest path | PR 64 |
