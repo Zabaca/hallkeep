@@ -29,15 +29,17 @@ export const words = {
     askAdmin: "An admin can make it a new key.",
   },
   used: (when: string) => `Last used ${when}.`,
-  never: "No key that works now was ever used.",
+  never: "Not used yet.",
   ends: (date: string) => `Its key works until ${date}.`,
   soon: (date: string) => `Its key works until ${date}. Make a new one before then.`,
-  several: (n: number, date: string) =>
-    `It has ${n} keys that work. The one that does the most works until ${date}.`,
+  several: (n: number) => `It has ${n} keys that work.`,
+  newestSoon: (date: string) =>
+    `The newest of them works until ${date}. Make a new one before then.`,
   newKey: "Make a new key",
   keys: "Its keys",
   held: (n: number) => (n === 1 ? "1 key" : `${n} keys`),
-  key: (date: string) => `Key made on ${date}`,
+  /** A key is told from the others by when it was made, to the minute. */
+  key: (when: string, newest: boolean) => `Key made ${when}${newest ? ", the newest" : ""}`,
   keyLine: {
     does: (what: string) => what,
     ends: (date: string) => `works until ${date}`,
@@ -75,12 +77,28 @@ export const words = {
   },
   endKey: {
     trigger: "End this key",
-    ask: "End this key?",
+    ask: (when: string, newest: boolean) =>
+      newest ? `End the newest key, made ${when}?` : `End the key made ${when}?`,
     stops: "Whatever uses this key can do nothing from now on.",
     others: "Keys that it made for other agents go on. To stop those too, end the agent.",
     yes: "End the key",
     busy: "Ending…",
     no: "Keep the key",
+  },
+  /** At the top of an agent with more than one key that works: the old one is what to see to. */
+  old: {
+    title: (n: number) => (n === 1 ? "The old key still works" : `${n} older keys still work`),
+    next: (agent: string, n: number) =>
+      n === 1
+        ? `When ${agent} has the new one, end the old one.`
+        : `When ${agent} has the newest one, end the older ones.`,
+    which: (made: string, used: string | null) =>
+      `Made ${made}, ${used === null ? "never used" : `last used ${used}`}.`,
+    end: (n: number) => (n === 1 ? "End the old key" : "End the older keys"),
+    ask: (n: number) => `End the ${n} older keys?`,
+    stops: "Whatever still uses one of them can do nothing from now on.",
+    yes: (n: number) => (n === 1 ? "End the key" : "End the keys"),
+    no: (n: number) => (n === 1 ? "Keep the key" : "Keep the keys"),
   },
   over: (date: string) =>
     `This agent ended on ${date}. An agent ends for good. For the same work, add a new one.`,

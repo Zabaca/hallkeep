@@ -130,7 +130,7 @@ const Secret = ({ of }: { of: MadeSecret }) => {
           </ActionButton>
         </div>
       ) : (
-        <SecretOnce label={label} value={value} onKept={of.done}>
+        <SecretOnce label={label} value={value} first={of.first} onKept={of.done}>
           {of.beside}
         </SecretOnce>
       )}

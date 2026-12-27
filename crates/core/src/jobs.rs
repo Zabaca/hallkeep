@@ -53,6 +53,12 @@ pub enum Work {
     PassOnAsking { asked: AskedId },
     /// Tells an admin that somebody waits for access (25b). What the letter says is read when it is sent.
     TellWhoWaits { admin: MembershipId },
+    /// Tells whoever asked for access what the answer is (26b). It is queued with the answer, by migration 0037
+    /// when it is a yes, and read when it is sent.
+    TellAnswer {
+        asked: AskedId,
+        member: MembershipId,
+    },
 }
 
 impl Work {
@@ -72,7 +78,8 @@ impl Work {
             | Self::SendCode { .. }
             | Self::SendMail
             | Self::SendOwnMail
-            | Self::TellWhoWaits { .. } => true,
+            | Self::TellWhoWaits { .. }
+            | Self::TellAnswer { .. } => true,
             Self::EndSignInsToApp { .. }
             | Self::EndSignInsOfSession { .. }
             | Self::PassOnAsking { .. } => false,

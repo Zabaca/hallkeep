@@ -3383,6 +3383,69 @@ async fn a_mail_server_that_takes_few_connections_tells_nothing() {
     }
 }
 
+/// Refusal R13: a letter that takes a second and a half is still on its way when the next ones go, and only one
+/// to somebody is. That makes no trial, and no end of one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_slow_mail_server_does_not_tell_who_is_known() {
+    let mut place = Place::alone().await;
+    place.rules(ONE_STEP).await;
+    known_people(&place, 20).await;
+    place.mail.answer(Answers {
+        takes: Duration::from_millis(1500),
+        ..Answers::default()
+    });
+    let mut own = 0;
+    let mut made = Vec::new();
+    for target in ["known20@example.com", "nobody@example.com"] {
+        place.server.stop();
+        place.server.start_again();
+        place.run("DELETE FROM tries; DELETE FROM jobs").await;
+        // One of one's own, so that the server was seen to take one.
+        own += 1;
+        ask(&place, vec![format!("known{own}@example.com")]).await;
+        place.all_sent().await;
+        sleep(Duration::from_secs(4)).await;
+        // The target, and in the next second one for nobody.
+        ask(&place, vec![target.to_owned()]).await;
+        sleep(Duration::from_secs(1)).await;
+        ask(&place, vec!["none1@example.com".to_owned()]).await;
+        place.all_sent().await;
+        sleep(Duration::from_secs(4)).await;
+        // One of one's own beside another for nobody: only in a trial does that one make a connection.
+        let before = place.mail.connections();
+        own += 1;
+        ask(
+            &place,
+            vec![
+                format!("known{own}@example.com"),
+                "none2@example.com".to_owned(),
+            ],
+        )
+        .await;
+        place.all_sent().await;
+        made.push(place.mail.connections() - before);
+    }
+    assert_eq!(
+        made[0], made[1],
+        "a trial or none, by whether the target is known"
+    );
+}
+
+async fn ask(place: &Place, addresses: Vec<String>) {
+    let mut pages = Vec::new();
+    for address in addresses {
+        let mut browser = place.server.browser();
+        pages.push(tokio::spawn(async move {
+            browser
+                .fill_in("/sign-in/code", &[("address", &address)])
+                .await
+        }));
+    }
+    for page in pages {
+        assert_eq!(page.await.unwrap().status, 303);
+    }
+}
+
 /// A letter to an admin that is on its way when the program stops is not sent again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_letter_to_an_admin_is_written_down_when_the_program_stops() {

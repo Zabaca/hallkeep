@@ -663,7 +663,6 @@ impl Mailer {
 
     /// Sends a letter through the installation's own mail server.
     pub async fn send(&self, mail: &Mail) -> Result<(), NotSent> {
-        let _other = self.at_once.another();
         self.send_by_clock(mail, None).await
     }
 
@@ -672,7 +671,7 @@ impl Mailer {
     pub async fn send_by_clock(&self, mail: &Mail, trial: Trial) -> Result<(), NotSent> {
         let own = self.own.as_ref().ok_or(NotSent::NoServer)?;
         let ours = Some((&self.at_once, trial));
-        self.noted(self.through(&self.anywhere, own, mail, PATIENT, ours).await)
+        self.through(&self.anywhere, own, mail, PATIENT, ours).await
     }
 
     /// Writes a letter to an address that nobody has, and throws it away. The mail server hears nothing of it but
@@ -684,22 +683,48 @@ impl Mailer {
             return Ok(());
         };
         sleep_until(tried.from).await;
-        let ready = async {
-            let mut connection = self.connect(&self.anywhere, own).await?;
-            let taken = say_from_whom(&mut connection, &message).await;
-            let held = taken.is_ok().then(|| self.at_once.took());
-            leave(connection, held, trial).await;
-            taken
-        };
-        let ready = timeout(PATIENT.ready, ready).await;
-        self.noted(ready.unwrap_or(Err(NotSent::TooSlow)))
+        let ours = Some((&self.at_once, trial));
+        let begun = self.begin(&self.anywhere, own, &message, ours);
+        let begun = timeout(PATIENT.ready, begun).await;
+        let (connection, held) = begun.map_err(|_| NotSent::TooSlow)??;
+        leave(connection, held, trial).await;
+        Ok(())
     }
 
-    fn noted(&self, sent: Result<(), NotSent>) -> Result<(), NotSent> {
-        if sent.is_err_and(NotSent::may_be_too_many) {
-            self.at_once.turned_away();
+    /// A connection on which the server took from whom the letter is, and whether it did is noted when it is the
+    /// installation's own.
+    async fn begin(
+        &self,
+        outgoing: &Outgoing,
+        opened: &Opened,
+        message: &lettre::Message,
+        ours: Option<(&Arc<AtOnce>, Trial)>,
+    ) -> Result<(AsyncSmtpConnection, Option<Held>), NotSent> {
+        let until = ours.and_then(|(_, trial)| trial).map(|tried| tried.until);
+        if let (Some((at_once, _)), Some(until)) = (ours, until) {
+            at_once.tries(until);
         }
-        sent
+        let begun = async {
+            let mut connection = self.connect(outgoing, opened).await?;
+            let taken = say_from_whom(&mut connection, message).await;
+            if taken.is_err() {
+                // What it said is known, whatever it still says.
+                let _ = timeout(GOODBYE, connection.abort()).await;
+            }
+            taken.map(|()| connection)
+        };
+        match (begun.await, ours) {
+            (Ok(connection), ours) => {
+                let held = ours.map(|(at_once, _)| at_once.took(until, Instant::now()));
+                Ok((connection, held))
+            }
+            (Err(why), ours) => {
+                if let Some((at_once, _)) = ours {
+                    at_once.refused(until, why.may_be_too_many(), Instant::now());
+                }
+                Err(why)
+            }
+        }
     }
 
     /// The same through the one that an organization named.
@@ -729,21 +754,22 @@ impl Mailer {
         }
         let message = letter::write(&opened.server, mail).ok_or(NotSent::NoAddress)?;
         let trial = ours.and_then(|(_, trial)| trial);
+        // A server that has enough can also say so only here.
+        let said_later = |why: NotSent| {
+            if let Some((at_once, _)) = ours {
+                at_once.refused(None, why.may_be_too_many(), Instant::now());
+            }
+        };
         if let Some(tried) = trial {
             sleep_until(tried.from).await;
         }
         let ready = async {
-            let mut connection = self.connect(outgoing, opened).await?;
-            let mut taken = say_from_whom(&mut connection, &message).await;
-            let mut held = None;
-            if taken.is_ok() {
-                held = ours.map(|(at_once, _)| at_once.took());
-                taken = say_for_whom(&mut connection, &message).await;
-            }
-            match taken {
+            let begun = self.begin(outgoing, opened, &message, ours).await?;
+            let (mut connection, held) = begun;
+            match say_for_whom(&mut connection, &message).await {
                 Ok(()) => Ok((connection, held)),
                 Err(why) => {
-                    // What it said is known, whatever it still says.
+                    said_later(why);
                     leave(connection, held, trial).await;
                     Err(why)
                 }
@@ -752,7 +778,9 @@ impl Mailer {
         let ready = timeout(patience.ready, ready).await;
         let (mut connection, held) = ready.map_err(|_| NotSent::TooSlow)??;
         let taken = timeout(patience.taken, hand_over(&mut connection, &message)).await;
-        taken.unwrap_or(Err(NotSent::NotConfirmed))?;
+        taken
+            .unwrap_or(Err(NotSent::NotConfirmed))
+            .inspect_err(|why| said_later(*why))?;
         leave(connection, held, trial).await;
         Ok(())
     }
@@ -1252,6 +1280,45 @@ mod tests {
         let away = Err(NotSent::TooMany(421));
         assert_eq!(mailer.write_for_nobody(&mail(), trial).await, away);
         assert_eq!(server.letters().len(), 2);
+    }
+
+    /// Refusal R13: nobody can have many connections or logins made by asking for addresses that are not there.
+    #[tokio::test]
+    async fn a_server_that_takes_none_hears_little_of_letters_for_nobody() {
+        for (security, answers) in [
+            (
+                Security::Tls,
+                Answers {
+                    login: "535 5.7.8 no",
+                    ..Answers::default()
+                },
+            ),
+            (
+                Security::Tls,
+                Answers {
+                    sender: "550 5.7.1 not as this one",
+                    ..Answers::default()
+                },
+            ),
+        ] {
+            let server = TestServer::start(security, answers).await;
+            let own = with_login(opened(&server, MailSecurity::Tls));
+            let mailer = mailer(Some(own), Some(&server));
+            for _ in 0..200 {
+                let now = Instant::now();
+                mailer.at_once().look(now, 1);
+                let trial = mailer.at_once().is_trial(1, now).then_some(Tried {
+                    from: now,
+                    until: now,
+                });
+                let _ = mailer.write_for_nobody(&mail(), trial).await;
+            }
+            assert!(
+                server.logins() < 20,
+                "{} logins, {answers:?}",
+                server.logins()
+            );
+        }
     }
 
     /// At each step, with the number of most servers and with that of Exchange Online.

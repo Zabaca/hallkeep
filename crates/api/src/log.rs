@@ -7,8 +7,8 @@ use axum::body::Body;
 use axum::http::Method;
 use futures_util::stream;
 use hallkeep_core::{
-    Actor, AppId, ApprovalId, Change, CodesGone, Entry, EntryFilter, EntryId, Event, GroupId,
-    Holder, KeyId, Listed, MembershipId, Mention, Named, NotAllowed, OrganizationId, Page,
+    Actor, AppId, ApprovalId, Change, CodesGone, EmailTold, Entry, EntryFilter, EntryId, Event,
+    GroupId, Holder, KeyId, Listed, MembershipId, Mention, Named, NotAllowed, OrganizationId, Page,
     Permission, PlanId, Proven, RequestFault, SecondStep, SignInRefusal, Thing, Through, ToldApp,
     decide_inside,
 };
@@ -205,7 +205,7 @@ pub struct Details {
     /// The id of the key.
     #[schema(nullable = false)]
     key: Option<Uuid>,
-    /// Until when the key was made to work.
+    /// Until when the key was made to work, or the certificate counts.
     #[schema(value_type = Option<String>, format = DateTime, nullable = false)]
     expires_at: Option<OffsetDateTime>,
     /// Who was given the role or the access.
@@ -240,9 +240,12 @@ pub struct Details {
     /// What the app asked to be told of the person.
     #[schema(nullable = false)]
     scopes: Option<Vec<String>>,
-    /// What it asked for and was not told: `email`, when the person has shown no address to be theirs.
-    #[schema(nullable = false)]
-    without: Option<Vec<String>>,
+    /// What it was told of their address, when it asked for that: `told`, `not_shown` when they have not shown
+    /// that the one they have here is theirs, or `not_said`. An address that was changed after they joined, and
+    /// one in an entry of an older version, is `not_said` whether it was told or not: else whoever may change it
+    /// could learn here which addresses somebody has elsewhere.
+    #[schema(nullable = false, example = "told")]
+    email: Option<String>,
     /// How the person had signed in, as the app is told: `passkey`, `password`, `email_code`,
     /// `outside_login`, `totp` or `recovery_code`.
     #[schema(nullable = false, example = json!(["passkey"]))]
@@ -299,6 +302,16 @@ pub struct Details {
     approval: Option<Uuid>,
     #[schema(nullable = false)]
     approved: Option<bool>,
+    // 32b
+    /// The certificate that an organization signs with for SAML from then on: SHA-256 over it.
+    #[schema(nullable = false, example = "3F:0A:99")]
+    fingerprint: Option<String>,
+    /// Whether its key signed before, so that this was the way back.
+    #[schema(nullable = false)]
+    back: Option<bool>,
+    /// Since when that key had stood beside the one that signed.
+    #[schema(value_type = Option<String>, format = DateTime, nullable = false)]
+    since: Option<OffsetDateTime>,
 }
 
 /// What the app was answered.
@@ -356,6 +369,9 @@ impl From<Entry> for EntryShown {
             "system" => ActorKind::System,
             _ => ActorKind::Person,
         };
+        if entry.kind == "app_opened" {
+            tell_no_more_of_the_address(&mut details);
+        }
         let event = event(&entry.kind, &details);
         let who = entry.actor.name.as_deref().unwrap_or(match kind {
             // Who it was there is not for this one to know.
@@ -418,6 +434,21 @@ impl From<Entry> for EntryShown {
     }
 }
 
+/// An entry of an older version says whether the app was told the address, and nobody knows any more whether an
+/// admin had changed that. So it says the same in both cases.
+fn tell_no_more_of_the_address(details: &mut Value) {
+    let Some(details) = details.as_object_mut() else {
+        return;
+    };
+    details.remove("without");
+    let scopes = details.get("scopes").and_then(Value::as_array);
+    if scopes.is_some_and(|all| all.iter().any(|one| one == "email")) {
+        details
+            .entry("email")
+            .or_insert_with(|| json!(EmailTold::NotSaid));
+    }
+}
+
 /// None when it was written by a later version, before a way back to this one.
 fn event(kind: &str, details: &Value) -> Option<Event> {
     let mut event = details.as_object().cloned().unwrap_or_default();
@@ -474,16 +505,18 @@ pub fn did(event: &Event) -> String {
         ),
         Event::PasskeyAdded => "added a passkey".to_owned(),
         Event::AppOpened {
-            app: one, without, ..
+            app: one, email, ..
         } => {
-            let signed_in = format!("was signed in to {}", app(one));
-            if without.is_empty() {
-                return signed_in;
-            }
-            let without = without.join(", ");
-            format!(
-                "{signed_in}, which asked for {without} and was not told: they have shown no address to be theirs"
-            )
+            let more = match email {
+                None | Some(EmailTold::Told) => "",
+                Some(EmailTold::NotShown) => {
+                    ", which asked for their address and was told none: they have not shown that the one they have here is theirs"
+                }
+                Some(EmailTold::NotSaid) => {
+                    ", which asked for their address. Whether it was told one is not said here, since that can show which addresses somebody has elsewhere"
+                }
+            };
+            format!("was signed in to {}{more}", app(one))
         }
         Event::AppRequestRefused {
             app: one,
@@ -591,6 +624,13 @@ pub fn did(event: &Event) -> String {
         Event::SigningKeyActivated { .. } => "began to sign with another signing key".to_owned(),
         Event::SigningKeyRetired { .. } => "stopped signing with a signing key".to_owned(),
         Event::SigningKeyRemoved { .. } => "removed a signing key".to_owned(),
+        // 32b
+        Event::SamlKeyAdded { .. } => "added a key for SAML".to_owned(),
+        Event::SamlKeyActivated { back: true, .. } => {
+            "went back to the key for SAML that signed before".to_owned()
+        }
+        Event::SamlKeyActivated { .. } => "began to sign with another key for SAML".to_owned(),
+        Event::SamlKeyEnded { .. } => "ended a key for SAML".to_owned(),
         // 10b
         Event::TriesRefused {
             what,
@@ -1074,6 +1114,32 @@ mod tests {
 
     use super::*;
 
+    /// Whether it was told or not cannot be read from what an older version wrote.
+    #[test]
+    fn an_old_entry_says_the_same_whether_an_app_was_told_the_address() {
+        let shown = |scopes: Value, without: Value| {
+            let mut details = json!({ "scopes": scopes, "without": without });
+            tell_no_more_of_the_address(&mut details);
+            details
+        };
+        let asked = json!(["openid", "email"]);
+        for without in [json!([]), json!(["email"])] {
+            assert_eq!(
+                shown(asked.clone(), without.clone()),
+                json!({ "scopes": asked, "email": "not_said" })
+            );
+            // It can be asked for in another way, which was not written down.
+            assert_eq!(
+                shown(json!(["openid"]), without),
+                json!({ "scopes": ["openid"] })
+            );
+        }
+        let mut new = json!({ "scopes": asked, "email": "told" });
+        let same = new.clone();
+        tell_no_more_of_the_address(&mut new);
+        assert_eq!(new, same);
+    }
+
     #[test]
     fn only_so_many_exports_run_and_one_that_nobody_reads_makes_room() {
         let exports = Arc::new(Exports::default());
@@ -1164,10 +1230,10 @@ mod tests {
             asked_at: None,
             told_app: None,
         };
-        let opened = |without: &[&str]| Event::AppOpened {
+        let opened = |email| Event::AppOpened {
             app: app.clone(),
             scopes: vec!["openid".to_owned()],
-            without: without.iter().map(|one| (*one).to_owned()).collect(),
+            email,
             sign_in: None,
             with: Vec::new(),
         };
@@ -1240,10 +1306,18 @@ mod tests {
                 },
                 "ops was not signed out by the app Wiki: what it sent was wrong (sign out hint).",
             ),
-            (opened(&[]), "ops was signed in to the app Wiki."),
+            (opened(None), "ops was signed in to the app Wiki."),
             (
-                opened(&["email"]),
-                "ops was signed in to the app Wiki, which asked for email and was not told: they have shown no address to be theirs.",
+                opened(Some(EmailTold::Told)),
+                "ops was signed in to the app Wiki.",
+            ),
+            (
+                opened(Some(EmailTold::NotShown)),
+                "ops was signed in to the app Wiki, which asked for their address and was told none: they have not shown that the one they have here is theirs.",
+            ),
+            (
+                opened(Some(EmailTold::NotSaid)),
+                "ops was signed in to the app Wiki, which asked for their address. Whether it was told one is not said here, since that can show which addresses somebody has elsewhere.",
             ),
             (
                 Event::AppChanged {

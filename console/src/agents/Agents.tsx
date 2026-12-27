@@ -4,7 +4,7 @@ import { useList } from "../api/read.ts";
 import type { components } from "../api/schema.ts";
 import { thingId } from "../app/areas.ts";
 import { Page, PageHead } from "../app/Page.tsx";
-import { inASentence, theDate } from "../apps/when.ts";
+import { theDate } from "../apps/when.ts";
 import { useOpen } from "../frame/use-open.ts";
 import { ActionButton, Button } from "../kit/Button.tsx";
 import { Field } from "../kit/Form.tsx";
@@ -13,6 +13,7 @@ import { ready } from "../lib/load.ts";
 import { words } from "./Agents.words.ts";
 import { words as area } from "./area.words.ts";
 import { doing } from "./does.ts";
+import { whenUsed } from "./used.ts";
 
 type Agent = components["schemas"]["AgentInList"];
 
@@ -22,7 +23,7 @@ const FEW = 8;
 
 const rowOf = (one: Agent): Row => {
   const does = doing(one.key);
-  const used = one.last_used_at === null ? words.never : words.used(inASentence(one.last_used_at));
+  const used = one.last_used_at === null ? words.never : words.used(whenUsed(one.last_used_at));
   const base = { id: thingId("agent", one.id), kind: "agent" as const, name: one.name };
   if (one.ended_at !== null) {
     return {

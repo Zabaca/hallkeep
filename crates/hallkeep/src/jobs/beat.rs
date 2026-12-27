@@ -62,7 +62,7 @@ impl From<Result<(), NotDone>> for Sent {
 pub struct Letters {
     with: Arc<With>,
     beat: u64,
-    /// How many were taken at the moment before.
+    /// How many were taken at the moment before that were never tried.
     taken_before: usize,
     tasks: JoinSet<Sent>,
     /// Each with the moment at which it was taken.
@@ -128,8 +128,7 @@ impl Letters {
             .under_way
             .values()
             .filter(|(_, taken)| *taken <= long_ago);
-        let are_late = are_late.count();
-        if are_late >= places.by_clock || !can_work(&self.with) {
+        if are_late.count() >= places.by_clock || !can_work(&self.with) {
             return;
         }
         let (new, again) = places.at(self.beat);
@@ -139,13 +138,16 @@ impl Letters {
             tracing::error!(code = error.code(), "{error}");
             Vec::new()
         });
-        self.taken_before = taken.len();
-        // By how many were taken and not by how many are held, which only those to somebody are.
-        let under_way = taken.len() + before + are_late;
-        let is_trial = self.with.mailer.at_once().is_trial(under_way);
+        // By how many were asked for, whoever has the address. Those that are late or were tried before count
+        // not, since outside of a trial only one to somebody can be either.
+        let is_new = |job: &Job| job.attempts <= 1;
+        let new = taken.iter().filter(|job| is_new(job)).count();
+        self.taken_before = new;
+        let at_once = self.with.mailer.at_once();
+        let is_trial = at_once.is_trial(new + before, Instant::now());
         let apart = TRIED_WITHIN / u32::try_from(taken.len().max(1)).unwrap_or(u32::MAX);
         for (turn, job) in (0..).zip(taken) {
-            let trial = is_trial.then(|| Tried {
+            let trial = (is_trial && is_new(&job)).then(|| Tried {
                 from: began + TRIED_FROM + apart * turn,
                 until: began + TRIED_UNTIL,
             });

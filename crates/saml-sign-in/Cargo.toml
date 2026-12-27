@@ -1,0 +1,21 @@
+[package]
+name = "hallkeep-saml-sign-in"
+description = "Signing in to apps by SAML: what an organization's rows, its key ring and SAML make together"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+hallkeep-core.workspace = true
+hallkeep-keys.workspace = true
+hallkeep-saml.workspace = true
+thiserror.workspace = true
+time.workspace = true
+
+[dev-dependencies]
+base64.workspace = true
+
+[lints]
+workspace = true

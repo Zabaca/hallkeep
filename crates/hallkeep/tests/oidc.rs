@@ -6,6 +6,7 @@
 
 mod ended;
 mod explained;
+mod outside;
 mod support;
 
 use std::collections::BTreeMap;
@@ -434,17 +435,17 @@ async fn an_address_is_told_only_when_the_person_showed_it_to_be_theirs() {
             assert_eq!(verified, expected.map(|_| true));
         }
         // Whoever wonders why the app has no address finds it in the log.
-        let without = "SELECT details -> 'without' FROM audit_log WHERE kind = 'app_opened'
+        let logged = "SELECT details ->> 'email' FROM audit_log WHERE kind = 'app_opened'
             ORDER BY id DESC LIMIT 1";
-        let without = server.database.value(without).await;
-        assert_eq!(without.contains("email"), expected.is_none(), "{without}");
+        let says = expected.map_or("not_shown", |_| "told");
+        assert_eq!(server.database.value(logged).await, says);
     }
     // Who did not ask for it misses nothing.
     let none = "UPDATE person_emails SET verified_at = NULL";
     server.database.run(none).await;
     app.code(&browser.get(&app.asking(&[("scope", "openid")])).await);
-    let without = "SELECT count(*) FROM audit_log WHERE details -> 'without' ? 'email'";
-    assert_eq!(server.database.value(without).await, "1");
+    let logged = "SELECT count(*) FROM audit_log WHERE details ? 'email'";
+    assert_eq!(server.database.value(logged).await, "2");
 }
 
 #[tokio::test]
