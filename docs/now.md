@@ -31,7 +31,7 @@ Rewritten by the lead at each step. Git wins where they disagree.
 
 **Open question:** the browser test `console.spec.ts:74` hung once for 30 s in CI. hk-r10b-2 looked: the program cannot hold a session's row for more than some seconds (limits of 4 s for a lock, 5 s for an idle transaction; cut requests tried), and Postgres's log of that run shows no lock. What hung is not known. hk-bmut has CI keep the page's snapshot and Postgres say who waits, so that the next time tells.
 
-**Next:** 10b, 16, 15b, 13, 18, PR 34, 39, 40, 48, 49, 53 and 55 are on main. The order from here: `for-the-console`, 12, `plain-addresses`, 22, 17, 17b. Tell the others each time that main moved; whoever joins second makes `openapi.json` and `schema.ts` again. 24 after 17.
+**Next:** 10b, 16, 15b, 13, 18, PR 34, 39, 40, 44, 48, 49, 53 and 55 are on main. The order from here: 22, 12, `plain-addresses`, `leaving`, `for-the-console-2`, 23, `for-the-console-3`, 24a, 17, 17b, 24b. Tell the others each time that main moved; whoever joins second makes `openapi.json` and `schema.ts` again.
 
 **To keep in mind:** the claim `organization` costs one warning in the OpenID suite (`oidcc-server`, a claim not asked for), kept on purpose, since many apps read only the ID token. The console's kit is at 143 KB of its 150 (`console/scripts/size.ts`): what one area alone needs is loaded with that area. All specs to the end are written; a spec is brought up to date before its builder starts.
 
