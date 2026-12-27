@@ -12,13 +12,15 @@ use serde::Deserialize;
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
+use crate::home::looks_after_something;
 use crate::means::{GONE, LAST_WAY_IN, NOT_ENOUGH, TAKEN};
-use crate::pages::{Frame, WaysInPage, day, show};
+use crate::pages::{Frame, WaysInPage, show};
 use crate::problem::{Problem, WrongField};
 use crate::setup::wrong_title;
 use crate::sign_in::{Asked, Own};
 use crate::site::{Here, Part};
 use crate::steps::{Nothing, Posted};
+use crate::when::day;
 use crate::{App, Storage};
 
 /// How old a sign-in may be to change how one signs in. Whoever finds an open browser is not to make
@@ -267,6 +269,14 @@ pub async fn page<S: Storage>(
     // Where they are now comes first, and the rest stay as they were.
     let current = full.session();
     signed_in.sessions.sort_by_key(|one| one.id != current);
+    let session = here.session(&app).await?;
+    let has_console = match &session {
+        Some(session) => {
+            let home = app.storage.home(session).await;
+            looks_after_something(&home.map_err(Problem::stored::<S>)?)
+        }
+        None => false,
+    };
     let recovered = recovered_lately(means.recovered_at, now);
     let said = saying.ok().and_then(|Query(saying)| saying.said);
     let said = said.and_then(|name| Said::ALL.iter().find(|(_, known, _)| *known == name));
@@ -283,6 +293,7 @@ pub async fn page<S: Storage>(
         sends_mail: app.sends_mail,
         means,
         signed_in,
+        has_console,
         current,
     })
 }

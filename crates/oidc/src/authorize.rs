@@ -575,7 +575,7 @@ impl<S: Storage, P: Pages> App<S, P> {
         let app = &turn.app.app;
         let noted = self
             .storage
-            .app_refused(session.person, app, refused, None, &reference)
+            .app_refused(session.person, app, refused, None, None, &reference)
             .await;
         let reference = self.noted(noted, reference);
         refuse(
