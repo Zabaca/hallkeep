@@ -1,0 +1,91 @@
+{
+  "$schema": "../schema.json",
+  "name": "any-oidc",
+  "title": "Any app with OpenID Connect",
+  "plan": { "single_sign_on": "unknown", "needs": "See the app's own price list: many hosted apps have single sign-on in their larger plans only." },
+  "blanks": [
+    {
+      "name": "redirect_address",
+      "title": "The app's redirect address",
+      "find": "The app shows it beside its OpenID Connect settings, or its documentation calls it the redirect URI or callback URL.",
+      "example": "https://app.example.com/oauth/callback"
+    },
+    {
+      "name": "app_host",
+      "title": "The app's host",
+      "find": "Its address without https:// and without a path, needed for a front check only.",
+      "example": "app.example.com",
+      "pattern": "^[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+(:[0-9]+)?$"
+    }
+  ],
+  "connections": [
+    {
+      "type": "oidc",
+      "hallkeep": "ready",
+      "pkce": "setting",
+      "add": {
+        "redirect_addresses": ["{redirect_address}"],
+        "public": false,
+        "pkce_required": true
+      },
+      "where": { "text": "The app's settings for single sign-on, OpenID Connect or OAuth 2.0." },
+      "settings": [
+        { "field": "Discovery address (well-known URL)", "value": "{discovery_address}", "note": "An app that takes it needs none of the addresses below." },
+        { "field": "Issuer", "value": "{issuer}", "optional": true, "note": "For an app that asks for the issuer and not the discovery address." },
+        { "field": "Client ID", "value": "{client_id}" },
+        { "field": "Client secret", "value": "{client_secret}", "note": "An app without one is added to Hallkeep as public, and uses PKCE." },
+        { "field": "Authorization endpoint", "value": "{authorization_address}", "optional": true },
+        { "field": "Token endpoint", "value": "{token_address}", "optional": true },
+        { "field": "Userinfo endpoint", "value": "{userinfo_address}", "optional": true },
+        { "field": "Keys (JWKS)", "value": "{keys_address}", "optional": true },
+        { "field": "End session endpoint", "value": "{sign_out_address}", "optional": true },
+        { "field": "Scopes", "value": "openid profile email" },
+        { "field": "PKCE", "value": "On, with S256", "note": "An app that cannot send PKCE is added to Hallkeep with pkce_required false." }
+      ],
+      "scopes": ["openid", "profile", "email"],
+      "reads": [
+        { "claim": "sub", "for": "Who the person is. It never changes.", "required": true },
+        { "claim": "email", "for": "The address, when there is a verified one.", "required": false },
+        { "claim": "name", "for": "The name to show.", "required": false },
+        { "claim": "groups", "for": "The person's groups, with the scope groups.", "required": false },
+        { "claim": "roles", "for": "The person's roles in this app, with the scope roles.", "required": false }
+      ],
+      "roles": "Give the app roles in Hallkeep and they arrive in the claim roles. Or let the app read groups.",
+      "from": ["core", "claims", "addresses"]
+    },
+    {
+      "type": "front_check",
+      "hallkeep": "ready",
+      "why": "For an app with no single sign-on of its own. It keeps strangers out and leaves the app's own login as it is.",
+      "host": "{app_host}",
+      "from": ["front-check"]
+    }
+  ],
+  "provisioning": { "scim": "unknown" },
+  "notes": [
+    {
+      "text": "Hallkeep compares redirect addresses letter for letter, takes no *, and takes https only, except on the same machine. A scheme of an app's own needs a dot in it, and an app without a secret.",
+      "from": ["addresses"]
+    },
+    {
+      "text": "The claims that the scopes profile and email ask for come from userinfo, not in the ID token. An app that reads only the ID token finds no address there unless it asks for it by name with the parameter claims.",
+      "from": ["core", "claims"]
+    },
+    {
+      "text": "Some apps read groups and roles only in the ID token. Turn on groups_in_id_token for those.",
+      "from": ["claims"]
+    },
+    {
+      "text": "Hallkeep sends no preferred_username. Where an app makes usernames from it, point it at another claim, such as email.",
+      "from": ["claims"]
+    }
+  ],
+  "unknown": [],
+  "sources": [
+    { "id": "core", "url": "https://openid.net/specs/openid-connect-core-1_0.html", "read": "2026-12-27" },
+    { "id": "claims", "url": "https://github.com/Zabaca/hallkeep/blob/main/crates/oidc/src/claims.rs", "read": "2026-12-27" },
+    { "id": "addresses", "url": "https://github.com/Zabaca/hallkeep/blob/main/crates/config/src/values.rs", "read": "2026-12-27" },
+    { "id": "front-check", "url": "https://github.com/Zabaca/hallkeep/blob/main/docs/front-check/README.md", "read": "2026-12-27" }
+  ],
+  "checked": { "kind": "read", "date": "2026-12-27", "version": null }
+}

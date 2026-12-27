@@ -7,10 +7,17 @@ const containers = process.env.CONTAINERS !== undefined;
 
 export default defineConfig({
   testDir: ".",
-  // The journeys have a config of their own, for three browsers: journeys.config.ts.
+  // The journeys have a config of their own, for three browsers: journeys.config.ts. apps/ is run one
+  // app at a time by scripts/try-app, which names the app.
   testIgnore: containers
-    ? ["journeys/**"]
-    : ["journeys/**", "grafana.spec.ts", "front-check.spec.ts", "console-apps-grafana.spec.ts"],
+    ? ["journeys/**", ...(process.env.APP ? [] : ["apps/**"])]
+    : [
+        "journeys/**",
+        "apps/**",
+        "grafana.spec.ts",
+        "front-check.spec.ts",
+        "console-apps-grafana.spec.ts",
+      ],
   timeout: containers ? 8 * 60_000 : 30_000,
   expect: { timeout: containers ? 20_000 : 5_000 },
   fullyParallel: true,

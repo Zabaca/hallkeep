@@ -7,12 +7,14 @@ import { shortName } from "../groups/short-name.ts";
 import { Checks, Field } from "../kit/Form.tsx";
 import { ready } from "../lib/load.ts";
 import { ProblemError, toProblem } from "../lib/problem.ts";
+import { say } from "../lib/say.ts";
 import { SavingForm } from "../save/SavingForm.tsx";
 import { useAdding } from "../save/use-saving.ts";
 import { words } from "./AddApp.words.ts";
 import { hostOf, launchOf, withScheme } from "./address.ts";
 import { Choice } from "./Choice.tsx";
 import { keep, unseen } from "./made.ts";
+import { words as top } from "./Top.words.ts";
 import "./apps.css";
 
 const OFFERED = 6;
@@ -86,7 +88,11 @@ export default function AddApp() {
       }
       return made;
     },
-    onMade: (app) => show(thingId("app", app.id)),
+    onMade: (app) => {
+      show(thingId("app", app.id));
+      // It arrives with the page, already worded, so it is said.
+      say(top.added(app.title));
+    },
   });
 
   const title = adding.field("title");

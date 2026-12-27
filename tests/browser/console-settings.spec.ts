@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { ask, beside, held, northwind, pictures, title } from "./console.ts";
+import { ask, beside, held, listTitle, northwind, pictures, title } from "./console.ts";
 import { Device } from "./device.ts";
 import { expect, Hallkeep, setUp, test } from "./hallkeep.ts";
 import { Mailbox } from "./post.ts";
@@ -57,7 +57,7 @@ test("the settings say what is not the usual, and what a change does", async ({
   await page.getByRole("checkbox", { name: /A code by mail/ }).check();
   await expect(beside(page)).toContainText("People can also sign in with a code by mail.");
   await page.getByRole("button", { name: "Save" }).click();
-  await expect(title(page).first()).toHaveText("1 setting is not the usual");
+  await expect(listTitle(page)).toHaveText("1 setting is not the usual");
 
   await list.getByRole("button", { name: /How long a sign-in lasts/ }).click();
   await page.getByLabel("Sign in again after at most").fill("1");
@@ -65,7 +65,7 @@ test("the settings say what is not the usual, and what a change does", async ({
   await shown(page, "walk-lasting");
   await page.getByRole("button", { name: "Save" }).click();
   await expect(list).toContainText("For 24 hours at most, or until 24 hours without use");
-  await expect(title(page).first()).toHaveText("2 settings are not the usual");
+  await expect(listTitle(page)).toHaveText("2 settings are not the usual");
 
   await list.getByRole("button", { name: /Mail/ }).click();
   await page.getByLabel("Which mail server?").fill("localhost");
@@ -75,7 +75,7 @@ test("the settings say what is not the usual, and what a change does", async ({
   await page.getByRole("button", { name: "Save" }).click();
   await expect(list).toContainText("Through localhost");
   // A mail server of their own is nothing unusual.
-  await expect(title(page).first()).toHaveText("2 settings are not the usual");
+  await expect(listTitle(page)).toHaveText("2 settings are not the usual");
   // The password was sent once and is kept nowhere.
   await expect(page.getByLabel("Password of that login")).toHaveValue("");
   const kept = await page.evaluate(() => JSON.stringify([sessionStorage, localStorage]));

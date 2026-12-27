@@ -1,0 +1,68 @@
+{
+  "$schema": "../schema.json",
+  "name": "microsoft-365",
+  "title": "Microsoft 365",
+  "plan": { "single_sign_on": "unknown", "needs": "A domain of your own. Microsoft's page names no plan." },
+  "blanks": [
+    {
+      "name": "domain",
+      "title": "The domain to federate",
+      "find": "A custom domain of your Microsoft 365, from the Domains page of the admin center. The one ending in onmicrosoft.com cannot be used.",
+      "example": "example.com"
+    }
+  ],
+  "connections": [
+    {
+      "type": "saml",
+      "hallkeep": "not_yet",
+      "why": "Microsoft takes SAML or WS-Federation to sign in a domain elsewhere, and Hallkeep does neither yet.",
+      "app": {
+        "acs_address": "https://login.microsoftonline.com/login.srf",
+        "entity_id": "urn:federation:MicrosoftOnline",
+        "metadata_address": "https://nexus.microsoftonline-p.com/federationmetadata/saml20/federationmetadata.xml"
+      },
+      "name_id": {
+        "format": "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent",
+        "value": "The person's ImmutableID in Microsoft Entra ID, at most 64 letters and digits."
+      },
+      "attributes": [{ "name": "IDPEmail", "value": "The person's userPrincipalName, which is in the form of an email address.", "required": true }],
+      "where": {
+        "text": "Microsoft Graph PowerShell, New-MgDomainFederationConfiguration, for the domain. Running it comes last: from then on everybody at the domain signs in through Hallkeep. Keep first an admin whose address ends in onmicrosoft.com, which cannot be turned over. That admin goes back with Remove-MgDomainFederationConfiguration, which takes up to two hours and means a new password for every person."
+      },
+      "settings": [
+        { "field": "DomainId", "value": "{domain}" },
+        { "field": "IssuerUri", "value": "{saml_issuer}" },
+        { "field": "PassiveSignInUri", "value": "{saml_sso_address}" },
+        { "field": "SigningCertificate", "value": "{saml_certificate}", "note": "In base64, without its first and last lines." },
+        { "field": "PreferredAuthenticationProtocol", "value": "saml" }
+      ],
+      "from": ["saml-idp"]
+    }
+  ],
+  "provisioning": { "scim": "unknown", "needs": "A person has to be there in Microsoft Entra ID, with the matching ImmutableID, before they can sign in." },
+  "notes": [
+    {
+      "text": "Turning a domain over can stop people signing in for up to two hours, and turning it back gives every one of them a new password.",
+      "from": ["saml-idp"]
+    },
+    {
+      "text": "Only the web and mail clients that Microsoft lists work with a SAML provider of another maker.",
+      "from": ["saml-idp"]
+    },
+    {
+      "text": "The page asks for the SHA-1 signature algorithms and in the same place says to use something stronger.",
+      "from": ["saml-idp"]
+    }
+  ],
+  "unknown": [
+    { "what": "Which plans have domain federation, and whether SCIM can make the accounts.", "looked": ["saml-idp"] }
+  ],
+  "sources": [
+    {
+      "id": "saml-idp",
+      "url": "https://learn.microsoft.com/en-us/entra/identity/hybrid/connect/how-to-connect-fed-saml-idp",
+      "read": "2026-12-27"
+    }
+  ],
+  "checked": { "kind": "read", "date": "2026-12-27", "version": null }
+}

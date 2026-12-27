@@ -1,0 +1,19 @@
+# Portainer for scripts/try-app. It is given no Docker socket: it has nothing to look after here, and
+# a socket would be the run of the whole machine.
+services:
+  proxy:
+    environment: { APP_UPSTREAM: "app:9000" }
+
+  app:
+    image: portainer/portainer-ce:2.45.6
+    mem_limit: 1g
+    # Portainer takes the admin's account from whoever comes first, for a few minutes after it starts.
+    environment:
+      # What Go takes as its authorities.
+      SSL_CERT_FILE: /certs/ca.crt
+    volumes:
+      - app:/data
+      - ${TRIES}/certs/ca.crt:/certs/ca.crt:ro
+
+volumes:
+  app:

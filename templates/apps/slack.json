@@ -1,0 +1,75 @@
+{
+  "$schema": "../schema.json",
+  "name": "slack",
+  "title": "Slack",
+  "plan": {
+    "single_sign_on": "paid",
+    "needs": "Business+ or Enterprise. Free and Pro have it only when a Salesforce organization is connected to Slack.",
+    "from": ["sso"]
+  },
+  "blanks": [
+    {
+      "name": "workspace",
+      "title": "Your workspace's name in its address",
+      "find": "It is the part before .slack.com in the address of your workspace.",
+      "example": "northwind-dental",
+      "pattern": "^[A-Za-z0-9-]+$"
+    }
+  ],
+  "connections": [
+    {
+      "type": "saml",
+      "hallkeep": "not_yet",
+      "why": "Slack takes SAML only here, and Hallkeep does not sign in by SAML yet.",
+      "app": {
+        "acs_address": "https://{workspace}.slack.com/sso/saml",
+        "entity_id": "https://slack.com",
+        "start_address": "https://{workspace}.slack.com"
+      },
+      "name_id": {
+        "format": "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent",
+        "value": "An identifier of the person that never changes and cannot be guessed."
+      },
+      "attributes": [
+        { "name": "User.Email", "value": "email", "required": true },
+        { "name": "User.Username", "value": "username", "required": false },
+        { "name": "first_name", "value": "first_name", "required": false },
+        { "name": "last_name", "value": "last_name", "required": false }
+      ],
+      "where": {
+        "text": "In the admin pages of a workspace: Workspace settings > Security > SSO & authentication, then Configure SAML. With Enterprise, an owner of the whole organization does it under Organization settings > Security > SSO Settings. Owners can still sign in with their address and password, which is the way back if it breaks."
+      },
+      "settings": [
+        { "field": "SAML 2.0 Endpoint URL", "value": "{saml_sso_address}" },
+        { "field": "Identity Provider Issuer URL", "value": "{saml_issuer}" },
+        { "field": "Service Provider Issuer URL", "value": "https://slack.com", "optional": true, "note": "It is filled in already." },
+        { "field": "x.509 Certificate", "value": "{saml_certificate}" }
+      ],
+      "from": ["sso", "custom-saml"]
+    }
+  ],
+  "provisioning": {
+    "scim": "yes",
+    "needs": "Business+ or Enterprise",
+    "habits": [
+      "Nobody can be deleted, only deactivated.",
+      "A new account is refused when its address is that of an account that exists, a deactivated one included.",
+      "When one part of a custom profile is not valid, the whole profile of a new account is dropped."
+    ],
+    "from": ["scim", "scim-api"]
+  },
+  "notes": [
+    { "text": "Slack takes the request and answer by HTTP POST only, and wants the answer signed.", "from": ["custom-saml"] },
+    { "text": "Slack has no single logout.", "from": ["custom-saml"] },
+    { "text": "Owners can still sign in with their address and password, so a mistake here does not lock them out.", "from": ["sso"] },
+    { "text": "Members who must use single sign-on get a letter and have 72 hours to connect their account.", "from": ["sso"] }
+  ],
+  "unknown": [],
+  "sources": [
+    { "id": "sso", "url": "https://slack.com/help/articles/203772216-SAML-single-sign-on", "read": "2026-12-27" },
+    { "id": "custom-saml", "url": "https://slack.com/help/articles/205168057-Custom-SAML-single-sign-on", "read": "2026-12-27" },
+    { "id": "scim", "url": "https://slack.com/help/articles/212572638-Manage-members-with-SCIM-provisioning", "read": "2026-12-27" },
+    { "id": "scim-api", "url": "https://docs.slack.dev/admins/scim-api/", "read": "2026-12-27" }
+  ],
+  "checked": { "kind": "read", "date": "2026-12-27", "version": null }
+}

@@ -6,6 +6,8 @@ import { type Hallkeep, setUp, test } from "./hallkeep.ts";
 
 export const title = (page: Page) => page.getByRole("heading", { level: 1 });
 export const beside = (page: Page) => page.locator("section.leaf-thing");
+/** The heading of the list while something is open beside it: the page's first is that of what is open. */
+export const listTitle = (page: Page) => page.locator(".leaf-list h2.as-h1");
 
 /** Asks the API as the person who is signed in in this browser. */
 export async function ask<T = { id: string }>(

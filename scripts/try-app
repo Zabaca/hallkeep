@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Connects one app to a Hallkeep by what templates/apps/<app>.json says, in containers, and signs in
+# with a real browser: the owner gets in, somebody who was not chosen is kept out, and an admin of the
+# app gets back in without Hallkeep. tests/browser/apps/<app>.spec.ts says what is done for each.
+#
+#   scripts/try-app gitea
+#
+# By hand, not in CI. Needs bun, Docker, jq and openssl. Everything it starts is named hk35-<app>, and
+# it removes what it made: the containers, the volumes, the network and the images that were not there
+# before. HK35_KEEP_HALLKEEP=1 keeps the image of Hallkeep, which takes long to build. HK35_STAY=1
+# leaves all of it running, to look at; run the same again without it to remove it.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+app="${1:?Say which app: scripts/try-app gitea}"
+shift
+spec="apps/$app.spec.ts"
+[ -f "tests/browser/$spec" ] || { echo "try-app: there is no tests/browser/$spec" >&2; exit 1; }
+
+export CONTAINERS=1 COMPOSE_PROJECT_NAME="hk35-$app" COMPOSE_PROGRESS=quiet APP="$app"
+made="$(docker ps --all --quiet --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME")"
+if [ -n "$made" ]; then
+  echo "try-app: there are containers of $COMPOSE_PROJECT_NAME already. Remove them first:" >&2
+  echo "  docker compose --project-name $COMPOSE_PROJECT_NAME down --volumes" >&2
+  exit 1
+fi
+
+APP_HOST="$(jq -r '[.blanks[] | select(.name == "app_url")][0].example' "templates/apps/$app.json" |
+  sed -e 's#^https://##' -e 's#[:/].*##')"
+read -r HALLKEEP_PORT PROXY_PORT <<<"$(scripts/free-ports 2)"
+TRIES="$(mktemp -d)"
+export APP_HOST HALLKEEP_PORT PROXY_PORT TRIES
+export ROOT="$PWD"
+
+# Certificates of a few days, by an authority of this run alone, which the apps are told to trust.
+mkdir "$TRIES/certs"
+(
+  cd "$TRIES/certs"
+  key=(-newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes)
+  openssl req -x509 "${key[@]}" -days 3 -subj "/CN=hk35 authority" \
+    -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" \
+    -keyout ca.key -out ca.crt 2>/dev/null
+  openssl req "${key[@]}" -subj /CN=login.example.com -keyout leaf.key -out leaf.csr 2>/dev/null
+  printf 'subjectAltName=DNS:login.example.com,DNS:%s\nextendedKeyUsage=serverAuth\nauthorityKeyIdentifier=keyid\n' "$APP_HOST" >leaf.ext
+  openssl x509 -req -in leaf.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 3 \
+    -extfile leaf.ext -out leaf.crt 2>/dev/null
+  chmod 644 ca.crt leaf.crt leaf.key
+)
+
+files=(-f compose.yaml -f tests/browser/apps/compose.yaml -f "tests/browser/apps/$app.yaml")
+
+# Only what was not here before this run is removed after it.
+new=()
+while read -r image; do
+  docker image inspect "$image" >/dev/null 2>&1 || new+=("$image")
+done < <(docker compose "${files[@]}" config --images | sort -u)
+
+finish() {
+  if [ -n "${HK35_STAY:-}" ]; then
+    echo "try-app: left running, with its files in $TRIES, at port $PROXY_PORT." >&2
+    return
+  fi
+  docker compose "${files[@]}" down --volumes --remove-orphans || true
+  for image in ${new[@]+"${new[@]}"}; do
+    [ "$image" = hk35-hallkeep ] && [ -n "${HK35_KEEP_HALLKEEP:-}" ] && continue
+    docker image rm "$image" >/dev/null || true
+  done
+  rm -rf "$TRIES"
+}
+trap finish EXIT
+
+docker build --quiet --tag hk35-hallkeep . >/dev/null
+
+cd tests/browser
+bun install --frozen-lockfile --silent
+bunx playwright install chromium-headless-shell
+bunx playwright test --workers 1 "$spec" "$@"
