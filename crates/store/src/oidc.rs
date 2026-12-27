@@ -1662,7 +1662,7 @@ mod tests {
         let (a, me) = (&fixture.a, &fixture.a.member);
         let mut copies = Vec::new();
         for _ in 0..2 {
-            copies.push(open(&fixture.database.url()).await);
+            copies.push(patient(&open(&fixture.database.url()).await));
         }
         let mut first = fixture.database.superuser().await;
         first.execute("BEGIN").await.unwrap();
