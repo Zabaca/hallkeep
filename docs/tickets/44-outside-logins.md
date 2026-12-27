@@ -38,3 +38,35 @@ As 32a and 33a did: `crates/outside`, which nothing uses yet, with no page, tabl
 - What was begun is taken out as it is looked up, counts ten minutes, and is bound to the browser. The browser is sent off with 303, and the page that receives it back sends no referrer.
 - When only the call for name and address fails, whoever is known here gets in; a first sign-in stops and says why. At GitHub that call is the sign-in.
 - A login can be limited to one company's domain at Google, judged by the signed token. Microsoft's shared addresses are refused at set-up.
+
+## Result of 44a
+
+Built 2026-12-27: `crates/outside`, with nothing that calls it yet. Its page (`src/lib.rs`) has the steps and what whoever uses it has to hold.
+
+**What 40 and 44 have to know**
+
+| | |
+|---|---|
+| Sending | `Sends` is for the one client in `outgoing.rs`, which today looks at no answer. It has to give back at most `LONGEST_ANSWER`, follow no redirect and try nothing twice |
+| Keeping | `Server` is kept per login for an hour (`is_stale`), and the one that `finish` changed is kept in place of the old one, or a made-up key is asked for each time. `Begun::text` is sealed and kept under `Begun::by` |
+| Saying | `Fault` says what is wrong and `whose` it is to mend. A fault is safe to show and to log. Nothing that the other server wrote is in it |
+| No name or address | `Said::claims` is a `Fault` when they could not be read, which is not the same as there being none |
+| Trying a login | `Server::told` is for the admin's page. `names_itself` is false at GitHub and at many small servers |
+
+**Decided here**
+
+- **RS256, PS256 and ES256**, and only those that the server's document names too. One that signs with something else is refused when it is set up (`CannotDo`), and so is one that needs a key of ours in place of a secret, or a request handed in beforehand.
+- **`azp` of another app is refused**, also when the token is for us alone. Several apps are taken when `azp` is us: Zitadel writes its tokens so.
+- **An ID token of another `typ` than `JWT` is refused**, so that no access token or word about signing out passes for one.
+- **Any one claim can be made a condition** (`OnlyWith`), of which `hd` at Google is one. It counts only in the signed token, as text.
+- **A key that nobody knows is asked for at once, and then at most once a minute.** Keycloak makes a key when it first signs with it, which is just after the login was looked up, so the first sign-in of an admin who tries it would have failed.
+- **The clocks may be a minute apart.** So `auth_time` may be a minute older than was asked for.
+
+**Checked with:** a server that tells each of the twenty lies in several ways, and signs somebody in once the lie is taken out (`tests/all/lies.rs`); a second Hallkeep (`crates/hallkeep/tests/outside`); Keycloak 26.8.4 (`scripts/test-outside`, in CI), with each of the three algorithms. Every mutant of the crate is caught but one that changes nothing. The fuzzers `outside_coming_back`, `outside_told` and `outside_id_token` ran 100 seconds each, over 6 million inputs, with no crash.
+
+**Not checked**
+
+- **Nobody has signed in to Google, GitHub or Microsoft.** Google and GitHub are built to their published pages as they were on 2026-12-27.
+- Keycloak counts `max_age` in whole seconds: whoever signed in there within the same second is not asked again. `auth_time` says so truly.
+- That GitHub says who somebody is in an ID token too is not in its pages, and is not used.
+- Signing out there when somebody signs out here, or the other way round, is not part of this.

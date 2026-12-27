@@ -53,6 +53,8 @@
 mod begun;
 mod fault;
 mod finish;
+#[cfg(any(test, feature = "fuzz"))]
+pub mod fuzz;
 mod json;
 mod login;
 mod said;

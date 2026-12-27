@@ -279,7 +279,11 @@ impl Server {
         })
     }
 
-    fn read(document: &Object, issuer: &str, now: OffsetDateTime) -> Result<Self, Fault> {
+    pub(crate) fn read(
+        document: &Object,
+        issuer: &str,
+        now: OffsetDateTime,
+    ) -> Result<Self, Fault> {
         let named = document.text("issuer").ok_or(Fault::NotOpenId)?;
         if named.contains("{tenantid}") {
             return Err(Fault::SharedAddress);
