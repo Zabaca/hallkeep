@@ -8,6 +8,7 @@
 #   cargo +nightly fuzz run saml_request
 #   cargo +nightly fuzz run saml_bytes
 #   cargo +nightly fuzz run saml_metadata
+#   cargo +nightly fuzz run scim_answers
 [package]
 name = "hallkeep-fuzz"
 version = "0.0.0"
@@ -21,6 +22,7 @@ cargo-fuzz = true
 [dependencies]
 hallkeep-oidc = { path = "../crates/oidc", features = ["fuzz"] }
 hallkeep-saml = { path = "../crates/saml", features = ["fuzz"] }
+hallkeep-scim = { path = "../crates/scim", features = ["fuzz"] }
 libfuzzer-sys = "0.4.13"
 
 [[bin]]
@@ -61,6 +63,13 @@ bench = false
 [[bin]]
 name = "saml_metadata"
 path = "fuzz_targets/saml_metadata.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "scim_answers"
+path = "fuzz_targets/scim_answers.rs"
 test = false
 doc = false
 bench = false

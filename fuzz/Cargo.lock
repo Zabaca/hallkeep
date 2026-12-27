@@ -542,6 +542,7 @@ dependencies = [
 name = "hallkeep-core"
 version = "0.0.0"
 dependencies = [
+ "icu_properties",
  "serde",
  "thiserror",
  "time",
@@ -555,6 +556,7 @@ version = "0.0.0"
 dependencies = [
  "hallkeep-oidc",
  "hallkeep-saml",
+ "hallkeep-scim",
  "libfuzzer-sys",
 ]
 
@@ -606,6 +608,21 @@ dependencies = [
  "samael",
  "thiserror",
  "time",
+ "zeroize",
+]
+
+[[package]]
+name = "hallkeep-scim"
+version = "0.0.0"
+dependencies = [
+ "aws-lc-rs",
+ "hallkeep-core",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "time",
+ "url",
+ "uuid",
  "zeroize",
 ]
 

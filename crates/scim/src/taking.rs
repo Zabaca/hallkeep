@@ -62,7 +62,7 @@ impl App {
             Step::Make(_) => {}
             // Made before, when nobody was there any more to hear of it.
             Step::Matched { account, by } | Step::Change { account, by, .. }
-                if by != By::Address =>
+                if by != By::Address && account.is_open =>
             {
                 return Ok(account);
             }
@@ -82,7 +82,7 @@ impl App {
         // When this gets no answer either, the next try begins by looking.
         match self.look_up(sends, person, now).await.map_err(|_| fault)? {
             Step::Matched { account, by } | Step::Change { account, by, .. }
-                if by != By::Address =>
+                if by != By::Address && account.is_open =>
             {
                 Ok(account)
             }
