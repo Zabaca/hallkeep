@@ -145,6 +145,18 @@ test("showing an address leads on to an app that asks for no more", async ({ hal
   await expect(hello(page)).toBeVisible();
 });
 
+test("saying that an address is theirs leads on to the app", async ({ hallkeep, page }) => {
+  const app = await begin(hallkeep, page, ["passkey"]);
+  // An admin takes it away and writes it again.
+  for (const address of ["kim@example.com", ROBIN]) {
+    await hallkeep.database`UPDATE memberships SET address = ${address}`;
+  }
+  await page.goto(app.address);
+  await press(page, "Yes, it is mine");
+  await expect(hello(page)).toBeVisible();
+  expect(app.told).toMatchObject({ email: ROBIN });
+});
+
 test("asking for access leads on to an app that is open by then", async ({ hallkeep, page }) => {
   const app = await begin(hallkeep, page, ["passkey"]);
   hallkeep.run("access", "remove", ...ACCESS);

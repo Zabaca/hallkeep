@@ -24,6 +24,10 @@ enum Leads {
 use Leads::{Here, On, Others, Script};
 
 const FORMS: &[(&str, Leads)] = &[
+    (
+        "/address",
+        On("saying that an address is theirs leads on to the app"),
+    ),
     ("/approvals/{organization}/{approval}", Here),
     ("/invitation/{link}", Here),
     ("/invitation/{link}/sign-in", Here),
