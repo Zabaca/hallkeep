@@ -26,6 +26,16 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | "If you were changing something" is shown to whoever pressed Join or Sign out | They may not think of that as a change | PR 54 |
 | In the console, a refused change of the rules stays at its field while the counts below are about what is typed now | Somebody reads two things about two changes | 24a |
 | An hour after a recovery began the console shows none, though a letter that had to wait may still go | No "Stop it" there; the API stops it | 23 |
+| Mail settings in the console: after a new sign-in in the middle the fields are empty, though the page says that what was filled in is kept | It has to be typed again | 24a |
+| Mail settings, two admins: Save is refused, the page goes on showing the old values, and what was typed goes when the window comes back | Load the page again | 24a |
+| Mail settings: a port that is emptied and saved stays as it was, though the help says "Empty: the usual one" | Type 465 or 587 | 24a |
+| The rules page offers codes by mail without a word where the installation has no mail server | Nobody gets a code; the page should say so | 24a |
+| A number of days that was typed can turn into hours when somebody else changes the unit meanwhile | The page shows it before Save | 24a |
+| Two words in the log: "Tried again today at 23:32" is about a time to come; a day in the address that cannot be read is shown, and the list holds everything | Reads wrong, hides nothing | 24a |
+| An address typed into a sign-in page stays in that browser's cookie for 15 minutes, also after signing in or out | At a shared computer the next person can learn whose it was; taking the cookie away at both ends most of it | 25 |
+| An app that outlasts signing out is in no list once the sign-in it was opened from has ended | Whoever lost a device cannot see or end it from their own page; an admin can | 25 |
+| On a narrow phone (360 px) the organization's mark lies over "Home" in the console's bar when it has five places | It looks broken; both can still be pressed | 23 |
+| Before a passkey or a password is removed or changed, and in recovery and its letter, the pages say "you are signed out everywhere else" | Not so for apps that go on; after the press the page says it right. The same sentence belongs in all of them | 25 |
 | **Tests** | | |
 | No test of the walls notices when `person_groups()` itself is wrong; a second wall holds it | A mistake there would be seen only by the time it takes | PR 63 |
 | No test notices when `forget_departures` finds its rows with `IN` again | It would be slow by an old count | PR 52 |
