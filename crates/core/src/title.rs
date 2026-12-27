@@ -3,7 +3,7 @@
 //!
 //! | In what is sent | What becomes of it |
 //! |---|---|
-//! | A line break that is not at an end, another control character, a mark that turns the direction of writing | It is refused. Whoever sends one means something else than a name. |
+//! | A line break that is not at an end, another control character, a mark that turns the direction of writing, a character that no two devices have to show the same (U+FFF9 to U+FFFB, private use) | It is refused. Whoever sends one means something else than a name. |
 //! | A joiner that does something where it stands | It stays: Persian, Sinhala, Hindi and Malayalam are not written right without, and neither are many emoji. |
 //! | Anything else that cannot be seen: a joiner that does nothing there, a mark of direction, a space without width | It is left out. A phone or a copied text brings it along, and nobody could find it to take it out. |
 //! | A space of another width, or several of them | One plain space. |
@@ -21,6 +21,9 @@ use crate::is_unseen;
 /// So long it is at most.
 pub const TITLE_LENGTH: usize = 200;
 
+/// How many times as long as it may be is looked at.
+pub(crate) const READ_AT_MOST: usize = 10;
+
 /// What stands for a name of which nothing can be seen. No new one is taken.
 pub const NAMELESS: &str = "(no name)";
 
@@ -30,8 +33,8 @@ pub enum NoTitle {
     /// Nothing in it can be seen.
     Nothing,
     TooLong,
-    /// It has a line break, or a mark that turns the direction of writing, with which it can look like
-    /// another.
+    /// It has a line break, a mark that turns the direction of writing, with which it can look like another,
+    /// or a character that is no letter anywhere.
     Hidden,
 }
 
@@ -44,10 +47,17 @@ pub fn title(sent: &str) -> Result<String, NoTitle> {
 pub fn one_line(sent: &str, most: usize) -> Result<String, NoTitle> {
     // A line break at an end came along with what was copied, and breaks nothing.
     let sent = sent.trim();
+    // Nobody has so many marks in a name that nobody sees.
+    if sent.chars().nth(READ_AT_MOST * most).is_some() {
+        return Err(NoTitle::TooLong);
+    }
     let kept = as_seen(sent);
     if kept.is_empty() {
         Err(NoTitle::Nothing)
-    } else if sent.chars().any(|one| breaks(one) || turns(one)) {
+    } else if sent
+        .chars()
+        .any(|one| breaks(one) || turns(one) || is_no_letter(one))
+    {
         Err(NoTitle::Hidden)
     } else if kept.chars().count() > most {
         Err(NoTitle::TooLong)
@@ -68,19 +78,65 @@ pub fn title_shown(stored: &str) -> String {
 
 /// One line of what can be seen, without the marks that cannot. It can be empty.
 pub fn as_seen(text: &str) -> String {
-    let mut seen = String::with_capacity(text.len());
-    let mut rest = text.chars();
-    while let Some(letter) = rest.next() {
-        if letter.is_whitespace() || breaks(letter) {
-            if !seen.is_empty() && !seen.ends_with(' ') {
-                seen.push(' ');
+    seen_in(text.chars())
+}
+
+/// It goes over the letters once from each end, however many marks there are: what somebody sends is cleaned
+/// before anybody knows whether it is good, and a whole report is cleaned at once.
+fn seen_in(letters: impl DoubleEndedIterator<Item = char> + Clone) -> String {
+    let joining = CodePointMapData::<JoiningType>::new();
+    // What is written above or below a letter does not come between it and the next.
+    let is_base = |one: char| joining.get(one) != JoiningType::Transparent;
+    // For each joiner, the last one first: what is seen after it, and which letter that is or belongs to.
+    let mut after = Vec::new();
+    let (mut next, mut next_base) = (None, None);
+    for letter in letters.clone().rev() {
+        if matches!(letter, APART | TOGETHER) {
+            after.push((next, next_base));
+        } else if is_gap(letter) || !is_hidden(letter) {
+            next = Some(letter);
+            if is_base(letter) {
+                next_base = next;
             }
-        } else if !is_unseen(letter) || does_something(&seen, letter, rest.as_str()) {
-            seen.push(letter);
         }
     }
-    seen.truncate(seen.trim_end().len());
-    seen
+    let mut seen = Seen::default();
+    for letter in letters {
+        let stays = match letter {
+            _ if is_gap(letter) => {
+                if !seen.line.is_empty() && seen.last != Some(' ') {
+                    seen.push(' ', true);
+                }
+                continue;
+            }
+            APART | TOGETHER => {
+                let (next, next_base) = after.pop().unwrap_or_default();
+                seen.takes_joiner(letter, next, next_base)
+            }
+            AS_EMOJI => seen.last.is_some_and(is_picture),
+            _ => !is_hidden(letter),
+        };
+        if stays {
+            seen.push(letter, is_base(letter));
+        }
+    }
+    let mut line = seen.line;
+    line.truncate(line.trim_end().len());
+    line
+}
+
+/// What is left out wherever it stands, but for the three that can change how others are drawn.
+fn is_hidden(letter: char) -> bool {
+    is_unseen(letter) || is_no_letter(letter)
+}
+
+/// Whether there is something in it that [`as_seen`] is for, other than a space or a line break.
+pub fn has_marks(text: &str) -> bool {
+    text.chars().any(|one| !is_gap(one) && is_hidden(one))
+}
+
+fn is_gap(letter: char) -> bool {
+    letter.is_whitespace() || breaks(letter)
 }
 
 /// A control character, or one of the two that Unicode has for the end of a line or a paragraph.
@@ -94,63 +150,71 @@ fn turns(letter: char) -> bool {
     matches!(letter, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
+/// What Unicode has no picture for: the marks around a note between the lines, and the places where each
+/// maker of letters puts what they like. One device shows nothing there, or a box, and another a sign.
+fn is_no_letter(letter: char) -> bool {
+    matches!(letter, '\u{fff9}'..='\u{fffb}' | '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..='\u{10ffff}')
+}
+
 const APART: char = '\u{200c}';
 const TOGETHER: char = '\u{200d}';
 const AS_EMOJI: char = '\u{fe0f}';
 
-/// Whether a mark that is not seen itself changes how what stands beside it is drawn. Between letters it is
-/// what RFC 5892 (A.1 and A.2) takes in the name of a website, and a little more for Bengali.
-fn does_something(before: &str, mark: char, rest: &str) -> bool {
-    let joining = CodePointMapData::<JoiningType>::new();
-    let emoji = CodePointSetData::new::<ExtendedPictographic>();
-    let Some(last) = before.chars().next_back() else {
-        return false;
-    };
-    // Of several in a row only the first does something.
-    if matches!(last, APART | TOGETHER) {
-        return false;
+fn is_picture(letter: char) -> bool {
+    CodePointSetData::new::<ExtendedPictographic>().contains(letter)
+}
+
+/// The line so far, and what a joiner asks of it.
+#[derive(Default)]
+struct Seen {
+    line: String,
+    last: Option<char>,
+    /// The last that is not written above or below another.
+    base: Option<char>,
+    /// The last that is not a colour of skin or a mark on an emoji.
+    drawn: Option<char>,
+}
+
+impl Seen {
+    fn push(&mut self, letter: char, is_base: bool) {
+        self.line.push(letter);
+        self.last = Some(letter);
+        if is_base {
+            self.base = self.last;
+        }
+        if letter != AS_EMOJI && !CodePointSetData::new::<EmojiModifier>().contains(letter) {
+            self.drawn = self.last;
+        }
     }
-    let mut after = rest
-        .chars()
-        .filter(|one| one.is_whitespace() || breaks(*one) || !is_unseen(*one));
-    let next = after.clone().next();
-    // Whether two letters of Hindi and its relatives become one.
-    let is_virama = |one: char| {
-        CodePointMapData::<CanonicalCombiningClass>::new().get(one)
-            == CanonicalCombiningClass::Virama
-    };
-    let is_letter = |one: char| one.is_alphabetic() && !one.is_ascii();
-    let in_a_cluster = is_virama(last) && next.is_some_and(is_letter);
-    match mark {
-        AS_EMOJI => emoji.contains(last),
-        TOGETHER => {
-            let drawn = |one: &char| {
-                *one != AS_EMOJI && !CodePointSetData::new::<EmojiModifier>().contains(*one)
-            };
-            let picture = before.chars().rev().find(drawn);
-            let pictures = picture.is_some_and(|one| emoji.contains(one))
-                && next.is_some_and(|one| emoji.contains(one));
-            pictures || in_a_cluster || (is_letter(last) && next.is_some_and(is_virama))
+
+    /// Whether a joiner changes how what stands beside it is drawn. Between letters it is what RFC 5892 (A.1
+    /// and A.2) takes in the name of a website, and a little more for Bengali.
+    fn takes_joiner(&self, joiner: char, next: Option<char>, next_base: Option<char>) -> bool {
+        let Some(last) = self.last else {
+            return false;
+        };
+        // Of several in a row only the first does something.
+        if matches!(last, APART | TOGETHER) {
+            return false;
         }
-        APART => {
-            // What is written above or below a letter does not come between it and the next.
-            let base = |one: &char| joining.get(*one) != JoiningType::Transparent;
-            let left = before.chars().rev().find(base);
-            let right = after.find(base);
-            let joins = left.is_some_and(|one| {
-                matches!(
-                    joining.get(one),
-                    JoiningType::LeftJoining | JoiningType::DualJoining
-                )
-            }) && right.is_some_and(|one| {
-                matches!(
-                    joining.get(one),
-                    JoiningType::RightJoining | JoiningType::DualJoining
-                )
-            });
-            joins || in_a_cluster
+        // Whether two letters of Hindi and its relatives become one.
+        let is_virama = |one: char| {
+            CodePointMapData::<CanonicalCombiningClass>::new().get(one)
+                == CanonicalCombiningClass::Virama
+        };
+        let is_letter = |one: char| one.is_alphabetic() && !one.is_ascii();
+        if is_virama(last) && next.is_some_and(is_letter) {
+            return true;
         }
-        _ => false,
+        if joiner == TOGETHER {
+            let pictures = self.drawn.is_some_and(is_picture) && next.is_some_and(is_picture);
+            return pictures || (is_letter(last) && next.is_some_and(is_virama));
+        }
+        let joining = CodePointMapData::<JoiningType>::new();
+        let both = JoiningType::DualJoining;
+        let to_the_next = |one| [JoiningType::LeftJoining, both].contains(&joining.get(one));
+        let to_the_last = |one| [JoiningType::RightJoining, both].contains(&joining.get(one));
+        self.base.is_some_and(to_the_next) && next_base.is_some_and(to_the_last)
     }
 }
 
@@ -208,6 +272,11 @@ mod tests {
             "Kim\u{85}Park",
             "a\0b",
             "Kim\u{1b}[2J",
+            "Kim Park\u{fff9}",
+            "Kim\u{fffb} Park",
+            "Kim \u{e000}",
+            "\u{f8ff} Music",
+            "Kim\u{10fffd}",
         ] {
             assert_eq!(title(turned), Err(NoTitle::Hidden), "{turned:?}");
         }
@@ -223,6 +292,9 @@ mod tests {
             assert_eq!(title_shown(nothing), NAMELESS);
         }
         assert_eq!(title(&"é".repeat(201)), Err(NoTitle::TooLong));
+        let marks = |many| title(&format!("a{}", "\u{ad}".repeat(many)));
+        assert_eq!(marks(1_999), Ok("a".to_owned()));
+        assert_eq!(marks(2_000), Err(NoTitle::TooLong));
         assert_eq!(title(&"é".repeat(200)), Ok("é".repeat(200)));
     }
 
@@ -260,6 +332,48 @@ mod tests {
         }
         assert_eq!(title_shown("\u{202e}kraP\u{202c} miK"), "kraP miK");
         assert_eq!(title_shown("Kim\nPark"), "Kim Park");
+        assert_eq!(title_shown("Kim\u{fff9} Pa\u{e000}rk"), "Kim Park");
+    }
+
+    /// Letters that count how often one is taken.
+    #[derive(Clone)]
+    struct Counted<'a>(std::str::Chars<'a>, &'a std::cell::Cell<usize>);
+
+    impl Iterator for Counted<'_> {
+        type Item = char;
+
+        fn next(&mut self) -> Option<char> {
+            self.1.set(self.1.get() + 1);
+            self.0.next()
+        }
+    }
+
+    impl DoubleEndedIterator for Counted<'_> {
+        fn next_back(&mut self) -> Option<char> {
+            self.1.set(self.1.get() + 1);
+            self.0.next_back()
+        }
+    }
+
+    /// Whoever sends many marks takes no more time than whoever sends as many letters.
+    #[test]
+    fn each_letter_is_looked_at_twice_whatever_it_is() {
+        const MANY: usize = 5_000;
+        for many in [
+            "a",
+            "\u{ad}",
+            "\u{200c}",
+            "\u{200d}",
+            "ب\u{64e}\u{200c}",
+            "\u{64e}\u{200c}",
+            "\u{1f469}\u{1f3fd}\u{200d}",
+            "\u{1f3fd}\u{200d}",
+        ] {
+            let text = format!("ب{}", many.repeat(MANY));
+            let looks = std::cell::Cell::new(0);
+            assert_eq!(seen_in(Counted(text.chars(), &looks)), as_seen(&text));
+            assert_eq!(looks.get(), 2 * text.chars().count() + 2, "{many:?}");
+        }
     }
 
     fn odd() -> impl Strategy<Value = String> {
@@ -275,7 +389,7 @@ mod tests {
         fn what_was_cleaned_once_stays(text in odd()) {
             let once = as_seen(&text);
             prop_assert_eq!(as_seen(&once), once.clone());
-            prop_assert!(!once.chars().any(|one| breaks(one) || turns(one)));
+            prop_assert!(!once.chars().any(|one| breaks(one) || turns(one) || is_no_letter(one)));
             let may = [' ', APART, TOGETHER, AS_EMOJI];
             prop_assert!(once.chars().all(|one| !is_unseen(one) || may.contains(&one)));
             if let Ok(kept) = title(&text) {

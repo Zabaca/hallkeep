@@ -122,7 +122,7 @@ pub fn title(sent: &str) -> Read<String> {
             "Make it shorter.",
         ),
         NoTitle::Hidden => wrong(
-            "This has a line break in it, or a mark that cannot be seen and turns the direction of writing.",
+            "This has a line break in it, a mark that cannot be seen and turns the direction of writing, or a character that not every device can show.",
             "Give one line of plain text. Letters that are read from right to left need no such mark.",
         ),
     })

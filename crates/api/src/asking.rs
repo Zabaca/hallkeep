@@ -182,7 +182,7 @@ fn a_reason(value: &Value) -> Read<String> {
     one_line(text(value)?, FEW_WORDS).or_else(|_| {
         wrong(
             format!(
-                "This is empty, longer than {FEW_WORDS} characters, or has a line break or a mark in it that turns the direction of writing."
+                "This is empty, longer than {FEW_WORDS} characters, or has a line break in it, a mark that turns the direction of writing, or a character that not every device can show."
             ),
             "Give one line of plain text, or leave it out.",
         )

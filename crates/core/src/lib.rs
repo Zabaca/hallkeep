@@ -169,7 +169,9 @@ pub use mail::*;
 pub use means::*;
 pub use organization::*;
 pub use plans::*;
-pub use title::{NAMELESS, NoTitle, TITLE_LENGTH, as_seen, one_line, title, title_shown};
+pub use title::{
+    NAMELESS, NoTitle, TITLE_LENGTH, as_seen, has_marks, one_line, title, title_shown,
+};
 pub use tokens::*;
 pub use touches::{GetIn, JOINED_LATELY, Touches, Weighing, Worse};
 pub use tries::*;

@@ -248,8 +248,7 @@ macro_rules! select_requests {
         concat!(
             "SELECT r.id, r.why, r.created_at, r.expires_at, r.person_id,
                 m.id AS membership_id, m.name::text AS membership_name, m.address::text,
-                m.changed_at IS NULL OR m.changed_at <= m.back_since + interval '1 second'
-                    AS address_is_as_they_joined,
+                m.changed_at IS NULL OR m.changed_at = m.back_since AS address_is_as_they_joined,
                 EXISTS (SELECT FROM memberships o WHERE o.organization_id = $1
                     AND o.name_key = m.name_key AND o.id <> m.id AND o.ended_at IS NULL)
                     AS name_is_shared,
@@ -840,7 +839,7 @@ mod tests {
             format!("UPDATE memberships SET back_since = now(), changed_at = now() {member}");
         database.run(back).await;
         assert_eq!(is().await, (elsewhere.clone(), true, false));
-        let later = "changed_at = now() + interval '1 minute'";
+        let later = "changed_at = back_since + interval '1 microsecond'";
         database
             .run(format!("UPDATE memberships SET {later} {member}"))
             .await;

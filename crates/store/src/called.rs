@@ -2,7 +2,7 @@
 //! `hallkeep_core::title` held new ones to its rule can have marks in it that nobody sees, or that turn the
 //! direction of writing. It is read without them, here, so that nothing above this crate has to think of it.
 
-use hallkeep_core::{as_seen, is_unseen, title_shown};
+use hallkeep_core::{as_seen, has_marks, title_shown};
 use serde::Deserialize;
 use serde_json::Value;
 use sqlx::error::BoxDynError;
@@ -71,8 +71,5 @@ fn clean(value: &mut Value) {
 
 /// None when there is no such mark, which is nearly always. What is not a name is left as it is then.
 fn without_marks(text: &str) -> Option<String> {
-    let has_one = text
-        .chars()
-        .any(|one| is_unseen(one) && !one.is_whitespace());
-    has_one.then(|| as_seen(text))
+    has_marks(text).then(|| as_seen(text))
 }

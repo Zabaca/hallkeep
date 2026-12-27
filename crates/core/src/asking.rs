@@ -12,7 +12,7 @@ use time::{Duration, OffsetDateTime};
 
 use crate::{
     AccessRequestId, Acting, AppId, AskedId, Grant, GroupId, Listed, Member, MembershipId, Mention,
-    Named, OrganizationId, Page, PersonId, Ref, RoleId, Storage, as_seen,
+    Named, OrganizationId, Page, PersonId, Ref, RoleId, Storage, as_seen, title::READ_AT_MOST,
 };
 
 /// For how many apps one person can wait at once.
@@ -103,7 +103,9 @@ pub fn may_ask(all: &[AskedFor], app: AppId, now: OffsetDateTime) -> bool {
 /// The few words as they are kept: one line of what can be seen, as with a name ([`as_seen`]), and no longer
 /// than [`FEW_WORDS`]. None when nothing is left.
 pub fn few_words(sent: &str) -> Option<String> {
-    let short: String = as_seen(sent).chars().take(FEW_WORDS).collect();
+    let looked_at = sent.trim_start().chars().take(READ_AT_MOST * FEW_WORDS);
+    let looked_at: String = looked_at.collect();
+    let short: String = as_seen(&looked_at).chars().take(FEW_WORDS).collect();
     // What was cut can leave a mark or a space at the end.
     let short = as_seen(&short);
     (!short.is_empty()).then_some(short)
@@ -317,6 +319,10 @@ mod tests {
         }
         let long = "\u{e9}".repeat(FEW_WORDS + 1);
         assert_eq!(few_words(&long).unwrap().chars().count(), FEW_WORDS);
+        // What stands so far behind marks that nobody sees is not read.
+        let marks = |many| few_words(&format!("a{}b", "\u{ad}".repeat(many)));
+        assert_eq!(marks(10 * FEW_WORDS - 2).as_deref(), Some("ab"));
+        assert_eq!(marks(10 * FEW_WORDS - 1).as_deref(), Some("a"));
     }
 
     #[test]

@@ -1499,9 +1499,11 @@ impl Tx<Joining> {
     async fn begin_again(&mut self, id: MembershipId, name: &str, used: &Used) -> Result<()> {
         let (organization, person) = self.both();
         sqlx::query(
+            // The two times are one: what is changed later is told from this by it.
             "UPDATE memberships SET ended_at = NULL, external_id = NULL, name = $4, address = $5,
-                version = version + 1, back_since = clock_timestamp(),
-                changed_at = clock_timestamp(), changed_by_membership = $6, changed_by_agent = $7
+                version = version + 1, back_since = clock.now, changed_at = clock.now,
+                changed_by_membership = $6, changed_by_agent = $7
+            FROM (SELECT clock_timestamp() AS now OFFSET 0) clock
             WHERE organization_id = $1 AND person_id = $2 AND id = $3",
         )
         .bind(organization)
@@ -2492,6 +2494,13 @@ mod tests {
         assert_eq!(is.roles, BTreeSet::from([Role::Helper]));
         assert_eq!((is.groups, is.external_id), (vec![], None));
         assert_eq!(is.address, "back@example.com");
+        // Whoever answers what they ask for goes by this: an admin's change is told from the return, however
+        // soon it comes.
+        let as_joined = format!(
+            "SELECT changed_at = back_since FROM memberships WHERE id = '{}'",
+            robin.membership
+        );
+        assert_eq!(fixture.database.value(&*as_joined).await, "true");
         let reported = store.departure(&operator, robin.membership, now()).await;
         let Ok(hallkeep_core::Reported::Of(report)) = reported else {
             panic!("{reported:?}");
@@ -2501,6 +2510,9 @@ mod tests {
         let wrote = is.changed.unwrap().by;
         assert!(matches!(wrote, hallkeep_core::Maker::Person(one) if one.id == other));
         assert_eq!(fixture.database.value(&*subject).await, known_as);
+        let change = store.change_person(&operator, robin.membership, None, &called);
+        change.await.unwrap();
+        assert_eq!(fixture.database.value(&*as_joined).await, "false");
         let access = "SELECT count(*) FROM access WHERE membership_id = ";
         let access = format!("{access}'{}'", robin.membership);
         assert_eq!(fixture.database.value(access).await, "0");

@@ -177,7 +177,7 @@ pub fn typed_title(typed: &str) -> Result<String, &'static str> {
         NoTitle::Nothing => "Fill this in.",
         NoTitle::TooLong => "Use at most 200 characters.",
         NoTitle::Hidden => {
-            "There is a line break in this, or a mark that turns the direction of writing. Type it here instead of pasting it."
+            "There is a line break in this, a mark that turns the direction of writing, or a character that not every device can show. Type it here instead of pasting it."
         }
     })
 }
