@@ -2086,6 +2086,8 @@ export interface components {
             key?: string;
             /** @description Who was put in the group or taken out of it, whose membership ended, or who it is about. */
             member?: components["schemas"]["Who"];
+            /** @description How many more things an agent asked for at once than the one that is told of here. */
+            more?: number;
             organization?: components["schemas"]["Short"];
             /** @description Who the link was made for. */
             owner?: components["schemas"]["Who"];

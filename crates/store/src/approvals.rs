@@ -1964,6 +1964,7 @@ impl Approvals for Store {
             let event = Event::ApprovalAsked {
                 approval: new.id,
                 what: kind(&new.asked).to_owned(),
+                about: new.asked.asked_for(),
             };
             tx.record(by.actor(), &event).await?;
             let approval = tx.approval(new.id, now).await?;

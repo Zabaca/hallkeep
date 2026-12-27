@@ -30,13 +30,7 @@ pub fn title(asked: &Asked) -> String {
     let Some(gravest) = asked.risks.first() else {
         return "Do something that this version of Hallkeep cannot show".to_owned();
     };
-    let risky = || {
-        asked
-            .events
-            .iter()
-            .filter(|event| asked.risk_of(event).is_some())
-    };
-    let Some(event) = risky().find(|event| asked.risk_of(event) == Some(*gravest)) else {
+    let (Some(event), more) = asked.gravest() else {
         // No part of it by itself, but all together.
         let title = match gravest {
             Risk::TakesFromMany => {
@@ -49,12 +43,7 @@ pub fn title(asked: &Asked) -> String {
         let more = asked.risks.len() > 1 || (asked.plan.is_some() && asked.all > 1);
         return title + if more { ", and more" } else { "" };
     };
-    let all = if asked.plan.is_some() {
-        asked.all
-    } else {
-        risky().count()
-    };
-    match all.saturating_sub(1) {
+    match more {
         0 => in_short(event, *gravest, &asked.known),
         more => {
             let more = count(more, "more thing", "more things");
@@ -785,7 +774,7 @@ fn will(event: &Event, known: &[Known]) -> String {
     }
 }
 
-fn a(role: Role) -> &'static str {
+pub(crate) fn a(role: Role) -> &'static str {
     match role {
         Role::Owner => "an owner",
         Role::Admin => "an admin",

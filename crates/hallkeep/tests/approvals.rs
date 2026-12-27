@@ -1393,6 +1393,54 @@ async fn what_somebody_did_meanwhile_is_done_and_waits_no_longer() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
+
+    // The log says of each what was asked for and about whom, who is a thing of their own in it.
+    let log = place
+        .get("/audit-log?kind=approval_asked&limit=100", &agent)
+        .await;
+    let entries = log["items"].as_array().unwrap();
+    let said: Vec<_> = entries
+        .iter()
+        .rev()
+        .map(|one| one["sentence"].as_str().unwrap())
+        .collect();
+    let elsewhere = "send people who open the app Wiki elsewhere";
+    let expected = [
+        "make Person 1 an admin",
+        "make Person 1 no longer an admin",
+        "give Person 1 the address robin@example.com",
+        "make Person 1 an admin",
+        "change how everyone signs in",
+        "invite new@example.com as an admin",
+        elsewhere,
+        elsewhere,
+        "change the app Wiki so that nobody can sign in to it until something is changed there too",
+        elsewhere,
+        "change how letters are sent",
+        "change how letters are sent",
+        "open the app Wiki to another organization",
+        "take access from 12 people",
+        "take access from 12 people",
+        // The app itself, which three others have too.
+        "take access from 15 people",
+        "take access from 15 people",
+        "end the membership of Person 1",
+    ];
+    let expected = expected.map(|one| format!("ops-admin asked to {one}."));
+    assert_eq!(said, expected);
+    let first = &entries.last().unwrap()["details"];
+    assert_eq!(first["member"], json!({ "id": robin, "name": "Person 1" }));
+    assert_eq!(
+        (&first["role"], &first["what"]),
+        (&json!("admin"), &json!("makes_admin"))
+    );
+    let about = place
+        .get(
+            &format!("/audit-log?kind=approval_asked&about={robin}"),
+            &agent,
+        )
+        .await;
+    assert_eq!(about["items"].as_array().unwrap().len(), 5);
 }
 
 /// Who did it is named only when the log says it of one alone. What is done is done all the same. And nothing is

@@ -10,9 +10,9 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::{
-    Acting, AgentId, AppId, ApprovalId, ByName, EntryActor, Event, GroupId, Holder, Key, KeyId,
-    Listed, Maker, Management, MembershipId, Mention, Named, OrganizationId, Page, PlanId, Ref,
-    Role, Rules, SessionRow, Sorted, Words, origin_of,
+    Acting, AgentId, AppId, ApprovalId, ByName, EntryActor, Event, Gravest, GroupId, Holder, Key,
+    KeyId, Listed, Maker, Management, MembershipId, Mention, Named, OrganizationId, Page, PlanId,
+    Ref, Role, Rules, SessionRow, Sorted, Words, origin_of,
 };
 
 /// How long a change waits for a person's word.
@@ -342,6 +342,10 @@ impl Event {
             } => names.extend(apps.iter().map(app)),
             Self::AppAdded { app: one } | Self::AppOfferAnswered { app: one, .. } => {
                 names.push(app(one));
+            }
+            Self::ApprovalAsked { about, .. } => {
+                names.extend(about.member.iter().map(person));
+                names.extend(about.app.iter().map(app));
             }
             _ => {}
         }
@@ -682,6 +686,56 @@ impl Asked {
         let has = |risk: &Risk| self.risks.contains(risk);
         let stops = event.stops_sign_in().then_some(Risk::StopsSignIn);
         event.risk().filter(has).or(stops.filter(has))
+    }
+
+    /// The gravest part of it, when one part is, and how many more things there are to tell.
+    pub fn gravest(&self) -> (Option<&Event>, usize) {
+        let mut risky = self.events.iter();
+        let gravest = self.risks.first();
+        let event = risky.find(|event| self.risk_of(event).as_ref() == gravest);
+        let Some(event) = event.filter(|_| gravest.is_some()) else {
+            return (None, 0);
+        };
+        let all = if self.plan.is_some() {
+            self.all
+        } else {
+            let risky = self.events.iter();
+            risky.filter(|event| self.risk_of(event).is_some()).count()
+        };
+        (Some(event), all.saturating_sub(1))
+    }
+
+    /// The same for the audit log.
+    pub fn asked_for(&self) -> Gravest {
+        let (event, more) = self.gravest();
+        let mut about = Gravest {
+            count: (self.risks.first() == Some(&Risk::TakesFromMany)).then_some(self.lose),
+            more: Some(more).filter(|more| *more > 0),
+            app: event.and_then(Event::about_app).cloned(),
+            ..Gravest::default()
+        };
+        match event {
+            Some(Event::RoleGiven { to: who, role } | Event::RoleTaken { from: who, role }) => {
+                about.member = Some(who.clone());
+                about.role = Some(*role);
+            }
+            Some(Event::MembershipEnded { member, .. } | Event::RecoveryStarted { member }) => {
+                about.member = Some(member.clone());
+            }
+            Some(Event::MemberChanged { member, changes }) => {
+                about.member = Some(member.clone());
+                let address = changes.iter().find(|change| change.field == "address");
+                about.address = address.map(|change| change.to.clone());
+            }
+            Some(Event::InvitationMade { address, role, .. }) => {
+                about.address = Some(address.clone());
+                about.role = Some(*role);
+            }
+            Some(Event::KeyMade { agent, .. }) => about.agent = Some(agent.clone()),
+            Some(Event::AppOfferAnswered { app, .. }) => about.app = Some(app.clone()),
+            _ => {}
+        }
+        about
     }
 
     /// The people that it is about: see [`about`]. None of

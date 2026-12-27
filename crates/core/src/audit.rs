@@ -475,7 +475,12 @@ pub enum Event {
     /// An agent asked for something that a person has to allow.
     ApprovalAsked {
         approval: ApprovalId,
+        /// The gravest reason why somebody is asked, as [`crate::Risk::as_str`] has it.
         what: String,
+        /// Whom or what that part of it is about, and what they get. None of it is in an entry from before it
+        /// was written down.
+        #[serde(default, flatten)]
+        about: Gravest,
     },
     ApprovalAnswered {
         approval: ApprovalId,
@@ -573,6 +578,29 @@ pub enum RequestFault {
     SignOutAddress,
     /// The ID token that says who signs out is not one of ours, or another app's.
     SignOutHint,
+}
+
+/// The gravest part of what an agent asked for. Which of these are there depends on what it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Gravest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub member: Option<Named<MembershipId>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<Mention<AppId>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<Named<AgentId>>,
+    /// Whom an invitation is for, or the one that a person would get.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    /// The one that they would get or lose.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<Role>,
+    /// How many people would lose something.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<usize>,
+    /// How many more things it would do that a person is asked for, or in all when it is a plan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub more: Option<usize>,
 }
 
 impl Event {
@@ -1368,10 +1396,15 @@ mod tests {
             (
                 Event::ApprovalAsked {
                     approval,
-                    what: "role_given".to_owned(),
+                    what: "makes_admin".to_owned(),
+                    about: Gravest {
+                        member: Some(member.clone()),
+                        role: Some(Role::Admin),
+                        ..Gravest::default()
+                    },
                 },
-                json!({ "kind": "approval_asked", "approval": id,
-"what": "role_given" }),
+                json!({ "kind": "approval_asked", "approval": id, "what": "makes_admin",
+"member": robin, "role": "admin" }),
             ),
             (
                 Event::ApprovalAnswered {

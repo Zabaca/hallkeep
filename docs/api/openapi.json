@@ -1612,6 +1612,11 @@
             "$ref": "#/components/schemas/Who",
             "description": "Who was put in the group or taken out of it, whose membership ended, or who it is about."
           },
+          "more": {
+            "description": "How many more things an agent asked for at once than the one that is told of here.",
+            "minimum": 0,
+            "type": "integer"
+          },
           "organization": {
             "$ref": "#/components/schemas/Short"
           },
