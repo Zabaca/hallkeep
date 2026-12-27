@@ -99,7 +99,8 @@ impl AtOnce {
     }
 
     /// Looks what came of the letters, once each second. What was turned away is judged a moment later, when it
-    /// is known how many of the others were taken. `most` is how many can go by the clock as it is now.
+    /// is known how many of the others were taken. `most` is how many new letters can have
+    /// under way as it is now.
     pub fn look(&self, at: Instant, most: usize) {
         let mut now = self.now();
         let before = now.may;
@@ -176,6 +177,7 @@ mod tests {
         all: Arc<AtOnce>,
         takes: usize,
         at: Instant,
+        beat: u64,
         /// Of the moment before.
         held: Vec<Held>,
     }
@@ -186,6 +188,7 @@ mod tests {
                 all: Arc::new(AtOnce::new(50)),
                 takes,
                 at: Instant::now(),
+                beat: 0,
                 held: Vec::new(),
             }
         }
@@ -198,10 +201,11 @@ mod tests {
         fn seconds(&mut self, many: u32, wants: usize) -> usize {
             let mut away = 0;
             for _ in 0..many {
-                let most = Places::of(self.may()).of_the_clock();
+                let most = Places::of(self.may()).of_new_ones();
                 self.all.look(self.at, most);
-                let most = Places::of(self.may()).of_the_clock();
-                let sent = wants.min(most / 2);
+                let (new, _) = Places::of(self.may()).at(self.beat);
+                self.beat += 1;
+                let sent = wants.min(new);
                 let taken = sent.min(self.takes.saturating_sub(self.held.len()));
                 let held = (0..taken).map(|_| self.all.took()).collect();
                 if sent > taken {
@@ -237,7 +241,7 @@ mod tests {
         let mut copy = Copy::with(3);
         copy.seconds(3, 4);
         assert_eq!(copy.seconds(7200, 1), 0);
-        assert_eq!(copy.may(), 6, "the trial waits until so many are needed");
+        assert_eq!(copy.may(), 9, "the trial waits until so many are needed");
         // A flood that lasts a day.
         let away = copy.seconds(86_400, 50);
         assert!((5..=60).contains(&away), "{away}");
@@ -255,13 +259,13 @@ mod tests {
         copy.takes = 1000;
         assert_eq!(copy.seconds(30 * 60, 50), 0);
         assert_eq!(copy.may(), 50);
-        assert!(!copy.all.is_trial(40));
+        assert!(!copy.all.is_trial(36));
     }
 
     #[tokio::test]
     async fn a_server_that_takes_nothing_says_nothing_of_how_many() {
         let mut copy = Copy::with(0);
-        assert_eq!(copy.seconds(10, 50), 200);
+        assert_eq!(copy.seconds(10, 50), 180);
         assert_eq!(copy.may(), 50);
     }
 }

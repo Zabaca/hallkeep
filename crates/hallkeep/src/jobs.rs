@@ -157,16 +157,17 @@ impl Places {
         (self.by_clock / 2).max(1)
     }
 
-    /// How many connections of theirs can be open at most, when those of a moment are kept until the second one
-    /// after it. The others have theirs beside these, and seldom use them.
-    pub fn of_the_clock(self) -> usize {
-        2 * self.of_a_moment()
+    /// How many connections new letters alone can have open for sure, when those of a moment are kept until the
+    /// second one after it. The places for letters that failed before, and those of all others, are seldom used.
+    pub fn of_new_ones(self) -> usize {
+        let all = self.of_a_moment();
+        (2 * (all - all.div_ceil(ONE_IN))).max(1)
     }
 
     /// How many letters go at this moment that were never tried, and how many that failed before. A letter
     /// can take two seconds, so half of the places are used at each. Where that is less than ten, the second
     /// kind has its place not at every moment.
-    fn at(self, beat: u64) -> (usize, usize) {
+    pub fn at(self, beat: u64) -> (usize, usize) {
         let all = self.of_a_moment();
         let until = |beat: usize| all.saturating_mul(beat) / ONE_IN;
         let beat = usize::try_from(beat).unwrap_or_default() % ONE_IN;
@@ -502,6 +503,9 @@ mod tests {
                 assert!(at_once < 3 || 2 * (new + again) + places.others <= at_once + 1);
             }
             assert!(again_in_ten >= 1 && places.others >= 1, "{at_once}");
+            let new = |beat| places.at(beat).0;
+            let fewest = (1..=10).map(|beat| new(beat) + new(beat + 1)).min();
+            assert!(fewest >= Some(places.of_new_ones()), "{at_once}");
         }
         assert_eq!(
             Places::of(50),

@@ -96,7 +96,7 @@ impl Letters {
             let began = beats.tick().await;
             self.beat += 1;
             self.look_what_ended();
-            let most = self.places().of_the_clock();
+            let most = self.places().of_new_ones();
             self.with.mailer.at_once().look(Instant::now(), most);
             self.take(began).await;
             self.look_what_ended();
