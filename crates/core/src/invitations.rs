@@ -10,8 +10,8 @@ use uuid::Uuid;
 use crate::manage::Setter;
 use crate::means::{Has, KeptPasskey, NewMeans};
 use crate::{
-    Acting, ByName, Change, FullySignedIn, GroupId, InvitationId, JobId, KeyLowered, Listed, Made,
-    Maker, Member, MembershipId, Mention, Method, Named, NewJob, NewPasskey, NotAllowed, Once,
+    Acting, ByName, Change, FullySignedIn, GroupId, InvitationId, JobId, Listed, Made, Maker,
+    Member, MembershipId, Mention, Method, Named, NewJob, NewPasskey, NotAllowed, Once,
     OrganizationId, Page, Permission, PersonId, ProofRow, Proven, Ref, Role, Rules, RulesRow,
     SecondStep, SignedInBy, Sorted, Storage,
 };
@@ -551,14 +551,6 @@ pub trait Invitations: Storage {
         version: Option<i64>,
         change: &MemberChange,
     ) -> impl Future<Output = Result<Member, Self::Error>> + Send;
-
-    /// Ends someone's membership, and says which of the keys that they made do nothing from then on.
-    fn end_membership(
-        &self,
-        by: &Acting,
-        id: MembershipId,
-        now: OffsetDateTime,
-    ) -> impl Future<Output = Result<(Member, Vec<KeyLowered>), Self::Error>> + Send;
 
     /// What a link says. None when it does not work.
     fn invited(

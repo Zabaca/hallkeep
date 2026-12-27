@@ -423,12 +423,12 @@ fn planned(plan: &Value) -> String {
         let about_file = |note: &Value| {
             matches!(
                 text(note, "/code").as_str(),
-                "file_takes_up" | "file_takes_over" | "file_lets_go"
+                "file_takes_up" | "file_takes_over" | "file_lets_go" | "file_names_not_kept"
             )
         };
         if items(plan, "/notes").iter().any(about_file) {
             said.push_str(&format!(
-                "\n\nTo have it kept which file sets what, apply it all the same, until {until}:\n  {apply}"
+                "\n\nTo have it kept what the file sets and whom it names, apply it all the same, until {until}:\n  {apply}"
             ));
         }
         return said;

@@ -248,7 +248,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       await sams.getByLabel("Your name").fill("Sam Ito");
       await sams.getByRole("button", { name: "Make your passkey" }).click();
       await expect(sams).toHaveURL(`${hallkeep.address}/apps`);
-      hallkeep.run("person", "end", "sam@example.com");
+      hallkeep.run("person", "end", "sam@example.com", "--yes");
       await other.goto(invite());
       await expect(other.getByRole("button", { name: "Sign in to join" })).toBeVisible();
       await expect(other.getByLabel("Your name")).toHaveCount(0);
