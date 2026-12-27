@@ -392,7 +392,7 @@ fn a_fault_says_its_line_its_column_and_what_was_meant() {
 /// A column counts letters and not bytes, as an editor does.
 #[test]
 fn a_column_is_the_one_an_editor_shows() {
-    let (told, _) = fault("[groups.a]\nmembers = [\"ünï@example.com\", \"x\"]\n");
+    let (told, _) = fault("[groups.a]\nmembers = [\"ada@ünï.example\", \"x\"]\n");
     assert!(told.starts_with("2:31 "), "{told}");
 }
 

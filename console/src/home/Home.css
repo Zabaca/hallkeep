@@ -12,3 +12,6 @@
 .home-list {
   margin-block-start: var(--space-5);
 }
+.home-owed {
+  margin-block-start: var(--space-5);
+}
