@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Starts each release of authentik that Hallkeep reads, fills it over its own API with a company of 200
+# people and the awkward cases (crates/authentik/tests/filled), and holds what is read against what
+# authentik itself says about every person and app. Needs Docker, 2 GB of memory for it, and some minutes.
+# It has names, a network and a port of its own, and all of it is gone afterwards. A number such as 2026.8
+# tries that release alone.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+# All by what is in them, for each kind of processor. Another version is a change to look at, here and in
+# `release` in crates/authentik/src/client.rs.
+postgres="postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5"
+image() {
+  case "$1" in
+    2026.11) echo "ghcr.io/goauthentik/server:2026.11.1@sha256:14657b22a2a406c7f33bf4884c6bef5ae69ac328fd9e8df183adccd9b28f1c9d" ;;
+    2026.8) echo "ghcr.io/goauthentik/server:2026.8.7@sha256:1675a017c46ba7f4f15333aeafeeb64538c581673bcbcd36af872cdf7de4e7f7" ;;
+    *) echo "scripts/test-authentik: there is 2026.8 and 2026.11, and no $1." >&2; return 1 ;;
+  esac
+}
+name="${HALLKEEP_TEST_NAME:-hallkeep-authentik-$$}"
+private="$(mktemp -d)"
+
+remove() {
+  docker rm --force --volumes "$name-worker" "$name-server" "$name-postgres" >/dev/null 2>&1 || true
+  docker network rm "$name" >/dev/null 2>&1 || true
+}
+finish() {
+  status=$?
+  # Why authentik stopped by itself. While it runs, its log is a line for every request and no help.
+  if [ "$status" -ne 0 ] && [ -n "$(docker ps --quiet --filter "name=$name-server" --filter status=exited)" ]; then
+    docker logs --tail 40 "$name-server" 2>&1 | cut -c1-400 >&2 || true
+  fi
+  remove
+  rm -rf "$private"
+}
+trap finish EXIT
+
+# First, so that what does not build starts nothing.
+cargo test --quiet --locked --package hallkeep-authentik --test real --no-run
+
+[ "$#" -gt 0 ] || set -- 2026.11 2026.8
+for release in "$@"; do
+  authentik="$(image "$release")"
+  # In a file, so that no list of running programs shows the token.
+  HALLKEEP_TEST_AUTHENTIK_TOKEN="$(openssl rand -hex 30)"
+  export HALLKEEP_TEST_AUTHENTIK_TOKEN
+  cat >"$private/env" <<END
+AUTHENTIK_POSTGRESQL__HOST=$name-postgres
+AUTHENTIK_POSTGRESQL__NAME=authentik
+AUTHENTIK_POSTGRESQL__USER=authentik
+AUTHENTIK_POSTGRESQL__PASSWORD=not-asked-for
+AUTHENTIK_SECRET_KEY=$(openssl rand -hex 30)
+AUTHENTIK_BOOTSTRAP_TOKEN=$HALLKEEP_TEST_AUTHENTIK_TOKEN
+AUTHENTIK_BOOTSTRAP_PASSWORD=$(openssl rand -hex 16)
+AUTHENTIK_BOOTSTRAP_EMAIL=admin@example.com
+AUTHENTIK_WEB__BASE_URL=http://authentik.example.com
+AUTHENTIK_ERROR_REPORTING__ENABLED=false
+AUTHENTIK_DISABLE_UPDATE_CHECK=true
+AUTHENTIK_DISABLE_STARTUP_ANALYTICS=true
+END
+
+  docker network create "$name" >/dev/null
+  docker run --detach --name "$name-postgres" --network "$name" --tmpfs /var/lib/postgresql:size=1g \
+    --env POSTGRES_USER=authentik --env POSTGRES_DB=authentik --env POSTGRES_HOST_AUTH_METHOD=trust \
+    "$postgres" -c fsync=off >/dev/null
+  tries=0
+  until docker exec "$name-postgres" pg_isready --quiet --host 127.0.0.1 --username authentik; do
+    tries=$((tries + 1))
+    if [ "$tries" -ge 60 ]; then echo "scripts/test-authentik: its Postgres does not start." >&2; exit 1; fi
+    sleep 1
+  done
+  for part in server worker; do
+    docker run --detach --name "$name-$part" --network "$name" --env-file "$private/env" --shm-size 512m \
+      --publish 127.0.0.1::9000 "$authentik" "$part" >/dev/null
+  done
+  HALLKEEP_TEST_AUTHENTIK="http://$(docker port "$name-server" 9000/tcp | head -n 1)"
+  export HALLKEEP_TEST_AUTHENTIK
+  # Its sign-in page is asked from inside, since nobody here has a password.
+  export HALLKEEP_TEST_AUTHENTIK_SERVER="$name-server"
+
+  echo "authentik $release"
+  cargo test --quiet --locked --package hallkeep-authentik --test real -- --ignored --nocapture
+  remove
+done

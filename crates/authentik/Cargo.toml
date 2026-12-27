@@ -1,0 +1,28 @@
+[package]
+name = "hallkeep-authentik"
+description = "Reads an authentik over its API, and says what of it can come to Hallkeep and what cannot"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+futures-util.workspace = true
+hallkeep-config.workspace = true
+hallkeep-core.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+url.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+proptest.workspace = true
+
+[lints]
+workspace = true
