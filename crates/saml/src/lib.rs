@@ -49,7 +49,7 @@ pub use request::{
     Asked, Comparison, LONGEST_ID, LONGEST_RELAY_STATE, LONGEST_REQUEST, REQUEST_COUNTS_FOR,
     Request, Sent, WantedFormat, WantedName, WantedWay, Wants,
 };
-pub use text::LONGEST_NAME;
+pub use text::{LONGEST_NAME, is_entity_id, is_name};
 
 /// Why something was not read or not made. None of them repeats what was sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]

@@ -1354,6 +1354,7 @@ dependencies = [
  "hallkeep-keys",
  "hallkeep-mcp",
  "hallkeep-oidc",
+ "hallkeep-outside",
  "hallkeep-saml-sign-in",
  "hallkeep-signin",
  "hallkeep-store",
@@ -1538,6 +1539,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "hallkeep-outside"
+version = "0.0.0"
+dependencies = [
+ "aws-lc-rs",
+ "base64 0.23.1",
+ "hallkeep-core",
+ "hallkeep-keys",
+ "jsonwebtoken",
+ "proptest",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+ "time",
+ "tokio",
+ "url",
+ "zeroize",
+]
+
+[[package]]
 name = "hallkeep-saml"
 version = "0.0.0"
 dependencies = [
@@ -1547,6 +1568,7 @@ dependencies = [
  "hallkeep-core",
  "proptest",
  "samael",
+ "serde",
  "serde_json",
  "thiserror 2.0.24",
  "time",
@@ -1561,6 +1583,8 @@ dependencies = [
  "hallkeep-core",
  "hallkeep-keys",
  "hallkeep-saml",
+ "serde",
+ "serde_json",
  "thiserror 2.0.24",
  "time",
 ]

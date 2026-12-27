@@ -613,6 +613,13 @@ async fn whoever_asks_for_access_learns_nothing_of_why_they_were_turned_away() {
     let elsewhere = "SET session_replication_role = replica;
         UPDATE apps SET organization_id = '0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d09';
         DELETE FROM app_organizations";
+    // What is queued, noted as it comes: the program may have done it before the test looks.
+    let note = "CREATE TABLE queued (by bigint, what text);
+        CREATE FUNCTION note() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
+            INSERT INTO hallkeep.queued VALUES (txid_current(), NEW.kind || ' ' || (NEW.data ->> 'asked'));
+            RETURN NEW;
+        END $$;
+        CREATE TRIGGER note AFTER INSERT ON jobs FOR EACH ROW EXECUTE FUNCTION note()";
     let mut all = Vec::new();
     for (why, change, waits) in [
         ("no_access", "SELECT 1", "1"),
@@ -626,6 +633,7 @@ async fn whoever_asks_for_access_learns_nothing_of_why_they_were_turned_away() {
         let payroll = app(&server, "Payroll").await;
         server.database.run(another).await;
         server.database.run(change).await;
+        server.database.run(note).await;
         let id = pending(&server, &mut browser, Some(payroll)).await;
         let path = format!("/no-access?request={id}");
         let mut told = Vec::new();
@@ -639,10 +647,12 @@ async fn whoever_asks_for_access_learns_nothing_of_why_they_were_turned_away() {
         told.push(seen(&asked, &id));
         // What is kept and queued, but for whose it is and when.
         let queued = "SELECT q.app_title || ' ' || q.why || ' ' || (q.expires_at - q.created_at)
-                || (SELECT string_agg(j.kind || ' ' || (j.data ->> 'asked' = q.id::text), ', ')
-                    FROM jobs j WHERE j.kind IN ('pass_on_asking', 'tell_who_waits'))
+                || ' ' || (SELECT string_agg(replace(what, q.id::text, 'this'), ', ' ORDER BY what)
+                    FROM queued WHERE by IN (SELECT by FROM queued WHERE what LIKE 'pass_on_asking %'))
             FROM asked_access q";
-        told.push(server.database.value(queued).await);
+        let queued = server.database.value(queued).await;
+        assert!(queued.ends_with("pass_on_asking this"), "{why}: {queued}");
+        told.push(queued);
         // While it is not passed on, and afterwards, when it was or was not.
         told.push(seen(&browser.get(&path).await, &id));
         let passed_on = "SELECT count(passed_on_at) FROM asked_access";

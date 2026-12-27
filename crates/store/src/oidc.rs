@@ -642,7 +642,10 @@ impl Tx<AsPerson> {
     }
 
     /// What the log of an organization says of the address that [`Tx::profile`] tells an app through it.
-    async fn email_told(&mut self, through: OrganizationId) -> Result<Option<EmailTold>> {
+    pub(crate) async fn email_told(
+        &mut self,
+        through: OrganizationId,
+    ) -> Result<Option<EmailTold>> {
         let told: Option<(bool, bool)> = sqlx::query_as(concat!(
             "SELECT ",
             as_they_joined!(),
@@ -662,7 +665,7 @@ impl Tx<AsPerson> {
     }
 
     /// The id that the owner of an app has for the person, which is made once.
-    async fn create_subject(&mut self, owner: OrganizationId) -> Result<()> {
+    pub(crate) async fn create_subject(&mut self, owner: OrganizationId) -> Result<()> {
         sqlx::query(
             "INSERT INTO subjects (organization_id, person_id) VALUES ($1, $2)
             ON CONFLICT DO NOTHING",

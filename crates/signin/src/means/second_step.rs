@@ -22,7 +22,7 @@ use crate::pages::{
     show_as,
 };
 use crate::problem::Problem;
-use crate::sign_in::{Asked, Own, with_cookie};
+use crate::sign_in::{Asked, Own};
 use crate::site::{Here, Part};
 use crate::steps::{Nothing, Posted};
 use crate::{App, Storage};
@@ -210,7 +210,8 @@ pub async fn typed<S: Storage>(
     let whole = here.step_up(&app, person, session.id, second, now);
     let whole = whole.await?;
     let (_, cookie) = whole.ok_or(Problem::SignInAgain)?;
-    Ok(with_cookie(&app.goes_to(&here, &asked).await?, cookie))
+    let to = app.goes_to(&here, &asked).await?;
+    to.answer_with(&here, cookie)
 }
 
 /// A picture that a phone reads, as the outline of its dark squares. Each side has four squares of room.
@@ -315,7 +316,7 @@ pub async fn set<S: Storage>(
         // The page that showed the codes was loaded again.
         if set.is_some_and(|set| set.id == typed.id) {
             let next = Said::SecondStepSet.then_on(&app, &here, &asked).await?;
-            return were_shown(&app, &here, person, next).await;
+            return were_shown(&app, &here, person, next.to).await;
         }
         return Err(Problem::from(&GONE));
     };
@@ -344,7 +345,7 @@ pub async fn set<S: Storage>(
         frame: Frame::of(&here),
         codes: written,
         is_new_step: true,
-        next: Said::SecondStepSet.then_on(&app, &here, &asked).await?,
+        next: Said::SecondStepSet.then_on(&app, &here, &asked).await?.to,
     };
     let mut response = show(&page)?;
     let headers = response.headers_mut();
