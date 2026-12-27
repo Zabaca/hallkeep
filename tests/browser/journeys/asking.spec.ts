@@ -61,11 +61,11 @@ for (const { width, scheme } of WAYS) {
     await expect(title(page)).toHaveText("One request waits");
     const waits = page.getByRole("list", { name: "What waits for an answer" });
     await expect(waits).toContainText("The agent “deploy” asks:");
-    await expect(waits).toContainText('Make "Ana Duarte" an admin');
+    await expect(waits).toContainText('Make "Ana Duarte" ("ana.duarte@example.com") an admin');
     await robin.see("one-waits");
     await robin.press(waits.getByRole("link", { name: "Read and answer" }));
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(
-      'The agent "deploy" asks to make "Ana Duarte" an admin',
+      'The agent "deploy" asks to make "Ana Duarte" ("ana.duarte@example.com") an admin',
     );
     await expect(page.getByText("that Robin Vega answers for")).toBeVisible();
     await robin.see("its-question");
@@ -82,7 +82,9 @@ for (const { width, scheme } of WAYS) {
     // The log, from the agent's own page: who did it, and who allowed it.
     await robin.press(page.getByRole("link", { name: "Back to the console" }));
     await agents();
-    await robin.press(page.getByRole("list", { name: "Agents" }).getByRole("button", { name: /deploy/ }));
+    await robin.press(
+      page.getByRole("list", { name: "Agents" }).getByRole("button", { name: /deploy/ }),
+    );
     await robin.press(beside(page).getByRole("link", { name: "All that it did" }));
     const done = page.getByRole("listitem").filter({ hasText: "the role admin" });
     await expect(done).toContainText(/deploy gave .*Ana Duarte the role admin, allowed by you/);
