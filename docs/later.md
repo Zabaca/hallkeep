@@ -18,6 +18,7 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | A long read, a dump, a `VACUUM` or a `CREATE INDEX CONCURRENTLY` on any table stops an update after a minute | The old version goes on until that is over. For the index the message says that the database went away, which is not what happened | PR 52 |
 | An update that writes a table anew shows "no access" for a moment to some who sign in during it. 0025 does | They are sent on by themselves, but for an app that asks quietly (`prompt=none`). Nobody gets in by it. Only an installation from before 0025 meets it; a test should keep later migrations from it | PR 52, 56 |
 | **Words and small gaps** | | |
+| `what_members_have` in the database is called by a test only, once PR 121 is in | Nothing. The next migration in `store` drops it, with the comparison | PR 121 |
 | The file for a move from authentik can pass the 1 MiB that a plan reads, with thousands of people and several apps open to "everybody but" some | The plan refuses the file; nobody gets in by it | 36a |
 | `kım` and `kim` count as two people's names at an app with SAML, but are one in an app that compares in capitals | In all of Unicode the only such letter. An admin who gives both can meet it | PR 116 |
 | An app with SAML that knows people by an attribute, not by the name, gets nothing from an id that was taken over from elsewhere | They are new there. The page of 32g should say it | PR 116 |
