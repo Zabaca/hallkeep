@@ -929,6 +929,19 @@ mod tests {
     }
 
     #[test]
+    fn another_key_for_saml_is_told_by_what_stops() {
+        let key = hallkeep_core::SamlKeyId::new();
+        let over = asked(vec![Event::SamlKeyActivated { key }]);
+        assert_eq!(title(&over), "Change the certificate for SAML");
+        assert_eq!(
+            says(&over, &ops()),
+            [
+                "Sign in to every app that uses SAML with another certificate. An app that was not given the new one lets nobody in until it is."
+            ]
+        );
+    }
+
+    #[test]
     fn an_offer_names_whose_app_it_is() {
         let accepted = Event::AppOfferAnswered {
             app: app("Wiki"),

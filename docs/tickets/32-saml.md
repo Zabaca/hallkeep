@@ -43,6 +43,7 @@ Each goes to `main` alone and in this order, after 17. **Nothing can make a SAML
 - **32b:** the store gives the id, the key and the certificate as one thing, from one read in the organization's own scope, so that nobody can put two together. `OurMetadata` is made from the same. A test with two organizations holds both. The key opens only in its own row (R29).
 - **32c:** two name ids of one app that are the same when folded (`casefold` over `normalize(.., NFKC)`, in a unique index) are refused when saved, since they may be one person there. This goes for ids from elsewhere, and for those against the permanent ones.
 - **32c:** Slack is `https://slack.com` for every workspace, and Microsoft 365 too has one id for all. So two apps of an organization may have the same id, but no address in common. The app is found by the organization, its id and the address asked for. With several and no address, the request is refused.
+- **32c:** going over to another key waits for a person always, since 32b knows of no app. 32c counts in `Did` whether any SAML app was given to somebody, and `Did::risk_of` lets `SamlKeyActivated` through when none was. What is not known waits.
 - **32c:** attributes are filled from a list of sources and never with fixed text. Groups go out by short name. If titles or outside ids are ever sent, they are refused when unfit and not cleaned, because they decide rights at the app.
 - **32d:** an address goes out as a name or an attribute only when it is the person's own and they have shown so, as with OIDC. An app that calls people by it lets nobody in without one, and the page says what to do.
 - **32d:** our cookies do not come along when another site posts to us. A request by POST is read, kept and taken up again at an address of ours, or everybody would sign in anew each time.
@@ -56,6 +57,7 @@ Each goes to `main` alone and in this order, after 17. **Nothing can make a SAML
 - **32d:** limits (`Conditions`) and a set of attributes that the app asks for are left to us by the standard. The person is let in, and an admin is told that they are not kept.
 - **32d:** the address and access are looked at again after the person signed in. An id is taken once.
 - **32d:** over about 3,000 groups there is no answer (`TooMuchToSay`): a sentence for the person, and one for the admin that says to send fewer.
+- **32e:** the first key is made with the first SAML app, in the same transaction: `Tx::begin_saml`. The key itself is made before that, since it can take a second on a slow machine. `docs/signing-key.md` gets what to do about a key for SAML that does not open, and `docs/approval/README.md` that another key waits.
 - **32e, 32g:** an app whose requests are to be checked has to send them by redirect. Slack's page says that it posts, so its check stays off, and the setting says why.
 
 **First and last name:** Slack, Notion, Figma, Linear, Zoom and Atlassian take a first and a last name. We keep one name, and nobody can split it rightly. Both are asked for as fields of their own in [35c](35c-first-and-last-name.md). Until then these attributes are not offered.
@@ -109,3 +111,32 @@ Built 2026-12-27: `crates/saml`, with nothing that calls it yet. `samael` was lo
 - A real app, SimpleSAMLphp, mod_auth_mellon and GitLab: they need the pages.
 - `Scoping` in a request (which login servers may be asked): `samael` passes over it and gives no word of it. It means nothing while Hallkeep signs people in by itself, and has to be looked at again with 44 and 45.
 - The private key is wiped where we hold it. The library leaves parts of it in memory (research, part 6).
+
+## Result of 32b
+
+Built 2026-12-27. Nothing calls it on `main` until 32e, so nobody can have such a key yet.
+
+**What there is**
+
+| | |
+|---|---|
+| One thing, from one read | `SamlLogins::saml_signing` gives the id, the sealed key and the certificate of one organization, by one statement in its own scope. `SamlKeys` has no part that can be exchanged |
+| The id | `<origin>/saml/<id of the organization>`. It is stored nowhere: the installation's origin and the organization's id never change, and no short name is in it, which does. The key is sealed for the same organization, so with another one's id it does not open |
+| Keys | One signs and one can be beside it: the next, or the one before. `begin_saml`, `add_next_saml_key`, `sign_with_saml_key`, `end_saml_key`. The two change places in one statement, and the database takes no third |
+| Opening | `hallkeep-saml-sign-in`: `new_key`, `open` (a `Signer`), `metadata` (`OurMetadata` from the same `SamlKeys`) |
+| For Home | `SamlKeys::ends_soon`: from 60 days before the end of the certificate that signs, until another one does |
+
+**Decided here**
+
+- **There is a way back.** After going over, the key before stays beside the new one and in our metadata until somebody ends it. If an app was forgotten, an admin goes back and nobody is locked out while they look for it. So the old one has to be ended before another next one is made, and the refusal says so.
+- **A key is named when it is to sign or to end,** so a page or an approval that is old does nothing to another key.
+- **Going back waits for a person as well.** Ending the one beside does not: nothing is signed with it.
+- **Going over and ending go past a full line** (`take_away`): they are the answer to a key that somebody stole.
+- **A certificate that has ended does not sign again.** One that ends while it signs goes on: many apps never look, and to stop would lock out everybody at those too.
+- **An ended key leaves nothing behind** but its entries in the log. What it signed is good for minutes, and nobody asks us about it later.
+- **`crates/saml-sign-in` begins here and not in 32d,** with the keys alone: the store may not know `keys` or `saml`, and something has to bring the three together.
+
+**Left**
+
+- The words for the API's four new codes name no address yet, since the routes come with 32e.
+- A sealed key names its ring key like everything that is sealed. A ring key that was taken out of the ring closes it, and the way on is another key: tested.
