@@ -54,12 +54,19 @@ Built 2026-12-27: `crates/authentik`, with nothing that calls it yet, and `scrip
 **Decided here**
 
 - *Disabled people do not come.* Only an operator can disable somebody here, for all organizations at once, and a member who is not disabled gets in. They are named in the report.
-- *A token has to see everything.* Its rights are read first: each of `RIGHTS` for all objects, or a superuser. 2026.8 counts all apps for everybody and gives them only to a superuser, so there it takes one. The refusal says which rights are missing and how to make such a token.
+- *Only a superuser's token is taken,* though the approved shape spoke of the rights that a token needs. No list of rights says that it sees all: 2026.8 gives all apps to a superuser alone, and in 2026.11 an installation can narrow any list by code (`rbac_custom_permissions`), for everybody but superusers. The refusal says how to make one that ends tomorrow.
+- *A setting closes apps that are given to nobody* (`core_default_app_access` false, in both releases). It is read, and they are for nobody then. A setting of this kind that is missing or new stops the reading.
+- *Where no brand names the sign-in flow* authentik takes the first by its short name. That is so without brands, with one that names none, and for an address that no brand is for when none is the default. Every flow that signs people in counts then.
+- *What closes an app is read twice,* since something that went and something that came between two pages leave the number as it was.
+- *A group that is called by a short name keeps it,* since apps are told that name and can make `admins` their admins. The report names every group whose name changes, and the one that has the nearest name instead.
 - *Releases:* 2026.11, and 2026.8 from 2026.8.7 on. Every other is refused by name.
 - *Groups:* access for a group is given to each group below it too. What differs from authentik is an app that is given to the upper group later: it does not reach those below, and the report says so at each of them.
 - *Access that ends by itself* is for nobody. It was never seen for real, since making one takes their paid licence, so the test is a made-up answer.
 - *What is new is not understood:* a field that this version does not know, at an app, a binding, a flow or a stage, closes what it belongs to.
 - *It has an end:* 16 MiB for an answer, 256 MiB for all, 50,000 of a kind, 500,000 pairs, 30 s for an answer and 30 minutes for the whole, and a number of steps for working it out. No answer is repeated in an error.
+- *Apps that are open to everybody share one group* in the file, which with a group for each would be larger than a file may be (1 MiB).
+
+**What review found.** The setting, the rights, the brands and the short names above: the first version let people in by each of the first three.
 
 **What a real one taught.** A binding of a flow is listed by another of its two ids than one of an app. The first version looked for one, and an app whose flow turned everybody away was open; only the real authentik showed it. Now either counts, and a flow that says it has policies while none is found is an error.
 
@@ -70,6 +77,7 @@ Built 2026-12-27: `crates/authentik`, with nothing that calls it yet, and `scrip
 - Take the secrets from `File::secrets`. They are empty unless the token may change OAuth2 providers, and that is named.
 - SAML apps, links and apps connected by something else are in no file.
 - An agent's yes to a flow waits for a person, like any widening of access: `Gate::let_past` and `App::let_past` say which there were.
+- See that the file is small enough: apps with rules such as "everybody but" still get a group each, and with thousands of people in several of them it passes 1 MiB.
 - Password hashes and the database: the next piece. Nothing of them goes into a log or a report.
 
 Not read: requests for access that wait there, passkeys, and who is signed in.
