@@ -30,7 +30,7 @@
         "pkce_required": false
       },
       "where": {
-        "text": "Site Administration, a new authentication source of the type OAuth2. The fields that begin with -- are named as `forgejo admin auth add-oauth` has them.",
+        "text": "Site Administration, a new authentication source of the type OAuth2.",
         "address": "{app_url}/admin/auths/new"
       },
       "settings": [
@@ -44,7 +44,7 @@
           "value": "OpenID Connect"
         },
         {
-          "field": "Client ID",
+          "field": "Client ID (Key)",
           "value": "{client_id}"
         },
         {
@@ -56,26 +56,25 @@
           "value": "{discovery_address}"
         },
         {
-          "field": "--scopes",
-          "value": "email profile groups",
-          "note": "Give --scopes once for each of the three."
+          "field": "Additional scopes",
+          "value": "email profile groups"
         },
         {
-          "field": "--group-claim-name",
+          "field": "Claim name providing group names for this source. (Optional)",
           "value": "groups",
           "optional": true
         },
         {
-          "field": "--admin-group",
+          "field": "Group claim value for administrator users. (Optional - requires claim name above)",
           "value": "git-admins",
           "optional": true,
-          "note": "The short name of a group of yours whose people are admins here. Each sign-in sets the role anew: whoever is not in the group loses admin. The last admin, when not in it, gets an error and cannot sign in through Hallkeep."
+          "note": "The short name of a group of yours whose people are admins here. Each sign-in sets the role anew: whoever is not in the group loses admin. The last admin, when not in it, stays an admin and gets an error page at each sign-in, and is signed in all the same."
         },
         {
           "field": "ENABLE_AUTO_REGISTRATION",
           "value": "true",
           "optional": true,
-          "note": "In [oauth2_client] of app.ini. Makes the account at the first sign-in."
+          "note": "In [oauth2_client] of app.ini. Makes the account at the first sign-in. Without it, Forgejo asks at the first sign-in whether to make a new account or join one that exists."
         },
         {
           "field": "USERNAME",
@@ -133,6 +132,14 @@
   },
   "notes": [
     {
+      "text": "Hallkeep tells an app an address only when it is shown to be the person's, by a letter or a code that was sent there, or by the command hallkeep vouch.",
+      "from": ["claims"]
+    },
+    {
+      "text": "If Hallkeep is down, an account that Forgejo has of its own still signs in with its password. Keep one that is an admin.",
+      "from": ["tried"]
+    },
+    {
       "text": "An account that has the same username or address already asks for its password once before the two are joined (ACCOUNT_LINKING = login).",
       "from": [
         "settings"
@@ -151,13 +158,6 @@
       "looked": [
         "authentication",
         "settings"
-      ]
-    },
-    {
-      "what": "What the form calls the fields for scopes, group claim and admin group. They are given by the names of the command.",
-      "looked": [
-        "authentication",
-        "command-line"
       ]
     }
   ],
@@ -201,11 +201,9 @@
       "id": "license",
       "url": "https://codeberg.org/forgejo/forgejo/raw/tag/v17.0.5/LICENSE",
       "read": "2026-12-27"
-    }
+    },
+    { "id": "claims", "url": "https://github.com/Zabaca/hallkeep/blob/main/crates/oidc/src/claims.rs", "read": "2026-12-27" },
+    { "id": "tried", "url": "https://github.com/Zabaca/hallkeep/blob/main/tests/browser/apps/forgejo.spec.ts", "read": "2026-12-27" }
   ],
-  "checked": {
-    "kind": "read",
-    "date": "2026-12-27",
-    "version": "17.0.5"
-  }
+  "checked": { "kind": "tried", "date": "2026-12-27", "version": "17.0.5" }
 }

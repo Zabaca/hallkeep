@@ -25,15 +25,15 @@ export interface Forge {
   fill: (page: Page, settings: Record<string, string>, more: string[]) => Promise<void>;
   /** The names of the template's settings for the admin group. */
   groupFields: string[];
-  /** Whether the last admin who is not in the group is turned away, or keeps the role. */
-  lastAdmin: "keeps" | "refused";
+  /** What the last admin who is not in the group gets. Either way they keep the role. */
+  lastAdmin: "quiet" | "error page";
 }
 
 const password = "seven-green-boats-4711";
 
 export function tryForge(forge: Forge) {
   test.describe.configure({ mode: "serial" });
-  test.use({ ...browserSettings, screenshot: "only-on-failure" });
+  test.use({ ...browserSettings, screenshot: "only-on-failure", actionTimeout: 30_000 });
 
   let owner: Person;
   let sam: Person;
@@ -60,7 +60,7 @@ export function tryForge(forge: Forge) {
     await page.goto(`${appUrl}/user/login`);
     await page.getByRole("textbox", { name: /Username or Email/i }).fill("local-admin");
     await page.getByLabel("Password", { exact: false }).first().fill(password);
-    await page.getByRole("button", { name: "Sign In", exact: true }).click();
+    await page.getByRole("button", { name: /^Sign in$/i }).click();
     await expect(page).toHaveTitle(/local-admin|Dashboard/);
   }
 
@@ -113,8 +113,8 @@ export function tryForge(forge: Forge) {
     await admin.goto(`${appUrl}/-/admin/auths/1`);
     if ((await admin.getByText("OAuth2").count()) === 0) await admin.goto(`${appUrl}/admin/auths/1`);
     const [claim, value] = forge.groupFields;
-    await admin.getByLabel(claim === "--group-claim-name" ? /group names/i : claim!).fill("groups");
-    await admin.getByLabel(value === "--admin-group" ? /administrator users/i : value!).fill("git-admins");
+    await admin.getByLabel(claim!).fill(settings[claim!]!);
+    await admin.getByLabel(value!).fill(settings[value!]!);
     await admin.getByRole("button", { name: /Update Authentication/i }).click();
     await signIn(owner);
     await expect(owner.page).toHaveURL(new RegExp(`^${appUrl}/`));
@@ -141,11 +141,14 @@ export function tryForge(forge: Forge) {
     command("admin", "user", "delete", "--username", "local-admin");
     hk("group", "remove-member", "git-admins", "--person", owner.email);
     await signIn(owner);
-    if (forge.lastAdmin === "keeps") {
+    if (forge.lastAdmin === "quiet") {
       await expect(owner.page).toHaveURL(new RegExp(`^${appUrl}/`));
       expect(isAdmin("robin")).toBe(true);
     } else {
-      await expect(owner.page.locator("body")).toContainText(/error|500/i);
+      // An error page, though the session was made before it: they are signed in, and an admin still.
+      await expect(owner.page).toHaveTitle(/Internal server error/i);
+      await owner.page.goto(`${appUrl}/user/settings`);
+      await expect(owner.page).toHaveURL(`${appUrl}/user/settings`);
       expect(isAdmin("robin")).toBe(true);
     }
   });

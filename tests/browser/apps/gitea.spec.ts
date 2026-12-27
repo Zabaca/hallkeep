@@ -6,7 +6,7 @@ tryForge({
   program: "gitea",
   newSource: "/-/admin/auths/new",
   groupFields: ["Claim name providing group names", "Group Claim value for administrator users"],
-  lastAdmin: "keeps",
+  lastAdmin: "quiet",
   fill: async (page, settings) => {
     // The type of the source comes first, and shows the fields of its kind.
     await page.locator("#auth_type").locator("..").click();
