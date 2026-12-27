@@ -112,7 +112,7 @@ const MOST_NAMES_BEFORE: usize = 3;
 const MOST_RENAMED: usize = 1000;
 
 /// An app with how many have it, whether others do and somebody ever did, and its three addresses.
-type ReachRow = (Uuid, i64, bool, bool, String, String, String);
+type ReachRow = (Uuid, i64, bool, bool, String, String, String, String);
 
 type CameRow = (
     Uuid,
@@ -184,7 +184,7 @@ fn with_this_change(did: &Did) -> HashMap<Uuid, Vec<Renamed>> {
 }
 
 /// Where an app sent people before this change: each setting as it is now, or as the change found it.
-fn hosts_before(did: &Did, app: AppId, now: [(&'static str, String); 3]) -> BTreeSet<String> {
+fn hosts_before(did: &Did, app: AppId, now: [(&'static str, String); 4]) -> BTreeSet<String> {
     let mut before: HashMap<&str, String> = now.into();
     for event in did.events.iter().rev() {
         match event {
@@ -557,6 +557,10 @@ impl Tx<InOrganization> {
         let about = did.events.iter().filter(|event| event.risk().is_some());
         let about = about.filter_map(Event::app).collect();
         did.reach = self.reach(&about, &did).await?;
+        let goes_over = |event: &Event| matches!(event, Event::SamlKeyActivated { .. });
+        if did.events.iter().any(goes_over) {
+            did.saml_given = Some(self.saml_given().await?);
+        }
         let risks = did.risks();
         if let Who::Agent { apps, .. } = &who {
             if risks.contains(&Risk::ChangesApproval) {
@@ -701,6 +705,8 @@ impl Tx<InOrganization> {
                 EXISTS (SELECT FROM app_organizations o
                     WHERE o.app_id = one.app AND o.served_organization_id <> $1),
                 p.given_at IS NOT NULL, coalesce(array_to_string(c.redirect_addresses, ' '), ''),
+                coalesce((SELECT string_agg(s.address, ' ') FROM saml_addresses s
+                    WHERE s.organization_id = $1 AND s.app_id = one.app), ''),
                 coalesce(p.launch_address, ''), coalesce(f.host, '')
             FROM unnest($2::uuid[]) AS one (app)
             JOIN apps p ON p.organization_id = $1 AND p.id = one.app
@@ -712,10 +718,10 @@ impl Tx<InOrganization> {
         .fetch_all(self.connection())
         .await?;
         let reach = rows.into_iter().map(
-            |(app, people, others, was_given, redirects, launch, host)| {
+            |(app, people, others, was_given, redirects, answers, launch, host)| {
                 let app = AppId::from_uuid(app);
-                let [first, second, third] = LEADS;
-                let now = [(first, redirects), (second, launch), (third, host)];
+                let [a, b, c, d] = LEADS;
+                let now = [(a, redirects), (b, answers), (c, launch), (d, host)];
                 let reach = Reach {
                     people: usize::try_from(people).unwrap_or(usize::MAX),
                     others,
@@ -726,6 +732,22 @@ impl Tx<InOrganization> {
             },
         );
         Ok(reach.collect())
+    }
+
+    /// Whether somebody has, or ever had, an app that uses SAML.
+    async fn saml_given(&mut self) -> Result<bool> {
+        let given = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM saml_connections c
+                JOIN apps p ON p.organization_id = $1 AND p.id = c.app_id
+                WHERE c.organization_id = $1 AND (p.given_at IS NOT NULL
+                    OR EXISTS (SELECT FROM access a WHERE a.organization_id = $1 AND a.app_id = p.id)
+                    OR EXISTS (SELECT FROM app_organizations o
+                        WHERE o.app_id = p.id AND o.served_organization_id <> $1)))",
+        )
+        .bind(self.organization())
+        .fetch_one(self.connection())
+        .await?;
+        Ok(given)
     }
 
     /// What stands behind the names in what a change does.

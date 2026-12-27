@@ -561,7 +561,7 @@ impl Tx<InOrganization> {
 impl Tx<System> {
     /// Takes a pending request out, so that of any number of answers one is given. Whether this is
     /// the one.
-    async fn answer_request(
+    pub(crate) async fn answer_request(
         &mut self,
         id: RequestId,
         browser: &[u8; 32],
@@ -620,7 +620,7 @@ impl Tx<AsPerson> {
     }
 
     /// The id that the owner of an app has for the person, which is made once.
-    async fn create_subject(&mut self, owner: OrganizationId) -> Result<()> {
+    pub(crate) async fn create_subject(&mut self, owner: OrganizationId) -> Result<()> {
         sqlx::query(
             "INSERT INTO subjects (organization_id, person_id) VALUES ($1, $2)
             ON CONFLICT DO NOTHING",

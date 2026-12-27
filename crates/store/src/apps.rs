@@ -2,7 +2,7 @@
 //! not those of others that are open to it.
 
 use hallkeep_core::{
-    App, AppId, AppRow, Failure, Listed, NewApp, OidcConnection, OrganizationFailure,
+    App, AppId, AppRow, Failure, Listed, Mention, NewApp, OidcConnection, OrganizationFailure,
     OrganizationId, Page, Ref, Thing, Words, back_address, is_back_address,
 };
 use sqlx::Row;
@@ -150,8 +150,18 @@ impl Tx<InOrganization> {
         app: &Ref<AppId>,
         version: Option<i64>,
     ) -> Result<App> {
-        let (id, name) = id_and_name(app, AppId::as_uuid);
         // Reading comes after, so that it sees what whoever was waited for has saved.
+        let id = self.hold_app(app).await?;
+        let app = self.app(&Ref::Id(id)).await?;
+        if version.is_some_and(|version| version != app.version) {
+            return Err(Failure::VersionOld(app.version).into());
+        }
+        Ok(app)
+    }
+
+    /// The same without reading it.
+    pub(crate) async fn hold_app(&mut self, app: &Ref<AppId>) -> Result<AppId> {
+        let (id, name) = id_and_name(app, AppId::as_uuid);
         let id = sqlx::query_scalar(
             "SELECT id FROM apps WHERE organization_id = $1 AND (id = $2 OR name = $3)
             FOR NO KEY UPDATE",
@@ -161,18 +171,25 @@ impl Tx<InOrganization> {
         .bind(name)
         .fetch_optional(self.connection())
         .await?;
-        let id = id.ok_or(missing(Thing::App))?;
-        let app = self.app(&Ref::Id(AppId::from_uuid(id))).await?;
-        if version.is_some_and(|version| version != app.version) {
-            return Err(Failure::VersionOld(app.version).into());
-        }
-        Ok(app)
+        id.map(AppId::from_uuid).ok_or(missing(Thing::App))
     }
 
-    /// Each with its connection, and open to the organization itself. The client id is the app's own.
-    pub(crate) async fn create_apps(&mut self, new: &[(AppId, &NewApp)]) -> Result<()> {
-        let ids: Vec<_> = new.iter().map(|(id, _)| id.as_uuid()).collect();
-        let new: Vec<_> = new.iter().map(|(_, new)| *new).collect();
+    /// Whoever expects the version from before is told that the app was changed.
+    pub(crate) async fn count_app_change(&mut self, id: AppId) -> Result<()> {
+        sqlx::query("UPDATE apps SET version = version + 1 WHERE organization_id = $1 AND id = $2")
+            .bind(self.organization())
+            .bind(id.as_uuid())
+            .execute(self.connection())
+            .await?;
+        Ok(())
+    }
+
+    /// Apps without a connection, each with the address that it starts at, and open to the organization
+    /// itself.
+    pub(crate) async fn create_app_rows(
+        &mut self,
+        new: &[(Mention<AppId>, Option<String>)],
+    ) -> Result<()> {
         sqlx::query(
             "INSERT INTO apps (organization_id, id, issuer_id, name, title, launch_address)
             SELECT $1, id, (SELECT id FROM issuers ORDER BY id LIMIT 1), name, title, launch_address
@@ -180,10 +197,10 @@ impl Tx<InOrganization> {
                 AS new (id, name, title, launch_address)",
         )
         .bind(self.organization())
-        .bind(&ids)
-        .bind(each(&new, |new| new.name.clone()))
-        .bind(each(&new, |new| new.title.clone()))
-        .bind(each(&new, |new| new.launch_address.clone()))
+        .bind(each(new, |(app, _)| app.id.as_uuid()))
+        .bind(each(new, |(app, _)| app.name.clone()))
+        .bind(each(new, |(app, _)| app.title.clone()))
+        .bind(each(new, |(_, launch)| launch.clone()))
         .execute(self.connection())
         .await?;
         sqlx::query(
@@ -191,9 +208,25 @@ impl Tx<InOrganization> {
             SELECT $1, unnest($2::uuid[]), $1",
         )
         .bind(self.organization())
-        .bind(&ids)
+        .bind(each(new, |(app, _)| app.id.as_uuid()))
         .execute(self.connection())
         .await?;
+        Ok(())
+    }
+
+    /// Each with its connection, and open to the organization itself. The client id is the app's own.
+    pub(crate) async fn create_apps(&mut self, new: &[(AppId, &NewApp)]) -> Result<()> {
+        let rows = each(new, |(id, new)| {
+            let app = Mention {
+                id: *id,
+                name: new.name.clone(),
+                title: new.title.clone(),
+            };
+            (app, new.launch_address.clone())
+        });
+        self.create_app_rows(&rows).await?;
+        let ids: Vec<_> = new.iter().map(|(id, _)| id.as_uuid()).collect();
+        let new: Vec<_> = new.iter().map(|(_, new)| *new).collect();
         // A list of lists has to be even in Postgres, so each of these comes as JSON.
         sqlx::query(
             "INSERT INTO oidc_connections (organization_id, app_id, client_id, client_secret_hash,
@@ -286,12 +319,7 @@ impl Tx<InOrganization> {
         .bind(hash.as_slice())
         .execute(self.connection())
         .await?;
-        sqlx::query("UPDATE apps SET version = version + 1 WHERE organization_id = $1 AND id = $2")
-            .bind(self.organization())
-            .bind(id.as_uuid())
-            .execute(self.connection())
-            .await?;
-        Ok(())
+        self.count_app_change(id).await
     }
 
     /// Everything that hangs on them goes too, but for the audit log.

@@ -1,0 +1,621 @@
+//! Apps that sign people in with SAML: how each is set up, what people are called there, and what is kept of
+//! a sign-in to one (ticket 32).
+//!
+//! An app tells people apart by what we call them, its name id. So whoever can change what somebody is called
+//! can make them somebody else there, and no two people may have names that an app could take for one.
+
+use std::future::Future;
+
+use time::{Duration, OffsetDateTime};
+use uuid::Uuid;
+
+use crate::{
+    Acting, AppId, Change, Granted, Listed, MembershipId, Mention, Named, NewSamlKey, Once,
+    OrganizationId, Page, Profile, REQUEST_LASTS, Ref, RequestId, Storage, manage::Setter,
+};
+
+/// How long the id of a request is remembered once it was answered. Somebody can have sent the same request
+/// twice in the minutes in which it counts, and then sign in to the second an hour later.
+pub const SAML_REQUEST_KEPT: Duration = Duration::seconds(REQUEST_LASTS.whole_seconds() + 10 * 60);
+
+/// Bytes in an address of an app, in its id and in what its names are for. One index holds two of them.
+pub const LONGEST_SAML_URI: usize = 1024;
+
+/// Attributes that one app is told. Real ones take a handful.
+pub const MOST_SAML_ATTRIBUTES: usize = 50;
+
+/// Something with a few values, each with a word of its own in the database, the log and the API.
+macro_rules! words {
+    ($(#[$doc:meta])* $name:ident { $($(#[$of:meta])* $value:ident = $word:literal,)+ }) => {
+        $(#[$doc])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub enum $name {
+            $($(#[$of])* $value,)+
+        }
+
+        impl $name {
+            pub const ALL: &[Self] = &[$(Self::$value,)+];
+
+            pub fn as_str(self) -> &'static str {
+                match self {
+                    $(Self::$value => $word,)+
+                }
+            }
+
+            pub fn from_word(word: &str) -> Option<Self> {
+                Self::ALL.iter().copied().find(|one| one.as_str() == word)
+            }
+        }
+    };
+}
+
+words!(
+    /// What kind of name an app is told that it gets.
+    SamlNameFormat {
+        /// The app knows what to expect.
+        Unspecified = "unspecified",
+        Email = "email",
+        /// It never changes and is never given to anybody else.
+        Persistent = "persistent",
+    }
+);
+
+words!(
+    /// Where what people are called at an app comes from. For whoever has an id from elsewhere at the app, it
+    /// is that one, whichever of these is set.
+    SamlNameFrom {
+        /// The address that the organization shows of them, once they have shown that it is theirs.
+        Address = "address",
+        /// The id that the owner of the app has for them, the same as with OpenID Connect.
+        PermanentId = "permanent_id",
+    }
+);
+
+words!(
+    /// What an attribute is filled from. There is no fixed text among these: apps give rights by attributes,
+    /// and such a text would be a way to give them to everybody.
+    SamlSource {
+        PermanentId = "permanent_id",
+        /// As in [`SamlNameFrom::Address`].
+        Address = "address",
+        Name = "name",
+        /// The short names of their groups.
+        Groups = "groups",
+        /// The keys of their roles in the app.
+        Roles = "roles",
+    }
+);
+
+words!(
+    /// Which parts of an answer are signed.
+    SamlSigned {
+        Both = "both",
+        Answer = "answer",
+        Assertion = "assertion",
+    }
+);
+
+/// What people are called at an app.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SamlNaming {
+    pub format: SamlNameFormat,
+    pub from: SamlNameFrom,
+    /// Within what the names are unique. Slack wants its workspace here.
+    pub within: Option<String>,
+    /// For whom they are. Slack wants `https://slack.com`.
+    pub meant_for: Option<String>,
+}
+
+/// Where an app takes answers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SamlAddress {
+    pub address: String,
+    /// What its metadata calls it by.
+    pub number: Option<u16>,
+}
+
+/// One that an app signs its requests with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SamlCertificate {
+    pub der: Vec<u8>,
+    /// SHA-256 over it, by which people tell one from another.
+    pub fingerprint: [u8; 32],
+}
+
+/// What an app is told of a person beside their name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SamlAttribute {
+    /// As the app wants it.
+    pub name: String,
+    pub from: SamlSource,
+}
+
+/// How an app that uses SAML is set up. `saml-sign-in` says whether it fits together.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SamlConnection {
+    /// What the app calls itself. Several apps of one organization can have the same: Slack calls each
+    /// workspace `https://slack.com`.
+    pub id: String,
+    /// The first is for a sign-in that begins here, and for a request that names none. None of them is an
+    /// address of another app with the same id in the organization.
+    pub addresses: Vec<SamlAddress>,
+    pub certificates: Vec<SamlCertificate>,
+    /// Whether each request has to be signed with the key of one of the certificates.
+    pub checks_requests: bool,
+    pub naming: SamlNaming,
+    pub attributes: Vec<SamlAttribute>,
+    pub signed: SamlSigned,
+}
+
+/// What to change of it. What is None stays as it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SamlChange {
+    pub id: Option<String>,
+    pub addresses: Option<Vec<SamlAddress>>,
+    pub certificates: Option<Vec<SamlCertificate>>,
+    pub checks_requests: Option<bool>,
+    pub naming: Option<SamlNaming>,
+    pub attributes: Option<Vec<SamlAttribute>>,
+    pub signed: Option<SamlSigned>,
+}
+
+/// What the settings are called where a change is written down. What a change to one means is judged by these
+/// in [`crate::approvals`].
+pub(crate) mod field {
+    pub const ID: &str = "saml.id";
+    /// With a space between two of them, like every list of addresses.
+    pub const ADDRESSES: &str = "saml.addresses";
+    pub const NUMBERS: &str = "saml.address_numbers";
+    pub const CERTIFICATES: &str = "saml.certificates";
+    pub const CHECKS_REQUESTS: &str = "saml.checks_requests";
+    pub const NAME_FORMAT: &str = "saml.name_format";
+    pub const NAME_FROM: &str = "saml.name_from";
+    pub const NAME_WITHIN: &str = "saml.name_within";
+    pub const NAME_MEANT_FOR: &str = "saml.name_meant_for";
+    /// One for each attribute that changes, as `name=source`. No source has a `=` in it.
+    pub const ATTRIBUTE: &str = "saml.attribute";
+    pub const SIGNED: &str = "saml.signed";
+
+    /// What nobody at the app is the same person without.
+    pub const NAMES: [&str; 4] = [NAME_FORMAT, NAME_FROM, NAME_WITHIN, NAME_MEANT_FOR];
+    /// What the app has to be told of, or it refuses everybody.
+    pub const HELD: [&str; 4] = [ID, CERTIFICATES, CHECKS_REQUESTS, SIGNED];
+}
+
+impl SamlConnection {
+    /// The connection as it becomes, and each setting that differs from what it is now.
+    pub fn changed(&self, change: &SamlChange) -> (Self, Vec<Change>) {
+        let mut becomes = self.clone();
+        let mut changes = Vec::new();
+        let mut set = Setter(&mut changes);
+        set.text(field::ID, &mut becomes.id, &change.id);
+        let addresses = &mut becomes.addresses;
+        if let Some(to) = &change.addresses {
+            let [mut from, mut numbers] = both_of(addresses);
+            let [to_addresses, to_numbers] = both_of(to);
+            set.text(field::ADDRESSES, &mut from, &Some(to_addresses));
+            set.text(field::NUMBERS, &mut numbers, &Some(to_numbers));
+            addresses.clone_from(to);
+        }
+        let certificates = &change.certificates;
+        set.set(
+            field::CERTIFICATES,
+            &mut becomes.certificates,
+            certificates.as_ref(),
+            |all| {
+                let all: Vec<_> = all.iter().map(SamlCertificate::shown).collect();
+                all.join(" ")
+            },
+        );
+        let checks = &mut becomes.checks_requests;
+        set.switch(field::CHECKS_REQUESTS, checks, change.checks_requests);
+        if let Some(to) = &change.naming {
+            let naming = &mut becomes.naming;
+            set.set(
+                field::NAME_FORMAT,
+                &mut naming.format,
+                Some(&to.format),
+                |format| format.as_str().to_owned(),
+            );
+            set.set(field::NAME_FROM, &mut naming.from, Some(&to.from), |from| {
+                from.as_str().to_owned()
+            });
+            let within = &mut naming.within;
+            set.maybe(field::NAME_WITHIN, within, &Some(to.within.clone()));
+            let meant_for = &mut naming.meant_for;
+            set.maybe(
+                field::NAME_MEANT_FOR,
+                meant_for,
+                &Some(to.meant_for.clone()),
+            );
+        }
+        if let Some(to) = &change.attributes {
+            // Each by its name, so that whoever is asked reads what one that they know is filled from.
+            let find = |all: &[SamlAttribute], name: &str| {
+                let one = all.iter().find(|one| one.name == name);
+                one.map(SamlAttribute::shown).unwrap_or_default()
+            };
+            let gone = becomes.attributes.iter();
+            let gone = gone.filter(|was| to.iter().all(|is| is.name != was.name));
+            for attribute in to.iter().chain(gone) {
+                let mut was = find(&becomes.attributes, &attribute.name);
+                let is = find(to, &attribute.name);
+                set.text(field::ATTRIBUTE, &mut was, &Some(is));
+            }
+            becomes.attributes.clone_from(to);
+        }
+        set.set(
+            field::SIGNED,
+            &mut becomes.signed,
+            change.signed.as_ref(),
+            |signed| signed.as_str().to_owned(),
+        );
+        (becomes, changes)
+    }
+
+    /// Whether the app has this address, as the text it is.
+    pub fn has_address(&self, address: &str) -> bool {
+        self.addresses.iter().any(|one| one.address == address)
+    }
+}
+
+/// The addresses, and what they are numbered.
+fn both_of(addresses: &[SamlAddress]) -> [String; 2] {
+    let text = addresses.iter().map(|one| one.address.clone());
+    let number = |one: &SamlAddress| one.number.map_or("-".to_owned(), |n| n.to_string());
+    let numbers = addresses.iter().map(number);
+    [
+        text.collect::<Vec<_>>().join(" "),
+        numbers.collect::<Vec<_>>().join(" "),
+    ]
+}
+
+impl SamlCertificate {
+    /// The fingerprint as most programs show it.
+    pub fn shown(&self) -> String {
+        let two = |byte: &u8| format!("{byte:02X}");
+        let two: Vec<_> = self.fingerprint.iter().map(two).collect();
+        two.join(":")
+    }
+}
+
+impl SamlAttribute {
+    fn shown(&self) -> String {
+        format!("{}={}", self.name, self.from.as_str())
+    }
+}
+
+/// Whether an app decides something else about people after an attribute was changed like this. By which it
+/// gives rights only the app knows, so any that is new to it can be one, and so can any that is filled from
+/// something else. One that is taken away can only have given rights if it had groups or roles.
+pub(crate) fn decides_otherwise(change: &Change) -> bool {
+    let source = change.from.rsplit_once('=').map(|(_, source)| source);
+    let source = source.and_then(SamlSource::from_word);
+    !change.to.is_empty() || matches!(source, None | Some(SamlSource::Groups | SamlSource::Roles))
+}
+
+/// An app that uses SAML, with the organization that it belongs to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SamlApp {
+    pub app: Mention<AppId>,
+    pub owner: OrganizationId,
+    /// Counts the changes to the app and its connection.
+    pub version: i64,
+    pub connection: SamlConnection,
+}
+
+/// One to add.
+#[derive(Clone, Debug)]
+pub struct NewSamlApp {
+    pub name: String,
+    pub title: String,
+    pub launch_address: Option<String>,
+    pub connection: SamlConnection,
+}
+
+/// What a person is called at one app because they were called so there before Hallkeep.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SamlPersonId {
+    pub member: Named<MembershipId>,
+    pub id: String,
+}
+
+/// Why something was not done with an app that uses SAML. Its words are in `api`'s module of the same name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SamlFailure {
+    /// The app does not use SAML.
+    AnotherWay,
+    /// Another app of the organization has the same id and one of these addresses, or this one has an address
+    /// twice.
+    AddressTaken,
+    /// Somebody else is called so at the app, or could be, by what an app might take for the same letters.
+    PersonIdTaken,
+    /// Nobody can be called so.
+    PersonIdUnfit,
+}
+
+/// A sign-in that is to be answered.
+#[derive(Clone, Copy, Debug)]
+pub struct SamlOpening<'a> {
+    /// What waited here while the person signed in, and the hash of the browser's cookie.
+    pub answers: Option<(RequestId, [u8; 32])>,
+    /// The id that the app gave its request. None for a sign-in that began here.
+    pub request: Option<&'a str>,
+    /// Where the answer goes, when the request said so.
+    pub address: Option<&'a str>,
+}
+
+/// What came of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SamlOpened {
+    /// They are in, and it is in the log. All of this is from one moment.
+    Opened(Box<SamlSignIn>),
+    /// The session was over by then.
+    SessionOver,
+    /// It was answered already, or waited too long.
+    RequestOver,
+    /// The app's request was answered before. Somebody may have sent it again.
+    SentAgain,
+    /// The app does not use SAML any more, or not at this address.
+    AddressGone,
+    /// They are to be called by their address, and have not shown that they have one.
+    NoAddress,
+    /// Somebody else is called at the app what this person would be.
+    AnothersName,
+    /// What they came by was taken away meanwhile.
+    Changed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SamlSignIn {
+    pub app: SamlApp,
+    pub profile: Profile,
+    /// What the app is told that they are called.
+    pub name: String,
+    /// The sign-in to the app, by which the log is found.
+    pub sign_in: Uuid,
+}
+
+/// The apps that use SAML, as the store keeps them.
+pub trait SamlApps: Storage {
+    /// Those of this organization that call themselves so. Anybody can ask.
+    fn saml_apps_called(
+        &self,
+        owner: OrganizationId,
+        id: &str,
+    ) -> impl Future<Output = Result<Vec<SamlApp>, Self::Error>> + Send;
+
+    fn saml_app(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+    ) -> impl Future<Output = Result<SamlApp, Self::Error>> + Send;
+
+    /// With the organization's first key for SAML, if there is none yet. Otherwise `key` is dropped.
+    fn add_saml_app(
+        &self,
+        by: &Acting,
+        new: &NewSamlApp,
+        key: &NewSamlKey,
+        once: Option<&Once>,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<crate::Made<SamlApp>, Self::Error>> + Send;
+
+    fn change_saml_app(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        version: Option<i64>,
+        change: &SamlChange,
+    ) -> impl Future<Output = Result<SamlApp, Self::Error>> + Send;
+
+    /// Who is called at the app what they were called there before.
+    fn saml_person_ids(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        page: Page<MembershipId>,
+    ) -> impl Future<Output = Result<Listed<SamlPersonId>, Self::Error>> + Send;
+
+    /// From now on the person is called this at the app, or again what everybody is called. `id` is one that
+    /// `saml-sign-in` finds fit.
+    fn set_saml_person_id(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        member: MembershipId,
+        id: Option<&str>,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+
+    /// Writes down that somebody who was let in opens the app, and says what it is to be told of them. Of any
+    /// number of answers to one request, one is given.
+    fn open_by_saml(
+        &self,
+        granted: Granted,
+        opening: SamlOpening<'_>,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<SamlOpened, Self::Error>> + Send;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn connection() -> SamlConnection {
+        SamlConnection {
+            id: "https://wiki.example.com".to_owned(),
+            addresses: vec![SamlAddress {
+                address: "https://wiki.example.com/saml".to_owned(),
+                number: None,
+            }],
+            certificates: Vec::new(),
+            checks_requests: false,
+            naming: SamlNaming {
+                format: SamlNameFormat::Email,
+                from: SamlNameFrom::Address,
+                within: None,
+                meant_for: None,
+            },
+            attributes: [
+                ("name", SamlSource::Name),
+                ("urn:a=b", SamlSource::Groups),
+                ("mail", SamlSource::Address),
+            ]
+            .map(|(name, from)| SamlAttribute {
+                name: name.to_owned(),
+                from,
+            })
+            .to_vec(),
+            signed: SamlSigned::Both,
+        }
+    }
+
+    fn told(changes: &[Change]) -> Vec<(&str, &str, &str)> {
+        let each = changes.iter();
+        each.map(|one| (one.field.as_str(), one.from.as_str(), one.to.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn a_word_stands_for_one_thing() {
+        for one in SamlSource::ALL {
+            assert_eq!(SamlSource::from_word(one.as_str()), Some(*one));
+        }
+        assert_eq!(SamlNameFrom::from_word("name"), None);
+        assert_eq!(SamlNameFormat::from_word("Email"), None);
+        assert_eq!(SamlSigned::from_word(""), None);
+    }
+
+    /// Whoever is asked for their word sees each setting, so none may change without one.
+    #[test]
+    fn each_setting_that_changes_is_told() {
+        let was = connection();
+        assert_eq!(was.changed(&SamlChange::default()), (was.clone(), vec![]));
+        let same = SamlChange {
+            id: Some(was.id.clone()),
+            addresses: Some(was.addresses.clone()),
+            certificates: Some(Vec::new()),
+            checks_requests: Some(false),
+            naming: Some(was.naming.clone()),
+            attributes: Some(was.attributes.clone()),
+            signed: Some(SamlSigned::Both),
+        };
+        assert_eq!(was.changed(&same), (was.clone(), vec![]));
+
+        let [name, groups, _] = was.attributes.clone().try_into().unwrap();
+        let becomes = SamlConnection {
+            id: "wiki".to_owned(),
+            addresses: vec![
+                was.addresses[0].clone(),
+                SamlAddress {
+                    address: "https://two.example.com/saml".to_owned(),
+                    number: Some(7),
+                },
+            ],
+            certificates: vec![SamlCertificate {
+                der: vec![1],
+                fingerprint: [0xab; 32],
+            }],
+            checks_requests: true,
+            naming: SamlNaming {
+                format: SamlNameFormat::Persistent,
+                from: SamlNameFrom::PermanentId,
+                within: Some("T1".to_owned()),
+                meant_for: Some("https://slack.com".to_owned()),
+            },
+            attributes: vec![
+                name,
+                SamlAttribute {
+                    from: SamlSource::Roles,
+                    ..groups
+                },
+                SamlAttribute {
+                    name: "id".to_owned(),
+                    from: SamlSource::PermanentId,
+                },
+            ],
+            signed: SamlSigned::Assertion,
+        };
+        let change = SamlChange {
+            id: Some(becomes.id.clone()),
+            addresses: Some(becomes.addresses.clone()),
+            certificates: Some(becomes.certificates.clone()),
+            checks_requests: Some(true),
+            naming: Some(becomes.naming.clone()),
+            attributes: Some(becomes.attributes.clone()),
+            signed: Some(becomes.signed),
+        };
+        let (is, changes) = was.changed(&change);
+        assert_eq!(is, becomes);
+        let fingerprint = ["AB"; 32].join(":");
+        let one = "https://wiki.example.com/saml";
+        let both = format!("{one} https://two.example.com/saml");
+        assert_eq!(
+            told(&changes),
+            [
+                (field::ID, "https://wiki.example.com", "wiki"),
+                (field::ADDRESSES, one, both.as_str()),
+                (field::NUMBERS, "-", "- 7"),
+                (field::CERTIFICATES, "", fingerprint.as_str()),
+                (field::CHECKS_REQUESTS, "false", "true"),
+                (field::NAME_FORMAT, "email", "persistent"),
+                (field::NAME_FROM, "address", "permanent_id"),
+                (field::NAME_WITHIN, "", "T1"),
+                (field::NAME_MEANT_FOR, "", "https://slack.com"),
+                (field::ATTRIBUTE, "urn:a=b=groups", "urn:a=b=roles"),
+                (field::ATTRIBUTE, "", "id=permanent_id"),
+                (field::ATTRIBUTE, "mail=address", ""),
+                (field::SIGNED, "both", "assertion"),
+            ]
+        );
+    }
+
+    /// The order of the addresses says where an answer goes that nobody asked for.
+    #[test]
+    fn another_order_is_a_change() {
+        let mut was = connection();
+        was.addresses.push(SamlAddress {
+            address: "https://two.example.com/saml".to_owned(),
+            number: None,
+        });
+        let mut addresses = was.addresses.clone();
+        addresses.reverse();
+        let change = SamlChange {
+            addresses: Some(addresses.clone()),
+            ..SamlChange::default()
+        };
+        let (is, changes) = was.changed(&change);
+        assert_eq!((is.addresses, changes.len()), (addresses, 1));
+        // An attribute's place says nothing.
+        let mut attributes = was.attributes.clone();
+        attributes.reverse();
+        let change = SamlChange {
+            attributes: Some(attributes),
+            ..SamlChange::default()
+        };
+        assert_eq!(was.changed(&change).1, []);
+    }
+
+    #[test]
+    fn an_attribute_decides_what_somebody_may_do_unless_it_only_goes() {
+        for (from, to, decides) in [
+            ("", "groups=name", true),
+            ("", "a=address", true),
+            ("a=name", "a=address", true),
+            ("a=name", "", false),
+            ("a=permanent_id", "", false),
+            ("a=groups", "", true),
+            ("a=roles", "", true),
+            // What cannot be read is taken for the worse.
+            ("a=color", "", true),
+            ("a", "", true),
+        ] {
+            let change = Change {
+                field: field::ATTRIBUTE.to_owned(),
+                from: from.to_owned(),
+                to: to.to_owned(),
+            };
+            assert_eq!(decides_otherwise(&change), decides, "{from} {to}");
+        }
+    }
+}

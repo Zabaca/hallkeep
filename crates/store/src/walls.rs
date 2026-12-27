@@ -75,7 +75,11 @@ recovery_links    |      | su   | su   |      | operator i, find_person s, jobs 
 refresh_tokens    | su   | siu  | su   |      | find_token s, upkeep s
 removed_apps      |      |      |      |      | upkeep sd
 roles             | siud | s    |      |      | operator s
+saml_addresses    | siud |      |      |      | find_app s
+saml_connections  | siud |      |      |      | find_app s
 saml_keys         | siud |      |      |      |
+saml_person_ids   | siud |      |      |      |
+saml_requests     | si   |      |      |      |
 second_steps      |      | siud | siud |      |
 session_presence  |      | siu  | su   |      |
 session_proofs    |      | sid  | sid  |      |
@@ -1625,6 +1629,7 @@ async fn a_purpose_finds_only_what_it_is_for() {
         "front_sessions",
         "plans",
         "access_lost",
+        "saml_requests",
         "approvals",
     ];
     for table in expired {

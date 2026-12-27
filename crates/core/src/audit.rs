@@ -504,6 +504,16 @@ pub enum Event {
     SamlKeyEnded {
         key: SamlKeyId,
     },
+
+    // 32c
+    /// What the person is called at an app that uses SAML, where it is not what everybody is called. Without a
+    /// `from` or a `to` it is that.
+    SamlPersonIdChanged {
+        app: Mention<AppId>,
+        member: Named<MembershipId>,
+        from: Option<String>,
+        to: Option<String>,
+    },
 }
 
 /// Why somebody's recovery codes stopped working.
@@ -688,7 +698,9 @@ impl Event {
             | Self::AccessAsked { .. }
             | Self::AccessDeclined { .. }
             // 32b
-            | Self::SamlKeyAdded { .. } => false,
+            | Self::SamlKeyAdded { .. }
+            // 32c. They can open the app as before.
+            | Self::SamlPersonIdChanged { .. } => false,
         }
     }
 
@@ -782,6 +794,8 @@ impl Event {
         "saml_key_added",
         "saml_key_activated",
         "saml_key_ended",
+        // 32c
+        "saml_person_id_changed",
     ];
 }
 
@@ -1427,6 +1441,19 @@ mod tests {
             (
                 Event::SamlKeyEnded { key: saml },
                 json!({ "kind": "saml_key_ended", "key": id }),
+            ),
+            // 32c
+            (
+                Event::SamlPersonIdChanged {
+                    app: app.clone(),
+                    member: member.clone(),
+                    from: None,
+                    to: Some("robin-7".to_owned()),
+                },
+                json!({
+                    "kind": "saml_person_id_changed", "app": wiki, "member": robin, "from": null,
+                    "to": "robin-7",
+                }),
             ),
         ] {
             assert_eq!(serde_json::to_value(&event).unwrap(), stored);

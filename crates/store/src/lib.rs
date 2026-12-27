@@ -42,6 +42,7 @@ mod organization;
 mod people;
 mod plans;
 mod roles;
+mod saml;
 mod saml_keys;
 mod scope;
 mod sessions;
@@ -130,6 +131,8 @@ struct Pages {
     installation: Together<(), Installation>,
     /// By their client ids.
     apps: Together<String, ConnectedApp>,
+    /// With SAML, by their organizations and what they call themselves.
+    saml_apps: Together<(Uuid, String), Vec<hallkeep_core::SamlApp>>,
     /// Those of apps.
     origins: Together<String, ()>,
     /// Whose they are, and of which sign-in to an app.
