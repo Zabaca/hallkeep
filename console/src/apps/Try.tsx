@@ -122,7 +122,7 @@ const Other = ({ app }: { app: Tried }) => {
         name="who"
         label={words.find}
         // Said before it is asked, so that a yes is not taken for more than it is.
-        help={app.proven ? words.otherHelp : `${words.otherHelp} ${words.unproven(app.title)}`}
+        help={app.proven ? words.otherHelp : `${words.otherHelp} ${words.unproven}`}
         value={typed}
         onChange={(value) => {
           setTyped(value);

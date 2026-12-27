@@ -96,16 +96,18 @@ export const Explained = ({
   const [pressed, setPressed] = useState(false);
   const done = useRef<HTMLParagraphElement>(null);
   const next = useNext(of);
+  // Once it is all there to be read.
+  const told = of.mended && next !== undefined;
   useEffect(() => {
-    if (pressed && of.mended) done.current?.focus();
-  }, [pressed, of.mended]);
+    if (pressed && told) done.current?.focus();
+  }, [pressed, told]);
   const mend = (address?: string) => {
     setPressed(true);
     onMended?.(address);
   };
   const self = of.person?.id === caller.id;
   const { compared, fix } = of;
-  const safeNext = next?.fix === null ? undefined : safeOf(next?.fix?.requests ?? []);
+  const safeNext = safeOf(next?.fix?.requests ?? []);
   const safe = fix?.yours === true ? safeOf(fix.requests) : undefined;
   if (ask && safe !== undefined && compared !== null && of.app !== null && asks(of)) {
     // Nobody could have known it beforehand: it is the next question.
@@ -142,9 +144,9 @@ export const Explained = ({
       {of.mended ? (
         <>
           <p ref={done} tabIndex={-1} className="works">
-            {next === undefined ? words.mended(app) : words.mendedThen}
+            {next === undefined ? words.mended : next === null ? words.again(app) : words.more}
           </p>
-          {next !== undefined && next.app !== null && safeNext !== undefined && (
+          {next != null && next.app !== null && safeNext !== undefined && (
             <div className="stack-tight">
               <p>{self ? toThem(next, app).why : next.why}</p>
               <Fix
@@ -191,7 +193,7 @@ export const Explained = ({
       {of.notes
         .filter((note) => !LEFT_UNSAID.includes(note.code))
         // Said above, with its button.
-        .filter((note) => !(of.mended && note.code === next?.code))
+        .filter((note) => note.code !== next?.code)
         // Said beside the address, and of their own try they know who sent it.
         .filter((note) => !((self || address || unproven) && note.code === "sender_not_known"))
         .map((note) => (
@@ -207,26 +209,30 @@ type Short = NonNullable<Explanation["app"]>;
 
 /**
  * Of something mended: what the same person would be stopped by now, where a button here mends that
- * too, so that one mend leads to the next without trying again to find it.
+ * too, so that one mend leads to the next without trying again to find it. Nothing while it is
+ * looked for, so that nobody is sent to try again before it is known; null when there is none.
  */
-const useNext = (of: Explanation): Explanation | undefined => {
+const useNext = (of: Explanation): Explanation | null | undefined => {
   const api = useApi();
-  const [found, setFound] = useState<{ of: Explanation; next: Explanation }>();
+  const [found, setFound] = useState<{ of: Explanation; next: Explanation | null }>();
+  const person = of.person?.id;
+  const app = of.app?.id;
   useEffect(() => {
-    const person = of.person?.id;
-    const app = of.app?.id;
     if (!of.mended || person === undefined || app === undefined) return;
     const gone = new AbortController();
     api.get("/explanation", {}, { person, app }, { signal: gone.signal }).then(
       ({ value }) => setFound({ of, next: value }),
       // What was mended is said all the same, and the note says what is next.
-      () => {},
+      () => {
+        if (!gone.signal.aborted) setFound({ of, next: null });
+      },
     );
     return () => gone.abort();
-  }, [api, of]);
-  const same = found?.of.app?.id === of.app?.id && found?.of.person?.id === of.person?.id;
-  const next = of.mended && same ? found?.next : undefined;
-  return next !== undefined && next.code !== of.code && offers(next) ? next : undefined;
+  }, [api, of, person, app]);
+  if (!of.mended || person === undefined || app === undefined) return null;
+  if (found?.of.app?.id !== app || found.of.person?.id !== person) return undefined;
+  const { next } = found;
+  return next !== null && next.code !== of.code && offers(next) ? next : null;
 };
 
 /** A new secret for the app that showed a wrong one. */

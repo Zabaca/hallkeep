@@ -16,6 +16,6 @@ export const words = {
   check: "Check",
   checking: "Checking…",
   nobody: "Nobody here is called that.",
-  unproven: (app: string) =>
-    `This checks your rules. Whether ${app} is connected right shows only at the first sign-in.`,
+  unproven:
+    "This checks your rules. Whether the app is connected right shows only at the first sign-in.",
 } as const;

@@ -11,6 +11,7 @@ export const words = {
   operator: "Whoever runs Hallkeep",
   system: "Hallkeep",
   someone: "Someone",
+  theAgent: "The agent",
   yourself: "yourself",
   themselves: "themselves",
   and: " and ",

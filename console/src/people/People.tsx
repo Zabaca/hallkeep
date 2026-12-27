@@ -116,6 +116,7 @@ export default function People() {
         ...person.roles.filter((role) => role !== "member").map((role) => shared.roles[role]),
       ].join(" · "),
       state: stateOfPerson(person),
+      gone: person.ended_at !== null,
     }));
   };
 

@@ -57,15 +57,35 @@ export const Look = ({
   const [nothing, setNothing] = useState(false);
   const [asked, setAsked] = useState("");
   const [open, setOpen] = useState(false);
+  /** The one thing that is on offer, when there is one and no more. */
+  const [only, setOnly] = useState<Found>();
   const rest = useId();
   useEffect(() => {
     const timer = setTimeout(() => setAsked(typed.trim()), 200);
     return () => clearTimeout(timer);
   }, [typed]);
 
+  const choose = (one: Found) => {
+    set(one.filter, one.value);
+    if (one.also !== undefined) set(one.also.filter, one.also.value);
+    setTyped("");
+    setOnly(undefined);
+  };
+  /** What "Filter" and Enter take: what is offered for what stands in the field now. */
+  const taken = typed.trim() !== "" && asked === typed.trim() ? only : undefined;
+
   return (
     <search className="stack-tight">
-      <div className="look">
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: the keys of the field inside */}
+      <div
+        className="look"
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" || taken === undefined) return;
+          if (!(event.target instanceof HTMLInputElement)) return;
+          event.preventDefault();
+          choose(taken);
+        }}
+      >
         <Field
           name="look"
           label={words.find}
@@ -73,20 +93,16 @@ export const Look = ({
           value={typed}
           onChange={setTyped}
         />
-        <Button aria-expanded={open} aria-controls={rest} onClick={() => setOpen(!open)}>
+        <Button
+          aria-expanded={open}
+          aria-controls={rest}
+          onClick={() => (taken === undefined ? setOpen(!open) : choose(taken))}
+        >
           {words.filter}
         </Button>
       </div>
       {asked !== "" && typed.trim() !== "" && (
-        <Candidates
-          search={asked}
-          onNothing={setNothing}
-          choose={(one) => {
-            set(one.filter, one.value);
-            if (one.also !== undefined) set(one.also.filter, one.also.value);
-            setTyped("");
-          }}
-        />
+        <Candidates search={asked} onNothing={setNothing} onOnly={setOnly} choose={choose} />
       )}
       {open && <Rest id={rest} filters={filters} set={set} />}
       <Chosen filters={filters} set={set} />
@@ -100,10 +116,13 @@ const Candidates = ({
   search,
   choose,
   onNothing,
+  onOnly,
 }: {
   search: string;
   choose: (one: Found) => void;
   onNothing: (nothing: boolean) => void;
+  /** Told the one thing that is on offer, when there is no other. */
+  onOnly: (one: Found | undefined) => void;
 }) => {
   const people = useRead("/people", {}, { search, limit: MOST });
   const groups = useRead("/groups", {}, { search, limit: MOST });
@@ -212,6 +231,12 @@ const Candidates = ({
   useEffect(() => {
     onNothing(nothing);
   }, [nothing, onNothing]);
+  const single = load.state === "ready" && found.length === 1 ? found[0] : undefined;
+  const key = single?.key;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: by its key, not by what made it
+  useEffect(() => {
+    onOnly(single);
+  }, [key, onOnly]);
   return (
     <Loaded of={load} what={words.found} rows={1}>
       {(items) => (

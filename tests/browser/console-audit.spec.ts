@@ -163,4 +163,36 @@ test("two words name who and what, and what names nothing shows nothing", async 
   await expect(page).toHaveURL(new RegExp(`who=person\\.${people.get("Ana Duarte")}`));
   await expect(page).toHaveURL(new RegExp(`about=app\\.${apps.get("grafana")}`));
   await expect(find).toHaveValue("");
+
+  // With one thing on offer, "Filter" takes it, and so does Enter in the field.
+  for (const press of [
+    () => page.getByRole("button", { name: "Filter", exact: true }).click(),
+    () => find.press("Enter"),
+  ]) {
+    await page.goto(`${home}/audit-log`);
+    await find.fill("Ana Wiki");
+    await expect(page.getByRole("button", { name: /^by Ana Duarte.*, about Wiki$/ })).toBeVisible();
+    await press();
+    await expect(page).toHaveURL(new RegExp(`who=person\\.${people.get("Ana Duarte")}`));
+    await expect(find).toHaveValue("");
+  }
+});
+
+test("an agent is called an agent, so that one called owner is not read as a person", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, apps } = await northwind(hallkeep, page);
+  const db = hallkeep.database;
+  const details = { app: { id: apps.get("wiki"), name: "wiki", title: "Wiki" } };
+  await db`INSERT INTO audit_log
+      (id, organization_id, at, kind, actor, actor_id, actor_name, details)
+    SELECT gen_random_uuid(), id, now(), 'app_added', 'agent', gen_random_uuid(),
+      'owner', ${db.json(details)} FROM organizations`;
+  await page.goto(`${home}/audit-log`);
+  // Read aloud, the mark's own word "Agent" says it.
+  await expect(page.locator(".entries li").first()).toContainText(
+    "The agent Agent owner added the app App Wiki",
+  );
 });

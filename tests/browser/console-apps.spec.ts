@@ -1414,9 +1414,7 @@ test("that the rules allow it is not said to mean that the app is connected", as
   await page.goto(`${home}/apps?open=app.${apps.get("wiki")}`);
   await page.getByText("Check it for somebody else").click();
   // Before anything is asked, where it is asked.
-  await expect(beside(page)).toContainText(
-    "Whether Wiki is connected right shows only at the first sign-in.",
-  );
+  await expect(beside(page)).toContainText("shows only at the first sign-in.");
   await page.getByLabel("Who", { exact: true }).fill("Ana");
   await page.getByRole("button", { name: "Check", exact: true }).first().click();
   await expect(beside(page)).toContainText("Ana Duarte can open Wiki.");

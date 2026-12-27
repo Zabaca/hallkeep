@@ -134,6 +134,10 @@
   min-height: 3.125rem;
 }
 
+.top p {
+  overflow-wrap: anywhere;
+}
+
 /* What to send to whoever runs an app, with its button beside it. */
 .to-ask {
   margin: 0;
