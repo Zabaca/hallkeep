@@ -5,6 +5,7 @@ import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
 import { Device, linkIn } from "./device.ts";
 import { expect, setUp, test } from "./hallkeep.ts";
+import { tour } from "./tour.ts";
 
 /** Opens the page without its script, presses the button, and then finds the script there again. */
 async function pressWithout(
@@ -90,6 +91,24 @@ test("with JavaScript off only that is said, and nothing touches it", async ({
     await page.getByRole("button", { name: "Make your passkey" }).click();
   }
   await context.close();
+});
+
+test("every page that needs no passkey works with JavaScript off", async ({
+  hallkeep,
+  device: _,
+  page,
+  context,
+  browser,
+}) => {
+  test.slow();
+  await setUp(hallkeep, page);
+  // Signed in as they are, in a browser that runs nothing.
+  const off = await browser.newContext({
+    javaScriptEnabled: false,
+    storageState: await context.storageState(),
+  });
+  await tour(hallkeep, await off.newPage(), async () => {}, { script: false });
+  await off.close();
 });
 
 test("an invitation, for somebody new and for someone who has no passkey", async ({

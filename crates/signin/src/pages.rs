@@ -195,6 +195,8 @@ pub struct SignInPage {
 pub struct PasswordPage {
     pub frame: Frame,
     pub asked: Asked,
+    /// Where "I cannot get in" leads.
+    pub recover: String,
     pub address: String,
     pub wrong_address: Option<Cow<'static, str>>,
     pub wrong: Option<Wrong>,

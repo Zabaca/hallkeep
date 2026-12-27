@@ -11,7 +11,7 @@ use hallkeep_core::{
     CameFrom, JustShown, MeansVersion, PersonId, Proven, SecondStep, Session, SessionId,
     SignInRefusal, SignedInBy, Takes, ToSignOut,
 };
-use hallkeep_keys::{Cookies, RandomToken, TokenKind, sent_by_own_page};
+use hallkeep_keys::{Cookies, RandomToken, TokenKind, Typed, sent_by_own_page};
 use serde::de::DeserializeOwned;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -40,6 +40,7 @@ struct Visitor {
     /// request of an app that it is in the middle of.
     browsers: Vec<Arc<RandomToken>>,
     session: Option<RandomToken>,
+    typed: Option<Typed>,
 }
 
 /// Handlers take this with `Extension`, or from [`Sent`](crate::steps::Sent) when a page sent
@@ -77,6 +78,21 @@ impl Here {
     /// An address on this server. `path` begins with a slash.
     pub fn link(&self, path: &str) -> String {
         format!("{}{path}", self.site.issuer)
+    }
+
+    /// What was typed for `whose` a moment ago, in this browser.
+    pub fn typed_by(&self, whose: &[u8]) -> Option<String> {
+        self.visitor.typed.as_ref()?.by(whose)
+    }
+
+    /// Keeps what somebody typed, so that a later page of theirs has it. It goes to their browser
+    /// with this answer, and is never in an address or a log (refusal R30).
+    pub fn keep(&self, whose: &[u8], typed: &str, answer: &mut Response) -> Result<(), Problem> {
+        if let Some(cookie) = self.site.cookies.keep_typed(whose, typed) {
+            let cookie = secret_value(&cookie)?;
+            answer.headers_mut().append(header::SET_COOKIE, cookie);
+        }
+        Ok(())
     }
 
     /// The hash of the session's cookie, whether it is still open or not.
@@ -317,6 +333,7 @@ async fn prepare<S: Storage>(app: &App<S>, request: &Parts) -> Result<(Here, boo
     let visitor = Visitor {
         browsers,
         session: cookies.read(sent(), TokenKind::Session),
+        typed: cookies.typed(sent()),
     };
     let site = Site {
         passkeys: Passkeys::of(&issuer, &domain)?,

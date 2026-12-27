@@ -165,7 +165,16 @@ for (const colorScheme of ["light", "dark"] as const) {
         );
         await fits(page, "trial of a wrong address");
 
+        await page.goto(app.address);
+        await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+          "You do not have access to Wiki",
+        );
+        await fits(page, "no access");
+
         hallkeep.run("access", "grant", ...access);
+        await page.goto(`${hallkeep.address}/apps`);
+        await expect(page.getByText("Wiki", { exact: true })).toBeVisible();
+        await fits(page, "my apps");
         await anotherOrganization(hallkeep);
         await page.goto(app.address);
         await expect(page.getByRole("heading", { level: 1 })).toHaveText(

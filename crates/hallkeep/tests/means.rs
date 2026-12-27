@@ -326,6 +326,39 @@ async fn a_wrong_password_and_an_unknown_address_get_the_same_answer() {
 }
 
 #[tokio::test]
+async fn an_address_that_was_typed_goes_along_in_that_browser_and_no_other() {
+    let place = Place::with_a_password().await;
+    let mut browser = place.server.browser();
+    let filled = format!(r#"value="{ROBIN}""#);
+    let page = password(&mut browser, ROBIN, "seven green goats").await;
+    assert!(
+        page.body.contains("/recover?after=password"),
+        "{}",
+        page.body
+    );
+    let on = "/recover?after=password";
+    assert!(browser.get(on).await.body.contains(&filled));
+    assert!(!browser.get("/recover").await.body.contains(&filled));
+    assert!(!place.server.browser().get(on).await.body.contains(&filled));
+
+    let code = asks_for_a_code(&mut browser, ROBIN).await;
+    let id = code.rsplit('/').next().unwrap();
+    let again = format!("/sign-in/code?after={id}");
+    assert!(browser.get(&code).await.body.contains(&again));
+    assert!(browser.get(&again).await.body.contains(&filled));
+    assert!(!browser.get("/sign-in/code").await.body.contains(&filled));
+    assert!(
+        !place
+            .server
+            .browser()
+            .get(&again)
+            .await
+            .body
+            .contains(&filled)
+    );
+}
+
+#[tokio::test]
 async fn a_second_step_belongs_to_one_browser_and_one_person_and_counts_once() {
     let mut place = Place::with_a_password().await;
     let (phone, codes) = second_step(&mut place.browser).await;
