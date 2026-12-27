@@ -117,9 +117,7 @@ impl Authentik {
     }
 
     async fn each_pair(&self, moving: &Moving) -> Result<Said, NotRead> {
-        if !self.me().await?.user.is_superuser {
-            return Err(NotRead::NeedsSuperuser);
-        }
+        self.as_superuser().await?;
         if moving.apps.len().saturating_mul(moving.people.len()) > self.limits.pairs {
             return Err(NotRead::TooMuch("people and apps"));
         }
@@ -143,7 +141,18 @@ impl Authentik {
                 who.insert(person);
             }
         }
+        self.as_superuser().await?;
         Ok(said)
+    }
+
+    /// Before the first question and after the last. Whoever is made less than a superuser in between is
+    /// shown less from then on, or is answered about themselves, and is not told so.
+    async fn as_superuser(&self) -> Result<(), NotRead> {
+        if self.me().await?.user.is_superuser {
+            Ok(())
+        } else {
+            Err(NotRead::NeedsSuperuser)
+        }
     }
 
     async fn me(&self) -> Result<Me, NotRead> {
@@ -215,11 +224,11 @@ impl Authentik {
             && theirs.flows == self.list(&["flows", "instances"], &[]).await?
             && theirs.stages == self.list(&["flows", "bindings"], &[]).await?
             && theirs.brands == self.list(&["core", "brands"], &[]).await?;
-        if same {
-            Ok(theirs)
-        } else {
-            Err(NotRead::Changed)
+        if !same {
+            return Err(NotRead::Changed);
         }
+        self.as_superuser().await?;
+        Ok(theirs)
     }
 
     /// Everything of one kind, page by page: as many as there are said to be, or an error.

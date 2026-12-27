@@ -110,7 +110,7 @@ async fn an_empty_authentik_is_read() {
     let moving = authentik.read(&[]).await.unwrap();
     assert!(moving.people.is_empty() && moving.apps.is_empty());
     assert_eq!(moving.version, "2026.11.1");
-    assert_eq!(asked.load(Ordering::Relaxed), 24);
+    assert_eq!(asked.load(Ordering::Relaxed), 25);
 }
 
 /// Whatever rights it has: they do not say what is left out.
@@ -430,6 +430,23 @@ async fn what_does_not_read_is_not_repeated() {
         refused(missing).await,
         NotRead::Unreadable("core/users".to_owned())
     );
+}
+
+/// From then on it leaves out what the token may not see, twice alike, and says nothing of it.
+#[tokio::test]
+async fn whoever_is_no_superuser_any_more_at_the_end_has_read_nothing() {
+    // For the first so many times that it is asked.
+    let for_the_first = |times: u32| {
+        let asked = AtomicU32::new(0);
+        empty_but(move |path, _| match path {
+            "core/users/me/" => Some(me(asked.fetch_add(1, Ordering::Relaxed) < times)),
+            _ => None,
+        })
+    };
+    assert_eq!(refused(for_the_first(1)).await, NotRead::NeedsSuperuser);
+    let (authentik, _) = server(for_the_first(3)).await;
+    let moving = authentik.read(&[]).await.unwrap();
+    assert_eq!(authentik.says(&moving).await, Err(NotRead::NeedsSuperuser));
 }
 
 /// It answers whoever is no superuser about themselves, as if that were the question.
