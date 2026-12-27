@@ -22,7 +22,7 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::Store;
-use crate::called::{Called, as_they_joined, if_name_in, written};
+use crate::called::{Called, if_name_in, written};
 use crate::error::{Error, Result};
 use crate::manage::{each, id_and_name, listed, missing, role_in, rows_of};
 use crate::scope::{AsPerson, InOrganization, Tx};
@@ -59,7 +59,7 @@ pub(crate) struct Watched {
     /// An app and a member who had a way into it that is taken with this.
     could: BTreeSet<(Uuid, Uuid)>,
     /// Who had the address that they joined with until this change gave them another.
-    pub(crate) had_their_own: BTreeSet<Uuid>,
+    pub(crate) had_said_theirs: BTreeSet<Uuid>,
     allowed: Option<Allowed>,
 }
 
@@ -873,7 +873,7 @@ impl Tx<InOrganization> {
             first_alike AS (
                 SELECT *, row_number() OVER (PARTITION BY member ORDER BY ended_at DESC, id) AS place
                 FROM alike)
-            SELECT m.id, m.person_id, m.address::text, ", as_they_joined!(), ",
+            SELECT m.id, m.person_id, m.address::text, m.address_said,
                 CASE WHEN m.last_ended_at IS NULL THEN m.created_at
                     ELSE greatest(j.at, m.last_ended_at) END,
                 i.actor, i.actor_name, i.handed,
@@ -896,14 +896,14 @@ impl Tx<InOrganization> {
         self.loops(true).await?;
         let people = rows.iter().map(|row| PersonId::from_uuid(row.1)).collect();
         let shown = self.shown_addresses(&people).await?;
-        for (id, person, address, as_they_joined, since, actor, by, handed, names, ended) in rows {
+        for (id, person, address, is_said, since, actor, by, handed, names, ended) in rows {
             let theirs = shown.get(&PersonId::from_uuid(person));
-            // The address from before this change, as it stands beside the name. Of one that was changed here
-            // earlier it is not told: see `Asker::address_is_verified`.
+            // The address from before this change, as it stands beside the name. Of one that they have not said
+            // here to be theirs it is not told: see `Asker::address_is_verified`.
             let of_them = known.iter().find(|one| one.id == id);
             let address = of_them.and_then(|one| one.at.first()).unwrap_or(&address);
-            let as_they_joined = as_they_joined || self.watched.had_their_own.contains(&id);
-            let shown = as_they_joined
+            let is_said = is_said || self.watched.had_said_theirs.contains(&id);
+            let shown = is_said
                 && theirs
                     .is_some_and(|all| all.iter().any(|one| one.eq_ignore_ascii_case(address)));
             let left = names.into_iter().zip(ended);

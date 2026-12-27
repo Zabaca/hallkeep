@@ -237,10 +237,10 @@ impl Said {
         here: &Here,
         asked: &Asked,
     ) -> Result<String, Problem> {
-        if asked.fields().is_empty() {
-            Ok(self.page(here))
-        } else {
+        if asked.is_on_the_way() {
             app.goes_to(here, asked).await
+        } else {
+            Ok(self.page(here))
         }
     }
 }

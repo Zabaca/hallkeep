@@ -705,14 +705,14 @@ async fn change_person<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem>
     let person = person.await.map_err(failed)?;
     // Said of every address: whether it is known to be theirs is not the organization's to learn here.
     let fix = if call.post.has_server() {
-        "They have a code sent to it on the page about how they sign in, at /ways-in."
+        "They are asked when they next open an app that uses it, or on the page of their apps."
     } else {
-        "Whoever runs Hallkeep can say that it is with \"hallkeep vouch\", if they belong to no other organization. Anybody else has to accept an invitation to it first."
+        "They are asked when they next open an app that uses it, once it is shown to be theirs. Whoever runs Hallkeep can say that it is with \"hallkeep vouch\", if they belong to no other organization. Anybody else has to accept an invitation to it first."
     };
     let shown = change.address.map(|address| {
         Note::new(
             "address_to_be_shown",
-            format!("Apps are told {address} once they have shown that it is theirs, and see no address of them until then."),
+            format!("Apps are told {address} once they have said here that it is theirs, and see no address of them until then."),
             fix,
         )
     });

@@ -7,8 +7,8 @@ use askama::Template;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use hallkeep_core::{
-    AskedState, Has, Home, Method, Next, OwnKey, OwnMeans, OwnSession, OwnSessions, RecoveryNeeds,
-    SessionId, SetUp, Show, ToShow,
+    AskedState, Has, Home, Method, Next, OwnAddress, OwnKey, OwnMeans, OwnSession, OwnSessions,
+    RecoveryNeeds, SessionId, SetUp, Show, ToShow,
 };
 
 use crate::asking::Ask;
@@ -471,6 +471,11 @@ pub struct AppsPage {
     pub can_ask: bool,
 }
 
+fn shown_by(own: &OwnAddress) -> String {
+    let titles: Vec<_> = own.shown_by.iter().map(|one| &one.title).collect();
+    listed(&titles)
+}
+
 /// Such as "Northwind Dental, Lakeside Vet and Harbor Books".
 fn listed<T: AsRef<str>>(names: &[T]) -> String {
     let names: Vec<_> = names.iter().map(AsRef::as_ref).collect();
@@ -505,6 +510,45 @@ pub struct NoAccessPage {
     pub asks: Vec<Ask>,
     pub request: String,
     pub reference: String,
+}
+
+/// Asks whether an address is theirs that an organization shows.
+#[derive(Template)]
+#[template(path = "address.html")]
+pub struct AddressPage {
+    pub frame: Frame,
+    pub asked: Asked,
+    /// The organization's title.
+    pub organization: String,
+    pub address: String,
+    /// The title of the app that they are on the way to.
+    pub app: Option<String>,
+    /// Where they go on without saying it.
+    pub without: String,
+    pub says_so: SaysSo,
+}
+
+/// What it takes to say that an address is theirs.
+pub enum SaysSo {
+    /// They have shown it before.
+    AtOnce,
+    ByCode,
+    /// On this page.
+    SignsInFirst(String),
+    /// Nothing that they have is enough to be surely them.
+    NeedsHelp,
+    /// No mail is sent from here.
+    ByTheOperator,
+}
+
+impl SaysSo {
+    fn button(&self) -> Option<&'static str> {
+        match self {
+            Self::AtOnce => Some("Yes, it is mine"),
+            Self::ByCode => Some("Send a code to it"),
+            Self::SignsInFirst(_) | Self::NeedsHelp | Self::ByTheOperator => None,
+        }
+    }
 }
 
 /// The answer yes, where they asked.
@@ -585,10 +629,16 @@ impl AppsPage {
         }
     }
 
-    /// Each address once, whichever organizations show it.
+    /// Those that they have not said to be theirs, for each organization that shows one.
+    fn not_said(&self) -> Vec<&ToShow> {
+        let all = self.home.to_show.iter();
+        all.filter(|one| !one.is_said).collect()
+    }
+
+    /// Each other address once, whichever organizations show it.
     fn to_show(&self) -> Vec<&ToShow> {
         let mut seen = BTreeSet::new();
-        let all = self.home.to_show.iter();
+        let all = self.home.to_show.iter().filter(|one| one.is_said);
         all.filter(|one| seen.insert(one.address.to_ascii_lowercase()))
             .collect()
     }

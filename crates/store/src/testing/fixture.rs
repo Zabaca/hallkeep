@@ -93,6 +93,17 @@ impl Fixture {
         self.all_read_of("%").await
     }
 
+    /// Has a membership show an address that its person has said to be theirs, as if they had joined with it.
+    /// Written by anybody else, it would not count as said.
+    #[cfg(test)]
+    pub(crate) async fn joined_with(&self, member: MembershipId, address: &str) {
+        let shown = format!(
+            "SET session_replication_role = replica;
+            UPDATE memberships SET address = '{address}', address_said = true WHERE id = '{member}'"
+        );
+        self.database.run(shown).await;
+    }
+
     /// The same of one table.
     #[cfg(test)]
     pub(crate) async fn all_read_of(&mut self, table: &str) -> usize {
@@ -771,7 +782,7 @@ async fn member(
     let membership = MembershipId::new();
     insert(
         db,
-        sqlx::query("INSERT INTO memberships (id, organization_id, person_id, name, address) VALUES ($1, $2, $3, $4, $5)")
+        sqlx::query("INSERT INTO memberships (id, organization_id, person_id, name, address, address_said) VALUES ($1, $2, $3, $4, $5, true)")
             .bind(membership.as_uuid())
             .bind(organization)
             .bind(person.as_uuid())

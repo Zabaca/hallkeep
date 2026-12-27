@@ -188,17 +188,15 @@ impl Invitations for Store {
             if changes.is_empty() {
                 return Ok((tx, was));
             }
-            let as_they_joined: bool = sqlx::query_scalar(concat!(
-                "SELECT ",
-                crate::called::as_they_joined!(),
-                " FROM memberships m WHERE m.organization_id = $1 AND m.id = $2"
-            ))
+            let is_said: bool = sqlx::query_scalar(
+                "SELECT address_said FROM memberships WHERE organization_id = $1 AND id = $2",
+            )
             .bind(tx.organization())
             .bind(id.as_uuid())
             .fetch_one(tx.connection())
             .await?;
-            if as_they_joined {
-                tx.watched.had_their_own.insert(id.as_uuid());
+            if is_said {
+                tx.watched.had_said_theirs.insert(id.as_uuid());
             }
             let (person, agent) = match by.actor() {
                 Actor::Person(id) => (Some(id.as_uuid()), None),
@@ -1456,7 +1454,8 @@ impl Tx<AsPerson> {
     }
 
     /// Writes down that they said that an address is not theirs: for themselves, and in each organization that
-    /// shows it of them. Any other would only learn from it which address they had.
+    /// shows it of them and to which they had said that it is theirs. Any other would only learn from it which
+    /// address they had.
     async fn record_given_up(&mut self, address: &str) -> Result<()> {
         let event = Event::AddressGivenUp {
             address: address.to_owned(),
@@ -1464,7 +1463,7 @@ impl Tx<AsPerson> {
         self.record(None, None, &event).await?;
         let shown_by: Vec<(Uuid, Uuid)> = sqlx::query_as(
             "SELECT organization_id, id FROM memberships WHERE person_id = $1 AND ended_at IS NULL
-                AND lower(address COLLATE \"C\") = lower($2 COLLATE \"C\") ORDER BY organization_id",
+                AND address_said AND address_key = lower($2 COLLATE \"C\") ORDER BY organization_id",
         )
         .bind(self.person())
         .bind(address)
@@ -1489,13 +1488,14 @@ impl Tx<AsPerson> {
 }
 
 impl Tx<Joining> {
-    /// Makes the membership of somebody who was never here.
+    /// Makes the membership of somebody who was never here. That they join with this address says that it is
+    /// theirs, so this is only for what the person does themselves.
     pub(crate) async fn join_as(&mut self, name: &str, address: &str) -> Result<MembershipId> {
         let (organization, person) = self.both();
         let id = MembershipId::new();
         sqlx::query(
-            "INSERT INTO memberships (id, organization_id, person_id, name, address)
-            VALUES ($1, $2, $3, $4, $5)",
+            "INSERT INTO memberships (id, organization_id, person_id, name, address, address_said)
+            VALUES ($1, $2, $3, $4, $5, true)",
         )
         .bind(id.as_uuid())
         .bind(organization)
@@ -1509,12 +1509,12 @@ impl Tx<Joining> {
 
     /// Begins one that has ended again. The database emptied it when it ended, so nothing is given back
     /// here, nor what another system knew them by. The apps know them by the same id as before. Whoever
-    /// invited them wrote the address that they are shown with now.
+    /// invited them wrote the address that they are shown with now, and they say by joining that it is theirs.
     async fn begin_again(&mut self, id: MembershipId, name: &str, used: &Used) -> Result<()> {
         let (organization, person) = self.both();
         sqlx::query(
-            // The two times are one: what is changed later is told from this by it.
             "UPDATE memberships SET ended_at = NULL, external_id = NULL, name = $4, address = $5,
+                address_said = true,
                 version = version + 1, back_since = clock.now, changed_at = clock.now,
                 changed_by_membership = $6, changed_by_agent = $7
             FROM (SELECT clock_timestamp() AS now OFFSET 0) clock
@@ -3234,14 +3234,18 @@ mod tests {
         assert_eq!(joined, Ok(Accepted::Joined));
         let again = vouch(theirs, None).await;
         assert!(matches!(again, Vouched::OnlyShown(_)), "{again:?}");
-        // What they accepted an invitation to they gave, and each organization hears of it.
+        // What they accepted an invitation to they gave. Only the organization hears of it which shows it and to
+        // which they said so by joining: the other would learn of one more address.
         let Vouched::Now(one, _) = vouch("work@example.com", None).await else {
             panic!("they accepted it")
         };
         assert!(one.gave_it);
         let log = "SELECT string_agg(o.name, ' ' ORDER BY l.id) FROM audit_log l
             JOIN organizations o ON o.id = l.organization_id WHERE l.kind = 'address_vouched'";
-        assert_eq!(fixture.database.value(log).await, "org-a org-a org-b");
+        assert_eq!(fixture.database.value(log).await, "org-b");
+        let others = "SELECT count(*) || ' ' || count(organization_id) FROM audit_log
+            WHERE kind = 'address_vouched' AND actor = 'operator'";
+        assert_eq!(fixture.database.value(others).await, "2 1");
         // An address that only an organization showed counts as given once they accept an invitation to it.
         let given = store.as_person(a.member.person, |mut own| async move {
             own.gives(theirs).await?;
@@ -3303,6 +3307,9 @@ mod tests {
         };
 
         counts("admins-own@example.com", true).await;
+        let show = "UPDATE memberships SET address = 'admins-own@example.com' WHERE id = ";
+        let show = format!("{show}'{}'", a.member.membership);
+        fixture.database.run(show).await;
         for (number, address) in [(1, "work@example.com"), (2, "Admins-Own@example.com")] {
             invite(store, &by_b, &new(address, hash(number))).await;
         }
@@ -3313,12 +3320,10 @@ mod tests {
         join(1, &both[..1]).await;
         assert_eq!(verified(&fixture, "admins-own@example.com").await, "false");
         assert_eq!(verified(&fixture, "member-a@example.com").await, "true");
-        // It counted in both, and neither shows it.
+        // It counted in both. The one that shows it is told so only if they had said there that it is theirs: that
+        // it was shown to be is not for its admins.
         assert_eq!(log().await, "own person admins-own@example.com");
         // Before the operator's word brings it back at an admin's wish, they read that it was given up.
-        let show = "UPDATE memberships SET address = 'admins-own@example.com' WHERE id = ";
-        let show = format!("{show}'{}'", a.member.membership);
-        fixture.database.run(show).await;
         let again = store.vouch("admins-own@example.com", None, false, now());
         let Ok(Vouched::Would(one, None)) = again.await else {
             panic!("it came from them once")
@@ -3340,15 +3345,6 @@ mod tests {
         // They leave the first, the second does the same, and they come back to the first beside it.
         let ended = store.end_membership(&by_a, a.member.membership, now());
         ended.await.unwrap();
-        counts("others-own@example.com", false).await;
-        invite(store, &by_a, &new("back@example.com", hash(3))).await;
-        assert_eq!(asks(3).await, "member-a@example.com others-own@example.com");
-        join(3, &both[..1]).await;
-        assert_eq!(verified(&fixture, "others-own@example.com").await, "false");
-        let written = "own person admins-own@example.com, own person others-own@example.com";
-        assert_eq!(log().await, written);
-
-        // Nor is it taken along by somebody who has left the one and then joins the other.
         let of_b = format!(
             "SELECT id FROM memberships WHERE ended_at IS NULL AND person_id = '{}'
                 AND organization_id = '{}'",
@@ -3356,7 +3352,19 @@ mod tests {
             b.organization
         );
         let of_b = fixture.database.value(of_b).await.parse().unwrap();
-        let ended = store.end_membership(&by_b, MembershipId::from_uuid(of_b), now());
+        let of_b = MembershipId::from_uuid(of_b);
+        fixture.joined_with(of_b, "others-own@example.com").await;
+        counts("others-own@example.com", false).await;
+        invite(store, &by_a, &new("back@example.com", hash(3))).await;
+        assert_eq!(asks(3).await, "member-a@example.com others-own@example.com");
+        join(3, &both[..1]).await;
+        assert_eq!(verified(&fixture, "others-own@example.com").await, "false");
+        let written = "own person admins-own@example.com, own person others-own@example.com, \
+            org-b person others-own@example.com";
+        assert_eq!(log().await, written);
+
+        // Nor is it taken along by somebody who has left the one and then joins the other.
+        let ended = store.end_membership(&by_b, of_b, now());
         ended.await.unwrap();
         counts("admins-own@example.com", true).await;
         let ended = store.end_membership(&by_a, a.member.membership, now());
@@ -4193,6 +4201,17 @@ mod tests {
         fixture.database.run(was_there).await;
         let vega = store.take_back_address("new@example.com", now()).await;
         assert_eq!(vega.unwrap().unwrap().organizations.len(), 2);
+        // But not before they said there that it is theirs: that it was shown to be is not for its admins.
+        assert_eq!(fixture.database.value(log).await, written);
+        let member = "SELECT id FROM memberships WHERE address = 'new@example.com'";
+        let member = fixture.database.value(member).await.parse().unwrap();
+        fixture
+            .joined_with(MembershipId::from_uuid(member), "new@example.com")
+            .await;
+        let again = vouch("new@example.com", None).await;
+        assert!(matches!(again, Vouched::Now(..)), "{again:?}");
+        let vega = store.take_back_address("new@example.com", now()).await;
+        assert!(vega.unwrap().is_some());
         let written = format!("{written} operator{}", b.organization);
         assert_eq!(fixture.database.value(log).await, written);
     }

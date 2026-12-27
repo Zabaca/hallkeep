@@ -15,7 +15,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::Store;
-use crate::called::{as_they_joined, name_in};
+use crate::called::name_in;
 use crate::error::{Error, Result};
 use crate::scope::{AsPerson, InOrganization, System, Tx};
 use crate::tries::ToNote;
@@ -188,6 +188,15 @@ impl Connections for Store {
             if !tx.holds_session(granted).await? {
                 return Ok((tx, CodeIssued::SessionOver));
             }
+            let mut claims = code.claims.id_token.iter().chain(&code.claims.userinfo);
+            let email = if claims.any(|claim| claim == "email") {
+                tx.email_told(granted.place().organization).await?
+            } else {
+                None
+            };
+            if code.may_ask && email.is_some_and(|(_, can_say)| can_say) {
+                return Ok((tx, CodeIssued::AddressNotSaid));
+            }
             if let Some((request, browser)) = &code.answers {
                 let mut before = tx.enter(System::SignIn).await?;
                 let answered = before.answer_request(*request, browser, now).await?;
@@ -200,16 +209,10 @@ impl Connections for Store {
             let (session, sid) = session.ok_or(Error::Reference)?;
             tx.create_subject(granted.app_owner()).await?;
             tx.create_code(granted, session, code).await?;
-            let mut claims = code.claims.id_token.iter().chain(&code.claims.userinfo);
-            let email = if claims.any(|claim| claim == "email") {
-                tx.email_told(granted.place().organization).await?
-            } else {
-                None
-            };
             let event = Event::AppOpened {
                 app: granted.app().clone(),
                 scopes: code.scopes.clone(),
-                email,
+                email: email.map(|(told, _)| told),
                 sign_in: Some(sid),
                 with: granted.proofs().iter().map(|proof| proof.proven).collect(),
             };
@@ -382,11 +385,12 @@ impl Connections for Store {
         person: PersonId,
         session: SessionId,
         owner: OrganizationId,
+        through: Option<OrganizationId>,
     ) -> Result<Profile> {
         let browser = Caller::SignedIn(session.as_uuid());
         let (store, turn) = self.for_person(person, browser).await?;
         let profile = store.as_person(person, |mut tx| async move {
-            let profile = tx.profile(owner, None).await?;
+            let profile = tx.profile(owner, through).await?;
             Ok((tx, profile))
         });
         let profile = profile.await;
@@ -609,8 +613,12 @@ pub(crate) const HAS_SHOWN: &str = "SELECT EXISTS (SELECT FROM person_emails
 
 impl Tx<AsPerson> {
     /// What the apps of `owner` are told of someone who comes `through` this organization: the address that it
-    /// shows of them once they have shown that it is theirs, and otherwise none. Nothing else that they have
-    /// is told in its place, since the organization would learn it from its apps.
+    /// shows of them, once they have shown that it is theirs and said so here, and otherwise none. Nothing else
+    /// that they have is told in its place, since the organization would learn it from its apps.
+    ///
+    /// Whatever tells an app who somebody is reads it here. The word is asked for as well as the proof: without
+    /// it, whoever may write addresses reads from an app of theirs which of them the person has shown elsewhere
+    /// (refusal R41).
     pub(crate) async fn profile(
         &mut self,
         owner: OrganizationId,
@@ -621,7 +629,7 @@ impl Tx<AsPerson> {
                 (SELECT subject FROM subjects WHERE organization_id = $2 AND person_id = p.id)
                     AS subject,
                 (SELECT e.address::text FROM person_emails e
-                    WHERE e.person_id = p.id AND e.verified_at IS NOT NULL
+                    WHERE m.address_said AND e.person_id = p.id AND e.verified_at IS NOT NULL
                         AND e.address_key = m.address_key
                     ORDER BY e.id LIMIT 1) AS address
             FROM people p
@@ -641,23 +649,23 @@ impl Tx<AsPerson> {
         })
     }
 
-    /// What the log of an organization says of the address that [`Tx::profile`] tells an app through it.
-    async fn email_told(&mut self, through: OrganizationId) -> Result<Option<EmailTold>> {
-        let told: Option<(bool, bool)> = sqlx::query_as(concat!(
-            "SELECT ",
-            as_they_joined!(),
-            ", EXISTS (SELECT FROM person_emails e WHERE e.person_id = m.person_id
+    /// What the log of an organization says of the address that [`Tx::profile`] tells an app through it, and
+    /// whether the person can still say that it is theirs: it is shown to be, or a code can be sent there.
+    async fn email_told(&mut self, through: OrganizationId) -> Result<Option<(EmailTold, bool)>> {
+        let told: Option<(bool, bool)> = sqlx::query_as(
+            "SELECT m.address_said, EXISTS (SELECT FROM person_emails e WHERE e.person_id = m.person_id
                 AND e.verified_at IS NOT NULL AND e.address_key = m.address_key)
-            FROM memberships m WHERE m.organization_id = $1 AND m.person_id = $2"
-        ))
+            FROM memberships m WHERE m.organization_id = $1 AND m.person_id = $2",
+        )
         .bind(through.as_uuid())
         .bind(self.person())
         .fetch_optional(self.connection())
         .await?;
+        let sends_mail = self.sends_mail;
         Ok(told.map(|told| match told {
-            (false, _) => EmailTold::NotSaid,
-            (true, true) => EmailTold::Told,
-            (true, false) => EmailTold::NotShown,
+            (false, is_shown) => (EmailTold::NotSaid, is_shown || sends_mail),
+            (true, true) => (EmailTold::Told, false),
+            (true, false) => (EmailTold::NotShown, false),
         }))
     }
 
@@ -792,6 +800,7 @@ mod tests {
 
     fn new_code(hash: u8, answers: Option<(RequestId, [u8; 32])>) -> NewCode {
         NewCode {
+            may_ask: false,
             hash: [hash; 32],
             expires_at: now() + Duration::minutes(1),
             redirect_address: "https://wiki.example.com/callback".to_owned(),
@@ -989,6 +998,58 @@ mod tests {
         assert!(matches!(taken.await, Ok(CodeTaken::Unknown)));
     }
 
+    /// The person is asked first where there is a page to ask on and something that they can say. Nothing is
+    /// kept until then, so that the request is still there when they come back.
+    #[tokio::test]
+    async fn no_code_is_made_while_they_can_be_asked_whether_an_address_is_theirs() {
+        let fixture = Fixture::create().await;
+        let (store, a, me) = (&fixture.store, &fixture.a, &fixture.a.member);
+        let (person, member) = (me.person.as_uuid(), me.membership);
+        let opened = "SELECT count(*) || ' ' || count(DISTINCT details ->> 'email') FROM audit_log
+            WHERE kind = 'app_opened'";
+        let write = async |address: &str| {
+            let write =
+                format!("UPDATE memberships SET address = '{address}' WHERE id = '{member}'");
+            fixture.database.run(write).await;
+        };
+        let mut number = 0;
+        let mut open = async |store: &Store, may_ask: bool, asks: bool| {
+            number += 1;
+            let mut code = new_code(number, None);
+            code.may_ask = may_ask;
+            if !asks {
+                code.claims.userinfo.clear();
+            }
+            let one = granted(store, a.app, me).await;
+            store.issue_code(one, &code, now()).await.unwrap()
+        };
+        let (with_mail, without) = (store.with_mail(true), store.with_mail(false));
+        // Whoever joined with it is not asked, and neither is anybody of an app that does not want it.
+        fixture.joined_with(member, "member-a@example.com").await;
+        assert_eq!(open(&with_mail, true, true).await, CodeIssued::Issued);
+        write("nobody@example.com").await;
+        assert_eq!(open(&with_mail, true, false).await, CodeIssued::Issued);
+        assert_eq!(open(&with_mail, false, true).await, CodeIssued::Issued);
+        // Where no letter can go out there is nothing that they could do.
+        assert_eq!(open(&without, true, true).await, CodeIssued::Issued);
+        let before = fixture.database.value(opened).await;
+        assert_eq!(
+            open(&with_mail, true, true).await,
+            CodeIssued::AddressNotSaid
+        );
+        let shown = format!(
+            "INSERT INTO person_emails (id, person_id, address, verified_at)
+            VALUES (gen_random_uuid(), '{person}', 'nobody@example.com', now())"
+        );
+        fixture.database.run(shown).await;
+        for store in [&with_mail, &without] {
+            assert_eq!(open(store, true, true).await, CodeIssued::AddressNotSaid);
+        }
+        assert_eq!(fixture.database.value(opened).await, before);
+        fixture.joined_with(member, "nobody@example.com").await;
+        assert_eq!(open(&with_mail, true, true).await, CodeIssued::Issued);
+    }
+
     /// Another site can have somebody's browser open an app as often as it likes. That costs nobody the
     /// sign-in they work with, in that app or behind a front check, which exchanges its codes as well.
     #[tokio::test]
@@ -1158,7 +1219,9 @@ mod tests {
         let me = &a.member;
         let take = |app, hash, at| store.take_code(app, a.organization, hash, at);
         let subject = async || {
-            let profile = store.profile(me.person, me.session, a.organization).await;
+            let profile = store
+                .profile(me.person, me.session, a.organization, None)
+                .await;
             profile.unwrap().subject
         };
         let (before, answers) = (subject().await, Some((pending(store).await, BROWSER)));
@@ -1796,11 +1859,12 @@ mod tests {
             ("nobody@example.com", None),
             ("member-a@example.com", first),
         ] {
-            let show = format!(
-                "UPDATE memberships SET address = '{shown}' WHERE id = '{}'",
-                a.member.membership
-            );
+            let member = a.member.membership;
+            let show = format!("UPDATE memberships SET address = '{shown}' WHERE id = '{member}'");
             fixture.database.run(show).await;
+            // Whoever wrote it learns nothing by it.
+            assert_eq!(told().await, None, "{shown}");
+            fixture.joined_with(member, shown).await;
             assert_eq!(told().await, expected, "{shown}");
         }
         fixture
@@ -1813,12 +1877,14 @@ mod tests {
             .database
             .run("UPDATE person_emails SET verified_at = now()")
             .await;
-        let before = store.profile(me, a.member.session, a.organization).await;
+        let before = store
+            .profile(me, a.member.session, a.organization, None)
+            .await;
         let before = before.unwrap();
         assert_eq!((before.name.as_str(), before.address), ("member-a", None));
         // The id is the organization's own.
         let theirs = store
-            .profile(me, a.member.session, fixture.b.organization)
+            .profile(me, a.member.session, fixture.b.organization, None)
             .await
             .unwrap();
         assert_eq!(theirs.subject, None);
@@ -1833,12 +1899,15 @@ mod tests {
         fixture
             .database
             .run(format!(
-                "UPDATE memberships SET name = 'Work Sam', address = 'Work@example.com' WHERE id = '{}';
+                "UPDATE memberships SET name = 'Work Sam' WHERE id = '{}';
                 INSERT INTO person_emails (id, person_id, address, verified_at)
                     VALUES (uuidv7(), '{}', 'work@example.com', NULL)",
                 b.shared.membership,
                 person.as_uuid()
             ))
+            .await;
+        fixture
+            .joined_with(b.shared.membership, "Work@example.com")
             .await;
         let told = async |through: OrganizationId| {
             let told = store.as_person(person, |mut tx| async move {

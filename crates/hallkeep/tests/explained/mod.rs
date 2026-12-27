@@ -2428,7 +2428,7 @@ async fn a_test_sign_in_shows_what_the_app_would_be_told_and_makes_nothing() {
         "<code>https://wiki.example.com/callback</code>",
         "Whoever was given access gets in",
         "is made when you first sign in",
-        "you have not shown yet that one is yours",
+        "an address that nothing has shown to be yours yet",
     ] {
         assert!(page.body.contains(part), "{part}: {}", page.body);
     }

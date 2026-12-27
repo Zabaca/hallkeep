@@ -169,10 +169,17 @@ impl App {
         format!("/oauth/authorize?{}", url.query().unwrap())
     }
 
-    /// Goes there in a browser that is signed in, and gives what the app is told of the person.
+    /// Goes there in a browser that is signed in, and gives what the app is told of the person. Whoever is asked
+    /// about their address on the way goes on without it.
     async fn opened_by(&self, browser: &mut Browser) -> Value {
         let verifier = "a".repeat(43);
-        let answer = browser.get(&self.asks(&verifier)).await;
+        let mut answer = browser.get(&self.asks(&verifier)).await;
+        let to = answer.header("location").to_owned();
+        if let Some(on) = to.strip_prefix(&format!("{ISSUER}/address?")) {
+            answer = browser
+                .get(&format!("/oauth/continue?{on}&without=address"))
+                .await;
+        }
         assert_eq!(answer.status, 303, "{}", answer.body);
         let back = Url::parse(answer.header("location")).unwrap();
         assert!(back.as_str().starts_with(CALLBACK), "{back}");
@@ -456,21 +463,35 @@ async fn an_app_is_told_what_its_organization_shows() {
         detail.replace(address, "it")
     };
     let mut all_said = Vec::new();
-    for (address, told) in [("other@example.com", None), (work, Some(work))] {
+    for address in ["other@example.com", work] {
         let changed = owner.patch(&sam, &json!({ "address": address })).await;
         assert_eq!(changed.status, 200, "{}", changed.body);
         all_said.push(said(&changed.json()["notes"], address));
-        assert_eq!(shown(&app.opened_by(&mut browser).await), as_sam(told));
+        assert_eq!(shown(&app.opened_by(&mut browser).await), as_sam(None));
     }
     assert_eq!(all_said[0], all_said[1]);
+    // Only Sam says that it is, with a press.
+    let to = browser.get(&app.asks("a")).await.onward();
+    let press = browser.get(&to).await;
+    assert!(press.body.contains("Yes, it is mine"), "{}", press.body);
+    let (path, on) = to.split_once('?').unwrap();
+    let form = press.form_token();
+    let yes = browser
+        .submit(path, format!("form={form}&{on}&address={work}"))
+        .await;
+    assert!(yes.onward().starts_with("/oauth/continue?"), "{}", yes.body);
+    assert_eq!(
+        shown(&app.opened_by(&mut browser).await),
+        as_sam(Some(work))
+    );
 
     // Nor does the log, which every admin reads, and each agent that may: of the one that is theirs in
-    // Southwind it says the same as of one that is nobody's. Only the app is told.
+    // Southwind it says the same as of one that is nobody's.
     let mut log = Vec::new();
-    for (address, told) in [("nobody@example.com", None), (private, Some(private))] {
+    for address in ["nobody@example.com", private] {
         let changed = owner.patch(&sam, &json!({ "address": address })).await;
         assert_eq!(changed.status, 200, "{}", changed.body);
-        assert_eq!(shown(&app.opened_by(&mut browser).await), as_sam(told));
+        assert_eq!(shown(&app.opened_by(&mut browser).await), as_sam(None));
         let path = format!("{HERE}/audit-log?kind=app_opened&limit=1");
         let mut one = owner.get(&path).await.json()["items"][0].take();
         assert_eq!(one["details"]["email"], "not_said");
@@ -855,7 +876,7 @@ async fn an_app_is_told_an_address_once_a_code_has_shown_whose_it_is() {
         .as_str()
         .unwrap()
         .to_owned();
-    assert!(fix.contains("/ways-in"), "{fix}");
+    assert!(fix.contains("asked when they next open an app"), "{fix}");
     let told = app.opened_by(&mut browser).await;
     assert_eq!(told.get("email"), None, "{told}");
     let page = browser.get("/ways-in").await;
@@ -1167,17 +1188,12 @@ async fn no_admin_gets_into_another_organization_by_the_operators_word() {
     let joined = press_join_with(&mut kim, &link, &page, |_| false).await;
     assert_eq!(joined.onward(), "/");
     assert_eq!(server.database.value(verified).await, "0");
-    // Northwind showed it, and reads that they said so. Southwind never did, and learns nothing of it.
+    // Kim never said to Northwind that it was, so nobody there reads that it is not any more. Southwind never
+    // showed it, and learns nothing of it either.
     let log = owner
         .get(&format!("{HERE}/audit-log?kind=address_given_up"))
         .await;
-    let log = log.json();
-    assert_eq!(log["items"].as_array().unwrap().len(), 1, "{log}");
-    let said = log["items"][0]["sentence"].as_str().unwrap();
-    assert!(
-        said.ends_with(" said that kim.vega@example.com is not theirs any more."),
-        "{said}"
-    );
+    assert_eq!(log.json()["items"], json!([]));
     let there = sam.get("/api/v1/organizations/southwind/audit-log").await;
     assert!(
         !there.body.contains("kim.vega@example.com"),
@@ -1194,8 +1210,10 @@ async fn no_admin_gets_into_another_organization_by_the_operators_word() {
     assert_eq!(press_join(&mut sam, &link, &page).await.onward(), "/");
     let (good, said) = vouch(theirs);
     assert!(good && said.contains("southwind"), "{said}");
-    let log = sam.get("/api/v1/organizations/southwind/audit-log").await;
+    let log = owner.get(&format!("{HERE}/audit-log")).await;
     assert!(log.body.contains("address_vouched"), "{}", log.body);
+    let there = sam.get("/api/v1/organizations/southwind/audit-log").await;
+    assert!(!there.body.contains("address_vouched"), "{}", there.body);
 }
 
 /// Where somebody of an organization is changed.

@@ -598,8 +598,18 @@ pub struct OwnAddress {
     pub is_verified: bool,
     /// Whether they gave it themselves, and not only an organization that shows it.
     pub is_given: bool,
-    /// The titles of their organizations that show it as theirs.
-    pub shown_by: Vec<String>,
+    /// Their organizations that show it as theirs.
+    pub shown_by: Vec<ShownBy>,
+}
+
+/// An organization that shows an address of somebody's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShownBy {
+    pub organization: OrganizationId,
+    pub title: String,
+    /// Whether they said there that it is theirs, by joining with it or later. Until then its apps are not
+    /// told it.
+    pub is_said: bool,
 }
 
 /// One of a person's organizations, for their own page.
@@ -701,9 +711,17 @@ pub enum MeansChange {
         codes: Vec<[u8; 32]>,
         replaces: Option<OffsetDateTime>,
     },
-    /// A code that was sent there came back.
+    /// A code that was sent there came back. With it they say that it is theirs, to the organization that they
+    /// were asked for, or else to each that shows it of them.
     VerifyAddress {
         address: String,
+        to: Option<OrganizationId>,
+    },
+    /// They say to an organization that the address which it shows of them is theirs, and have shown it before.
+    /// Only then its apps are told it, unless it was the one that they joined with.
+    SayAddress {
+        address: String,
+        to: OrganizationId,
     },
 }
 

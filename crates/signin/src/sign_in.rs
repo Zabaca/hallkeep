@@ -30,14 +30,17 @@ pub enum Own {
     Passkey,
     Password,
     SecondStep,
+    /// Whether the address is theirs that an organization shows.
+    Address,
 }
 
 impl Own {
-    const ALL: [Self; 4] = [
+    const ALL: [Self; 5] = [
         Self::WaysIn,
         Self::Passkey,
         Self::Password,
         Self::SecondStep,
+        Self::Address,
     ];
 
     fn name(self) -> &'static str {
@@ -46,6 +49,7 @@ impl Own {
             Self::Passkey => "passkey",
             Self::Password => "password",
             Self::SecondStep => "second-step",
+            Self::Address => "address",
         }
     }
 
@@ -55,6 +59,7 @@ impl Own {
             Self::Passkey => "/passkeys/new",
             Self::Password => "/ways-in/password",
             Self::SecondStep => "/ways-in/second-step",
+            Self::Address => "/address",
         }
     }
 }
@@ -103,6 +108,16 @@ impl Asked {
             then: Some(own.name().to_owned()),
             ..self.clone()
         }
+    }
+
+    /// The same for that page itself.
+    pub fn without_own(self) -> Self {
+        Self { then: None, ..self }
+    }
+
+    /// Whether they were going anywhere. An organization alone is only what a page of their own is about.
+    pub fn is_on_the_way(&self) -> bool {
+        self.request().is_some() || self.own().is_some()
     }
 
     /// For the hidden fields of a form. Only what could be read is in it.

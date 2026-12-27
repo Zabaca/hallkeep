@@ -7,6 +7,8 @@
 mod ended;
 mod explained;
 mod support;
+#[path = "../src/mail/test_server.rs"]
+mod test_server;
 
 use std::collections::BTreeMap;
 
@@ -23,6 +25,7 @@ use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
 use reqwest::Url;
 use serde_json::{Value, json};
 use support::{BROWSER, Browser, ISSUER, Page, Passkey, SESSION, Server, text};
+use test_server::{Answers, Security, TestServer};
 use time::OffsetDateTime;
 
 const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
@@ -445,6 +448,289 @@ async fn an_address_is_told_only_when_the_person_showed_it_to_be_theirs() {
     app.code(&browser.get(&app.asking(&[("scope", "openid")])).await);
     let logged = "SELECT count(*) FROM audit_log WHERE details ? 'email'";
     assert_eq!(server.database.value(logged).await, "2");
+}
+
+/// Changes the owner's address, as an admin would.
+async fn write(browser: &mut Browser, server: &Server, address: &str) {
+    let member = "SELECT m.id FROM memberships m JOIN organizations o ON o.id = m.organization_id
+        WHERE o.name = 'northwind-dental' AND m.name LIKE 'Robin%'";
+    let member = server.database.value(member).await;
+    let here = format!("/api/v1/organizations/northwind-dental/people/{member}");
+    let changed = browser.patch(&here, &json!({ "address": address })).await;
+    assert_eq!(changed.status, 200, "{}", changed.body);
+}
+
+/// What an app is told of the address, with a code.
+async fn address_told(server: &Server, app: &App, page: &Page) -> Value {
+    let tokens = app.tokens(server, &app.code(page)).await;
+    let told = userinfo(server, &tokens["access_token"]).await.json();
+    let logged =
+        "SELECT coalesce(details ->> 'email', 'not asked') FROM audit_log WHERE kind = 'app_opened'
+        ORDER BY id DESC LIMIT 1";
+    let logged = server.database.value(logged).await;
+    assert_eq!(logged == "told", told.get("email").is_some(), "{logged}");
+    told["email"].clone()
+}
+
+/// The page that asks, on the way into an app.
+async fn asked_first(browser: &mut Browser, app: &App) -> (String, Page) {
+    let path = app.asking(&[("scope", "openid email")]);
+    let to = browser.get(&path).await.onward();
+    assert!(to.starts_with("/address?request="), "{to}");
+    let page = browser.get(&to).await;
+    assert_eq!(page.status, 200, "{}", page.body);
+    (to, page)
+}
+
+const YES: &str = "Yes, it is mine";
+const SEND: &str = "Send a code to it";
+
+/// Refusal R41, from the person's side: a changed address costs them a press, and turns nobody away.
+#[tokio::test]
+async fn whoever_opens_an_app_is_asked_whether_a_changed_address_is_theirs() {
+    let mail = TestServer::start(Security::None, Answers::default()).await;
+    let server = Server::start_with(Some(mail.port)).await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let asking = app.asking(&[("scope", "openid email")]);
+    // An app that does not ask for the address has nobody asked.
+    write(&mut browser, &server, "kim@example.com").await;
+    let page = browser.get(&app.asking(&[("scope", "openid")])).await;
+    assert_eq!(address_told(&server, &app, &page).await, Value::Null);
+
+    // Nothing has shown it to be theirs. They can go on without it.
+    let (to, page) = asked_first(&mut browser, &app).await;
+    assert!(
+        page.body.contains("Northwind Dental shows it"),
+        "{}",
+        page.body
+    );
+    assert!(page.body.contains("kim@example.com") && page.body.contains("Wiki asks for"));
+    assert!(page.body.contains(SEND) && !page.body.contains(YES));
+    let (_, on) = to.split_once('?').unwrap();
+    let not_now = format!("/oauth/continue?{on}&without=address");
+    assert!(
+        page.body
+            .replace("&#38;", "&")
+            .contains(&format!("{not_now}\">Not now")),
+        "{}",
+        page.body
+    );
+    let page = browser.get(&not_now).await;
+    assert_eq!(address_told(&server, &app, &page).await, Value::Null);
+
+    // Or show it, and are where they were going, with it.
+    let (to, page) = asked_first(&mut browser, &app).await;
+    let (path, on) = to.split_once('?').unwrap();
+    let theirs = |address: &str, on: &str| format!("address={address}&{on}");
+    let form = format!("form={}&", page.form_token());
+    let sent = browser
+        .submit(path, form.clone() + &theirs("kim@example.com", on))
+        .await;
+    let code = sent.onward();
+    assert!(code.starts_with("/ways-in/codes/"), "{code}");
+    let letter = || {
+        let letters = mail.letters().into_iter();
+        let mut letters = letters.filter(|letter| letter.to == "kim@example.com");
+        letters.next().map(|letter| letter.text)
+    };
+    until("the letter with the code", async || letter().is_some()).await;
+    let letter = letter().unwrap();
+    let mut lines = letter.lines().map(str::trim);
+    let is_code = |line: &&str| line.len() == 6 && line.bytes().all(|b| b.is_ascii_digit());
+    let digits = lines.find(is_code).unwrap();
+    let done = browser.fill_in(&code, &[("code", digits)]).await;
+    assert_eq!(done.onward(), format!("/oauth/continue?{on}"));
+    let page = browser.get(&done.onward()).await;
+    assert_eq!(address_told(&server, &app, &page).await, "kim@example.com");
+    // Nobody is asked twice.
+    let page = browser.get(&asking).await;
+    assert_eq!(address_told(&server, &app, &page).await, "kim@example.com");
+
+    // One that they have shown before takes a press, and not one for another that was written meanwhile.
+    write(&mut browser, &server, "robin@example.com").await;
+    server
+        .database
+        .run("UPDATE person_emails SET verified_at = now()")
+        .await;
+    let (to, page) = asked_first(&mut browser, &app).await;
+    assert!(
+        page.body.contains(YES) && !page.body.contains(SEND),
+        "{}",
+        page.body
+    );
+    let (_, on) = to.split_once('?').unwrap();
+    let form = format!("form={}&", page.form_token());
+    let another = browser
+        .submit(path, form.clone() + &theirs("kim@example.com", on))
+        .await;
+    assert_eq!(another.onward(), to);
+    // An open browser is not enough to say so, and does not tell whether it is shown.
+    let long_ago = "UPDATE session_proofs SET proven_at = now() - interval '16 minutes'";
+    server.database.run(long_ago).await;
+    let page = browser.get(&to).await.body;
+    assert!(
+        page.contains("Sign in again") && page.contains("Not now"),
+        "{page}"
+    );
+    assert!(!page.contains(YES) && !page.contains(SEND), "{page}");
+    assert!(
+        page.replace("&#38;", "&")
+            .contains(&format!("/sign-in?{on}&then=address")),
+        "{page}"
+    );
+    let press = form + &theirs("robin@example.com", on);
+    assert_eq!(browser.submit(path, press.clone()).await.onward(), to);
+    let said = "SELECT address_said::text FROM memberships";
+    assert_eq!(server.database.value(said).await, "false");
+    let now = "UPDATE session_proofs SET proven_at = now()";
+    server.database.run(now).await;
+    let done = browser.submit(path, press).await;
+    assert_eq!(done.onward(), format!("/oauth/continue?{on}"));
+    let page = browser.get(&done.onward()).await;
+    assert_eq!(
+        address_told(&server, &app, &page).await,
+        "robin@example.com"
+    );
+}
+
+/// An organization runs its outside login and could come in by it as anyone it has. Its admins write an address,
+/// and would read on the page whether it is shown to be theirs.
+#[tokio::test]
+async fn an_outside_login_does_not_tell_whether_an_address_that_was_written_is_theirs() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    write(&mut browser, &server, "kim@example.com").await;
+    let own = "SELECT person_id || ' ' || organization_id FROM memberships";
+    let own = server.database.value(own).await;
+    let (person, organization) = own.split_once(' ').unwrap();
+    let rules = r#"UPDATE organizations SET rules = '{"methods":["outside_login","passkey"]}'"#;
+    server.database.run(rules).await;
+    let token = RandomToken::new(TokenKind::Session).unwrap();
+    let by = SignedInBy::OutsideLogin(organization.parse().unwrap());
+    let person = PersonId::from_uuid(person.parse().unwrap());
+    let started = server.store.start_session(
+        person,
+        by,
+        *token.hash().as_bytes(),
+        OffsetDateTime::now_utc(),
+    );
+    started.await.unwrap().unwrap();
+    let mut outside = server.browser();
+    outside
+        .cookies
+        .insert(SESSION.to_owned(), token.expose().to_owned());
+    let through = format!("/address?through={organization}");
+    let mut all = Vec::new();
+    for shown in [
+        "SELECT 1",
+        "INSERT INTO person_emails (id, person_id, address, verified_at)
+            SELECT gen_random_uuid(), id, 'kim@example.com', now() FROM people",
+    ] {
+        server.database.run(shown).await;
+        let page = outside.get(&app.asking(&[("scope", "openid email")])).await;
+        assert_eq!(address_told(&server, &app, &page).await, Value::Null);
+        assert_eq!(
+            outside.get(&through).await.onward(),
+            format!("/sign-in?through={organization}&then=address")
+        );
+        let page = outside.get("/apps").await.body;
+        let (_, page) = page.split_once("<main").unwrap();
+        assert!(page.contains("until you say that it is yours"), "{page}");
+        let me = "/api/v1/me";
+        all.push((page.to_owned(), outside.get(me).await.body));
+    }
+    assert_eq!(all[0], all[1]);
+}
+
+/// Whoever looks after an app sees before anybody opens it what it would be told, and why not.
+#[tokio::test]
+async fn trying_a_connection_says_which_address_the_app_would_be_told() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    server
+        .database
+        .run("UPDATE person_emails SET verified_at = now()")
+        .await;
+    let trial = app
+        .asking(&[("scope", "openid email")])
+        .replace("/oauth/authorize", "/oauth/try");
+    let page = browser.get(&trial).await.body;
+    assert!(
+        page.contains("<dt>email</dt><dd><code>robin@example.com</code>"),
+        "{page}"
+    );
+    assert!(!page.contains("gets none"), "{page}");
+    write(&mut browser, &server, "kim@example.com").await;
+    let page = browser.get(&trial).await.body;
+    assert!(
+        page.contains("gets none") && !page.contains("<dt>email</dt>"),
+        "{page}"
+    );
+}
+
+/// Whoever may write addresses writes one after the other, and has an app of their own. One opening is enough
+/// for them to ask again after each, without the person doing anything.
+#[tokio::test]
+async fn an_app_does_not_tell_whether_an_address_that_was_written_is_theirs() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let theirs = "INSERT INTO person_emails (id, person_id, address, verified_at)
+            SELECT gen_random_uuid(), id, 'elsewhere@example.com', now() FROM people;
+        UPDATE person_emails SET verified_at = now();
+        UPDATE oidc_connections SET profile_in_id_token = true, offline_access = true";
+    server.database.run(theirs).await;
+    let path = app.asking(&[("scope", "openid email offline_access")]);
+    let tokens = app
+        .tokens(&server, &app.code(&browser.get(&path).await))
+        .await;
+    let told = userinfo(&server, &tokens["access_token"]).await.json();
+    assert_eq!(told["email"], "robin@example.com");
+    let refresh = async |with: &Value| {
+        let id = app.id.to_string();
+        let fields = [
+            ("grant_type", "refresh_token"),
+            ("refresh_token", with.as_str().unwrap()),
+            ("client_id", &id),
+            ("client_secret", app.secret.as_ref().unwrap()),
+        ];
+        let new = server.browser().send_form("/oauth/token", &fields).await;
+        assert_eq!(new.status, 200, "{}", new.body);
+        new.json()
+    };
+    let mut last = tokens["refresh_token"].clone();
+    let member = server.database.value("SELECT id FROM memberships").await;
+    let here = format!("/api/v1/organizations/northwind-dental/people/{member}");
+    // The last is the one that they joined with. It counts for as little once somebody else wrote it.
+    for address in [
+        "nobody@example.com",
+        "elsewhere@example.com",
+        "other@example.com",
+        "robin@example.com",
+    ] {
+        let changed = browser.patch(&here, &json!({ "address": address })).await;
+        assert_eq!(changed.status, 200, "{}", changed.body);
+        let told = userinfo(&server, &tokens["access_token"]).await.json();
+        let new = refresh(&last).await;
+        last = new["refresh_token"].clone();
+        let id_token = claims(&server, &app, &new["id_token"], "JWT").await;
+        // Without a page there is nobody to ask, so an app that looks quietly is told as much.
+        let quietly = app.asking(&[("scope", "openid email"), ("prompt", "none")]);
+        let code = app.code(&browser.get(&quietly).await);
+        let quietly = app.tokens(&server, &code).await;
+        let quietly = claims(&server, &app, &quietly["id_token"], "JWT").await;
+        for told in [told, id_token, quietly] {
+            for claim in ["email", "email_verified"] {
+                assert_eq!(told.get(claim), None, "{address}: {told}");
+            }
+        }
+        let logged = "SELECT details ->> 'email' FROM audit_log WHERE kind = 'app_opened'
+            ORDER BY id DESC LIMIT 1";
+        assert_eq!(server.database.value(logged).await, "not_said");
+    }
 }
 
 #[tokio::test]

@@ -284,7 +284,9 @@ pub async fn verified<S: Storage>(
     };
     app.storage.it_worked(attempt).await;
     let address = own.address;
-    let shown = MeansChange::VerifyAddress { address };
+    // Without an organization they came from the page that names each which shows it.
+    let to = asked.through();
+    let shown = MeansChange::VerifyAddress { address, to };
     change(&app, &full, &shown).await?;
     let to = Said::AddressShown.then_on(&app, &here, &asked).await?;
     Ok(Redirect::to(&to).into_response())
