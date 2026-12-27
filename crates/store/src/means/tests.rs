@@ -1585,9 +1585,10 @@ async fn what_an_organization_started_is_stopped_by_it_and_nothing_else_is() {
         .await
         .unwrap();
     assert!(under_way().await.is_some());
+    // The database has a clock of its own, which can be a little ahead.
     assert_eq!(
         store
-            .person_known(&by, member, now() + LINK_LASTS)
+            .person_known(&by, member, now() + LINK_LASTS + Duration::MINUTE)
             .await
             .unwrap()
             .recovery,
