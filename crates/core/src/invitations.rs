@@ -10,10 +10,10 @@ use uuid::Uuid;
 use crate::manage::Setter;
 use crate::means::{Has, KeptPasskey, NewMeans};
 use crate::{
-    Acting, Change, FullySignedIn, GroupId, InvitationId, Listed, Made, Maker, Member,
+    Acting, ByName, Change, FullySignedIn, GroupId, InvitationId, Made, Maker, Member,
     MembershipId, Mention, Method, Named, NewJob, NewPasskey, NotAllowed, Once, OrganizationId,
     Page, Permission, PersonId, ProofRow, Proven, Ref, Role, Rules, RulesRow, SecondStep,
-    SignedInBy, Storage,
+    SignedInBy, Sorted, Storage,
 };
 
 /// How long the link of an invitation is good for.
@@ -474,9 +474,9 @@ pub trait Invitations: Storage {
         &self,
         by: &Acting,
         filter: &InvitationFilter,
-        page: Page<InvitationId>,
+        page: &Page<ByName>,
         now: OffsetDateTime,
-    ) -> impl Future<Output = Result<Listed<Invitation>, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<Sorted<Invitation>, Self::Error>> + Send;
 
     fn invitation(
         &self,

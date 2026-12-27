@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use std::future::Future;
 
 use time::OffsetDateTime;
+use uuid::Uuid;
 
 use crate::{
     AccessId, Acting, AgentId, AppId, ApprovalFailure, Change, Entry, EntryFilter, EntryId,
@@ -33,6 +34,26 @@ pub struct Words(pub Vec<String>);
 pub struct Page<I> {
     pub after: Option<I>,
     pub limit: u16,
+}
+
+/// Where a list that is sorted by name goes on: after the one with these. It holds what they were sorted by,
+/// so the list goes on in the same place when that one is called something else since, or is gone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ByName {
+    pub name: String,
+    pub address: String,
+    pub id: Uuid,
+}
+
+/// Part of a list that is sorted by name and then by address, without regard to capitals or to marks on
+/// letters.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sorted<T> {
+    pub items: Vec<T>,
+    /// Where it goes on. None when there are no others after these.
+    pub next: Option<ByName>,
+    /// How many there are in all, on every page.
+    pub total: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -81,6 +102,23 @@ pub struct Member {
     /// None while the name and the address are as they were when the person first joined. For whoever left
     /// and came back it is the invitation, and whoever made it.
     pub changed: Option<MemberChanged>,
+}
+
+/// What is known of a person who belongs here beside what their organization wrote.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MemberKnown {
+    /// The recovery that was started here last, while its link can still work, for whoever may start one.
+    pub recovery: Option<RecoveryUnderWay>,
+}
+
+/// A recovery that somebody of the organization started. Whether the link was sent or used is not in it: the
+/// person can have shown an address to be theirs somewhere else.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecoveryUnderWay {
+    pub started_at: OffsetDateTime,
+    pub by: Maker,
+    /// When its link stops working, if the letter went out at once.
+    pub until: OffsetDateTime,
 }
 
 /// The last change of what somebody is called or shown with.
@@ -487,14 +525,22 @@ pub trait Management: Storage<Error: Into<Failure>> {
         &self,
         by: &Acting,
         filter: &MemberFilter,
-        page: Page<MembershipId>,
-    ) -> impl Future<Output = Result<Listed<Member>, Self::Error>> + Send;
+        page: &Page<ByName>,
+    ) -> impl Future<Output = Result<Sorted<Member>, Self::Error>> + Send;
 
     fn person(
         &self,
         by: &Acting,
         id: MembershipId,
     ) -> impl Future<Output = Result<Member, Self::Error>> + Send;
+
+    /// What is known of a person beside that, as far as whoever asks may do something about it.
+    fn person_known(
+        &self,
+        by: &Acting,
+        id: MembershipId,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<MemberKnown, Self::Error>> + Send;
 
     fn groups(
         &self,

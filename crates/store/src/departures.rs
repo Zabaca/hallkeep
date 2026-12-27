@@ -60,7 +60,7 @@ impl Departures for Store {
                 after: None,
                 limit: 100,
             };
-            for one in tx.invitations(&open, first, now).await?.items {
+            for one in tx.invitations(&open, &first, now).await?.items {
                 tx.end_one(by, &one, now).await?;
             }
             Ok((tx, departure, ended))
