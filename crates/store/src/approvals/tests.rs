@@ -2754,15 +2754,17 @@ async fn a_page_of_agents_goes_through_the_keys_once() {
             SELECT md5('agent' || n)::uuid, organization_id, 'many-' || n, role_id
             FROM agents, generate_series(1, {AGENTS}) n
             WHERE organization_id = '{own}' AND name = 'ops-agent';
-        INSERT INTO keys (id, organization_id, agent_id, hash, expires_at)
+        INSERT INTO keys (id, organization_id, agent_id, hash, expires_at, made_by_agent)
             SELECT gen_random_uuid(), '{own}', md5('agent' || n)::uuid,
-                sha256((n || ' ' || k)::bytea), now() + interval '1 day'
+                sha256((n || ' ' || k)::bytea), now() + interval '1 day',
+                CASE WHEN k > 1 THEN md5('agent' || n)::uuid END
             FROM generate_series(1, {AGENTS}) n, generate_series(1, {KEYS}) k"
     );
     fixture.database.run(many).await;
     for (rows, pages, of_indexes) in [(0, 0, 2), (0, 1, 1), (3, 500, 1), (1000, 5000, 5000)] {
         fixture.count_as(rows, pages, of_indexes).await;
         let before = fixture.all_read_of("keys").await;
+        let makers = fixture.all_read_of("agents").await;
         let page = Page {
             after: None,
             limit: 20,
@@ -2772,7 +2774,10 @@ async fn a_page_of_agents_goes_through_the_keys_once() {
         assert_eq!(found.unwrap().items.len(), 20);
         let read = fixture.all_read_of("keys").await - before;
         let case = format!("{rows} rows on {pages} pages, {of_indexes} of indexes");
-        eprintln!("{case}: {read}");
+        // Each key has its agent and the one that made it, which can have ended.
+        let makers = fixture.all_read_of("agents").await - makers;
+        eprintln!("{case}: {read}, and {makers} of agents");
         assert!(read < 5 * AGENTS * KEYS, "{case}: {read}");
+        assert!(makers < 5 * AGENTS * KEYS, "{case}: {makers} of agents");
     }
 }

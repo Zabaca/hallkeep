@@ -1850,3 +1850,45 @@ async fn a_key_is_renewed_with_the_same_limits() {
     let other = place.post("/groups", group, renewed).await;
     assert_eq!(other.code(), "other_apps");
 }
+
+/// A key for named apps of which none is left is told from one for all apps, or whoever makes the next one makes it
+/// for more. What a key was made for stays there to read when it has ended.
+#[tokio::test]
+async fn what_a_key_was_made_for_is_told_when_its_apps_or_itself_are_gone() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    let mut admin = place.signed_in(place.a.admin.person).await;
+    let new = json!({ "agent": "wiki-agent", "role": "admin", "apps": ["wiki"] });
+    let asked = place.post("/keys", new, &agent).await;
+    assert_eq!(answers(&mut admin, &asked.page(), "yes").await.status, 303);
+    let made_for = async || {
+        let is = place.get("/agents/wiki-agent", &agent).await;
+        let key = is["key"].clone();
+        let listed = place
+            .get("/agents?ended=true&search=wiki-agent", &agent)
+            .await;
+        assert_eq!(listed["items"][0]["key"], key);
+        key
+    };
+    assert_eq!(made_for().await["apps"][0]["name"], "wiki");
+    let gone = admin.delete("/api/v1/organizations/org-a/apps/wiki").await;
+    assert_eq!(gone.status, 200, "{}", gone.body);
+    let key = made_for().await;
+    assert_eq!((&key["apps"], &key["state"]), (&json!([]), &json!("works")));
+    let all = place.get("/agents/ops-admin", &agent).await;
+    assert!(all["key"]["apps"].is_null(), "{all}");
+
+    let end = format!("/keys/{}", key["id"].as_str().unwrap());
+    let ended = place.ask(Method::DELETE, &end, None, &agent).await;
+    assert_eq!(ended.status, 200, "{}", ended.body);
+    let key = made_for().await;
+    assert_eq!(
+        (&key["state"], &key["does"]),
+        (&json!("ended"), &json!(null))
+    );
+    assert!(key["ended_at"].is_string(), "{key}");
+    assert_eq!(
+        (&key["role"], &key["read_only"], &key["apps"]),
+        (&json!("admin"), &json!(false), &json!([]))
+    );
+}
