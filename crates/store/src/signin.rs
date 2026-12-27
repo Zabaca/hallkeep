@@ -449,10 +449,6 @@ impl Store {
     async fn remove_all(&self, sql: &'static str, removed: &mut u64) -> Result<()> {
         for _ in 0..100 {
             let portion = self.system(System::Upkeep, |mut tx| async move {
-                // What each row hangs on is looked up, and not found by reading all, whatever was counted.
-                sqlx::query("SELECT set_config('enable_seqscan', 'off', true)")
-                    .execute(tx.connection())
-                    .await?;
                 let gone = sqlx::query(sql).execute(tx.connection()).await?;
                 Ok((tx, gone.rows_affected()))
             });
