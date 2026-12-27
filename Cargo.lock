@@ -1354,6 +1354,7 @@ dependencies = [
  "hallkeep-keys",
  "hallkeep-mcp",
  "hallkeep-oidc",
+ "hallkeep-outside",
  "hallkeep-signin",
  "hallkeep-store",
  "hyper",
