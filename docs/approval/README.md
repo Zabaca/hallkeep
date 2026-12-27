@@ -73,6 +73,7 @@ People who make one of these changes themselves need nobody's yes, but the same 
 ## End an agent
 
 ```sh
+hallkeep agent list                 # what each can do now, until when, and who made it
 hallkeep agent show deploy-agent    # its keys, and those that were made with them
 hallkeep agent end deploy-agent     # ends all of them
 ```
