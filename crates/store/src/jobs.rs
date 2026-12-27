@@ -445,15 +445,6 @@ impl Tx<System> {
         rows.iter().map(waiting).collect()
     }
 
-    /// Postgres cannot tell how many rows a policy lets through and takes it for one, and so would rather
-    /// read all of a line and sort it than follow the index, which has the order.
-    async fn follow_indexes(&mut self) -> Result<()> {
-        sqlx::query("SELECT set_config('enable_sort', 'off', true)")
-            .execute(self.connection())
-            .await?;
-        Ok(())
-    }
-
     /// Which of these lines, that were silent the last time, are this copy's to try. Nobody else does until
     /// it has said what came of it, or for as long as a job can be taken.
     async fn take_turns(&mut self, lines: &[&str], now: OffsetDateTime) -> Result<Vec<String>> {
