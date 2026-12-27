@@ -7,7 +7,7 @@ Rewritten by the lead at each step. Git wins where they disagree.
 | Ticket | Branch | Worktree | Agent | State |
 |---|---|---|---|---|
 | 17 | merged as 4e2eb62 (PR 36, migration 0015) and 00c9d31 (`agents-list`, PR 101) | none | done | none |
-| 17b | `17b-mcp`, PR 41 (draft) at 08f2db2, migrations 0018 and 0039 | `../hallkeep-wt/17` | cleared by both reviewers at ca74232, then joined with main by hk-b17, with a request that is done by somebody else meanwhile, who may answer, and what the log says. hk-r16-1 looks at what is new; then in on green | review |
+| 17b | `17b-mcp`, PR 41 (draft) at 08f2db2, migrations 0018 and 0039 | `../hallkeep-wt/17` | cleared by both reviewers. Before it goes in, hk-b17 mends one thing (hk-r16-1): a request is called done when it was done and undone again. Then it joins main once, after PR 117 and 32b, and hk-r16-1 reads the mend alone | fixing |
 | 24b | merged: 26958ba (PR 99), the pages of agents 131bc3c (PR 103 in 112), the fifth journey b7a01ad (PR 105) | none | none | done |
 | 10b | letters: `fewer-connections`, PR 115 (draft) at b245b43, CI green, no migration: fewer go at once by itself after a 421, and nobody can tell by it | `../hallkeep-wt/fewer-connections` | hk-b10b rests; with hk-r10b-2 | review |
 | 26, 26c | all five journeys are on main (b7a01ad); the third fresh look reached all goals and found 14 things ([26c](tickets/26c-third-fresh-look.md)). `26c-console` is PR 117 at a6f1256, read by the lead: in on green | `../hallkeep-wt/26c` | hk-b22: `26c-approvals` (migration 0041) next, whole after 17b | building |
