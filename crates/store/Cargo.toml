@@ -26,6 +26,8 @@ uuid.workspace = true
 [dev-dependencies]
 # For the tests that are a program of their own.
 hallkeep-store = { workspace = true, features = ["testing"] }
+# To read the plans that Postgres tells of: src/large.rs.
+tracing-subscriber.workspace = true
 # A proxy that loses the database at a chosen moment.
 tokio = { workspace = true, features = ["io-util", "test-util"] }
 
