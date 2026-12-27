@@ -56,6 +56,8 @@ Each goes to `main` alone and in this order, after 17. **Nothing can make a SAML
 - **32d:** limits (`Conditions`) and a set of attributes that the app asks for are left to us by the standard. The person is let in, and an admin is told that they are not kept.
 - **32d:** the address and access are looked at again after the person signed in. An id is taken once.
 - **32d:** over about 3,000 groups there is no answer (`TooMuchToSay`): a sentence for the person, and one for the admin that says to send fewer.
+- **32e, its first step:** `App` knows only OIDC, so an app with SAML stands in no list and cannot be renamed, turned off or removed. It has to be able to, in the console, the API, the command and in plans, before anything can make one. Until then a plan says that it passes over such an app.
+- **32c:** an id at an app that somebody else has or had there is taken only with a person's yes (`changes_who_is_who`), whoever asks. The question names whose it is or was, since at the app the newcomer then is that person.
 - **32e, from the review of 32b:** the next key is opened before it is let sign, since one that was sealed with a lost ring could be let and then signs nothing. `docs/signing-key.md` names SAML where a ring is lost.
 - **32e:** a key for one app cannot make an organization's first SAML key, so it cannot turn its own app to SAML. That stays so, and the refusal says what to do: a person, or an agent for all apps, makes the key once.
 - **32g, from the review of 32b:** after a theft the old key is to be ended at once, since the metadata names its certificate until then: the page says so where the change is made.

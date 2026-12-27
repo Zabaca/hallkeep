@@ -48,3 +48,13 @@ With it, found by reading: `app_opened` says in the log which asked-for things a
 - **6.** On a device that is touched there is a button that opens the authenticator app with the key in it. The key can be copied, and where a passkey is taken the page leads to one. Tried in Chromium as a phone, not on a real one with a real app.
 - **14.** "Go to the console" is on "How you sign in" for the same people who have it on "My apps".
 - **15.** The page that turns somebody away wrote an entry each time it was loaded, so also when somebody came back from asking for access. Now a visit has one number, made from the request, and the request keeps what was last written of it (migration 0038), changed together with the entry. So the same is not written twice in a row, by several copies either. Another reason is another entry with the same number, and so is the first one when it comes back, or when the page saw the app open in between. Access that was given and taken again while nobody loaded the page is not seen, so then nothing more is written than the log has of the access itself.
+
+## `written-addresses`: what an admin can learn from an address that they write
+
+Found on 2026-12-27 and tried: an admin who changes a member's address reads from an app of their own whether that person has shown the new one anywhere else. `Tx::profile` reads the address anew at every call, so one opening of the app is enough, and then one address after another can be tried through userinfo or a refresh, without the person doing anything. ADR 0002 says "one each time that the person opens it", which is wrong until this is in. (hk-b18, migration 0039, after `26b-answer`.)
+
+- An app is told an address that was changed only after the person said here, after the change, that it is theirs. Until then none, whichever way it asks: ID token, userinfo, refresh, front check, SAML, provisioning.
+- They are asked on the way into an app that asks for the address, and on "My apps": one press when they have shown it already, a code when not, and "Not now" goes on without it. Nobody can say it for them.
+- It is noted on the membership and falls with the next change. Whoever joined with the address or proved it here is not asked.
+- An admin sees the same words whether or not it is shown elsewhere.
+- All other ways to learn it are listed first and closed with it: the count when sign-in rules are weighed, the letter to admins through an organization's own mail server, letters that come or do not, times.
