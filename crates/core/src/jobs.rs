@@ -11,7 +11,9 @@ use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
-use crate::{AppId, JobId, Mention, OrganizationId, PersonId, StartedBy, Storage};
+use crate::{
+    AppId, AskedId, JobId, MembershipId, Mention, OrganizationId, PersonId, StartedBy, Storage,
+};
 
 /// What there is to do. The name and the fields are stored, and a secret is never among them: it
 /// goes in `sealed`.
@@ -46,6 +48,11 @@ pub enum Work {
     /// The same through the organization's own mail server (13). When it has none any more it goes
     /// through the installation's.
     SendOwnMail,
+    /// Looks where an admin could give someone what they asked for, and makes a request there (25b). It is
+    /// queued whatever the reason was that they were turned away, and nobody has looked yet.
+    PassOnAsking { asked: AskedId },
+    /// Tells an admin that somebody waits for access (25b). What the letter says is read when it is sent.
+    TellWhoWaits { admin: MembershipId },
 }
 
 impl Work {
@@ -57,8 +64,11 @@ impl Work {
             | Self::SendRecovery { .. }
             | Self::SendCode { .. }
             | Self::SendMail
-            | Self::SendOwnMail => true,
-            Self::EndSignInsToApp { .. } | Self::EndSignInsOfSession { .. } => false,
+            | Self::SendOwnMail
+            | Self::TellWhoWaits { .. } => true,
+            Self::EndSignInsToApp { .. }
+            | Self::EndSignInsOfSession { .. }
+            | Self::PassOnAsking { .. } => false,
         }
     }
 }

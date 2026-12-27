@@ -132,7 +132,7 @@ pub struct AccessToGrant {
 }
 
 /// Says which field named what is not there.
-fn at_its_field(problem: Problem) -> Problem {
+pub fn at_its_field(problem: Problem) -> Problem {
     match problem.code {
         Code::AppNotFound => problem.at("app"),
         Code::PersonNotFound => problem.at("person"),

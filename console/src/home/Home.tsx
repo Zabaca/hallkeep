@@ -1,5 +1,5 @@
 import { useOrganization } from "../api/organization.ts";
-import { useList } from "../api/read.ts";
+import { type ReadList, useList } from "../api/read.ts";
 import { addressIn, areas } from "../app/areas.ts";
 import { Page } from "../app/Page.tsx";
 import { useOpen } from "../frame/use-open.ts";
@@ -7,6 +7,7 @@ import { buttonClass } from "../kit/Button.tsx";
 import { dayName } from "../lib/time.ts";
 import { Happened } from "../log/Happened.tsx";
 import type { AuditEntry } from "../log/Sentence.tsx";
+import { type AccessRequest, Asked, othersOf } from "./Asked.tsx";
 import { words } from "./Home.words.ts";
 import "./Home.css";
 
@@ -19,11 +20,15 @@ const titleOf = (entries: readonly AuditEntry[], more: boolean): string => {
   return words.today(count, more && count === entries.length);
 };
 
-/**
- * What waits for a yes, and what happened. What waits comes with ticket 17: it stands under the title,
- * which then says how much does.
- */
+/** What waits for a yes, and what happened. */
 export default function Home() {
+  return useOrganization().may("manage_access") ? <WhoeverAnswers /> : <Shown />;
+}
+
+const WhoeverAnswers = () => <Shown asked={useList("/access-requests", {})} />;
+
+/** What waits stands under the title, which then says how much does. */
+const Shown = ({ asked }: { asked?: ReadList<AccessRequest> }) => {
   const organization = useOrganization();
   const log = useList("/audit-log", {}, {}, PAGE);
   const { open } = useOpen();
@@ -33,6 +38,10 @@ export default function Home() {
   const { load } = log;
   // Once something is open beside it, what happened is the list that it was chosen from.
   const list = open !== undefined;
+  const waits =
+    asked?.load.state === "ready" ? othersOf(asked.load.value, organization.caller.id).length : 0;
+  const happened =
+    load.state === "ready" ? titleOf(load.value, log.more !== undefined) : words.plain;
   return (
     <Page
       title={words.title}
@@ -45,7 +54,10 @@ export default function Home() {
         )
       }
     >
-      <h1>{load.state === "ready" ? titleOf(load.value, log.more !== undefined) : words.plain}</h1>
+      <h1 aria-live="polite">
+        {waits > 0 ? words.waiting(waits, asked?.more !== undefined) : happened}
+      </h1>
+      {asked !== undefined && <Asked of={asked} />}
       {list ? (
         <div className="home-list">
           <Happened of={log} />
@@ -76,4 +88,4 @@ export default function Home() {
       )}
     </Page>
   );
-}
+};
