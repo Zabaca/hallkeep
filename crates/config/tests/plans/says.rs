@@ -1142,6 +1142,8 @@ fn many_people_are_counted() {
     for number in 0..50 {
         let person = PersonThere {
             name: format!("P{number}"),
+            given_name: None,
+            family_name: None,
             address: format!("p{number}@example.com"),
             roles: BTreeSet::new(),
             came_back: None,
@@ -1362,4 +1364,67 @@ fn an_app_outlasts_signing_out_only_with_refresh_tokens() {
     let off = format!("{}\nenabled = false", app((true, true)));
     let said = plan(&nothing(), &wanted(&off)).tells.outlasting;
     assert_eq!(said.len(), 1);
+}
+
+/// A file says somebody's first and last name, takes them away with empty text and leaves them when it
+/// does not say them. It says nothing else of anybody.
+#[test]
+fn a_file_says_first_and_last_names() {
+    let both = "[people.\"bo@example.com\"]\ngiven_name = \"Bo\"\nfamily_name = \"de la Cruz\"";
+    let tells = plan(&nothing(), &wanted(both)).tells;
+    assert_eq!(
+        lines(&tells.changes),
+        [
+            "Change Person people.bo@example.com, given_name \"\" to \"Bo\", family_name \"\" to \"de la Cruz\""
+        ]
+    );
+    assert!(!tells.takes_away && !tells.needs_owner);
+    let is = applied(&nothing(), both);
+    assert!(plan(&is, &wanted(both)).tells.changes.is_empty());
+    // The one that it does not say stays.
+    let one = "[people.\"BO@example.com\"]\ngiven_name = \"\"";
+    let after = applied(&is, one);
+    let bo = &after.people[&person_id("bo")];
+    assert_eq!(
+        (bo.given_name.as_deref(), bo.family_name.as_deref()),
+        (None, Some("de la Cruz"))
+    );
+    // Neither leaving the person out nor their section empties anything.
+    for text in ["", "[people.\"bo@example.com\"]"] {
+        let planned = plan(&is, &removing(text));
+        assert!(
+            planned.tells.changes.is_empty() && planned.steps.is_empty(),
+            "{text}"
+        );
+    }
+    // An owner's is for an owner.
+    let ada = format!("[people.{}]\ngiven_name = \"Ada\"", person_id("ada"));
+    assert!(plan(&nothing(), &wanted(&ada)).tells.needs_owner);
+}
+
+/// Refusal: a file makes nobody, names each person once and changes no name that Hallkeep shows.
+#[test]
+fn a_file_makes_nobody_and_names_each_once() {
+    let text = "[people.\"zoe@example.com\"]\ngiven_name = \"Zoe\"";
+    let (_, at, why) = fault(text);
+    assert_eq!(at, "people.zoe@example.com");
+    assert!(matches!(why, Misfit::NobodyHere(_)), "{why:?}");
+    let twice = format!(
+        "[people.\"bo@example.com\"]\ngiven_name = \"Bo\"\n[people.{}]\ngiven_name = \"Robert\"",
+        person_id("bo")
+    );
+    let (line, _, why) = fault(&twice);
+    assert_eq!(
+        (line, matches!(why, Misfit::PersonTwice(_))),
+        (3, true),
+        "{why:?}"
+    );
+    for setting in ["name", "address", "roles"] {
+        let text = format!("[people.\"bo@example.com\"]\n{setting} = \"x\"");
+        let faults = try_wanted(&text).unwrap_err();
+        assert_eq!(faults.first[0].code, hallkeep_config::Code::SettingUnknown);
+    }
+    // What cannot be seen is no name.
+    let hidden = "[people.\"bo@example.com\"]\ngiven_name = \"\\u200B\"";
+    assert!(try_wanted(hidden).is_err());
 }

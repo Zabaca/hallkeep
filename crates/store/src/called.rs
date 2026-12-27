@@ -2,7 +2,7 @@
 //! `hallkeep_core::title` held new ones to its rule can have marks in it that nobody sees, or that turn the
 //! direction of writing. It is read without them, here, so that nothing above this crate has to think of it.
 
-use hallkeep_core::{as_seen, has_marks, title_shown};
+use hallkeep_core::{as_seen, has_marks, name_part_shown, title_shown};
 use serde::Deserialize;
 use serde_json::Value;
 use sqlx::error::BoxDynError;
@@ -52,6 +52,12 @@ pub(crate) fn name_in(row: &PgRow, column: &str) -> Result<String, sqlx::Error> 
 pub(crate) fn if_name_in(row: &PgRow, column: &str) -> Result<Option<String>, sqlx::Error> {
     let name: Option<Called> = row.try_get(column)?;
     Ok(name.map(|Called(name)| name))
+}
+
+/// A first or a last name: none where there is none, and never `(no name)` in its place.
+pub(crate) fn name_part_in(row: &PgRow, column: &str) -> Result<Option<String>, sqlx::Error> {
+    let stored: Option<&str> = row.try_get(column)?;
+    Ok(name_part_shown(stored))
 }
 
 /// What was written down when something happened, with the names of then in it.

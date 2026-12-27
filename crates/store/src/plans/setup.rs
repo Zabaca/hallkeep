@@ -15,14 +15,14 @@ use uuid::Uuid;
 use super::broken;
 use crate::access::role;
 use crate::apps::{read_app, read_here};
-use crate::called::{if_name_in, name_in};
+use crate::called::{if_name_in, name_in, name_part_in};
 use crate::error::Result;
 use crate::organization::known_by_id;
 use crate::scope::{InOrganization, Tx};
 
 /// The people whose membership has not ended.
-const PEOPLE: &str = "SELECT m.id, m.name::text, m.address::text, m.last_ended_at,
-        coalesce(h.roles, '{}') AS roles
+const PEOPLE: &str = "SELECT m.id, m.name::text, m.given_name::text, m.family_name::text,
+        m.address::text, m.last_ended_at, coalesce(h.roles, '{}') AS roles
     FROM memberships m LEFT JOIN (
         SELECT h.membership_id, array_agg(r.key::text) AS roles
         FROM membership_roles h
@@ -225,6 +225,8 @@ fn person(row: &PgRow) -> Result<(MembershipId, PersonThere)> {
     let roles: Vec<String> = row.try_get("roles")?;
     let person = PersonThere {
         name: name_in(row, "name")?,
+        given_name: name_part_in(row, "given_name")?,
+        family_name: name_part_in(row, "family_name")?,
         address: row.try_get("address")?,
         roles: roles
             .iter()

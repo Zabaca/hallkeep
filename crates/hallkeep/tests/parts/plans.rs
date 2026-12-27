@@ -431,7 +431,8 @@ async fn whoever_came_back_is_made_no_owner_by_a_file() {
         shown: all.clone(),
         mine: all,
     };
-    let joined = store.join(link, &by, &keeps, None, now).await;
+    let none = hallkeep_core::NameParts::default();
+    let joined = store.join(link, &by, &keeps, None, &none, now).await;
     assert_eq!(joined, Ok(hallkeep_core::Accepted::Joined));
     // Whoever gives the role by hand sees that it was the admin who wrote name and address.
     let shown = api.get(&person, &owner).await.good();

@@ -574,6 +574,10 @@ impl<'a> Work<'a> {
                     .await?;
             }
             Step::GiveRole(person, role) => tx.give_role(self.judged, by, person, role).await?,
+            Step::ChangePerson(person, change) => {
+                tx.change_name_parts(self.judged, by, person, &change)
+                    .await?;
+            }
             // What is new, which `adding` makes, and what takes something away, which `taking` does.
             Step::AddGroup(..)
             | Step::AddApp(..)

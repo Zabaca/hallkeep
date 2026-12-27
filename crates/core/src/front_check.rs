@@ -322,6 +322,8 @@ mod tests {
             profile: Profile {
                 subject: None,
                 name: "Robin".to_owned(),
+                given_name: None,
+                family_name: None,
                 address: None,
             },
         };

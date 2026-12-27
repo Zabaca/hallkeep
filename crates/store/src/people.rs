@@ -3,10 +3,10 @@
 use std::collections::BTreeSet;
 
 use hallkeep_core::{
-    Acting, Actor, ByName, Event, GroupId, Invitation, InvitationId, LINK_LASTS, Member,
-    MemberChanged, MemberFilter, MemberKnown, MembershipId, Mention, Named, NewLink,
-    OrganizationId, Page, Permission, PersonId, RecoveryUnderWay, Role, Sorted, Thing, Through,
-    Whoami, Words, plain_part,
+    Acting, Actor, AppId, ByName, Event, GroupId, Invitation, InvitationId, LINK_LASTS, Lacking,
+    MOST_LACKING_NAMED, Member, MemberChanged, MemberFilter, MemberKnown, MembershipId, Mention,
+    Named, NewLink, OrganizationId, Page, Permission, PersonId, RecoveryUnderWay, Role, Sorted,
+    Thing, Through, Whoami, Words, plain_part,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::Store;
 use crate::access::role;
-use crate::called::{Called, name_in};
+use crate::called::{Called, name_in, name_part_in};
 use crate::error::{Error, Result, Taken};
 use crate::invitations::To;
 use crate::keys::made_by;
@@ -78,6 +78,7 @@ macro_rules! select_members {
     ($($rest:expr),*) => {
         concat!(
             "SELECT m.id, m.name_key, m.address_key, m.name::text, m.address::text, m.external_id, m.version, m.created_at,
+                m.given_name::text, m.family_name::text,
                 m.ended_at, m.changed_at, m.changed_by_membership AS made_by_membership,
                 m.changed_by_agent AS made_by_agent,
                 coalesce(
@@ -113,6 +114,8 @@ fn read(row: &PgRow) -> Result<Member> {
     Ok(Member {
         id: MembershipId::from_uuid(row.try_get("id")?),
         name: name_in(row, "name")?,
+        given_name: name_part_in(row, "given_name")?,
+        family_name: name_part_in(row, "family_name")?,
         address: row.try_get("address")?,
         external_id: row.try_get("external_id")?,
         version: row.try_get("version")?,
@@ -601,6 +604,44 @@ impl Tx<InOrganization> {
             started_at,
             by: made_by(&row)?,
             until: started_at + LINK_LASTS,
+        }))
+    }
+
+    /// Those here who were given access to the app, and lack a first or a last name that it needs. Nobody of
+    /// another organization is among them or counted.
+    pub(crate) async fn lacking_names(&mut self, app: AppId) -> Result<Option<Lacking>> {
+        let rows = sqlx::query(
+            "SELECT m.id, m.name::text, count(*) OVER () AS total FROM memberships m
+            WHERE m.organization_id = $1 AND m.ended_at IS NULL
+                AND (m.given_name IS NULL OR m.family_name IS NULL)
+                AND EXISTS (SELECT FROM apps p WHERE p.id = $2 AND p.needs_full_name)
+                AND m.id IN (
+                    SELECT a.membership_id FROM access a
+                        WHERE a.organization_id = $1 AND a.app_id = $2
+                    UNION ALL
+                    SELECT i.membership_id FROM access a JOIN group_members i
+                            ON i.organization_id = a.organization_id AND i.group_id = a.group_id
+                        WHERE a.organization_id = $1 AND a.app_id = $2)
+            ORDER BY m.name_key, m.address_key, m.id LIMIT $3",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .bind(i64::try_from(MOST_LACKING_NAMED).unwrap_or(i64::MAX))
+        .fetch_all(self.connection())
+        .await?;
+        let Some(one) = rows.first() else {
+            return Ok(None);
+        };
+        let total: i64 = one.try_get("total")?;
+        let named = |row: &PgRow| {
+            Ok(Named {
+                id: MembershipId::from_uuid(row.try_get("id")?),
+                name: name_in(row, "name")?,
+            })
+        };
+        Ok(Some(Lacking {
+            total: u64::try_from(total).unwrap_or(0),
+            first: rows.iter().map(named).collect::<Result<_>>()?,
         }))
     }
 

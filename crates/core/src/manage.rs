@@ -90,9 +90,12 @@ pub struct Whoami {
 pub struct Member {
     pub id: MembershipId,
     pub name: String,
+    /// For apps that ask for a first and a last name apart. Nobody splits them off the name.
+    pub given_name: Option<String>,
+    pub family_name: Option<String>,
     pub address: String,
     pub external_id: Option<String>,
-    /// Counts the changes of the name and the address.
+    /// Counts the changes of the names and the address.
     pub version: i64,
     /// Inside Hallkeep.
     pub roles: BTreeSet<Role>,
@@ -152,8 +155,22 @@ pub struct App {
     pub created_at: OffsetDateTime,
     /// Where the page with a person's apps leads. Without one the app is not on it.
     pub launch_address: Option<String>,
+    /// Whether it cannot do without a first and a last name. Nobody is kept out by it: see [`Lacking`].
+    pub needs_full_name: bool,
     pub oidc: OidcConnection,
 }
+
+/// Those of one organization who have access to an app that needs a first and a last name, and lack one of
+/// them or both. Those of other organizations that the app is open to are theirs to know.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lacking {
+    pub total: u64,
+    /// The first of them by name, at most [`MOST_LACKING_NAMED`].
+    pub first: Vec<Named<MembershipId>>,
+}
+
+/// How many of those who lack a name are named.
+pub const MOST_LACKING_NAMED: usize = 20;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OidcConnection {
@@ -192,6 +209,7 @@ pub struct NewApp {
     pub offline_access: bool,
     pub outlasts_sign_out: bool,
     pub tell_sign_out_address: Option<String>,
+    pub needs_full_name: bool,
 }
 
 /// What to change of an app. What is None stays as it is, and `Some(None)` takes an address away.
@@ -209,6 +227,7 @@ pub struct AppChange {
     pub offline_access: Option<bool>,
     pub outlasts_sign_out: Option<bool>,
     pub tell_sign_out_address: Option<Option<String>>,
+    pub needs_full_name: Option<bool>,
 }
 
 impl App {
@@ -220,6 +239,8 @@ impl App {
         set.text("name", &mut becomes.name, &change.name);
         set.text("title", &mut becomes.title, &change.title);
         set.switch("enabled", &mut becomes.enabled, change.enabled);
+        let needs = &mut becomes.needs_full_name;
+        set.switch("needs_full_name", needs, change.needs_full_name);
         let address = &mut becomes.launch_address;
         set.maybe("launch_address", address, &change.launch_address);
         let oidc = &mut becomes.oidc;
@@ -570,6 +591,14 @@ pub trait Management: Storage<Error: Into<Failure>> {
         id: MembershipId,
     ) -> impl Future<Output = Result<Member, Self::Error>> + Send;
 
+    /// Those of the organization who have access to an app of its own, or to one that is open to it, and
+    /// lack a first or a last name that the app needs. None when it needs none, or nobody lacks one.
+    fn lacking_names(
+        &self,
+        by: &Acting,
+        app: AppId,
+    ) -> impl Future<Output = Result<Option<Lacking>, Self::Error>> + Send;
+
     /// What is known of a person beside that, as far as whoever asks may do something about it.
     fn person_known(
         &self,
@@ -754,6 +783,7 @@ mod tests {
             grants: 0,
             created_at: OffsetDateTime::UNIX_EPOCH,
             launch_address: None,
+            needs_full_name: false,
             oidc: OidcConnection {
                 client_id: "wiki".to_owned(),
                 public: false,
@@ -787,6 +817,7 @@ mod tests {
             offline_access: Some(false),
             outlasts_sign_out: Some(false),
             tell_sign_out_address: Some(app.oidc.tell_sign_out_address.clone()),
+            needs_full_name: Some(false),
         };
         assert_eq!(app.changed(&same), (app.clone(), vec![]));
 
@@ -804,11 +835,13 @@ mod tests {
             offline_access: Some(true),
             outlasts_sign_out: Some(true),
             tell_sign_out_address: Some(None),
+            needs_full_name: Some(true),
         });
         let expected = App {
             name: "notes".to_owned(),
             title: "Notes".to_owned(),
             enabled: false,
+            needs_full_name: true,
             launch_address: Some("https://b.example.com/".to_owned()),
             oidc: OidcConnection {
                 pkce_required: false,
@@ -834,6 +867,7 @@ mod tests {
                 "name: wiki -> notes",
                 "title: Wiki -> Notes",
                 "enabled: true -> false",
+                "needs_full_name: false -> true",
                 "launch_address:  -> https://b.example.com/",
                 "oidc.pkce_required: true -> false",
                 "oidc.redirect_addresses: https://a.example.com -> https://b.example.com https://c.example.com",

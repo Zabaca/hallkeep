@@ -228,6 +228,10 @@ pub struct Profile {
     pub subject: Option<Uuid>,
     /// As the organization calls them that they came through.
     pub name: String,
+    /// Their first and last name as that organization has them, and none of another. None where it has
+    /// none: there is no empty one.
+    pub given_name: Option<String>,
+    pub family_name: Option<String>,
     /// The one that this organization shows, when they have shown it to be theirs. Otherwise the first
     /// that they have, and never one that only an organization wrote.
     pub address: Option<String>,
