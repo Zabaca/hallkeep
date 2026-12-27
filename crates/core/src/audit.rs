@@ -8,7 +8,8 @@ use uuid::Uuid;
 
 use crate::{
     AgentId, AppId, ApprovalId, AskedAt, EntryId, GroupId, Holder, InvitationId, KeyId,
-    MembershipId, Mention, OrganizationId, PlanId, Proven, Reason, Role, SignInRefusal, SignedInBy,
+    MembershipId, Mention, OrganizationId, PlanId, Proven, Reason, Role, SamlKeyId, SignInRefusal,
+    SignedInBy,
 };
 
 /// Who did something.
@@ -491,6 +492,32 @@ pub enum Event {
         member: Named<MembershipId>,
         app: Mention<AppId>,
     },
+
+    // 32b
+    /// The first signs at once, and every other one waits beside the one that does.
+    SamlKeyAdded {
+        key: SamlKeyId,
+    },
+    /// From then on it signed every answer, and the one before did no more.
+    ///
+    /// It says which certificate, since a yes is for that one alone: there can be another next key by the time
+    /// somebody answers, and the one that was next can be the one before.
+    SamlKeyActivated {
+        key: SamlKeyId,
+        /// SHA-256 over the certificate, as most programs show it.
+        fingerprint: String,
+        /// The last second that the certificate counts.
+        #[serde(with = "time::serde::rfc3339")]
+        expires_at: OffsetDateTime,
+        /// It signed before, so this is the way back.
+        back: bool,
+        /// Until then it stood beside the one that signed, since this moment.
+        #[serde(with = "time::serde::rfc3339")]
+        since: OffsetDateTime,
+    },
+    SamlKeyEnded {
+        key: SamlKeyId,
+    },
 }
 
 /// What an app was told of somebody's address, as far as the log says it.
@@ -632,6 +659,9 @@ impl Event {
             | Self::HostFreed { .. }
             // 17
             | Self::AgentEnded { .. }
+            // 32b. The one before signs no more.
+            | Self::SamlKeyActivated { .. }
+            | Self::SamlKeyEnded { .. }
             // 12
             | Self::RecoveryStopped { .. } => true,
             Self::SessionStarted { .. }
@@ -683,7 +713,9 @@ impl Event {
             | Self::ApprovalAsked { .. }
             // 25b. Nobody had anything yet.
             | Self::AccessAsked { .. }
-            | Self::AccessDeclined { .. } => false,
+            | Self::AccessDeclined { .. }
+            // 32b
+            | Self::SamlKeyAdded { .. } => false,
         }
     }
 
@@ -773,6 +805,10 @@ impl Event {
         // 25b
         "access_asked",
         "access_declined",
+        // 32b
+        "saml_key_added",
+        "saml_key_activated",
+        "saml_key_ended",
     ];
 }
 
@@ -798,6 +834,7 @@ mod tests {
             name: "wiki".to_owned(),
             title: "Wiki".to_owned(),
         };
+        let saml = SamlKeyId::from_uuid(id);
         let robin = json!({ "id": id, "name": "Robin" });
         let wiki = json!({ "id": id, "name": "wiki", "title": "Wiki" });
         let refused = |reason| Event::AppRefused {
@@ -1405,6 +1442,29 @@ mod tests {
                 },
                 json!({ "kind": "access_declined", "member": robin, "app": wiki }),
             ),
+            // 32b
+            (
+                Event::SamlKeyAdded { key: saml },
+                json!({ "kind": "saml_key_added", "key": id }),
+            ),
+            (
+                Event::SamlKeyActivated {
+                    key: saml,
+                    fingerprint: "AB:CD".to_owned(),
+                    expires_at: datetime!(2032-01-09 12:00 UTC),
+                    back: true,
+                    since: datetime!(2027-01-10 12:00 UTC),
+                },
+                json!({
+                    "kind": "saml_key_activated", "key": id, "fingerprint": "AB:CD",
+                    "expires_at": "2032-01-09T12:00:00Z", "back": true,
+                    "since": "2027-01-10T12:00:00Z",
+                }),
+            ),
+            (
+                Event::SamlKeyEnded { key: saml },
+                json!({ "kind": "saml_key_ended", "key": id }),
+            ),
         ] {
             assert_eq!(serde_json::to_value(&event).unwrap(), stored);
             kinds.push(stored["kind"].as_str().unwrap().to_owned());
@@ -1538,6 +1598,12 @@ mod tests {
                 json!({ "approval": id, "approved": false }),
             ),
             ("agent_ended", json!({ "agent": named })),
+            (
+                "saml_key_activated",
+                json!({ "key": id, "fingerprint": "AB:CD", "expires_at": "2032-01-09T12:00:00Z",
+                    "back": false, "since": "2027-01-10T12:00:00Z" }),
+            ),
+            ("saml_key_ended", json!({ "key": id })),
         ] {
             assert!(ends(kind, told), "{kind}");
         }

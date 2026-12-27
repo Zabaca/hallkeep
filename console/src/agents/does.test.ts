@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { doing, endsSoon, lessened, mostOf } from "./does.ts";
+import { doing, endsSoon, lessened, mostOf, sameReach } from "./does.ts";
 
 const key = (id: string, does: "auditor" | "admin" | null, apps: [] | null = null) => ({
   id,
@@ -43,4 +43,15 @@ describe("a key that ends soon", () => {
   ])("%s: %p", (at, soon) => {
     expect(endsSoon(at, now)).toBe(soon);
   });
+});
+
+test("a key takes the place of one that was made to do the same, and no other", () => {
+  const app = (id: string) => ({ id, name: id, title: id });
+  const admin = { role: "admin" as const, read_only: false, apps: null };
+  expect(sameReach(admin, admin)).toBe(true);
+  expect(sameReach(admin, { ...admin, apps: [app("a")] })).toBe(false);
+  expect(sameReach(admin, { ...admin, read_only: true })).toBe(false);
+  expect(
+    sameReach({ ...admin, apps: [app("a"), app("b")] }, { ...admin, apps: [app("b"), app("a")] }),
+  ).toBe(true);
 });

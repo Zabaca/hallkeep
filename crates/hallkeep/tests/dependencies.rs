@@ -19,6 +19,10 @@ const MAY_USE: &[(&str, &[&str])] = &[
     ("hallkeep-mcp", &["hallkeep-core", "hallkeep-keys"]),
     ("hallkeep-outside", &["hallkeep-core", "hallkeep-keys"]),
     ("hallkeep-saml", &["hallkeep-core"]),
+    (
+        "hallkeep-saml-sign-in",
+        &["hallkeep-core", "hallkeep-keys", "hallkeep-saml"],
+    ),
     ("hallkeep-config", &["hallkeep-core"]),
     (
         "hallkeep-api",
@@ -42,6 +46,7 @@ const MAY_USE: &[(&str, &[&str])] = &[
             "hallkeep-mcp",
             "hallkeep-oidc",
             "hallkeep-outside",
+            "hallkeep-saml-sign-in",
             "hallkeep-signin",
             "hallkeep-store",
         ],

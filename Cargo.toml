@@ -23,6 +23,7 @@ hallkeep-mcp = { path = "crates/mcp" }
 hallkeep-oidc = { path = "crates/oidc" }
 hallkeep-outside = { path = "crates/outside" }
 hallkeep-saml = { path = "crates/saml" }
+hallkeep-saml-sign-in = { path = "crates/saml-sign-in" }
 hallkeep-signin = { path = "crates/signin" }
 hallkeep-store = { path = "crates/store" }
 
