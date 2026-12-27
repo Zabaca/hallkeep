@@ -1944,3 +1944,56 @@ async fn a_file_waits_as_a_whole_and_the_page_shows_all_of_it() {
     let list = browser.get("/approvals").await;
     assert!(list.body.contains("Nothing waits for you"), "{}", list.body);
 }
+
+/// The command sets, shows and takes away a first and a last name, and says of an app that needs them who
+/// here has none.
+#[tokio::test]
+async fn first_and_last_names_are_set_and_taken_away_with_the_command() {
+    let server = Server::start().await;
+    server.set_up().await;
+    let owner = Someone::with(&server.base, &owner_key(&server).await);
+    let people = owner.types("person list --json").json();
+    let id = people["items"][0]["id"].as_str().unwrap().to_owned();
+    owner
+        .types("app add crm --redirect https://crm.example.com/back --needs-full-name")
+        .good();
+    let given = owner.types(&format!("access grant --app crm --person {id}"));
+    let said = given.good();
+    assert!(said.contains("1 person in this organization"), "{said}");
+    assert!(said.contains("hallkeep person change ID"), "{said}");
+    let shown = owner.types(&format!("person show {id}")).good();
+    let row = |shown: &str, name: &str| {
+        let line = shown
+            .lines()
+            .find_map(|line| line.trim_start().strip_prefix(name));
+        line.unwrap_or_else(|| panic!("{shown}")).trim().to_owned()
+    };
+    assert_eq!(row(&shown, "First name"), "none");
+    assert_eq!(row(&shown, "Last name"), "none");
+
+    let change = format!("person change {id}");
+    owner
+        .types_words(&[
+            "person", "change", &id, "--given-name", "Robin", "--family-name", "de la Cruz",
+        ])
+        .good();
+    let shown = owner.types(&format!("person show {id}")).good();
+    assert_eq!(row(&shown, "First name"), "Robin");
+    assert_eq!(row(&shown, "Last name"), "de la Cruz");
+    let app = owner.types("app show crm").good();
+    assert!(!app.contains("in this organization"), "{app}");
+
+    // Empty takes one away, and one of the two is not enough.
+    owner
+        .types_words(&["person", "change", &id, "--family-name", ""])
+        .good();
+    let person = owner.types(&format!("person show {id} --json")).json();
+    assert_eq!(person["given_name"], "Robin");
+    assert_eq!(person["family_name"], Value::Null);
+    let app = owner.types("app show crm").good();
+    assert!(app.contains("1 person in this organization"), "{app}");
+    owner.types("app change crm --needs-full-name false").good();
+    let app = owner.types("app show crm").good();
+    assert!(!app.contains("in this organization"), "{app}");
+    owner.types(&change).bad(2, "nothing_to_change");
+}
