@@ -139,34 +139,41 @@ export default function Group({ id }: { id: string }) {
 
           <GroupSettings group={it} read={group} />
 
-          {may && count !== undefined && access.load.state === "ready" && (
-            <div className="buttons">
-              <Confirm
-                trigger={words.remove.trigger}
-                title={words.remove.title(it.title)}
-                lost={[
-                  words.remove.group,
-                  ...(count === 0
-                    ? []
-                    : [words.remove.members(people.slice(0, NAMED).map(named), count)]),
-                  ...(count === 0 || apps.length === 0 ? [] : [words.remove.apps(apps.join(", "))]),
-                  ...(coming.length === 0 ? [] : [words.remove.invitations(coming.length)]),
-                  ...(invitations.load.state === "failed" ? [words.remove.unread] : []),
-                ]}
-                yes={{
-                  label: words.remove.yes(it.title),
-                  busyLabel: words.remove.busy,
-                  action: async () => {
-                    await api.remove("/groups/{group}", { group: id });
-                    inLists("/groups", (all) => all.filter((one) => one.id !== id));
-                    close();
-                    readAgain();
-                  },
-                }}
-                no={words.remove.no(it.title)}
-              />
-            </div>
-          )}
+          {may &&
+            count !== undefined &&
+            access.load.state === "ready" &&
+            // Not before the invitations are read: the question would leave them out.
+            invitations.load.state !== "loading" && (
+              <div className="buttons">
+                <Confirm
+                  trigger={words.remove.trigger}
+                  title={words.remove.title(it.title)}
+                  lost={[
+                    words.remove.group,
+                    ...(count === 0
+                      ? []
+                      : [words.remove.members(people.slice(0, NAMED).map(named), count)]),
+                    ...(count === 0 || apps.length === 0
+                      ? []
+                      : [words.remove.apps(apps.join(", "), access.more !== undefined)]),
+                    ...(coming.length === 0 ? [] : [words.remove.invitations(coming.length)]),
+                    ...(invitations.load.state === "failed" ? [words.remove.unread] : []),
+                    ...(invitations.more === undefined ? [] : [words.remove.notAll]),
+                  ]}
+                  yes={{
+                    label: words.remove.yes(it.title),
+                    busyLabel: words.remove.busy,
+                    action: async () => {
+                      await api.remove("/groups/{group}", { group: id });
+                      inLists("/groups", (all) => all.filter((one) => one.id !== id));
+                      close();
+                      readAgain();
+                    },
+                  }}
+                  no={words.remove.no(it.title)}
+                />
+              </div>
+            )}
         </>
       )}
     </Thing>

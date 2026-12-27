@@ -15,3 +15,14 @@
 ## Done when
 
 `scripts/check` passes, and `decide_access` on the large database takes no longer than twice what it takes on an empty one.
+
+## 40a. The large database, ahead of the rest (2026-12-27)
+
+Alone, since it needs nothing of stage 4. **Owns:** `scripts/large` (or a better name), `docs/numbers.md` or its place in what is there, one migration for indexes (0040), and in `store` only the queries that it shows to be slow.
+
+- A script that makes 100,000 people, 5,000 organizations and 1,000,000 sessions, with a log to match, in a few minutes and always the same. Uneven, as life is: one organization with 40,000 people, one person in 300 organizations, one app open to 2,000 organizations, a log of which one organization has a third.
+- The ten most used queries (a sign-in in each way, `decide_access`, the front check, a refresh, the first page, the lists of people, apps and log, a search by name, the sweeps), each with its plan and its time on the large and on an empty database, with cold and with old statistics. `decide_access` no more than twice the empty one.
+- Every place that lists, counts or searches people: what it does with 100,000. A whole list read into memory is a finding.
+- Where a number is bad, mend it when it is an index or a query of a few lines. A larger change is a finding for the lead.
+- In a container of its own with a limit on memory; never the shared test database.
+- One night a week in CI it is made again and the ten times are compared, if that can be done without red from machines of different speed: compare rows read and plans, not milliseconds.

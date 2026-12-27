@@ -22,9 +22,13 @@ export const Confirm = ({
   tone = "danger",
   title,
   lost,
+  note,
   yes,
   no,
+  waits = false,
 }: {
+  /** What goes on all the same, when someone could think that it goes too. */
+  note?: string | undefined;
   trigger: string;
   tone?: Tone;
   /** "Remove Grafana?" */
@@ -34,6 +38,8 @@ export const Confirm = ({
   yes: Act;
   /** The way out, saying what stays: "Keep Grafana". */
   no: string;
+  /** While what goes is still being read: the yes waits for it, or it would be given blind. */
+  waits?: boolean;
 }) => {
   const [open, setOpen] = useState(false);
   const { busy, problem, run, clear } = useAction();
@@ -57,11 +63,13 @@ export const Confirm = ({
                 <li key={item}>{item}</li>
               ))}
             </ul>
+            {note !== undefined && <p>{note}</p>}
             {problem !== undefined && <ProblemView problem={problem} />}
             <div className="buttons">
               <Button
                 tone="danger"
                 busy={busy}
+                aria-disabled={waits}
                 busyLabel={yes.busyLabel}
                 onClick={async () => {
                   if (await run(yes.action)) setOpen(false);

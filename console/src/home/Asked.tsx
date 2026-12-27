@@ -66,11 +66,18 @@ const One = ({
   const { caller } = useOrganization();
   const [saysNo, setSaysNo] = useState(false);
   const rules = useRead("/rules", {});
-  // What somebody has set up is not told to the console, so it is said of whoever has not.
-  const asksMore =
-    rules.load.state === "ready" &&
-    rules.load.value.second_step &&
-    rules.load.value.methods.some((way) => way === "password" || way === "email_code");
+  // What somebody has set up is not told to the console, so it is said of whoever has not. Before
+  // the yes, and after it.
+  const second = () => {
+    if (rules.load.state === "loading") return { ahead: words.secondReading };
+    if (rules.load.state === "failed") {
+      return { ahead: words.secondUnread, after: words.secondUnread };
+    }
+    const { second_step, methods } = rules.load.value;
+    const typed = methods.some((way) => way === "password" || way === "email_code");
+    return second_step && typed ? { ahead: words.secondAhead, after: words.secondStep } : {};
+  };
+  const { ahead, after } = second();
   const { person, app } = of;
   // The address goes with it: once it is answered, nothing else says which of two it was.
   const who = `${person.name} (${person.address})`;
@@ -86,6 +93,7 @@ const One = ({
   };
   return (
     <Request
+      coming={rules.load.state === "loading"}
       ask={{
         id: of.id,
         sentence: (
@@ -96,6 +104,8 @@ const One = ({
         ),
         doubts: doubtsAbout(person),
         consequence: of.why === null ? undefined : words.wrote(of.why),
+        also: ahead,
+        waits: rules.load.state === "loading",
         choice: {
           yes: {
             label: words.yes,
@@ -103,7 +113,7 @@ const One = ({
             action: async () => {
               await api.post("/access-requests/{request}/accept", params, {});
               const opens = words.opens(who, app.title);
-              answered("yes", asksMore ? `${opens} ${words.secondStep}` : opens);
+              answered("yes", after === undefined ? opens : `${opens} ${after}`);
             },
           },
           no: { label: words.no, busyLabel: words.sayingNo, action: () => setSaysNo(true) },

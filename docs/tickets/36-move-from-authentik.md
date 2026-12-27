@@ -30,3 +30,12 @@ A real authentik in a container with 200 people, nested groups, 12 apps and the 
 - What comes out can be shown as the files of 16, whose plan is looked at like any other.
 - Who can open what is asked of authentik itself for every pair and kept beside it, so that 36 can hold Hallkeep's answer against it.
 - Its database is not read here. The token is in no error, log or `Debug`.
+
+**The shape of 36a, approved 2026-12-27 (PR 113).** authentik agrees with our table on all 2,400 pairs of 200 people and 12 apps. What it showed, and what holds from it:
+
+- A token that may see one binding gets a list of one and no word about the rest, so every other app would look open to all. Such a token is refused, with the rights it needs.
+- Our answer is never more than what authentik lets through, and authentik's own `check_access` is more than that: it says yes for somebody disabled, and for an app whose flow turns everybody away.
+- An app open to a group or to a policy in code comes out for nobody; the group is named as one that surely could.
+- A sign-in flow that can turn people away closes the apps behind it. It is named once, and whoever imports can say yes to that one flow by name; there is no general way to pass over it. An agent's yes waits for a person.
+- Access goes to the groups below, and nobody is put into the groups above. The report says it.
+- What cannot be read for certain comes out for nobody, with its cause.

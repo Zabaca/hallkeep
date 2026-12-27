@@ -8,6 +8,9 @@ export const words = {
   /** What is also lost by people whom this page cannot count. */
   others: (n: number) =>
     `People of ${others(n)} use it too, and lose the same. How many is not told here.`,
+  reading: (app: string) => `Hallkeep is still reading who can sign in to ${app}.`,
+  unread: (app: string) =>
+    `Hallkeep could not read who can sign in to ${app}: how many lose it is not known.`,
   secret: {
     label: "Client secret",
     name: "client secret",

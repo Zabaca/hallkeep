@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import type { Got } from "../api/client.ts";
 import { useOrganization } from "../api/organization.ts";
 import { type Read, readAgain } from "../api/read.ts";
@@ -48,6 +48,8 @@ export interface MadeSecret {
   value: string | null;
   another: () => Promise<void>;
   done: () => void;
+  /** What is needed along with it, and shown only as long as it is. */
+  beside?: ReactNode;
 }
 
 const useDraft = (name: string) => {
@@ -184,6 +186,8 @@ export const useAdding = <T extends Fields, Made>({
      * place by itself, or two would work.
      */
     another: (made: Made) => Promise<Made>;
+    /** What else is needed to use it, such as where to send it. */
+    beside?: (made: Made) => ReactNode;
   };
 }): Saving<T> => {
   const organization = useOrganization();
@@ -249,6 +253,7 @@ export const useAdding = <T extends Fields, Made>({
               if (alive.current) setMade({ it });
             },
             done: () => onMade(made.it),
+            beside: secret.beside?.(made.it),
           },
   };
 };
