@@ -1248,6 +1248,55 @@ mod tests {
             .await;
     }
 
+    /// Whoever had come back before this was written down counts as somebody who did, since a while ago.
+    #[tokio::test]
+    async fn who_came_back_before_it_was_written_down_did_so_at_their_last_change() {
+        let login = TestLogin::create("").await;
+        let database = TestDatabase::create_for(&login).await;
+        let url = database.url_as(&login);
+        migrate_before(23, &url).await;
+        let organization = uuid::Uuid::now_v7();
+        let mut rows = format!(
+            "SET search_path = hallkeep;
+            INSERT INTO organizations (id, name, title) VALUES ('{organization}', 'org', 'Org');"
+        );
+        for (name, then) in [
+            ("stayed", ""),
+            (
+                "left",
+                "UPDATE memberships SET ended_at = '2026-02-01Z' WHERE name = 'left';",
+            ),
+            (
+                "back",
+                "UPDATE memberships SET ended_at = '2026-02-01Z' WHERE name = 'back';
+                UPDATE memberships SET ended_at = NULL, last_ended_at = '2026-02-01Z',
+                    changed_at = '2026-03-01Z' WHERE name = 'back';",
+            ),
+            (
+                "back unchanged",
+                "UPDATE memberships SET ended_at = '2026-02-01Z' WHERE name = 'back unchanged';
+                UPDATE memberships SET ended_at = NULL, last_ended_at = '2026-02-01Z'
+                    WHERE name = 'back unchanged';",
+            ),
+        ] {
+            let person = uuid::Uuid::now_v7();
+            rows += &format!(
+                "INSERT INTO people (id, name) VALUES ('{person}', 'Robin');
+                INSERT INTO memberships (id, organization_id, person_id, name, address)
+                VALUES (gen_random_uuid(), '{organization}', '{person}', '{name}', 'a@example.com');
+                SELECT set_config('hallkeep.organization', '{organization}', false),
+                    set_config('hallkeep.person', '{person}', false); {then}"
+            );
+        }
+        superuser(&database, rows).await;
+        open(&url).await.unwrap();
+        let back =
+            "SELECT string_agg(concat_ws(' ', name, (came_back_at AT TIME ZONE 'UTC')::date),
+            ', ' ORDER BY name) FROM memberships";
+        let expected = "back 2026-03-01, back unchanged 2026-02-01, left, stayed";
+        assert_eq!(database.value(back).await, expected);
+    }
+
     #[test]
     fn a_text_for_a_statement_ends_where_it_should() {
         for (text, quoted) in [
