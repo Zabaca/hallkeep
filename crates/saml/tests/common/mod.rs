@@ -28,9 +28,9 @@ pub const WIKI: &str = "https://wiki.example.com/saml/metadata";
 pub const WIKI_AT: &str = "https://wiki.example.com/saml/acs";
 pub const RSA_SHA256: &str = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256";
 
-pub static KEY: LazyLock<NewKey> = LazyLock::new(|| NewKey::make(NOW).unwrap());
+pub static KEY: LazyLock<NewKey> = LazyLock::new(|| NewKey::make("ours", NOW).unwrap());
 /// The app's own, or anybody else's.
-pub static OTHER: LazyLock<NewKey> = LazyLock::new(|| NewKey::make(NOW).unwrap());
+pub static OTHER: LazyLock<NewKey> = LazyLock::new(|| NewKey::make("other", NOW).unwrap());
 
 pub fn signer() -> Signer {
     signer_of(&KEY)

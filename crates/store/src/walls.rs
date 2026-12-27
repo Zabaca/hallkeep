@@ -75,6 +75,7 @@ recovery_links    |      | su   | su   |      | operator i, find_person s, jobs 
 refresh_tokens    | su   | siu  | su   |      | find_token s, upkeep s
 removed_apps      |      |      |      |      | upkeep sd
 roles             | siud | s    |      |      | operator s
+saml_keys         | siud |      |      |      |
 second_steps      |      | siud | siud |      |
 session_presence  |      | siu  | su   |      |
 session_proofs    |      | sid  | sid  |      |

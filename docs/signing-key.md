@@ -42,3 +42,12 @@ COMMIT;
 Then make a new key ring with `hallkeep key-ring new <file>`, give it to every copy, and start them. Copy it to a safe place that is not the database or its backups.
 
 The audit log says that a new signing key was added. It does not say that the old ones were taken out, so write that down where you keep such things.
+
+## After a backup was restored: the key for SAML
+
+This is for organizations with apps that use SAML. Each organization signs for those with a key of its own, which is in the database too. If it went over to another key after the backup was made, **the key from before signs again**. Neither Hallkeep's pages nor its audit log can know that, since both come from the backup.
+
+- Apps that have only the newer certificate let nobody in.
+- If the key from before was stolen, whoever has it can sign in as anybody at each app that still has its certificate, as if it had never been ended.
+
+So compare the certificate that signs with the one that the apps have. If they are not the same, make another key ready, add its certificate at each app and go over to it. Then end the key from before **again**, at once if it was stolen, and take its certificate out of every app.

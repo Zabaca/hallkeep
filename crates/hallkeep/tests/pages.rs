@@ -818,7 +818,8 @@ async fn a_yes_in_another_organization_is_said_and_leads_there() {
         payroll.id
     );
     server.database.run(give).await;
-    let kept = "SELECT to_jsonb(q)::text FROM asked_access q";
+    // Without when the program told the admins: that may come between two looks.
+    let kept = "SELECT (to_jsonb(q) - 'passed_on_at')::text FROM asked_access q";
     let was = server.database.value(kept).await;
     for _ in 0..2 {
         let page = browser.get(&path).await.body;

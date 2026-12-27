@@ -6,9 +6,12 @@ mod common;
 
 use std::path::Path;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use common::*;
 use hallkeep_saml::{
-    Answer, App, Attribute, NameFormat, NoAnswer, OurMetadata, Refusal, Requests, Signed, WhyNot,
+    Answer, App, Attribute, NameFormat, NewKey, NoAnswer, OurMetadata, Refusal, Requests, Signed,
+    WhyNot,
 };
 use proptest::prelude::*;
 use proptest::strategy::ValueTree;
@@ -235,6 +238,20 @@ fn what_is_signed_is_written_for_others_to_judge() {
         next: Some(&OTHER.certificate),
     };
     write("metadata.xml", &metadata.write().unwrap());
+    // Going over: an app that was given both certificates takes an answer by either.
+    let both = ["one", "two"].map(|id| NewKey::make(id, now).unwrap());
+    for (name, key) in ["one", "two"].into_iter().zip(&both) {
+        let to = app.first_address().unwrap();
+        let mut answer = answer(to, "zoe@example.com");
+        (answer.now, answer.signed_in_at) = (now, now);
+        answer.until = Some(now + time::Duration::hours(8));
+        let signed = answer.sign(&signer_of(key)).unwrap();
+        // With the certificate that signed it inside, which is all a judge has to choose one by.
+        let certificate = STANDARD.encode(key.certificate.der());
+        assert!(signed.document().contains(&certificate));
+        write(&format!("{name}.signed"), signed.document());
+        write(&format!("{name}.pem"), &key.certificate.pem().unwrap());
+    }
     let about = json!({
         "issuer": ISSUER,
         "sign_in": AT,
