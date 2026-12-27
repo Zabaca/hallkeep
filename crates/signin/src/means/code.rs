@@ -3,7 +3,7 @@
 //! Whoever asks for one is answered before anybody has looked whether the address is known. That is
 //! seen where the letter is written, and only there (refusal R13).
 
-use std::fmt::Write as _;
+use std::collections::BTreeSet;
 
 use axum::Extension;
 use axum::extract::rejection::QueryRejection;
@@ -62,14 +62,22 @@ pub struct Address {
     address: String,
 }
 
+/// A code that was right.
+struct Right {
+    used: UsedCode,
+    says_to: Vec<OrganizationId>,
+}
+
 impl<S: Storage> App<S> {
-    /// Makes a code and queues its letter. Gives the code's id.
+    /// Makes a code and queues its letter. Gives the code's id. `says_to` are the organizations that the
+    /// person says the address to, once the digits are right.
     async fn send_code(
         &self,
         here: &Here,
         address: &str,
         purpose: CodeFor,
         person: Option<PersonId>,
+        says_to: &[OrganizationId],
     ) -> Result<Uuid, Problem> {
         let id = Uuid::now_v7();
         let digits = SixDigits::new().map_err(Problem::failed)?;
@@ -79,7 +87,7 @@ impl<S: Storage> App<S> {
             address: address.to_owned(),
             purpose,
             person,
-            sealed: seal_digits(&self.ring, id, &digits).map_err(Problem::failed)?,
+            sealed: seal_digits(&self.ring, id, &digits, says_to).map_err(Problem::failed)?,
         };
         let now = OffsetDateTime::now_utc();
         let job = code_asked(id);
@@ -88,26 +96,30 @@ impl<S: Storage> App<S> {
         Ok(id)
     }
 
-    /// Tries a code that was sent, which counts whether or not it is right. None when it is not.
+    /// Tries a code that was sent, which counts whether or not it is right. It is used only when it was.
     async fn code_is_right(
         &self,
         here: &Here,
         id: Uuid,
         purpose: CodeFor,
         typed: &str,
-    ) -> Result<(Option<TriedCode>, Option<UsedCode>), Problem> {
+    ) -> Result<(Option<TriedCode>, Option<Right>), Problem> {
         let now = OffsetDateTime::now_utc();
         let tried = self.storage.try_code(id, here.browser(), purpose, now);
         let Some(tried) = tried.await.map_err(Problem::stored::<S>)? else {
             return Ok((None, None));
         };
-        let digits = open_digits(&self.ring, id, tried.sealed.clone()).map_err(Problem::failed)?;
-        if !SixDigits::are(typed, digits.expose()) {
+        let opened = open_digits(&self.ring, id, tried.sealed.clone()).map_err(Problem::failed)?;
+        if !SixDigits::are(typed, opened.digits()) {
             return Ok((Some(tried), None));
         }
         // Of two who type it at once, one is right.
         let used = self.storage.use_code(id, now).await;
-        Ok((Some(tried), used.map_err(Problem::stored::<S>)?))
+        let right = used.map_err(Problem::stored::<S>)?.map(|used| Right {
+            used,
+            says_to: opened.says_to(),
+        });
+        Ok((Some(tried), right))
     }
 }
 
@@ -133,7 +145,7 @@ pub async fn asked<S: Storage>(
     let attempt = here.attempt(Try::EmailCodeSent, Some(address.as_bytes()));
     app.may_try(attempt).await?;
     let id = app
-        .send_code(&here, &address, CodeFor::SignIn, None)
+        .send_code(&here, &address, CodeFor::SignIn, None, &[])
         .await?;
     let to = asked.at(&format!("/sign-in/code/{id}"));
     let mut response = Redirect::to(&here.link(&to)).into_response();
@@ -154,7 +166,6 @@ fn page_of(here: &Here, asked: Asked, id: Uuid, wrong: Option<Wrong>) -> CodePag
         send_to: format!("/sign-in/code/{id}"),
         again: Some(and_after(&asked.at("/sign-in/code"), id)),
         asked,
-        named: String::new(),
         wrong,
     }
 }
@@ -175,9 +186,9 @@ pub struct Digits {
     code: String,
 }
 
-/// The organizations that show an address, by the page that they asked for the code on: their ids with commas
+/// The organizations that show an address, by the page that they ask for a code on: their ids with commas
 /// between. Whoever says that it is theirs says it to these, and not to one that wrote it since.
-#[derive(Default, Deserialize)]
+#[derive(Deserialize)]
 pub struct Named {
     #[serde(default)]
     named: String,
@@ -188,14 +199,6 @@ impl Named {
     fn ids(&self) -> impl Iterator<Item = OrganizationId> {
         self.named.split(',').filter_map(|id| id.parse().ok())
     }
-}
-
-#[derive(Deserialize)]
-pub struct ShownDigits {
-    #[serde(default)]
-    code: String,
-    #[serde(flatten)]
-    named: Named,
 }
 
 fn wrong_digits(reference: Option<String>) -> Wrong {
@@ -214,17 +217,17 @@ pub async fn typed<S: Storage>(
     let attempt = here.attempt(Try::EmailCode, Some(id.as_bytes()));
     app.may_try(attempt).await?;
     let tried = app.code_is_right(&here, id, CodeFor::SignIn, &typed.code);
-    let (tried, used) = tried.await?;
+    let (tried, right) = tried.await?;
     // Looked up also when it was wrong, for the log, so that both take as long.
-    let person = match (&used, &tried) {
-        (Some(used), _) => used.whose,
+    let person = match (&right, &tried) {
+        (Some(right), _) => right.used.whose,
         (None, Some(tried)) => {
             let person = app.storage.person_at(&tried.address).await;
             person.map_err(Problem::stored::<S>)?
         }
         (None, None) => None,
     };
-    let Some((person, version)) = person.filter(|_| used.is_some()) else {
+    let Some((person, version)) = person.filter(|_| right.is_some()) else {
         let whose = person.map(|(person, _)| person);
         let reference = app.refused(whose, SignInRefusal::EmailCodeWrong).await?;
         let page = page_of(&here, asked, id, Some(wrong_digits(Some(reference))));
@@ -251,46 +254,43 @@ pub async fn verify<S: Storage>(
     let means = means.map_err(Problem::stored::<S>)?;
     let mut addresses = means.addresses.iter();
     let own = addresses.find(|one| one.id == id && !one.is_verified);
-    let address = &own.ok_or(Problem::from(&GONE))?.address;
-    code_to_show(&app, &here, &full, address, &asked, &named).await
+    let own = own.ok_or(Problem::from(&GONE))?;
+    let says_to: Vec<_> = match asked.through() {
+        Some(one) => vec![one],
+        None => {
+            let shown_by = own.shown_by.iter().map(|one| one.organization);
+            let named: BTreeSet<_> = named.ids().collect();
+            shown_by.filter(|one| named.contains(one)).collect()
+        }
+    };
+    code_to_show(&app, &here, &full, &own.address, &asked, &says_to).await
 }
 
-/// Sends someone a code by which they show that an address is theirs, and leads to where they type it.
+/// Sends someone a code by which they show that an address is theirs and say it to these organizations, and
+/// leads to where they type it.
 pub async fn code_to_show<S: Storage>(
     app: &App<S>,
     here: &Here,
     by: &FullySignedIn,
     address: &str,
     asked: &Asked,
-    named: &Named,
+    says_to: &[OrganizationId],
 ) -> Result<Response, Problem> {
     if !app.sends_mail {
         return Err(Problem::from(&NO_MAIL));
     }
     let attempt = here.attempt(Try::EmailCodeSent, Some(address.as_bytes()));
     app.may_try(attempt).await?;
-    let code = app.send_code(here, address, CodeFor::Verify, Some(by.person()));
-    let mut to = asked.at(&format!("/ways-in/codes/{}", code.await?));
-    let ids: Vec<_> = named.ids().map(|id| id.to_string()).collect();
-    if !ids.is_empty() {
-        let and = if to.contains('?') { '&' } else { '?' };
-        write!(to, "{and}named={}", ids.join(",")).map_err(Problem::failed)?;
-    }
+    let code = app.send_code(here, address, CodeFor::Verify, Some(by.person()), says_to);
+    let to = asked.at(&format!("/ways-in/codes/{}", code.await?));
     Ok(Redirect::to(&here.link(&to)).into_response())
 }
 
-fn verify_page_of(
-    here: &Here,
-    asked: Asked,
-    named: Named,
-    id: Uuid,
-    wrong: Option<Wrong>,
-) -> CodePage {
+fn verify_page_of(here: &Here, asked: Asked, id: Uuid, wrong: Option<Wrong>) -> CodePage {
     CodePage {
         frame: Frame::of(here),
         send_to: format!("/ways-in/codes/{id}"),
         again: None,
-        named: named.named,
         asked,
         wrong,
     }
@@ -301,33 +301,29 @@ pub async fn verify_page<S: Storage>(
     Extension(here): Extension<Here>,
     Part(id): Part<Uuid>,
     asked: Result<Query<Asked>, QueryRejection>,
-    named: Result<Query<Named>, QueryRejection>,
 ) -> Result<Response, Problem> {
-    let named = named.map(|Query(named)| named).unwrap_or_default();
-    let page = verify_page_of(&here, Asked::of(asked), named, id, None);
-    show(&page)
+    show(&verify_page_of(&here, Asked::of(asked), id, None))
 }
 
 pub async fn verified<S: Storage>(
     State(app): State<App<S>>,
     Part(id): Part<Uuid>,
-    Posted(here, asked, typed): Posted<ShownDigits>,
+    Posted(here, asked, typed): Posted<Digits>,
 ) -> Result<Response, Problem> {
     let full = fresh_to_change(&app, &here).await?;
     let attempt = here.attempt(Try::EmailCode, Some(id.as_bytes()));
     app.may_try(attempt).await?;
     let tried = app.code_is_right(&here, id, CodeFor::Verify, &typed.code);
-    let (tried, used) = tried.await?;
+    let (tried, right) = tried.await?;
     // Someone else can have signed in to this browser since it was asked for.
-    let own = tried.filter(|tried| used.is_some() && tried.person == Some(full.person()));
-    let Some(own) = own else {
-        let page = verify_page_of(&here, asked, typed.named, id, Some(wrong_digits(None)));
+    let own = tried.filter(|tried| tried.person == Some(full.person()));
+    let (Some(own), Some(right)) = (own, right) else {
+        let page = verify_page_of(&here, asked, id, Some(wrong_digits(None)));
         return show_as(StatusCode::FORBIDDEN, &page);
     };
     app.storage.it_worked(attempt).await;
     let address = own.address;
-    let to = asked.through();
-    let to = to.map_or_else(|| typed.named.ids().collect(), |one| vec![one]);
+    let to = right.says_to;
     let shown = MeansChange::VerifyAddress { address, to };
     change(&app, &full, &shown).await?;
     let to = Said::AddressShown.then_on(&app, &here, &asked).await?;

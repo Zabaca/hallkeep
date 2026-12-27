@@ -2582,12 +2582,46 @@ async fn a_code_says_that_an_address_is_theirs_only_where_the_page_named_it() {
     let code = browser.send_in(&path, &page.form_token(), &sent).await;
     let digits = digits_sent(&mail, "kim@example.com").await;
     let code = code.onward();
-    // Wrong digits lose nothing of it.
-    let wrong = browser.fill_in(&code, &[("code", "")]).await;
-    assert_eq!(support::field(&wrong.body, "named"), named);
-    let done = browser.fill_in(&code, &[("code", &digits)]).await;
-    assert_eq!(done.onward(), "/ways-in?said=address-shown");
+    // However many there are, the address of the next page is as long: some proxies refuse a long one.
+    assert_eq!(code.len(), "/ways-in/codes/".len() + 36, "{code}");
+    // Wrong digits lose nothing of it, and nothing that is sent with the digits adds to it.
+    let elsewhere = format!("{code}?through={south}&named={south}");
+    let page = browser.fill_in(&elsewhere, &[("code", "")]).await;
+    assert!(
+        page.body.contains("These digits do not work"),
+        "{}",
+        page.body
+    );
+    let sent = [("code", digits.as_str()), ("named", south.as_str())];
+    let done = browser.send_in(&elsewhere, &page.form_token(), &sent).await;
+    assert!(
+        done.onward().contains("said=address-shown"),
+        "{}",
+        done.body
+    );
     let said = "SELECT string_agg(o.name, ' ') FROM memberships m
         JOIN organizations o ON o.id = m.organization_id WHERE m.address_said";
     assert_eq!(server.database.value(said).await, "northwind-dental");
+
+    // On the way through one of them they say it to that one, though the page names both.
+    let both = "UPDATE memberships SET address = 'lee@example.com'";
+    server.database.run(both).await;
+    let through = format!("?through={south}");
+    let page = browser.get(&format!("/ways-in{through}")).await;
+    let (_, form) = page.body.split_once(">lee@example.com<").unwrap();
+    let (_, form) = form.split_once("/ways-in/addresses/").unwrap();
+    let (id, form) = form.split_once('"').unwrap();
+    let named = support::field(form.split_once("</form>").unwrap().0, "named");
+    assert_eq!(named.split(',').count(), 2, "{named}");
+    let path = format!("/ways-in/addresses/{id}{through}");
+    let sent = [("named", named.as_str())];
+    let code = browser.send_in(&path, &page.form_token(), &sent).await;
+    let digits = digits_sent(&mail, "lee@example.com").await;
+    let done = browser.fill_in(&code.onward(), &[("code", &digits)]).await;
+    assert!(
+        done.onward().contains("said=address-shown"),
+        "{}",
+        done.body
+    );
+    assert_eq!(server.database.value(said).await, "southwind");
 }

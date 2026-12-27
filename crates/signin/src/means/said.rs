@@ -8,7 +8,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{MeansChange, OwnMeans, Session};
 use serde::Deserialize;
 
-use crate::means::code::{Named, code_to_show};
+use crate::means::code::code_to_show;
 use crate::means::own::{NotFresh, Said, change, who_is_fresh};
 use crate::pages::{AddressPage, Frame, SaysSo, show};
 use crate::problem::Problem;
@@ -125,7 +125,7 @@ pub async fn yes<S: Storage>(
         return Ok(again());
     };
     if !one.is_verified {
-        return code_to_show(&app, &here, &full, &one.address, &asked, &Named::default()).await;
+        return code_to_show(&app, &here, &full, &one.address, &asked, &[to]).await;
     }
     let address = one.address;
     change(&app, &full, &MeansChange::SayAddress { address, to }).await?;
