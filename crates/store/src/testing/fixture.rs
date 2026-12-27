@@ -181,6 +181,11 @@ impl Fixture {
 
     /// Makes Postgres believe that it counted so many rows on so many pages, in each table and index. It
     /// goes by that until it counts again, however many there are.
+    ///
+    /// Use rows that are still open for this. Postgres strikes an entry from an index once it has found that
+    /// its row is gone, and a loop over such rows is quick the second time. It cannot while an older
+    /// transaction is open in any database of the server, and with other tests beside it one often is: so
+    /// such a test can be green here each time, and red in CI each time.
     #[cfg(test)]
     pub(crate) async fn count_as(&self, rows: u32, pages: u32, of_indexes: u32) {
         self.stop_counting().await;

@@ -14,7 +14,7 @@ use tokio::task::JoinSet;
 
 use super::*;
 use crate::changes::Walk;
-use crate::testing::{Fixture, Member, Side};
+use crate::testing::{Fixture, Member, Side, patient};
 
 const BROWSER: [u8; 32] = [8; 32];
 const OTHER_BROWSER: [u8; 32] = [9; 32];
@@ -197,7 +197,7 @@ async fn a_code_by_mail_is_used_once() {
 #[tokio::test]
 async fn a_code_is_used_up_in_one_piece_with_the_look_whose_it_is() {
     let fixture = Fixture::create().await;
-    let (store, database) = (&fixture.store, &fixture.database);
+    let (store, database) = (&patient(&fixture.store), &fixture.database);
     let kept = code(CodeFor::SignIn, None);
     keep(store, &kept, now()).await;
     let mut other = database.superuser().await;
@@ -223,7 +223,7 @@ async fn a_code_is_used_up_in_one_piece_with_the_look_whose_it_is() {
 #[tokio::test]
 async fn an_address_that_goes_over_meanwhile_finds_nobody() {
     let fixture = Fixture::create().await;
-    let (store, database) = (&fixture.store, &fixture.database);
+    let (store, database) = (&patient(&fixture.store), &fixture.database);
     let (first, second) = (fixture.shared.as_uuid(), fixture.a.member.person.as_uuid());
     for what in ["password", "code"] {
         let before = format!(
