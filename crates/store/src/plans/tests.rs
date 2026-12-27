@@ -245,6 +245,40 @@ async fn a_plan_takes_only_so_much_away() {
     assert_eq!(database.value(left).await, "1");
 }
 
+/// Everybody is read once with their roles, also when Postgres never counted the people, or did when they
+/// were few.
+#[tokio::test]
+async fn a_file_reads_each_person_once() {
+    const PEOPLE: usize = 1000;
+    for (rows, pages, of_indexes) in [(0, 0, 2), (0, 500, 200), (3, 1, 1)] {
+        let mut fixture = Fixture::create().await;
+        fixture.many_open_many(PEOPLE, 0).await;
+        let (own, roles) = (fixture.a.organization, &fixture.a.roles);
+        let give = format!(
+            "INSERT INTO membership_roles (organization_id, membership_id, role_id)
+                SELECT '{own}'::uuid, member, '{}'::uuid FROM public.many
+                UNION ALL SELECT '{own}', member, '{}' FROM public.many WHERE n <= 10",
+            roles.member.as_uuid(),
+            roles.admin.as_uuid(),
+        );
+        fixture.database.run(give).await;
+        fixture.count_as(rows, pages, of_indexes).await;
+        let before = fixture.all_read().await;
+        let there = fixture.store.setup(&Acting::operator(own)).await.unwrap();
+        let read = fixture.all_read().await - before;
+        let with = |roles: &[Role]| {
+            let roles = roles.iter().copied().collect();
+            let people = there.people.values();
+            people.filter(|person| person.roles == roles).count()
+        };
+        // Those of the fixture have roles as well.
+        let some = with(&[Role::Member]);
+        assert!((PEOPLE - 10..PEOPLE).contains(&some), "{some}");
+        assert_eq!(with(&[Role::Member, Role::Admin]), 10);
+        assert!(read < 5 * PEOPLE, "{rows} rows on {pages} pages: {read}");
+    }
+}
+
 /// Those who go had opened many apps, which is what a plan costs, and nobody else's are read. That goes for a
 /// database that never counted its rows too, and for one that did when they were few. What is over is
 /// written down once for each app, and no statement takes so many that it runs into its limit.
