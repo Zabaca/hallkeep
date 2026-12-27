@@ -1,0 +1,230 @@
+//! What an app is told of somebody who signed in, or why it is told nothing.
+
+use std::collections::HashSet;
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use time::{Duration, OffsetDateTime};
+
+use crate::library::{self, Told};
+use crate::request::is_id;
+use crate::{Refusal, Registered, Signer, text};
+
+/// How long an app may take to read an answer.
+pub const COUNTS_FOR: Duration = Duration::minutes(5);
+
+/// An answer counts from a little before it is made, for an app whose clock is behind.
+pub const CLOCKS_APART: Duration = Duration::minutes(1);
+
+/// Two ids, each of 160 random bits that nothing else is made from. An app remembers them to notice
+/// that an answer is shown to it twice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ids {
+    pub answer: [u8; 20],
+    pub assertion: [u8; 20],
+}
+
+/// What kind of name somebody is called by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NameFormat {
+    /// The app knows what to expect.
+    Unspecified,
+    Email,
+    /// It never changes and is never given to anybody else.
+    Persistent,
+}
+
+/// What a person is called, which decides who they are at the app. It is told as it is or not at all:
+/// what was changed on the way could be the name of somebody else.
+#[derive(Clone, Copy, Debug)]
+pub struct Called<'a> {
+    pub name: &'a str,
+    pub format: NameFormat,
+    /// Within what the name is unique (`NameQualifier`). Slack wants its workspace here.
+    pub within: Option<&'a str>,
+    /// For whom it is (`SPNameQualifier`). Slack wants `https://slack.com`.
+    pub meant_for: Option<&'a str>,
+}
+
+/// Something else that an app is told. What is in the values and breaks a signature is taken out, so
+/// each is text to read, or an address or a short name, which never have any of it. An empty one is
+/// left out.
+#[derive(Clone, Debug)]
+pub struct Attribute<'a> {
+    pub name: &'a str,
+    pub values: Vec<&'a str>,
+}
+
+/// Which parts are signed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Signed {
+    /// The answer and what it says of the person, which suits every app that was tried.
+    #[default]
+    Both,
+    Answer,
+    Assertion,
+}
+
+/// An answer that says who somebody is.
+#[derive(Clone, Debug)]
+pub struct Answer<'a> {
+    /// The id of the organization's own login, as it is in its metadata.
+    pub issuer: &'a str,
+    pub to: Registered<'a>,
+    /// The id of the request. None for a sign-in that began here.
+    pub answers: Option<&'a str>,
+    pub ids: Ids,
+    pub now: OffsetDateTime,
+    pub signed_in_at: OffsetDateTime,
+    /// When the app should ask again, for the apps that heed it.
+    pub until: Option<OffsetDateTime>,
+    pub person: Called<'a>,
+    pub attributes: Vec<Attribute<'a>>,
+    pub signed: Signed,
+}
+
+/// Why an app is told nothing. These are the standard's words, and an app may show them to nobody.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WhyNot {
+    /// Nobody is signed in, and the app wanted no page shown.
+    NotSignedIn,
+    /// The person may not open the app.
+    Denied,
+    /// Something failed here.
+    Failed,
+}
+
+/// An answer that says only that there is none. It is signed too.
+#[derive(Clone, Copy, Debug)]
+pub struct NoAnswer<'a> {
+    pub issuer: &'a str,
+    pub to: Registered<'a>,
+    pub answers: Option<&'a str>,
+    /// One id, as in [`Ids`].
+    pub id: [u8; 20],
+    pub now: OffsetDateTime,
+    pub why: WhyNot,
+}
+
+/// What the browser posts, and where.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Posted {
+    address: String,
+    document: String,
+}
+
+impl Posted {
+    /// The address that the app registered.
+    pub fn address(&self) -> &str {
+        &self.address
+    }
+
+    /// The field `SAMLResponse`.
+    pub fn field(&self) -> String {
+        STANDARD.encode(&self.document)
+    }
+
+    /// The signed document itself. Whoever posts it within [`COUNTS_FOR`] is signed in, so it goes
+    /// into no log.
+    pub fn document(&self) -> &str {
+        &self.document
+    }
+}
+
+impl Answer<'_> {
+    pub fn sign(&self, signer: &Signer) -> Result<Posted, Refusal> {
+        fits(self.issuer, self.answers)?;
+        if self.ids.answer == self.ids.assertion {
+            return Err(Refusal::SameIds);
+        }
+        let person = &self.person;
+        if !text::is_name(person.name) {
+            return Err(Refusal::UnfitName);
+        }
+        let mut qualifiers = person.within.iter().chain(&person.meant_for);
+        if !qualifiers.all(|one| text::is_entity_id(one)) {
+            return Err(Refusal::UnfitName);
+        }
+        if self.until.is_some_and(|until| until <= self.now) {
+            return Err(Refusal::AlreadyOver);
+        }
+        let mut names = HashSet::new();
+        let mut attributes = Vec::new();
+        for Attribute { name, values } in &self.attributes {
+            if !text::is_name(name) {
+                return Err(Refusal::UnfitAttribute);
+            }
+            // An app would take the first or the last, and nobody knows which.
+            if !names.insert(*name) {
+                return Err(Refusal::AttributeTwice);
+            }
+            let mut values: Vec<_> = values.iter().map(|value| text::cleaned(value)).collect();
+            values.retain(|value| !value.is_empty());
+            if !values.is_empty() {
+                attributes.push(((*name).to_owned(), values));
+            }
+        }
+        let id = written(&self.ids.answer);
+        let told = Told {
+            assertion_id: written(&self.ids.assertion),
+            not_before: self.now - CLOCKS_APART,
+            ends: self.now + COUNTS_FOR,
+            // Two clocks may have written the two.
+            signed_in_at: self.signed_in_at.min(self.now),
+            until: self.until,
+            person: *person,
+            attributes,
+            signed: self.signed,
+        };
+        let document = library::Outer {
+            id,
+            issuer: self.issuer,
+            to: self.to,
+            answers: self.answers,
+            now: self.now,
+        }
+        .answer(told, signer.key())?;
+        Ok(posted(self.to, document))
+    }
+}
+
+impl NoAnswer<'_> {
+    pub fn sign(&self, signer: &Signer) -> Result<Posted, Refusal> {
+        fits(self.issuer, self.answers)?;
+        let document = library::Outer {
+            id: written(&self.id),
+            issuer: self.issuer,
+            to: self.to,
+            answers: self.answers,
+            now: self.now,
+        }
+        .no_answer(self.why, signer.key())?;
+        Ok(posted(self.to, document))
+    }
+}
+
+fn fits(issuer: &str, answers: Option<&str>) -> Result<(), Refusal> {
+    if !text::is_entity_id(issuer) {
+        return Err(Refusal::UnfitIssuer);
+    }
+    if !answers.is_none_or(is_id) {
+        return Err(Refusal::UnfitId);
+    }
+    Ok(())
+}
+
+fn posted(to: Registered<'_>, document: String) -> Posted {
+    Posted {
+        address: to.address().to_owned(),
+        document,
+    }
+}
+
+/// An id may not begin with a digit.
+fn written(id: &[u8; 20]) -> String {
+    let mut written = String::from("_");
+    for byte in id {
+        written.push_str(&format!("{byte:02x}"));
+    }
+    written
+}
