@@ -21,7 +21,7 @@ Rewritten by the lead at each step. Git wins where they disagree.
 | 33a | `33a-scim`, from main | `../hallkeep-wt/33a` | hk-b12, `opened-by` is on main: SCIM alone, PR 107 (draft), its shape read by the lead and approved at 8e6691b, a crate that nothing uses yet, against a strict server and stand-ins (`docs/tickets/33-jobs-and-provisioning.md`, at its end) | building |
 | 36a | `36a-authentik`, from main | `../hallkeep-wt/36a` | hk-b13: a crate that reads an authentik and says what cannot be carried (`docs/tickets/36-move-from-authentik.md`, at its end) | building |
 | 40a | `40a-large`, from main, migration 0040 (indexes) | `../hallkeep-wt/40a` | hk-b17, while 17b is looked at | building |
-| 44a | `44a-outside`, from main | `../hallkeep-wt/44a` | hk-bmut: the shape first, on a draft PR; two reviewers later | building |
+| 44a | `44a-outside`, PR 114 (draft), its shape at 8cb3d5e approved by the lead | `../hallkeep-wt/44a` | hk-bmut builds the steps, the server that lies in twenty ways, a second Hallkeep and a Keycloak; then two reviewers | building |
 | 35a, 35-tried | merged as b6a3bbf (PR 81, with 73) | none | 28 files; 14 of 26 apps can be connected today, ten of them tried in containers with `scripts/try-app` (Gitea, Forgejo, Nextcloud, Immich, Paperless-ngx, Vaultwarden, Portainer, Home Assistant, Grafana, GitLab). 10 wait for SAML, one for 35b, one does not work. The console does not pick them yet (35) | hk-b35 rests |
 
 **Main at 131bc3c** (2026-12-27) is green in all checks and was tested as one: it holds the agents' pages, the list of agents, who asks, what opened a session, one look at all organizations, what a yes brings, and the address in the ID token. Whoever wants to know whether a red is new looks at main's run of 131bc3c or later.
