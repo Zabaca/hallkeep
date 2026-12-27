@@ -184,6 +184,18 @@ async fn an_app_is_added_and_opened_to_a_group_with_the_command_alone() {
     }
     let newest = agent.types("audit --limit 1").good();
     assert!(newest.contains("access to the app Grafana") && newest.contains("--limit"));
+    // Who let the group into the app, of all that names either.
+    let id = |said: &Value| said["id"].as_str().unwrap().to_owned();
+    let app = id(&agent.types("app show grafana-prod --json").json());
+    let staff = id(&agent.types("group show staff --json").json());
+    let both = agent
+        .types(&format!("audit --about {app} --about {staff}"))
+        .good();
+    let line = "deploy-agent gave the group Staff access to the app Grafana.";
+    assert!(
+        both.contains(line) && both.trim().lines().count() == 1,
+        "{both}"
+    );
 
     let said = agent
         .types("access remove --app grafana-prod --group staff")

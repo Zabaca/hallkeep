@@ -8,8 +8,8 @@ use aws_lc_rs::rsa::{KeyPair, KeySize};
 use aws_lc_rs::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair as _};
 use common::*;
 use hallkeep_saml::{
-    Address, App, AppMetadata, Certificate, LASTS_FOR, LONGEST_METADATA, NewKey, OurMetadata,
-    Refusal, Requests, Signer,
+    Address, App, AppMetadata, Certificate, LASTS_FOR, LONGEST_METADATA, MOST_ADDRESSES,
+    MOST_CERTIFICATES, NewKey, OurMetadata, Refusal, Requests, Signer,
 };
 use time::Duration;
 
@@ -128,6 +128,60 @@ fn an_app_is_set_up_with_an_id_and_whole_addresses() {
     assert_eq!(set_up(WIKI, &twice), Some(Refusal::NumberTwice));
     let none = App::new(WIKI, addresses(), Requests::Signed(Vec::new()));
     assert_eq!(none.err(), Some(Refusal::NoCertificate));
+}
+
+#[test]
+fn an_app_has_only_so_many_addresses_and_certificates() {
+    let numbered = |number: usize| format!("https://wiki.example.com/{number}");
+    let own: Vec<_> = (0..=MOST_ADDRESSES).map(numbered).collect();
+    let own: Vec<_> = own.iter().map(|one| (one.as_str(), None)).collect();
+    let (_, most) = own.split_first().unwrap();
+    assert_eq!(set_up(WIKI, most), None);
+    assert_eq!(set_up(WIKI, &own), Some(Refusal::TooManyAddresses));
+
+    let signs = |many| {
+        let certificates = vec![KEY.certificate.clone(); many];
+        App::new(WIKI, addresses(), Requests::Signed(certificates)).err()
+    };
+    assert_eq!(signs(MOST_CERTIFICATES), None);
+    assert_eq!(
+        signs(MOST_CERTIFICATES + 1),
+        Some(Refusal::TooManyCertificates)
+    );
+
+    // Whoever pastes a file hears it then, and not only when it is saved.
+    let read = |inside: &str| AppMetadata::read(&metadata(WIKI, &role("", inside)));
+    let services = own.iter().enumerate();
+    let service = |(index, (address, _)): (usize, &(&str, Option<u16>))| {
+        service("HTTP-POST", address, &format!(r#"index="{index}""#))
+    };
+    let services: Vec<_> = services.map(service).collect();
+    let (one, most) = services.split_first().unwrap();
+    assert_eq!(
+        read(&most.concat()).unwrap().addresses.len(),
+        MOST_ADDRESSES
+    );
+    assert_eq!(
+        read(&services.concat()).err(),
+        Some(Refusal::TooManyAddresses)
+    );
+    let made = |_| form_of(NewKey::make(NOW).unwrap().certificate.der());
+    let keys: Vec<_> = (0..=MOST_CERTIFICATES)
+        .map(made)
+        .map(|text| certificate("", &text))
+        .collect();
+    let (_, most) = keys.split_first().unwrap();
+    // The same one again is one.
+    let most = format!("{}{}{one}", most.concat(), most.concat());
+    assert_eq!(read(&most).unwrap().certificates.len(), MOST_CERTIFICATES);
+    let all = format!("{}{one}", keys.concat());
+    assert_eq!(read(&all).err(), Some(Refusal::TooManyCertificates));
+    let said = format!(
+        "{} {}",
+        Refusal::TooManyAddresses,
+        Refusal::TooManyCertificates
+    );
+    assert!(said.contains("more than 100 addresses. Leave out") && said.contains("more than 10 "));
 }
 
 #[test]
@@ -291,11 +345,25 @@ fn metadata_that_would_set_up_something_else_is_refused() {
     let many = format!(
         r#"<md:EntitiesDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata">{good}</md:EntitiesDescriptor>"#
     );
+    // One app is found, also beside login servers and in a list within the list.
+    let server = ours.write().unwrap();
+    let server = server.split_once("?>").map_or(&*server, |(_, rest)| rest);
+    let beside = many.replace(&good, &format!("{server}{many}"));
+    for one in [&many, &beside] {
+        assert_eq!(AppMetadata::read(one).unwrap().id, WIKI);
+    }
+    let none = many.replace(&good, server);
+    assert_eq!(refused(&none), Some(Refusal::NotAnApp));
+    let deep = many.replace(&good, &format!("{many}{good}"));
+    assert_eq!(refused(&deep), Some(Refusal::SeveralApps));
+    assert_eq!(refused(&many.replace(&good, "")), Some(Refusal::NotAnApp));
+    let said = Refusal::SeveralApps.to_string();
+    assert!(said.contains("type its id and address"));
     for bad in [
         "",
         "a",
         "<html></html>",
-        &many,
+        &many.replace("/md:Entities", "/md:Ent"),
         &good.replace("/md:Entity", "/md:Ent"),
     ] {
         assert_eq!(refused(bad), Some(Refusal::Unreadable), "{bad:.50}");

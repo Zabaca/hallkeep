@@ -66,6 +66,8 @@ export const useFind = (typed: string): Load<FoundGroup[]> => {
   const organization = useOrganization();
   const api = useApi();
   const [found, setFound] = useState<Load<FoundGroup[]>>(loading);
+  /** What the found things were looked for. */
+  const [of, setOf] = useState("");
   const [tries, setTries] = useState(0);
   const nothing = typed.trim() === "";
 
@@ -79,11 +81,14 @@ export const useFind = (typed: string): Load<FoundGroup[]> => {
     const timer = setTimeout(async () => {
       try {
         const got = await look(api, organization, typed, stop.signal);
-        if (!stop.signal.aborted) setFound(ready(got));
+        if (stop.signal.aborted) return;
+        setFound(ready(got));
+        setOf(typed);
       } catch (thrown) {
         if (stop.signal.aborted) return;
         const retry = () => setTries((before) => before + 1);
         setFound({ state: "failed", problem: toProblem(thrown), retry });
+        setOf(typed);
       }
     }, PAUSE);
     return () => {
@@ -94,5 +99,7 @@ export const useFind = (typed: string): Load<FoundGroup[]> => {
 
   const jobs = { title: nothing ? words.can : words.jobs, items: jobsFor(organization, typed) };
   if (nothing) return ready([jobs]);
+  // Until what was typed has been looked for, it is being looked for.
+  if (of !== typed) return loading;
   return found.state === "ready" ? ready([...found.value, jobs]) : found;
 };

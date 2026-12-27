@@ -51,7 +51,7 @@ export const queryOf = ({ who, about, kind, from, to }: Filters) => {
   const before = to === undefined ? undefined : dayStart(to, 1);
   return {
     ...(who === undefined ? {} : { actor: idOf(who) }),
-    ...(about === undefined ? {} : { about: idOf(about) }),
+    ...(about === undefined ? {} : { about: [idOf(about)] }),
     ...(kind === undefined ? {} : { kind }),
     ...(since === undefined ? {} : { from: since }),
     ...(before === undefined ? {} : { until: before }),

@@ -1,0 +1,15 @@
+# One https address for Hallkeep and one for the app, with the certificate that scripts/try-app made.
+{
+	admin off
+	auto_https off
+}
+
+https://login.example.com {
+	tls /certs/leaf.crt /certs/leaf.key
+	reverse_proxy hallkeep:8080
+}
+
+https://{$APP_HOST} {
+	tls /certs/leaf.crt /certs/leaf.key
+	reverse_proxy {$APP_UPSTREAM}
+}

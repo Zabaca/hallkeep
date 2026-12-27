@@ -69,7 +69,7 @@ async function walk(
   await page.getByLabel("Yes", { exact: true }).check();
   await page.getByRole("button", { name: "Add the app" }).click();
 
-  await expect(page.getByText("Metrics is added. Now connect it.")).toBeVisible();
+  await expect(beside(page).getByText("Metrics is added. Now connect it.")).toBeVisible();
   // One thing in the accent at a time: the secret first.
   const trying = page.getByRole("link", { name: "Open Metrics and sign in" });
   await expect(trying).toHaveClass(/button-main/);
@@ -476,7 +476,7 @@ test("turning off, removing and a new secret say first who loses what", async ({
   await dialog.getByRole("button", { name: "Yes, turn Handbook off" }).click();
   await expect(page.getByText("Handbook is turned off. Nobody can sign in to it.")).toBeVisible();
   await page.getByRole("button", { name: "Turn Handbook on" }).click();
-  await expect(page.getByText("Handbook is added. Now connect it.")).toBeVisible();
+  await expect(beside(page).getByText("Handbook is added. Now connect it.")).toBeVisible();
 
   await page.getByRole("button", { name: "Remove Handbook" }).click();
   await expect(dialog).toContainText("All access to it that was given.");
@@ -1252,6 +1252,11 @@ test("an app that shows its own address is given it, and the first try goes thro
   await page.goto(`${hallkeep.address}/console/northwind-dental/apps?open=new-app`);
   const app = await App.listen("/login/generic_oauth");
   await add(page, "Metrics", app.address);
+  // What comes with the page, already worded, is said.
+  const added = "Metrics is added. Now connect it.";
+  await expect(page.getByRole("log").filter({ hasText: added })).toBeAttached();
+  // The page has one first heading, that of what is open.
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Metrics");
   const made = await ask<Made>(page, hallkeep, "GET", "/apps/metrics");
   const secret = await page.locator(".secret-value code").innerText();
   app.use({ ...made.settings, client_secret: secret });

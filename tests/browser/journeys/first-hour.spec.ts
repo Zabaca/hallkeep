@@ -2,7 +2,7 @@
 // and a colleague who is invited.
 
 import { App } from "../app.ts";
-import { title } from "../console.ts";
+import { beside, title } from "../console.ts";
 import { expect, test } from "../hallkeep.ts";
 import { Person, WAYS } from "./person.ts";
 
@@ -56,7 +56,7 @@ for (const { width, scheme } of WAYS) {
     await robin.tick(page.getByLabel("Yes", { exact: true }));
     await robin.see("add-app");
     await robin.press(button("Add the app"));
-    await expect(page.getByText("Metrics is added. Now connect it.")).toBeVisible();
+    await expect(beside(page).getByText("Metrics is added. Now connect it.")).toBeVisible();
     await robin.see("connect");
     const value = (label: string) => page.locator(`dl[aria-label="${label}"] .mono`).innerText();
     const secret = await page.locator(".secret-value code").innerText();

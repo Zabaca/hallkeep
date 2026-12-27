@@ -1,0 +1,15 @@
+# Home Assistant for scripts/try-app. The test writes its configuration.yaml and puts the integration
+# auth_oidc into it, from its release on GitHub, as HACS does. So this needs the internet.
+services:
+  proxy:
+    environment: { APP_UPSTREAM: "app:8123" }
+
+  app:
+    image: ghcr.io/home-assistant/home-assistant:2026.12.3
+    mem_limit: 3g
+    volumes:
+      - app:/config
+      - ${TRIES}/certs/ca.crt:/certs/ca.crt:ro
+
+volumes:
+  app:

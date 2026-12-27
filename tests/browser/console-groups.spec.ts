@@ -1,4 +1,4 @@
-import { addPeople, ask, beside, northwind, pictures, title } from "./console.ts";
+import { addPeople, ask, beside, listTitle, northwind, pictures, title } from "./console.ts";
 import { expect, test } from "./hallkeep.ts";
 
 const lostAnswer = "Hallkeep did not answer, so this may have been";
@@ -90,7 +90,7 @@ test("a group whose answer was lost is added once, also after loading the page a
   await expect(page.getByLabel("What people call it")).toHaveValue("Night shift");
   await page.getByRole("button", { name: "Add the group" }).click();
   await expect(beside(page).getByRole("heading", { level: 1 })).toHaveText("Night shift");
-  await expect(title(page).first()).toHaveText("4 groups");
+  await expect(listTitle(page)).toHaveText("4 groups");
 });
 
 test("a group whose form was closed while it was being added is added once", async ({
@@ -120,7 +120,7 @@ test("a group whose form was closed while it was being added is added once", asy
   await expect(page.getByLabel("What people call it")).toHaveValue("Night shift");
   await page.getByRole("button", { name: "Add the group" }).click();
   await expect(beside(page).getByRole("heading", { level: 1 })).toHaveText("Night shift");
-  await expect(title(page).first()).toHaveText("4 groups");
+  await expect(listTitle(page)).toHaveText("4 groups");
 });
 
 test("a group that was added, lost and removed meanwhile can be added again", async ({

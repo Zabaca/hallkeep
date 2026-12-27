@@ -17,7 +17,7 @@ Each goes to `main` alone and in this order, after 17. **Nothing can make a SAML
 | Part | What | Owns | Migration | Lines |
 |---|---|---|---|---|
 | **32b Keys** | One key and certificate for each organization, made when its first SAML app is. The next one beside it, the change to it, the end of the old one. `Signer` opened from one organization's rows. Ends in 60 days: found for Home | `saml_keys.rs` in `core` and `store` | 0032 | 700 |
-| **32c What is kept** | An app's connection: its id, addresses, certificates, name id, attributes, what is signed. A person's id from elsewhere for one app. The ids of requests, for ten minutes. Each new kind of log entry with its `Event::risk` | `saml.rs` in `core` and `store` | 0033 | 1,300 |
+| **32c What is kept** | An app's connection: its id, addresses, certificates, name id, attributes, what is signed. A person's id from elsewhere for one app. The ids of requests, for ten minutes. What is kept of a request while the person signs in, `wants` with it. Each new kind of log entry with its `Event::risk` | `saml.rs` in `core` and `store` | 0033 | 1,300 |
 | **32d Signing in** | Redirect and POST, from my apps, `decide_access`, the posting page, our metadata at its address. One whole sign-in with an app that python3-saml makes | a crate of its own, `crates/saml-sign-in`, so that `crates/saml` stays without a clock and a database; its lines in `server.rs` | none | 1,400 |
 | **32e Setting up** | API, command, files and plans, all at once, so that no way in lacks a setting that another has. The app's metadata, pasted or fetched through `outgoing.rs`, shown before it is saved | `saml.rs` in `api` and `cli`; the connection in `config` | 0034, if plans need one | 1,400 |
 | **32f Explaining and trying** (18) | Each refusal of `crates/saml` has its step, its reason and its fix; trying shows the name id and the attributes | `explain_saml.rs` in `core`, `store` and `api` | 0035 | 900 |
@@ -40,18 +40,25 @@ Each goes to `main` alone and in this order, after 17. **Nothing can make a SAML
 
 **What each part has to hold**
 
-- **32b:** the id, the key and the certificate come from one query in the organization's own scope, and the key opens only in its own row (R29).
+- **32b:** the store gives the id, the key and the certificate as one thing, from one read in the organization's own scope, so that nobody can put two together. `OurMetadata` is made from the same. A test with two organizations holds both. The key opens only in its own row (R29).
 - **32c:** two name ids of one app that are the same when folded (`casefold` over `normalize(.., NFKC)`, in a unique index) are refused when saved, since they may be one person there. This goes for ids from elsewhere, and for those against the permanent ones.
 - **32c:** Slack is `https://slack.com` for every workspace, and Microsoft 365 too has one id for all. So two apps of an organization may have the same id, but no address in common. The app is found by the organization, its id and the address asked for. With several and no address, the request is refused.
 - **32c:** attributes are filled from a list of sources and never with fixed text. Groups go out by short name. If titles or outside ids are ever sent, they are refused when unfit and not cleaned, because they decide rights at the app.
 - **32d:** an address goes out as a name or an attribute only when it is the person's own and they have shown so, as with OIDC. An app that calls people by it lets nobody in without one, and the page says what to do.
 - **32d:** our cookies do not come along when another site posts to us. A request by POST is read, kept and taken up again at an address of ours, or everybody would sign in anew each time.
 - **32d:** the posting page escapes the address and `RelayState`. `form-action` names the origin of the app's address for that page alone, and `frame-ancestors 'none'` stays. Without the script there is a button.
+- **32d, what the app asked for cannot be forgotten.** In the review of 32a somebody answered without reading `Request::wants` and got a normal signed answer. So `Answer` gets a field that has to be filled, with what was asked and what was proven, and `sign` refuses when the two do not fit. Whoever leaves it out does not compile.
+- **32d, `exact`:** the answer names the very class that was asked for. For `PasswordProtectedTransport` that is this one, not `unspecified` and not something stronger: python3-saml asks for it unless it is told not to, and with `failOnAuthnContextMismatch` it takes no other name.
+- **32d, what meets `PasswordProtectedTransport`** (decided by the lead, for the owner's list): a passkey, a password with or without its second step, and a code by email. A code by email alone opens an organization only where its own rules take it with one step, and whoever has a second step was asked for it before there was a session. So the class lets nobody in whom the rules keep out. The first is held by `decide_access`, the second by the sign-in pages (`first_shown` in `sign_in.rs`), not by the decision. Each of these has a test:
+  - `decide_access` says yes first. The class is worked out from the proofs that opened this organization by its own rules, and not from any proof in the session. `Granted` has more: a code by email stays among its proofs beside a password also where the rules take no codes, so 32d leaves out what the rules do not take.
+  - A code by email counts for this class alone. It never counts towards a second factor, also not beside a password, unless the organization's rules take it so.
+- **32d, any other class with `exact`,** a second factor above all, is met only by what was proven. Otherwise the app gets `AnotherWay`.
+- **32d:** limits (`Conditions`) and a set of attributes that the app asks for are left to us by the standard. The person is let in, and an admin is told that they are not kept.
 - **32d:** the address and access are looked at again after the person signed in. An id is taken once.
 - **32d:** over about 3,000 groups there is no answer (`TooMuchToSay`): a sentence for the person, and one for the admin that says to send fewer.
 - **32e, 32g:** an app whose requests are to be checked has to send them by redirect. Slack's page says that it posts, so its check stays off, and the setting says why.
 
-**Open:** Slack, Notion, Figma, Linear, Zoom and Atlassian take a first and a last name. We keep one name, and nobody can split it rightly. Both have to be asked for as fields of their own, which OIDC's `given_name` and `family_name` need too. That is a small ticket of its own, before 35. Until then these attributes are not offered.
+**First and last name:** Slack, Notion, Figma, Linear, Zoom and Atlassian take a first and a last name. We keep one name, and nobody can split it rightly. Both are asked for as fields of their own in [35c](35c-first-and-last-name.md). Until then these attributes are not offered.
 
 ## Build
 
@@ -76,7 +83,8 @@ Built 2026-12-27: `crates/saml`, with nothing that calls it yet. `samael` was lo
 
 | | |
 |---|---|
-| Reading | `Asked::read` says which app claims to have sent a request; `Asked::of` holds it against that `App`, the address it came to and the time. While the person signs in, keep the id, the address, `RelayState`, `again` and `quietly`, and take the address through `App::address` afterwards, so that the app counts as it is by then |
+| Reading | `Asked::read` says which app claims to have sent a request; `Asked::answer_at` says where it asks to be answered, to find the app when several have one id, and to tell an admin which address is not registered. `Asked::of` holds it against that `App`, the address it came to and the time. While the person signs in, keep the id, the address, `RelayState`, `again`, `quietly`, `proven` and **`wants`**: without it, a second factor that was asked for is forgotten. Take the address through `App::address` afterwards, so that the app counts as it is by then |
+| **Asked for beyond an answer** | `Request::wants`: a way of signing in (`RequestedAuthnContext`), a kind of name, limits, a set of attributes. The crate does none of it and no answer speaks of it, so an app that does not look takes it as done, a second factor above all. 32d does what is asked, or signs a `NoAnswer` with `AnotherWay` or `AnotherName`. Nobody is refused for limits or a set of attributes. `AllowCreate="false"` is not told; that is harmless while no name is made for a request |
 | **Sent again** | The crate has no memory. Each id is to be taken once for an app, and kept for twice `REQUEST_COUNTS_FOR` (ten minutes) |
 | Answering | `Answer::sign` and `NoAnswer::sign` take a `Registered`, so the address and the app always belong together. A `Signer` holds the login's id, its key and its certificate, so the sender and the key belong together too: open one only from rows of one organization, read in its own scope. The ids are 160 random bits each. A `Posted` goes into no log |
 | Keys | `NewKey::make` gives the private key as PKCS #8 bytes for the key ring, and the certificate to store as it is |
@@ -88,15 +96,16 @@ Built 2026-12-27: `crates/saml`, with nothing that calls it yet. `samael` was lo
 - **What a person is called is told as it is or not at all.** ADR 0009 takes odd characters out of values. In a name that decides who somebody is, that could make one person's name into another's, so such a name refuses the answer (`UnfitName`). Attributes are cleaned, and a line break of any kind in one becomes a space.
 - **Every document is read again before it goes out**, and has to say what was meant, with each signature filled.
 - **A request that names a person** (`Subject`) is refused, since the app would take whoever signs in for that one.
-- **What an app asks about the way of signing in and the kind of name** is not looked at. The answer says `unspecified`, which claims nothing, and the kind of name is the app's setting.
+- **An app has at most 100 addresses and ten certificates.** Every request, by anybody, is tried against each certificate.
+- **Metadata in a list** (`EntitiesDescriptor`) is read when one app is in it, also beside login servers. Of several apps none is chosen: the refusal says to give the file of the one app or to type its id and address.
+- **What an app sent is shown short and in plain letters:** `AnswerAt` prints as at most 300 letters, odd ones as numbers, and nothing of what stands behind `?` or `#`, which can be a secret.
 - **An RSA key of 2,048 bits, and a certificate for five years.** Longer is common, but about 2030 is how long such a key is thought good for.
 - An address may begin with `http://`. Whether it may be saved is for `config`, as with OIDC.
 
-**Measured** on an arm64 Mac, release build: an answer signed twice and read again 3.2 ms, a request read 0.01 ms. 1.8 million altered requests and files of metadata, once: no panic. `scripts/test-saml` takes about a minute, most of it making the three images.
+**Measured** on an arm64 Mac, release build: an answer signed twice and read again 3.2 ms, a request read 0.01 ms. The fuzzers `saml_bytes`, `saml_request` and `saml_metadata` ran six minutes each, over 15 million inputs, and a reviewer's over 127 million: no crash. `scripts/test-saml` takes about a minute, most of it making the three images.
 
 **Not checked**
 
 - A real app, SimpleSAMLphp, mod_auth_mellon and GitLab: they need the pages.
-- The fuzz targets `saml_request` and `saml_metadata` compile; the fuzzer itself was not run here.
-- An app that signs its redirects with an elliptic curve in the form that OpenSAML writes is refused: `samael` reads only the other form.
+- `Scoping` in a request (which login servers may be asked): `samael` passes over it and gives no word of it. It means nothing while Hallkeep signs people in by itself, and has to be looked at again with 44 and 45.
 - The private key is wiped where we hold it. The library leaves parts of it in memory (research, part 6).

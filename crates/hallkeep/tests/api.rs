@@ -2272,6 +2272,33 @@ async fn the_log_says_who_did_what_and_can_be_searched() {
     let about = log(&format!("about={}", app["id"].as_str().unwrap())).await;
     let about: Vec<_> = about.iter().map(|(_, said)| said.as_str()).collect();
     assert_eq!(about, [given, "test-admin added the app notes."]);
+    // Given twice, what names both, and an entry that names one of them alone is not there.
+    let (notes, staff) = (app["id"].as_str().unwrap(), a.group);
+    for both in [
+        format!("about={notes}&about={staff}"),
+        format!("about={staff}&about={notes}&kind=access_given"),
+    ] {
+        let both = log(&both).await;
+        assert_eq!(both, [("access_given".to_owned(), given.to_owned())]);
+    }
+    assert_eq!(log(&format!("about={notes}&about={notes}")).await.len(), 2);
+    assert_eq!(
+        log(&format!("about={notes}&about={}", a.admin.membership)).await,
+        []
+    );
+    for (wrong, field) in [
+        ("about=notes".to_owned(), "about"),
+        (format!("about={notes}&about=staff"), "about[1]"),
+        (
+            format!("about={notes}&about={staff}&about={notes}"),
+            "about",
+        ),
+    ] {
+        let path = format!("/api/v1/organizations/org-a/audit-log?{wrong}");
+        let said = api.get(&path, &admin).await;
+        assert_eq!(said.status, 422, "{wrong}");
+        assert_eq!(said.json()["faults"][0]["field"], field, "{wrong}");
+    }
     assert_eq!(log("kind=access_given").await.len(), 1);
     let by = log(&format!("actor={}", a.admin.membership)).await;
     assert_eq!(by[0].1, given);

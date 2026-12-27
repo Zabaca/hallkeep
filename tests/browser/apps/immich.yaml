@@ -1,0 +1,47 @@
+# Immich for scripts/try-app, with its own database and cache, and without machine learning.
+services:
+  proxy:
+    environment: { APP_UPSTREAM: "app:2283" }
+
+  app:
+    image: ghcr.io/immich-app/immich-server:v4.0.1
+    mem_limit: 2g
+    environment:
+      DB_HOSTNAME: app-database
+      DB_USERNAME: immich
+      DB_PASSWORD: immich
+      DB_DATABASE_NAME: immich
+      REDIS_HOSTNAME: app-cache
+      IMMICH_MACHINE_LEARNING_ENABLED: "false"
+      # Node takes no other authority than the ones it is given.
+      NODE_EXTRA_CA_CERTS: /certs/ca.crt
+    volumes:
+      - app:/data
+      - ${TRIES}/certs/ca.crt:/certs/ca.crt:ro
+    depends_on:
+      app-database: { condition: service_healthy }
+      app-cache: { condition: service_started }
+
+  app-database:
+    image: ghcr.io/immich-app/postgres:19-vectorchord1.5.0
+    mem_limit: 1g
+    shm_size: 128mb
+    environment:
+      POSTGRES_USER: immich
+      POSTGRES_PASSWORD: immich
+      POSTGRES_DB: immich
+      POSTGRES_INITDB_ARGS: --data-checksums
+    volumes:
+      - app-database:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, immich]
+      interval: 2s
+      retries: 90
+
+  app-cache:
+    image: valkey/valkey:9
+    mem_limit: 256m
+
+volumes:
+  app:
+  app-database:

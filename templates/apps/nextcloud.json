@@ -1,0 +1,102 @@
+{
+  "$schema": "../schema.json",
+  "name": "nextcloud",
+  "title": "Nextcloud",
+  "plan": { "single_sign_on": "free", "from": ["oidc-readme", "saml-settings"] },
+  "blanks": [
+    {
+      "name": "app_url",
+      "title": "Nextcloud's address",
+      "find": "The address at which you open Nextcloud, with its folder when it is in one, and without index.php or a slash at the end.",
+      "example": "https://cloud.example.com"
+    }
+  ],
+  "connections": [
+    {
+      "type": "oidc",
+      "hallkeep": "ready",
+      "pkce": "always",
+      "add": {
+        "redirect_addresses": ["{app_url}/apps/user_oidc/code", "{app_url}/index.php/apps/user_oidc/code"],
+        "public": false,
+        "pkce_required": true,
+        "tell_sign_out_address": "{app_url}/index.php/apps/user_oidc/backchannel-logout/hallkeep"
+      },
+      "where": { "text": "Install the app OpenID Connect user backend (user_oidc), then add a provider in its part of the administration settings." },
+      "settings": [
+        { "field": "Identifier (max 128 characters)", "value": "hallkeep", "note": "It stands in the address for signing out: change both or neither." },
+        { "field": "Client ID", "value": "{client_id}" },
+        { "field": "Client secret", "value": "{client_secret}" },
+        { "field": "Discovery endpoint", "value": "{discovery_address}" },
+        { "field": "Scope", "value": "openid email profile" },
+        { "field": "Use group provisioning.", "value": "On", "optional": true, "note": "Nextcloud then makes its groups by the person's groups in Hallkeep. At each sign-in it also takes them out of every group that did not come from Hallkeep, its own admin group too, unless Group whitelist regex says which groups it may touch. With Use unique user ID on, the id of such a group is a hash, so a group of Hallkeep's named admin is not Nextcloud's admin group." }
+      ],
+      "scopes": ["openid", "email", "profile"],
+      "reads": [
+        { "claim": "sub", "for": "The user id, unless User ID mapping says otherwise.", "required": true },
+        { "claim": "email", "for": "The address. Asked for by name, in the ID token.", "required": false },
+        { "claim": "name", "for": "The display name.", "required": false },
+        { "claim": "groups", "for": "Groups, with group provisioning on.", "required": false },
+        { "claim": "quota", "for": "The storage quota. Hallkeep sends none.", "required": false }
+      ],
+      "roles": "Rights come from groups in Nextcloud. Signing in makes nobody an admin by itself.",
+      "from": ["oidc-readme", "oidc-login", "oidc-routes", "oidc-form", "pretty-urls", "oidc-provisioning"]
+    },
+    {
+      "type": "saml",
+      "hallkeep": "not_yet",
+      "why": "Hallkeep does not sign in by SAML yet. Nextcloud can be connected by OpenID Connect today.",
+      "app": {
+        "acs_address": "{app_url}/apps/user_saml/saml/acs",
+        "entity_id": "{app_url}/apps/user_saml/saml/metadata",
+        "metadata_address": "{app_url}/apps/user_saml/saml/metadata",
+        "sign_out_address": "{app_url}/apps/user_saml/saml/sls"
+      },
+      "attributes": [],
+      "where": { "text": "The app SSO & SAML authentication (user_saml). The names below are those of `occ saml:config:set`. Without pretty URLs each address has /index.php before /apps. Configure it last: once it is set up, the login page sends people to the SAML sign-in. The login address with ?direct=1 after it still shows Nextcloud's own form, which is the way back." },
+      "settings": [
+        { "field": "idp-entityId", "value": "{saml_issuer}" },
+        { "field": "idp-singleSignOnService.url", "value": "{saml_sso_address}" },
+        { "field": "idp-x509cert", "value": "{saml_certificate}" },
+        { "field": "general-uid_mapping", "value": "The name of the attribute that holds the user id.", "note": "It is required." }
+      ],
+      "from": ["saml-routes", "saml-settings", "saml-command", "saml-app"]
+    }
+  ],
+  "provisioning": { "scim": "unknown" },
+  "notes": [
+    {
+      "text": "If Hallkeep is down, an account that Nextcloud has of its own still signs in at /login?direct=1. Keep one that is an admin.",
+      "from": ["tried"]
+    },
+    {
+      "text": "Both redirect addresses are given to Hallkeep, because Nextcloud uses the one with index.php when pretty URLs are off.",
+      "from": ["oidc-login", "pretty-urls"]
+    },
+    {
+      "text": "user_oidc 8.13.0 does not reach a Hallkeep on a private or local address unless allow_local_remote_servers is true in Nextcloud's config.php, which lets all of that Nextcloud reach such addresses. Its setting user_oidc.httpclient.allowlocal is newer than 8.13.0 and does nothing there.",
+      "from": ["server-client", "oidc-allowlocal", "tried"]
+    },
+    {
+      "text": "Unless Use unique user ID is turned off, the user id is a hash, so a new sign-in does not join an account that exists by name.",
+      "from": ["oidc-readme", "oidc-form"]
+    }
+  ],
+  "unknown": [{ "what": "Whether Nextcloud itself takes SCIM.", "looked": ["oidc-readme"] }],
+  "sources": [
+    { "id": "oidc-readme", "url": "https://github.com/nextcloud/user_oidc/blob/v8.13.0/README.md", "read": "2026-12-27" },
+    { "id": "oidc-login", "url": "https://github.com/nextcloud/user_oidc/blob/v8.13.0/lib/Controller/LoginController.php", "read": "2026-12-27" },
+    { "id": "oidc-routes", "url": "https://github.com/nextcloud/user_oidc/blob/v8.13.0/appinfo/routes.php", "read": "2026-12-27" },
+    { "id": "oidc-form", "url": "https://github.com/nextcloud/user_oidc/blob/v8.13.0/src/components/SettingsForm.vue", "read": "2026-12-27" },
+    { "id": "oidc-provisioning", "url": "https://github.com/nextcloud/user_oidc/blob/v8.13.0/lib/Service/ProvisioningService.php", "read": "2026-12-27" },
+    { "id": "pretty-urls", "url": "https://docs.nextcloud.com/server/latest/admin_manual/installation/source_installation.html", "read": "2026-12-27" },
+    { "id": "saml-routes", "url": "https://github.com/nextcloud/user_saml/blob/v8.6.0/appinfo/routes.php", "read": "2026-12-27" },
+    { "id": "saml-settings", "url": "https://github.com/nextcloud/user_saml/blob/v8.6.0/lib/SAMLSettings.php", "read": "2026-12-27" },
+    { "id": "saml-command", "url": "https://github.com/nextcloud/user_saml/blob/v8.6.0/lib/Command/ConfigSet.php", "read": "2026-12-27" },
+    { "id": "saml-app", "url": "https://github.com/nextcloud/user_saml/blob/v8.6.0/lib/AppInfo/Application.php", "read": "2026-12-27" },
+    { "id": "server-client", "url": "https://github.com/nextcloud/server/blob/v35.0.4/lib/private/Http/Client/Client.php", "read": "2026-12-27" },
+    { "id": "oidc-allowlocal", "url": "https://github.com/nextcloud/user_oidc/commit/814106b38ccffcdf799aa4631ab08631f556dca9", "read": "2026-12-27" },
+    { "id": "tried", "url": "https://github.com/Zabaca/hallkeep/blob/main/tests/browser/apps/nextcloud.spec.ts", "read": "2026-12-27" }
+  ],
+  "checked": { "kind": "tried", "date": "2026-12-27", "version": "35.0.4" }
+}

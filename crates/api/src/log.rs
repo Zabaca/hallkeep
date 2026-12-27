@@ -23,7 +23,7 @@ use uuid::Uuid;
 use crate::Storage;
 use crate::caller::failed;
 use crate::description::Shape;
-use crate::fields::{Fields, Read, text, wrong};
+use crate::fields::{Fields, Read, each, text, wrong};
 use crate::problem::{Code, Problem};
 use crate::route::{Answer, Call, Parameter, Route, Takes, an_id, page};
 use crate::shown::{ActorKind, ActorShown, List, RoleShown, Short, Who};
@@ -69,6 +69,9 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
 /// What the names in its paths stand for.
 pub const NAMES: &[(&str, &str)] = &[("entry", "The entry's id, from the audit log.")];
 
+/// How many things an entry can be asked to name at once.
+const MOST_ABOUT: usize = 2;
+
 /// What the list and the export can be narrowed by.
 const FILTERS: &[Parameter] = &[
     Parameter {
@@ -85,9 +88,9 @@ const FILTERS: &[Parameter] = &[
     },
     Parameter {
         name: "about",
-        what: "Only what names this app, group, person, agent or key. Its id.",
+        what: "Only what names this app, group, person, agent or key. Its id. Given twice, only what names both, such as an app and the person who was let into it.",
         example: "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-        takes: Takes::Id,
+        takes: Takes::Ids(MOST_ABOUT),
     },
     Parameter {
         name: "reference",
@@ -834,10 +837,21 @@ fn moment(value: &Value) -> Read<OffsetDateTime> {
 /// What was asked for, in what is left of the query.
 fn filter(mut query: Fields) -> Result<EntryFilter, Problem> {
     const WHO: &str = "the list it is in, or from \"actor\" and \"details\" of an entry";
+    let about = query.may("about", |value| {
+        let fewer = "Give two of them, and look for the others in what comes.";
+        let read = |value: &Value| an_id(value, |id| id, WHO);
+        if let Some([one]) = value.as_array().map(Vec::as_slice) {
+            return Ok(vec![read(one)?]);
+        }
+        each(value, MOST_ABOUT, fewer, read)
+    });
+    let mut about = about.into_iter().flatten();
+    let one = about.next();
     let filter = EntryFilter {
         kind: query.may("kind", kind),
         actor: query.may("actor", |value| an_id(value, |id| id, WHO)),
-        about: query.may("about", |value| an_id(value, |id| id, WHO)),
+        about: one,
+        also_about: about.next().filter(|other| Some(*other) != one),
         reference: query.may("reference", reference),
         from: query.may("from", moment),
         until: query.may("until", moment),

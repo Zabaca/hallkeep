@@ -98,6 +98,8 @@ pub struct Parameter {
 pub enum Takes {
     Text,
     Id,
+    /// Up to so many, each as a parameter of its own with the same name.
+    Ids(usize),
     Time,
     Flag,
     /// From one to the other.
@@ -422,12 +424,20 @@ impl<S: Storage> Route<S> {
         answer.map_err(|problem| problem.filled_in(&names))
     }
 
-    /// The parameters, of which each is one that the route declares and is there once.
+    /// The parameters, of which each is one that the route declares and is there once. One that can be there
+    /// more often is a list.
     fn query(&self, parts: &Parts) -> Result<Map<String, Value>, Problem> {
         let (mut found, mut faults, mut count) = (Map::new(), Vec::new(), 0);
         let known: Vec<_> = self.parameters.iter().map(|one| one.name).collect();
         let query = parts.uri.query().unwrap_or_default();
         for (name, value) in form_urlencoded::parse(query.as_bytes()) {
+            let is_list = |one: &Parameter| one.name == name && matches!(one.takes, Takes::Ids(_));
+            if self.parameters.iter().any(is_list) {
+                if let Value::Array(all) = found.entry(name).or_insert_with(|| json!([])) {
+                    all.push(value.into());
+                }
+                continue;
+            }
             let unknown = !known.contains(&name.as_ref());
             if !unknown
                 && found

@@ -5,8 +5,9 @@ mod common;
 
 use common::*;
 use hallkeep_saml::{
-    App, Asked, LONGEST_ID, LONGEST_RELAY_STATE, LONGEST_REQUEST, REQUEST_COUNTS_FOR, Refusal,
-    Request, Requests, Sent,
+    AnswerAt, App, Asked, Comparison, LONGEST_ID, LONGEST_RELAY_STATE, LONGEST_REQUEST, NameFormat,
+    REQUEST_COUNTS_FOR, Refusal, Request, Requests, Sent, WantedFormat, WantedName, WantedWay,
+    Wants,
 };
 use time::{Duration, OffsetDateTime};
 
@@ -211,9 +212,183 @@ fn a_request_for_what_hallkeep_does_not_do_is_refused() {
     let someone = "<saml:Subject><saml:NameID>zoe@example.com</saml:NameID></saml:Subject>";
     let someone = request_of(USUAL, &format!("{FROM_WIKI}{someone}"));
     assert_eq!(why(&someone), Some(Refusal::AsksForSomeone));
-    // What many apps ask for, and are answered truthfully about.
-    let more = r#"<samlp:NameIDPolicy Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress" AllowCreate="true"/><samlp:RequestedAuthnContext Comparison="exact"><saml:AuthnContextClassRef>urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport</saml:AuthnContextClassRef></samlp:RequestedAuthnContext>"#;
-    assert_eq!(why(&request_of(USUAL, &format!("{FROM_WIKI}{more}"))), None);
+}
+
+#[test]
+fn what_an_app_asks_for_beyond_an_answer_is_told_to_whoever_answers() {
+    let app = app(Requests::Unchecked);
+    let wants = |attributes: &str, elements: &str| {
+        let elements = format!("{FROM_WIKI}{elements}");
+        let query = query(&request_of(&format!("{USUAL} {attributes}"), &elements));
+        taken(Sent::Redirect { query: &query }, &app).map(|request| request.wants)
+    };
+    assert_eq!(wants("", ""), Ok(Wants::default()));
+
+    let mfa = "https://refeds.org/profile/mfa";
+    let password = "urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport";
+    let class =
+        |name: &str| format!("<saml:AuthnContextClassRef>{name}</saml:AuthnContextClassRef>");
+    let way = |attributes: &str, inside: &str| {
+        let way = format!(
+            "<samlp:RequestedAuthnContext {attributes}>{inside}</samlp:RequestedAuthnContext>"
+        );
+        wants("", &way).map(|wants| wants.way.unwrap())
+    };
+    for (said, comparison) in [
+        ("", Comparison::Exact),
+        (r#"Comparison="exact""#, Comparison::Exact),
+        (r#"Comparison="minimum""#, Comparison::Minimum),
+        (r#"Comparison="better""#, Comparison::Better),
+        (r#"Comparison="maximum""#, Comparison::Maximum),
+    ] {
+        let both = format!("{}{}", class(&format!("\n {mfa} ")), class(password));
+        let classes = vec![mfa.to_owned(), password.to_owned()];
+        assert_eq!(
+            way(said, &both),
+            Ok(WantedWay {
+                classes,
+                comparison
+            }),
+            "{said}"
+        );
+    }
+    // In the standard's other form no way can be met, and it is still told that one is asked for.
+    let other = format!("<saml:AuthnContextDeclRef>{mfa}</saml:AuthnContextDeclRef>");
+    assert_eq!(way("", &other).unwrap().classes, Vec::<String>::new());
+    for bad in [
+        way(r#"Comparison="any""#, &class(mfa)),
+        way("", ""),
+        way("", &class("")),
+    ] {
+        assert_eq!(bad, Err(Refusal::Unreadable));
+    }
+
+    let name = |attributes: &str| {
+        let name = format!("<samlp:NameIDPolicy {attributes}/>");
+        wants("", &name).unwrap().name
+    };
+    let named = |format, meant_for: Option<&str>| {
+        let meant_for = meant_for.map(str::to_owned);
+        Some(WantedName { format, meant_for })
+    };
+    let format = |name: &str| format!(r#"Format="urn:oasis:names:tc:SAML:{name}""#);
+    for nothing in [
+        "",
+        r#"AllowCreate="true""#,
+        &format("1.1:nameid-format:unspecified"),
+        &format("2.0:nameid-format:unspecified"),
+        &format!(r#"SPNameQualifier="{WIKI}""#),
+    ] {
+        assert_eq!(name(nothing), None, "{nothing}");
+    }
+    for (sent, own) in [
+        ("1.1:nameid-format:emailAddress", NameFormat::Email),
+        ("2.0:nameid-format:persistent", NameFormat::Persistent),
+    ] {
+        assert_eq!(name(&format(sent)), named(WantedFormat::One(own), None));
+    }
+    let transient = "urn:oasis:names:tc:SAML:2.0:nameid-format:transient";
+    assert_eq!(
+        name(&format!(r#"Format="{transient}""#)),
+        named(WantedFormat::Another(transient.to_owned()), None)
+    );
+    assert_eq!(
+        name(r#"SPNameQualifier="https://slack.com""#),
+        named(WantedFormat::Any, Some("https://slack.com"))
+    );
+
+    let both = format!(
+        r#"{} SPNameQualifier="{WIKI}""#,
+        format("2.0:nameid-format:persistent")
+    );
+    let persistent = WantedFormat::One(NameFormat::Persistent);
+    assert_eq!(name(&both), named(persistent, None));
+
+    let limits = r#"<saml:Conditions NotOnOrAfter="2026-12-27T10:01:00Z"/>"#;
+    let conditions = Wants {
+        conditions: true,
+        ..Wants::default()
+    };
+    assert_eq!(wants("", limits), Ok(conditions));
+    let attributes = Wants {
+        attributes: Some(3),
+        ..Wants::default()
+    };
+    assert_eq!(
+        wants(r#"AttributeConsumingServiceIndex="3""#, ""),
+        Ok(attributes)
+    );
+    // The library says nothing of this one. When that changes, it is to be told too.
+    let scoping = r#"<samlp:Scoping ProxyCount="0"/>"#;
+    assert_eq!(wants("", scoping), Ok(Wants::default()));
+}
+
+#[test]
+fn where_an_app_asks_to_be_answered_is_told_before_it_is_known() {
+    let asked = |more: &str| {
+        let query = query(&request(more));
+        Asked::read(Sent::Redirect { query: &query }).map(|asked| asked.answer_at().clone())
+    };
+    assert_eq!(asked(""), Ok(AnswerAt::First));
+    let elsewhere = "https://evil.example.net/?a=b#c";
+    assert_eq!(
+        asked(&format!(r#"AssertionConsumerServiceURL="{elsewhere}""#)),
+        Ok(AnswerAt::Address(elsewhere.to_owned()))
+    );
+    assert_eq!(
+        asked(r#"AssertionConsumerServiceIndex="7""#),
+        Ok(AnswerAt::Number(7))
+    );
+    // What a log and an admin see of it.
+    let hostile = "https://evil.example.net/&#10;&lt;script&gt;\u{202e}";
+    let long = format!("{hostile}{}", "a".repeat(40_000));
+    for (sent, shown) in [
+        (hostile, "https://evil.example.net/%0A%3Cscript%3E%E2%80%AE"),
+        (&long, " (cut)"),
+    ] {
+        let at = asked(&format!(r#"AssertionConsumerServiceURL="{sent}""#)).unwrap();
+        let (to_people, to_us) = (at.to_string(), format!("{at:?}"));
+        assert!(
+            to_people.ends_with(shown) && to_people.len() < 400,
+            "{to_people}"
+        );
+        assert_eq!(to_people, to_us);
+    }
+    assert_eq!(AnswerAt::Number(7).to_string(), "its address number 7");
+    assert_eq!(AnswerAt::First.to_string(), "its first address");
+    // Asking for it is not enough.
+    let app = app(Requests::Unchecked);
+    for other in [AnswerAt::Address(elsewhere.to_owned()), AnswerAt::Number(1)] {
+        assert_eq!(app.answer_at(&other).err(), Some(Refusal::NotRegistered));
+    }
+}
+
+#[test]
+fn what_an_app_wants_back_is_not_printed() {
+    let app = app(Requests::Unchecked);
+    let query = format!("{}&RelayState=hidden", query(&request("")));
+    let form = form(&request(""));
+    let post = Sent::Post {
+        request: &form,
+        relay_state: Some("hidden"),
+    };
+    for sent in [Sent::Redirect { query: &query }, post] {
+        let shown = format!("{sent:?} {:?}", Asked::read(sent).unwrap());
+        assert!(shown.contains(WIKI), "{shown}");
+        assert!(shown.starts_with("Redirect(..)") || shown.starts_with("Post(..)"));
+        let request = taken(sent, &app).unwrap();
+        assert_eq!(request.relay_state.as_deref(), Some("hidden"));
+        let shown = format!("{shown} {request:?}");
+        assert!(shown.contains("_a1") && shown.contains(WIKI_AT), "{shown}");
+        assert!(!shown.contains("hidden"), "{shown}");
+        assert!(!shown.contains(&form) && !shown.contains(&query), "{shown}");
+    }
+    let name = format!(r#"<samlp:NameIDPolicy Format="{}"/>"#, "a".repeat(40_000));
+    let long = common::query(&request_of(USUAL, &format!("{FROM_WIKI}{name}")));
+    let request = taken(Sent::Redirect { query: &long }, &app).unwrap();
+    let shown = format!("{request:?}");
+    assert!(shown.contains("Wants(") && shown.contains("aaa (cut)"));
+    assert!(shown.len() < 1000);
 }
 
 #[test]

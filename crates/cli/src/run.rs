@@ -1107,10 +1107,12 @@ fn new_key(key: &Value) -> String {
 
 async fn audit(server: &Server, filter: &AuditFilter) -> Done {
     let asked = |path| {
-        Ask::get(path)
+        let ask = Ask::get(path);
+        let about = filter.about.iter();
+        about
+            .fold(ask, |ask, id| ask.with("about", Some(id)))
             .with("kind", filter.kind.as_ref())
             .with("actor", filter.actor.as_ref())
-            .with("about", filter.about.as_ref())
             .with("reference", filter.reference.as_ref())
             .with("from", filter.from.as_ref())
             .with("until", filter.until.as_ref())
