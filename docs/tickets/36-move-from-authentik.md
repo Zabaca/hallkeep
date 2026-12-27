@@ -82,3 +82,75 @@ Built 2026-12-27: `crates/authentik`, with nothing that calls it yet, and `scrip
 - Password hashes and the database: the next piece. Nothing of them goes into a log or a report.
 
 Not read: requests for access that wait there, passkeys, and who is signed in. Named in the report when they are on, and nothing more: an app's encryption, a signature with its secret, one issuer for all apps, tokens of other issuers, basic auth behind a proxy, SAML's signatures and encryption, a sign-out that is told in the browser, a second step that everybody has to have. That changes in authentik's own flows are not compared, and that whoever runs authentik runs nothing here, is said once.
+
+## The shape of the rest
+
+Written 2026-12-27 on top of 36a, before any code. Read for it: our own code, the source of authentik 2026.11.1 and 2026.8.7, and of Vaultwarden 1.38.0. Nothing of it was run.
+
+**What "nobody notices" can be.** Whoever signs in there with a password, alone or with the digits of an app, does the same here. Two things are new to all: they type their address, since Hallkeep has no user names, and press once that it is theirs (R43). Whoever has a passkey there gets a letter and makes a new one. The guide has the sentences to send to people beforehand.
+
+### Step by step
+
+Hallkeep stands beside authentik under a host name of its own that stays. **Until the last app has moved, people and groups are looked after in authentik, and an app's access where the app is.** Whoever leaves meanwhile is ended in both, by hand and at once.
+
+| | What they run | What they read | What they decide |
+|---|---|---|---|
+| 1. Look | `hallkeep import authentik look`, with a superuser's token that ends tomorrow. It writes the files of step 3, and the secrets into one that only they can read | What comes, what does not, and what to do about each. How many will need a letter | What has to be mended in authentik first. Whom an app is for that comes for nobody |
+| 2. People | `... people`, at Hallkeep's own machine. It changes nothing and prints a link | One page: how many people, passwords and letters, whose addresses, which flows are let past | **An owner says yes there:** to these people, to these addresses being theirs, to each flow by name. Then the same command does it, if it still reads the same |
+| 3. Groups, apps | `hallkeep plan` and `apply`: a file for the groups, one for each app | The plan | Whether each app is for the right people. After this **the token is ended**, which the command and the guide say |
+| 4. One app | `... check grafana` with a new token, `hallkeep try grafana`, then the new address in the app's own settings | Who can open it on each side, and as whom the app knows them | **When** |
+| 5. The end | `... check`: no app is left | What stays behind | **Turning authentik off.** Until then each step can be taken back |
+
+`check` also says who was disabled there and still gets in here, who is new and whose groups differ, with the command for each. It runs before each app. An agent can do everything but the yes in step 2, which is a page of approvals (17) for whoever runs the command. That is no wall against whoever runs the machine, and an agent with an admin's key can give access to a new app without a yes today. It makes sure that a person has read it.
+
+### Passwords
+
+- **A password opens nothing here until the address counts** (`password_of`). So the operator's word on addresses, an extra in the spec above, is what hashes rest on. The report says before it whether people could change their own there.
+- **Hashes are only in authentik's database,** in another table since 2026.11, and with a lock on some that has to be read. The guide has the statements for a login that reads those columns and nothing else, and for removing it.
+- **What comes:** `pbkdf2_sha256`, which is what authentik makes, with 1,000,000 rounds in both releases (we take 1,500,000), and the moment at which it was set. A later run brings a newer one only over one that was brought and not used yet, through `set_password`.
+- **What cannot come:** none there (outside logins, LDAP), a locked one, and `argon2`, `bcrypt_sha256`, `scrypt` and `pbkdf2_sha1` as authentik writes them.
+- **None comes without the second step that stood beside it,** or a stolen one opens here what it did not open there. The digits of an app come along when they are of the usual kind (six, 30 seconds, 20 bytes). Beside a passkey, Duo, a text message or a code by mail, the password stays behind.
+- **Whoever has no password here gets a letter:** a recovery that an admin starts, whose link should last seven days and not an hour for somebody who was never signed in here. It opens to whoever reads that mailbox, as an invitation does, which can be less than authentik asked of them. The page in step 2 says how many. Without a mail server they do not get in.
+- **Our usual rules ask for a second step,** so whoever has none sets one up at the first sign-in. `look` counts them.
+- **Whoever is a member here already** is found by the address, and nothing of theirs is brought.
+
+### Passkeys: not in the first version
+
+One belongs to a host name, so it could come only if Hallkeep took over authentik's: all apps in one night, with no way back for each. And it takes more than the row: it holds authentik's 64 letters for the person, where our sign-in looks for an id of 16 bytes (`sign_in.rs`).
+
+### One app, over and back
+
+1. `check` asks authentik as whom the app knows each person (`preview_user`, in both releases) and holds it against Hallkeep's answer. A difference is a second app account, and stops the step.
+2. An admin of the app makes sure that they get in without any login server. Our templates say how.
+3. The issuer's address is changed in the app. The client id and the secret stay.
+4. One person signs in and finds their own things, and the app has as many app accounts as before.
+5. **Back:** the old address. Nothing was touched in authentik, so it works at once. What stays is what the app made meanwhile for people who are only here.
+
+**The id is not enough for every app.** Vaultwarden keeps the issuer with it: after a move it refuses whoever signed in before ("Existing SSO user with same email") until its own table is changed. The other nine of `scripts/try-app` have to be tried before the guide names them.
+
+**`preferred_username`** is sent by authentik and not by us (35b), since one that we make up could be somebody else's. An app that knows people by it would make everybody a second app account. So I would send the name that they had there, to that app alone, for those who came with it, and never to be given to another.
+
+### What it needs from 31
+
+- **Who somebody was there:** a membership with their id in authentik, each once, for a later run. Groups have `external_id`, which 36b fills, and apps their client id.
+- **What an app calls somebody:** for an app and a membership the id, and the name above. Each once in that app and never given to another, also after they left: `saml_person_ids` with the memory of 32d, and best one table with it. It is read wherever `subjects` is today: tokens, userinfo, front check, a told sign-out (SQL in 0009 and 0022), the explanation, the test sign-in.
+- **A scope,** at the machine alone, that makes a person with membership, address, password and second step without their browser. An entry in the log for each, and a kind of approval that holds counts and a print of what was read, and never a hash.
+- **A client id that is given:** no table, but only in that scope, or an organization could take the id of another's app.
+- **Hashes need nothing:** `passwords` has room for them, and one from elsewhere is known by its form.
+
+### In parts
+
+Lines are without tests and are guesses.
+
+| Part | What | Needs | Reviewers | Lines |
+|---|---|---|---|---|
+| **36b Looking** | `look` and `check`. A file for each app in place of one for all, so the 1 MiB holds for each by itself. Who has which second step. `preview_user`. `users/me` once more at the end of `read`. First half of `docs/moving` | **can begin now** | one | 900 |
+| **36c Its database** | Hashes and second steps of both releases, read by that login. A layout that it does not know is refused. No hash in an error, a log or `Debug`. Nothing uses it yet | **can begin now,** beside 36b | two | 500 |
+| **36d Bringing** | `people` with its page, the ids, the client ids, the longer link, a later run | 31, 36b, 36c | two | 1,500 |
+| **36e Over and back** | The ten apps of `scripts/try-app`, from a real authentik to Hallkeep and back, by the guide alone. "Done when". The guide finished | 36d | one, who has only the guide | 600 |
+
+SAML apps come after 32e, by the ids that 32c keeps.
+
+**Left out of the first version:** passkeys; signing in by user name; other second steps, and recovery codes; people disabled there; outside logins (44); an installation with several organizations, where an address can be somebody's already, so `people` says no; ending somebody here by itself; writing anything to authentik; a page in the console.
+
+**Not known yet:** how the nine other apps take a new issuer, and how long `preview_user` takes for 200 people and ten apps.
