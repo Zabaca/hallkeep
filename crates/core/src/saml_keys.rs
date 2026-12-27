@@ -27,17 +27,20 @@ pub enum SamlKeyState {
     Former,
 }
 
-/// The public half of a key.
+/// A key as its row says.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SamlKey {
     pub id: SamlKeyId,
     pub state: SamlKeyState,
     /// When it entered its state.
     pub since: OffsetDateTime,
-    /// As DER.
+    /// As DER. Whoever can write to the database can put another one here, and every app that takes it lets
+    /// them in as anybody. So it is shown and told only through `saml-sign-in`'s `certificates`, which
+    /// holds it against the private half.
     pub certificate: Vec<u8>,
     /// The last second that the certificate counts.
     pub ends_at: OffsetDateTime,
+    pub private_key: SealedSamlKey,
 }
 
 /// The private half, sealed with the key ring for this organization and this key alone.
@@ -110,14 +113,6 @@ impl SamlKeys {
     }
 }
 
-/// The same with what signs.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SamlSigning {
-    pub keys: SamlKeys,
-    /// The private half of [`SamlKeys::active`].
-    pub private_key: SealedSamlKey,
-}
-
 /// A key that was just made, and is good for this organization alone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewSamlKey {
@@ -151,11 +146,11 @@ pub trait SamlLogins: Storage {
         by: &Acting,
     ) -> impl Future<Output = Result<Option<SamlKeys>, Self::Error>> + Send;
 
-    /// To sign in the name of this organization.
+    /// To sign in the name of this organization, and to tell apps of it.
     fn saml_signing(
         &self,
         organization: OrganizationId,
-    ) -> impl Future<Output = Result<Option<SamlSigning>, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<Option<SamlKeys>, Self::Error>> + Send;
 
     /// Takes the organization's first key, which signs at once. When there is one, `new` is dropped.
     fn begin_saml(
@@ -203,6 +198,7 @@ mod tests {
             since: datetime!(2027-01-10 12:00 UTC),
             certificate: vec![1],
             ends_at,
+            private_key: SealedSamlKey(vec![1]),
         }
     }
 

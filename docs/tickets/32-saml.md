@@ -60,6 +60,7 @@ Each goes to `main` alone and in this order, after 17. **Nothing can make a SAML
 - **32e:** the first key is made with the first SAML app, in the same transaction: `Tx::begin_saml`. The key itself is made before that, since it can take a second on a slow machine. `docs/signing-key.md` gets what to do about a key for SAML that does not open, and `docs/approval/README.md` that another key waits.
 - **32e, from the review of 32b:** the next key is opened before it is let sign, since one that was sealed with a lost ring could be let and then signs nothing. The approval says whether it goes to the next key or back. `docs/signing-key.md` names SAML where a ring is lost.
 - **32g, from the review of 32b:** after a theft the old key is to be ended at once, since the metadata names its certificate until then: the page says so where the change is made.
+- **32f:** going over is offered only with the sentence that each app has to have the new certificate first, and names the apps that somebody was given.
 - **32e, 32g:** an app whose requests are to be checked has to send them by redirect. Slack's page says that it posts, so its check stays off, and the setting says why.
 
 **First and last name:** Slack, Notion, Figma, Linear, Zoom and Atlassian take a first and a last name. We keep one name, and nobody can split it rightly. Both are asked for as fields of their own in [35c](35c-first-and-last-name.md). Until then these attributes are not offered.
@@ -122,15 +123,18 @@ Built 2026-12-27. Nothing calls it on `main` until 32e, so nobody can have such 
 
 | | |
 |---|---|
-| One thing, from one read | `SamlLogins::saml_signing` gives the id, the sealed key and the certificate of one organization, by one statement in its own scope. `SamlKeys` has no part that can be exchanged |
+| One thing, from one read | `SamlLogins::saml_signing` gives the id, both sealed keys and their certificates of one organization, by one statement in its own scope. `SamlKeys` has no part that can be exchanged |
 | The id | `<origin>/saml/<id of the organization>`. It is stored nowhere: the installation's origin and the organization's id never change, and no short name is in it, which does. The key is sealed for the same organization, so with another one's id it does not open |
 | Keys | One signs and one can be beside it: the next, or the one before. `begin_saml`, `add_next_saml_key`, `sign_with_saml_key`, `end_saml_key`. The two change places in one statement, and the database takes no third |
-| Opening | `hallkeep-saml-sign-in`: `new_key`, `open` (a `Signer`), `metadata` (`OurMetadata` from the same `SamlKeys`) |
+| Opening | `hallkeep-saml-sign-in`: `new_key`, `open` (a `Signer`), `certificates` and `metadata`, all from the same `SamlKeys` |
+| **A certificate to show or to tell** | Only through `certificates`, on the console and in the API too. It opens the key of each and leaves out a certificate that is not its key's own, since whoever can write to the database could put theirs there and sign in as anybody at the app that took it. What is left out comes back beside it, with what to do: log it, and show it to whoever looks at the keys. With none left it is an error and never metadata without a certificate |
 | For Home | `SamlKeys::ends_soon`: from 60 days before the end of the certificate that signs, until another one does |
 
 **Decided here**
 
 - **There is a way back.** After going over, the key before stays beside the new one and in our metadata until somebody ends it. If an app was forgotten, an admin goes back and nobody is locked out while they look for it. So the old one has to be ended before another next one is made, and the refusal says so.
+- **A certificate is called `Hallkeep <the id of its key>`.** Two by one name are taken for one by OpenSSL and `xmlsec1`, so an app that was given both would refuse what the second signs, and that is the moment of going over. `scripts/test-saml` tries both programs with two that are trusted, in both orders. The name says nothing of the server or the organization. The key identifiers that a certificate can carry as well are not in it: `samael` writes none.
+- **Whoever says yes to a key that signs already is told so,** and that nothing was done. For a key that is gone, that it is gone. Asked for by hand, going over to the key that signs does nothing and is no error.
 - **A key is named when it is to sign or to end,** so a page or an approval that is old does nothing to another key.
 - **Going back waits for a person as well.** Ending the one beside does not: nothing is signed with it.
 - **Going over and ending go past a full line** (`take_away`): they are the answer to a key that somebody stole.
@@ -138,7 +142,7 @@ Built 2026-12-27. Nothing calls it on `main` until 32e, so nobody can have such 
 - **An ended key leaves nothing behind** but its entries in the log. What it signed is good for minutes, and nobody asks us about it later.
 - **`crates/saml-sign-in` begins here and not in 32d,** with the keys alone: the store may not know `keys` or `saml`, and something has to bring the three together.
 
-**Tried:** real keys through the whole of it, also with the rows of two organizations exchanged in the database (`hallkeep` `saml_keys`); 20 at once for the first key and for the next; every mutant of the new files (54, of which 28 do not build and one was left, which has its test now).
+**Tried:** real keys through the whole of it, also with the rows of two organizations exchanged in the database (`hallkeep` `saml_keys`); 20 at once for the first key and for the next; one going over while another ends that key; every mutant of the new files (54, of which 28 do not build and one was left, which has its test now).
 
 **Left**
 

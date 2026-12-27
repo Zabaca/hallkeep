@@ -2,7 +2,7 @@
 
 use hallkeep_core::{
     Acting, Event, Failure, NewSamlKey, OrganizationId, Permission, SamlKey, SamlKeyFailure,
-    SamlKeyId, SamlKeyState, SamlKeys, SamlLogins, SamlSigning, SealedSamlKey,
+    SamlKeyId, SamlKeyState, SamlKeys, SamlLogins, SealedSamlKey,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -29,10 +29,10 @@ impl SamlLogins for Store {
         .await
     }
 
-    async fn saml_signing(&self, organization: OrganizationId) -> Result<Option<SamlSigning>> {
+    async fn saml_signing(&self, organization: OrganizationId) -> Result<Option<SamlKeys>> {
         self.in_organization(organization, |mut tx| async move {
-            let signing = tx.saml_signing().await?;
-            Ok((tx, signing))
+            let keys = tx.saml_keys().await?;
+            Ok((tx, keys))
         })
         .await
     }
@@ -122,7 +122,12 @@ impl Tx<InOrganization> {
     ) -> Result<SamlKeys> {
         let keys = self.saml_keys_there().await?;
         if keys.active().id == key {
-            return Ok(keys);
+            // Whoever says yes to it is told so, and not that something else changed.
+            return if self.watched.is_allowed() {
+                Err(SamlKeyFailure::Signs.into())
+            } else {
+                Ok(keys)
+            };
         }
         let beside = keys.beside().filter(|beside| beside.id == key);
         let beside = beside.ok_or(SamlKeyFailure::NotThere)?;
@@ -202,39 +207,17 @@ impl Tx<InOrganization> {
         Ok(keys.ok_or(SamlKeyFailure::NoneYet)?)
     }
 
-    /// Without the private half, which nobody needs who only looks.
-    async fn saml_keys(&mut self) -> Result<Option<SamlKeys>> {
-        let rows = self.saml_rows(false).await?;
-        self.saml_keys_in(&rows)
-    }
-
-    async fn saml_signing(&mut self) -> Result<Option<SamlSigning>> {
-        let rows = self.saml_rows(true).await?;
-        let Some(keys) = self.saml_keys_in(&rows)? else {
-            return Ok(None);
-        };
-        // The one that signs comes first.
-        let row = rows.first().ok_or(sqlx::Error::RowNotFound)?;
-        let private_key = SealedSamlKey(row.try_get("private_key")?);
-        Ok(Some(SamlSigning { keys, private_key }))
-    }
-
     /// All of it in one statement, and so from one moment. The issuer is the one that apps are added to.
-    async fn saml_rows(&mut self, to_sign: bool) -> Result<Vec<PgRow>> {
+    /// With the private halves, since a certificate is worth nothing until it was held against its own.
+    async fn saml_keys(&mut self) -> Result<Option<SamlKeys>> {
         let rows = sqlx::query(
-            "SELECT id, signs, has_signed, since, certificate, ends_at,
-                CASE WHEN signs AND $2 THEN private_key END AS private_key,
+            "SELECT id, signs, has_signed, since, certificate, ends_at, private_key,
                 (SELECT origin FROM issuers ORDER BY id LIMIT 1) AS origin
             FROM saml_keys WHERE organization_id = $1 ORDER BY signs DESC",
         )
         .bind(self.organization())
-        .bind(to_sign)
         .fetch_all(self.connection())
         .await?;
-        Ok(rows)
-    }
-
-    fn saml_keys_in(&self, rows: &[PgRow]) -> Result<Option<SamlKeys>> {
         let Some(first) = rows.first() else {
             return Ok(None);
         };
@@ -261,6 +244,7 @@ fn key(row: &PgRow) -> Result<SamlKey> {
         since: row.try_get("since")?,
         certificate: row.try_get("certificate")?,
         ends_at: row.try_get("ends_at")?,
+        private_key: SealedSamlKey(row.try_get("private_key")?),
     })
 }
 
@@ -270,7 +254,7 @@ pub(crate) use tests::every_change;
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeSet, HashMap};
     use std::sync::Arc;
 
     use hallkeep_core::{
@@ -395,8 +379,9 @@ mod tests {
         let full = failed(SamlKeyFailure::AlreadyBeside);
         assert_eq!(store.add_next_saml_key(&by, &three, at).await, full);
         let signing = store.saml_signing(a.organization).await.unwrap().unwrap();
-        assert_eq!(signing.keys, ready);
-        assert_eq!(signing.private_key, one.private_key);
+        assert_eq!(signing, ready);
+        assert_eq!(signing.active().private_key, one.private_key);
+        assert_eq!(signing.beside().unwrap().private_key, two.private_key);
 
         let later = at + Duration::HOUR;
         for _ in 0..2 {
@@ -405,7 +390,7 @@ mod tests {
             assert_eq!((over.active().since, over.id()), (later, first.id()));
         }
         let signing = store.saml_signing(a.organization).await.unwrap().unwrap();
-        assert_eq!(signing.private_key, two.private_key);
+        assert_eq!(signing.active().private_key, two.private_key);
         // Back, and over again.
         let back = store.sign_with_saml_key(&by, one_id, later).await.unwrap();
         assert_eq!(ids(&back), (one_id, Some((two_id, SamlKeyState::Former))));
@@ -452,8 +437,8 @@ mod tests {
             let signing = store.saml_signing(side.organization).await;
             let signing = signing.unwrap().unwrap();
             let keys = store.saml_keys(by).await.unwrap().unwrap();
-            assert_eq!(signing.keys, keys);
-            assert_eq!(signing.private_key, new.private_key);
+            assert_eq!(signing, keys);
+            assert_eq!(keys.active().private_key, new.private_key);
             assert_eq!(keys.organization(), side.organization);
             assert!(keys.id().ends_with(&format!("/saml/{}", side.organization)));
             assert_eq!(
@@ -546,6 +531,100 @@ mod tests {
             )))
         ));
         store.end_saml_key(&by, one.id).await.unwrap();
+    }
+
+    /// What a person said yes to was done meanwhile, or cannot be done any more. They are told which, and
+    /// nothing changes. The words are in `api` `approvals`.
+    #[tokio::test]
+    async fn a_yes_for_a_key_that_signs_already_or_is_gone_says_so() {
+        let fixture = empty().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let by = agent(store, a, "rotator", [5; 32]).await.0;
+        let person = admin(&fixture, a).await;
+        let [one, two] = ["one", "two"].map(|what| new(a.organization, what));
+        let at = now();
+        store.begin_saml(&by, &one, at).await.unwrap();
+        store.add_next_saml_key(&by, &two, at).await.unwrap();
+        let asked = match store.sign_with_saml_key(&by, two.id, at).await {
+            Err(Error::Management(Failure::Approval(ApprovalFailure::Waits(asked)))) => *asked,
+            other => panic!("{other:?}"),
+        };
+        let approval = store.ask(&by, &to_ask(asked.clone()), at).await.unwrap();
+        let allowed = store.with_yes(Yes {
+            approval: approval.id,
+            by: person.clone(),
+            seen: asked.seen,
+        });
+
+        // Somebody went over by hand.
+        let over = store.sign_with_saml_key(&person, two.id, at).await.unwrap();
+        let signs = Err(SamlKeyFailure::Signs.into());
+        assert_eq!(allowed.sign_with_saml_key(&by, two.id, at).await, signs);
+        assert_eq!(store.saml_keys(&by).await, Ok(Some(over)));
+        // They went back, and ended it.
+        store.sign_with_saml_key(&person, one.id, at).await.unwrap();
+        let left = store.end_saml_key(&person, two.id).await.unwrap();
+        let gone = Err(SamlKeyFailure::NotThere.into());
+        assert_eq!(allowed.sign_with_saml_key(&by, two.id, at).await, gone);
+        assert_eq!(store.saml_keys(&by).await, Ok(Some(left)));
+    }
+
+    /// Two people who do not know of each other. Whoever comes second is refused, and somebody signs in at
+    /// every moment of it.
+    #[tokio::test]
+    async fn while_one_goes_over_and_another_ends_the_key_there_is_always_one_that_signs() {
+        let fixture = empty().await;
+        let organization = fixture.a.organization;
+        let by = admin(&fixture, &fixture.a).await;
+        let store = &fixture.store;
+        let first = new(organization, "one");
+        store.begin_saml(&by, &first, now()).await.unwrap();
+        let mut sealed = HashMap::from([(first.id, first.private_key)]);
+        // One is a little ahead, or the other, or neither: left alone, the same one is always first.
+        let wait = std::time::Duration::from_millis;
+        for round in 0..9 {
+            let next = new(organization, &format!("next {round}"));
+            sealed.insert(next.id, next.private_key.clone());
+            let ready = store.add_next_saml_key(&by, &next, now()).await.unwrap();
+            let before = ready.active().id;
+            let together = Barrier::new(3);
+            let go = async {
+                together.wait().await;
+                tokio::time::sleep(wait(round % 3)).await;
+                store.sign_with_saml_key(&by, next.id, now()).await
+            };
+            let end = async {
+                together.wait().await;
+                tokio::time::sleep(wait(round / 3)).await;
+                store.end_saml_key(&by, next.id).await
+            };
+            let sign_in = async {
+                together.wait().await;
+                for _ in 0..10 {
+                    let signing = store.saml_signing(organization).await.unwrap().unwrap();
+                    let active = signing.active();
+                    assert!([before, next.id].contains(&active.id));
+                    assert_eq!(active.private_key, sealed[&active.id]);
+                }
+            };
+            let (gone_over, ended, ()) = tokio::join!(go, end, sign_in);
+            let keys = store.saml_keys(&by).await.unwrap().unwrap();
+            match (gone_over, ended) {
+                (Ok(over), Err(why)) => {
+                    assert_eq!(why, SamlKeyFailure::Signs.into());
+                    assert_eq!(ids(&over), (next.id, Some((before, SamlKeyState::Former))));
+                    assert_eq!(keys, over);
+                    // So that there is room for the next one.
+                    store.end_saml_key(&by, before).await.unwrap();
+                }
+                (Err(why), Ok(left)) => {
+                    assert_eq!(why, SamlKeyFailure::NotThere.into());
+                    assert_eq!(ids(&left), (before, None));
+                    assert_eq!(keys, left);
+                }
+                both => panic!("{both:?}"),
+            }
+        }
     }
 
     /// Refusal R26. By hand, it takes a sign-in from the last minutes.
