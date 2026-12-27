@@ -51,7 +51,7 @@ With it, found by reading: `app_opened` says in the log which asked-for things a
 
 ## `written-addresses`: what an admin can learn from an address that they write
 
-Found on 2026-12-27 and tried: an admin who changes a member's address reads from an app of their own whether that person has shown the new one anywhere else. `Tx::profile` reads the address anew at every call, so one opening of the app is enough, and then one address after another can be tried through userinfo or a refresh, without the person doing anything. ADR 0002 says "one each time that the person opens it", which is wrong until this is in. (hk-b18, migration 0039, after `26b-answer`.)
+Found on 2026-12-27 and tried: an admin who changes a member's address reads from an app of their own whether that person has shown the new one anywhere else. `Tx::profile` reads the address anew at every call, so one opening of the app is enough, and then one address after another can be tried through userinfo or a refresh, without the person doing anything. ADR 0002 says "one each time that the person opens it", which is wrong until this is in. (hk-b18, migration 0042, after `26b-answer`.)
 
 - An app is told an address that was changed only after the person said here, after the change, that it is theirs. Until then none, whichever way it asks: ID token, userinfo, refresh, front check, SAML, provisioning.
 - They are asked on the way into an app that asks for the address, and on "My apps": one press when they have shown it already, a code when not, and "Not now" goes on without it. Nobody can say it for them.

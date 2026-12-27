@@ -45,6 +45,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 25b | Asking for access | 13, 14, 22 | merged |
 | 26 | Browser tests: passkey, phone, dark, keyboard, screen reader | 22 to 25 | doing |
 | 26b | What the second fresh look found | 26 | doing |
+| 26c | [What the third fresh look found](tickets/26c-third-fresh-look.md) | 26, 17b | doing |
 | 27 | Private trial with a real Grafana (its files are written and reviewed, outside this repository, and the owner has said yes) | 24b, 26, 15b | doing |
 | | **4. SAML, provisioning, moving in** | | |
 | 30 | SAML library decision | 00 | merged |

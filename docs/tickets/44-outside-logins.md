@@ -30,3 +30,11 @@ As 32a and 33a did: `crates/outside`, which nothing uses yet, with no page, tabl
 - **Google and GitHub ready made.** GitHub is no OpenID Connect: its own steps, the numeric id as the subject and never the login name, addresses from their own call.
 - **A server that lies in each of twenty ways,** and a real one: a second Hallkeep, and a Keycloak in a container. Not signed in to Google or GitHub: marked so.
 - Refusals are listed for `docs/refusals.md` under R11, R12 and R22, with the test beside each.
+
+**The shape, approved 2026-12-27 (PR 114).** What 40 and 44 have to hold to from it:
+
+- **Each login has a return address of its own**, never shared. Where a server does not say who it is when it sends somebody back, that address is all that tells two servers apart.
+- Somebody is known again by issuer and subject of that login. An address of theirs is a claim, and its type cannot be compared with ours.
+- What was begun is taken out as it is looked up, counts ten minutes, and is bound to the browser. The browser is sent off with 303, and the page that receives it back sends no referrer.
+- When only the call for name and address fails, whoever is known here gets in; a first sign-in stops and says why. At GitHub that call is the sign-in.
+- A login can be limited to one company's domain at Google, judged by the signed token. Microsoft's shared addresses are refused at set-up.
