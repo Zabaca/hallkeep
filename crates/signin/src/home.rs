@@ -187,6 +187,7 @@ pub async fn no_access<S: Storage>(
             Some(next) => NoAccess::Next(next, here.link(&asked.at(page_of(next)))),
             None => NoAccess::AnotherProof,
         },
+        Reason::AppOff if refused.is_of_removed_app() => NoAccess::AppGone,
         Reason::AppOff => NoAccess::AppOff,
         Reason::Disabled | Reason::NotAMember | Reason::Ended | Reason::NoAccess => {
             NoAccess::NotGiven

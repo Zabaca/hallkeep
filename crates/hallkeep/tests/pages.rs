@@ -696,6 +696,51 @@ async fn the_page_about_no_access_decides_again() {
         .await;
     let page = browser.get(&path).await;
     assert!(page.body.contains("Payroll is turned off"));
+
+    // Whoever could open it and whoever could not read the same of one that is gone, and nothing of who
+    // removed it.
+    let gone =
+        "SET session_replication_role = replica; DELETE FROM app_organizations; DELETE FROM apps";
+    server.database.run(gone).await;
+    let page = browser.get(&path).await;
+    let says = "That worked. Payroll was removed, so it opens for nobody.</p>";
+    assert!(page.body.contains(says), "{}", page.body);
+    assert!(page.body.contains("Payroll is not here any more"));
+    assert!(!page.body.contains("turned") && !page.body.contains("Ask for access"));
+    let left = "UPDATE memberships SET ended_at = now()";
+    server.database.run(left).await;
+    let after = browser.get(&path).await;
+    assert_eq!(seen(&after, &id), seen(&page, &id));
+}
+
+/// A name from before there was a rule for them is shown without what nobody sees.
+#[tokio::test]
+async fn an_old_name_is_shown_without_its_marks() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let payroll = app(&server, "Payroll").await;
+    let marked = "SET session_replication_role = replica;
+        UPDATE people SET name = U&'\\202EkraP\\202C miK';
+        UPDATE organizations SET title = U&'North\\200Bwind';
+        UPDATE apps SET title = U&'Pay\\2066roll'";
+    server.database.run(marked).await;
+    let title = "Pay\u{2066}roll".to_owned();
+    let request = Mention { title, ..payroll };
+    let id = pending(&server, &mut browser, Some(request)).await;
+    for (path, says) in [
+        ("/apps".to_owned(), ["kraP miK", "Northwind"]),
+        (format!("/no-access?request={id}"), ["kraP miK", "Payroll"]),
+        ("/ways-in".to_owned(), ["Northwind", "Northwind"]),
+    ] {
+        let page = browser.get(&path).await;
+        assert!(
+            says.iter().all(|one| page.body.contains(one)),
+            "{path}: {}",
+            page.body
+        );
+        let marks = ['\u{202e}', '\u{202c}', '\u{200b}', '\u{2066}'];
+        assert!(!page.body.contains(marks), "{path}");
+    }
 }
 
 /// Names are shown as they are and are never markup.

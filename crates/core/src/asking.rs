@@ -109,12 +109,37 @@ pub fn few_words(sent: &str) -> Option<String> {
     (!short.is_empty()).then_some(short)
 }
 
+/// Whoever asks, as an admin has to know them who lets them in by it. A name alone does not say who it is:
+/// whoever joins types their own, and can type somebody else's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asker {
+    pub id: MembershipId,
+    pub name: String,
+    /// The one that the organization wrote down.
+    pub address: String,
+    /// Whether they have shown that it is theirs, since the organization wrote it down for the last time when
+    /// they joined. Of one that was changed after that it is not said: whoever may change it could try one
+    /// address after the other, and learn which they have elsewhere.
+    pub address_is_verified: bool,
+    /// Whether somebody else who belongs here now has the same name, but for capitals and marks on letters.
+    pub name_is_shared: bool,
+}
+
+impl Asker {
+    pub fn named(&self) -> Named<MembershipId> {
+        Named {
+            id: self.id,
+            name: self.name.clone(),
+        }
+    }
+}
+
 /// Somebody who waits for an app, as their organization sees it. It names no other organization, also when the
 /// app is open to several of theirs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AccessRequest {
     pub id: AccessRequestId,
-    pub person: Named<MembershipId>,
+    pub person: Asker,
     pub app: Mention<AppId>,
     /// In their own words.
     pub why: Option<String>,

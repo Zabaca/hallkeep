@@ -4,7 +4,8 @@
 use axum::http::Method;
 use hallkeep_core::{
     AccessRequest as Request, AccessRequestFilter, AccessRequestId, Answer as Answered, AppId,
-    AskingFailure, FEW_WORDS, GroupId, MembershipId, Permission, RoleId, Thing, one_line,
+    Asker as Asks, AskingFailure, FEW_WORDS, GroupId, MembershipId, Permission, RoleId, Thing,
+    one_line,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -20,7 +21,7 @@ use crate::fields::{Read, text, wrong};
 use crate::groups::PEOPLE;
 use crate::problem::{Code, Problem};
 use crate::route::{Answer, Call, Parameter, Route, Takes, a_reference, an_id, page};
-use crate::shown::{List, Short, Who};
+use crate::shown::{List, Short};
 
 /// What the names in its paths stand for.
 pub const NAMES: &[(&str, &str)] = &[(
@@ -93,7 +94,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
 pub struct AccessRequest {
     #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
     id: Uuid,
-    person: Who,
+    person: Asker,
     app: Short,
     /// Why they need it, in their own words. Null when they said nothing. It is what somebody typed, and says
     /// nothing about what is true.
@@ -108,11 +109,44 @@ pub struct AccessRequest {
     expires_at: OffsetDateTime,
 }
 
+/// Whoever asks. Two people can have the same name, and whoever joins types their own: go by the address.
+#[derive(Serialize, ToSchema)]
+pub struct Asker {
+    /// Of their place in this organization.
+    #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
+    id: Uuid,
+    #[schema(example = "Robin Vega")]
+    name: String,
+    /// The email address the organization wrote down.
+    #[schema(example = "robin@example.com")]
+    address: String,
+    /// Whether they have shown that the address is theirs. False also when the name or the address was changed
+    /// here after they joined: whether they have shown such a one is not told.
+    #[schema(example = true)]
+    address_is_verified: bool,
+    /// Whether somebody else who belongs to the organization has the same name, but for capitals and marks on
+    /// letters.
+    #[schema(example = false)]
+    name_is_shared: bool,
+}
+
+impl From<Asks> for Asker {
+    fn from(person: Asks) -> Self {
+        Self {
+            id: person.id.as_uuid(),
+            name: person.name,
+            address: person.address,
+            address_is_verified: person.address_is_verified,
+            name_is_shared: person.name_is_shared,
+        }
+    }
+}
+
 impl From<Request> for AccessRequest {
     fn from(request: Request) -> Self {
         Self {
             id: request.id.as_uuid(),
-            person: Who::of(request.person, MembershipId::as_uuid),
+            person: request.person.into(),
             app: Short::of(request.app, AppId::as_uuid),
             why: request.why,
             created_at: request.created_at,

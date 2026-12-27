@@ -145,7 +145,7 @@
             "type": "string"
           },
           "person": {
-            "$ref": "#/components/schemas/Who"
+            "$ref": "#/components/schemas/Asker"
           },
           "why": {
             "description": "Why they need it, in their own words. Null when they said nothing. It is what somebody typed, and says\nnothing about what is true.",
@@ -1090,6 +1090,44 @@
           }
         ],
         "description": "An app, with the configuration file that it comes from."
+      },
+      "Asker": {
+        "description": "Whoever asks. Two people can have the same name, and whoever joins types their own: go by the address.",
+        "properties": {
+          "address": {
+            "description": "The email address the organization wrote down.",
+            "example": "robin@example.com",
+            "type": "string"
+          },
+          "address_is_verified": {
+            "description": "Whether they have shown that the address is theirs. False also when the name or the address was changed\nhere after they joined: whether they have shown such a one is not told.",
+            "example": true,
+            "type": "boolean"
+          },
+          "id": {
+            "description": "Of their place in this organization.",
+            "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "example": "Robin Vega",
+            "type": "string"
+          },
+          "name_is_shared": {
+            "description": "Whether somebody else who belongs to the organization has the same name, but for capitals and marks on\nletters.",
+            "example": false,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "address",
+          "address_is_verified",
+          "name_is_shared"
+        ],
+        "type": "object"
       },
       "AsksAt": {
         "description": "Where each kind of proxy asks, at the address by which it reaches Hallkeep.",
@@ -5685,8 +5723,11 @@
                       "expires_at": "2027-02-09T09:30:00Z",
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "person": {
+                        "address": "robin@example.com",
+                        "address_is_verified": true,
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                        "name": "Robin Vega"
+                        "name": "Robin Vega",
+                        "name_is_shared": false
                       },
                       "why": "For the month's end."
                     }
@@ -5746,8 +5787,11 @@
                   "expires_at": "2027-02-09T09:30:00Z",
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "person": {
+                    "address": "robin@example.com",
+                    "address_is_verified": true,
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                    "name": "Robin Vega"
+                    "name": "Robin Vega",
+                    "name_is_shared": false
                   },
                   "why": "For the month's end."
                 },
@@ -5892,8 +5936,11 @@
                   "expires_at": "2027-02-09T09:30:00Z",
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "person": {
+                    "address": "robin@example.com",
+                    "address_is_verified": true,
                     "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                    "name": "Robin Vega"
+                    "name": "Robin Vega",
+                    "name_is_shared": false
                   },
                   "why": "For the month's end."
                 },

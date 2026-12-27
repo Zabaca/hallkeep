@@ -3,9 +3,10 @@
 
 use hallkeep_core::{
     ADMINS_TOLD, ASKED_AGAIN_FROM, ASKING_LASTS, AccessId, AccessRequest, AccessRequestFilter,
-    AccessRequestId, Acting, Actor, Answer, Answers, AppId, AskedFor, AskedId, AskingFailure, Asks,
-    Event, Failure, Grant, Holder, JobId, Listed, MembershipId, Named, NewJob, No, OrganizationId,
-    Page, PassesOn, Permission, PersonId, Ref, Role, Thing, ToTell, Whose, Work, may_ask,
+    AccessRequestId, Acting, Actor, Answer, Answers, AppId, AskedFor, AskedId, Asker,
+    AskingFailure, Asks, Event, Failure, Grant, Holder, JobId, Listed, MembershipId, NewJob, No,
+    OrganizationId, Page, PassesOn, Permission, PersonId, Ref, Role, Thing, ToTell, Whose, Work,
+    may_ask,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -16,7 +17,7 @@ use crate::Store;
 use crate::called::name_in;
 use crate::error::{Error, Result};
 use crate::manage::{listed, mention, missing, rows_of};
-use crate::scope::{AsPerson, InOrganization, Tx};
+use crate::scope::{AsPerson, InOrganization, System, Tx};
 use crate::sessions::{hold, not_disabled};
 
 impl From<AskingFailure> for Error {
@@ -231,24 +232,31 @@ impl PassesOn for Store {
         admin: MembershipId,
         now: OffsetDateTime,
     ) -> Result<Option<ToTell>> {
-        self.in_organization(organization, |mut tx| async move {
-            let to_tell = tx.who_waits(admin, now).await?;
-            Ok((tx, to_tell))
-        })
+        self.in_organization(
+            organization,
+            |tx| async move { tx.who_waits(admin, now).await },
+        )
         .await
     }
 }
 
 /// $1 is the organization, and $2 is now. Whether one is over is asked in a way for which there is no index:
-/// with old counts, Postgres would go through all of everybody's that are not, to find a few by both.
+/// with old counts, Postgres would go through all of everybody's that are not, to find a few by both. For the
+/// same reason each of those who ask is looked up by itself.
 macro_rules! select_requests {
     ($rest:literal) => {
         concat!(
             "SELECT r.id, r.why, r.created_at, r.expires_at, r.person_id,
-                m.id AS membership_id, m.name::text AS membership_name,
+                m.id AS membership_id, m.name::text AS membership_name, m.address::text,
+                m.changed_at IS NULL OR m.changed_at <= m.back_since + interval '1 second'
+                    AS address_is_as_they_joined,
+                EXISTS (SELECT FROM memberships o WHERE o.organization_id = $1
+                    AND o.name_key = m.name_key AND o.id <> m.id AND o.ended_at IS NULL)
+                    AS name_is_shared,
                 p.id AS app_id, p.name::text AS app_name, p.title::text AS app_title
             FROM access_requests r
-            JOIN memberships m ON m.organization_id = r.organization_id AND m.id = r.membership_id
+            CROSS JOIN LATERAL (SELECT * FROM memberships
+                WHERE organization_id = r.organization_id AND id = r.membership_id OFFSET 0) m
             JOIN apps p ON p.id = r.app_id
             WHERE r.organization_id = $1 AND r.expires_at - $2::timestamptz > '0' ",
             $rest
@@ -256,21 +264,78 @@ macro_rules! select_requests {
     };
 }
 
-fn read(row: &PgRow) -> Result<AccessRequest> {
-    Ok(AccessRequest {
+/// A request, and what is not to be shown of whoever asks.
+struct Found {
+    request: AccessRequest,
+    person: PersonId,
+    /// Whether the address is the one that they joined with.
+    is_as_they_joined: bool,
+}
+
+fn read(row: &PgRow) -> Result<Found> {
+    let request = AccessRequest {
         id: AccessRequestId::from_uuid(row.try_get("id")?),
-        person: Named {
+        person: Asker {
             id: MembershipId::from_uuid(row.try_get("membership_id")?),
             name: name_in(row, "membership_name")?,
+            address: row.try_get("address")?,
+            // Until it is looked up: see [`Tx::with_verified`].
+            address_is_verified: false,
+            name_is_shared: row.try_get("name_is_shared")?,
         },
         app: mention(row, ["app_id", "app_name", "app_title"], AppId::from_uuid)?,
         why: row.try_get("why")?,
         created_at: row.try_get("created_at")?,
         expires_at: row.try_get("expires_at")?,
+    };
+    Ok(Found {
+        request,
+        person: PersonId::from_uuid(row.try_get("person_id")?),
+        is_as_they_joined: row
+            .try_get::<Option<_>, _>("address_is_as_they_joined")?
+            .unwrap_or(false),
     })
 }
 
+fn the_one(requests: Vec<AccessRequest>) -> Result<AccessRequest> {
+    let one = requests.into_iter().next();
+    one.ok_or(missing(Thing::AccessRequest))
+}
+
 impl Tx<InOrganization> {
+    /// Looks who of them has shown that their address is theirs, which the organization cannot see: all at
+    /// once, and only of an address that they joined with.
+    async fn with_verified(self, found: Vec<Found>) -> Result<(Self, Vec<AccessRequest>)> {
+        let to_look_up = || found.iter().filter(|one| one.is_as_they_joined);
+        if to_look_up().next().is_none() {
+            let requests = found.into_iter().map(|one| one.request).collect();
+            return Ok((self, requests));
+        }
+        let people: Vec<Uuid> = to_look_up().map(|one| one.person.as_uuid()).collect();
+        let addresses: Vec<String> = to_look_up()
+            .map(|one| one.request.person.address.to_ascii_lowercase())
+            .collect();
+        let here = OrganizationId::from_uuid(self.organization());
+        let mut finding = self.enter(System::FindPerson).await?;
+        let verified: Vec<Uuid> = sqlx::query_scalar(
+            // One after the other, each by the index of addresses.
+            "SELECT q.person_id FROM unnest($1::uuid[], $2::text[]) AS q (person_id, address_key)
+            CROSS JOIN LATERAL (SELECT FROM person_emails WHERE address_key = q.address_key
+                AND person_id = q.person_id AND verified_at IS NOT NULL OFFSET 0) e",
+        )
+        .bind(people)
+        .bind(addresses)
+        .fetch_all(finding.connection())
+        .await?;
+        let tx = finding.in_organization(here).await?;
+        let requests = found.into_iter().map(|mut one| {
+            one.request.person.address_is_verified =
+                one.is_as_they_joined && verified.contains(&one.person.as_uuid());
+            one.request
+        });
+        Ok((tx, requests.collect()))
+    }
+
     /// Makes a request where the app is open to the organization, and has its admins told. Where it is
     /// not open, nothing is noted either.
     async fn ask_here(
@@ -309,9 +374,9 @@ impl Tx<InOrganization> {
         if made.rows_affected() == 0 {
             return Ok(());
         }
-        let request = self.request(id, asked.created_at).await?.0;
+        let request = self.request(id, asked.created_at).await?.request;
         let event = Event::AccessAsked {
-            member: request.person,
+            member: request.person.named(),
             app: request.app,
         };
         self.record(Actor::Person(membership), &event).await?;
@@ -391,14 +456,14 @@ impl Tx<InOrganization> {
     }
 
     async fn who_waits(
-        &mut self,
+        mut self,
         admin: MembershipId,
         now: OffsetDateTime,
-    ) -> Result<Option<ToTell>> {
+    ) -> Result<(Self, Option<ToTell>)> {
         let admin = self.person_here(admin).await?;
         let may = |role: &Role| role.may(Permission::ManageAccess);
         if admin.ended_at.is_some() || !admin.roles.iter().any(may) {
-            return Ok(None);
+            return Ok((self, None));
         }
         let first = sqlx::query(select_requests!(
             "AND r.membership_id <> $3 ORDER BY r.id LIMIT 1"
@@ -409,7 +474,7 @@ impl Tx<InOrganization> {
         .fetch_optional(self.connection())
         .await?;
         let Some(first) = first else {
-            return Ok(None);
+            return Ok((self, None));
         };
         let waiting: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM access_requests
@@ -435,34 +500,30 @@ impl Tx<InOrganization> {
         .bind(person)
         .bind(admin.address.clone());
         if !self.ask_as(PersonId::from_uuid(person), is_theirs).await? {
-            return Ok(None);
+            return Ok((self, None));
         }
         let own = "SELECT id, name::text, title::text FROM organizations WHERE id = $1";
         let own = sqlx::query(own).bind(self.organization());
         let own = own.fetch_one(self.connection()).await?;
-        Ok(Some(ToTell {
+        let organization = mention(&own, ["id", "name", "title"], OrganizationId::from_uuid)?;
+        let (tx, first) = self.with_verified(vec![read(&first)?]).await?;
+        let to_tell = ToTell {
             admin,
-            organization: mention(&own, ["id", "name", "title"], OrganizationId::from_uuid)?,
-            first: read(&first)?,
+            organization,
+            first: the_one(first)?,
             waiting: waiting.unsigned_abs(),
-        }))
+        };
+        Ok((tx, Some(to_tell)))
     }
 
-    /// With whose it is, which the organization is not shown.
-    async fn request(
-        &mut self,
-        id: AccessRequestId,
-        now: OffsetDateTime,
-    ) -> Result<(AccessRequest, PersonId)> {
+    async fn request(&mut self, id: AccessRequestId, now: OffsetDateTime) -> Result<Found> {
         let row = sqlx::query(select_requests!("AND r.id = $3"))
             .bind(self.organization())
             .bind(now)
             .bind(id.as_uuid())
             .fetch_optional(self.connection())
             .await?;
-        let row = row.ok_or(missing(Thing::AccessRequest))?;
-        let person = PersonId::from_uuid(row.try_get("person_id")?);
-        Ok((read(&row)?, person))
+        read(&row.ok_or(missing(Thing::AccessRequest))?)
     }
 
     /// Everything that an answer does, whoever gives it and by whichever way.
@@ -473,7 +534,11 @@ impl Tx<InOrganization> {
         answer: &Answer,
         now: OffsetDateTime,
     ) -> Result<(Self, (AccessRequest, Option<Grant>))> {
-        let (request, person) = self.request(id, now).await?;
+        let found = self.request(id, now).await?;
+        let person = found.person;
+        let (tx, request) = self.with_verified(vec![found]).await?;
+        self = tx;
+        let request = the_one(request)?;
         if self.on_the_word_of() == Some(person) {
             return Err(AskingFailure::Own.into());
         }
@@ -498,7 +563,7 @@ impl Tx<InOrganization> {
             .execute(self.connection())
             .await?;
         let event = Event::AccessDeclined {
-            member: request.person.clone(),
+            member: request.person.named(),
             app: request.app.clone(),
         };
         self.record(by.actor(), &event).await?;
@@ -555,7 +620,9 @@ impl Answers for Store {
             .bind(filter.person.map(MembershipId::as_uuid))
             .fetch_all(tx.connection())
             .await?;
-            Ok((tx, listed(rows, page.limit, read)?))
+            let Listed { items, more } = listed(rows, page.limit, read)?;
+            let (tx, items) = tx.with_verified(items).await?;
+            Ok((tx, Listed { items, more }))
         })
         .await
     }
@@ -567,8 +634,9 @@ impl Answers for Store {
         now: OffsetDateTime,
     ) -> Result<AccessRequest> {
         self.read(by, |mut tx| async move {
-            let request = tx.request(id, now).await?.0;
-            Ok((tx, request))
+            let found = tx.request(id, now).await?;
+            let (tx, request) = tx.with_verified(vec![found]).await?;
+            Ok((tx, the_one(request)?))
         })
         .await
     }
@@ -724,6 +792,93 @@ mod tests {
             side.organization
         );
         fixture.database.value(sql).await
+    }
+
+    /// Whoever says yes sees whose name it is: the address beside it, and whether that is known to be theirs.
+    #[tokio::test]
+    async fn an_admin_sees_whose_name_it_is() {
+        let fixture = Fixture::create().await;
+        let (database, a, store) = (&fixture.database, &fixture.a, &fixture.store);
+        let app = payroll(&fixture).await;
+        ask(&fixture, &a.member, app, now()).await;
+        pass_on(&fixture, now()).await;
+        let (person, me) = (a.member.person.as_uuid(), a.member.membership.as_uuid());
+        let member = format!("WHERE id = '{me}'");
+        let is = async || {
+            let one = one(&fixture, a).await;
+            let by = Acting::operator(a.organization);
+            let same = store.access_request(&by, one.id, now()).await.unwrap();
+            assert_eq!(one, same);
+            let told = store.who_waits(a.organization, a.admin.membership, now());
+            assert_eq!(told.await.unwrap().unwrap().first, one);
+            let is = one.person;
+            (is.address, is.address_is_verified, is.name_is_shared)
+        };
+        let joined = format!(
+            "UPDATE memberships SET address = name || '-a@example.com'
+            WHERE organization_id = '{}' AND name IN ('admin', 'member')",
+            a.organization
+        );
+        database.run(joined).await;
+        let own = "member-a@example.com".to_owned();
+        assert_eq!(is().await, (own.clone(), true, false));
+        let not_shown = "UPDATE person_emails SET verified_at = NULL WHERE person_id =";
+        database.run(format!("{not_shown} '{person}'")).await;
+        assert_eq!(is().await, (own.clone(), false, false));
+
+        // Nobody learns by writing another address which ones they have elsewhere.
+        let other = format!(
+            "INSERT INTO person_emails (id, person_id, address, verified_at)
+                VALUES (gen_random_uuid(), '{person}', 'elsewhere@example.com', now());
+            UPDATE memberships SET address = 'elsewhere@example.com', changed_at = now() {member}"
+        );
+        database.run(other).await;
+        let elsewhere = "elsewhere@example.com".to_owned();
+        assert_eq!(is().await, (elsewhere.clone(), false, false));
+        // Whoever comes back joins with the one that the invitation was for, and it can be changed again.
+        let back =
+            format!("UPDATE memberships SET back_since = now(), changed_at = now() {member}");
+        database.run(back).await;
+        assert_eq!(is().await, (elsewhere.clone(), true, false));
+        let later = "changed_at = now() + interval '1 minute'";
+        database
+            .run(format!("UPDATE memberships SET {later} {member}"))
+            .await;
+        assert_eq!(is().await, (elsewhere, false, false));
+        // Another person's address is not theirs, however often that one has shown it.
+        let taken = format!(
+            "UPDATE memberships SET address = 'admin-a@example.com', changed_at = NULL {member}"
+        );
+        database.run(taken).await;
+        assert!(!is().await.1);
+
+        let (admin, ended) = (a.admin.membership.as_uuid(), a.ended.membership.as_uuid());
+        let named = |id: Uuid, name: &str| {
+            format!("UPDATE memberships SET name = '{name}' WHERE id = '{id}'")
+        };
+        database.run(named(me, "Zo\u{eb} Park")).await;
+        // Whoever has left is nobody to take them for, nor is anybody of another organization.
+        database.run(named(ended, "Zo\u{eb} Park")).await;
+        let there = fixture.b.member.membership.as_uuid();
+        database.run(named(there, "Zo\u{eb} Park")).await;
+        assert!(!is().await.2);
+        database.run(named(admin, "zoe park")).await;
+        assert!(is().await.2);
+    }
+
+    /// A name from before there was a rule for them is read without what nobody sees.
+    #[tokio::test]
+    async fn an_old_name_is_read_without_its_marks() {
+        let fixture = Fixture::create().await;
+        let app = payroll(&fixture).await;
+        let marked = "UPDATE apps SET title = U&'Pay\\200Broll\\202E';
+            UPDATE memberships SET name = U&'\\202EkraP\\202C miK'";
+        fixture.database.run(marked).await;
+        ask(&fixture, &fixture.a.member, app, now()).await;
+        pass_on(&fixture, now()).await;
+        let one = one(&fixture, &fixture.a).await;
+        assert_eq!(one.app.title, "Payroll");
+        assert_eq!(one.person.name, "kraP miK");
     }
 
     /// Refusal R33: whoever is turned away learns the same whatever the reason was. Only one of these can
@@ -1432,6 +1587,54 @@ mod tests {
             }
             let left = "SELECT count(*) FROM access_requests WHERE why IS NOT NULL";
             assert_eq!(fixture.database.value(left).await, "0");
+        }
+    }
+
+    /// Whose name it is takes a look for each who waits, and not one at everybody.
+    #[tokio::test]
+    async fn whose_name_it_is_is_looked_up_and_not_searched_for() {
+        const MANY: usize = 5_000;
+        const PAGE: u16 = 50;
+        for (pages, of_indexes) in [(0, 2), (500, 200)] {
+            let mut fixture = Fixture::create().await;
+            let app = payroll(&fixture).await;
+            let own = fixture.a.organization;
+            let many = format!(
+                "SET session_replication_role = replica;
+                CREATE TEMPORARY TABLE one AS
+                    SELECT uuidv7() AS id, n FROM generate_series(1, {MANY}) n;
+                INSERT INTO people (id, name) SELECT id, 'Kim ' || n FROM one;
+                INSERT INTO person_emails (id, person_id, address, verified_at)
+                    SELECT uuidv7(), id, 'kim' || n || '@example.com', now() FROM one;
+                INSERT INTO memberships (id, organization_id, person_id, name, address)
+                    SELECT id, '{own}', id, 'Kim ' || n / 2, 'kim' || n || '@example.com' FROM one;
+                INSERT INTO access_requests (id, organization_id, app_id, membership_id, person_id,
+                    created_at, expires_at)
+                SELECT uuidv7(), '{own}', '{app}', id, id, now(), now() + interval '30 days'
+                FROM one WHERE n % 50 = 0"
+            );
+            fixture.database.run(many).await;
+            fixture.count_as(0, pages, of_indexes).await;
+            for (table, most) in [("memberships", 1_000), ("person_emails", 1_000)] {
+                let before = fixture.all_read_of(table).await;
+                let page = Page {
+                    after: None,
+                    limit: PAGE,
+                };
+                let (by, all) = (Acting::operator(own), AccessRequestFilter::default());
+                let listed = fixture.store.access_requests(&by, &all, page, now());
+                let listed = listed.await.unwrap().items;
+                assert_eq!(listed.len(), usize::from(PAGE));
+                let is = |one: &AccessRequest| {
+                    one.person.address_is_verified && one.person.name_is_shared
+                };
+                assert!(listed.iter().all(is));
+                let read = fixture.all_read_of(table).await - before;
+                assert!(
+                    read < most,
+                    "{read} of {table} are read, where Postgres counted {pages} pages"
+                );
+            }
         }
     }
 

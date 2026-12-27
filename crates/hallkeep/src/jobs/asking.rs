@@ -37,7 +37,8 @@ pub async fn tell(
     }
 }
 
-/// Without the words of whoever asks: a letter of Hallkeep's is believed, and those are anybody's.
+/// Without the words of whoever asks: a letter of Hallkeep's is believed, and those are anybody's. The address
+/// is not: somebody in the organization wrote it.
 fn letter(waits: &ToTell, issuer: &str) -> Mail {
     let named = |name: &str, other: &str| {
         if could_be_a_link(name) {
@@ -53,7 +54,16 @@ fn letter(waits: &ToTell, issuer: &str) -> Mail {
         waiting,
     } = waits;
     let hello = greeting(&admin.name);
-    let who = named(&first.person.name, "Somebody");
+    let person = &first.person;
+    let who = named(&person.name, "Somebody");
+    let address = &person.address;
+    let mut doubts = String::new();
+    if !person.address_is_verified {
+        doubts.push_str(" Nothing here shows that this address is theirs.");
+    }
+    if person.name_is_shared {
+        doubts.push_str(" Somebody else there has the same name.");
+    }
     let app = named(&first.app.title, "an app");
     let at = named(&organization.title, "your organization");
     let others = match waiting.saturating_sub(1) {
@@ -62,7 +72,7 @@ fn letter(waits: &ToTell, issuer: &str) -> Mail {
         more => format!(" {more} more requests wait."),
     };
     let text = format!(
-        "{hello}\n\n{who} asks for access to {app} at {at}.{others} You can say yes or no in the console.\n\nYou get no letter for those who ask while somebody waits, and the next one when nobody does. A request goes by itself after 30 days."
+        "{hello}\n\n{who} ({address}) asks for access to {app} at {at}.{doubts}{others} You can say yes or no in the console.\n\nYou get no letter for those who ask while somebody waits, and the next one when nobody does. A request goes by itself after 30 days."
     );
     Mail {
         to: admin.address.clone(),
@@ -81,7 +91,7 @@ fn letter(waits: &ToTell, issuer: &str) -> Mail {
 mod tests {
     use std::collections::BTreeSet;
 
-    use hallkeep_core::{AccessRequest, AccessRequestId, AppId, Member, Mention, Named};
+    use hallkeep_core::{AccessRequest, AccessRequestId, AppId, Asker, Member, Mention};
 
     use super::*;
 
@@ -108,9 +118,12 @@ mod tests {
             },
             first: AccessRequest {
                 id: AccessRequestId::new(),
-                person: Named {
+                person: Asker {
                     id,
                     name: who.to_owned(),
+                    address: "sam@example.com".to_owned(),
+                    address_is_verified: true,
+                    name_is_shared: false,
                 },
                 app: Mention {
                     id: AppId::new(),
@@ -131,8 +144,7 @@ mod tests {
             &waits("Sam Reyes", "Payroll", 1),
             "https://login.example.com",
         );
-        let begins =
-            "Hello Robin,\n\nSam Reyes asks for access to Payroll at Northwind Dental. You can say";
+        let begins = "Hello Robin,\n\nSam Reyes (sam@example.com) asks for access to Payroll at Northwind Dental. You can say";
         assert!(mail.text.starts_with(begins), "{}", mail.text);
         let (_, link) = mail.link.unwrap();
         assert_eq!(link, "https://login.example.com/console/northwind");
@@ -143,9 +155,18 @@ mod tests {
             let mail = letter(&waits("Sam Reyes", "Payroll", waiting), "x");
             assert!(mail.text.contains(says), "{}", mail.text);
         }
+        let mut other = waits("Sam Reyes", "Payroll", 2);
+        other.first.person.address_is_verified = false;
+        other.first.person.name_is_shared = true;
+        let mail = letter(&other, "x");
+        let says = "Dental. Nothing here shows that this address is theirs. Somebody else there has the same name. One more";
+        assert!(mail.text.contains(says), "{}", mail.text);
         // Not even where they chose what they are called.
         let mail = letter(&waits("Look at pay.example.com", "pay.example.com", 1), "x");
         assert!(!mail.text.contains("pay.example"), "{}", mail.text);
-        assert!(mail.text.contains("Somebody asks for access to an app at"));
+        assert!(
+            mail.text
+                .contains("Somebody (sam@example.com) asks for access to an app at")
+        );
     }
 }

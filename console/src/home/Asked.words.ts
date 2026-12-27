@@ -1,6 +1,8 @@
 export const words = {
   who: "Who waits for access",
   asks: "asks for access to",
+  notShown: "Nothing here shows that this address is theirs.",
+  sameName: (name: string) => `Somebody else here is called ${name} too.`,
   wrote: (why: string) => `They wrote: “${why}”`,
   yes: "Give access",
   giving: "Giving access",
