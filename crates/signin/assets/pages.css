@@ -777,3 +777,8 @@ noscript .trouble {
     font-size: 1.375rem;
   }
 }
+
+/* A word with a hyphen in it is not broken there, as "sign-in" would be in a heading. */
+.unbroken {
+  white-space: nowrap;
+}

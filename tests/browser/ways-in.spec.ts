@@ -276,7 +276,9 @@ test("another browser is seen, and signed out from here, on a phone too", async 
   );
   expect(over).toBe(0);
   await page.getByRole("button", { name: /^Sign out there/ }).click();
-  await expect(page.getByRole("status")).toHaveText("You are signed out there.");
+  await expect(page.getByRole("status")).toHaveText(
+    "You are signed out of Hallkeep there. An app you opened there may keep you signed in until you sign out in it too.",
+  );
   await expect(page.getByText("Another sign-in")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Sign out everywhere else" })).toHaveCount(0);
 });

@@ -170,7 +170,7 @@ impl Said {
         (
             Self::PasskeyRemoved,
             "passkey-removed",
-            "The passkey is removed. Wherever else you were signed in, you are signed out.",
+            "The passkey is removed. You are signed out of Hallkeep everywhere else. An app you opened there may keep you signed in until you sign out in it too.",
         ),
         (
             Self::PasskeyRenamed,
@@ -185,7 +185,7 @@ impl Said {
         (
             Self::PasswordRemoved,
             "password-removed",
-            "Your password is removed. Wherever else you were signed in, you are signed out.",
+            "Your password is removed. You are signed out of Hallkeep everywhere else. An app you opened there may keep you signed in until you sign out in it too.",
         ),
         (
             Self::SecondStepSet,
@@ -195,7 +195,7 @@ impl Said {
         (
             Self::SecondStepRemoved,
             "second-step-removed",
-            "Your second step and your recovery codes are removed. Wherever else you were signed in, you are signed out.",
+            "Your second step and your recovery codes are removed. You are signed out of Hallkeep everywhere else. An app you opened there may keep you signed in until you sign out in it too.",
         ),
         (
             Self::AddressShown,
@@ -205,12 +205,12 @@ impl Said {
         (
             Self::SignedOutThere,
             "signed-out-there",
-            "You are signed out there.",
+            "You are signed out of Hallkeep there. An app you opened there may keep you signed in until you sign out in it too.",
         ),
         (
             Self::SignedOutElsewhere,
             "signed-out-elsewhere",
-            "Wherever else you were signed in, you are signed out.",
+            "You are signed out of Hallkeep everywhere else. An app you opened there may keep you signed in until you sign out in it too.",
         ),
     ];
 

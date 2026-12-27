@@ -363,6 +363,22 @@ impl WaysInPage {
         (!titles.is_empty()).then(|| listed(&titles))
     }
 
+    /// What signing out a session leaves: an app that was opened from it may go on.
+    fn left_after(session: &OwnSession) -> Option<String> {
+        Self::opened(session, false)?;
+        let Some(staying) = Self::opened(session, true) else {
+            // Of one whose time is up that is said already.
+            let may = "Apps opened from it may go on until you sign out in them.";
+            return session.is_open.then(|| may.to_owned());
+        };
+        let goes = match session.apps.iter().filter(|app| app.stays).count() {
+            1 => "goes on by itself",
+            _ => "go on by themselves",
+        };
+        let others = "The others may too, until you sign out in them.";
+        Some(format!("{staying} {goes}. {others}"))
+    }
+
     fn without_a_passkey(&self) -> Vec<String> {
         let has = self.means.has;
         self.asked_then(Has {
