@@ -15,6 +15,7 @@
     {
       "type": "oidc",
       "hallkeep": "ready",
+      "why": "Google's pages do not say that it sends PKCE, so the app is added without requiring it.",
       "pkce": "unknown",
       "add": {
         "redirect_addresses": ["{redirect_uri}"],

@@ -15,7 +15,9 @@ A file says, in the order in which somebody needs it:
 
 In a value, `{name}` is a blank of the file or one of Hallkeep's own: `{issuer}`, `{client_id}`, `{client_secret}`, `{discovery_address}`, `{authorization_address}`, `{token_address}`, `{userinfo_address}`, `{keys_address}`, `{sign_out_address}`, and for SAML, which is still to come, `{saml_sso_address}`, `{saml_issuer}`, `{saml_certificate}`, `{saml_metadata_address}`.
 
-`hallkeep` in a connection is `ready`, `not_yet` (it waits for something planned, such as SAML) or `no` (it does not work with Hallkeep as it is, and `why` says so). `ready` means that by what was read nothing is missing. It does not mean that somebody tried it: `checked.kind` says `tried` only for a template that somebody signed in with.
+A setting is needed unless it says `optional`. Needed are the fewest that somebody has to fill in for signing in to work; what the product already has right, and what is only nicer, is optional. A picker shows the needed ones first.
+
+`hallkeep` in a connection is `ready`, `not_yet` (it waits for something planned, such as SAML) or `no` (Hallkeep cannot do something that the product needs, and `why` says what). A product that sends no PKCE is `ready` all the same: it is added with `pkce_required` false, and `why` says so. `ready` means that by what was read nothing is missing. It does not mean that somebody tried it: `checked.kind` says `tried` only for a template that somebody signed in with.
 
 ## Writing one
 

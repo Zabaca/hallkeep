@@ -19,6 +19,7 @@
     {
       "type": "oidc",
       "hallkeep": "ready",
+      "why": "Tailscale's pages do not say that it sends PKCE, so the app is added without requiring it.",
       "pkce": "unknown",
       "add": {
         "redirect_addresses": ["https://login.tailscale.com/a/oauth_response"],

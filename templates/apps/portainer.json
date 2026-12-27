@@ -15,6 +15,7 @@
     {
       "type": "oidc",
       "hallkeep": "ready",
+      "why": "Portainer sends no PKCE, so the app is added without requiring it.",
       "pkce": "never",
       "add": {
         "redirect_addresses": ["{app_url}"],

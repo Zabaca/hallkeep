@@ -41,7 +41,7 @@
       "settings": [
         { "field": "SAML 2.0 Endpoint URL", "value": "{saml_sso_address}" },
         { "field": "Identity Provider Issuer URL", "value": "{saml_issuer}" },
-        { "field": "Service Provider Issuer URL", "value": "https://slack.com", "note": "It is filled in already." },
+        { "field": "Service Provider Issuer URL", "value": "https://slack.com", "optional": true, "note": "It is filled in already." },
         { "field": "x.509 Certificate", "value": "{saml_certificate}" }
       ],
       "from": ["sso", "custom-saml"]

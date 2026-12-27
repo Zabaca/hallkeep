@@ -20,6 +20,7 @@
     {
       "type": "oidc",
       "hallkeep": "ready",
+      "why": "Gitea sends no PKCE, so the app is added without requiring it.",
       "pkce": "never",
       "add": {
         "redirect_addresses": [

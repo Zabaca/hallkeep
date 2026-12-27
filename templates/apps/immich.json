@@ -32,7 +32,7 @@
         { "field": "issuer_url", "value": "{issuer}" },
         { "field": "client_id", "value": "{client_id}" },
         { "field": "client_secret", "value": "{client_secret}" },
-        { "field": "scope", "value": "openid email profile" },
+        { "field": "scope", "value": "openid email profile", "optional": true, "note": "This is what it is unless somebody changed it." },
         {
           "field": "Mobile Redirect URI Override",
           "value": "{app_url}/api/oauth/mobile-redirect",

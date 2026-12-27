@@ -30,7 +30,7 @@
         { "field": "SSO_CLIENT_ID", "value": "{client_id}" },
         { "field": "SSO_CLIENT_SECRET", "value": "{client_secret}" },
         { "field": "SSO_SCOPES", "value": "email profile offline_access", "note": "openid is added by itself. Without offline_access a session lasts no longer than the access token." },
-        { "field": "SSO_PKCE", "value": "true", "note": "This is what it is unless somebody changed it." },
+        { "field": "SSO_PKCE", "value": "true", "optional": true, "note": "This is what it is unless somebody changed it." },
         { "field": "SSO_ONLY", "value": "true", "optional": true, "note": "Turns off signing in with the address and master password alone." }
       ],
       "scopes": ["openid", "email", "profile", "offline_access"],

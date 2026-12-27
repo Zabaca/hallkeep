@@ -32,7 +32,7 @@
         { "field": "display_name", "value": "Hallkeep", "optional": true },
         { "field": "claims.username", "value": "email", "note": "It is preferred_username otherwise, which Hallkeep does not send." },
         { "field": "additional_scopes", "value": "[email]", "note": "openid, profile and groups are asked for already." },
-        { "field": "roles.admin", "value": "home-admins", "note": "The short name of a group of yours whose people are admins here. It is admins otherwise." },
+        { "field": "roles.admin", "value": "home-admins", "optional": true, "note": "The short name of a group of yours whose people are admins here. It is admins otherwise." },
         { "field": "roles.user", "value": "home-users", "optional": true, "note": "With it set, somebody in neither group is turned away. Without it every other person is a user." }
       ],
       "scopes": ["openid", "profile", "email", "groups"],

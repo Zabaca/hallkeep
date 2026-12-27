@@ -28,7 +28,7 @@
         { "field": "client-key", "value": "{client_secret}" },
         { "field": "username-claim", "value": "email", "note": "It cannot be changed later. Without it the usernames are long identifiers." },
         { "field": "autocreate", "value": "1", "optional": true, "note": "Makes the user at the first sign-in. Without it, add each one first." },
-        { "field": "scopes", "value": "email profile groups" },
+        { "field": "scopes", "value": "email profile groups", "optional": true, "note": "email profile is what it is unless set. Add groups for groups-claim." },
         { "field": "groups-claim", "value": "groups", "optional": true }
       ],
       "scopes": ["openid", "email", "profile", "groups"],

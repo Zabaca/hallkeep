@@ -77,6 +77,10 @@ const refused: [string, RegExp, (file: Template, connection: Template) => void][
   ],
   ["PKCE that the app sends and Hallkeep does not ask", /pkce_required/, (_, c) => (c.add.pkce_required = false)],
   ["PKCE asked of an app that may not send it", /pkce_required/, (_, c) => (c.pkce = "unknown")],
+  ["an app added without PKCE and no word of why", /why has to say/, (_, c) => {
+    c.pkce = "never";
+    c.add.pkce_required = false;
+  }],
   ["a ready app that waits for a claim nobody sends", /preferred_username/, (_, c) =>
     c.reads.push({ claim: "preferred_username", for: "The login.", required: true }),
   ],

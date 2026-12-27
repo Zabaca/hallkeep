@@ -125,6 +125,7 @@ export function problems(fileName: string, file: Json): string[] {
       say("the app is public, and so has no {client_secret}");
     }
     if (hallkeep !== "ready") continue;
+    if (!sends && !connection.why) say("the app is added without PKCE, so why has to say it");
     for (const { claim, required } of reads) {
       if (required && !CLAIMS.includes(claim)) say(`Hallkeep sends no "${claim}", so the app is not ready`);
     }

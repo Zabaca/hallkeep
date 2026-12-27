@@ -39,8 +39,8 @@
         { "field": "enabled", "value": "true" },
         { "field": "oidScopes", "value": "[\"email\"]", "note": "openid and profile are added by the plugin." },
         { "field": "defaultUsernameClaim", "value": "email", "note": "It is preferred_username otherwise, which Hallkeep does not send, and then nobody gets in." },
-        { "field": "enableAuthorization", "value": "false", "note": "With true the plugin sets what each person may do in Jellyfin, over what an account has already." },
-        { "field": "Login disclaimer", "value": "A button that leads to {app_url}/sso/OID/start/hallkeep.", "note": "Under General, Branding. Jellyfin shows no button by itself." }
+        { "field": "enableAuthorization", "value": "false", "optional": true, "note": "With true the plugin sets what each person may do in Jellyfin, over what an account has already." },
+        { "field": "Login disclaimer", "value": "A button that leads to {app_url}/sso/OID/start/hallkeep.", "optional": true, "note": "Under General, Branding. Jellyfin shows no button by itself." }
       ],
       "scopes": ["openid", "profile", "email"],
       "reads": [
@@ -48,7 +48,7 @@
         { "claim": "roles", "for": "With enableAuthorization, who may sign in and who is an admin, when roleClaim says roles.", "required": false }
       ],
       "roles": "With enableAuthorization on, set roleClaim to roles or groups, and name in adminRoles those who are admins.",
-      "from": ["plugin", "plugin-code", "oidc-library", "oidc-options"]
+      "from": ["plugin", "plugin-code", "oidc-library", "oidc-options", "plugin-config"]
     },
     {
       "type": "front_check",
@@ -83,6 +83,7 @@
     { "id": "plugin-build", "url": "https://github.com/9p4/jellyfin-plugin-sso/blob/v4.0.0.3/build.yaml", "read": "2026-12-27" },
     { "id": "oidc-library", "url": "https://github.com/DuendeSoftware/foss/blob/main/identity-model-oidc-client/src/IdentityModel.OidcClient/AuthorizeClient.cs", "read": "2026-12-27" },
     { "id": "oidc-options", "url": "https://github.com/DuendeSoftware/foss/blob/main/identity-model-oidc-client/src/IdentityModel.OidcClient/OidcClientOptions.cs", "read": "2026-12-27" },
+    { "id": "plugin-config", "url": "https://github.com/9p4/jellyfin-plugin-sso/blob/v4.0.0.3/SSO-Auth/Config/PluginConfiguration.cs", "read": "2026-12-27" },
     { "id": "front-check", "url": "https://github.com/Zabaca/hallkeep/blob/main/docs/front-check/README.md", "read": "2026-12-27" }
   ],
   "checked": { "kind": "read", "date": "2026-12-27", "version": "10.11" }

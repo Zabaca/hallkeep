@@ -30,7 +30,7 @@
       "where": { "text": "The app's settings for single sign-on, OpenID Connect or OAuth 2.0." },
       "settings": [
         { "field": "Discovery address (well-known URL)", "value": "{discovery_address}", "note": "An app that takes it needs none of the addresses below." },
-        { "field": "Issuer", "value": "{issuer}" },
+        { "field": "Issuer", "value": "{issuer}", "optional": true, "note": "For an app that asks for the issuer and not the discovery address." },
         { "field": "Client ID", "value": "{client_id}" },
         { "field": "Client secret", "value": "{client_secret}", "note": "An app without one is added to Hallkeep as public, and uses PKCE." },
         { "field": "Authorization endpoint", "value": "{authorization_address}", "optional": true },

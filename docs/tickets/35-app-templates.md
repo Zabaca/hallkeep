@@ -22,9 +22,12 @@ Of the 26 apps, by what was read:
 
 What this says about Hallkeep, for whoever plans next:
 
-- The ID token holds no address unless the app asks for it by name. A setting for an app like `groups_in_id_token`, for the address, would make Cloudflare work. It would also take the doubt from Google Workspace, Tailscale and 1Password, whose pages do not say where they read it.
-- Hallkeep sends no `preferred_username`. Gitea, Forgejo, Jellyfin and Home Assistant each need a setting because of that.
-- Immich's phone app comes back to a scheme that Hallkeep refuses for an app with a secret. Immich's own override does it, and the file says so.
+- **The address in the ID token.** It is there only when the app asks for it by name. A setting for an app like `groups_in_id_token`, for the address, would make the Cloudflare dashboard work. It would also take the doubt from Google Workspace, Tailscale and 1Password, whose pages do not say where they read it.
+- **A scheme of an app's own.** 1Password needs `onepassword://`, which has no dot. Immich's phone app needs `app.immich:///`, which has one, but Immich has a secret, and Hallkeep takes such a scheme only for an app without one. Immich's own override goes round this.
+- **`preferred_username`,** which Hallkeep does not send. Jellyfin lets nobody in until it is told to take the address, and the username is then the whole address. Gitea and Forgejo need `USERNAME = email`, which counts for every outside login they have. Home Assistant needs a line in its YAML file, since its form cannot say it. Immich gives a new account no storage label. Vaultwarden and Paperless-ngx get no name for a new account.
+- **A claim that an admin can shape.** Immich takes admin or user from a claim with one value, and Immich and Nextcloud take a storage quota from a claim. Hallkeep's `roles` is a list, and it has no quota.
+- **For SAML (32).** Slack, Notion, Figma, Linear, Zoom and Atlassian take a first and a last name, and Hallkeep keeps one name. Slack and Microsoft 365 want an identifier that never changes, and Microsoft's is one that its own directory holds.
+- **For provisioning (33).** AWS IAM Identity Center and Microsoft 365 let nobody in who is not there already, so SAML alone is not enough for them.
 
 Nobody has signed in with any of them, and no container was started. The hosted services' pages carry no version, so their files have only the day.
 
