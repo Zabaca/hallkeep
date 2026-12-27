@@ -862,6 +862,7 @@ mod tests {
     fn whoever_an_agent_brought_is_told_by_themselves() {
         let person = |by_agent, shown| Known {
             before: Vec::new(),
+            at: vec!["sam@example.com".to_owned()],
             came: Some(Came {
                 since: OffsetDateTime::UNIX_EPOCH,
                 invited: Some(InvitedBy {
