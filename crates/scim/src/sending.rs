@@ -46,8 +46,8 @@ pub enum Method {
     Delete,
 }
 
-/// One request to an app, whole. `Debug` leaves out the token, what stands behind `?` in the address, and
-/// what is sent, since the last two hold somebody's address.
+/// One request to an app, whole. `Debug` shows how it asks and which host, since everything else is the
+/// token or can hold somebody's address.
 #[derive(Clone)]
 pub struct Request {
     pub method: Method,
@@ -69,7 +69,9 @@ impl Request {
 
 impl fmt::Debug for Request {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:?} {}", self.method, self.address.path())
+        // What follows the host can name somebody: the id of an account is an address in some apps.
+        let host = self.address.host_str().unwrap_or_default();
+        write!(f, "{:?} {host}", self.method)
     }
 }
 

@@ -36,3 +36,47 @@ The same set of cases runs against a strict server written by others and against
 - Sizes and pages of a list have limits, and an app that never ends its list is stopped.
 
 **Done when** the same cases run against `scim2-server` (pinned, in a container) and stand-ins that behave as `docs/research/proving-it.md` section 3 says of Slack and GitHub, and one that breaks half way; the reading of answers is fuzzed as `saml`'s is; `cargo deny` passes. What a real app does differently from its papers cannot be known here, and the Result says so.
+
+## Result of 33a
+
+Built 2026-12-27: `crates/scim`, with nothing that calls it yet. The crate's own page (`src/lib.rs`) says in what order it is used.
+
+**What the rest of 33 has to know**
+
+| | |
+|---|---|
+| **A step that waits for a person** | `Step::is_new_to_us` is true when nothing but an address leads to the account, and `Step::foreign_id` gives the id that it has from somewhere else. The crate does nothing about either. A match that asks for no change is one too: to keep its id is to take the account over |
+| **The app's id** | `take` gives back the account. Keep its id with the membership (`Person::account`): from then on the account is known by it, whatever happens to addresses, and it is the only way for an app that does not keep our id |
+| Whoever leaves | is closed only by the app's id or ours. For an app that keeps no id of ours, a membership without the app's id closes nothing, so its preview has to be done first |
+| `look_up` knows one person | Whether two people here have one address only the preview says. Before a job makes or changes an account, ask our own tables for that |
+| Still different afterwards | An app that writes a name in its own way takes a change and shows the same difference again. `take` gives the account as it is, so a job must not go on until there is none |
+| `Different` | Somebody changed something in between. For a preview: a new one. For a job: look up once more |
+| Two at once | One person's jobs run in order, as this ticket says. Two that make the same person at the same moment could both find nothing |
+| A preview | is as large as the app's list, up to 20,000 accounts. `Listing` is not kept anywhere; one that stopped goes on only in the same program |
+
+**What `Outgoing` needs** (`crates/hallkeep/src/outgoing.rs`), so that it can be a `Sends`
+
+- GET, POST, PUT, PATCH and DELETE. The headers `Authorization` (`Request::authorization`, a secret), `Accept` and `Content-Type` from `Request::media_type`.
+- The answer's number, its `Retry-After`, and its body, also of an answer that is no yes. Up to `LONGEST_ANSWER` (1 MiB), where it reads 256 KiB today and keeps nothing; more is `NotSent::TooMuch`.
+- An address that may not be asked is `NotSent::Address`; everything else that goes wrong is `NotSent::NoAnswer`, also when the request may have got there. A redirect is given back and not followed, as today.
+- It sends nothing a second time by itself.
+
+**Decided here**
+
+- **Accounts only.** `Ways::groups` is there, and nothing reads it yet: groups are 33's.
+- **`externalId` is the membership's id.** One from somewhere else is replaced and shown as a difference first.
+- **Two addresses are the same** by `core`'s rule and without regard to capitals. What is no address is nobody's.
+- **What an app does not show is counted** (`Preview::unread`), since whoever is missing from its list looks as if they had no account.
+- **An app that says yes and leaves the account open** is `StillOpen`: after closing, the account has to read closed or be gone.
+- **Other addresses of a person stay.** The main one is replaced; PUT sends back all that the app had.
+- **No filter with more than one condition, for any app,** so there is no setting for it. Where an app cannot find by address or by our id, its whole list is read.
+- **What an app writes in an error is not kept,** apart from the one word `uniqueness`.
+- **Names in two:** `Profile` has room for both parts. Without them the last word is taken for the family's, which a preview shows.
+
+**Measured:** the same cases against nine stand-ins and against `scim2-server` 0.11.0 in six ways of asking it, the latter in 36 seconds. Each of making, changing, closing and deleting is stopped after every request, in five ways, and tried again: never a second account. 334 mutants of the crate: 284 caught, 47 do not build, 3 missed, which have tests now. The fuzzer `scim_answers` ran seven minutes, 6.5 million inputs. Before that it found that the id of an account, which can be an address, was in the `Debug` of a request; only the host is now.
+
+**Not checked**
+
+- **A real app.** What Slack and GitHub do is taken from their papers of 2026-12-27, and what a real one does differently cannot be known here. Before an app template says that provisioning works, somebody connects that app once.
+- Slack's `userName` has at most 21 letters. That it makes one out of an address is what its papers say; the stand-in does it that way.
+- Somebody who changes the account in the app between our last look and our change is overwritten in the same fields, and by PUT in all. `ETag` is not used.

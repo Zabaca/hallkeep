@@ -107,6 +107,15 @@ async fn a_list_that_never_ends_is_given_up_on() {
         assert!(!listing.is_whole());
     }
 
+    // As many as there is room for are read.
+    let full = says(|before, _| {
+        let page: Vec<_> = (0..5_000).map(|n| nobody(before * 5_000 + n)).collect();
+        list(MOST_ACCOUNTS, &page)
+    });
+    let mut listing = Listing::new();
+    let read = usual().read_on(&full, &mut listing, NOW).await;
+    assert_eq!(read, Ok(()));
+
     // Few, and long.
     let long = says(|before, _| {
         let one = |n| {
@@ -522,7 +531,8 @@ async fn a_token_is_sent_to_a_safe_address_alone_and_never_shown() {
                 request.address.as_str(),
                 format!("{users}?startIndex=1&count=1")
             );
-            assert!(!format!("{request:?}").contains(TOKEN));
+            let shown = format!("{request:?}");
+            assert!(shown.contains("Get") && !shown.contains(TOKEN), "{shown}");
             list(0, &[])
         });
         app.check(&looks, NOW).await.unwrap();
@@ -539,7 +549,18 @@ async fn a_token_is_sent_to_a_safe_address_alone_and_never_shown() {
 
 #[tokio::test]
 async fn an_app_that_sends_elsewhere_or_too_much_is_not_followed() {
-    let whole = vec![b' '; LONGEST_ANSWER + 1];
+    let mut whole = json!({ "totalResults": 0 }).to_string().into_bytes();
+    whole.resize(LONGEST_ANSWER, b' ');
+    let fits = says(|_, _| {
+        Ok(Answer {
+            status: 200,
+            retry_after: None,
+            body: whole.clone(),
+        })
+    });
+    assert_eq!(usual().check(&fits, NOW).await, Ok(()));
+    let mut whole = whole.clone();
+    whole.push(b' ');
     for (answer, expected) in [
         (plain(302, &json!({})), Fault::Redirect),
         (plain(200, &json!("<html>")), Fault::NotScim),

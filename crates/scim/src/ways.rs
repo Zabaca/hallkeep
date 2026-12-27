@@ -53,7 +53,8 @@ pub enum FindsByAddress {
     Standard,
     /// By `email`, a name that the standard does not have.
     Email,
-    /// Not at all. The whole list is read, so that no account is made beside one that is there.
+    /// Not at all, or only as the app itself writes it, capitals and all. The whole list is read, so that
+    /// no account is made beside one that is there.
     Never,
 }
 
