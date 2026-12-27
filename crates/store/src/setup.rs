@@ -1427,6 +1427,41 @@ mod tests {
             .await;
     }
 
+    /// Names from before they were kept as they are read are found like new ones, whoever writes one next.
+    #[tokio::test]
+    async fn names_from_before_are_kept_as_they_are_read() {
+        let login = TestLogin::create("").await;
+        let database = TestDatabase::create_for(&login).await;
+        let url = database.url_as(&login);
+        migrate_before(39, &url).await;
+        let organization = uuid::Uuid::now_v7();
+        let mut rows = format!(
+            "SET search_path = hallkeep;
+            INSERT INTO organizations (id, name, title) VALUES ('{organization}', 'org', 'Org');"
+        );
+        for name in [
+            "Eva Lind",
+            "\u{415}va  Lind",
+            "\u{c9}va\u{200b} Lind",
+            "Robin Vega",
+        ] {
+            let id = uuid::Uuid::now_v7();
+            rows += &format!(
+                "INSERT INTO people (id, name) VALUES ('{id}', '{name}');
+                INSERT INTO memberships (id, organization_id, person_id, name, address)
+                    VALUES ('{id}', '{organization}', '{id}', '{name}', '{id}@example.com');"
+            );
+        }
+        superuser(&database, rows).await;
+        assert!(open(&url).await.is_ok());
+        let named =
+            format!("SELECT count(*) FROM memberships WHERE name_here = '{organization} eva lind'");
+        assert_eq!(database.value(named.clone()).await, "3");
+        let renamed = "UPDATE memberships SET name = 'EVA LIND' WHERE name = 'Robin Vega'";
+        superuser(&database, format!("SET search_path = hallkeep; {renamed}")).await;
+        assert_eq!(database.value(named).await, "4");
+    }
+
     /// Whoever had come back before this was written down counts as somebody who did, since a while ago.
     #[tokio::test]
     async fn who_came_back_before_it_was_written_down_did_so_at_their_last_change() {

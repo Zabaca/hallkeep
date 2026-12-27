@@ -7,8 +7,11 @@
 
 use std::path::{Path, PathBuf};
 
-/// The walks, one for each way on to an app.
-const WALKS: &str = include_str!("../../../tests/browser/journeys/onward.spec.ts");
+/// The walks, one for each way on to an app, or to the program that an agent works in.
+const WALKS: &str = concat!(
+    include_str!("../../../tests/browser/journeys/onward.spec.ts"),
+    include_str!("../../../tests/browser/connect.spec.ts"),
+);
 
 enum Leads {
     /// To a page of ours, and from there on only by a link or a button.
@@ -102,6 +105,11 @@ const FORMS: &[(&str, Leads)] = &[
     ("ASKED_BY_TRAEFIK", Others),
     ("&format!(\"{ASKED_BY_ENVOY}/\")", Others),
     ("&format!(\"{ASKED_BY_ENVOY}/{{*path}}\")", Others),
+    // `/connect/ask`, by a page of ours also after a no.
+    (
+        "PAGE",
+        On("a person lets a program in with the keyboard alone, and it comes back by itself"),
+    ),
     // On the app's own host, where none of our forms is.
     ("&format!(\"{OWN_PATH}sign-in\")", Others),
     ("&format!(\"{OWN_PATH}back\")", Others),

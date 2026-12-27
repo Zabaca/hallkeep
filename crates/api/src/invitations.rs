@@ -19,6 +19,7 @@ use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::{Fields, Read, each, flag, text, wrong};
 use crate::people::Person;
+use crate::plans::words::{named, quoted};
 use crate::problem::{Code, Fault, Problem};
 use crate::route::{Answer, Call, Parameter, Route, Takes, a_reference, page, page_by_name};
 use crate::shown::{ActorShown, List, Note, RoleShown, Short, SortedList};
@@ -616,7 +617,7 @@ fn made(
     let begins_again = left.map(|left| {
         Note::new(
             "begins_again",
-            format!("{} belonged here with this address and has left. If they sign in as they did then, that place begins again, with nothing but what this invitation gives.", left.name),
+            format!("{} belonged here with this address and has left. If they sign in as they did then, that place begins again, with nothing but what this invitation gives.", quoted(&left.name)),
             if is_by_hand {
                 "If it is the same person, tell them to sign in as they did then. Otherwise your apps take them for somebody new, and whoever runs Hallkeep has to say again whose the address is."
             } else {
@@ -712,7 +713,7 @@ async fn change_person<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem>
     let shown = change.address.map(|address| {
         Note::new(
             "address_to_be_shown",
-            format!("Apps are told {address} once they have said here that it is theirs, and see no address of them until then."),
+            format!("Apps are told {} once they have said here that it is theirs, and see no address of them until then.", named(&address)),
             fix,
         )
     });

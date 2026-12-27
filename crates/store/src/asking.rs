@@ -319,7 +319,8 @@ impl PassesOn for Store {
 
 /// $1 is the organization, and $2 is now. Whether one is over is asked in a way for which there is no index:
 /// with old counts, Postgres would go through all of everybody's that are not, to find a few by both. For the
-/// same reason each of those who ask is looked up by itself.
+/// same reason each of those who ask is looked up by itself, and whoever has the same name by that alone: the
+/// organization is in `name_here`.
 macro_rules! select_requests {
     ($rest:literal) => {
         concat!(
@@ -958,8 +959,13 @@ mod tests {
         let there = fixture.b.member.membership.as_uuid();
         database.run(named(there, "Zo\u{eb} Park")).await;
         assert!(!is().await.2);
-        database.run(named(admin, "zoe park")).await;
-        assert!(is().await.2);
+        // The last has a Cyrillic letter, a space without width and two spaces.
+        for reads_the_same in ["zoe park", "Z\u{43e}\u{eb}\u{200b}  Park"] {
+            database.run(named(admin, "Robin Vega")).await;
+            assert!(!is().await.2);
+            database.run(named(admin, reads_the_same)).await;
+            assert!(is().await.2, "{reads_the_same:?}");
+        }
     }
 
     /// A name from before there was a rule for them is read without what nobody sees.
@@ -1750,7 +1756,7 @@ mod tests {
                 assert_eq!(answers(&by, of(&a.member), answer).await, refused, "{name}");
             }
         }
-        // Their own, also with a key that they made.
+        // Their own, also with a key that they made, and though nobody else here could answer it now.
         let admin = inside(store, a, &a.admin).await;
         let (key, _) = key_by(store, &admin, "own", [7; 32]).await;
         let own: Error = AskingFailure::Own.into();
@@ -1770,6 +1776,12 @@ mod tests {
                 seen: to_ask.asked.seen.clone(),
             })
         };
+        // Their yes would count for what is about them while nobody else can answer, and not for this.
+        for answer in [&YES, &no("")] {
+            let store = allowed_by(&admin);
+            let done = store.answer_access_request(&agent, of(&a.admin), answer, now());
+            assert_eq!(done.await.map(drop), Err(own.clone()));
+        }
         database.run(role(&a.shared, Role::Admin)).await;
         let other = inside(store, a, &a.shared).await;
         for answer in [&YES, &no("Not now.")] {
