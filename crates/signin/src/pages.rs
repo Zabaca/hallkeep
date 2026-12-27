@@ -189,6 +189,8 @@ pub struct SignInPage {
     pub is_in: bool,
     /// What is asked for in place of the password that they have, and where they show it or set it up.
     pub instead: Option<(Next, String)>,
+    /// Where they make a passkey, when they have none and it would do as well as what is asked for.
+    pub new_passkey: Option<String>,
     pub takes_password: bool,
     pub takes_code: bool,
 }
@@ -198,6 +200,19 @@ impl SignInPage {
     /// open.
     fn is_for_a_passkey(&self) -> bool {
         matches!(self.instead, Some((Next::Show(Show::Passkey), _)))
+    }
+
+    /// What the main button does when a passkey of theirs is not what gets them in: what it says, and where
+    /// it leads.
+    fn main(&self) -> Option<(&'static str, &str)> {
+        let (next, address) = self.instead.as_ref()?;
+        (!self.is_for_a_passkey()).then(|| (NoAccess::words(next).1, address.as_str()))
+    }
+
+    /// Whether a code by mail stands under "Another way", and not on the main button already.
+    fn also_takes_code(&self) -> bool {
+        let is_main = matches!(self.instead, Some((Next::Show(Show::EmailCode), _)));
+        self.takes_code && !is_main
     }
 }
 

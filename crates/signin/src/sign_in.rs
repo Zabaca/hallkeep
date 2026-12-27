@@ -6,8 +6,8 @@ use axum::http::header::SET_COOKIE;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form};
 use hallkeep_core::{
-    FirstStep, JustShown, OrganizationId, PendingRequest, PersonId, RequestId, SignInRefusal,
-    SignedInBy, Try,
+    FirstStep, JustShown, Next, OrganizationId, PendingRequest, PersonId, RequestId, SetUp,
+    SignInRefusal, SignedInBy, Try,
 };
 use hallkeep_keys::{TokenKind, new_reference};
 use serde::Deserialize;
@@ -286,9 +286,13 @@ async fn shown<S: Storage>(
         }
         None => None,
     };
-    let (ways, instead) = match offered {
-        Some(Offered { ways, instead }) => (ways, instead),
-        None => (here.site.takes, None),
+    let (ways, instead, or_new_passkey) = match offered {
+        Some(Offered {
+            ways,
+            instead,
+            or_new_passkey,
+        }) => (ways, instead, or_new_passkey),
+        None => (here.site.takes, None, false),
     };
     let asked = Asked {
         request: request.as_ref().map(|(id, _)| id.to_string()),
@@ -300,6 +304,8 @@ async fn shown<S: Storage>(
         app: app_title.map(|app| app.title),
         signed_out: asked.signed_out.is_some(),
         is_in: session.is_some(),
+        new_passkey: or_new_passkey
+            .then(|| here.link(&asked.at(page_of(Next::SetUp(SetUp::Passkey))))),
         instead: instead.map(|next| (next, here.link(&asked.at(page_of(next))))),
         takes_password: here.site.takes.password && ways.password,
         takes_code: here.site.takes.email_code && ways.email_code && app.sends_mail,

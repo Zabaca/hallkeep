@@ -59,6 +59,8 @@ pub struct Offered {
     pub ways: Takes,
     /// What is asked for there. Only for someone who has a password, when that is not enough.
     pub instead: Option<Next>,
+    /// Whether a passkey that they have yet to make would open it as well.
+    pub or_new_passkey: bool,
 }
 
 /// Where someone shows or sets up what gets them further.
@@ -135,7 +137,11 @@ impl<S: Storage> App<S> {
         if asked.own().is_some() {
             let ways = has.enough_for_own(&means.belongs_to, OffsetDateTime::now_utc());
             let instead = (lacks(ways) && has.passkeys > 0).then_some(Next::Show(Show::Passkey));
-            return Ok(Some(Offered { ways, instead }));
+            return Ok(Some(Offered {
+                ways,
+                instead,
+                or_new_passkey: false,
+            }));
         }
         let Some(request) = request else {
             return Ok(None);
@@ -152,9 +158,21 @@ impl<S: Storage> App<S> {
         Ok(ways.map(|ways| {
             let mut next = asking
                 .iter()
-                .filter_map(|(of, missing)| self.next(session, &means, *of, missing));
-            let instead = next.next().filter(|_| lacks(ways));
-            Offered { ways, instead }
+                .filter_map(|(of, missing)| Some((*of, self.next(session, &means, *of, missing)?)));
+            let first = next.next().filter(|_| lacks(ways));
+            let passkey = [Proven::SignIn(SignedInBy::Passkey)];
+            let or_new_passkey = first.is_some_and(|(of, next)| {
+                let mut there = means.belongs_to.iter();
+                has.passkeys == 0
+                    && next != Next::SetUp(SetUp::Passkey)
+                    && there
+                        .any(|row| row.organization == of && row.rules.take(of, &passkey).is_ok())
+            });
+            Offered {
+                ways,
+                instead: first.map(|(_, next)| next),
+                or_new_passkey,
+            }
         }))
     }
 

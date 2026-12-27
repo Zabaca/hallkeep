@@ -835,6 +835,14 @@ async fn a_password_is_offered_again_only_where_it_is_enough() {
     let mut kim = place.server.browser();
     password(&mut kim, KIM, PASSWORD).await.onward();
 
+    // What the main button says, and what is under "Another way".
+    let halves = |body: &str| {
+        let (_, after) = body.split_once("class=\"b yes").unwrap();
+        assert!(!after.contains("class=\"b yes"), "{body}");
+        let (main, more) = after.split_once("<summary>Another way</summary>").unwrap();
+        (main.to_owned(), more.to_owned())
+    };
+
     // The usual rules, and nobody has a second step. One has a passkey, the other nothing else.
     let passkey = [
         NOT_ENOUGH_HERE,
@@ -859,13 +867,48 @@ async fn a_password_is_offered_again_only_where_it_is_enough() {
         &["To change how you sign in, Hallkeep asks for"],
         &[],
     );
-    let body = page_at(&mut kim, GO).await;
-    let set_up = [NOT_ENOUGH_HERE, "Set up a second step", "I cannot get in"];
-    has(
-        &body,
-        &set_up,
-        &[BY_PASSWORD, ASKS_FOR_THE_PASSKEY, "Lost your passkey?"],
-    );
+
+    // The main button of whoever has no passkey is what gets them in there. Another way that would do as well is
+    // the lesser one, and none is named that would not.
+    let only_passkey = r#"{"methods":["passkey"]}"#;
+    let no_passkey = r#"{"methods":["password"],"second_step":true}"#;
+    let by_code = r#"{"methods":["passkey","email_code"],"second_step":false}"#;
+    let (step, make) = ("Set up a second step", "Make a passkey");
+    for (rules, is_main, is_other, is_nowhere) in [
+        ("{}", step, vec![make], vec![BY_CODE]),
+        (only_passkey, make, vec![], vec![step, BY_CODE]),
+        (no_passkey, step, vec![], vec![make, BY_CODE]),
+        (by_code, BY_CODE, vec![make], vec![step]),
+    ] {
+        place.rules(rules).await;
+        for from in [GO, &app] {
+            let body = page_at(&mut kim, from).await;
+            // The script would stop at a page without its form.
+            let not = [
+                BY_PASSWORD,
+                "Use your passkey",
+                "Lost your passkey?",
+                "scripts/passkey.js",
+            ];
+            has(
+                &body,
+                &[NOT_ENOUGH_HERE, "I cannot get in"],
+                &[&not[..], &is_nowhere].concat(),
+            );
+            let (main, more) = halves(&body);
+            has(&main, &[is_main], &is_other);
+            has(
+                &more,
+                &[&is_other[..], &["I cannot get in"]].concat(),
+                &[is_main],
+            );
+        }
+    }
+    place.rules("{}").await;
+    let body = page_at(&mut robin, GO).await;
+    let (main, _) = halves(&body);
+    has(&main, &["Use your passkey"], &[step, make]);
+    has(&body, &["data-passkey=\"use\"", "scripts/passkey.js"], &[]);
 
     // Nobody else is told any of it.
     let outside = RandomToken::new(TokenKind::Session).unwrap();
