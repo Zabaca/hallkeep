@@ -51,6 +51,8 @@ for (const { width, scheme } of WAYS) {
     await page.goto(`${home}/people`);
     await expect(title(page)).toHaveText("8 people");
     await page.getByLabel("Find by name or address").fill("lena");
+    // A press on a row while the list is being looked through is lost.
+    await expect(title(page)).toHaveText("1 person found");
     await robin.press(button(/Lena Ortiz/));
     await expect(beside(page)).toContainText("The last app they opened was Time clock");
     await robin.see("her-page");
