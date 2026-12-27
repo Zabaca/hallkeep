@@ -125,7 +125,7 @@ async fn a_list_that_never_ends_is_given_up_on() {
     let long = says(|before, _| {
         let one = |n| {
             let text = "é".repeat(300);
-            let emails: Vec<_> = (0..20).map(|_| text.clone()).collect();
+            let emails: Vec<_> = (0..20).map(|n| format!("{n}{text}")).collect();
             json!({ "id": format!("{before}-{n}"), "emails": emails, "userName": text })
         };
         let page: Vec<_> = (0..50).map(one).collect();
@@ -323,7 +323,8 @@ async fn nobody_is_closed_by_an_address() {
     let step = Step::Close {
         account,
         by: By::Account,
-        address_of: Vec::new(),
+        strange: Vec::new(),
+        how: Closing::Deactivate,
     };
     assert_eq!(
         app.take(&peer, &gone, &step, NOW).await,
@@ -450,7 +451,8 @@ async fn an_answer_about_somebody_else_is_not_taken() {
         }))
         .unwrap(),
         by: By::Account,
-        address_of: Vec::new(),
+        strange: Vec::new(),
+        how: Closing::Deactivate,
     };
     let taken = usual().take(&other, &left(&theirs), &step, NOW).await;
     assert_eq!(taken, Err(Fault::NotScim));

@@ -1,5 +1,6 @@
 //! Reading what an app answers. Whoever runs the app chooses every byte of it.
 
+use std::collections::HashSet;
 use std::time::Duration;
 
 use hallkeep_core::{CUT, is_unseen};
@@ -184,7 +185,7 @@ fn account(raw: &Map<String, Value>, token: &Token) -> Option<AppAccount> {
     let name = field(raw, "name").and_then(Value::as_object);
     let of_name = |part: &str| read(name?, part);
     let mut emails: Vec<(bool, String)> = Vec::new();
-    for email in entries(raw).iter().take(MOST_ADDRESSES) {
+    for email in entries(raw) {
         // Some have a list of addresses and nothing about them.
         let (is_main, value) = match email {
             Value::Object(email) => {
@@ -197,6 +198,10 @@ fn account(raw: &Map<String, Value>, token: &Token) -> Option<AppAccount> {
     }
     // The order stays but for the main one.
     emails.sort_by_key(|(is_main, _)| !is_main);
+    // The main one is never among those that are left out, and one that stands there often hides none.
+    let mut met = HashSet::new();
+    emails.retain(|(_, address)| met.insert(address.clone()));
+    emails.truncate(MOST_ADDRESSES);
     Some(AppAccount {
         id: AccountId::try_from(id).ok()?,
         // One that is no text of ours is somebody's all the same.
@@ -336,6 +341,27 @@ mod tests {
             raw["id"] = json!("a");
             assert!(read(raw.clone()).unwrap().is_open, "{raw}");
         }
+    }
+
+    /// Twenty of them, and the main one is always there. Otherwise one that is somebody else's could stand
+    /// behind many that are theirs, and nobody would be asked.
+    #[test]
+    fn no_address_hides_behind_many() {
+        let mut emails = vec![json!("robin@example.com"); MOST_ADDRESSES];
+        emails.push(json!("kim@example.com"));
+        let account = read(json!({ "id": "a", "emails": emails })).unwrap();
+        assert_eq!(account.addresses, ["robin@example.com", "kim@example.com"]);
+
+        let mut emails: Vec<_> = (0..50)
+            .map(|n| json!(format!("p{n}@example.com")))
+            .collect();
+        emails.push(json!({ "value": "kim@example.com", "primary": true }));
+        let account = read(json!({ "id": "a", "emails": emails })).unwrap();
+        assert_eq!(account.addresses.len(), MOST_ADDRESSES);
+        assert_eq!(
+            account.addresses[..2],
+            ["kim@example.com", "p0@example.com"]
+        );
     }
 
     /// Refusal R20, and what nobody could see on a page.

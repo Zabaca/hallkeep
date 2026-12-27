@@ -5,7 +5,7 @@ use std::fmt;
 use hallkeep_core::MembershipId;
 use serde::{Deserialize, Serialize};
 
-use crate::{AccountId, AppAccount, Profile};
+use crate::{AccountId, AppAccount, Closing, Profile};
 
 /// All that would be done in an app, and what is left alone. It can be kept, and shown again as it was.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,7 +46,11 @@ impl fmt::Debug for Print {
 pub enum Step {
     /// The account is as it should be. `by` says how it is known. Taking it reads the account once more,
     /// and the caller keeps its id.
-    Matched { account: AppAccount, by: By },
+    Matched {
+        account: AppAccount,
+        by: By,
+        strange: Vec<StrangeAddress>,
+    },
     /// There is none.
     Make(Profile),
     Change {
@@ -54,13 +58,14 @@ pub enum Step {
         by: By,
         /// Never empty. That a closed account is opened again is one of them.
         differences: Vec<Difference>,
+        strange: Vec<StrangeAddress>,
     },
     Close {
         account: AppAccount,
         by: By,
-        /// Others here who should have an account and whose address this one has, where it does not say
-        /// itself whose it is. It may be theirs by now.
-        address_of: Vec<MembershipId>,
+        strange: Vec<StrangeAddress>,
+        /// What closing was when this was worked out. A yes to the one is none to the other.
+        how: Closing,
     },
     /// They should have none, and none that is open is known.
     Nothing,
@@ -79,16 +84,56 @@ impl Step {
         }
     }
 
-    /// Whether a person has to say yes to this step by itself: nothing in the account says that it is theirs,
-    /// or somebody else who works here has its address. The first is one that has no id of ours, and to which
-    /// only an address leads, or an id of the app's that was kept and that no longer counts. After the first
-    /// preview nobody looks at each step any more, so whoever takes them by itself asks this first.
-    pub fn waits_for_a_person(&self) -> bool {
+    /// The addresses in that account that are not known as this person's. They are said wherever the step is,
+    /// also where it does not wait.
+    pub fn strange(&self) -> &[StrangeAddress] {
         match self {
-            Self::Matched { by, .. } | Self::Change { by, .. } => *by == By::Address,
-            Self::Close { by, address_of, .. } => *by == By::Address || !address_of.is_empty(),
+            Self::Matched { strange, .. }
+            | Self::Change { strange, .. }
+            | Self::Close { strange, .. } => strange,
+            Self::Make(_) | Self::Nothing | Self::Unclear(_) => &[],
+        }
+    }
+
+    /// Whether a person has to say yes to this step by itself. After the first preview nobody looks at each
+    /// step any more, so whoever takes them by itself asks this first. It waits
+    ///
+    /// - when nothing in the account says that it is theirs: it has no id of ours, and only an address leads
+    ///   to it, or an id of the app's that was kept and that no longer counts;
+    /// - when something would be written over or deleted, and the account has an address that is not known as
+    ///   theirs ([`StrangeAddress`]), whatever id is in it. Somebody in the app may have handed it on.
+    ///
+    /// With our id in it an account is closed all the same, since that can be taken back, and it is theirs who
+    /// should no longer be in there. Without our id that waits too.
+    pub fn waits_for_a_person(&self) -> bool {
+        let is_strange = !self.strange().is_empty();
+        match self {
+            Self::Matched { by, .. } => *by == By::Address,
+            Self::Change { by, .. } => *by == By::Address || is_strange,
+            Self::Close { by, how, .. } => {
+                let says_whose = *by == By::ExternalId && *how == Closing::Deactivate;
+                *by == By::Address || is_strange && !says_whose
+            }
             Self::Make(_) | Self::Nothing | Self::Unclear(_) => false,
         }
+    }
+}
+
+/// An address in an account that is not known as the person's whose step this is: the app was never told it
+/// for them, and it did not stand in the account when somebody said yes to it ([`Person::known_as`](crate::Person::known_as)).
+/// `Debug` does not show it.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StrangeAddress {
+    /// As the app has it.
+    pub address: String,
+    /// Others here whose [`Profile::address`] it is. Only they are named to anybody. Whatever else is known
+    /// of an address is not said, and it is not said that something is.
+    pub of: Vec<MembershipId>,
+}
+
+impl fmt::Debug for StrangeAddress {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "StrangeAddress(of {:?})", self.of)
     }
 }
 

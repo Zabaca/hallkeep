@@ -201,6 +201,7 @@ async fn a_first_connection(peer: &impl Peer, ways: &Ways) {
         account: there,
         by: By::Address,
         differences,
+        ..
     } = steps[0]
     else {
         panic!("{:?}", steps[0])

@@ -14,7 +14,7 @@ use crate::matching::Whose;
 use crate::reading::{self, Asked, Read, field, key};
 use crate::{
     AccountId, App, AppAccount, By, Changes, Closing, Difference, ExternalIds, Fault, Field,
-    Method, Person, Profile, Sends, Should, Step, Unclear, matching,
+    Method, Person, Profile, Sends, Should, Step, StrangeAddress, Unclear, matching,
 };
 
 const USER: &str = "urn:ietf:params:scim:schemas:core:2.0:User";
@@ -29,6 +29,22 @@ fn is_open_question(fault: Fault) -> bool {
 /// whose it is, somebody in the app can have given it to another person in between.
 fn is_as_seen(by: By, seen: &AppAccount, now: &AppAccount) -> bool {
     by == By::ExternalId || matching::is_same_persons(seen, now)
+}
+
+/// Whether every strange address that is there now was in the step.
+fn is_in(step: &Step, now: &[StrangeAddress]) -> bool {
+    matching::were_all_seen(step.strange().iter().map(|one| &one.address), now)
+}
+
+/// Whether a step that is worked out anew is the one that was said yes to. Whose the strange addresses are
+/// is not known here, and which of them there are is.
+fn is_still(step: &Step, now: &Step) -> bool {
+    let are_seen = is_in(step, now.strange());
+    let mut now = now.clone();
+    if let (Step::Change { strange: seen, .. }, Step::Change { strange, .. }) = (step, &mut now) {
+        strange.clone_from(seen);
+    }
+    are_seen && now == *step
 }
 
 impl App {
@@ -46,13 +62,14 @@ impl App {
         now: OffsetDateTime,
     ) -> Result<Option<AppAccount>, Fault> {
         match step {
-            Step::Matched { account, by } => {
+            Step::Matched { account, by, .. } => {
                 let there = self.read_again(sends, person, account, now).await?;
                 let there = there.ok_or(Fault::Different)?.account;
                 match self.step_now(person, &there) {
                     Step::Matched {
                         account: is,
                         by: now,
+                        ..
                     } if now == *by && is_as_seen(now, account, &is) => Ok(Some(is)),
                     _ => Err(Fault::Different),
                 }
@@ -65,9 +82,10 @@ impl App {
                 .change(sends, person, step, account, now)
                 .await
                 .map(Some),
-            Step::Close { account, .. } => {
-                self.close(sends, person, account, now).await.map(|()| None)
-            }
+            Step::Close { account, .. } => self
+                .close(sends, person, step, account, now)
+                .await
+                .map(|()| None),
         }
     }
 
@@ -92,8 +110,19 @@ impl App {
         match self.look_up(sends, person, now).await? {
             Step::Unclear(Unclear::AnotherId(there)) if there == *seen => {}
             // Done before, when nobody was there any more to hear of it.
-            Step::Matched { account, by } | Step::Change { account, by, .. }
-                if by == By::ExternalId && account.id == seen.id =>
+            Step::Matched {
+                account,
+                by,
+                strange,
+            }
+            | Step::Change {
+                account,
+                by,
+                strange,
+                ..
+            } if by == By::ExternalId
+                && account.id == seen.id
+                && matching::were_all_seen(&seen.strange_to(person), &strange) =>
             {
                 return Ok(account);
             }
@@ -126,7 +155,7 @@ impl App {
         match self.look_up(sends, person, now).await? {
             Step::Make(_) => {}
             // Made before, when nobody was there any more to hear of it.
-            Step::Matched { account, by } | Step::Change { account, by, .. }
+            Step::Matched { account, by, .. } | Step::Change { account, by, .. }
                 if by == By::ExternalId && account.is_open =>
             {
                 return Ok(account);
@@ -156,7 +185,7 @@ impl App {
         let or_first = |why| fault.unwrap_or(why);
         let step = self.look_up(sends, &named, now).await;
         match step.map_err(or_first)? {
-            Step::Matched { account, by } | Step::Change { account, by, .. }
+            Step::Matched { account, by, .. } | Step::Change { account, by, .. }
                 if self.is_made(&named, &account, by, is_new) =>
             {
                 // By its id, where it was found in another way.
@@ -204,8 +233,10 @@ impl App {
         let there = there.ok_or(Fault::Different)?;
         match self.step_now(person, &there.account) {
             // Done before, when nobody was there any more to hear of it.
-            Step::Matched { account, .. } => return Ok(account),
-            now if now == *step => {}
+            Step::Matched {
+                account, strange, ..
+            } if is_in(step, &strange) => return Ok(account),
+            now if is_still(step, &now) => {}
             _ => return Err(Fault::Different),
         }
         let changed = changed(differences, profile, &there.raw);
@@ -216,9 +247,15 @@ impl App {
         match (self.step_now(person, &after), fault) {
             // It was to be opened again, and the app did not.
             (Step::Change { account, .. }, None) if !account.is_open => Err(Fault::NotSure),
-            // The caller would keep what it says by now as theirs.
+            // The caller would keep its id as theirs.
             (Step::Change { account, by, .. }, None)
                 if !has_theirs && !is_as_seen(by, seen, &account) =>
+            {
+                Err(Fault::Different)
+            }
+            // Somebody else's address came into it, and nothing in it says that it is theirs.
+            (Step::Matched { by, strange, .. } | Step::Change { by, strange, .. }, _)
+                if by != By::ExternalId && !is_in(step, &strange) =>
             {
                 Err(Fault::Different)
             }
@@ -234,10 +271,13 @@ impl App {
         &self,
         sends: &impl Sends,
         person: &Person,
+        step: &Step,
         seen: &AppAccount,
         now: OffsetDateTime,
     ) -> Result<(), Fault> {
-        if person.should != Should::HaveNone {
+        // A yes to closing is none to deleting.
+        let is_agreed = matches!(step, Step::Close { how, .. } if *how == self.closing());
+        if person.should != Should::HaveNone || !is_agreed {
             return Err(Fault::Different);
         }
         let Some(there) = self.read_again(sends, person, seen, now).await? else {
@@ -246,11 +286,13 @@ impl App {
         if !there.account.is_open {
             return Ok(());
         }
-        // Whose it is has to be the same. What else changed about it is no reason to leave it open.
+        // Whose it is has to be the same. What else changed about it is no reason to leave it open, but what
+        // is deleted does not come back, so then no address may have come into it either.
         let is_theirs = match self.step_now(person, &there.account) {
-            Step::Close { by, .. } => {
+            Step::Close { by, strange, .. } => {
                 is_as_seen(by, seen, &there.account)
                     && there.account.external_id == seen.external_id
+                    && (self.closing() == Closing::Deactivate || is_in(step, &strange))
             }
             _ => false,
         };

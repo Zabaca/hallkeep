@@ -232,7 +232,8 @@ impl App {
         if !listing.is_over || listing.filter.is_some() {
             return None;
         }
-        let (mut steps, not_known) = matching::steps(people, &listing.accounts, &self.ways);
+        let (mut steps, not_known) =
+            matching::steps(people, &listing.accounts, &self.ways, self.closing);
         for (person, (_, step)) in people.iter().zip(&mut steps) {
             let is_missing = person
                 .account
@@ -353,8 +354,8 @@ impl App {
 
     /// The step of one person who was looked up alone, with others here beside them: whoever has the same
     /// address, one of those that lead to the account ([`AppAccount::leads_from`]), or the id of it. When it
-    /// is just as much theirs, or theirs alone, the step is [`Step::Unclear`], and a closing says whose address
-    /// the account has.
+    /// is just as much theirs, or theirs alone, the step is [`Step::Unclear`]. Otherwise it is the same step,
+    /// and says whose the strange addresses are, as a preview of all of them does.
     pub fn beside(&self, person: &Person, step: &Step, others: &[Person]) -> Step {
         let account = match step {
             Step::Unclear(Unclear::AnotherId(account)) => Some(account),
@@ -364,16 +365,18 @@ impl App {
         let others = others.iter().filter(|other| other.id != person.id);
         let people: Vec<_> = std::iter::once(person).chain(others).cloned().collect();
         let account = account.map(std::slice::from_ref);
-        let (steps, _) = matching::steps(&people, account.unwrap_or_default(), &self.ways);
+        let accounts = account.unwrap_or_default();
+        let (steps, _) = matching::steps(&people, accounts, &self.ways, self.closing);
         match steps.into_iter().next() {
-            Some((_, among @ (Step::Unclear(_) | Step::Close { .. }))) => among,
-            _ => step.clone(),
+            None | Some((_, Step::Make(_) | Step::Nothing)) => step.clone(),
+            Some((_, among)) => among,
         }
     }
 
     /// The step for this person if these are all the accounts there are.
     pub(crate) fn step_for(&self, person: &Person, accounts: &[AppAccount]) -> Step {
-        let (steps, _) = matching::steps(std::slice::from_ref(person), accounts, &self.ways);
+        let alone = std::slice::from_ref(person);
+        let (steps, _) = matching::steps(alone, accounts, &self.ways, self.closing);
         let step = steps.into_iter().next().map(|(_, step)| step);
         step.unwrap_or(Step::Nothing)
     }

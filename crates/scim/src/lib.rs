@@ -32,6 +32,10 @@
 //! kept says only where to look. In an app that does not take ours, it counts while the account still has
 //! something of theirs ([`Person::known_as`]).
 //!
+//! **Nobody else's address is written over by itself,** whatever id is in the account. One that is not known
+//! as theirs is a [`StrangeAddress`], and the step waits. That has to be in the step to which the yes was, or
+//! nothing is sent.
+//!
 //! **No second account.** Before one is made it is looked up, by our id first and by address after. When
 //! the answer to making one is lost, it is looked up and never sent a second time.
 //!
@@ -56,6 +60,6 @@ mod ways;
 pub use account::{AccountId, AppAccount, Person, Profile, Should, UnfitId};
 pub use app::{App, Listing, MOST_ACCOUNTS};
 pub use fault::{Again, Fault};
-pub use preview::{By, Difference, Field, Preview, Print, Step, Unclear};
+pub use preview::{By, Difference, Field, Preview, Print, Step, StrangeAddress, Unclear};
 pub use sending::{Answer, LONGEST_ANSWER, Method, NotSent, Request, Sends, Token};
 pub use ways::{Changes, Closing, ExternalIds, FindsByAddress, Names, Ways};
