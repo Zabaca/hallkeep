@@ -371,14 +371,14 @@ impl WaysInPage {
         self.signed_in.has_more || sessions.iter().any(|one| one.id != self.current)
     }
 
-    /// What they signed in with.
-    fn signed_in_with(session: &OwnSession) -> &'static str {
-        match session.signed_in_by {
+    /// What they signed in with, where it is known.
+    fn signed_in_with(session: &OwnSession) -> Option<&'static str> {
+        session.signed_in_by.map(|by| match by {
             Method::Passkey => "a passkey",
             Method::Password => "your password",
             Method::EmailCode => "a code by email",
             Method::OutsideLogin => "your organization's own login",
-        }
+        })
     }
 
     /// The apps that were opened from a session, and those of them that stay when it is signed out.
