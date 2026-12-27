@@ -1,0 +1,88 @@
+{
+  "$schema": "../schema.json",
+  "name": "jellyfin",
+  "title": "Jellyfin",
+  "plan": {
+    "single_sign_on": "free",
+    "needs": "Jellyfin has no single sign-on of its own. It takes a plugin that somebody else wrote, whose author has archived it.",
+    "from": ["plugin"]
+  },
+  "blanks": [
+    {
+      "name": "app_url",
+      "title": "Jellyfin's address",
+      "find": "The address at which people open Jellyfin, without a slash at the end.",
+      "example": "https://jellyfin.example.com"
+    },
+    {
+      "name": "app_host",
+      "title": "Its host",
+      "find": "The same address without https:// and without a path.",
+      "example": "jellyfin.example.com"
+    }
+  ],
+  "connections": [
+    {
+      "type": "oidc",
+      "hallkeep": "ready",
+      "pkce": "always",
+      "add": {
+        "redirect_addresses": ["{app_url}/sso/OID/redirect/hallkeep", "{app_url}/sso/OID/r/hallkeep"],
+        "public": false,
+        "pkce_required": true
+      },
+      "where": { "text": "The SSO-Auth plugin, added from its repository in Jellyfin's plugin catalog. The names below are those of its configuration for a provider called hallkeep." },
+      "settings": [
+        { "field": "oidEndpoint", "value": "{issuer}" },
+        { "field": "oidClientId", "value": "{client_id}" },
+        { "field": "oidSecret", "value": "{client_secret}" },
+        { "field": "enabled", "value": "true" },
+        { "field": "oidScopes", "value": "[\"email\"]", "note": "openid and profile are added by the plugin." },
+        { "field": "defaultUsernameClaim", "value": "email", "note": "It is preferred_username otherwise, which Hallkeep does not send, and then nobody gets in." },
+        { "field": "enableAuthorization", "value": "false", "note": "With true the plugin sets what each person may do in Jellyfin, over what an account has already." },
+        { "field": "Login disclaimer", "value": "A button that leads to {app_url}/sso/OID/start/hallkeep.", "note": "Under General, Branding. Jellyfin shows no button by itself." }
+      ],
+      "scopes": ["openid", "profile", "email"],
+      "reads": [
+        { "claim": "email", "for": "The Jellyfin username, with defaultUsernameClaim = email.", "required": true },
+        { "claim": "roles", "for": "With enableAuthorization, who may sign in and who is an admin, when roleClaim says roles.", "required": false }
+      ],
+      "roles": "With enableAuthorization on, set roleClaim to roles or groups, and name in adminRoles those who are admins.",
+      "from": ["plugin", "plugin-code", "oidc-library"]
+    },
+    {
+      "type": "front_check",
+      "hallkeep": "ready",
+      "why": "It keeps strangers away from Jellyfin, which still asks for its own login. Apps on phones and televisions cannot sign in to Hallkeep, so they do not get through.",
+      "host": "{app_host}",
+      "from": ["front-check"]
+    }
+  ],
+  "provisioning": { "scim": "unknown" },
+  "notes": [
+    {
+      "text": "The plugin works in the web pages, and in apps only through Quick Connect.",
+      "from": ["plugin"]
+    },
+    {
+      "text": "An account whose username is somebody's address is taken by them, and with enableAuthorization on the plugin changes what it may do. Mind the administrator's.",
+      "from": ["plugin"]
+    },
+    {
+      "text": "The plugin calls itself alpha software, and signing out of Jellyfin does not sign out of Hallkeep.",
+      "from": ["plugin"]
+    }
+  ],
+  "unknown": [
+    { "what": "Which Jellyfin versions the plugin works with beyond 10.11, for which its release is built.", "looked": ["plugin-build"] },
+    { "what": "Whether Jellyfin has SCIM.", "looked": ["plugin"] }
+  ],
+  "sources": [
+    { "id": "plugin", "url": "https://github.com/9p4/jellyfin-plugin-sso/blob/main/README.md", "read": "2026-12-27" },
+    { "id": "plugin-code", "url": "https://github.com/9p4/jellyfin-plugin-sso/blob/v4.0.0.3/SSO-Auth/Api/SSOController.cs", "read": "2026-12-27" },
+    { "id": "plugin-build", "url": "https://github.com/9p4/jellyfin-plugin-sso/blob/v4.0.0.3/build.yaml", "read": "2026-12-27" },
+    { "id": "oidc-library", "url": "https://github.com/DuendeSoftware/foss/blob/main/identity-model-oidc-client/src/IdentityModel.OidcClient/AuthorizeClient.cs", "read": "2026-12-27" },
+    { "id": "front-check", "url": "https://github.com/Zabaca/hallkeep/blob/main/docs/front-check/README.md", "read": "2026-12-27" }
+  ],
+  "checked": { "kind": "read", "date": "2026-12-27", "version": "10.11" }
+}
