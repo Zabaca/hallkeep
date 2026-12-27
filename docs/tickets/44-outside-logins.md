@@ -60,6 +60,9 @@ Built 2026-12-27: `crates/outside`, with nothing that calls it yet. Its page (`s
 | Keeping | `Server` is kept per login for an hour (`is_stale`); without the one that `finish` changed, a made-up key is asked for each time. `Begun::text` is sealed and kept under `Begun::by` |
 | Saying | `Fault` says what is wrong and `whose` it is to mend. A fault is safe to show and to log. Nothing that the other server wrote is in it |
 | No name or address | `Said::claims` is a `Fault` when they could not be read, which is not the same as there being none |
+| The return address | No two logins share one: a unique column. `Said::came_back_to` tells two organizations apart by it and by nothing else |
+| The issuer that was found | `NotFound::names` is the other server's word: shown as plain text, never as a link and never filled in by itself |
+| The browser's cookie | Random and made by us: `Browser::of` refuses an empty one and cannot tell more |
 | Trying a login | `Server::told` is for the admin's page. `names_itself` is false at GitHub and at many small servers |
 
 **Decided here**
