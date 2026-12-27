@@ -8,7 +8,7 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::{
-    Acting, Attempt, FullySignedIn, MeansVersion, MembershipId, Method, Missing, NewJob,
+    Acting, Attempt, CameFrom, FullySignedIn, MeansVersion, MembershipId, Method, Missing, NewJob,
     NewPasskey, OrganizationId, PersonId, ProofRow, Proven, RequestId, Rules, RulesRow, SecondStep,
     SignedInBy, Storage,
 };
@@ -446,6 +446,8 @@ pub struct CodeToSend {
     pub expires_at: OffsetDateTime,
     /// Whether an organization of theirs lets them sign in with it.
     pub is_taken: bool,
+    /// Where nobody has the address, the letter is written all the same and thrown away.
+    pub has_somebody: bool,
 }
 
 /// Someone who is to be sent a recovery link.
@@ -769,11 +771,13 @@ pub trait Means: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Option<MeansVersion>, Self::Error>> + Send;
 
-    /// Keeps a code and queues sending it. The same whether anyone has the address.
+    /// Keeps a code and queues sending it. The same whether anyone has the address. It goes in turn with
+    /// what others ask for, by where it is asked `from` if no person is known.
     fn keep_code(
         &self,
         code: &MailedCode,
         job: &NewJob,
+        from: Option<CameFrom>,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
@@ -809,8 +813,13 @@ pub trait Means: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Changed, Self::Error>> + Send;
 
-    /// Queues looking for whoever has an address, and sending them a link. Nobody has looked yet.
-    fn ask_recovery(&self, job: &NewJob) -> impl Future<Output = Result<(), Self::Error>> + Send;
+    /// Queues looking for whoever has an address, and sending them a link. Nobody has looked yet. As with a
+    /// code, it goes in turn.
+    fn ask_recovery(
+        &self,
+        job: &NewJob,
+        from: Option<CameFrom>,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
     /// Starts a recovery for a member: `job` finds an address of their own and sends the link there. The
     /// answer does not say whether they have one. It says that someone else knows them, so it is refused

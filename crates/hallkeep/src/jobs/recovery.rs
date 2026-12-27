@@ -1,15 +1,28 @@
 //! Making a recovery link and sending it to the person's own address (ticket 12).
 
 use hallkeep_core::{
-    Job, LINK_LASTS, Mail, RecoveryNeeds, SignIns, StartedBy, ToRecover, greeting,
+    Job, LINK_LASTS, Mail, PersonId, RecoveryNeeds, SignIns, StartedBy, ToRecover, greeting,
 };
 use hallkeep_keys::{RandomToken, TokenKind, address_asked};
 use time::OffsetDateTime;
 
+use crate::jobs::beat::Sent;
 use crate::jobs::{NotDone, With};
 use crate::mail::NotSent;
 
-pub async fn send(with: &With, job: &Job, started: Option<StartedBy>) -> Result<(), NotDone> {
+pub async fn send(with: &With, job: &Job, started: Option<StartedBy>) -> Sent {
+    let mut link = None;
+    let done = write_and_send(with, job, started, &mut link).await;
+    Sent { link, done }
+}
+
+/// `may_have` is the link that somebody may have in the end.
+async fn write_and_send(
+    with: &With,
+    job: &Job,
+    started: Option<StartedBy>,
+    may_have: &mut Option<[u8; 32]>,
+) -> Result<(), NotDone> {
     let address = match started {
         Some(_) => None,
         None => Some(address_asked(&with.ring, job).map_err(NotDone::silence)?),
@@ -18,13 +31,16 @@ pub async fn send(with: &With, job: &Job, started: Option<StartedBy>) -> Result<
     let to = with
         .store
         .to_recover(address.as_deref(), started, job.id, now);
-    // Whoever asked is not told that nobody is there, and it is no fault either.
-    let Some(to) = to.await.map_err(NotDone::silence)? else {
-        return Ok(());
-    };
-    if to.needs == Some(RecoveryNeeds::AnInvitation) {
-        return Ok(with.mailer.send(&no_link(&to)).await?);
-    }
+    let to = to.await.map_err(NotDone::silence)?;
+    // Whoever asked is not told that nobody is there, and it is no fault either. All is done as for
+    // somebody, but that no link is kept, which belongs to a person, and that the letter goes nowhere.
+    let has_somebody = to.is_some();
+    let to = to.unwrap_or_else(|| ToRecover {
+        person: PersonId::new(),
+        address: address.unwrap_or_else(|| "nobody@example.com".to_owned()),
+        name: "Nobody".to_owned(),
+        needs: None,
+    });
     let installation = with.store.installation().await;
     let installation = installation
         .map_err(NotDone::silence)?
@@ -34,6 +50,16 @@ pub async fn send(with: &With, job: &Job, started: Option<StartedBy>) -> Result<
     let mail = letter(&to, started.is_some(), address, now);
     let started_in = started.map(|by| by.organization);
     let hash = *link.hash().as_bytes();
+    let is_let_in = to.needs != Some(RecoveryNeeds::AnInvitation);
+    if !has_somebody || !is_let_in {
+        let written = with.store.add_no_link(job.id).await;
+        written.map_err(NotDone::silence)?;
+        return if has_somebody {
+            Ok(with.mailer.send(&no_link(&to)).await?)
+        } else {
+            Ok(with.mailer.write_for_nobody(&mail)?)
+        };
+    }
     // Before the letter, which can be read as soon as the mail server has it.
     let kept = with
         .store
@@ -44,9 +70,7 @@ pub async fn send(with: &With, job: &Job, started: Option<StartedBy>) -> Result<
     let sent = with.mailer.send(&mail).await;
     // When nobody said whether it was taken, they may have it.
     if matches!(sent, Ok(()) | Err(NotSent::NotConfirmed)) {
-        let sent_at = OffsetDateTime::now_utc();
-        let noted = with.store.link_was_sent(hash, to.person, sent_at).await;
-        noted.map_err(NotDone::silence)?;
+        *may_have = Some(hash);
     }
     Ok(sent?)
 }

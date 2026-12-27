@@ -264,6 +264,13 @@ impl Fixture {
 
         insert(
             &mut db,
+            sqlx::query("INSERT INTO last_turns (tried, came_from, turn) VALUES (0, $1, 1)")
+                .bind(hash().to_vec()),
+        )
+        .await;
+
+        insert(
+            &mut db,
             sqlx::query("INSERT INTO removed_apps (app_id) VALUES ($1)").bind(Uuid::now_v7()),
         )
         .await;
@@ -419,7 +426,7 @@ async fn person(db: &mut PgConnection, name: &str) -> (PersonId, SessionId) {
     .await;
     insert(
         db,
-        sqlx::query("INSERT INTO recovery_links (token_hash, person_id, sent_to, expires_at) VALUES ($1, $2, $3, now() + interval '1 hour')")
+        sqlx::query("INSERT INTO recovery_links (token_hash, person_id, sent_to, job_id, expires_at) VALUES ($1, $2, $3, gen_random_uuid(), now() + interval '1 hour')")
             .bind(hash().to_vec())
             .bind(id)
             .bind(format!("{name}@example.com")),
