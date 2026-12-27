@@ -1239,10 +1239,10 @@ export interface components {
             account: components["schemas"]["AccountLeft"];
             /**
              * @description Whether a proxy asks Hallkeep about each request to the app. Then it turns them away at the next one,
-             *     whatever `sign_ins` says.
+             *     whatever `sign_ins` says. Null when `unread` has `sign_ins`.
              * @example false
              */
-            front_check: boolean;
+            front_check: boolean | null;
             /**
              * @description Whether the app was open to this organization. If not, it is called what it was called when they last
              *     opened it. Null when `unread` has `access`.
@@ -1661,7 +1661,7 @@ export interface components {
          * @description Every code there is. A code never changes, so programs decide by it and not by the words.
          * @enum {string}
          */
-        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "key_maker_gone" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "own_recovery" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "departure_not_found" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "already_member" | "already_invited" | "invitation_accepted" | "too_many_invitations" | "too_many_letters" | "no_mail_server" | "no_own_mail_server" | "password_needed_again" | "external_id_taken" | "already_has_role" | "role_not_held" | "too_many_exports" | "log_shortened_by_owner" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "opening_not_found" | "several_apps" | "front_check_not_found" | "front_check_exists" | "host_taken" | "too_many_app_roles" | "file_wrong" | "file_too_long" | "file_not_toml" | "setting_unknown" | "setting_missing" | "named_twice" | "secret_in_file" | "secret_not_sent" | "other_organization" | "several_people" | "owner_by_address" | "owner_came_back" | "group_goes" | "set_by_another_file" | "nothing_to_rename" | "never_changes" | "plan_applied" | "plan_outdated" | "plan_too_long" | "plan_too_large" | "plans_busy";
+        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "key_maker_gone" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "own_recovery" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "departure_not_found" | "departure_not_written" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "already_member" | "already_invited" | "invitation_accepted" | "too_many_invitations" | "too_many_letters" | "no_mail_server" | "no_own_mail_server" | "password_needed_again" | "external_id_taken" | "already_has_role" | "role_not_held" | "too_many_exports" | "log_shortened_by_owner" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "opening_not_found" | "several_apps" | "front_check_not_found" | "front_check_exists" | "host_taken" | "too_many_app_roles" | "file_wrong" | "file_too_long" | "file_not_toml" | "setting_unknown" | "setting_missing" | "named_twice" | "secret_in_file" | "secret_not_sent" | "other_organization" | "several_people" | "owner_by_address" | "owner_came_back" | "group_goes" | "set_by_another_file" | "nothing_to_rename" | "never_changes" | "plan_applied" | "plan_outdated" | "plan_too_long" | "plan_too_large" | "plans_busy";
         /** @description The report on somebody who left, or on what would end if they did. */
         Departure: {
             /** @description Every app that they could open, or that they opened as far as the audit log goes. Never a page of them. */
@@ -1674,19 +1674,29 @@ export interface components {
             at: string | null;
             by: components["schemas"]["Actor"] | null;
             /**
-             * @description The configuration files that name them. The next plan of each is refused as a whole until they are out
-             *     of it.
+             * @description The configuration files whose newest plan names them. The next plan of each is refused as a whole until
+             *     they are out of it.
              * @example [
              *       "hallkeep.toml"
              *     ]
              */
             files: string[];
+            /**
+             * @description The files that set something here and of which Hallkeep has seen no plan since it writes down whom they
+             *     name. Look in each. While there is one, `unread` has `files`.
+             * @example []
+             */
+            files_unknown: string[];
             groups: components["schemas"]["Short"][];
-            /** @description The open invitations that they sent. They do nothing until somebody sends them again. */
+            /**
+             * @description The open invitations that they sent, themselves or with a key of theirs. They do nothing until somebody
+             *     sends them again.
+             */
             invitations: components["schemas"]["InvitationLeft"][];
             /**
              * Format: date-time
-             * @description How long the report can be read: as long as the audit log is kept. Null before they left.
+             * @description How long the report can be read: as long as the audit log is kept. Null before they left. Null as well
+             *     when it could not be written down as they left: then this answer is the only one, so keep it.
              * @example 2028-01-10T14:03:11Z
              */
             kept_until: string | null;
@@ -1694,13 +1704,19 @@ export interface components {
             keys: components["schemas"]["KeyLeft"][];
             /**
              * Format: date-time
-             * @description From when on the audit log has every sign-in. What they opened before that does not show here.
+             * @description From when on every sign-in is known here: since the audit log begins, or as far as it has been read. What
+             *     they opened before that does not show.
              * @example 2026-01-10T00:00:00Z
              */
             log_since: string;
             person: components["schemas"]["PersonLeft"];
             /** @description What they were inside Hallkeep. Empty for a member. */
             roles: components["schemas"]["Role"][];
+            /**
+             * @description Whether the key that you ask with is one of them. It is known also when `unread` has `keys`.
+             * @example false
+             */
+            stops_your_key: boolean;
             /**
              * Format: date-time
              * @description An app that checks tokens by itself may accept theirs until then. Null before they left.
@@ -2687,10 +2703,21 @@ export interface components {
             /** @example robin@example.com */
             address: string;
             /**
+             * Format: date-time
+             * @description When they came back. Null when they did not, and before they left for the first time.
+             * @example null
+             */
+            back_since: string | null;
+            /**
              * Format: uuid
              * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
              */
             id: string;
+            /**
+             * @description Whether they belong here now. Of somebody who came back, the rest is about the time before.
+             * @example false
+             */
+            is_here: boolean;
             /**
              * @description Whether it is you who asks. Then what ends is your own.
              * @example false
@@ -3282,6 +3309,7 @@ export interface components {
          *     | `approval_not_found` | 404 | There is no such approval here |
          *     | `sign_in_not_found` | 404 | There is no such sign-in here |
          *     | `departure_not_found` | 404 | There is no report on them |
+         *     | `departure_not_written` | 404 | The report on them was not written |
          *     | `content_type_wrong` | 415 | The body has to be JSON |
          *     | `body_too_long` | 413 | The body is too long |
          *     | `body_unreadable` | 400 | The body is not JSON |
@@ -7338,6 +7366,7 @@ export interface operations {
                      *       "files": [
                      *         "hallkeep.toml"
                      *       ],
+                     *       "files_unknown": [],
                      *       "groups": [
                      *         {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -7365,13 +7394,16 @@ export interface operations {
                      *       "log_since": "2026-01-10T00:00:00Z",
                      *       "person": {
                      *         "address": "robin@example.com",
+                     *         "back_since": null,
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "is_here": false,
                      *         "is_you": false,
                      *         "name": "Robin Vega"
                      *       },
                      *       "roles": [
                      *         "admin"
                      *       ],
+                     *       "stops_your_key": false,
                      *       "tokens_until": "2027-01-10T14:08:11Z",
                      *       "unread": [
                      *         "apps_opened"
@@ -7612,6 +7644,7 @@ export interface operations {
                      *       "files": [
                      *         "hallkeep.toml"
                      *       ],
+                     *       "files_unknown": [],
                      *       "groups": [
                      *         {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -7639,13 +7672,16 @@ export interface operations {
                      *       "log_since": "2026-01-10T00:00:00Z",
                      *       "person": {
                      *         "address": "robin@example.com",
+                     *         "back_since": null,
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "is_here": false,
                      *         "is_you": false,
                      *         "name": "Robin Vega"
                      *       },
                      *       "roles": [
                      *         "admin"
                      *       ],
+                     *       "stops_your_key": false,
                      *       "tokens_until": "2027-01-10T14:08:11Z",
                      *       "unread": [
                      *         "apps_opened"

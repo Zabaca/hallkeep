@@ -3,7 +3,7 @@
 use axum::http::Method;
 use hallkeep_core::{
     Acting, Actor, AgentId, AppId, AppLeft, Departure, GroupId, KeyLowered, MembershipId, Part,
-    Permission, SignInsLeft, TOKEN_LASTS, Thing, Through,
+    Permission, Reported, SignInsLeft, TOKEN_LASTS, Thing, Through, day_and_time,
 };
 use serde::Serialize;
 use time::OffsetDateTime;
@@ -73,19 +73,29 @@ pub struct DepartureShown {
     tokens_until: Option<OffsetDateTime>,
     /// The keys that they made, or that were made with one of those, and that work no more.
     keys: Vec<KeyLeft>,
-    /// The open invitations that they sent. They do nothing until somebody sends them again.
+    /// Whether the key that you ask with is one of them. It is known also when `unread` has `keys`.
+    #[schema(example = false)]
+    stops_your_key: bool,
+    /// The open invitations that they sent, themselves or with a key of theirs. They do nothing until somebody
+    /// sends them again.
     invitations: Vec<InvitationLeftShown>,
-    /// The configuration files that name them. The next plan of each is refused as a whole until they are out
-    /// of it.
+    /// The configuration files whose newest plan names them. The next plan of each is refused as a whole until
+    /// they are out of it.
     #[schema(example = json!(["hallkeep.toml"]))]
     files: Vec<String>,
-    /// From when on the audit log has every sign-in. What they opened before that does not show here.
+    /// The files that set something here and of which Hallkeep has seen no plan since it writes down whom they
+    /// name. Look in each. While there is one, `unread` has `files`.
+    #[schema(example = json!([]))]
+    files_unknown: Vec<String>,
+    /// From when on every sign-in is known here: since the audit log begins, or as far as it has been read. What
+    /// they opened before that does not show.
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime, example = "2026-01-10T00:00:00Z")]
     log_since: OffsetDateTime,
     /// What could not be read in time, and is missing here. Empty when the report is complete.
     unread: Vec<PartShown>,
-    /// How long the report can be read: as long as the audit log is kept. Null before they left.
+    /// How long the report can be read: as long as the audit log is kept. Null before they left. Null as well
+    /// when it could not be written down as they left: then this answer is the only one, so keep it.
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, required = true, format = DateTime, example = "2028-01-10T14:03:11Z")]
     kept_until: Option<OffsetDateTime>,
@@ -103,6 +113,13 @@ pub struct PersonLeft {
     /// Whether it is you who asks. Then what ends is your own.
     #[schema(example = false)]
     is_you: bool,
+    /// Whether they belong here now. Of somebody who came back, the rest is about the time before.
+    #[schema(example = false)]
+    is_here: bool,
+    /// When they came back. Null when they did not, and before they left for the first time.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, required = true, format = DateTime, example = json!(null))]
+    back_since: Option<OffsetDateTime>,
 }
 
 /// An app of somebody who left.
@@ -126,9 +143,9 @@ pub struct AppLeftShown {
     last_opened_at: Option<OffsetDateTime>,
     sign_ins: SignInsShown,
     /// Whether a proxy asks Hallkeep about each request to the app. Then it turns them away at the next one,
-    /// whatever `sign_ins` says.
-    #[schema(example = false)]
-    front_check: bool,
+    /// whatever `sign_ins` says. Null when `unread` has `sign_ins`.
+    #[schema(required = true, example = false)]
+    front_check: Option<bool>,
     /// What becomes of their account inside the app.
     account: AccountLeft,
 }
@@ -152,17 +169,18 @@ pub struct SignInsShown {
 pub enum SignInsState {
     /// Not read in time: `unread` has `sign_ins`.
     Unknown,
-    /// They were not signed in to it.
+    /// They were not signed in to it, and it is not still to be told of an earlier end.
     None,
     /// They are signed in to it. Only before they leave.
     Open,
     /// Hallkeep ended them. The app does not want to be told, so its own session goes on until it ends it.
     Ended,
-    /// Hallkeep ended them, and is telling the app.
+    /// Hallkeep ended them, now or before, and is telling the app.
     Telling,
     /// Hallkeep ended them, and the app took it.
     Told,
-    /// Hallkeep ended them, and could not tell the app. It is not tried again.
+    /// Hallkeep ended them, now or before, and could not tell the app, which was told nothing since. It is not
+    /// tried again.
     NotTold,
 }
 
@@ -216,13 +234,14 @@ pub struct InvitationLeftShown {
 #[serde(rename_all = "snake_case")]
 #[schema(as = DeparturePart, example = "apps_opened")]
 pub enum PartShown {
-    /// Which apps they opened, and when last. `apps` can lack some that they have no access to any more.
+    /// Which apps they opened before `log_since`. `apps` can lack some that they have no access to any more.
     AppsOpened,
     /// Their groups and their access. `apps` has only those that they opened.
     Access,
     SignIns,
     Keys,
     Invitations,
+    /// Whom every file names: see `files_unknown`.
     Files,
 }
 
@@ -277,10 +296,12 @@ impl DepartureShown {
                 id: departure.person.id.as_uuid(),
                 name: departure.person.name,
                 address: departure.address,
+                is_here: departure.is_here,
+                back_since: departure.back_since,
             },
             at,
             tokens_until: at.map(|at| at + TOKEN_LASTS),
-            kept_until: left.as_ref().map(|left| left.kept_until),
+            kept_until: left.as_ref().and_then(|left| left.kept_until),
             by: left.map(|left| left.by.into()),
             roles: departure.roles.into_iter().map(RoleShown::from).collect(),
             groups: groups
@@ -288,6 +309,7 @@ impl DepartureShown {
                 .collect(),
             apps: departure.apps.into_iter().map(AppLeftShown::from).collect(),
             keys: departure.keys.into_iter().map(key).collect(),
+            stops_your_key: departure.stops_asking_key,
             invitations: invitations
                 .map(|one| InvitationLeftShown {
                     id: one.id.as_uuid(),
@@ -295,6 +317,7 @@ impl DepartureShown {
                 })
                 .collect(),
             files: departure.files,
+            files_unknown: departure.files_unknown,
             log_since: departure.log_since,
             unread: departure.unread.into_iter().map(PartShown::from).collect(),
         }
@@ -326,13 +349,28 @@ async fn departure<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
             would.map_err(failed)?,
         )));
     }
+    const BEFORE: &str = "For what would end if they left now, use \"GET /api/v1/organizations/{organization}/people/{person}/departure?before=true\".";
     let left = call.storage.departure(&call.by, id, call.now).await;
-    let Some(left) = left.map_err(failed)? else {
-        return Err(Problem::new(
+    let (code, detail, fix) = match left.map_err(failed)? {
+        Reported::Of(left) => return Ok(Answer::of(&DepartureShown::to(&call.by, *left))),
+        Reported::NeverLeft => (
             Code::DepartureNotFound,
-            "There is no report on this person: they have not left, or longer ago than the audit log is kept.",
-            "\"GET /api/v1/organizations/{organization}/people/{person}\" says which. For what would end if they left now, use \"GET /api/v1/organizations/{organization}/people/{person}/departure?before=true\".",
-        ));
+            "There is no report on this person, because they have not left.".to_owned(),
+            BEFORE,
+        ),
+        Reported::TooLongAgo => (
+            Code::DepartureNotFound,
+            "There is no report on this person any more. They left longer ago than the audit log is kept.".to_owned(),
+            "\"GET /api/v1/organizations/{organization}/people/{person}\" says when they left.",
+        ),
+        Reported::NotWritten(at) => (
+            Code::DepartureNotWritten,
+            format!(
+                "They left on {}, and there is no report on it. Either it could not be written down at that moment, or they left before Hallkeep wrote any.",
+                day_and_time(at)
+            ),
+            "Look at \"GET /api/v1/organizations/{organization}/audit-log?about={person}\": it has which apps they opened, and what was taken from them.",
+        ),
     };
-    Ok(Answer::of(&DepartureShown::to(&call.by, left)))
+    Err(Problem::new(code, detail, fix))
 }

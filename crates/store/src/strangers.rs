@@ -226,6 +226,7 @@ const HELD: &[(&str, Held)] = &[
     ("signin::remove_expired", Not("the program itself")),
     ("signin::remove_kept_hosts", Not("the program itself")),
     ("audit::remove_old_entries", Not("the program itself")),
+    ("audit::read_logs_further", Not("the program itself")),
     (
         "tries::count_together",
         Not("the counting: what comes at once is one"),

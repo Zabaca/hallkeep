@@ -1970,14 +1970,13 @@ mod tests {
             WHERE schemaname = 'hallkeep' AND policyname LIKE 'ending%'";
         assert_eq!(
             fixture.database.value(policies).await,
-            "access SELECT, admissions ALL, app_organizations SELECT, app_sessions SELECT, \
-            app_sessions UPDATE, apps SELECT, auth_codes SELECT, auth_codes UPDATE, \
-            departure_apps SELECT, departure_apps UPDATE, departures SELECT, front_checks SELECT, \
-            group_members SELECT, jobs INSERT, last_opened INSERT, last_opened SELECT, \
-            last_opened UPDATE, oidc_connections SELECT, refresh_tokens SELECT, \
-            refresh_tokens UPDATE, removed_apps INSERT, removed_apps SELECT, sessions SELECT, \
-            silent_lines DELETE, silent_lines SELECT, \
-            subjects SELECT"
+            "access SELECT, admissions ALL, app_organizations SELECT, app_sessions SELECT, app_sessions UPDATE, \
+            apps SELECT, auth_codes SELECT, auth_codes UPDATE, departure_apps SELECT, departure_apps UPDATE, \
+            departures SELECT, front_checks SELECT, group_members SELECT, jobs INSERT, last_opened INSERT, \
+            last_opened SELECT, last_opened UPDATE, last_told INSERT, last_told SELECT, last_told UPDATE, \
+            log_to_read DELETE, log_to_read SELECT, log_to_read UPDATE, oidc_connections SELECT, refresh_tokens SELECT, \
+            refresh_tokens UPDATE, removed_apps INSERT, removed_apps SELECT, sessions SELECT, silent_lines DELETE, \
+            silent_lines SELECT, subjects SELECT"
         );
         for hidden in [
             "people",

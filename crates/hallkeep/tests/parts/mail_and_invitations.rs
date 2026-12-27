@@ -23,12 +23,13 @@ DELETE /api/v1/organizations/{organization}/mail                          change
     )],
     // The report on somebody who left and came back.
     lacks: &[
+        "UPDATE memberships SET last_ended_at = '2026-01-10' WHERE organization_id = '{organization}' AND name LIKE 'admin%'",
         "INSERT INTO departures (id, organization_id, membership_id, at, report)
             SELECT gen_random_uuid(), organization_id, id, now(), jsonb_build_object(
                 'person', jsonb_build_object('id', id, 'name', name), 'address', address,
                 'left', jsonb_build_object('at', '2026-01-10T09:30:00Z', 'by', 'Operator', 'kept_until', '2027-01-10T09:30:00Z'),
                 'roles', '[]'::jsonb, 'groups', '[]'::jsonb, 'apps', '[]'::jsonb, 'keys', '[]'::jsonb,
-                'invitations', '[]'::jsonb, 'files', '[]'::jsonb, 'log_since', '2026-01-10T09:30:00Z', 'unread', '[]'::jsonb)
+                'invitations', '[]'::jsonb, 'log_since', '2026-01-10T09:30:00Z', 'unread', '[]'::jsonb)
             FROM memberships WHERE organization_id = '{organization}' AND name LIKE 'admin%'",
     ],
     held: 6,

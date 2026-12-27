@@ -54,11 +54,14 @@ impl Plans for Store {
                 applied_at: None,
             };
             let (wanted, tells) = (json(&wanted)?, json(&plan.tells)?);
-            Ok((plan, planned.seen, wanted, tells))
+            Ok((plan, planned.seen, planned.named, wanted, tells))
         });
-        let (plan, seen, wanted, tells) = &made.await?;
+        let (plan, seen, named, wanted, tells) = &made.await?;
         self.read(by, |mut tx| async move {
             tx.save_plan(by, plan, wanted, tells, seen).await?;
+            // Also for a plan that nobody applies, as one with nothing to change: it is the newest there is
+            // to know of the file.
+            tx.save_named(&plan.file, named).await?;
             Ok((tx, ()))
         })
         .await?;
@@ -123,7 +126,10 @@ impl Plans for Store {
                 }
             }
             tx.save_marks(&wanted, &marks).await?;
-            tx.save_named(&wanted, &named).await?;
+            tx.save_named(&wanted.file, &named).await?;
+            if let Some(file) = &wanted.takes_over {
+                tx.forget_file(file).await?;
+            }
             let event = Event::PlanApplied {
                 plan: id,
                 file: wanted.file,
@@ -799,7 +805,7 @@ impl Tx<InOrganization> {
         Ok(steps)
     }
 
-    async fn goes_back_to(&mut self, key: KeyId) -> Result<Option<MembershipId>> {
+    pub(crate) async fn goes_back_to(&mut self, key: KeyId) -> Result<Option<MembershipId>> {
         let member: Option<Uuid> = sqlx::query_scalar(
             "SELECT coalesce(made_by_membership, goes_back_to) FROM keys
             WHERE organization_id = $1 AND id = $2",
@@ -843,17 +849,24 @@ impl Tx<InOrganization> {
         Ok(())
     }
 
-    /// Whom this file names from now on.
-    async fn save_named(&mut self, wanted: &Wanted, named: &BTreeSet<MembershipId>) -> Result<()> {
+    /// Whom this file names, and nobody else whom it named before.
+    async fn save_named(&mut self, file: &str, named: &BTreeSet<MembershipId>) -> Result<()> {
         let named: Vec<Uuid> = named.iter().map(|one| one.as_uuid()).collect();
+        // One after the other, when two plans of a file are made at once.
         sqlx::query(
-            "DELETE FROM named_in_files WHERE organization_id = $1 AND (file = $3
-                OR file = $2 AND NOT EXISTS (
-                    SELECT FROM unnest($4::uuid[]) AS named (id) WHERE id = membership_id))",
+            "INSERT INTO known_files (organization_id, file) VALUES ($1, $2)
+            ON CONFLICT (organization_id, file) DO UPDATE SET file = excluded.file",
         )
         .bind(self.organization())
-        .bind(&wanted.file)
-        .bind(&wanted.takes_over)
+        .bind(file)
+        .execute(self.connection())
+        .await?;
+        sqlx::query(
+            "DELETE FROM named_in_files WHERE organization_id = $1 AND file = $2
+                AND membership_id <> ALL ($3)",
+        )
+        .bind(self.organization())
+        .bind(file)
         .bind(&named)
         .execute(self.connection())
         .await?;
@@ -862,10 +875,20 @@ impl Tx<InOrganization> {
             SELECT $1, $2, id FROM unnest($3::uuid[]) AS named (id) ON CONFLICT DO NOTHING",
         )
         .bind(self.organization())
-        .bind(&wanted.file)
+        .bind(file)
         .bind(&named)
         .execute(self.connection())
         .await?;
+        Ok(())
+    }
+
+    /// Another file has taken its place.
+    async fn forget_file(&mut self, file: &str) -> Result<()> {
+        sqlx::query("DELETE FROM known_files WHERE organization_id = $1 AND file = $2")
+            .bind(self.organization())
+            .bind(file)
+            .execute(self.connection())
+            .await?;
         Ok(())
     }
 

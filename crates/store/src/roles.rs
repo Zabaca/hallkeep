@@ -14,6 +14,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::access::role;
+use crate::departures::Done;
 use crate::error::{Error, Result, Taken};
 use crate::manage::{Judged, TakingAway};
 use crate::scope::{InOrganization, Tx};
@@ -106,7 +107,7 @@ impl Tx<InOrganization> {
         let whom = self.may_change(by, id, RoleChange::End).await?;
         self.ask_as(whom.person, hold(whom.person)).await?;
         // Before it ends, since whoever left has nothing any more.
-        let has = self.what_ends(&whom).await?;
+        let has = self.what_ends(by, &whom, Done::Ends).await?;
         sqlx::query("UPDATE memberships SET ended_at = $3 WHERE organization_id = $1 AND id = $2")
             .bind(self.organization())
             .bind(id.as_uuid())

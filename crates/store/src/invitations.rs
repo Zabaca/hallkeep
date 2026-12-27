@@ -1412,8 +1412,8 @@ impl Tx<Joining> {
         let (organization, person) = self.both();
         sqlx::query(
             "UPDATE memberships SET ended_at = NULL, external_id = NULL, name = $4, address = $5,
-                version = version + 1, changed_at = clock_timestamp(),
-                changed_by_membership = $6, changed_by_agent = $7
+                version = version + 1, back_since = clock_timestamp(),
+                changed_at = clock_timestamp(), changed_by_membership = $6, changed_by_agent = $7
             WHERE organization_id = $1 AND person_id = $2 AND id = $3",
         )
         .bind(organization)

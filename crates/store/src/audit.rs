@@ -15,6 +15,9 @@ use crate::error::{Error, Result};
 use crate::manage::{listed, rows_of};
 use crate::scope::{AsPerson, InOrganization, ROWS_AT_ONCE, System, Tx};
 
+/// How many entries of the log are read in one transaction.
+const READ_AT_ONCE: i32 = 5000;
+
 impl Tx<InOrganization> {
     /// What a plan does is written down all at once in the end, by [`Tx::write_entries`]: a trip to the
     /// database for each took longer than a large plan may.
@@ -139,44 +142,84 @@ impl Tx<InOrganization> {
 }
 
 impl Store {
-    /// Removes the entries whose time is over, in each organization by what it says, and tells how
-    /// many went. Nothing else ever removes one.
+    /// Removes the entries whose time is over, in each organization by what it says, and what was made of them,
+    /// and tells how many went. Nothing else ever removes one. What goes wrong in one organization is told
+    /// after the others had their turn.
     pub async fn remove_old_entries(&self) -> Result<u64> {
         let organizations = self.system(System::Upkeep, |mut tx| async move {
             let all = sqlx::query_scalar("SELECT id FROM organizations ORDER BY id");
             let all: Vec<Uuid> = all.fetch_all(tx.connection()).await?;
             Ok((tx, all))
         });
-        let mut removed = 0;
+        let (mut removed, mut failed) = (0, None);
         for id in organizations.await? {
             let id = OrganizationId::from_uuid(id);
-            loop {
-                let some = self.in_organization(id, |mut tx| async move {
+            let entries = self.in_parts(async || {
+                self.in_organization(id, |mut tx| async move {
                     let some = purge(tx.connection()).await?;
                     Ok((tx, some))
-                });
-                match some.await? {
-                    0 => break,
-                    some => removed += some,
-                }
+                })
+                .await
+            });
+            match entries.await {
+                Ok(some) => removed += some,
+                Err(error) => failed = failed.or(Some(error)),
             }
-            self.in_organization(id, |mut tx| async move {
-                tx.forget_departures().await?;
-                Ok((tx, ()))
-            })
-            .await?;
+            let made_of_them = self.in_parts(async || {
+                self.in_organization(id, |mut tx| async move {
+                    let some = tx.forget_departures().await?;
+                    Ok((tx, some))
+                })
+                .await
+            });
+            failed = failed.or(made_of_them.await.err());
         }
         // What belongs to no organization.
-        loop {
-            let some = self.system(System::Upkeep, |mut tx| async move {
+        let of_nobody = self.in_parts(async || {
+            self.system(System::Upkeep, |mut tx| async move {
                 let some = purge(tx.connection()).await?;
                 Ok((tx, some))
-            });
-            match some.await? {
-                0 => return Ok(removed),
-                some => removed += some,
+            })
+            .await
+        });
+        removed += of_nobody.await?;
+        failed.map_or(Ok(removed), Err)
+    }
+
+    /// Does something again until nothing is left to do, and tells how much it was.
+    async fn in_parts(&self, some: impl AsyncFn() -> Result<u64>) -> Result<u64> {
+        let mut all = 0;
+        loop {
+            match some().await? {
+                0 => return Ok(all),
+                done => all += done,
             }
         }
+    }
+
+    /// Reads from the log when each person last opened each app, where that is not known yet: the entries from
+    /// before Hallkeep wrote it down by itself. It goes on where it was when the program ended.
+    pub async fn read_logs_further(&self) -> Result<()> {
+        let organizations = self.system(System::Upkeep, |mut tx| async move {
+            let all = "SELECT organization_id FROM log_to_read ORDER BY organization_id";
+            let all: Vec<Uuid> = sqlx::query_scalar(all).fetch_all(tx.connection()).await?;
+            Ok((tx, all))
+        });
+        let mut failed = None;
+        for id in organizations.await? {
+            let read = self.in_parts(async || {
+                self.in_organization(OrganizationId::from_uuid(id), |mut tx| async move {
+                    let is_more: bool = sqlx::query_scalar("SELECT read_log_further($1)")
+                        .bind(READ_AT_ONCE)
+                        .fetch_one(tx.connection())
+                        .await?;
+                    Ok((tx, u64::from(is_more)))
+                })
+                .await
+            });
+            failed = failed.or(read.await.err());
+        }
+        failed.map_or(Ok(()), Err)
     }
 }
 

@@ -221,6 +221,9 @@ impl Jobs for Store {
             let (since, failures) = match met {
                 Met::Silence => {
                     let silence = tx.note_silence(&job.line, now).await?;
+                    let because = "UPDATE silent_lines SET why = $2 WHERE line = $1";
+                    let because = sqlx::query(because).bind(&job.line.name).bind(why);
+                    because.execute(tx.connection()).await?;
                     again_at = again_at.map(|at| at.max(silence.until));
                     if job.work.can_be_given_up() {
                         lost.extend(tx.give_up_old(&job.line, why, now).await?);

@@ -1213,9 +1213,10 @@ mod tests {
         assert_eq!(database.value(kept).await, expected);
     }
 
-    /// Whoever left before this has no report, and the log has what they opened, for whoever leaves now.
+    /// The log from before is read after the start, in parts, and until then it is said since when all is known.
+    /// Whoever signs in meanwhile loses nothing by it, nor does one of two copies that read at once.
     #[tokio::test]
-    async fn what_the_log_has_of_apps_being_opened_is_known_from_the_start() {
+    async fn the_log_from_before_is_read_after_the_start() {
         let login = TestLogin::create("").await;
         let database = TestDatabase::create_for(&login).await;
         let url = database.url_as(&login);
@@ -1229,13 +1230,54 @@ mod tests {
                 SELECT gen_random_uuid(), md5('org')::uuid, now() - make_interval(days => days), 'app_opened', 'person',
                     md5('here')::uuid, jsonb_build_object('app', jsonb_build_object(
                         'id', md5(app)::uuid, 'name', app, 'title', app || ' ' || days))
-                FROM (VALUES ('wiki', 9), ('wiki', 2), ('wiki', 5), ('crm', 7)) AS opened (app, days)"#;
+                FROM (VALUES ('wiki', 9), ('wiki', 2), ('wiki', 5), ('crm', 7), ('old', 4000)) AS opened (app, days)
+                UNION ALL SELECT gen_random_uuid(), md5('org')::uuid, now() - interval '3 days', 'group_added',
+                    'system', NULL, '{}' FROM generate_series(1, 4)"#;
         superuser(&database, rows.to_owned()).await;
-        open(&url).await.unwrap();
-        let known =
-            "SELECT string_agg(title || ' ' || extract(day FROM now() - at), ', ' ORDER BY name)
-            FROM last_opened";
-        assert_eq!(database.value(known).await, "crm 7 7, wiki 2 2");
+        let store = open(&url).await.unwrap();
+        let known = "SELECT coalesce(string_agg(title, ', ' ORDER BY name), '-') FROM last_opened";
+        assert_eq!(database.value(known).await, "-", "a start reads no log");
+        let since = "SELECT coalesce((SELECT extract(day FROM now() - known_since)::text FROM log_to_read), '-')";
+        assert_eq!(database.value(since).await, "0");
+        let here = OrganizationId::from_uuid(
+            database
+                .value("SELECT id FROM organizations")
+                .await
+                .parse()
+                .unwrap(),
+        );
+        let part = |up_to: i32| {
+            store.in_organization(here, move |mut tx| async move {
+                let more: bool = sqlx::query_scalar("SELECT read_log_further($1)")
+                    .bind(up_to)
+                    .fetch_one(tx.connection())
+                    .await?;
+                Ok((tx, more))
+            })
+        };
+        assert!(part(2).await.unwrap());
+        assert_eq!(database.value(known).await, "wiki 2");
+        assert_eq!(database.value(since).await, "3");
+        // They open it again before the rest is read.
+        let again = r#"INSERT INTO audit_log (id, organization_id, kind, actor, actor_id, details)
+            SELECT gen_random_uuid(), organization_id, kind, actor, actor_id, details || '{"app": {"name": "crm", "title": "crm now"}}'::jsonb
+                || jsonb_build_object('app', details -> 'app' || '{"title": "crm now"}')
+            FROM audit_log WHERE details #>> '{app,title}' = 'crm 7'"#;
+        database.run(again).await;
+        assert_eq!(database.value(known).await, "crm now, wiki 2");
+        // Another copy is at it, and one that is stopped in the middle leaves it as it was.
+        let mut other = database.superuser().await;
+        other
+            .execute("BEGIN; SELECT FROM log_to_read FOR UPDATE")
+            .await
+            .unwrap();
+        assert!(!part(2).await.unwrap());
+        other.execute("ROLLBACK").await.unwrap();
+        assert_eq!(database.value(since).await, "3");
+        store.read_logs_further().await.unwrap();
+        assert_eq!(database.value(known).await, "crm now, wiki 2");
+        assert_eq!(database.value(since).await, "-", "all of it is known");
+        store.read_logs_further().await.unwrap();
     }
 
     /// Someone replaced an app's list of redirect addresses, and what its front check needs was in it.

@@ -45,7 +45,10 @@ kept_hosts        |      |      |      |      | operator sid, upkeep s
 key_apps          | siud |      |      |      |
 key_ring_checks   |      |      |      |      | signing siud
 keys              | siud |      |      |      | find_key s
+known_files       | siud |      |      |      |
 last_opened       | s    |      |      |      |
+last_told         | s    |      |      |      |
+log_to_read       | s    |      |      |      | upkeep s
 mail_settings     | siud |      |      |      | jobs s
 managed           | siud |      |      |      |
 membership_roles  | siud | s    |      |      | operator s

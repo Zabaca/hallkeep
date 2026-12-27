@@ -3409,6 +3409,9 @@ async fn somebody_who_leaves_is_reported_on_before_and_after() {
         .await;
     assert_eq!(wrong.problem(), "request_wrong");
 
+    // The program has read the log from before.
+    api.fixture.database.run("DELETE FROM log_to_read").await;
+
     // A file names them, as whoever has the address.
     let text = "[groups.readers]\nmembers = [\"member@example.com\"]\n";
     let file = json!({ "file": "readers.toml", "text": text });
@@ -3428,6 +3431,11 @@ async fn somebody_who_leaves_is_reported_on_before_and_after() {
     );
     assert_eq!(would["apps"][0]["sign_ins"]["state"], "open");
     assert_eq!(would["files"], json!(["main", "readers.toml"]));
+    let person = &would["person"];
+    assert_eq!(
+        (&person["is_here"], &person["back_since"]),
+        (&json!(true), &Value::Null)
+    );
     assert_eq!(
         api.get(&member, &agent).await.good()["ended_at"],
         Value::Null
@@ -3466,14 +3474,38 @@ async fn somebody_who_leaves_is_reported_on_before_and_after() {
     assert_eq!(api.get(&after, &auditor).await.good(), left);
     assert_eq!(api.get(&before, &agent).await.problem(), "person_not_found");
 
-    // The next plan of the file is refused, and once it names them no more the report does not say so.
+    assert_eq!(left["person"]["is_here"], false);
+
+    // The next plan of the file is refused. Once one names them no more the report does not say so, also when
+    // nobody applies it.
     let refused = api.post(&plans, file, &agent).await;
     assert_eq!(refused.json()["faults"][0]["code"], "person_not_found");
-    apply(&json!({ "file": "readers.toml", "text": "[groups.readers]\nmembers = []\n" })).await;
+    let without = json!({ "file": "readers.toml", "text": "[groups.readers]\nmembers = []\n" });
+    api.post(&plans, without, &agent).await.good();
+    let later = api.get(&after, &agent).await.good();
+    assert_eq!(later["files"], json!(["main"]));
     assert_eq!(
-        api.get(&after, &agent).await.good()["files"],
-        json!(["main"])
+        (&later["files_unknown"], &later["unread"]),
+        (&json!([]), &json!([]))
     );
+    // A file that sets something, and of which no plan was seen.
+    let old = "DELETE FROM known_files WHERE file = 'main'";
+    api.fixture.database.run(old).await;
+    let later = api.get(&after, &agent).await.good();
+    assert_eq!(
+        (&later["files_unknown"], &later["unread"]),
+        (&json!(["main"]), &json!(["files"]))
+    );
+
+    // One that was not written, or that nobody wrote yet.
+    let gone = format!("{HERE}/people/{}/departure", a.ended.membership);
+    let said = api.get(&gone, &auditor).await;
+    assert_eq!(
+        (said.status, said.problem().as_str()),
+        (404, "departure_not_written")
+    );
+    let detail = said.json()["detail"].as_str().unwrap().to_owned();
+    assert!(detail.contains("before Hallkeep wrote any"), "{detail}");
 }
 
 /// An agent that ends whoever made its key ends itself, and somebody can end their own place. Both are told
@@ -3491,6 +3523,10 @@ async fn whoever_ends_themselves_is_told_before() {
     let says = async |by: &As| {
         let would = api.get(&before, by).await.good();
         assert_eq!(would["keys"][0]["id"], made["id"], "{would}");
+        assert_eq!(
+            would["stops_your_key"], would["keys"][0]["is_yours"],
+            "{would}"
+        );
         (
             would["person"]["is_you"].clone(),
             would["keys"][0]["is_yours"].clone(),
@@ -3501,7 +3537,8 @@ async fn whoever_ends_themselves_is_told_before() {
     assert_eq!(says(&agent).await, (json!(false), json!(true)));
     let other = api.admin(a).await;
     assert_eq!(says(&other).await, (json!(false), json!(false)));
-    api.delete(&person, &agent).await.good();
+    let ended = api.delete(&person, &agent).await.good();
+    assert_eq!(ended["stops_your_key"], true);
     assert_eq!(api.get(&before, &agent).await.status, 401);
 }
 

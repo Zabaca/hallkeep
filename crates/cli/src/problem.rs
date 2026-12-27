@@ -370,6 +370,9 @@ fn command_for(request: &str) -> Option<String> {
                 ),
             }
         }
+        ("GET", [asked]) if asked.starts_with("audit-log?about=") => {
+            format!("hallkeep audit --about {}", asked.split_once('=')?.1)
+        }
         ("GET", [asked]) if asked.starts_with("audit-log?kind=") => {
             format!("hallkeep audit --kind {}", asked.split_once('=')?.1)
         }

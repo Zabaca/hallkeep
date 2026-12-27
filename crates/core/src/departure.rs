@@ -21,8 +21,17 @@ pub struct Departure {
     /// What the organization called them, and the address it showed.
     pub person: Named<MembershipId>,
     pub address: String,
-    /// None as long as they are here.
+    /// None in what would end.
     pub left: Option<Left>,
+    /// Whether they belong here at this moment, and since when if they came back. Like all that is not kept
+    /// with the report, it is looked up each time.
+    #[serde(skip)]
+    pub is_here: bool,
+    #[serde(skip)]
+    pub back_since: Option<OffsetDateTime>,
+    /// Whether the key that asks goes back to them, and so stops as well.
+    #[serde(skip)]
+    pub stops_asking_key: bool,
     pub roles: BTreeSet<Role>,
     pub groups: Vec<Mention<GroupId>>,
     pub apps: Vec<AppLeft>,
@@ -30,8 +39,12 @@ pub struct Departure {
     pub keys: Vec<KeyLowered>,
     /// Open ones that they sent. They do nothing until somebody sends them again.
     pub invitations: Vec<InvitationLeft>,
-    /// Files whose last plan named them. The next one is refused.
+    /// Files whose newest plan named them. The next one is refused.
+    #[serde(skip)]
     pub files: Vec<String>,
+    /// Files that set something here and of which Hallkeep has seen no plan, so whom they name is not known.
+    #[serde(skip)]
+    pub files_unknown: Vec<String>,
     /// From when on the audit log has every sign-in.
     #[serde(with = "time::serde::rfc3339")]
     pub log_since: OffsetDateTime,
@@ -44,9 +57,10 @@ pub struct Left {
     #[serde(with = "time::serde::rfc3339")]
     pub at: OffsetDateTime,
     pub by: Maker,
-    /// Until when the report is there, as long as the log is kept for as long as now.
-    #[serde(with = "time::serde::rfc3339")]
-    pub kept_until: OffsetDateTime,
+    /// Until when the report is there, as long as the log is kept for as long as now. None when it could not
+    /// be written down, and then nobody can read it again.
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub kept_until: Option<OffsetDateTime>,
 }
 
 /// An app that they could open, or that they opened from here.
@@ -61,8 +75,9 @@ pub struct AppLeft {
     #[serde(with = "time::serde::rfc3339::option")]
     pub last_opened_at: Option<OffsetDateTime>,
     pub sign_ins: SignInsLeft,
-    /// A proxy asks Hallkeep about each request to it, so it lets them in no more at once.
-    pub has_front_check: bool,
+    /// A proxy asks Hallkeep about each request to it, so it lets them in no more at once. None when that
+    /// could not be read.
+    pub has_front_check: Option<bool>,
 }
 
 /// What became of their sign-ins to an app.
@@ -71,19 +86,19 @@ pub struct AppLeft {
 pub enum SignInsLeft {
     /// It could not be read in time.
     Unknown,
-    /// There was none.
+    /// There was none, and nothing that the app is still to be told of an earlier one.
     None,
     /// There is one, which would end.
     Open,
     /// Hallkeep ended them, and the app does not want to be told.
     Ended,
-    /// The app is being told. With what went wrong the last time.
+    /// The app is being told of this end or of an earlier one. With what went wrong the last time.
     Telling { why: Option<String> },
     Told {
         #[serde(with = "time::serde::rfc3339")]
         at: OffsetDateTime,
     },
-    /// It could not be told of one at least, and that is not tried again.
+    /// It could not be told, now or of an earlier end, and was told nothing since. That is not tried again.
     NotTold {
         #[serde(with = "time::serde::rfc3339")]
         at: OffsetDateTime,
@@ -122,6 +137,17 @@ impl Part {
     ];
 }
 
+/// What there is to say of the last time that somebody left.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reported {
+    Of(Box<Departure>),
+    NeverLeft,
+    /// Longer ago than the audit log is kept.
+    TooLongAgo,
+    /// It could not be written down when they left at this time, or they left before Hallkeep wrote any.
+    NotWritten(OffsetDateTime),
+}
+
 /// Ending a membership, and what is told of it. The report is for whoever may read the audit log, and so for
 /// everyone who can end a membership.
 pub trait Departures: Storage {
@@ -141,14 +167,13 @@ pub trait Departures: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Departure, Self::Error>> + Send;
 
-    /// The report on the last time that they left, with what has become of it since. None when they did not, or
-    /// when that is longer ago than the audit log is kept.
+    /// The report on the last time that they left, with what has become of it since.
     fn departure(
         &self,
         by: &Acting,
         id: MembershipId,
         now: OffsetDateTime,
-    ) -> impl Future<Output = Result<Option<Departure>, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<Reported, Self::Error>> + Send;
 }
 
 #[cfg(test)]
