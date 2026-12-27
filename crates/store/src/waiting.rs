@@ -68,10 +68,14 @@ const MADE_AT_ONCE: u32 = 100;
 
 /// Removes the rows that `which` finds. Two who make room at once can find the same ones in another
 /// order, and would wait for each other for ever. So nobody waits: a row that is held is being removed.
+///
+/// The ids are found once, as arrays, and each row by its id. With `IN`, Postgres goes by how many rows
+/// it counted last. If there were none then, it reads the whole table again for each row in it, and all
+/// who begin to sign in wait until it has counted anew.
 fn remove(table: &str, which: &str) -> String {
     format!(
-        "DELETE FROM {table} WHERE id IN (
-            SELECT id FROM {table} WHERE id IN ({which}) FOR UPDATE SKIP LOCKED)"
+        "DELETE FROM {table} WHERE id = ANY (ARRAY(
+            SELECT id FROM {table} WHERE id = ANY (ARRAY({which})) FOR UPDATE SKIP LOCKED))"
     )
 }
 
@@ -245,7 +249,7 @@ mod tests {
     use tokio::task::JoinSet;
 
     use super::*;
-    use crate::testing::Fixture;
+    use crate::testing::{Fixture, open};
 
     const BROWSER: [u8; 32] = [8; 32];
 
@@ -452,6 +456,67 @@ mod tests {
         assert_eq!(database.value(smaller).await, "998");
     }
 
+    /// Postgres counted the rows when there were none, and since then many came. That happens by itself
+    /// when upkeep has removed the last ones. It chooses by its count how it finds what has to go.
+    #[tokio::test]
+    async fn an_old_count_makes_nobody_wait_who_begins_to_sign_in() {
+        // Of a network that has a few, of one that has too many, and where there is no room for anyone.
+        let cases = [
+            (400, 1),
+            (WAITING_OF_A_NETWORK + 100, 2),
+            (WAITING_IN_ALL, 3),
+        ];
+        for table in ["pending_requests", "passkey_steps"] {
+            for (rows, from) in cases {
+                let mut fixture = Fixture::create().await;
+                let database = &fixture.database;
+                let (columns, values) = match table {
+                    "pending_requests" => ("continue_at, data", "'/a', '{}'"),
+                    _ => ("data", "'{}'"),
+                };
+                // One network has all, or each has as many as it may.
+                let of_each = if rows == WAITING_IN_ALL { 2_500 } else { rows };
+                let fill = format!(
+                    "INSERT INTO {table} (id, browser_hash, {columns}, expires_at, share)
+                    SELECT uuidv7(interval '-1 minute'), sha256('b'::bytea), {values},
+                        now() + interval '5 minutes', CASE WHEN n > {of_each}
+                            THEN sha256((n / {of_each})::text::bytea) ELSE $share$ END
+                    FROM generate_series(1, {rows}) n"
+                );
+                let share = tries::network(network(from));
+                let share: String = share.iter().map(|byte| format!("{byte:02x}")).collect();
+                let fill = fill.replace("$share$", &format!("decode('{share}', 'hex')"));
+                database
+                    .run(format!(
+                        "ALTER TABLE {table} SET (autovacuum_enabled = off);
+                        {fill}; DELETE FROM {table}; ANALYZE {table}; {fill}"
+                    ))
+                    .await;
+                let read = fixture.rows_read(table).await;
+                let store = &fixture.store;
+                let visitor = Visitor {
+                    from: network(from),
+                    ..visitor(BROWSER, &[])
+                };
+                if table == "pending_requests" {
+                    let request = PendingRequest {
+                        app: None,
+                        continue_at: "/oauth/continue".to_owned(),
+                        data: "{}".to_owned(),
+                    };
+                    store.keep_request(visitor, &request, now()).await.unwrap();
+                } else {
+                    let kept = store.keep_step(BROWSER, visitor.from, "{}", now());
+                    kept.await.unwrap();
+                }
+                let read = fixture.rows_read(table).await - read;
+                // Where there is no room, whoever has the most is looked for among all.
+                let most = usize::try_from(rows).unwrap() * 10;
+                assert!(read < most, "{table}, {rows} rows: read {read}");
+            }
+        }
+    }
+
     /// Someone who is signed in has places of their own, however many they begin.
     #[tokio::test]
     async fn a_person_who_is_signed_in_has_a_share_of_their_own() {
@@ -481,10 +546,7 @@ mod tests {
     #[tokio::test]
     async fn nobody_who_makes_room_waits_for_another() {
         let fixture = Fixture::create().await;
-        let copies = [
-            fixture.store.clone(),
-            Store::open(&fixture.database.url()).await.unwrap(),
-        ];
+        let copies = [fixture.store.clone(), open(&fixture.database.url()).await];
         let request = &PendingRequest {
             app: None,
             continue_at: "/oauth/continue".to_owned(),

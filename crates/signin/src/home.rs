@@ -6,9 +6,9 @@ use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
-    Decision, Home, JustShown, Missing, Next, OrganizationId, OwnMeans, PersonId, Proven,
-    RECOVERY_IS_SHOWN_FOR, Reason, Refused, Role, Session, SetUp, Show, SignedInBy, Try,
-    decide_access, decide_inside,
+    Decision, Home, JustShown, Missing, Next, OrganizationId, OwnMeans, PersonId, Proven, Reason,
+    Refused, Role, Session, SetUp, Show, SignedInBy, Try, decide_access, decide_inside,
+    recovered_lately,
 };
 use hallkeep_keys::new_reference;
 use serde::Deserialize;
@@ -131,7 +131,7 @@ pub async fn apps<S: Storage>(
     let now = OffsetDateTime::now_utc();
     // Not for someone who came through an outside login, which the recovery is none of.
     let recovered = home.recovered_at.filter(|_| session.has_own_sign_in());
-    let recovered = recovered.filter(|at| now - *at < RECOVERY_IS_SHOWN_FOR);
+    let recovered = recovered_lately(recovered, now);
     show(&AppsPage {
         frame: Frame::of(&here),
         recovered: recovered.as_ref().map(day),

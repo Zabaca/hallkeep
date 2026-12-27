@@ -1,0 +1,62 @@
+import { held, northwind, title } from "./console.ts";
+import { expect, test } from "./hallkeep.ts";
+
+test("what happened stays as the list, and one thing after another is opened from it", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(home);
+  // The thing beside has a log of its own, which comes after.
+  const happened = page.locator(".log").first();
+  const beside = page.locator("section.leaf-thing");
+  const opened = beside.getByRole("heading", { level: 1 });
+  // The last is from far down the list, which the page is scrolled to.
+  for (const [handle, name] of [
+    ["App Wiki", "Wiki"],
+    ["Group Front desk", "Front desk"],
+    ["App Grafana", "Grafana"],
+  ] as const) {
+    await happened.getByRole("button", { name: handle }).last().click();
+    await expect(opened).toHaveText(name);
+    await expect(opened).toBeInViewport();
+    await expect(happened).toBeVisible();
+    await expect(title(page).first()).toHaveText(/happened today$/);
+  }
+  // One back, and it is Home as it was.
+  await page.goBack();
+  await expect(beside).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "What happened" })).toBeVisible();
+});
+
+test("on a phone what is chosen lies over the list, with the way back", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  await page.setViewportSize({ width: 360, height: 780 });
+  await page.goto(home);
+  await page.locator(".log").getByRole("button", { name: "App Wiki" }).first().click();
+  await expect(page.locator("section.leaf-thing h1")).toHaveText("Wiki");
+  await expect(page.locator(".log").first()).toBeHidden();
+  await page.getByRole("button", { name: "Back to Home" }).click();
+  await expect(page.getByRole("heading", { name: "What happened" })).toBeVisible();
+});
+
+for (const colorScheme of ["light", "dark"] as const) {
+  for (const width of [360, 1440]) {
+    test(`Home at ${width} px in ${colorScheme}`, async ({ hallkeep, device: _, page }) => {
+      const { home } = await northwind(hallkeep, page);
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      await page.setViewportSize({ width, height: width === 360 ? 780 : 900 });
+      await page.goto(home, { waitUntil: "networkidle" });
+      await held(page, "home", `${width}-${colorScheme}`);
+      await page.locator(".log").getByRole("button", { name: "App Grafana" }).last().click();
+      await expect(page.locator("section.leaf-thing h1")).toHaveText("Grafana");
+      await page.waitForLoadState("networkidle");
+      await held(page, "home-open", `${width}-${colorScheme}`);
+    });
+  }
+}
