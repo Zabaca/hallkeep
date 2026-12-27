@@ -34,6 +34,7 @@ The lead adds a line here at each decision that changes what people meet. Each c
 | An email address takes plain letters only before the `@`, and what comes after it is shown in its plain form (`xn--...`) | Nobody can pass for a colleague by a look-alike letter; the few mailboxes with other alphabets in their name cannot be used | 13 |
 | A program that speaks MCP over HTTP says who it is by a document on its own site; there is no dynamic registration | An older one is started with `hallkeep mcp`, or given a key | 17 |
 | The log, and the report on somebody who left, keep name and address for as long as the log is kept | Nobody can have them removed sooner on request yet; 34 has it as a question | 22, 34 |
+| Right after a letter to a known address Hallkeep is busier for a moment: a trace of whether an address is known, which takes some 1,500 tries for one address on the same machine, where a few are allowed | Mended right after 12 (the worker's own beat); if it is not by the hand-over, it stands here | 12 |
 | Without a mail server, somebody who is no owner and lost everything does not come back alone | An admin invites them again | 12 |
 
 ## Done when
