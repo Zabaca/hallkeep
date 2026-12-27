@@ -12,4 +12,4 @@ pub use app::{NoApp, Unfit, app, certificate, fits, from_which};
 /// Whether an app can be told that somebody is called this.
 pub use hallkeep_saml::is_name as is_person_id;
 pub use kept::{KeptRequest, LONGEST_KEPT};
-pub use keys::{KeyError, metadata, new_key, open};
+pub use keys::{Certificates, KeyError, certificates, metadata, new_key, open};
