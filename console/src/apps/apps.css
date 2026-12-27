@@ -133,3 +133,24 @@
 .listed > .link-button {
   min-height: 3.125rem;
 }
+
+.top p {
+  overflow-wrap: anywhere;
+}
+
+/* What to send to whoever runs an app, with its button beside it. */
+.to-ask {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: start;
+  justify-content: space-between;
+}
+.to-ask > p {
+  flex: 1 1 20rem;
+  margin: 0;
+  padding-inline-start: var(--space-4);
+  border-inline-start: 2px solid var(--edge);
+  overflow-wrap: anywhere;
+}

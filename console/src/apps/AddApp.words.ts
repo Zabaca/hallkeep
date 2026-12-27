@@ -12,7 +12,7 @@ export const words = {
     no: "No, it has none",
     unsure: "I am not sure",
     unsureNote:
-      "Look in the app's settings, often under Authentication or Security, for Single sign-on, SSO, OAuth or OpenID Connect. Or search its documentation for “OpenID”. Then choose Yes or No.",
+      "Add it all the same: its page then says how to find out, and what to ask whoever runs it.",
     noNote:
       "Then the proxy in front of it, such as nginx or Caddy, asks Hallkeep who may come in. You get its configuration on the next page.",
   },
@@ -25,7 +25,6 @@ export const words = {
   noName: "Say what the app is called.",
   noAddress: "Say where the app is.",
   notChosen: "Say whether it has a setting for single sign-on.",
-  notSure: "Choose Yes or No first.",
   labels: {
     title: "What it is called",
     address: "Its address",
