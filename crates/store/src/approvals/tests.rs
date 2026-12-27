@@ -202,6 +202,10 @@ async fn everything(fixture: &Fixture) -> String {
         "roles",
         "admissions",
         "app_sessions",
+        "saml_connections",
+        "saml_addresses",
+        "saml_person_ids",
+        "saml_person_ids_before",
     ] {
         let sql = format!(
             "SELECT '{table} ' || md5(coalesce(string_agg(t::text, ',' ORDER BY t::text), '')) FROM {table} t"
@@ -1840,6 +1844,7 @@ fn where_something_led_is_told_as_it_was() {
             "oidc.redirect_addresses",
             "https://a.example.com/x https://b.example.com/y",
         ),
+        ("saml.addresses", "https://c.example.com/saml"),
         ("launch_address", "https://c.example.com/"),
         ("host", "d.example.com"),
     ];
@@ -1873,6 +1878,15 @@ fn where_something_led_is_told_as_it_was() {
         "c.example.com d.example.com old.example.com"
     );
     assert_eq!(was(AppId::new(), twice), all);
+    let answers = Event::AppChanged {
+        app: app(id),
+        changes: vec![change(
+            "saml.addresses",
+            "https://f.example.com/saml",
+            now[1].1,
+        )],
+    };
+    assert_eq!(was(id, vec![answers]), format!("{all} f.example.com"));
     let moved = Event::FrontCheckChanged {
         app: app(id),
         changes: vec![change("host", "e.example.com", "d.example.com")],

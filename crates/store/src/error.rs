@@ -84,6 +84,10 @@ pub enum Taken {
     MemberRole,
     #[error("This access has already been given.")]
     Access,
+    #[error("Another app with this id already has this address.")]
+    SamlAddress,
+    #[error("Somebody else is already called this at the app.")]
+    SamlPersonId,
 }
 
 /// The unique keys a person can run into. Any other is a fault in Hallkeep.
@@ -101,6 +105,8 @@ pub(crate) const UNIQUE: &[(&str, Taken)] = &[
     ("group_members_pkey", Taken::GroupMember),
     ("membership_roles_pkey", Taken::MemberRole),
     ("access_once_key", Taken::Access),
+    ("saml_addresses_one_app_key", Taken::SamlAddress),
+    ("saml_person_ids_one_person_key", Taken::SamlPersonId),
 ];
 
 impl Error {
@@ -118,6 +124,8 @@ impl Error {
             Self::Taken(Taken::GroupMember) => "already_in_group",
             Self::Taken(Taken::MemberRole) => "already_has_role",
             Self::Taken(Taken::Access) => "already_has_access",
+            Self::Taken(Taken::SamlAddress) => "saml_address_taken",
+            Self::Taken(Taken::SamlPersonId) => "saml_person_id_taken",
             Self::NotAllowed(why) => why.code(),
             Self::Management(_) => "refused",
             Self::Reference => "not_in_organization",
@@ -354,7 +362,7 @@ mod tests {
             .map(|(_, taken)| Error::Taken(*taken))
             .map(|e| e.code())
             .collect();
-        assert_eq!(taken.len(), 8);
+        assert_eq!(taken.len(), 10);
         let codes = [
             Error::Unavailable,
             Error::Busy,
@@ -369,7 +377,7 @@ mod tests {
             },
         ]
         .map(|error| error.code());
-        assert_eq!(taken.union(&codes.into_iter().collect()).count(), 15);
+        assert_eq!(taken.union(&codes.into_iter().collect()).count(), 17);
     }
 
     #[test]

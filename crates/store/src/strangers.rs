@@ -16,8 +16,8 @@ use std::pin::Pin;
 use hallkeep_core::{
     Accepted, AppId, Attempt, CameFrom, CodeFor, Connections, FrontChecks, Invitations, JobId,
     KeyStorage, MailedCode, MayTry, Means, NewInstallation, NewJob, NewMeans, NewPasskey,
-    NewPerson, PendingRequest, PersonId, RequestId, Sessions, SignInRefusal, SignIns, StepId,
-    Tokens, Tries, Try, Visitor, Waiting, Whose, Work,
+    NewPerson, PendingRequest, PersonId, RequestId, SamlApps, Sessions, SignInRefusal, SignIns,
+    StepId, Tokens, Tries, Try, Visitor, Waiting, Whose, Work,
 };
 use time::OffsetDateTime;
 use tokio::task::JoinSet;
@@ -67,6 +67,13 @@ const SESSION: Ask = |store, _| {
 const APP: Ask = |store, _| {
     let id = Uuid::now_v7().to_string();
     Box::pin(async move { assert_eq!(store.connected_app(&id).await, Ok(None)) })
+};
+const SAML_APP: Ask = |store, known| {
+    let id = format!("https://{}.example.com", Uuid::now_v7());
+    Box::pin(async move {
+        let found = store.saml_apps_called(known.owner, &id).await;
+        assert_eq!(found, Ok(Vec::new()));
+    })
 };
 const ORIGIN: Ask = |store, _| {
     let origin = format!("https://{}.example.com", Uuid::now_v7());
@@ -311,6 +318,8 @@ const HELD: &[(&str, Held)] = &[
     ("sessions::session", Together(&[SESSION])),
     ("oidc::connected_apps", Together(&[APP])),
     ("oidc::origins", Together(&[ORIGIN])),
+    ("saml::saml_apps", Together(&[SAML_APP])),
+    ("saml::open_by_saml", Not("someone who was let in, in turn")),
     ("oidc::codes", Together(&[CODE, CODE_OF])),
     ("oidc::take_code", Together(&[CODE])),
     ("oidc::issue_code", Not("someone who was let in, in turn")),

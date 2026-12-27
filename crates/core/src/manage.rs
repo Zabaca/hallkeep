@@ -14,7 +14,7 @@ use crate::{
     AccessId, Acting, AgentId, AppId, ApprovalFailure, AskingFailure, Change, Entry, EntryFilter,
     EntryId, ExplainFailure, FrontCheckFailure, GroupId, InvitationFailure, KeyId, MailFailure,
     MembershipId, Method, Named, NewGroup, NotAllowed, OrganizationFailure, OrganizationId,
-    PlanFailure, Role, RoleId, SamlKeyFailure, Session, Storage,
+    PlanFailure, Role, RoleId, SamlFailure, SamlKeyFailure, Session, Storage,
 };
 
 /// How something is pointed at: by its id, or by the short name it has in its organization.
@@ -259,7 +259,7 @@ impl App {
 pub(crate) struct Setter<'a>(pub &'a mut Vec<Change>);
 
 impl Setter<'_> {
-    fn set<T: PartialEq + Clone>(
+    pub fn set<T: PartialEq + Clone>(
         &mut self,
         field: &str,
         now: &mut T,
@@ -535,6 +535,7 @@ pub enum Failure {
     Explain(ExplainFailure),
     Asking(AskingFailure),
     SamlKey(SamlKeyFailure),
+    Saml(SamlFailure),
 }
 
 /// What the API needs of the database.

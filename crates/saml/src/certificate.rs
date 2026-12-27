@@ -31,6 +31,16 @@ impl Certificate {
         self.0.as_der()
     }
 
+    /// SHA-256 over that form, by which people tell one from another.
+    pub fn fingerprint(&self) -> [u8; 32] {
+        let mut fingerprint = [0; 32];
+        let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, self.der());
+        for (at, byte) in fingerprint.iter_mut().zip(digest.as_ref()) {
+            *at = *byte;
+        }
+        fingerprint
+    }
+
     /// The form that the settings of most apps ask for.
     pub fn pem(&self) -> Result<String, Refusal> {
         library::pem(&self.0)

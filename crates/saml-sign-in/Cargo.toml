@@ -11,6 +11,8 @@ publish.workspace = true
 hallkeep-core.workspace = true
 hallkeep-keys.workspace = true
 hallkeep-saml.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 time.workspace = true
 
