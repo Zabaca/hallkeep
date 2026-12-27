@@ -27,5 +27,6 @@ export const words = {
     role_above_own: "Ask an owner to do it.",
     too_many_invitations: "End some invitations that nobody will use, then try again.",
     too_many_letters: "Wait a day, or make links and pass them on yourself.",
+    departure_not_written: "The audit log has what they were given and which apps they opened.",
   },
 } as const;

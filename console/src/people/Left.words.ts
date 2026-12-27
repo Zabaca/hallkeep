@@ -1,3 +1,5 @@
+import { words as shared } from "./shared.words.ts";
+
 /** What could not be read, by the API's word for the part. */
 const parts: Record<string, string> = {
   apps_opened: "which apps they signed in to",
@@ -8,6 +10,18 @@ const parts: Record<string, string> = {
   files: "which files name them",
 };
 
+/** What could not be read, in one sentence. Files that nobody knows about are told by their names. */
+export const unreadOf = (report: {
+  unread: readonly string[];
+  files_unknown: readonly string[];
+}) => {
+  const said = report.unread
+    .filter((part) => part !== "files" || report.files_unknown.length === 0)
+    .map((part) => parts[part] ?? "a part of this");
+  if (said.length === 0) return undefined;
+  return `Hallkeep could not read ${shared.list(said)} in time, so there may be more.`;
+};
+
 export const words = {
   out: (name: string) => `${name} is out`,
   noMore: (organization: string) =>
@@ -15,10 +29,15 @@ export const words = {
   ended: (when: string, by: string | undefined) =>
     by === undefined ? `Ended ${when}.` : `Ended ${when} by ${by}.`,
   you: "you",
+  youOut: (organization: string) => `You are out of ${organization}.`,
   operator: "whoever runs Hallkeep",
-  parts,
-  part: "a part of this",
-  unread: (what: string) => `Hallkeep could not read ${what} in time, so there may be more.`,
+  /** Where the headline would say what is true of whoever is gone, of someone who is back. */
+  back: (since: string | undefined) =>
+    `They are here again${since === undefined ? "" : `, since ${since}`}. What follows is about the time before.`,
+  closed:
+    "What is left to do by hand is in a report that only someone who may read the audit log here can open. Ask an admin for it.",
+  only: "Hallkeep could not write this report down. This page has the only copy, as things stood at that moment, and only until you close the tab. Copy it now and keep it.",
+  copy: "the report",
   hand: {
     title: "Left to do by hand",
     signed: (when: string) => `They last signed in ${when}.`,
@@ -40,6 +59,9 @@ export const words = {
       `The invitation they sent to ${address} does not work until somebody sends it again.`,
     file: (file: string) =>
       `${file} still names them: its next plan is refused as a whole until they are taken out of it.`,
+    planned: (file: string, when: string) =>
+      `A text of ${file} that was planned ${when} names them and was not applied. Take them out before it is.`,
+    unknownFile: (file: string) => `Hallkeep does not know who is named in ${file}. Look in it.`,
     see: "Open the invitation",
   },
   notice: {

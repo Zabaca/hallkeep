@@ -7,14 +7,15 @@ import { Lines } from "../app/Lines.tsx";
 import { Handle, Section } from "../app/Page.tsx";
 import { useOpen } from "../frame/use-open.ts";
 import { Button } from "../kit/Button.tsx";
+import { CopyButton } from "../kit/CopyButton.tsx";
 import { Loaded } from "../kit/Loaded.tsx";
 import { Name } from "../kit/Name.tsx";
 import "../kit/Waiting.css";
 import { byName } from "../lib/by-name.ts";
 import { clockTime, dayName } from "../lib/time.ts";
-import { agentsOf, type Departure, type LeftApp, useDeparture } from "./departure.ts";
-import { words } from "./Left.words.ts";
-import { moment } from "./moment.ts";
+import { agentsOf, type Departure, type LeftApp, onlyOf, useDeparture } from "./departure.ts";
+import { unreadOf, words } from "./Left.words.ts";
+import { until as afterUntil, moment } from "./moment.ts";
 import { words as shared } from "./shared.words.ts";
 import "./people.css";
 
@@ -41,6 +42,54 @@ const useNowAndAt = (moment: number): number => {
  */
 export const Left = ({ person }: { person: Person }) => {
   const organization = useOrganization();
+  const only = onlyOf(organization, person.id, person.ended_at);
+  const headline = <p className="told-large">{words.noMore(organization.title)}</p>;
+  return (
+    <>
+      {only !== undefined ? (
+        <OnlyReport report={only} />
+      ) : organization.may("read_audit_log") ? (
+        <Written person={person} />
+      ) : (
+        <>
+          {headline}
+          <p>{words.closed}</p>
+        </>
+      )}
+      <Back person={person} />
+    </>
+  );
+};
+
+/** What the end answered, which was written nowhere. */
+export const OnlyReport = ({ report, self = false }: { report: Departure; self?: boolean }) => {
+  const organization = useOrganization();
+  const top = useRef<HTMLDivElement>(null);
+  // It takes the place of the question, and of the button that had the focus.
+  useEffect(() => {
+    if (self) top.current?.focus();
+  }, [self]);
+  return (
+    <div className="stack" ref={top} tabIndex={-1}>
+      <p className="told-large">
+        {self ? words.youOut(organization.title) : words.noMore(organization.title)}
+      </p>
+      <div className="waiting ask">
+        <p>
+          <b>{words.only}</b>
+        </p>
+        <div>
+          <CopyButton text={JSON.stringify(report, null, 2)} what={words.copy} />
+        </div>
+      </div>
+      <Report report={report} />
+    </div>
+  );
+};
+
+/** The report as it can be read for as long as the log is kept. */
+const Written = ({ person }: { person: Person }) => {
+  const organization = useOrganization();
   const departure = useDeparture(person.id, false);
   const telling =
     departure.load.state === "ready" &&
@@ -60,13 +109,18 @@ export const Left = ({ person }: { person: Person }) => {
     return () => clearInterval(timer);
   }, [telling, fresh]);
 
+  const back = departure.load.state === "ready" ? departure.load.value.person : undefined;
+
   return (
     <>
-      <p className="told-large">{words.noMore(organization.title)}</p>
+      <p className="told-large">
+        {back?.is_here === true
+          ? words.back(back.back_since === null ? undefined : moment(back.back_since))
+          : words.noMore(organization.title)}
+      </p>
       <Loaded of={departure.load} what={words.hand.title}>
         {(report) => <Report report={report} />}
       </Loaded>
-      <Back person={person} />
     </>
   );
 };
@@ -78,7 +132,7 @@ const Report = ({ report }: { report: Departure }) => {
   const now = useNowAndAt(until);
   const apps = byName(report.apps, (app) => app.title);
   // Without that part nobody can say who did not sign in.
-  const blind = report.unread.includes("apps_opened");
+  const blind = report.unread.includes("apps_opened") || report.log_since === null;
   // Nor, without it or what they could open, that there is no app at all.
   const partly = blind || report.unread.includes("access");
   const isUsed = (app: LeftApp) =>
@@ -89,7 +143,10 @@ const Report = ({ report }: { report: Departure }) => {
   const used = apps.filter(isUsed);
   const unused = apps.filter((app) => !isUsed(app));
   const agents = agentsOf(report);
-  const since = dayName(new Date(report.log_since), new Date());
+  // Null only when the log could not be read at all, and then no app is said to be unused.
+  const since = report.log_since === null ? "" : afterUntil(report.log_since);
+  const unread = unreadOf(report);
+  const files = report.files.length + report.files_unknown.length;
   const { by, at } = report;
   const who =
     by === null
@@ -104,13 +161,9 @@ const Report = ({ report }: { report: Departure }) => {
     <>
       <div className="stack-tight">
         {at !== null && <p className="soft">{words.ended(moment(at), who)}</p>}
-        {report.unread.length > 0 && (
+        {unread !== undefined && (
           <p>
-            <b>
-              {words.unread(
-                shared.list(report.unread.map((part) => words.parts[part] ?? words.part)),
-              )}
-            </b>
+            <b>{unread}</b>
           </p>
         )}
       </div>
@@ -157,7 +210,7 @@ const Report = ({ report }: { report: Departure }) => {
             </Lines>
           </details>
         )}
-        {(agents.length > 0 || report.invitations.length > 0 || report.files.length > 0) && (
+        {(agents.length > 0 || report.invitations.length > 0 || files > 0) && (
           <Lines label={words.hand.title}>
             {agents.length > 0 && (
               <li className="outcome">
@@ -176,9 +229,18 @@ const Report = ({ report }: { report: Departure }) => {
                 </button>
               </li>
             ))}
-            {report.files.map((file) => (
+            {report.files.map(({ file, in_effect, planned_at }) => (
               <li key={file} className="outcome">
-                <p>{words.hand.file(file)}</p>
+                <p>
+                  {in_effect || planned_at === null
+                    ? words.hand.file(file)
+                    : words.hand.planned(file, moment(planned_at))}
+                </p>
+              </li>
+            ))}
+            {report.files_unknown.map((file) => (
+              <li key={`unknown ${file}`} className="outcome">
+                <p>{words.hand.unknownFile(file)}</p>
               </li>
             ))}
           </Lines>

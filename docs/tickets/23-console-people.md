@@ -32,11 +32,11 @@ Browser tests for each path, at 360 px too. Someone made to leave loses an app t
 - *Adding:* one form for as many addresses as are pasted, with or without names, and groups. Name, role and "I will pass the link on myself" are under Advanced. Names are read as a mail program or a spreadsheet gives them. A long list is sent whole and says how far it is. It ends in "a letter is on its way" with a button for a link instead, or in a link that is shown once. What went through many times over is one line; what did not is a list with the reason beside each, and can be tried again with the same names, groups and role.
 - *Invited, here and left* are three pages. The invited one: letter or link, until when, a new link, send again, end it. Who is here: what they can open and through what, groups, signing in, a recovery, the log, and at the end, leaving. Advanced has name, address, role and the outside id.
 - *Leaving* (also found by typing "Jonas is leaving"): one line says how much ends, what is left for you, the question. Whoever leaves themselves is spoken to, and what is left is "left for somebody else".
-- *The report and the question before it* show what Hallkeep writes of somebody who leaves (ticket `leaving`), and read nothing from the log: "Lena Ortiz is out", when and by whom; what could not be read; one row for each app they signed in to, with what to do and how it was told; the apps they never used folded into one line; keys that stop, invitations they sent, files that still name them; until when the report can be opened.
+- *The report and the question before it* show what Hallkeep writes of somebody who leaves (ticket `leaving`), and read nothing from the log: "Lena Ortiz is out", when and by whom; what could not be read; one row for each app they signed in to, with what to do and how it was told; the apps they never used folded into one line; keys that stop, invitations they sent, files that still name them; until when the report can be opened. It says who is back and since when, and names files by what they are: in effect, only planned, or unknown.
+- *A report that could not be written down* exists only in the answer to the end itself. The page shows that answer, says that it is the only copy and gives a button to copy it; the tab keeps it, over a load of the page too, until the tab is closed. Whoever left themselves stays on the page with it until they go on.
+- *Who may not read the audit log* is told that the report takes that right, on the page of the person who left.
 
 - *A recovery under way* stands on the person: since when, by whom, until when its link works, and "Stop it". Nothing says whether a letter went out, whether the link was used, or whether somebody else is awaited: the API does not tell. A person\x27s page says to everybody alike that some apps let nobody in whose address was never shown to be theirs, and where that is done.
-
-**Waits for `leaving`.** The program does not answer `GET /people/{person}/departure` yet, so this must not be on main before it does. The browser tests answer it with a made-up report of the settled shape (`tests/browser/console-people-departure.ts`), and `console/src/people/departure.ts` writes that shape down until `schema.ts` has it. When it is there: take the types from the schema, delete the made-up one, and run the walk against the program.
 
 - *Groups:* members with their address, what it opens, who is invited into it, the file that manages it, names and outside id under Advanced. Removing one names who loses what.
 
@@ -51,6 +51,7 @@ Browser tests for each path, at 360 px too. Someone made to leave loses an app t
 - How someone signs in, beyond what the log says of the last app they opened.
 - A list of the sessions of a person.
 - Accounts inside apps, until provisioning (34). The report says that Hallkeep cannot see them.
+- A report that could not be written, in another tab or browser: there is none to read. The page says so and points to the audit log.
 
 A changed address sends no letter. The spec said that one does; it is corrected above.
 
@@ -68,4 +69,5 @@ A changed address sends no letter. The spec said that one does; it is corrected 
 
 - Chromium only, and no screen reader was tried.
 - Beside an open thing Home shows its title and jobs and not its list of what happened, which is how ticket 21 built it.
-- The walk has not run against a report that the program wrote.
+- What the program says when it could not read something, or could not tell an app, is hard to bring about in a browser: those tests take the program's answer and change it (`tests/browser/console-people-departure.ts`). The walk, the files and a report that could not be written are the program's own.
+- Somebody who left themselves and looks at the window again is told that they are no longer signed in. "Look at this page first" keeps the only copy on the screen; signing in does not bring it back.
