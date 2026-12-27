@@ -620,11 +620,14 @@ mod tests {
     use hallkeep_core::{
         AskedState, Decision, GrantFilter, GroupId, Management, NotAllowed, Role, decide_access,
     };
+    use sqlx::Executor;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use time::Duration;
+    use tokio::time::sleep;
 
     use super::*;
     use crate::manage::tests::{agent, inside, key_by};
-    use crate::testing::{Fixture, Member, Side};
+    use crate::testing::{Fixture, Member, Side, end_membership, patient};
 
     fn now() -> OffsetDateTime {
         OffsetDateTime::now_utc()
@@ -719,7 +722,7 @@ mod tests {
         fixture.database.value(sql).await
     }
 
-    /// Refusal R73: whoever is turned away learns the same whatever the reason was. Only one of these can
+    /// Refusal R33: whoever is turned away learns the same whatever the reason was. Only one of these can
     /// be let in by an admin, and what is kept for them, what is queued and what they see is the same.
     #[tokio::test]
     async fn asking_leaves_the_same_whatever_the_reason_was() {
@@ -868,13 +871,13 @@ mod tests {
         database.run(again).await;
         pass_on(&fixture, start).await;
         assert_eq!(waiting(&fixture, a).await, []);
-        let again_from = Some(start + Duration::days(7));
+        let again_from = start + Duration::days(7);
         let refused = state(&fixture, &a.member).await.unwrap();
         // Postgres keeps microseconds.
         let AskedState::No { again_from: found } = refused.0 else {
             panic!("{refused:?}");
         };
-        let apart = found.unwrap() - again_from.unwrap();
+        let apart = found.unwrap() - again_from;
         assert!(apart.abs() < Duration::MILLISECOND);
         assert_eq!(refused.1.as_deref(), Some("The office does that."));
         // Not before the week is over.
@@ -1203,6 +1206,81 @@ mod tests {
         } else {
             assert_eq!((yes, grants), (gone, 0));
             assert!(no.is_ok());
+        }
+    }
+
+    /// While their asking is on its way to the admins, they leave, get in, or the app goes. Whichever comes
+    /// first, nobody waits afterwards who has left, has access already, or asks for what is gone.
+    #[tokio::test]
+    async fn what_happens_while_it_is_passed_on_leaves_nobody_waiting() {
+        for what in [
+            "they leave",
+            "to them",
+            "to their group",
+            "removed",
+            "asked again",
+        ] {
+            let fixture = Fixture::create().await;
+            let store = &patient(&fixture.store);
+            let a = &fixture.a;
+            // The app of the fixture, which can be removed as it stands, and which nobody has now.
+            let nobody = "DELETE FROM asked_access; DELETE FROM access_requests; DELETE FROM jobs;
+                DELETE FROM access";
+            fixture.database.run(nobody).await;
+            let app = a.app;
+            let by = Acting::operator(a.organization);
+            let (app_ref, member) = (Ref::Id(app), a.member.membership);
+            ask(&fixture, &a.member, app, now()).await;
+            let asked = store.asked_for(a.member.person).await.unwrap().remove(0);
+            // It has looked at what they have, and stops where it writes, until the other one is done or has
+            // waited for a while.
+            let mut held = fixture.database.superuser().await;
+            let stops = "CREATE FUNCTION stops() RETURNS trigger LANGUAGE plpgsql AS
+                    'BEGIN PERFORM pg_catalog.pg_advisory_xact_lock(25); RETURN NEW; END';
+                CREATE TRIGGER stops BEFORE INSERT ON hallkeep.access_requests
+                    FOR EACH ROW EXECUTE FUNCTION stops();
+                SELECT pg_catalog.pg_advisory_lock(25)";
+            held.execute(stops).await.unwrap();
+            let done = AtomicBool::new(false);
+            let passes = store.pass_on_asking(a.member.person, asked.id, now());
+            let change = async {
+                fixture.database.until_waiting(1, || false).await;
+                match what {
+                    "they leave" => end_membership(store, &by, member).await.unwrap(),
+                    "to them" | "to their group" => {
+                        let to = if what == "to them" {
+                            Holder::Person(member)
+                        } else {
+                            Holder::Group(Ref::Id(a.group))
+                        };
+                        let given = store.grant(&by, &app_ref, &to, None, None, now());
+                        drop(given.await.unwrap());
+                    }
+                    "removed" => drop(store.remove_app(&by, &app_ref, None).await.unwrap()),
+                    _ => ask(&fixture, &a.member, app, now()).await,
+                }
+                done.store(true, Ordering::Relaxed);
+            };
+            let lets_go = async {
+                fixture.database.until_waiting(1, || false).await;
+                // Long enough for a change that waits for nothing.
+                for _ in 0..50 {
+                    if done.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    sleep(std::time::Duration::from_millis(20)).await;
+                }
+                held.execute("SELECT pg_catalog.pg_advisory_unlock(25)")
+                    .await
+                    .unwrap();
+            };
+            let (passed, (), ()) = tokio::join!(passes, change, lets_go);
+            passed.unwrap();
+            let left = waiting(&fixture, a).await.len();
+            assert_eq!(left, usize::from(what == "asked again"), "{what}");
+            let rows = "SELECT count(*) FROM access_requests";
+            let rows = fixture.database.value(rows).await;
+            assert_eq!(rows, left.to_string(), "{what}");
         }
     }
 
