@@ -1,7 +1,8 @@
-//! What Hallkeep asks of apps by itself, without anybody's browser, and which addresses it may ask
-//! at all. The mail servers that organizations name are reached through here too.
+//! What Hallkeep asks of apps by itself, without anybody's browser, and of the program of an agent that
+//! wants to be let in, and which addresses it may ask at all. The mail servers that organizations name
+//! are reached through here too.
 //!
-//! An admin of an organization writes these addresses, and Hallkeep often stands in a network where it
+//! An admin of an organization or such a program writes these addresses, and Hallkeep often stands in a network where it
 //! reaches more than they do. So it asks only public addresses, and others only where the operator
 //! allows it. What counts is the address that is connected to: a name is looked up once, by
 //! [`Resolver`], and what is not allowed is left out before anything is connected. A redirect is
@@ -22,7 +23,10 @@ use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
 use clap::Args;
+use hallkeep_mcp::ReadsAddresses;
+use http_body_util::BodyExt;
 use hyper::client::conn::http1;
+use hyper::http::request::Builder;
 use hyper::{Request, StatusCode, Uri, header};
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::client::legacy::connect::dns::Name;
@@ -59,6 +63,14 @@ pub struct OutgoingSettings {
     /// A file with that in it.
     #[arg(long, env = "HALLKEEP_OUTGOING_NETWORKS_FILE", value_name = "FILE")]
     outgoing_networks_file: Option<PathBuf>,
+    /// The networks that are not public from which programs may be let in as agents. Whoever is signed
+    /// in and follows a link has Hallkeep ask an address in there what the program is, so name only
+    /// where such programs are. Without it, it asks only public addresses.
+    #[arg(long, env = "HALLKEEP_PROGRAM_NETWORKS", value_name = "NETWORKS")]
+    program_networks: Option<String>,
+    /// A file with that in it.
+    #[arg(long, env = "HALLKEEP_PROGRAM_NETWORKS_FILE", value_name = "FILE")]
+    program_networks_file: Option<PathBuf>,
 }
 
 impl OutgoingSettings {
@@ -66,29 +78,48 @@ impl OutgoingSettings {
         Self {
             outgoing_networks: Some(networks.to_owned()),
             outgoing_networks_file: None,
+            program_networks: None,
+            program_networks_file: None,
         }
     }
 
     pub fn read(&self, faults: &mut Faults) -> Option<Outgoing> {
-        let setting = Setting {
-            name: "The networks that Hallkeep may reach apps in",
-            variable: "HALLKEEP_OUTGOING_NETWORKS",
-            example: "",
-            given: self.outgoing_networks.as_deref(),
-            file: self.outgoing_networks_file.as_deref(),
-        };
-        let text = match setting.read() {
-            Ok(text) => text,
-            Err(fault) => {
-                faults.add(fault);
-                return None;
+        let mut read = |setting: Setting<'_>, code| {
+            let variable = setting.variable;
+            let text = match setting.read() {
+                Ok(text) => text,
+                Err(fault) => {
+                    faults.add(fault);
+                    return None;
+                }
+            };
+            let read = networks(text.as_ref().map_or("", |text| text.as_str()));
+            if read.is_none() {
+                faults.add(format!("{variable} cannot be used. Give networks such as 10.20.0.0/16 or fd00::/8, or single addresses, with commas between them. [{code}]"));
             }
+            read
         };
-        let Some(allowed) = networks(text.as_ref().map_or("", |text| text.as_str())) else {
-            faults.add("HALLKEEP_OUTGOING_NETWORKS cannot be used. Give networks such as 10.20.0.0/16 or fd00::/8, or single addresses, with commas between them. [outgoing_networks_wrong]".to_owned());
-            return None;
-        };
-        match Outgoing::new(allowed) {
+        let allowed = read(
+            Setting {
+                name: "The networks that Hallkeep may reach apps in",
+                variable: "HALLKEEP_OUTGOING_NETWORKS",
+                example: "",
+                given: self.outgoing_networks.as_deref(),
+                file: self.outgoing_networks_file.as_deref(),
+            },
+            "outgoing_networks_wrong",
+        );
+        let programs = read(
+            Setting {
+                name: "The networks that programs may be let in from",
+                variable: "HALLKEEP_PROGRAM_NETWORKS",
+                example: "",
+                given: self.program_networks.as_deref(),
+                file: self.program_networks_file.as_deref(),
+            },
+            "program_networks_wrong",
+        );
+        match Outgoing::new(allowed?, programs?) {
             Ok(outgoing) => Some(outgoing),
             Err(error) => {
                 faults.add(format!(
@@ -305,6 +336,8 @@ pub struct Outgoing {
     tls: TlsConnector,
     tls_for_letters: TlsConnector,
     allowed: Allowed,
+    /// The same for programs that want to be let in.
+    programs: Allowed,
 }
 
 /// Keeps nothing of a connection that would make the next one quicker. Whoever has a letter sent to
@@ -315,8 +348,8 @@ pub fn remembering_nothing(mut tls: ClientConfig) -> TlsConnector {
 }
 
 impl Outgoing {
-    fn new(allowed: Vec<IpNet>) -> Result<Self, rustls::Error> {
-        let allowed = Allowed(allowed.into());
+    fn new(allowed: Vec<IpNet>, programs: Vec<IpNet>) -> Result<Self, rustls::Error> {
+        let (allowed, programs) = (Allowed(allowed.into()), Allowed(programs.into()));
         let connector = connector(&allowed);
         let provider = Arc::new(aws_lc_rs::default_provider());
         let tls = ClientConfig::builder_with_provider(provider)
@@ -328,19 +361,23 @@ impl Outgoing {
             tls_for_letters: remembering_nothing(tls.clone()),
             tls: TlsConnector::from(Arc::new(tls)),
             allowed,
+            programs,
         })
     }
 
     /// The same to any address there is, for what the operator names and nobody else.
     pub fn to_anywhere(&self) -> Self {
         let all = [IpNet::from(v4([0; 4], 0)), IpNet::from(v6([0; 2], 0))];
-        let allowed = Allowed(all.into());
-        let connector = connector(&allowed);
+        self.within(Allowed(all.into()))
+    }
+
+    fn within(&self, allowed: Allowed) -> Self {
         Self {
-            connector,
+            connector: connector(&allowed),
             tls: self.tls.clone(),
             tls_for_letters: self.tls_for_letters.clone(),
             allowed,
+            programs: self.programs.clone(),
         }
     }
 
@@ -372,6 +409,24 @@ impl Outgoing {
 
     /// Sends a form to an app, which has to answer that it took it. What else it answers is not read.
     pub async fn send_form(&self, address: &str, form: String) -> Result<(), NotTaken> {
+        let kind = "application/x-www-form-urlencoded";
+        let request = Request::post("/").header(header::CONTENT_TYPE, kind);
+        let (status, _) = self.ask(address, request, form, 0).await?;
+        match status {
+            StatusCode::OK | StatusCode::NO_CONTENT => Ok(()),
+            status if status.is_redirection() => Err(NotTaken::Redirect(status)),
+            status => Err(NotTaken::Refused(status)),
+        }
+    }
+
+    /// Sends to an address, and reads as much as `reads` of the answer.
+    async fn ask(
+        &self,
+        address: &str,
+        request: Builder,
+        body: String,
+        reads: usize,
+    ) -> Result<(StatusCode, Vec<u8>), NotTaken> {
         let address = Url::parse(address).map_err(|_| NotTaken::Address)?;
         let is_https = match address.scheme() {
             "https" => true,
@@ -385,30 +440,74 @@ impl Outgoing {
             None => to.to_string(),
         };
         let query = address.query().map(|query| format!("?{query}"));
-        let request = Request::post(format!("{}{}", address.path(), query.unwrap_or_default()))
+        let request = request
+            .uri(format!("{}{}", address.path(), query.unwrap_or_default()))
             .header(header::HOST, host)
             .header(header::USER_AGENT, "Hallkeep")
-            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-            .body(form)
+            .body(body)
             .map_err(|_| NotTaken::Address)?;
 
         let asked = async {
             let stream = self.connect(&to, port).await?;
             if !is_https {
-                return ask(stream, request).await;
+                return ask(stream, request, reads).await;
             }
             let name = tls_name(&to).ok_or(NotTaken::Address)?;
             let stream = self.tls.connect(name, stream).await;
-            ask(stream.map_err(|error| why(&error))?, request).await
+            ask(stream.map_err(|error| why(&error))?, request, reads).await
         };
-        match timeout(LASTS, asked)
-            .await
-            .map_err(|_| NotTaken::TooSlow)??
-        {
-            StatusCode::OK | StatusCode::NO_CONTENT => Ok(()),
-            status if status.is_redirection() => Err(NotTaken::Redirect(status)),
-            status => Err(NotTaken::Refused(status)),
+        timeout(LASTS, asked).await.map_err(|_| NotTaken::TooSlow)?
+    }
+}
+
+/// The longest document that a program has about itself. Those there are have less than 2 KiB.
+const LONGEST_DOCUMENT: usize = 32 * 1024;
+
+impl ReadsAddresses for Outgoing {
+    async fn read(&self, address: &str) -> Result<Vec<u8>, String> {
+        let request = Request::get("/").header(header::ACCEPT, "application/json");
+        // Over plain http anybody on the way could answer for the program. So that is for the networks that
+        // the operator named, and not for what is public.
+        let is_named = |address: &Url| {
+            let number = match address.host()? {
+                Host::Ipv4(four) => IpAddr::from(four),
+                Host::Ipv6(six) => IpAddr::from(six),
+                Host::Domain(_) => return None,
+            };
+            let named = self.programs.0.iter();
+            named
+                .into_iter()
+                .any(|network| network.contains(&meant(number)))
+                .then_some(())
+        };
+        let is_safe = Url::parse(address)
+            .is_ok_and(|address| address.scheme() == "https" || is_named(&address).is_some());
+        if !is_safe {
+            return Err("Its address does not begin with https. Only in a network that whoever runs Hallkeep names with HALLKEEP_PROGRAM_NETWORKS it can be without.".to_owned());
         }
+        // Whoever follows a link brings this about, so it goes nowhere on the word of another setting.
+        let there = self.within(self.programs.clone());
+        // One byte more, to see that there is more.
+        let answer = there.ask(address, request, String::new(), LONGEST_DOCUMENT + 1);
+        let (status, document) = answer.await.map_err(|error| {
+            match error {
+                NotTaken::Address => "Its address is none that Hallkeep can use.",
+                NotTaken::NotPublic => "Its address leads into a network that is not public. If the program belongs there, whoever runs Hallkeep can allow that network with HALLKEEP_PROGRAM_NETWORKS.",
+                NotTaken::TooSlow => "It did not answer in time.",
+                NotTaken::TooMuch => "It sent more than Hallkeep reads.",
+                _ => "It could not be reached, or its certificate is none that Hallkeep's machine trusts.",
+            }
+            .to_owned()
+        })?;
+        if status != StatusCode::OK {
+            // What it said is for whoever runs Hallkeep: the page is read by whoever made the link.
+            tracing::info!("a program that wants to be let in answered with {status} at {address}");
+            return Err("What stands there is nothing that Hallkeep can read.".to_owned());
+        }
+        if document.len() > LONGEST_DOCUMENT {
+            return Err("It sent more than Hallkeep reads.".to_owned());
+        }
+        Ok(document)
     }
 }
 
@@ -428,24 +527,36 @@ pub fn tls_name(host: &Host) -> Option<ServerName<'static>> {
     }
 }
 
-/// Sends the request, and leaves when the answer has begun.
+/// Sends the request, and leaves when so much of the answer was read.
 async fn ask(
     stream: impl AsyncRead + AsyncWrite + Send + Unpin + 'static,
     request: Request<String>,
-) -> Result<StatusCode, NotTaken> {
+    reads: usize,
+) -> Result<(StatusCode, Vec<u8>), NotTaken> {
+    let (mut sender, connection) = http1::handshake(TokioIo::new(stream))
+        .await
+        .map_err(|error| why(&error))?;
     let asked = async {
-        let (mut sender, connection) = http1::handshake(TokioIo::new(stream)).await?;
-        let mut answer = pin!(sender.send_request(request));
-        tokio::select! {
-            answer = &mut answer => answer,
-            ended = connection => match ended {
-                Ok(()) => answer.await,
-                Err(error) => Err(error),
-            },
+        let mut answer = sender.send_request(request).await?;
+        let mut body = Vec::new();
+        while body.len() < reads
+            && let Some(part) = answer.frame().await
+        {
+            if let Ok(data) = part?.into_data() {
+                body.extend_from_slice(data.get(..reads - body.len()).unwrap_or(&data));
+            }
         }
+        Ok::<_, hyper::Error>((answer.status(), body))
     };
-    let answer = asked.await.map_err(|error| why(&error))?;
-    Ok(answer.status())
+    let mut asked = pin!(asked);
+    let answer = tokio::select! {
+        answer = &mut asked => answer,
+        ended = connection => match ended {
+            Ok(()) => asked.await,
+            Err(error) => Err(error),
+        },
+    };
+    answer.map_err(|error| why(&error))
 }
 
 pub fn why(error: &(dyn Error + 'static)) -> NotTaken {
@@ -468,6 +579,13 @@ pub fn why(error: &(dyn Error + 'static)) -> NotTaken {
     NotTaken::NotReached
 }
 
+/// One that reaches these networks beside all that is public.
+#[cfg(test)]
+pub fn outgoing(allowed: &str) -> Outgoing {
+    let allowed = networks(allowed).unwrap();
+    Outgoing::new(allowed.clone(), allowed).unwrap()
+}
+
 #[cfg(test)]
 mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -475,8 +593,16 @@ mod tests {
 
     use super::*;
 
-    fn outgoing(allowed: &str) -> Outgoing {
-        Outgoing::new(networks(allowed).unwrap()).unwrap()
+    /// Refusal R7, for the address by which a program says who it is.
+    #[tokio::test]
+    async fn no_document_is_read_inside_the_network() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        for host in ["127.0.0.1", "localhost", "[::ffff:127.0.0.1]"] {
+            let address = format!("https://{host}:{port}/client.json");
+            let why = outgoing("").read(&address).await.unwrap_err();
+            assert!(why.contains("not public"), "{host}: {why}");
+        }
     }
 
     /// Refusal R7.
@@ -768,5 +894,21 @@ mod tests {
         drop(listener);
         let sent = outgoing.send_form(&address, "token=abc".to_owned()).await;
         assert_eq!(sent, Err(NotTaken::NotReached));
+    }
+
+    /// Refusal: a program known by an address over plain http, but in a network that is named for that.
+    #[tokio::test]
+    async fn a_program_is_asked_over_https_or_in_a_named_network() {
+        for (address, named) in [
+            ("http://203.0.114.9/client.json", ""),
+            ("http://203.0.114.9/client.json", "10.0.0.0/8"),
+            ("http://agent.example.com/client.json", "10.0.0.0/8"),
+        ] {
+            let why = outgoing(named).read(address).await.unwrap_err();
+            assert!(
+                why.contains("does not begin with https"),
+                "{address}: {why}"
+            );
+        }
     }
 }

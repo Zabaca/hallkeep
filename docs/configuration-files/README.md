@@ -95,6 +95,8 @@ To move something from one file to another, take it out of the first, plan that 
 
 Whoever changes something by hand that a file sets is told so. The file's next plan changes back what the file says otherwise. What was added by hand to a list in the file, such as someone in a group, is listed and stays, until a plan with `--allow-remove` takes it away. The same goes for whoever joins by an invitation that gives a group or a role: name them in the file once they are here. So a plan of an unchanged file, once a day, shows what was changed beside it. When somebody leaves, Hallkeep says which files name them, by the plan of each that was applied last. So a plan that changes nothing and names other people than that one can be applied too, and `hallkeep plan` says so. `hallkeep app show` and `hallkeep group show` say which file sets one.
 
+**A change for once.** What is written like a file and is none can be sent to the API with `"once": true` in the place of the name, and [an AI model](../mcp/README.md) does that. No file sets anything because of it, so a later change by hand stays. What a file sets it cannot change, since the next plan of that file would change it back: it is refused, with the name of the file.
+
 ## In a pipeline
 
 On a proposed change, `hallkeep check` and then `hallkeep plan` with an auditor's key, and show what it prints. Once it is agreed to, plan again and apply that:

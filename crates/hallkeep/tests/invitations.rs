@@ -1742,7 +1742,7 @@ async fn whoever_comes_back_is_asked_to_be_who_they_were() {
         let notes = made["notes"].as_array().unwrap();
         let note = notes.iter().find(|note| note["code"] == "begins_again");
         let note = note.unwrap()["detail"].as_str().unwrap();
-        assert!(note.starts_with("Sam Ito belonged here"), "{note}");
+        assert!(note.starts_with("\"Sam Ito\" belonged here"), "{note}");
         let link = made["link"].as_str().unwrap();
         link.strip_prefix(ISSUER).unwrap().to_owned()
     };

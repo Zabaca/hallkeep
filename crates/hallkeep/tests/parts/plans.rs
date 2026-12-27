@@ -514,6 +514,78 @@ async fn two_files_set_their_own_parts_and_never_the_same_thing() {
     assert!(left.contains("[groups.night]") && !left.contains("[apps.lamp]"));
 }
 
+/// Refusal: a change for once takes nothing up. The next plan of the organization's own file says what it
+/// said before, and what somebody changes by hand later stays.
+#[tokio::test]
+async fn a_change_for_once_is_no_files_and_changes_nothing_of_one() {
+    let api = Api::start().await;
+    let owner = api.owner().await;
+    let real = "[groups.night]\ntitle = \"Night\"\n";
+    api.have("hallkeep.toml", real, json!({}), &owner).await;
+    let next = async || {
+        let mut plan = api
+            .plan("hallkeep.toml", real, json!({}), &owner)
+            .await
+            .good();
+        for other in ["id", "created_at", "expires_at"] {
+            plan[other].take();
+        }
+        plan
+    };
+    let before = next().await;
+    let once = async |text: &str| {
+        let body = json!({ "once": true, "text": text });
+        api.post(PLANS, body, &owner).await
+    };
+
+    let address = "member@example.com";
+    let day = format!("[groups.day]\ntitle = \"Day\"\nmembers = [\"{address}\"]\n");
+    let plan = once(&format!("{day}[roles]\nauditor = [\"{address}\"]\n"))
+        .await
+        .good();
+    assert_eq!(plan["file"], Value::Null);
+    assert_eq!(note(&plan, "file_takes_up"), None, "{plan}");
+    let applied = api.apply(&plan, &owner).await.good();
+    assert_eq!(applied["file"], Value::Null);
+    let marks = "SELECT string_agg(kind || ' ' || file, ',') FROM managed";
+    let marks = api.fixture.database.value(marks).await;
+    assert!(
+        !marks.contains("once") && !marks.contains("role_"),
+        "{marks}"
+    );
+    assert_eq!(next().await, before);
+
+    // By hand, with no warning of a file, and nothing changes it back.
+    let to = json!({ "title": "Daytime" });
+    let path = format!("{HERE}/groups/day");
+    let said = api.patch(&path, to, &owner).await;
+    assert_eq!(said.header("hallkeep-warning"), "");
+    said.good();
+    assert_eq!(next().await, before);
+    assert!(api.exported(&owner).await.contains("Daytime"));
+
+    let said = once("[groups.night]\ntitle = \"Nights\"\n").await;
+    assert_eq!(said.problem(), "file_wrong");
+    let fault = &said.json()["faults"][0];
+    assert_eq!(fault["code"], "set_by_another_file");
+    assert!(fault["detail"].as_str().unwrap().contains("hallkeep.toml"));
+    for more in [
+        json!({ "file": "hallkeep.toml" }),
+        json!({ "let_go": true }),
+        json!({ "takes_over": "hallkeep.toml" }),
+    ] {
+        let mut body = json!({ "once": true, "text": "" });
+        let fields = body.as_object_mut().unwrap();
+        fields.extend(more.as_object().cloned().unwrap());
+        let said = api.post(PLANS, body, &owner).await;
+        assert_eq!(said.status, 422, "{more}: {}", said.text);
+    }
+    assert_eq!(
+        api.post(PLANS, json!({ "text": "" }), &owner).await.status,
+        422
+    );
+}
+
 /// A secret goes from whoever has it to its hash and nowhere else, whether or not it is taken.
 #[tokio::test]
 async fn a_secret_of_a_file_is_kept_nowhere() {

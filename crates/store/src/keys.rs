@@ -180,8 +180,9 @@ macro_rules! select_key_rows {
             CROSS JOIN LATERAL (SELECT * FROM roles
                 WHERE id = a.role_id AND organization_id = a.organization_id OFFSET 0) r
             LEFT JOIN LATERAL (SELECT * FROM agents
+                -- That it ended is asked outside, or all that work are gone through for each key.
                 WHERE id = k.made_by_agent AND organization_id = k.organization_id
-                    AND ended_at IS NULL OFFSET 0) b ON true
+                OFFSET 0) b ON b.ended_at IS NULL
             LEFT JOIN LATERAL (SELECT * FROM roles
                 WHERE id = b.role_id AND organization_id = b.organization_id OFFSET 0) s ON true
             -- The id by itself, since behind a wall Postgres looks nothing up by what it still has to work out.

@@ -202,11 +202,12 @@ mod tests {
     use super::*;
 
     fn said(field: &str, from: &str, to: &str) -> String {
-        say(&[Change {
+        let says = say(&[Change {
             field: field.to_owned(),
             from: from.to_owned(),
             to: to.to_owned(),
-        }])
+        }]);
+        hallkeep_core::without_marks(&says)
     }
 
     /// A plan has the settings of an app by their names in the file, and the log by those of the API.
