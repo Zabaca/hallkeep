@@ -641,6 +641,19 @@ test("the line shows what it found when a part of it failed, and says which", as
   await expect(page.getByText("Nothing in the others is called that.")).toBeVisible();
 });
 
+test("a page that fits its window does not scroll", async ({ hallkeep, device: _, page }) => {
+  const { home } = await northwind(hallkeep, page);
+  for (const path of ["groups", "apps", "people"]) {
+    await page.goto(`${home}/${path}`);
+    await expect(page.locator(".leaf-list li").first()).toBeVisible();
+    const over = () =>
+      page.evaluate(
+        () => document.documentElement.scrollHeight - document.documentElement.clientHeight,
+      );
+    expect(await over(), path).toBe(0);
+  }
+});
+
 test("names of 200 letters without a space fit on a phone", async ({
   hallkeep,
   device: _,
