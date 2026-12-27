@@ -39,7 +39,7 @@
         { "field": "use_pkce", "value": "true" },
         { "field": "use_refresh_token", "value": "true", "optional": true, "note": "Grafana then asks Hallkeep again when its token has run out." },
         { "field": "login_attribute_path", "value": "sub", "optional": true, "note": "The one thing about a person that never changes. Without it Grafana takes the address as the login." },
-        { "field": "role_attribute_path", "value": "contains(groups[*], 'grafana-admins') && 'Admin' || 'Viewer'", "optional": true, "note": "Who is an admin in Grafana. Use the short name of a group of yours. Each sign-in sets the role from this, over what was set in Grafana by hand." },
+        { "field": "role_attribute_path", "value": "contains(groups[*], 'grafana-admins') && 'Admin' || 'Viewer'", "optional": true, "note": "Who is an admin in Grafana. Use the short name of a group of yours. Each sign-in sets the role from this, and Grafana lets nobody change that role by hand." },
         { "field": "validate_id_token", "value": "true", "optional": true },
         { "field": "jwk_set_url", "value": "{keys_address}", "optional": true, "note": "Needed when validate_id_token is true." },
         { "field": "signout_redirect_url", "value": "{sign_out_address}", "optional": true, "note": "Where the browser goes after somebody signs out of Grafana." }
@@ -63,6 +63,10 @@
   },
   "notes": [
     {
+      "text": "If Hallkeep is down, an account of Grafana's own still signs in with the login form. Keep one that is an admin, and leave auth.disable_login_form off.",
+      "from": ["configuration", "tried"]
+    },
+    {
       "text": "Hallkeep tells an app an address only when it is verified, so somebody without a verified address cannot sign in to Grafana.",
       "from": ["generic-oauth"]
     }
@@ -83,7 +87,8 @@
       "id": "scim",
       "url": "https://github.com/grafana/grafana/blob/v13.4.1/docs/sources/setup-grafana/configure-access/configure-scim-provisioning/_index.md",
       "read": "2026-12-27"
-    }
+    },
+    { "id": "tried", "url": "https://github.com/Zabaca/hallkeep/blob/main/tests/browser/apps/grafana.spec.ts", "read": "2026-12-27" }
   ],
-  "checked": { "kind": "read", "date": "2026-12-27", "version": "13.4.1" }
+  "checked": { "kind": "tried", "date": "2026-12-27", "version": "13.4.1" }
 }
