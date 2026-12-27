@@ -1,0 +1,76 @@
+//! How one app differs from another. It is data: no app is named in the code.
+//!
+//! What can be done the same way for all is not in here. A look-up has one filter, always, since some apps
+//! take no more, and what an app sends as `"False"` is read as `false`.
+
+use serde::{Deserialize, Serialize};
+
+/// How an app does what the standard leaves open. What is left out is as most apps have it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Ways {
+    /// Whether the app keeps `externalId`, our id for a person, and finds an account by it. It is sent
+    /// either way, because some apps refuse an account without one. Where it is not kept, an account is
+    /// known by the app's id and by address alone, and that it is missing is no difference.
+    pub keeps_external_id: bool,
+    pub changes: Changes,
+    /// Whether a closed account still holds its address. Where it does, a closed account with somebody's
+    /// address is opened again, because the app would refuse a second one. Where it does not, a closed
+    /// account is somebody's only if it is known by an id.
+    pub closed_holds_address: bool,
+    pub names: Names,
+    /// Whether the app has groups that can be filled from here. Nothing uses it yet: 33 does.
+    pub groups: bool,
+    /// Whether the app wants `application/json` where the standard has `application/scim+json`.
+    pub plain_json: bool,
+}
+
+impl Default for Ways {
+    fn default() -> Self {
+        Self {
+            keeps_external_id: true,
+            changes: Changes::Patch,
+            closed_holds_address: true,
+            names: Names::InTwo,
+            groups: true,
+            plain_json: false,
+        }
+    }
+}
+
+/// How an account is changed, and closed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Changes {
+    /// PATCH, with one operation for each field, which names it.
+    Patch,
+    /// PATCH, with one operation that has all fields as its value and names none.
+    PatchTogether,
+    /// PUT, for an app that takes no PATCH. It erases what is left out, so the account is read right
+    /// before, and everything that the app said of it goes back with it.
+    Put,
+}
+
+/// What an app is told of somebody's name. Hallkeep keeps it as one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Names {
+    /// Whole, and in two as well: the last word as the family's. Many apps refuse an account without both.
+    InTwo,
+    Whole,
+}
+
+/// What is done with an account that somebody should no longer have.
+///
+/// It is not one of the [`Ways`], which can come with a template: that something is deleted is what a person
+/// has said of this one app.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Closing {
+    /// `active` is set to `false`. The app keeps what is theirs, and it can be opened again.
+    #[default]
+    Deactivate,
+    /// It is deleted, with what the app deletes along with it. When the app refuses that, nothing else is
+    /// tried, as nothing else falls back to this.
+    Delete,
+}

@@ -1,0 +1,18 @@
+[package]
+name = "hallkeep-scim"
+description = "SCIM: how people's accounts in an app are looked up, made, changed and closed"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+hallkeep-core.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+url.workspace = true
+zeroize.workspace = true
+
+[lints]
+workspace = true
