@@ -1,4 +1,4 @@
-import { Fragment, useSyncExternalStore } from "react";
+import { Fragment, useRef, useSyncExternalStore } from "react";
 import { useOrganization } from "../api/organization.ts";
 import { useList } from "../api/read.ts";
 import { ListHeading, Page } from "../app/Page.tsx";
@@ -24,7 +24,7 @@ const IN_TITLE = 40;
 
 const useFilters = () => {
   const search = useSyncExternalStore(subscribeAddress, () => window.location.search);
-  const set = (key: keyof Filters, value: string | undefined) => {
+  const set = <K extends keyof Filters>(key: K, value: Filters[K]) => {
     // An entry opened before the filter changed is closed by dropping it from this address, not
     // by going back, which would bring the old filter with it.
     window.history.replaceState(null, "", withFilter(window.location.href, key, value));
@@ -40,7 +40,15 @@ export default function Audit() {
   const query = queryOf(filters);
   const log = useList("/audit-log", {}, query as never, PAGE);
   const filtered = Object.keys(query).length > 0;
-  const exported = new URLSearchParams(query as Record<string, string>).toString();
+  /** What the title last said, which stays while the next is read: it moves once, not twice. */
+  const said = useRef<{ filters: Filters; entries: AuditEntry[]; more: boolean }>(undefined);
+  if (log.load.state === "ready") {
+    said.current = { filters, entries: log.load.value, more: log.more !== undefined };
+  }
+  const title = log.load.state === "failed" ? undefined : said.current;
+  const exported = new URLSearchParams(
+    Object.entries(query).flatMap(([name, value]) => [value].flat().map((one) => [name, one])),
+  ).toString();
 
   const clear = () => {
     for (const key of ["who", "about", "kind", "from", "to"] as const) set(key, undefined);
@@ -49,12 +57,12 @@ export default function Audit() {
   return (
     <Page title={words.tab}>
       <div className="stack-tight">
-        <ListHeading className="theirs">
-          {log.load.state === "ready" ? (
-            <Said filters={filters} entries={log.load.value} more={log.more !== undefined} />
-          ) : (
-            words.tab
-          )}
+        {/* A title of two lines would push the field down from under a finger. */}
+        <ListHeading
+          className="theirs"
+          data-coming={(log.load.state === "loading" && said.current === undefined) || undefined}
+        >
+          {title === undefined ? words.tab : <Said {...title} />}
         </ListHeading>
         <Look filters={filters} set={set}>
           <Loaded of={log.load} what={words.tab} rows={5}>
@@ -112,11 +120,11 @@ const Said = ({
         {words.by} <NameOf chosen={who} most={IN_TITLE} />
       </>
     ),
-    about !== undefined && (
+    ...(about ?? []).map((one, at) => (
       <>
-        {words.about} <NameOf chosen={about} most={IN_TITLE} />
+        {at === 0 ? words.about : words.and} <NameOf chosen={one} most={IN_TITLE} />
       </>
-    ),
+    )),
     from !== undefined && words.since(dayOf(from)),
     to !== undefined && words.until(dayOf(to)),
   ].filter((part) => part !== false);

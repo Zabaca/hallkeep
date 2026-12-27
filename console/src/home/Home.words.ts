@@ -15,6 +15,8 @@ export const words = {
     if (more) return `More than ${n} requests wait`;
     return `${numbers[n] ?? n} ${n === 1 ? "request waits" : "requests wait"}`;
   },
+  /** Said before what somebody has to do for themselves. */
+  toDo: (n: number) => `${numbers[n] ?? n} ${n === 1 ? "thing" : "things"} to do`,
   told: {
     access_asked: "asked for access to {app}",
     access_declined: "said no to {member}, who asked for access to {app}",

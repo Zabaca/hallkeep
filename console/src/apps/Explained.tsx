@@ -95,15 +95,19 @@ export const Explained = ({
   // After a press here, what is said of it takes the focus that the button had.
   const [pressed, setPressed] = useState(false);
   const done = useRef<HTMLParagraphElement>(null);
+  const next = useNext(of);
+  // Once it is all there to be read.
+  const told = of.mended && next !== undefined;
   useEffect(() => {
-    if (pressed && of.mended) done.current?.focus();
-  }, [pressed, of.mended]);
+    if (pressed && told) done.current?.focus();
+  }, [pressed, told]);
   const mend = (address?: string) => {
     setPressed(true);
     onMended?.(address);
   };
   const self = of.person?.id === caller.id;
   const { compared, fix } = of;
+  const safeNext = safeOf(next?.fix?.requests ?? []);
   const safe = fix?.yours === true ? safeOf(fix.requests) : undefined;
   if (ask && safe !== undefined && compared !== null && of.app !== null && asks(of)) {
     // Nobody could have known it beforehand: it is the next question.
@@ -138,9 +142,27 @@ export const Explained = ({
       )}
       {unproven !== undefined && <p>{words.leave}</p>}
       {of.mended ? (
-        <p ref={done} tabIndex={-1} className="works">
-          {words.mended(app)}
-        </p>
+        <>
+          <p ref={done} tabIndex={-1} className="works">
+            {next === undefined ? words.mended : next === null ? words.again(app) : words.more}
+          </p>
+          {next != null && next.app !== null && safeNext !== undefined && (
+            <div className="stack-tight">
+              <p>{self ? toThem(next, app).why : next.why}</p>
+              <Fix
+                safe={safeNext}
+                app={next.app}
+                person={next.person}
+                self={self}
+                onMended={(address) => {
+                  mend(address);
+                  // Its button goes, and the focus with it where this is not the first press.
+                  done.current?.focus();
+                }}
+              />
+            </div>
+          )}
+        </>
       ) : fix !== null && safe !== undefined && of.app !== null ? (
         <Fix safe={safe} app={of.app} person={of.person} self={self} onMended={mend} />
       ) : partly ? (
@@ -170,6 +192,8 @@ export const Explained = ({
       {of.at !== null && <Steps of={ready(stepsOf(of, { app, self }))} />}
       {of.notes
         .filter((note) => !LEFT_UNSAID.includes(note.code))
+        // Said above, with its button.
+        .filter((note) => note.code !== next?.code)
         // Said beside the address, and of their own try they know who sent it.
         .filter((note) => !((self || address || unproven) && note.code === "sender_not_known"))
         .map((note) => (
@@ -182,6 +206,34 @@ export const Explained = ({
 };
 
 type Short = NonNullable<Explanation["app"]>;
+
+/**
+ * Of something mended: what the same person would be stopped by now, where a button here mends that
+ * too, so that one mend leads to the next without trying again to find it. Nothing while it is
+ * looked for, so that nobody is sent to try again before it is known; null when there is none.
+ */
+const useNext = (of: Explanation): Explanation | null | undefined => {
+  const api = useApi();
+  const [found, setFound] = useState<{ of: Explanation; next: Explanation | null }>();
+  const person = of.person?.id;
+  const app = of.app?.id;
+  useEffect(() => {
+    if (!of.mended || person === undefined || app === undefined) return;
+    const gone = new AbortController();
+    api.get("/explanation", {}, { person, app }, { signal: gone.signal }).then(
+      ({ value }) => setFound({ of, next: value }),
+      // What was mended is said all the same, and the note says what is next.
+      () => {
+        if (!gone.signal.aborted) setFound({ of, next: null });
+      },
+    );
+    return () => gone.abort();
+  }, [api, of, person, app]);
+  if (!of.mended || person === undefined || app === undefined) return null;
+  if (found?.of.app?.id !== app || found.of.person?.id !== person) return undefined;
+  const { next } = found;
+  return next !== null && next.code !== of.code && offers(next) ? next : null;
+};
 
 /** A new secret for the app that showed a wrong one. */
 const Renew = ({ app, here }: { app: string; here: boolean }) => {

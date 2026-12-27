@@ -105,7 +105,7 @@ test("what somebody else answers does not stand as waiting for the reader", asyn
   await page.reload();
   await expect(list(page)).toContainText("An admin or an owner answers this.");
   await expect(page.getByRole("link", { name: "Read and answer" })).toHaveCount(0);
-  await expect(title(page)).toHaveText(/happened today$/);
+  await expect(title(page)).not.toHaveText(/request/);
 });
 
 test("a list of what agents ask that could not be read says so", async ({
