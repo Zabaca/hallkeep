@@ -25,9 +25,6 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | "If you were changing something" is shown to whoever pressed Join or Sign out | They may not think of that as a change | PR 54 |
 | In the console, a refused change of the rules stays at its field while the counts below are about what is typed now | Somebody reads two things about two changes | 24a |
 | An hour after a recovery began the console shows none, though a letter that had to wait may still go | No "Stop it" there; the API stops it | 23 |
-| Mail settings in the console: after a new sign-in in the middle the fields are empty, though the page says that what was filled in is kept | It has to be typed again | 24a |
-| Mail settings, two admins: Save is refused, the page goes on showing the old values, and what was typed goes when the window comes back | Load the page again | 24a |
-| Mail settings: a port that is emptied and saved stays as it was, though the help says "Empty: the usual one" | Type 465 or 587 | 24a |
 | The rules page offers codes by mail without a word where the installation has no mail server | Nobody gets a code; the page should say so | 24a |
 | A number of days that was typed can turn into hours when somebody else changes the unit meanwhile | The page shows it before Save | 24a |
 | Two words in the log: "Tried again today at 23:32" is about a time to come; a day in the address that cannot be read is shown, and the list holds everything | Reads wrong, hides nothing | 24a |
@@ -47,6 +44,7 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Somebody else signs in from another tab, and the first page is not looked at again before Save: what stood there is saved as the newcomer's change | The log names the wrong person; what is saved is what was meant | 24b, older than it |
 | The report on somebody who leaves does not list the requests of their agents that ended with them | They are over, and nobody can say yes to them; only the report is silent | 17, comes with `agents-list` |
 | An app that was removed reads "An admin turned Payroll off" to whoever asks for it | Not so, and nobody acts on it | `who-asks` |
+| An old `hallkeep` command against a newer server prints "A key for the agent , with the role ." for a key that still waits for a yes | It ends as if it had worked, and no key is there | PR 36 |
 | **Tests** | | |
 | No test notices when `forget_departures` finds its rows with `IN` again | It would be slow by an old count | PR 52 |
 | The source test for `IN` does not see one behind a table's short name (`m.person_id IN (`, in `people.rs`) | A slow statement could come in unnoticed | PR 70 |
