@@ -20,8 +20,8 @@ use crate::fields::{Fields, Read, each, flag, text, wrong};
 use crate::organization::PersonLowered;
 use crate::people::Person;
 use crate::problem::{Code, Fault, Problem};
-use crate::route::{Answer, Call, Parameter, Route, Takes, a_reference, page};
-use crate::shown::{ActorShown, List, Note, RoleShown, Short};
+use crate::route::{Answer, Call, Parameter, Route, Takes, a_reference, page_by_name};
+use crate::shown::{ActorShown, Note, RoleShown, Short, SortedList};
 use crate::{Storage, rules};
 
 /// What the names in its paths stand for.
@@ -40,7 +40,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             "list_invitations",
             "Lists the invitations, with what became of each and of its letter.",
             Permission::Read,
-            Shape::list_of::<InvitationShown>(),
+            Shape::sorted_list_of::<InvitationShown>(),
             list,
         )
         .more("One that was accepted, ended or has expired stays in the list for three weeks after its last day.")
@@ -325,7 +325,7 @@ impl From<Invitation> for InvitationShown {
 
 async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let mut query = std::mem::take(&mut call.query);
-    let page = page(&mut query, InvitationId::from_uuid);
+    let page = page_by_name(&mut query);
     let state = query.may("state", |value| {
         InvitationKind::from_name(text(value)?).map_or_else(
             || {
@@ -340,9 +340,9 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let address = query.may("address", rules::mail_address);
     query.done(Some(()))?;
     let filter = InvitationFilter { state, address };
-    let found = call.storage.invitations(&call.by, &filter, page, call.now);
+    let found = call.storage.invitations(&call.by, &filter, &page, call.now);
     let found = found.await.map_err(failed)?;
-    let shown = List::of(found, |one| one.id.as_uuid(), InvitationShown::from);
+    let shown = SortedList::of(found, InvitationShown::from);
     Ok(Answer::of(&shown))
 }
 

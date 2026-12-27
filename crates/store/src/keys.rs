@@ -309,7 +309,7 @@ impl Tx<InOrganization> {
         ))
         .bind(self.organization())
         .bind(page.after.map(KeyId::as_uuid))
-        .bind(rows_of(page))
+        .bind(rows_of(&page))
         .fetch_all(self.connection())
         .await?;
         listed(rows, page.limit, read)

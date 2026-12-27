@@ -8,7 +8,7 @@ use utoipa::{PartialSchema, ToSchema};
 
 use crate::problem::{Code, ProblemShown, name_of};
 use crate::route::{LINES, Route, Takes};
-use crate::shown::List;
+use crate::shown::{List, SortedList};
 use crate::{Storage, names, table};
 
 /// What a body looks like.
@@ -34,7 +34,16 @@ impl Shape {
 
     /// A list of these. Each kind of list has a name of its own.
     pub fn list_of<T: ToSchema>() -> Self {
-        let mut list = Self::of::<List<T>>();
+        Self::listing::<T, List<T>>()
+    }
+
+    /// The same for one that is sorted by name.
+    pub fn sorted_list_of<T: ToSchema>() -> Self {
+        Self::listing::<T, SortedList<T>>()
+    }
+
+    fn listing<T: ToSchema, L: ToSchema>() -> Self {
+        let mut list = Self::of::<L>();
         let whole = list.all.remove(&list.name).unwrap_or_default();
         list.name = format!("{}List", T::name());
         list.all.insert(list.name.clone(), whole);
