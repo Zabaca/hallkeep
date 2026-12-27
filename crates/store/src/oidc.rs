@@ -50,6 +50,10 @@ impl Store {
     async fn origins(self, origins: Vec<String>) -> Result<HashMap<String, ()>> {
         let origins = &origins;
         self.system(System::FindApp, |mut tx| async move {
+            // Where Postgres last counted few apps, it would go through all of them for each connection.
+            sqlx::query("SELECT set_config('enable_nestloop', 'off', true)")
+                .execute(tx.connection())
+                .await?;
             // An origin is all before the path, so each address is held against all of them at once.
             let found: Vec<String> = sqlx::query_scalar(
                 "SELECT DISTINCT origin FROM oidc_connections c
