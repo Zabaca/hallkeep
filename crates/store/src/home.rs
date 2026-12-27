@@ -1,6 +1,6 @@
 //! What a person sees of themselves (ticket 14 has the page lead to the apps).
 
-use hallkeep_core::{Home, HomeApp, HomePlace, OrganizationId, Role, Session, ToShow};
+use hallkeep_core::{AppId, Home, HomeApp, HomePlace, OrganizationId, Role, Session, ToShow};
 use uuid::Uuid;
 
 use crate::access::role;
@@ -42,9 +42,9 @@ impl Tx<AsPerson> {
                 role: held.into_iter().max().unwrap_or(Role::Member),
             });
         }
-        let apps: Vec<(Called, Option<String>)> = sqlx::query_as(
+        let apps: Vec<(Uuid, Called, Option<String>)> = sqlx::query_as(
             // From the person to the apps, each looked up for the one before, as in the decision.
-            "SELECT a.title::text, a.launch_address FROM (
+            "SELECT a.id, a.title::text, a.launch_address FROM (
                 SELECT DISTINCT way.app_id FROM (
                     SELECT id, organization_id FROM memberships
                     WHERE person_id = $1 AND ended_at IS NULL AND organization_id = ANY($2) OFFSET 0) m
@@ -88,7 +88,8 @@ impl Tx<AsPerson> {
             address,
             shown_by,
         });
-        let app = |(Called(title), launch_address)| HomeApp {
+        let app = |(id, Called(title), launch_address)| HomeApp {
+            id: AppId::from_uuid(id),
             title,
             launch_address,
         };

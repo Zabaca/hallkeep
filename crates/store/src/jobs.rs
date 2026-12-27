@@ -31,7 +31,7 @@ const COUNTED_FOR: Duration = Duration::hours(1);
 
 /// The names of [`Work`], but for the letters that anybody can ask for ([`WAITING_LETTER`]). What a later
 /// version queued is left to it.
-const KINDS: [&str; 7] = [
+const KINDS: [&str; 8] = [
     "tell_signed_out",
     "end_sign_ins_to_app",
     "end_sign_ins_of_session",
@@ -39,6 +39,7 @@ const KINDS: [&str; 7] = [
     "send_own_mail",
     "pass_on_asking",
     "tell_who_waits",
+    "tell_answer",
 ];
 
 /// A letter that anybody can ask for, as the indexes have it that they are found by.
@@ -403,7 +404,8 @@ impl Tx<System> {
                     ORDER BY j.line LIMIT 1)
                 FROM lines WHERE lines.line IS NOT NULL)
             SELECT lines.line, first.kind, first.share, first.next_at, s.line IS NOT NULL AS failing,
-                first.kind = 'send_mail' OR first.kind = 'tell_who_waits' AND NOT EXISTS (
+                first.kind IN ('send_mail', 'tell_answer')
+                    OR first.kind = 'tell_who_waits' AND NOT EXISTS (
                     SELECT FROM mail_settings m WHERE m.organization_id = first.organization_id)
                     AS is_our_mail,
                 first.tried = 0 AND coalesce(s.new_at > $1, false) AS is_last_try
@@ -2062,6 +2064,10 @@ mod tests {
                 Work::SendMail,
                 Work::SendOwnMail,
                 Work::TellWhoWaits { admin },
+                Work::TellAnswer {
+                    asked: AskedId::new(),
+                    member: admin,
+                },
             ] {
                 let key = format!("{work:?}");
                 queue(&fixture, own, &new(own, None, &key, work))
@@ -2077,9 +2083,12 @@ mod tests {
             let own = own.filter(|job| job.line.is_our_mail);
             own.map(|job| job.line.kind.as_str()).collect()
         };
-        assert_eq!(jobs.len(), 6);
-        assert_eq!(ours(a), BTreeSet::from(["send_mail", "tell_who_waits"]));
-        assert_eq!(ours(b), BTreeSet::from(["send_mail"]));
+        assert_eq!(jobs.len(), 8);
+        assert_eq!(
+            ours(a),
+            BTreeSet::from(["send_mail", "tell_answer", "tell_who_waits"])
+        );
+        assert_eq!(ours(b), BTreeSet::from(["send_mail", "tell_answer"]));
     }
 
     #[tokio::test]
@@ -2205,6 +2214,10 @@ mod tests {
             Work::TellWhoWaits {
                 admin: MembershipId::new(),
             },
+            Work::TellAnswer {
+                asked: AskedId::new(),
+                member: MembershipId::new(),
+            },
         ] {
             // So that a new one is added here as well.
             match work {
@@ -2216,7 +2229,8 @@ mod tests {
                 | Work::SendMail
                 | Work::SendOwnMail
                 | Work::PassOnAsking { .. }
-                | Work::TellWhoWaits { .. } => {}
+                | Work::TellWhoWaits { .. }
+                | Work::TellAnswer { .. } => {}
             }
             let stored = serde_json::to_value(&work).unwrap();
             let kind = stored["kind"].as_str().unwrap();

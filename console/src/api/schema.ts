@@ -2031,6 +2031,14 @@ export interface components {
             /** Format: int32 */
             count?: number;
             /**
+             * @description What it was told of their address, when it asked for that: `told`, `not_shown` when they have not shown
+             *     that the one they have here is theirs, or `not_said`. An address that was changed after they joined, and
+             *     one in an entry of an older version, is `not_said` whether it was told or not: else whoever may change it
+             *     could learn here which addresses somebody has elsewhere.
+             * @example told
+             */
+            email?: string;
+            /**
              * Format: date-time
              * @description Until when the key was made to work.
              */
@@ -2108,8 +2116,6 @@ export interface components {
              *     ]
              */
             with?: string[];
-            /** @description What it asked for and was not told: `email`, when the person has shown no address to be theirs. */
-            without?: string[];
         };
         /**
          * @description Something that happened.

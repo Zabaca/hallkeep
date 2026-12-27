@@ -892,3 +892,36 @@ test("who may not read the log is told so, and whoever is back is not said to be
   await expect(beside(page)).toContainText("They are here again, since today at");
   await expect(beside(page)).not.toContainText("They can no longer sign in");
 });
+
+test("a person's page does not tell which addresses they have elsewhere", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, people } = await northwind(hallkeep, page);
+  const id = people.get("Ana Duarte") ?? "";
+  const opened = async (told: Record<string, unknown>) => {
+    const details = {
+      app: { id, name: "wiki", title: "Wiki" },
+      scopes: ["openid", "email"],
+      ...told,
+    };
+    await hallkeep.database`INSERT INTO audit_log
+        (id, organization_id, kind, actor, actor_id, actor_name, details)
+      SELECT uuidv7(), organization_id, 'app_opened', 'person', id, name, ${details}
+      FROM memberships WHERE id = ${id}`;
+    await page.goto(`${home}/people?open=person.${id}`);
+    await page.reload();
+    await expect(beside(page)).toContainText("The last app they opened was Wiki");
+    return (await beside(page).innerText()).match(/^.*(told no address|not said here).*$/m)?.[0];
+  };
+  expect(await opened({ email: "told" })).toBeUndefined();
+  expect(await opened({ email: "not_shown" })).toContain(
+    "they had not shown that the one here is theirs",
+  );
+  const notSaid = await opened({ email: "not_said" });
+  expect(notSaid).toContain("Whether Wiki was told an address for them is not said here.");
+  // What an older version wrote says whether it was told, and is not shown either way.
+  expect(await opened({ without: [] })).toBe(notSaid);
+  expect(await opened({ without: ["email"] })).toBe(notSaid);
+});
