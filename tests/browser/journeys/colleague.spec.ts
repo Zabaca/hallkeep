@@ -27,7 +27,7 @@ for (const { width, scheme } of WAYS) {
     await expect(title(page)).toHaveText("7 people");
     await robin.see("people");
     await robin.press(button("Add someone"));
-    await page.getByLabel("Email address").fill("lena@example.com");
+    await robin.type(page.getByLabel("Email address"), "lena@example.com");
     await robin.tick(page.getByRole("checkbox", { name: "Everyone at the practice" }));
     await robin.see("add-someone");
     await robin.press(button("Send the invitation"));
@@ -42,6 +42,7 @@ for (const { width, scheme } of WAYS) {
     await expect(lena.page.locator("body")).toContainText("Hello Lena Ortiz");
     await lena.page.goto(`${hallkeep.address}/apps`);
     await lena.press(lena.page.getByRole("button", { name: "Sign out" }));
+    await expect(lena.page.getByRole("status")).toBeFocused();
     await lena.see("signed-out");
     await lena.press(lena.page.getByRole("button", { name: "Use your passkey" }));
     await expect(lena.page).toHaveURL(`${hallkeep.address}/apps`);
@@ -50,7 +51,7 @@ for (const { width, scheme } of WAYS) {
     // And Robin sees that she is in.
     await page.goto(`${home}/people`);
     await expect(title(page)).toHaveText("8 people");
-    await page.getByLabel("Find by name or address").fill("lena");
+    await robin.type(page.getByLabel("Find by name or address"), "lena");
     // A press on a row while the list is being looked through is lost.
     await expect(title(page)).toHaveText("1 person found");
     await robin.press(button(/Lena Ortiz/));
