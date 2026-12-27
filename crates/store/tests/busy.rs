@@ -105,6 +105,7 @@ async fn give_code(
         )
         .await?;
     let code = NewCode {
+        may_ask: false,
         hash,
         expires_at: now + time::Duration::minutes(1),
         redirect_address: "https://wiki.example.com/callback".to_owned(),

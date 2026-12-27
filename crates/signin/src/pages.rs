@@ -7,8 +7,8 @@ use askama::Template;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use hallkeep_core::{
-    AskedState, Has, Home, Method, Next, OwnKey, OwnMeans, OwnSession, OwnSessions, RecoveryNeeds,
-    SessionId, SetUp, Show, ToShow,
+    AskedState, Has, Home, Method, Next, OwnAddress, OwnKey, OwnMeans, OwnSession, OwnSessions,
+    RecoveryNeeds, SessionId, SetUp, Show, ToShow,
 };
 
 use crate::asking::Ask;
@@ -268,6 +268,8 @@ pub struct CodePage {
     pub send_to: String,
     /// Where another code is asked for. None on the way to showing that an address is theirs.
     pub again: Option<String>,
+    /// The ids of the organizations that they say it to.
+    pub named: String,
     pub wrong: Option<Wrong>,
 }
 
@@ -481,6 +483,18 @@ pub struct AppsPage {
     pub can_ask: bool,
 }
 
+fn shown_by(own: &OwnAddress) -> String {
+    let titles: Vec<_> = own.shown_by.iter().map(|one| &one.title).collect();
+    listed(&titles)
+}
+
+/// The same as ids, for the form that asks for a code: see [`crate::means::code::Named`].
+fn ids_of(own: &OwnAddress) -> String {
+    let shown_by = own.shown_by.iter();
+    let ids: Vec<_> = shown_by.map(|one| one.organization.to_string()).collect();
+    ids.join(",")
+}
+
 /// Such as "Northwind Dental, Lakeside Vet and Harbor Books".
 fn listed<T: AsRef<str>>(names: &[T]) -> String {
     let names: Vec<_> = names.iter().map(AsRef::as_ref).collect();
@@ -515,6 +529,50 @@ pub struct NoAccessPage {
     pub asks: Vec<Ask>,
     pub request: String,
     pub reference: String,
+}
+
+/// Asks whether an address is theirs that an organization shows.
+#[derive(Template)]
+#[template(path = "address.html")]
+pub struct AddressPage {
+    pub frame: Frame,
+    pub asked: Asked,
+    /// The organization's title.
+    pub organization: String,
+    pub address: String,
+    /// The title of the app that they are on the way to.
+    pub app: Option<String>,
+    pub says_so: SaysSo,
+}
+
+impl AddressPage {
+    /// Whether there is nothing that they could do about it here.
+    fn is_only_way_on(&self) -> bool {
+        matches!(self.says_so, SaysSo::ByTheOperator | SaysSo::NeedsHelp)
+    }
+}
+
+/// What it takes to say that an address is theirs.
+pub enum SaysSo {
+    /// They have shown it before.
+    AtOnce,
+    ByCode,
+    /// On this page.
+    SignsInFirst(String),
+    /// Nothing that they have is enough to be surely them.
+    NeedsHelp,
+    /// No mail is sent from here.
+    ByTheOperator,
+}
+
+impl SaysSo {
+    fn button(&self) -> Option<&'static str> {
+        match self {
+            Self::AtOnce => Some("Yes, it is mine"),
+            Self::ByCode => Some("Send a code to it"),
+            Self::SignsInFirst(_) | Self::NeedsHelp | Self::ByTheOperator => None,
+        }
+    }
 }
 
 /// The answer yes, where they asked.
@@ -595,10 +653,16 @@ impl AppsPage {
         }
     }
 
-    /// Each address once, whichever organizations show it.
+    /// Those that they have not said to be theirs, for each organization that shows one.
+    fn not_said(&self) -> Vec<&ToShow> {
+        let all = self.home.to_show.iter();
+        all.filter(|one| !one.is_said).collect()
+    }
+
+    /// Each other address once, whichever organizations show it.
     fn to_show(&self) -> Vec<&ToShow> {
         let mut seen = BTreeSet::new();
-        let all = self.home.to_show.iter();
+        let all = self.home.to_show.iter().filter(|one| one.is_said);
         all.filter(|one| seen.insert(one.address.to_ascii_lowercase()))
             .collect()
     }
@@ -666,7 +730,6 @@ mod tests {
         }
     }
 
-    /// Browsers send a form that says nothing else in the address, where logs keep it.
     #[test]
     fn an_app_is_named_on_the_page_that_goes_on_and_cannot_change_where_to() {
         let to = "https://login.example.com/oauth/continue?request=1&through=2";
@@ -682,6 +745,7 @@ mod tests {
         assert!(page.contains(&format!("href=\"{to}\">")), "{page}");
     }
 
+    /// Browsers send a form that says nothing else in the address, where logs keep it.
     #[test]
     fn a_form_that_needs_the_script_posts_to_its_own_page_without_it() {
         let templates = std::fs::read_dir("templates").unwrap();

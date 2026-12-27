@@ -2148,8 +2148,8 @@ async fn whoever_could_come_through_two_others_is_told_to_nobody() {
         .run(
             "INSERT INTO organizations (id, name, title)
             VALUES (gen_random_uuid(), 'eastwind', 'Eastwind');
-            INSERT INTO memberships (id, organization_id, person_id, name, address)
-            SELECT gen_random_uuid(), o.id, p.id, p.name, 'robin@example.com'
+            INSERT INTO memberships (id, organization_id, person_id, name, address, address_said)
+            SELECT gen_random_uuid(), o.id, p.id, p.name, 'robin@example.com', true
             FROM organizations o, people p WHERE o.name = 'eastwind' AND p.name = 'Robin Vega';
             INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
             SELECT a.organization_id, a.id, o.id FROM apps a, organizations o
@@ -2217,8 +2217,9 @@ async fn the_owner_is_not_told_who_could_only_come_through_another_organization(
     let sql = sql.replace("{session}", session.expose());
     world
         .run(&format!(
-            "{sql}; INSERT INTO memberships (id, organization_id, person_id, name, address)
-            SELECT gen_random_uuid(), o.id, m.person_id, m.name, m.address
+            "{sql}; INSERT INTO memberships
+                (id, organization_id, person_id, name, address, address_said)
+            SELECT gen_random_uuid(), o.id, m.person_id, m.name, m.address, true
             FROM organizations o, memberships m
             WHERE o.name = 'southwind' AND m.name = 'Robin Vega';
             DELETE FROM app_organizations WHERE app_id = (SELECT id FROM apps WHERE name = 'wiki');
@@ -2428,7 +2429,7 @@ async fn a_test_sign_in_shows_what_the_app_would_be_told_and_makes_nothing() {
         "<code>https://wiki.example.com/callback</code>",
         "Whoever was given access gets in",
         "is made when you first sign in",
-        "you have not shown yet that one is yours",
+        "an address that nothing has shown to be yours yet",
     ] {
         assert!(page.body.contains(part), "{part}: {}", page.body);
     }

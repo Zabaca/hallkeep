@@ -30,7 +30,7 @@
 {% if !self.has_an_id() %}<p>It also gets a <code>sub</code>, which is made when you first sign in to an app of your organization.</p>
 {% endif %}<h3>When it asks userinfo</h3>
 <dl>{% for (name, value) in userinfo %}<dt>{{ name }}</dt><dd><code>{{ value }}</code></dd>{% endfor %}</dl>
-{% if is_without_address %}<p>It asks for your email address too, and gets none: you have not shown yet that one is yours.</p>
+{% if is_without_address %}<p>It asks for your email address too, and gets none. Look at the page "How you sign in": your organization shows an address that nothing has shown to be yours yet, or you have not said there that it is.</p>
 {% endif %}{% endif %}<h2>Others</h2>
 <p>{{ self.others() }}{% if fault.is_none() %} Who that is: <code>hallkeep access who {{ name }}</code>{% endif %}</p>
 </section>

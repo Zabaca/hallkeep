@@ -237,10 +237,10 @@ impl Said {
         here: &Here,
         asked: &Asked,
     ) -> Result<Onward, Problem> {
-        if asked.fields().is_empty() {
-            Ok(Onward::here(self.page(here)))
-        } else {
+        if asked.is_on_the_way() {
             app.goes_to(here, asked).await
+        } else {
+            Ok(Onward::here(self.page(here)))
         }
     }
 }

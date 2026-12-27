@@ -1100,7 +1100,7 @@ async fn a_name_with_instructions_in_it_stays_a_name() {
 
 /// Whoever answers sees the whole address beside the name, in the question and in what happens, and a name from
 /// before there was a rule without its marks. That an address is shown to be theirs is said only of the one
-/// that they joined with: an admin could try one after the other, or have an agent do it.
+/// that they have said to be theirs: an admin could try one after the other, or have an agent do it.
 #[tokio::test]
 async fn whom_it_is_about_is_told_by_their_address() {
     let place = Place::new().await;
@@ -1113,7 +1113,7 @@ async fn whom_it_is_about_is_told_by_their_address() {
         );
         place.server.database.run(sql).await;
     };
-    put("name = U&'\\202EKim\\200B Park\\202C', address = 'kim.park@example.com'").await;
+    put("name = U&'\\202EKim\\200B Park\\202C', address = 'kim.park@example.com', address_said = true").await;
     let shown = format!(
         "INSERT INTO person_emails (id, person_id, address, verified_at) VALUES
             (gen_random_uuid(), '{person}', 'kim.park@example.com', now()),
@@ -1149,7 +1149,7 @@ async fn whom_it_is_about_is_told_by_their_address() {
 
     // One that they have elsewhere reads as one that nobody has, whoever wrote it.
     for address in ["elsewhere@example.org", "nobody@example.org"] {
-        put(&format!("address = '{address}', changed_at = now()")).await;
+        put(&format!("address = '{address}', address_said = false")).await;
         let says = ask().await.body["approval"]["says"].to_string();
         assert!(says.contains(address) && says.contains(theirs), "{says}");
     }
@@ -1164,7 +1164,7 @@ async fn whom_it_is_about_is_told_by_their_address() {
     for (before, doubted) in [("kim.park@example.com", false), ("never@example.com", true)] {
         let mut told = Vec::new();
         for address in ["someone@example.net", "elsewhere@example.org"] {
-            put(&format!("address = '{before}', changed_at = NULL")).await;
+            put(&format!("address = '{before}', address_said = true")).await;
             let changed = json!({ "address": address });
             let asked = place.ask(Method::PATCH, &path, Some(changed), &agent).await;
             let says = asked.body["approval"]["says"].to_string();
@@ -1174,7 +1174,7 @@ async fn whom_it_is_about_is_told_by_their_address() {
         }
         assert_eq!(told[0], told[1]);
     }
-    put("address = 'elsewhere@example.org', back_since = changed_at").await;
+    put("address = 'elsewhere@example.org', address_said = true").await;
     let says = ask().await.body["approval"]["says"].to_string();
     assert!(!says.contains(theirs), "{says}");
 }

@@ -450,6 +450,23 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
         Ok(&[|they| they.opens("/ways-in?said=password-set")]),
     ),
     (
+        "signin \"/address\"",
+        Ok(&[
+            |they| they.opens(&format!("/address?through={}", Uuid::now_v7())),
+            |they| {
+                let sent = format!("through={}&address=robin@example.com", Uuid::now_v7());
+                they.fills_in("/address", &sent)
+            },
+        ]),
+    ),
+    (
+        "signin \"/address/not-now\"",
+        Ok(&[|they| {
+            let sent = format!("through={}", Uuid::now_v7());
+            they.fills_in("/address/not-now", &sent)
+        }]),
+    ),
+    (
         "signin \"/ways-in/sessions/end\"",
         Ok(&[|they| {
             let sent = format!("session={}", Uuid::now_v7());
