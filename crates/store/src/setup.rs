@@ -165,9 +165,12 @@ impl Role {
     }
 
     /// For a transaction, whatever the connection was left with.
+    ///
+    /// Every statement here is short, and to compile one takes most of a second. Postgres does that when it
+    /// counts on a long one, which an old count is enough for.
     pub(crate) fn set_local(self) -> String {
         format!(
-            "SET LOCAL ROLE {}; SET LOCAL search_path = hallkeep, pg_temp",
+            "SET LOCAL ROLE {}; SET LOCAL search_path = hallkeep, pg_temp; SET LOCAL jit = off",
             self.name()
         )
     }
@@ -292,9 +295,6 @@ fn pool(options: PgConnectOptions, role: Role, patience: Duration, connections: 
         .after_connect(move |connection, _| {
             Box::pin(async move {
                 connection.execute(AssertSqlSafe(role.set())).await?;
-                // Every statement here is short, and to compile one takes most of a second. Postgres
-                // does that when it counts on a long one, which an old count is enough for.
-                connection.execute("SET jit = off").await?;
                 Ok(())
             })
         })
@@ -1805,20 +1805,18 @@ mod tests {
         }
     }
 
-    /// To compile a statement takes most of a second, and an old count is enough to set it off.
+    /// To compile a statement takes most of a second, and an old count is enough to set it off. PgBouncer
+    /// gives each transaction another connection, so each says it for itself.
     #[tokio::test]
-    async fn no_connection_compiles_its_statements() {
+    async fn no_transaction_compiles_its_statements() {
         let database = TestDatabase::create().await;
         let store = open(&database.url()).await.unwrap();
-        let lanes = [&store.judging, &store.reading, &store.changing];
-        for pool in lanes
-            .map(|lane| &lane.pool)
-            .into_iter()
-            .chain([&store.pool])
-        {
-            let jit = sqlx::query_scalar::<_, String>("SHOW jit").fetch_one(pool);
-            assert_eq!(jit.await.unwrap(), "off");
-        }
+        let ask = "SHOW jit";
+        let outside = sqlx::query_scalar::<_, String>(ask).fetch_one(&store.pool);
+        assert_eq!(outside.await.unwrap(), "on");
+        let mut tx = store.begin(Settings::default()).await.unwrap();
+        let inside = sqlx::query_scalar::<_, String>(ask).fetch_one(tx.connection());
+        assert_eq!(inside.await.unwrap(), "off");
     }
 
     #[tokio::test]

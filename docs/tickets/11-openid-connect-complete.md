@@ -86,7 +86,7 @@ Until the third look this held only where everybody had opened every app, which 
 | To begin the sign-in | 35 to 499 ms, 654 ms | 4 to 11 ms, 55 ms |
 | In that, to look for older ones of the same browser | 0.5 to 333 ms, 496 ms | 0.4 to 5 ms, 11 ms |
 
-With fresh counts the decision took 45 ms, and takes 5. Two things did it. A wall that asks for a person's groups read who is in every group, four times for one decision. And by some counts Postgres compiled the statement first, which took 820 ms; Hallkeep's connections now turn that off. The last row needed nothing else: by some counts it still reads every open sign-in. The decision can still read all memberships, which took 1 ms of it here and grows with the people.
+With fresh counts the decision took 45 ms, and takes 5. Two things did it. A wall that asks for a person's groups read who is in every group, four times for one decision. And by some counts Postgres compiled the statement first, which took 820 ms; Hallkeep's transactions now turn that off. The last row needed nothing else: by some counts it still reads every open sign-in. The decision can still read all memberships, which took 1 ms of it here and grows with the people.
 
 A group's grant has a row to change for each member who loses the app. A mark that covers them all, as for an app, would have to know who has another way in.
 
