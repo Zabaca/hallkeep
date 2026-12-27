@@ -14,6 +14,14 @@ pub enum Fault {
     )]
     UnfitClient,
     #[error(
+        "The claim that everybody must have, or what it must say, is empty, too long, or has letters that nobody sees."
+    )]
+    UnfitClaim,
+    #[error(
+        "This address of Microsoft's is for the people of every company. Enter the one of your own: put your tenant's id where it says common or organizations."
+    )]
+    SharedAddress,
+    #[error(
         "The other server does not take the client id or the secret. Make a new secret there and save it here."
     )]
     ClientRefused,
@@ -81,8 +89,14 @@ pub enum Fault {
         "You signed in there too long ago, or in another way than is asked for here. Sign in there again."
     )]
     NotAsAsked,
-    #[error("The account is not one of the domain that this login is for. Choose another account.")]
-    AnotherDomain,
+    #[error(
+        "This login is not for the account that you signed in with there. Choose another account."
+    )]
+    NotForThisAccount,
+    #[error(
+        "The cryptography library failed. Try again, and look at the machine that Hallkeep runs on if it stays so."
+    )]
+    Library,
 }
 
 /// Whose it is to do something, which a page says before anything else.
@@ -94,6 +108,8 @@ pub enum Whose {
     Theirs,
     /// Whoever is signing in.
     Person,
+    /// Whoever runs Hallkeep.
+    Ours,
 }
 
 impl Fault {
@@ -101,6 +117,8 @@ impl Fault {
         match self {
             Self::UnfitIssuer
             | Self::UnfitClient
+            | Self::UnfitClaim
+            | Self::SharedAddress
             | Self::ClientRefused
             | Self::ReturnAddressRefused
             | Self::AddressNotAllowed
@@ -124,7 +142,8 @@ impl Fault {
             | Self::NotAgreed
             | Self::TheyRefused
             | Self::NotAsAsked
-            | Self::AnotherDomain => Whose::Person,
+            | Self::NotForThisAccount => Whose::Person,
+            Self::Library => Whose::Ours,
         }
     }
 }

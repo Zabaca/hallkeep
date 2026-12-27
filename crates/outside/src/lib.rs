@@ -14,40 +14,62 @@
 //! Each of these is made only by the one before, so no step can be left out: there is no other way to a
 //! [`Said`] than all of them. **The tokens are used within the last step and are not in what it gives.**
 //!
+//! ```text
+//! Login::new(Kind, client_id, Secret, returns_to)       what an admin typed
+//! login.look_up(&sends, now)                            kept for an hour, for everybody
+//! login.begin(&server, Asked, Browser, now)             gives the address, and what to keep
+//! Returned::read(query)                                 its `by` finds what was kept
+//! Begun::read(text)
+//! begun.back(returned, &login, &server, Browser, now)
+//! back.finish(&sends, &mut server, now)
+//! ```
+//!
+//! The last sends three requests at most: the code, more about the person where the ID token has no name or no
+//! address, and the keys once more where the token's is not among them, or they are an hour old.
+//!
 //! **Somebody is known again by the [`Outsider`] alone,** the issuer and that server's own id for them. All else
 //! is [`Claimed`], also an address that they call verified.
 //!
-//! **What a token says is judged here, and its signature by `jsonwebtoken`** (ADR 0004). That library takes an
-//! issuer that is a list, does not look at `iat`, takes any curve's key, and reads the clock itself, so it is
-//! asked about nothing but the signature.
+//! # What whoever uses it has to hold
 //!
-//! # What is still to come
+//! - **What is kept is taken out as it is looked up,** in one statement, so that it counts once.
+//! - **Each login has a return address of its own,** and the login that is given to [`Begun::back`] is the one
+//!   whose address the browser came to. Where a server does not say who it is ([`Told::names_itself`]), nothing
+//!   else tells it from another.
+//! - **The browser is sent off with a 303, never a 307,** which would take a password along that was posted just
+//!   before. **The page that it comes back to sends no referrer** and leads on at once, since the code is in its
+//!   address.
+//! - **What is proven, is proven to the organization whose login it is.** `core` holds that.
 //!
-//! ```text
-//! Login::new(Kind, client_id, Secret, returns_to)          -> Result<Login, Fault>
-//! login.look_up(&sends, now)                               -> Result<Server, Fault>       GitHub: asks nothing
-//! login.begin(&server, Asked, Browser, now)                -> Result<(Url, Begun), Fault>
-//! Returned::read(query)                                    -> Result<Returned, Fault>
-//! Begun::read(text)                                        -> Result<Begun, Fault>
-//! begun.back(returned, &login, &server, Browser, now)      -> Result<Back, Fault>         uses both up
-//! back.finish(&sends, &mut server, now)                    -> Result<Said, Fault>         uses it up
-//! ```
+//! # Whose judgement
 //!
-//! `finish` sends three requests at most: the code, more about the person where the ID token has no name or no
-//! address, and once more the keys where the token's is not among them and they are older than a minute.
+//! What a token says is judged here, and its signature by `jsonwebtoken` (ADR 0004). That library takes an
+//! issuer that is a list, does not look at `iat`, makes a key of a secret that is shown to everybody, and reads
+//! the clock itself, so it is asked about nothing but the signature.
+//!
+//! Nobody has signed in to Google or GitHub with this yet. Both are built to their published pages as they were
+//! on 2026-12-27.
 
 mod begun;
 mod fault;
+mod finish;
+mod json;
 mod login;
 mod said;
 mod sending;
+mod signature;
+mod token;
 
 pub use begun::{
     BEGUN_COUNTS_FOR, Back, Begun, Browser, CLOCKS_APART, Found, LONGEST_RETURN, Returned,
 };
 pub use fault::{Fault, Whose};
-pub use login::{Algorithm, Asked, Kind, Login, MOST_KEYS, SERVER_COUNTS_FOR, Server, Told};
+pub use login::{
+    Algorithm, Asked, Kind, LONGEST_SETTING, Login, MOST_KEYS, OnlyWith, SERVER_COUNTS_FOR, Server,
+    Told,
+};
 pub use said::{
-    Claimed, Claims, How, LONGEST_CLAIM, LONGEST_SUBJECT, Outsider, Said, TheirAddress,
+    Claimed, Claims, How, LONGEST_CLAIM, LONGEST_SUBJECT, MOST_ADDRESSES, Outsider, Said,
+    TheirAddress,
 };
 pub use sending::{Answer, LONGEST_ANSWER, Method, NotSent, Request, Secret, Sends};

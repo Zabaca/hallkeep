@@ -4,11 +4,17 @@ use std::fmt;
 
 use time::OffsetDateTime;
 
+use crate::Fault;
+use crate::json::Object;
+
 /// The longest subject (OpenID Connect Core, 2).
 pub const LONGEST_SUBJECT: usize = 255;
 
-/// The most of anything else that is kept of one claim.
+/// The longest that is kept of any other claim, as long as an address can be.
 pub const LONGEST_CLAIM: usize = 320;
+
+/// The most addresses that are kept of somebody.
+pub const MOST_ADDRESSES: usize = 100;
 
 /// Who somebody is at an outside login: its issuer and its own id for them. **This and nothing else is what
 /// somebody is known again by.** Both are compared letter for letter.
@@ -62,6 +68,13 @@ impl<T> fmt::Debug for Claimed<T> {
     }
 }
 
+/// What they say, if it is something to show. What is longer than anything of its kind, or has letters in it
+/// that steer a screen, is as good as not said.
+pub(crate) fn claimed(text: &str) -> Option<Claimed<String>> {
+    let fits = (1..=LONGEST_CLAIM).contains(&text.len()) && !text.chars().any(char::is_control);
+    fits.then(|| Claimed(text.to_owned()))
+}
+
 /// An email address that they have for somebody. **It is no verified address,** also when they call it that:
 /// whoever runs that server can write any address here, and it links nobody to anybody.
 #[derive(Clone)]
@@ -78,8 +91,39 @@ pub struct Claims {
     pub name: Option<Claimed<String>>,
     /// GitHub has several of them.
     pub addresses: Vec<Claimed<TheirAddress>>,
-    /// The domain that Google manages the account for (`hd`). An address of that domain does not say so.
-    pub domain: Option<Claimed<String>>,
+}
+
+impl Claims {
+    pub(crate) fn of(told: &Object) -> Self {
+        // Google's page has it as text.
+        let verified = told.get("email_verified");
+        let verified = verified
+            .is_some_and(|value| value.as_bool() == Some(true) || value.as_str() == Some("true"));
+        let address = told.text("email").and_then(claimed);
+        Self {
+            name: told.text("name").and_then(claimed),
+            addresses: address
+                .map(|address| {
+                    Claimed(TheirAddress {
+                        address: address.0,
+                        they_call_it_verified: verified,
+                        is_main: true,
+                    })
+                })
+                .into_iter()
+                .collect(),
+        }
+    }
+
+    /// Takes over what is missing here.
+    pub(crate) fn or(&mut self, more: Self) {
+        if self.name.is_none() {
+            self.name = more.name;
+        }
+        if self.addresses.is_empty() {
+            self.addresses = more.addresses;
+        }
+    }
 }
 
 /// How they say that somebody signed in there. Whether it counts for anything is the organization's to say.
@@ -96,13 +140,13 @@ pub struct How {
 ///
 /// ```compile_fail,E0451
 /// fn made_up(who: hallkeep_outside::Outsider) -> hallkeep_outside::Said {
-///     hallkeep_outside::Said { who, claims: Default::default(), how: Default::default(), signed_in_at: None }
+///     hallkeep_outside::Said { who, claims: Ok(Default::default()), how: Default::default(), signed_in_at: None }
 /// }
 /// ```
 #[derive(Clone, Debug)]
 pub struct Said {
     pub(crate) who: Outsider,
-    pub(crate) claims: Claims,
+    pub(crate) claims: Result<Claims, Fault>,
     pub(crate) how: How,
     pub(crate) signed_in_at: Option<OffsetDateTime>,
 }
@@ -112,8 +156,11 @@ impl Said {
         &self.who
     }
 
-    pub fn claims(&self) -> &Claims {
-        &self.claims
+    /// What there is to fill in a form with. **A fault is that it could not be read, which is not that they
+    /// told none.** Who it is stands all the same, so somebody who is known here gets in, and only a first
+    /// sign-in, which needs an address, stops at it.
+    pub fn claims(&self) -> Result<&Claims, Fault> {
+        self.claims.as_ref().map_err(|fault| *fault)
     }
 
     pub fn how(&self) -> &How {

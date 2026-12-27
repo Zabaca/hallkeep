@@ -1543,10 +1543,12 @@ dependencies = [
  "base64 0.23.1",
  "hallkeep-keys",
  "jsonwebtoken",
+ "proptest",
  "serde",
  "serde_json",
  "thiserror 2.0.24",
  "time",
+ "tokio",
  "url",
  "zeroize",
 ]

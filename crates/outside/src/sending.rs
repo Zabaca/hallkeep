@@ -9,8 +9,13 @@ use url::Url;
 use url::form_urlencoded::byte_serialize;
 use zeroize::Zeroizing;
 
+use crate::Fault;
+
 /// The most that is read of one answer: a server's document, its keys, or what it says of a person.
 pub const LONGEST_ANSWER: usize = 256 * 1024;
+
+/// The longest secret or token. Some servers put all that they know of somebody into one.
+const LONGEST_SECRET: usize = 16 * 1024;
 
 /// What Hallkeep proves itself with to an outside login. It is shown nowhere: `Debug` says only that
 /// there is one.
@@ -20,6 +25,16 @@ pub struct Secret(Zeroizing<String>);
 impl Secret {
     pub fn new(secret: impl Into<String>) -> Self {
         Self(Zeroizing::new(secret.into()))
+    }
+
+    /// Whether it can stand in a header, and nothing in it goes unseen.
+    pub(crate) fn fits(&self) -> bool {
+        (1..=LONGEST_SECRET).contains(&self.0.len())
+            && self.0.bytes().all(|byte| byte.is_ascii_graphic())
+    }
+
+    pub(crate) fn shown(&self) -> &str {
+        &self.0
     }
 }
 
@@ -37,10 +52,6 @@ pub enum Method {
 
 /// How a request shows whose it is.
 #[derive(Clone)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the steps that ask are to come")
-)]
 pub(crate) enum ShownBy {
     /// What anybody may read, such as a server's keys. Also where the secret is in the body, for a server
     /// that takes it nowhere else.
@@ -99,6 +110,13 @@ pub struct Answer {
     pub body: Zeroizing<Vec<u8>>,
 }
 
+impl Answer {
+    /// That it is away, or is asked too much.
+    pub(crate) fn is_their_fault(&self) -> bool {
+        self.status == 429 || self.status >= 500
+    }
+}
+
 impl fmt::Debug for Answer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Answer {}", self.status)
@@ -124,6 +142,20 @@ pub enum NotSent {
 /// server has to show a certificate for its name.
 pub trait Sends: Sync {
     fn send(&self, request: Request) -> impl Future<Output = Result<Answer, NotSent>> + Send;
+}
+
+/// Asks, and says in our words why there is no answer.
+pub(crate) async fn ask(sends: &impl Sends, request: Request) -> Result<Answer, Fault> {
+    let answer = sends.send(request).await.map_err(|why| match why {
+        NotSent::Address => Fault::AddressNotAllowed,
+        NotSent::NoAnswer => Fault::NoAnswer,
+        NotSent::TooMuch => Fault::TooMuch,
+    })?;
+    // Whoever sends reads no more than this. Should they, it stops here.
+    if answer.body.len() > LONGEST_ANSWER {
+        return Err(Fault::TooMuch);
+    }
+    Ok(answer)
 }
 
 #[cfg(test)]
