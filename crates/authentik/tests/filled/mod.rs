@@ -319,28 +319,42 @@ impl Authentik {
         ids
     }
 
-    /// A program of its own with a role that has these rights, and its token.
-    pub async fn token_with(&self, name: &str, rights: &[&str]) -> (String, Value) {
-        let person = json!({ "username": name, "name": name, "type": "service_account" });
+    /// The token of a program that is no superuser.
+    pub async fn token_of_another(&self) -> String {
+        let person = json!({ "username": "reader", "name": "reader", "type": "service_account" });
         let person = self.make("core/users/", person).await["pk"].clone();
-        let role = self.make("rbac/roles/", json!({ "name": name })).await["pk"].clone();
-        self.give(&role, json!({ "permissions": rights })).await;
-        let members = format!("rbac/roles/{}/add_user/", role.as_str().unwrap());
-        let added = self
-            .request(Method::POST, &members)
-            .json(&json!({ "pk": person }));
-        assert!(added.send().await.unwrap().status().is_success());
-        let token =
-            json!({ "identifier": name, "intent": "api", "user": person, "expiring": false });
+        let token = json!({ "identifier": "reader", "intent": "api", "user": person });
         self.make("core/tokens/", token).await;
-        let token = self.get(&format!("core/tokens/{name}/view_key/")).await;
-        (token["key"].as_str().unwrap().to_owned(), role)
+        let token = self.get("core/tokens/reader/view_key/").await;
+        token["key"].as_str().unwrap().to_owned()
     }
 
-    pub async fn give(&self, role: &Value, rights: Value) {
-        let role = role.as_str().unwrap();
-        let path = format!("rbac/permissions/assigned_by_roles/{role}/assign/");
-        self.make(&path, rights).await;
+    /// Whether an app that nothing is bound to is open to everybody. Waits until it holds, for this person
+    /// and this app.
+    pub async fn open_without_bindings(&self, open: bool, app: &str, person: i64) {
+        let mut flags = self.get("admin/settings/").await["flags"].clone();
+        flags["core_default_app_access"] = json!(open);
+        let request = self.request(Method::PATCH, "admin/settings/");
+        let set = request.json(&json!({ "flags": flags })).send().await;
+        assert!(set.unwrap().status().is_success());
+        for _ in 0..120 {
+            if self.says(app, person).await == open {
+                return;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        panic!("the setting does not hold after two minutes");
+    }
+
+    pub async fn remove_brands(&self) {
+        for brand in self.get("core/brands/").await["results"]
+            .as_array()
+            .unwrap()
+        {
+            let path = format!("core/brands/{}/", brand["brand_uuid"].as_str().unwrap());
+            let gone = self.request(Method::DELETE, &path).send().await.unwrap();
+            assert!(gone.status().is_success());
+        }
     }
 
     /// What an app is told of somebody: the id that it knows them by.

@@ -11,7 +11,7 @@ use reqwest::{Client, StatusCode};
 use serde::de::DeserializeOwned;
 use url::{Host, Url};
 
-use crate::theirs::{Listed, Me, Page, Passing, Permission, Theirs, Version};
+use crate::theirs::{Listed, Me, Page, Passing, Settings, Theirs, Version};
 use crate::{Moving, NotRead, Said, Secret, judge, seen};
 
 /// What is read at most.
@@ -40,29 +40,6 @@ pub(crate) const LIMITS: Limits = Limits {
 
 const PAGE: usize = 100;
 const AT_ONCE: usize = 8;
-
-/// What a token has to be allowed for everything there, and not for single things. The apps' secrets are
-/// shown only to whoever may change a connection too (`change_oauth2provider`), which is not asked for:
-/// without it they are missing, and named.
-pub const RIGHTS: &[&str] = &[
-    "authentik_brands.view_brand",
-    "authentik_core.view_application",
-    "authentik_core.view_applicationentitlement",
-    "authentik_core.view_group",
-    "authentik_core.view_propertymapping",
-    "authentik_core.view_provider",
-    "authentik_core.view_source",
-    "authentik_core.view_user",
-    "authentik_flows.view_flow",
-    "authentik_flows.view_flowstagebinding",
-    "authentik_outposts.view_outpost",
-    "authentik_policies.view_policy",
-    "authentik_policies.view_policybinding",
-    "authentik_providers_oauth2.view_oauth2provider",
-    "authentik_providers_proxy.view_proxyprovider",
-    "authentik_providers_saml.view_samlprovider",
-    "authentik_stages_authenticator_validate.view_authenticatorvalidatestage",
-];
 
 /// An authentik somewhere, and a token that opens it. It is only ever asked, and nothing there is changed.
 #[derive(Debug)]
@@ -169,7 +146,7 @@ impl Authentik {
         self.get(&["core", "users", "me"], &[])
             .await
             .map_err(|why| match why {
-                NotRead::TooFewRights(_) => NotRead::TokenRefused,
+                NotRead::NeedsSuperuser => NotRead::TokenRefused,
                 why => why,
             })
     }
@@ -178,18 +155,23 @@ impl Authentik {
         let me = self.me().await?;
         let version: Version = self.get(&["admin", "version"], &[]).await?;
         let version = version.version_current;
-        match release(&version) {
-            Some(Release::Lists) => {}
-            // It counts all apps for everybody, and gives others only those that they can open.
-            Some(Release::ListsForSuperusers) if me.user.is_superuser => {}
-            Some(Release::ListsForSuperusers) => return Err(NotRead::NeedsSuperuser),
-            None => return Err(NotRead::Version(seen(&version))),
+        if !is_read(&version) {
+            return Err(NotRead::Version(seen(&version)));
         }
+        // authentik leaves out of a list what a token may not see, without a word, and an app whose binding is
+        // left out looks open to everybody. No list of rights says that a token sees all: 2026.8 hides apps
+        // from others whatever they may do, and in 2026.11 an installation can narrow any list by code. A
+        // superuser alone is shown everything.
         if !me.user.is_superuser {
-            self.sees_all(&me).await?;
+            return Err(NotRead::NeedsSuperuser);
         }
-        Ok(Theirs {
+        let settings: Settings = self.get(&["admin", "settings"], &[]).await?;
+        if let Some(flag) = settings.flags.unknown().next() {
+            return Err(NotRead::Setting(seen(flag)));
+        }
+        let theirs = Theirs {
             version,
+            settings,
             users: self.list(&["core", "users"], &[]).await?,
             groups: self
                 .list(
@@ -220,35 +202,22 @@ impl Authentik {
             mappings: self.list(&["propertymappings", "all"], &[]).await?,
             sources: self.list(&["sources", "all"], &[]).await?,
             outposts: self.list(&["outposts", "instances"], &[]).await?,
-        })
+        };
+        // Something that goes from the first page and something that comes on the last leave the number as it
+        // was, and what moved up between them is on no page. So what closes an app is read twice.
+        let same = theirs.settings == self.get(&["admin", "settings"], &[]).await?
+            && theirs.bindings == self.list(&["policies", "bindings"], &[]).await?
+            && theirs.flows == self.list(&["flows", "instances"], &[]).await?
+            && theirs.stages == self.list(&["flows", "bindings"], &[]).await?
+            && theirs.brands == self.list(&["core", "brands"], &[]).await?;
+        if same {
+            Ok(theirs)
+        } else {
+            Err(NotRead::Changed)
+        }
     }
 
-    /// authentik leaves out of a list what a token may not see, without a word. So the token has to be
-    /// allowed to see everything: a right to single things is no such right, and is not in this list.
-    async fn sees_all(&self, me: &Me) -> Result<(), NotRead> {
-        let mut has = BTreeSet::new();
-        for role in me.user.roles.iter().take(PAGE) {
-            let rights: Vec<Permission> = self
-                .list(&["rbac", "permissions"], &[("role", role.pk.to_string())])
-                .await?;
-            has.extend(
-                rights
-                    .into_iter()
-                    .map(|right| format!("{}.{}", right.app_label, right.codename)),
-            );
-        }
-        let missing: Vec<_> = RIGHTS
-            .iter()
-            .filter(|right| !has.contains(**right))
-            .map(|right| (*right).to_owned())
-            .collect();
-        if missing.is_empty() {
-            return Ok(());
-        }
-        Err(NotRead::TooFewRights(missing))
-    }
-
-    /// Everything of one kind, page by page. It is all of it, or an error.
+    /// Everything of one kind, page by page: as many as there are said to be, or an error.
     async fn list<T: Listed + DeserializeOwned>(
         &self,
         path: &[&'static str],
@@ -312,7 +281,7 @@ impl Authentik {
         match answer.status() {
             StatusCode::OK => {}
             StatusCode::UNAUTHORIZED => return Err(NotRead::TokenRefused),
-            StatusCode::FORBIDDEN => return Err(NotRead::TooFewRights(vec![shown])),
+            StatusCode::FORBIDDEN => return Err(NotRead::NeedsSuperuser),
             status if status.is_redirection() => return Err(NotRead::SendsOn),
             status if status.is_server_error() => return Err(NotRead::Unreachable),
             _ => return Err(NotRead::Unreadable(shown)),
@@ -333,23 +302,15 @@ impl Authentik {
     }
 }
 
-enum Release {
-    Lists,
-    ListsForSuperusers,
-}
-
-/// The releases that were tried (scripts/test-authentik), by their number: 2026.11, and 2026.8 as it is
-/// since its last patch.
-fn release(version: &str) -> Option<Release> {
-    let mut parts = version.split('.').map(|part| part.parse::<u32>().ok());
-    let numbers = (parts.next()??, parts.next()??, parts.next()??);
-    if parts.next().is_some() {
-        return None;
-    }
-    match numbers {
-        (2026, 11, _) => Some(Release::Lists),
-        (2026, 8, 7..) => Some(Release::ListsForSuperusers),
-        _ => None,
+/// Whether this release was tried (scripts/test-authentik): 2026.11, and 2026.8 as it is since its last
+/// patch.
+fn is_read(version: &str) -> bool {
+    let parts = version.split('.').map(|part| part.parse::<u32>().ok());
+    let numbers: Option<Vec<_>> = parts.collect();
+    match numbers.as_deref() {
+        Some([2026, 11, _]) => true,
+        Some([2026, 8, patch]) => *patch >= 7,
+        _ => false,
     }
 }
 

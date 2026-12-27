@@ -43,6 +43,9 @@ pub enum Condition {
     Flow { flow: String },
     #[error("somebody's access to it ends by itself")]
     Ends,
+    /// authentik says the same: a setting of it closes such apps, where they are open to all otherwise.
+    #[error("it is given to nobody there, and that authentik is set to keep such apps closed")]
+    NotGiven,
     #[error("its access has \"{0}\" in it, which this Hallkeep does not know")]
     Unknown(String),
 }
@@ -128,6 +131,15 @@ pub enum Why {
     // Groups.
     #[error("It is below {} there. Here a group is in no other: its members keep the apps they could open by it, and get none that is given to the other group later.", quoted(.0))]
     Below(Vec<String>),
+    /// An app that makes something of a group's name looks for the one that it had.
+    #[error("Apps are told \"{here}\" for it, and not its name there.{}", .taken_by.as_ref().map(|other| format!(" The nearest name went to \"{other}\".")).unwrap_or_default())]
+    NewName {
+        here: String,
+        /// The group that has the short name which this one would have had.
+        taken_by: Option<String>,
+    },
+    #[error("Whoever is in it runs that authentik. Here they are people like all others.")]
+    Superusers,
 
     // Access.
     #[error("Nobody can open it here, because {0}.")]
@@ -154,6 +166,10 @@ pub enum Why {
     Pattern(Vec<String>),
     #[error("Hallkeep does not take these of its addresses: {}.", .0.join(", "))]
     NotTaken(Vec<String>),
+    #[error(
+        "It is told in the browser that somebody signs out. Hallkeep tells apps from server to server."
+    )]
+    ToldInBrowser,
     #[error("It has no redirect address, so nobody can sign in to it.")]
     NoWayBack,
     #[error("The token may not see its secret.")]
@@ -170,6 +186,10 @@ pub enum Why {
     // The installation.
     #[error("A flow does not come. What people need to sign in is in Hallkeep's rules.")]
     Flow,
+    #[error(
+        "The flows that every authentik has do not come either, nor what was changed in them. One that can turn people away is named with the apps behind it."
+    )]
+    OwnFlows,
     #[error("People sign in there through this other login.")]
     Source,
     #[error("An outpost does not come. Your own proxy asks Hallkeep.")]
@@ -206,9 +226,13 @@ impl Why {
                 "Give each of them an address of their own in authentik, or disable those who left, and read it again."
             }
             Self::Below(_) => "Give an app to each group that is to have it.",
+            Self::NewName { .. } => {
+                "Where an app has the name of a group in its settings, write the new one there."
+            }
+            Self::Superusers => "Give a role to whoever is to manage Hallkeep.",
             Self::ForNobody(_) => "Decide who is to open it, and give it to a group or to people.",
             Self::Frozen(_) => {
-                "Look at who is in the group that was made for it, or give the app to another."
+                "Look at who is in the group that was made for it, or give the app to another. The apps that are open to everybody share one."
             }
             Self::Connection(_) => "See whether the app can do OpenID Connect.",
             Self::Link => "Add it with the way it signs people in, or keep the link elsewhere.",
@@ -220,6 +244,9 @@ impl Why {
             }
             Self::Pattern(_) => "Give each address in full.",
             Self::NotTaken(_) => "Give each as a whole address that begins with https://.",
+            Self::ToldInBrowser => {
+                "Give the address where its server is told (back-channel), if it has one."
+            }
             Self::NoWayBack => "Give the address where the app takes people back.",
             Self::SecretNotSeen => {
                 "Read it with a token that may change OAuth2 providers, or give the app a new secret."
@@ -230,6 +257,9 @@ impl Why {
             }
             Self::Entitlements(_) => "Make the roles for the app, and give them with the access.",
             Self::Flow => "Set the rules of the organization.",
+            Self::OwnFlows => {
+                "If you changed one, see whether the organization's rules say the same."
+            }
             Self::Source => "They sign in with a passkey or a password of their own here.",
             Self::Outpost => "Set up your proxy as docs/front-check says.",
         }
@@ -251,16 +281,16 @@ pub enum NotRead {
     SendsOn,
     #[error("authentik does not take this token.")]
     TokenRefused,
-    /// Not merely less to show: what a token cannot see is left out without a word, and an app whose
-    /// access is left out looks open to everybody.
-    #[error("The token may not see everything. It has no right to: {}.", .0.join(", "))]
-    TooFewRights(Vec<String>),
+    /// Not merely less to show: an app whose access is left out looks open to everybody.
     #[error(
-        "This takes the token of a superuser. authentik answers others with less, and does not say so."
+        "This takes the token of a superuser. authentik shows others less, whatever rights they have, and does not say so."
     )]
     NeedsSuperuser,
     #[error("This authentik is {0}, and Hallkeep reads 2026.11, and 2026.8 from 2026.8.7 on.")]
     Version(String),
+    /// It could change who gets in, as others do.
+    #[error("This authentik has the setting \"{0}\", which this Hallkeep does not know.")]
+    Setting(String),
     #[error("Something changed there while it was read.")]
     Changed,
     #[error("There is more of this than Hallkeep reads: {0}.")]
@@ -281,9 +311,9 @@ impl NotRead {
             Self::Unreachable => "authentik_unreachable",
             Self::SendsOn => "authentik_sends_on",
             Self::TokenRefused => "authentik_token_refused",
-            Self::TooFewRights(_) => "authentik_too_few_rights",
             Self::NeedsSuperuser => "authentik_needs_superuser",
             Self::Version(_) => "authentik_version",
+            Self::Setting(_) => "authentik_setting",
             Self::Changed => "authentik_changed",
             Self::TooMuch(_) => "authentik_too_much",
             Self::TooLong => "authentik_too_slow",
@@ -303,10 +333,11 @@ impl NotRead {
             Self::TokenRefused => {
                 "Make one in authentik, under Directory, Tokens and App passwords, with the intent API Token."
             }
-            Self::TooFewRights(_) | Self::NeedsSuperuser => {
-                "The simplest is a token of one of authentik's superusers: make it under Directory, Tokens and App passwords, with the intent API Token, let it end tomorrow, and remove it when the move is done. With 2026.11 another person's token can read too, when a role of theirs has each of these rights for all objects and not for single ones. To hold Hallkeep's answer against authentik's own it takes a superuser's."
+            Self::NeedsSuperuser => {
+                "Make one as a superuser in authentik, under Directory, Tokens and App passwords, with the intent API Token. Let it end tomorrow, and remove it when the move is done."
             }
             Self::Version(_) => "Bring authentik up to one of these first.",
+            Self::Setting(_) => "Ask for a newer Hallkeep.",
             Self::Changed => "Try again when nobody works on it.",
             Self::TooMuch(_) | Self::TooLong => {
                 "Look at what is in there that nobody needs. If all of it is, tell us how much it is."
@@ -352,6 +383,13 @@ mod tests {
             Why::Below(names()),
             Why::ForNobody(policy),
             Why::Frozen(Frozen::OpenToAll),
+            Why::NewName {
+                here: "admins-2".to_owned(),
+                taken_by: Some("admins".to_owned()),
+            },
+            Why::Superusers,
+            Why::ToldInBrowser,
+            Why::OwnFlows,
             Why::Connection("LDAP".to_owned()),
             Why::Link,
             Why::Saml,
@@ -390,9 +428,9 @@ mod tests {
             NotRead::Unreachable,
             NotRead::SendsOn,
             NotRead::TokenRefused,
-            NotRead::TooFewRights(names()),
             NotRead::NeedsSuperuser,
             NotRead::Version("2025.1.0".to_owned()),
+            NotRead::Setting("new".to_owned()),
             NotRead::Changed,
             NotRead::TooMuch("bytes"),
             NotRead::TooLong,

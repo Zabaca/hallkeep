@@ -44,7 +44,10 @@ async fn a_real_one_is_read_and_nobody_gets_in_who_could_not() {
     what_does_not_come(&moving, &ids);
     each_app_knows_them_by_what_it_did(&authentik, &moving, &ids).await;
     the_plan_reads_the_file(&moving);
-    tokens(&authentik, &moving).await;
+    a_setting_closes_what_is_given_to_nobody(&authentik, &reader, &moving).await;
+    let another = as_reader(&authentik, &authentik.token_of_another().await);
+    let refused = another.read(&[]).await.unwrap_err();
+    assert_eq!(refused, NotRead::NeedsSuperuser);
     // Last, since it closes nearly everything.
     a_condition_on_signing_in(&authentik, &reader).await;
 }
@@ -194,35 +197,38 @@ fn the_plan_reads_the_file(moving: &Moving) {
     }
 }
 
-/// A token of a role reads the same as a superuser's, or it is refused.
-async fn tokens(authentik: &Authentik, moving: &Moving) {
-    let all = hallkeep_authentik::RIGHTS;
-    let (token, _) = authentik.token_with("sees-all", all).await;
-    let read = as_reader(authentik, &token).read(&[]).await;
-    if moving.version.starts_with("2026.8.") {
-        assert_eq!(read.unwrap_err(), NotRead::NeedsSuperuser);
-        return;
+/// A setting of the whole installation decides on apps that nothing counts for.
+async fn a_setting_closes_what_is_given_to_nobody(
+    authentik: &Authentik,
+    reader: &hallkeep_authentik::Authentik,
+    before: &Moving,
+) {
+    let person = before.people.keys().next().unwrap().0;
+    let open = ["archive", "handbook"];
+    // 2026.8 has no dry runs, so `archive` has other bindings there, and none that count.
+    for app in open {
+        assert!(!who(before, app).is_empty());
     }
-    let read = read.unwrap();
-    assert_eq!(read.apps.len(), moving.apps.len());
-    for app in moving.apps.keys() {
-        assert_eq!(who(&read, &app.0), who(moving, &app.0));
+    authentik
+        .open_without_bindings(false, "handbook", person)
+        .await;
+    let moving = reader.read(&[]).await.unwrap();
+    for app in &APPS {
+        if open.contains(&app.name) {
+            assert!(who(&moving, app.name).is_empty(), "{}", app.name);
+        } else {
+            assert_eq!(who(&moving, app.name), who(before, app.name));
+        }
     }
-    assert!(read.left.iter().any(|left| left.why == Why::SecretNotSeen));
-    let says = as_reader(authentik, &token).says(moving).await;
-    assert_eq!(says.unwrap_err(), NotRead::NeedsSuperuser);
-
-    // One binding of all, and no word about the others: it would open every app to everybody.
-    let right = "authentik_policies.view_policybinding";
-    let some: Vec<_> = all.iter().copied().filter(|one| *one != right).collect();
-    let (token, role) = authentik.token_with("sees-one", &some).await;
-    let binding = authentik.get("policies/bindings/?page_size=1").await["results"][0]["pk"].clone();
-    let one = json!({
-        "permissions": [right], "model": "authentik_policies.policybinding", "object_pk": binding,
-    });
-    authentik.give(&role, one).await;
-    let refused = as_reader(authentik, &token).read(&[]).await.unwrap_err();
-    assert_eq!(refused, NotRead::TooFewRights(vec![right.to_owned()]));
+    let said = reader.says(&moving).await.unwrap();
+    for app in open {
+        assert!(said.opens[&TheirApp(app.to_owned())].is_empty());
+    }
+    let differences = moving.against(&said);
+    assert!(differences.iter().all(|one| one.is == Differs::Announced));
+    authentik
+        .open_without_bindings(true, "handbook", person)
+        .await;
 }
 
 /// Whoever is not in this group is not signed in any more, so no app behind it is as it was.
@@ -259,4 +265,9 @@ async fn a_condition_on_signing_in(authentik: &Authentik, reader: &hallkeep_auth
     }
     let moving = reader.read(&[flow.to_owned()]).await.unwrap();
     assert!(!who(&moving, "wiki").is_empty() && who(&moving, "vault").is_empty());
+    // authentik goes on with this flow when no brand names it.
+    authentik.remove_brands().await;
+    let moving = reader.read(&[]).await.unwrap();
+    assert!(moving.gates.iter().any(|gate| gate.flow == flow));
+    assert!(who(&moving, "wiki").is_empty());
 }

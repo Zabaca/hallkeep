@@ -7,7 +7,9 @@ use hallkeep_config::values;
 use hallkeep_config::write::{list, quoted, variable};
 use hallkeep_core::Holder;
 
-use crate::{Access, App, Connection, Moving, Secret, TheirApp, TheirGroup, TheirPerson, Why};
+use crate::{
+    Access, App, Connection, Frozen, Group, Moving, Secret, TheirApp, TheirGroup, TheirPerson, Why,
+};
 
 /// A file and what it does not say itself.
 #[derive(Debug)]
@@ -22,30 +24,66 @@ pub struct File {
 
 /// Short names that are given out once each.
 #[derive(Default)]
-struct Names {
+pub(crate) struct Names {
     taken: BTreeSet<String>,
     /// How often each was asked for, so that a thousand of one name are not tried one by one.
     asked: HashMap<String, usize>,
 }
 
 impl Names {
-    fn take(&mut self, title: &str, else_: &str) -> String {
-        let name = values::as_name(title).unwrap_or_else(|| else_.to_owned());
-        let asked = self.asked.entry(name.clone()).or_default();
+    /// A name for each, in their order. An app that makes `admins` its admins goes by the name alone, so
+    /// what is called that already keeps it, then comes what differs by capital letters alone, and nobody
+    /// is given a number that is the name of another.
+    fn take<'t>(&mut self, titles: impl Iterator<Item = &'t str>, else_: &str) -> Vec<String> {
+        let mut wanted: Vec<_> = titles
+            .enumerate()
+            .map(|(at, title)| {
+                let name = values::as_name(title).unwrap_or_else(|| else_.to_owned());
+                let far = (name != title, name != title.to_lowercase());
+                (far, at, name)
+            })
+            .collect();
+        wanted.sort();
+        let mut given = BTreeMap::new();
+        wanted.retain(|(_, at, name)| {
+            let is_free = self.taken.insert(name.clone());
+            if is_free {
+                given.insert(*at, name.clone());
+            }
+            !is_free
+        });
+        for (_, at, name) in wanted {
+            let made = self.numbered(&name);
+            given.insert(at, made);
+        }
+        given.into_values().collect()
+    }
+
+    fn numbered(&mut self, name: &str) -> String {
+        // A name has 63 characters at most, all of them plain.
+        let short: String = name.chars().take(50).collect();
+        let asked = self.asked.entry(short.clone()).or_insert(1);
         loop {
             *asked += 1;
-            let made = if *asked == 1 {
-                name.clone()
-            } else {
-                // A name has 63 characters at most, all of them plain.
-                let short: String = name.chars().take(50).collect();
-                format!("{}-{asked}", short.trim_end_matches('-'))
-            };
+            let made = format!("{}-{asked}", short.trim_end_matches('-'));
             if self.taken.insert(made.clone()) {
                 return made;
             }
         }
     }
+}
+
+/// What each group is called in the file, and so to the apps that ask for somebody's groups.
+pub(crate) fn group_names(
+    names: &mut Names,
+    groups: &BTreeMap<TheirGroup, Group>,
+) -> BTreeMap<TheirGroup, String> {
+    let titles = groups.values().map(|group| group.title.as_str());
+    groups
+        .keys()
+        .copied()
+        .zip(names.take(titles, "group"))
+        .collect()
 }
 
 fn line(file: &mut String, name: &str, value: impl std::fmt::Display) {
@@ -68,8 +106,56 @@ struct Writer<'a> {
     /// Whom an address stands for, and nobody else.
     people: BTreeMap<TheirPerson, &'a str>,
     groups: BTreeMap<TheirGroup, String>,
-    /// The groups that are made for an app.
-    made: BTreeMap<&'a TheirApp, String>,
+    /// The one for each app that has one made.
+    made_for: BTreeMap<&'a TheirApp, String>,
+    made: Vec<Made<'a>>,
+}
+
+/// A group that is made for those who could open an app.
+struct Made<'a> {
+    name: String,
+    title: String,
+    who: &'a BTreeSet<TheirPerson>,
+    from: Frozen,
+    /// More than one when they are open to everybody: 5,000 people in the group of each of ten apps would be
+    /// more than a file may be.
+    apps: Vec<&'a TheirApp>,
+}
+
+fn made(apps: &BTreeMap<TheirApp, App>) -> Vec<Made<'_>> {
+    let mut to_all: Vec<Made> = Vec::new();
+    let mut others = Vec::new();
+    for (id, app) in apps {
+        let Access::Made { who, from } = &app.access else {
+            continue;
+        };
+        let is_to_all = *from == Frozen::OpenToAll;
+        if is_to_all && let Some(made) = to_all.iter_mut().find(|made| made.who == who) {
+            made.apps.push(id);
+            continue;
+        }
+        let (name, title) = if is_to_all {
+            let title = "Everybody from authentik".to_owned();
+            ("everybody-from-authentik".to_owned(), title)
+        } else {
+            let title = format!("{}: who could open it", app.title);
+            (format!("{}-people", id.0), title)
+        };
+        let made = Made {
+            name,
+            title,
+            who,
+            from: *from,
+            apps: vec![id],
+        };
+        if is_to_all {
+            to_all.push(made);
+        } else {
+            others.push(made);
+        }
+    }
+    to_all.append(&mut others);
+    to_all
 }
 
 impl Moving {
@@ -88,18 +174,20 @@ impl Moving {
         let people = self.people.iter().filter(|(id, _)| !shared.contains(id));
         let people = people.filter_map(|(id, one)| Some((*id, one.address.as_deref()?)));
         let mut names = Names::default();
-        let groups = self.groups.iter();
-        let groups = groups.map(|(id, group)| (*id, names.take(&group.title, "group")));
-        let groups = groups.collect();
-        let made = self.apps.iter().filter_map(|(id, app)| {
-            let is_made = matches!(app.access, Access::Made { .. });
-            is_made.then(|| (id, names.take(&format!("{}-people", id.0), "people")))
-        });
-        let made = made.collect();
+        let groups = group_names(&mut names, &self.groups);
+        let mut made = made(&self.apps);
+        let given = names.take(made.iter().map(|made| made.name.as_str()), "people");
+        for (made, name) in made.iter_mut().zip(given) {
+            made.name = name;
+        }
         let writer = Writer {
             moving: self,
             people: people.collect(),
             groups,
+            made_for: made
+                .iter()
+                .flat_map(|made| made.apps.iter().map(|app| (*app, made.name.clone())))
+                .collect(),
             made,
         };
         writer.file(organization)
@@ -120,25 +208,29 @@ impl Writer<'_> {
                 line(&mut text, "members", self.members(&group.members));
             }
         }
-        for (id, app) in &self.moving.apps {
-            if let (Some(name), Access::Made { who, from }) = (self.made.get(id), &app.access) {
-                let _ = writeln!(text, "\n# Made for {}. {from}\n[groups.{name}]", id.0);
-                title(&mut text, &format!("{}: who could open it", app.title));
-                line(&mut text, "members", self.members(who));
-            }
+        for made in &self.made {
+            let apps: Vec<_> = made.apps.iter().map(|app| app.0.as_str()).collect();
+            let apps = apps.join(", ");
+            let _ = writeln!(
+                text,
+                "\n# Made for {apps}. {}\n[groups.{}]",
+                made.from, made.name
+            );
+            title(&mut text, &made.title);
+            line(&mut text, "members", self.members(made.who));
         }
-        let mut names = Names::default();
+        let apps = self.moving.apps.keys();
+        let names = Names::default().take(apps.map(|app| app.0.as_str()), "app");
         let mut hosts = BTreeSet::new();
         let mut secrets = BTreeMap::new();
         let mut without = Vec::new();
-        for (id, app) in &self.moving.apps {
+        for ((id, app), name) in self.moving.apps.iter().zip(names) {
             let can_be_set = match &app.connection {
                 Connection::Oidc(oidc) => !oidc.redirect_addresses.is_empty(),
                 Connection::FrontCheck { host } => hosts.insert(host),
                 Connection::Saml(_) | Connection::None => false,
             };
             if can_be_set {
-                let name = names.take(&id.0, "app");
                 self.app(&mut text, &mut secrets, &name, id, app);
             } else {
                 let _ = writeln!(
@@ -215,7 +307,7 @@ impl Writer<'_> {
     fn access(&self, id: &TheirApp, app: &App) -> String {
         let mut names: Vec<String> = match &app.access {
             Access::Nobody { .. } => Vec::new(),
-            Access::Made { .. } => self.made.get(id).cloned().into_iter().collect(),
+            Access::Made { .. } => self.made_for.get(id).cloned().into_iter().collect(),
             Access::To(to) => to
                 .iter()
                 .filter_map(|holder| match holder {

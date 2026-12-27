@@ -42,7 +42,6 @@ listed!(
     Mapping by pk: Uuid,
     Source by pk: Uuid,
     Outpost by pk: Uuid,
-    Permission by id: i64,
 );
 
 #[derive(Debug, Deserialize)]
@@ -64,24 +63,35 @@ pub struct Me {
 #[derive(Debug, Deserialize)]
 pub struct MeUser {
     pub is_superuser: bool,
-    pub roles: Vec<MeRole>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct MeRole {
-    pub pk: Uuid,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct Permission {
-    pub id: i64,
-    pub codename: String,
-    pub app_label: String,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct Version {
     pub version_current: String,
+}
+
+#[derive(Debug, Default, PartialEq, Deserialize)]
+pub struct Settings {
+    pub flags: Flags,
+}
+
+/// What changes how the whole of it works.
+#[derive(Debug, PartialEq, Deserialize)]
+pub struct Flags {
+    /// Whether an app is open to everybody when no binding of it counts. Otherwise it is for nobody.
+    pub core_default_app_access: bool,
+    #[serde(flatten)]
+    pub rest: Rest,
+}
+
+/// As authentik has them from the beginning.
+impl Default for Flags {
+    fn default() -> Self {
+        Self {
+            core_default_app_access: true,
+            rest: Rest::new(),
+        }
+    }
 }
 
 /// Its answer on whether somebody can open an app.
@@ -116,6 +126,7 @@ pub struct Attributes {
 pub struct Group {
     pub pk: Uuid,
     pub name: String,
+    pub is_superuser: bool,
     pub parents: Vec<Uuid>,
 }
 
@@ -145,7 +156,7 @@ pub struct Provider {
     pub property_mappings: Vec<Uuid>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, PartialEq, Deserialize)]
 pub struct Binding {
     pub pk: Uuid,
     pub target: Uuid,
@@ -206,7 +217,7 @@ pub struct Proxy {
     pub skip_path_regex: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, PartialEq, Deserialize)]
 pub struct Flow {
     pub pk: Uuid,
     /// Its other id, which a binding takes too.
@@ -222,7 +233,7 @@ pub struct Flow {
 }
 
 /// A stage at its place in a flow.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, PartialEq, Deserialize)]
 pub struct StageBinding {
     pub pk: Uuid,
     /// Its other id, which a binding takes too.
@@ -234,7 +245,7 @@ pub struct StageBinding {
     pub rest: Rest,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, PartialEq, Deserialize)]
 pub struct Stage {
     pub name: String,
     pub verbose_name: String,
@@ -249,9 +260,11 @@ pub struct ValidateStage {
     pub not_configured_action: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, PartialEq, Deserialize)]
 pub struct Brand {
     pub brand_uuid: Uuid,
+    /// The one for every address that no other is for.
+    pub default: bool,
     pub flow_authentication: Option<Uuid>,
 }
 
@@ -287,6 +300,7 @@ pub struct Outpost {
 #[derive(Debug, Default)]
 pub struct Theirs {
     pub version: String,
+    pub settings: Settings,
     pub users: Vec<User>,
     pub groups: Vec<Group>,
     pub applications: Vec<Application>,
@@ -350,9 +364,23 @@ const STAGE_BINDING: &[&str] = &[
     "re_evaluate_policies",
 ];
 
+/// `rbac_custom_permissions` narrows what a token sees, but for a superuser's. The others are about pages.
+const FLAGS: &[&str] = &[
+    "enterprise_audit_include_expanded_diff",
+    "flows_continuous_login",
+    "flows_refresh_others",
+    "rbac_custom_permissions",
+];
+
 fn unknown<'a>(rest: &'a Rest, known: &'a [&str]) -> impl Iterator<Item = &'a str> {
     let names = rest.keys().map(String::as_str);
     names.filter(move |name| !known.contains(name))
+}
+
+impl Flags {
+    pub fn unknown(&self) -> impl Iterator<Item = &str> {
+        unknown(&self.rest, FLAGS)
+    }
 }
 
 impl Application {

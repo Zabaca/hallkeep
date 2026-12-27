@@ -5,11 +5,10 @@
 //!
 //! - An app whose access rests on anything that is not understood is for nobody ([`Access::Nobody`]).
 //!   That holds for what this version does not know yet, too: a binding with a field that is new.
-//! - An app that nothing is bound to is open to everybody there. It comes with a group made of those who
+//! - An app that nothing is bound to is open to everybody there, unless a setting closes all such apps. It comes with a group made of those who
 //!   can open it now ([`Access::Made`]), so whoever joins later is not in by themselves.
 //! - authentik quietly leaves out of a list what a token may not see. An app whose binding is left out
-//!   would look open to everybody, so a token that does not see all of them is refused
-//!   ([`NotRead::TooFewRights`]).
+//!   would look open to everybody, so only a superuser's token is taken ([`NotRead::NeedsSuperuser`]).
 //! - An app is told the groups that somebody is in, and not those above them. So nobody is put into a group
 //!   that they were not in. Access for a group above is given to each group below it instead.
 //!
@@ -25,7 +24,7 @@ mod moving;
 mod secret;
 mod theirs;
 
-pub use client::{Authentik, RIGHTS};
+pub use client::Authentik;
 pub use file::File;
 pub use left::{About, Condition, Gate, Left, NotRead, Turns, Why, seen};
 pub use moving::{

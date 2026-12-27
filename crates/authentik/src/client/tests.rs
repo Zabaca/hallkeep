@@ -55,12 +55,17 @@ fn page(count: usize, results: Value) -> Response {
     Json(json!({ "pagination": { "count": count, "next": 0 }, "results": results })).into_response()
 }
 
-fn me(superuser: bool, roles: Value) -> Response {
-    Json(json!({ "user": { "is_superuser": superuser, "roles": roles } })).into_response()
+fn me(superuser: bool) -> Response {
+    Json(json!({ "user": { "is_superuser": superuser } })).into_response()
 }
 
 fn version(version: &str) -> Response {
     Json(json!({ "version_current": version })).into_response()
+}
+
+fn settings() -> Response {
+    Json(json!({ "avatars": "initials", "flags": { "core_default_app_access": true } }))
+        .into_response()
 }
 
 fn person(number: i64) -> Value {
@@ -77,8 +82,9 @@ fn empty_but(
 ) -> impl Fn(&str, &str) -> Response + Send + Sync + 'static {
     move |path, query| {
         other(path, query).unwrap_or_else(|| match path {
-            "core/users/me/" => me(true, json!([])),
+            "core/users/me/" => me(true),
             "admin/version/" => version("2026.11.1"),
+            "admin/settings/" => settings(),
             _ => page(0, json!([])),
         })
     }
@@ -103,57 +109,83 @@ async fn an_empty_authentik_is_read() {
     let moving = authentik.read(&[]).await.unwrap();
     assert!(moving.people.is_empty() && moving.apps.is_empty());
     assert_eq!(moving.version, "2026.11.1");
-    assert_eq!(asked.load(Ordering::Relaxed), 18);
+    assert_eq!(asked.load(Ordering::Relaxed), 24);
 }
 
+/// Whatever rights it has: they do not say what is left out.
 #[tokio::test]
-async fn a_token_that_may_not_see_everything_is_refused() {
-    // What the role may do for all objects. That it may see one single binding is in no list of these.
-    let rights = |without: &'static str| {
-        empty_but(move |path, _| match path {
-            "core/users/me/" => Some(me(
-                false,
-                json!([{ "name": "Reader", "pk": uuid::Uuid::nil() }]),
-            )),
-            "rbac/permissions/" => {
-                let has = RIGHTS.iter().filter(|right| **right != without).enumerate();
-                let has: Vec<_> = has
-                    .map(|(id, right)| {
-                        let (app, name) = right.split_once('.').unwrap();
-                        json!({ "id": id, "app_label": app, "codename": name })
-                    })
-                    .collect();
-                Some(page(has.len(), json!(has)))
-            }
-            _ => None,
-        })
-    };
-    for right in RIGHTS {
-        let refused = refused(rights(right)).await;
-        assert_eq!(refused, NotRead::TooFewRights(vec![(*right).to_owned()]));
-        assert!(refused.to_string().contains(right));
-        assert!(refused.fix().contains("superuser") && refused.fix().contains("role"));
-    }
-    let (authentik, _) = server(rights("")).await;
-    authentik.read(&[]).await.unwrap();
-
-    // Nor one with no role, or one that is refused on the way.
-    let none = empty_but(|path, _| (path == "core/users/me/").then(|| me(false, json!([]))));
-    assert_eq!(
-        refused(none).await,
-        NotRead::TooFewRights(RIGHTS.iter().map(|one| (*one).to_owned()).collect())
-    );
+async fn only_a_superusers_token_is_taken() {
+    let other = empty_but(|path, _| (path == "core/users/me/").then(|| me(false)));
+    let (authentik, asked) = server(other).await;
+    let refused = authentik.read(&[]).await.unwrap_err();
+    assert_eq!(refused, NotRead::NeedsSuperuser);
+    assert!(refused.fix().contains("superuser"));
+    // Before anything else is asked.
+    assert_eq!(asked.load(Ordering::Relaxed), 2);
+    // One who is none any more, on the way.
     let forbidden = empty_but(|path, _| {
         (path == "policies/bindings/").then(|| StatusCode::FORBIDDEN.into_response())
     });
+    assert_eq!(self::refused(forbidden).await, NotRead::NeedsSuperuser);
+}
+
+/// The first version did not ask for it, and an app that nothing was bound to was open to everybody.
+#[tokio::test]
+async fn a_setting_that_is_not_there_or_new_stops_it() {
+    let with = |flags: Value| {
+        empty_but(move |path, _| {
+            (path == "admin/settings/").then(|| Json(json!({ "flags": flags })).into_response())
+        })
+    };
+    let (authentik, _) = server(with(
+        json!({ "core_default_app_access": false, "rbac_custom_permissions": true }),
+    ))
+    .await;
+    authentik.read(&[]).await.unwrap();
+    let unreadable = NotRead::Unreadable("admin/settings".to_owned());
+    for flags in [
+        json!({}),
+        json!({ "core_default_app_access": null }),
+        json!(null),
+    ] {
+        assert_eq!(refused(with(flags)).await, unreadable);
+    }
+    let new = json!({ "core_default_app_access": true, "core_mondays_off": false });
     assert_eq!(
-        refused(forbidden).await,
-        NotRead::TooFewRights(vec!["policies/bindings".to_owned()])
+        refused(with(new)).await,
+        NotRead::Setting("core_mondays_off".to_owned())
     );
-    let not_taken = empty_but(|path, _| {
-        (path == "core/users/me/").then(|| StatusCode::FORBIDDEN.into_response())
+}
+
+/// Between two pages one goes and one comes: the number fits, no key comes twice, and one was on no page.
+#[tokio::test]
+async fn what_closes_an_app_is_read_twice() {
+    let binding = |number: usize| {
+        json!({
+            "pk": uuid::Uuid::from_u128(number as u128), "target": uuid::Uuid::nil(), "policy": null, "group": null,
+            "user": 1, "negate": false, "enabled": true, "expiring": false, "expires": null,
+        })
+    };
+    let asked = AtomicU32::new(0);
+    let moves = empty_but(move |path, query| {
+        if path != "policies/bindings/" {
+            return None;
+        }
+        // Number 1 goes and number 102 comes after the first page was sent.
+        let from = if asked.fetch_add(1, Ordering::Relaxed) == 0 {
+            1
+        } else {
+            2
+        };
+        let first = if query.contains("&page=1") {
+            from
+        } else {
+            from + 100
+        };
+        let all = (first..=100 + from).take(100).map(binding);
+        Some(page(101, all.collect()))
     });
-    assert_eq!(refused(not_taken).await, NotRead::TokenRefused);
+    assert_eq!(refused(moves).await, NotRead::Changed);
 }
 
 #[tokio::test]
@@ -171,24 +203,18 @@ fn what_is_read_at_most_is_more_than_a_company_has() {
     assert_eq!(LIMITS.whole.as_secs(), 1800);
 }
 
-/// 2026.8 counts all apps for everybody, and gives them out only to a superuser.
 #[tokio::test]
 async fn only_releases_that_were_tried_are_read() {
-    let is = |number: &'static str, superuser| {
+    let is = |number: &'static str| {
         empty_but(move |path, _| match path {
-            "core/users/me/" => Some(me(superuser, json!([]))),
             "admin/version/" => Some(version(number)),
             _ => None,
         })
     };
     for number in ["2026.11.0", "2026.11.9", "2026.8.7", "2026.8.12"] {
-        let (authentik, _) = server(is(number, true)).await;
+        let (authentik, _) = server(is(number)).await;
         authentik.read(&[]).await.unwrap();
     }
-    assert_eq!(
-        refused(is("2026.8.7", false)).await,
-        NotRead::NeedsSuperuser
-    );
     let others = [
         "2026.8.6",
         "2026.5.10",
@@ -203,7 +229,7 @@ async fn only_releases_that_were_tried_are_read() {
     ];
     for number in others {
         assert_eq!(
-            refused(is(number, true)).await,
+            refused(is(number)).await,
             NotRead::Version(number.to_owned())
         );
     }
@@ -256,7 +282,7 @@ async fn a_server_that_never_ends_is_left() {
     // The same page for ever.
     let (authentik, asked) = server(people(|_| page(900, json!([person(1)])))).await;
     assert_eq!(authentik.read(&[]).await.unwrap_err(), NotRead::Changed);
-    assert_eq!(asked.load(Ordering::Relaxed), 4);
+    assert_eq!(asked.load(Ordering::Relaxed), 5);
     // More than anybody has.
     let many = people(|number| page(usize::MAX, json!([person(number as i64)])));
     assert_eq!(refused(many).await, NotRead::TooMuch("users"));
@@ -302,10 +328,13 @@ async fn all_of_it_together_has_an_end() {
     let app = Router::new().fallback(|request: Request| async move {
         let path = request.uri().path();
         if path.ends_with("/me/") {
-            return me(true, json!([]));
+            return me(true);
         }
         if path.ends_with("/version/") {
             return version("2026.11.1");
+        }
+        if path.ends_with("/settings/") {
+            return settings();
         }
         tokio::time::sleep(Duration::from_millis(300)).await;
         let number = request
@@ -412,7 +441,7 @@ async fn who_opens_what_is_asked_by_a_superuser_alone() {
     let answer = move |superuser| {
         let app = app.clone();
         empty_but(move |path, query| match path {
-            "core/users/me/" => Some(me(superuser, json!([]))),
+            "core/users/me/" => Some(me(superuser)),
             "core/users/" => Some(page(3, json!([person(1), person(2), person(3)]))),
             "core/applications/" => Some(page(1, json!([app]))),
             "core/applications/wiki/check_access/" => Some(

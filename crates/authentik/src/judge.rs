@@ -12,7 +12,7 @@ use uuid::Uuid;
 use crate::theirs::{Application, Binding, Flow, OAuth2, StageBinding, Theirs};
 use crate::{
     About, Access, App, Condition, Connection, Frozen, Gate, Group, KnownAs, KnownBy, Left, Moving,
-    NotRead, Oidc, Person, Saml, TheirApp, TheirGroup, TheirPerson, Turns, Why, seen,
+    NotRead, Oidc, Person, Saml, TheirApp, TheirGroup, TheirPerson, Turns, Why, file, seen,
 };
 
 /// How many steps are taken at most, where the work grows by more than what was sent: each group and each
@@ -111,6 +111,7 @@ impl<'a> Judge<'a> {
         };
         judge.groups()?;
         judge.people()?;
+        judge.names();
         Ok(judge)
     }
 
@@ -130,6 +131,10 @@ impl<'a> Judge<'a> {
                 members: BTreeSet::new(),
             };
             self.groups.insert(TheirGroup(group.pk), come);
+            if group.is_superuser {
+                let about = About::Group(TheirGroup(group.pk));
+                self.leave(about, &group.name, Why::Superusers);
+            }
         }
         for group in &self.theirs.groups {
             let mut above = Vec::new();
@@ -148,6 +153,30 @@ impl<'a> Judge<'a> {
             }
         }
         Ok(())
+    }
+
+    /// The short name is what an app is told, so each that is another than there is named.
+    fn names(&mut self) {
+        let named = file::group_names(&mut file::Names::default(), &self.groups);
+        let owners: HashMap<_, _> = named.iter().map(|(id, name)| (name, *id)).collect();
+        let mut left = Vec::new();
+        for (id, here) in &named {
+            let there = self.group_names.get(&id.0).copied().unwrap_or_default();
+            if here == there {
+                continue;
+            }
+            let nearest = values::as_name(there).filter(|nearest| nearest != here);
+            let owner = nearest.and_then(|nearest| owners.get(&nearest).copied());
+            let owner = owner.and_then(|owner| self.group_names.get(&owner.0));
+            let why = Why::NewName {
+                here: here.clone(),
+                taken_by: owner.map(|owner| seen(owner)),
+            };
+            left.push((About::Group(*id), there, why));
+        }
+        for (about, called, why) in left {
+            self.leave(about, called, why);
+        }
     }
 
     fn people(&mut self) -> Result<(), NotRead> {
@@ -306,20 +335,15 @@ impl<'a> Judge<'a> {
             }
             // The brand's, and which brand it is depends on the address that somebody comes by.
             None => {
-                for brand in &self.theirs.brands {
-                    match brand.flow_authentication {
-                        Some(flow) => {
-                            ids.insert(flow);
-                        }
-                        // authentik looks for one by itself then, and it can be any that signs people in.
-                        None => ids.extend(
-                            self.theirs
-                                .flows
-                                .iter()
-                                .filter(|flow| flow.designation == "authentication")
-                                .map(|flow| flow.pk),
-                        ),
-                    }
+                let brands = &self.theirs.brands;
+                ids.extend(brands.iter().filter_map(|brand| brand.flow_authentication));
+                // Somebody can come by an address that no brand is for, or by one whose brand names no flow.
+                // Then authentik takes the first that signs people in, and any can be the first one day.
+                let each_has_one = brands.iter().all(|one| one.flow_authentication.is_some());
+                if !each_has_one || !brands.iter().any(|brand| brand.default) {
+                    let flows = self.theirs.flows.iter();
+                    let sign_in = flows.filter(|flow| flow.designation == "authentication");
+                    ids.extend(sign_in.map(|flow| flow.pk));
                 }
             }
         }
@@ -442,6 +466,9 @@ impl<'a> Judge<'a> {
                 names.extend(self.holders(binding)?);
             }
             not_understood.extend(conditions);
+        }
+        if bound.is_empty() && !self.theirs.settings.flags.core_default_app_access {
+            not_understood.push(Condition::NotGiven);
         }
         let any = match app.policy_engine_mode.as_str() {
             "any" => true,
@@ -697,6 +724,9 @@ impl<'a> Judge<'a> {
             }
         }
         let told_at = found.logout_uri.as_deref().filter(|uri| !uri.is_empty());
+        if told_at.is_some() && found.logout_method != "backchannel" {
+            self.leave(about.clone(), &app.name, Why::ToldInBrowser);
+        }
         let told_at = told_at.filter(|_| found.logout_method == "backchannel");
         let tell_sign_out_address = told_at.and_then(|uri| values::web_address(uri).ok());
         if let (Some(uri), None) = (told_at, &tell_sign_out_address) {
@@ -743,6 +773,9 @@ impl<'a> Judge<'a> {
             if !gates.contains_key(&flow.pk) && !ours(&flow.slug) {
                 self.leave(About::Installation, &flow.name, Why::Flow);
             }
+        }
+        if self.theirs.flows.iter().any(|flow| ours(&flow.slug)) {
+            self.leave(About::Installation, "default-*", Why::OwnFlows);
         }
         for source in &self.theirs.sources {
             let built_in = source.managed.is_some();

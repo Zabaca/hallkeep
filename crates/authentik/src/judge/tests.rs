@@ -28,7 +28,9 @@ fn user(number: i64, groups: &[u128]) -> crate::theirs::User {
 
 fn group(number: u128, above: &[u128]) -> crate::theirs::Group {
     let above: Vec<_> = above.iter().map(|group| id(*group)).collect();
-    read(json!({ "pk": id(number), "name": format!("Group {number}"), "parents": above }))
+    read(
+        json!({ "pk": id(number), "name": format!("Group {number}"), "is_superuser": false, "parents": above }),
+    )
 }
 
 /// A link, named app0 and so on. What is bound to it names it by its number and 1000.
@@ -119,7 +121,7 @@ fn theirs() -> Theirs {
             json!({ "pk": id(1), "name": "By code", "verbose_name": "Expression Policy" }),
         )],
         brands: vec![read(
-            json!({ "brand_uuid": id(1), "flow_authentication": id(SIGN_IN) }),
+            json!({ "brand_uuid": id(1), "default": true, "flow_authentication": id(SIGN_IN) }),
         )],
         oauth2: vec![read(oauth2)],
         ..Theirs::default()
@@ -670,7 +672,7 @@ fn by_the_book(theirs: &Theirs, person: i64) -> Option<bool> {
     });
     let answers: Vec<_> = answers.collect();
     if answers.is_empty() {
-        return Some(true);
+        return Some(theirs.settings.flags.core_default_app_access);
     }
     let any = theirs.applications[0].policy_engine_mode == "any";
     if answers.contains(&Some(any)) {
@@ -702,8 +704,10 @@ fn some_authentik() -> impl Strategy<Value = Theirs> {
     );
     let mode = prop_oneof![Just("any"), Just("all")];
     let bound = proptest::collection::vec(bound, 0..4);
-    (groups, people, mode, bound).prop_map(|(groups, people, mode, bound)| {
+    let all = (groups, people, mode, bound, any::<bool>());
+    all.prop_map(|(groups, people, mode, bound, open)| {
         let mut theirs = with(mode, &bound);
+        theirs.settings.flags.core_default_app_access = open;
         // Rings too, which authentik does not make.
         theirs.groups = (1..)
             .zip(groups)
@@ -741,9 +745,11 @@ proptest! {
                 prop_assert_eq!(could, Some(false));
             }
         }
-        // It is closed for a policy that counts, and for nothing else.
-        let by_code = theirs.bindings.iter().any(|one| one.in_force() && one.policy.is_some());
-        prop_assert_eq!(closed, by_code);
+        // It is closed for a policy that counts, when nothing counts and the setting says so, and for
+        // nothing else.
+        let mut in_force = theirs.bindings.iter().filter(|one| one.in_force()).peekable();
+        let kept_closed = in_force.peek().is_none() && !theirs.settings.flags.core_default_app_access;
+        prop_assert_eq!(closed, kept_closed || in_force.any(|one| one.policy.is_some()));
         // Whoever surely could, could.
         if let Access::Nobody { surely, .. } = &app.access {
             for person in Access::To(surely.clone()).who(&moving.groups) {
@@ -767,7 +773,7 @@ fn whys(moving: &Moving) -> Vec<Why> {
         .iter()
         .filter(|left| !matches!(left.why, Why::Below(_)));
     left.map(|left| left.why.clone())
-        .filter(|why| !matches!(why, Why::Frozen(_) | Why::Flow))
+        .filter(|why| !matches!(why, Why::Frozen(_) | Why::Flow | Why::NewName { .. }))
         .collect()
 }
 
@@ -853,9 +859,11 @@ fn the_rest_of_an_app_is_kept_or_named() {
         Some("https://app.example.com/told")
     );
     assert_eq!(whys(&moving), []);
-    // A browser is sent there and nobody is told.
     theirs.oauth2[0].logout_method = "frontchannel".to_owned();
-    assert_eq!(told_at(app(&judged(&theirs))), None);
+    let moving = judged(&theirs);
+    assert_eq!(told_at(app(&moving)), None);
+    assert_eq!(whys(&moving), [Why::ToldInBrowser]);
+    theirs.oauth2[0].logout_uri = None;
 
     for odd in ["https://app.example.com/%(username)s", "blank://blank"] {
         theirs.applications[0].meta_launch_url = odd.to_owned();
@@ -940,6 +948,7 @@ fn what_belongs_to_no_app_is_named_once_and_what_everybody_has_is_not() {
         ("consent", Why::Flow),
         ("welcome", Why::Flow),
         ("for-admins", Why::Flow),
+        ("default-*", Why::OwnFlows),
         ("Example login", Why::Source),
         ("Outpost", Why::Outpost),
     ];
@@ -978,4 +987,100 @@ fn a_gate_says_what_turns_whom_away() {
         "Its stage \"Stage 9\" (Kind) depends on the group \"Group 3\" and the policy \"By code\".",
     ];
     assert_eq!(said, expected);
+}
+
+/// A setting for the whole installation closes every app that nothing counts for.
+#[test]
+fn an_app_that_nothing_is_bound_to_is_closed_where_a_setting_says_so() {
+    let off = json!({ "group": id(1), "enabled": false });
+    let dry = json!({ "group": id(1), "dry_run": true });
+    for bound in [vec![], vec![off], vec![dry]] {
+        let mut theirs = with("any", &bound);
+        assert_eq!(who(&judged(&theirs), "app0"), [1, 2, 3, 4]);
+        theirs.settings.flags.core_default_app_access = false;
+        let moving = judged(&theirs);
+        assert!(who(&moving, "app0").is_empty(), "{bound:?}");
+        assert_eq!(because(&moving, "app0"), [Condition::NotGiven]);
+        assert!(whys(&moving).contains(&Why::ForNobody(Condition::NotGiven)));
+        // It says nothing about an app that is given to somebody.
+        theirs.bindings.push(binding(9, APP, &json!({ "user": 1 })));
+        assert_eq!(who(&judged(&theirs), "app0"), [1]);
+    }
+}
+
+/// authentik takes the first sign-in flow by itself when no brand is there for an address.
+#[test]
+fn without_a_brand_the_sign_in_flow_counts_all_the_same() {
+    let closed = |brands: Vec<Value>| {
+        let mut theirs = behind_flows();
+        theirs
+            .flows
+            .push(flow(902, "other", "authentication", "none"));
+        theirs.bindings = vec![binding(1, SIGN_IN, &json!({ "policy": id(1) }))];
+        theirs.brands = brands.into_iter().map(read).collect();
+        let moving = judged(&theirs);
+        assert!(who(&moving, "app0").is_empty(), "{:?}", theirs.brands);
+        because(&moving, "app0").len()
+    };
+    let brand = |default, flow: Value| json!({ "brand_uuid": id(1), "default": default, "flow_authentication": flow });
+    // The one that is named, and none beside it.
+    assert_eq!(closed(vec![brand(true, id(SIGN_IN))]), 1);
+    // The other signs nobody in, so it is named too wherever it can be the one.
+    assert_eq!(closed(vec![]), 2);
+    assert_eq!(closed(vec![brand(true, json!(null))]), 2);
+    // For every address but its own there is none.
+    assert_eq!(closed(vec![brand(false, id(902))]), 2);
+}
+
+#[test]
+fn every_group_that_gets_another_name_is_named() {
+    let mut theirs = three_deep();
+    theirs.groups = (1..)
+        .zip([
+            "Admins!", "Admins", "admins", "On call", "ADMINS", "admins-2",
+        ])
+        .map(|(number, name)| crate::theirs::Group {
+            name: name.to_owned(),
+            ..group(number, &[])
+        })
+        .collect();
+    let renamed = |moving: &Moving| -> Vec<_> {
+        let left = moving.left.iter().filter_map(|left| match &left.why {
+            Why::NewName { here, taken_by } => {
+                Some((left.called.clone(), here.clone(), taken_by.clone()))
+            }
+            _ => None,
+        });
+        left.map(|(there, here, by)| format!("{there} {here} {}", by.unwrap_or_default()))
+            .collect()
+    };
+    let moving = judged(&theirs);
+    assert_eq!(
+        renamed(&moving),
+        [
+            "Admins! admins-5 admins",
+            "Admins admins-3 admins",
+            "On call on-call ",
+            "ADMINS admins-4 admins",
+        ]
+    );
+    // Without one that is called that already, the nearest has it.
+    theirs.users.clear();
+    theirs.groups.remove(2);
+    assert_eq!(renamed(&judged(&theirs))[1], "Admins admins ");
+}
+
+#[test]
+fn whoever_runs_authentik_is_named() {
+    let mut theirs = three_deep();
+    theirs.groups[0].is_superuser = true;
+    let superusers = |moving: Moving| {
+        moving
+            .left
+            .into_iter()
+            .filter(|left| left.why == Why::Superusers)
+            .map(|left| left.called)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(superusers(judged(&theirs)), ["Group 1"]);
 }

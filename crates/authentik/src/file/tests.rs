@@ -283,3 +283,58 @@ fn a_title_cannot_write_into_the_file() {
         assert_eq!(opens(&file, "rota"), addresses(&[1, 2, 3]), "{title}");
     }
 }
+
+/// An app is told groups by these names, and can make whoever is in `admins` its admin.
+#[test]
+fn a_group_whose_name_is_a_short_name_keeps_it() {
+    let mut moving = moving(vec![]);
+    for (number, title) in [(2, "Admins!"), (3, "admins")] {
+        let group = Group {
+            title: title.to_owned(),
+            members: BTreeSet::from([TheirPerson(number)]),
+        };
+        let id = Uuid::from_u128(number.unsigned_abs().into());
+        moving.groups.insert(TheirGroup(id), group);
+    }
+    let wanted = read(&moving.file("northwind")).wanted;
+    let admins = wanted.groups.iter().find(|group| group.name == "admins");
+    assert_eq!(admins.unwrap().title.as_deref(), Some("admins"));
+}
+
+/// 5,000 people in a group for each app are more than a file may be.
+#[test]
+fn apps_that_are_open_to_everybody_share_a_group() {
+    let everybody: BTreeSet<_> = (1..=5000).map(TheirPerson).collect();
+    let open = |title: &str| {
+        let access = Access::Made {
+            who: everybody.clone(),
+            from: Frozen::OpenToAll,
+        };
+        app(title, access)
+    };
+    let some = Access::Made {
+        who: everybody.clone(),
+        from: Frozen::AllBut,
+    };
+    let mut moving = moving(vec![
+        ("a", open("A")),
+        ("b", open("B")),
+        ("c", app("C", some)),
+    ]);
+    moving.people = (1..=5000)
+        .map(|number| (TheirPerson(number), person(number)))
+        .collect();
+    // One that has the name is another group.
+    let group = Group {
+        title: "everybody-from-authentik".to_owned(),
+        members: BTreeSet::new(),
+    };
+    moving.groups.insert(TheirGroup(Uuid::from_u128(7)), group);
+    let file = moving.file("northwind");
+    let wanted = read(&file).wanted;
+    assert_eq!(wanted.groups.len(), 4);
+    for app in ["a", "b", "c"] {
+        assert_eq!(opens(&file, app).len(), 5000);
+    }
+    assert!(file.text.contains("# Made for a, b. "));
+}
