@@ -3623,6 +3623,8 @@ export interface components {
         /**
          * @description What to change of a person.
          * @example {
+         *       "family_name": "Vega",
+         *       "given_name": "Robin",
          *       "name": "Robin Vega"
          *     }
          */
@@ -11134,6 +11136,8 @@ export interface operations {
             content: {
                 /**
                  * @example {
+                 *       "family_name": "Vega",
+                 *       "given_name": "Robin",
                  *       "name": "Robin Vega"
                  *     }
                  */

@@ -167,6 +167,12 @@ async fn whoever_changes_what_a_file_sets_is_told() {
     let a = &api.fixture.a;
     let ids = api.ids(a).await;
     let owner = api.owner().await;
+    // A file says the names only of whom has one.
+    let named = format!(
+        "UPDATE memberships SET given_name = 'Ada' WHERE id = '{}'",
+        a.admin.membership
+    );
+    api.fixture.database.run(named).await;
     let text = api.exported(&owner).await;
     let file = "f\u{fc}r \"alle\".toml";
     api.have(file, &text, json!({ "takes_over": "main" }), &owner)
@@ -1245,4 +1251,36 @@ async fn a_front_check_made_again_by_hand_is_not_the_files() {
         let all = plan["changes"].as_array().unwrap().iter();
         assert!(all.clone().all(|one| one["does"] != "remove"), "{plan}");
     }
+}
+
+/// A file sets and takes away first and last names, its export says them, and no two files say one
+/// person's.
+#[tokio::test]
+async fn a_file_sets_first_and_last_names_and_its_export_says_them() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let owner = api.owner().await;
+    let text = "[people.\"MEMBER@example.com\"]\ngiven_name = \"Ada\"\nfamily_name = \"de la Cruz\"";
+    api.have("names.toml", text, json!({}), &owner).await;
+    let member = format!("{HERE}/people/{}", a.member.membership);
+    let names = async || {
+        let is = api.get(&member, &owner).await.good();
+        (is["given_name"].clone(), is["family_name"].clone())
+    };
+    assert_eq!(names().await, (json!("Ada"), json!("de la Cruz")));
+    let exported = api.exported(&owner).await;
+    assert!(exported.contains("[people.\"member@example.com\"]"), "{exported}");
+    let over = json!({ "takes_over": "main" });
+    let plan = api.plan("names.toml", &exported, over, &owner).await.good();
+    assert_eq!(plan["empty"], true, "{plan}");
+    // A second file does not say what the first one does.
+    let other = "[people.\"member@example.com\"]\ngiven_name = \"Robin\"";
+    let said = api.plan("other.toml", other, json!({}), &owner).await;
+    assert_eq!(said.json()["faults"][0]["code"], "set_by_another_file");
+    let text = "[people.\"member@example.com\"]\ngiven_name = \"\"";
+    api.have("names.toml", text, json!({}), &owner).await;
+    assert_eq!(names().await, (Value::Null, json!("de la Cruz")));
+    // Without the line it stays.
+    api.have("names.toml", "", json!({}), &owner).await;
+    assert_eq!(names().await, (Value::Null, json!("de la Cruz")));
 }

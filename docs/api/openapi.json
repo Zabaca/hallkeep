@@ -4738,6 +4738,8 @@
       "PersonToChange": {
         "description": "What to change of a person.",
         "example": {
+          "family_name": "Vega",
+          "given_name": "Robin",
           "name": "Robin Vega"
         },
         "properties": {
@@ -14313,6 +14315,8 @@
           "content": {
             "application/json": {
               "example": {
+                "family_name": "Vega",
+                "given_name": "Robin",
                 "name": "Robin Vega"
               },
               "schema": {

@@ -6,8 +6,8 @@ use std::time::Duration;
 use axum::http::{HeaderValue, Method};
 use hallkeep_config::{Faults, File, Kept, LONGEST, LONGEST_NAME, SecretKind, SecretRef};
 use hallkeep_core::{
-    AccessId, Acting, AppId, Does, Effort, Failure, GroupId, Kind, MOST_WAYS, NamesThen,
-    Permission, Plan, PlanEntry, PlanFailure, PlanId, Pointed, Ref, Role, Thing, Wanted,
+    AccessId, Acting, AppId, Does, Effort, Failure, GroupId, Kind, MOST_WAYS, MembershipId,
+    NamesThen, Permission, Plan, PlanEntry, PlanFailure, PlanId, Pointed, Ref, Role, Thing, Wanted,
 };
 use hallkeep_keys::{RandomToken, TokenKind};
 use serde::Serialize;
@@ -866,6 +866,13 @@ fn pointed<S>(route: &str, call: &Call<S>) -> Option<Pointed> {
         }
         "add_front_check" | "change_front_check" | "end_front_check" | "new_proxy_key" => {
             Some(Pointed::FrontCheck(app()?))
+        }
+        // A file sets no other thing of a person.
+        "change_person" => {
+            let parts = ["given_name", "family_name"];
+            parts.iter().find(|name| call.body.peek(name).is_some())?;
+            let person = call.id("person", MembershipId::from_uuid, Thing::Person);
+            Some(Pointed::Person(person.ok()?))
         }
         _ => None,
     }

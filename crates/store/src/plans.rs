@@ -1023,6 +1023,7 @@ impl Tx<InOrganization> {
                 .await?;
                 (&["app", "opened_app"], app, None)
             }
+            Pointed::Person(person) => (&["person"], Some(person.as_uuid()), None),
         };
         let kinds: Vec<&str> = kinds.to_vec();
         let found = sqlx::query_scalar(

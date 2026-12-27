@@ -1996,6 +1996,12 @@ async fn access_is_given_to_one_and_names_what_is_not_there() {
     assert_eq!(list("app=notes&group=staff").await, 1);
     assert_eq!(list(&format!("person={robin}")).await, 1);
     let path = format!("{access}/{}", given["id"].as_str().unwrap());
+    // Only the answer to giving it says who lacks a name.
+    let mut given = given;
+    assert_eq!(
+        given.as_object_mut().unwrap().remove("lacking_names"),
+        Some(Value::Null)
+    );
     assert_eq!(
         api.send(api.request(&Method::DELETE, &path, &admin))
             .await
@@ -4324,4 +4330,78 @@ async fn the_password_of_a_mail_server_is_never_shown_or_sent_elsewhere() {
     let much = api.post(&test, to("robin@example.com"), &agent).await;
     assert_eq!(much.problem(), "too_many_letters");
     assert!(!much.header("retry-after").is_empty());
+}
+
+/// A first and a last name are set and taken away apart from the name, never as empty text, and where an
+/// app that needs them is shown or given, whoever here lacks one is named.
+#[tokio::test]
+async fn whoever_lacks_a_first_or_a_last_name_is_named_where_it_matters() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let agent = api.admin(a).await;
+    let member = format!("{HERE}/people/{}", a.member.membership);
+    let app = json!({ "name": "crm", "needs_full_name": true,
+        "oidc": { "redirect_addresses": ["https://crm.example.com/back"] } });
+    let made = api.post(&format!("{HERE}/apps"), app, &agent).await;
+    assert_eq!(made.status, 201, "{}", made.text);
+    assert_eq!(made.json()["needs_full_name"], true);
+    let give = json!({ "app": "crm", "person": a.member.membership });
+    let given = api.post(&format!("{HERE}/access"), give, &agent).await;
+    assert_eq!(given.status, 201, "{}", given.text);
+    let lacks = json!({ "total": 1,
+        "people": [{ "id": a.member.membership.to_string(), "name": "member" }] });
+    assert_eq!(given.json()["lacking_names"], lacks);
+    let app = format!("{HERE}/apps/crm");
+    let lacking = async || api.get(&app, &agent).await.good()["lacking_names"].clone();
+    assert_eq!(lacking().await, lacks);
+    let names = |person: &Value| (person["given_name"].clone(), person["family_name"].clone());
+    let is = api.get(&member, &agent).await.good();
+    assert_eq!(names(&is), (Value::Null, Value::Null));
+
+    // What is refused of a name is refused of these.
+    let long = "x".repeat(201);
+    for wrong in [
+        json!({ "given_name": long }),
+        json!({ "family_name": "a\u{202e}b" }),
+        json!({ "family_name": "two\nlines" }),
+        json!({ "given_name": "\u{200b}" }),
+        json!({ "given_name": 1 }),
+    ] {
+        let said = api.patch(&member, wrong.clone(), &agent).await;
+        assert_eq!(said.status, 422, "{wrong}: {}", said.text);
+    }
+    let changed = api
+        .patch(&member, json!({ "given_name": " Ada " }), &agent)
+        .await;
+    assert_eq!(changed.header("etag"), "\"2\"");
+    assert_eq!(names(&changed.good()), (json!("Ada"), Value::Null));
+    // The name that Hallkeep shows stays, and one of the two is not enough.
+    assert_eq!(lacking().await, lacks);
+    assert_eq!(api.newest(&agent).await, "test-admin changed first name of member.");
+    let changed = api
+        .patch(&member, json!({ "family_name": "de la Cruz" }), &agent)
+        .await
+        .good();
+    assert_eq!(names(&changed), (json!("Ada"), json!("de la Cruz")));
+    assert_eq!(changed["name"], "member");
+    assert_eq!(lacking().await, Value::Null);
+    // Empty text and null take one away, and neither is kept or told as text.
+    for (body, expected) in [
+        (json!({ "given_name": "" }), (Value::Null, json!("de la Cruz"))),
+        (json!({ "family_name": null }), (Value::Null, Value::Null)),
+    ] {
+        let changed = api.patch(&member, body, &agent).await.good();
+        assert_eq!(names(&changed), expected);
+    }
+    assert_eq!(lacking().await, lacks);
+    let kept = format!(
+        "SELECT (given_name IS NULL AND family_name IS NULL)::text FROM memberships WHERE id = '{}'",
+        a.member.membership
+    );
+    assert_eq!(api.fixture.database.value(kept).await, "true");
+    let off = api
+        .patch(&app, json!({ "needs_full_name": false }), &agent)
+        .await
+        .good();
+    assert_eq!((&off["needs_full_name"], &off["lacking_names"]), (&json!(false), &Value::Null));
 }

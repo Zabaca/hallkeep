@@ -856,6 +856,8 @@ pub enum Pointed {
     FrontCheck(crate::Ref<AppId>),
     /// The app that this access is to.
     AppOfAccess(AccessId),
+    /// Somebody's first and last name.
+    Person(MembershipId),
 }
 
 #[cfg(test)]

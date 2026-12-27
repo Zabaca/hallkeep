@@ -2669,7 +2669,11 @@ async fn whoever_joins_may_give_a_first_and_a_last_name() {
     let (mut owner, _) = server.set_up().await;
     let app = App::add(&mut owner).await;
     let told = |claims: &Value| {
-        let part = |name: &str| claims.get(name).map(|part| part.as_str().unwrap().to_owned());
+        let part = |name: &str| {
+            claims
+                .get(name)
+                .map(|part| part.as_str().unwrap().to_owned())
+        };
         (part("given_name"), part("family_name"))
     };
     let some = |part: &str| Some(part.to_owned());
@@ -2687,7 +2691,11 @@ async fn whoever_joins_may_give_a_first_and_a_last_name() {
     let mut browser = server.browser();
     let to = format!("{link}/password");
     let page = browser.get(&to).await;
-    assert!(EMPTY.iter().all(|one| page.body.contains(one)), "{}", page.body);
+    assert!(
+        EMPTY.iter().all(|one| page.body.contains(one)),
+        "{}",
+        page.body
+    );
 
     // What is refused of a name is refused here, said beside the field, and nothing typed is lost.
     let long = "x".repeat(201);
@@ -2711,7 +2719,10 @@ async fn whoever_joins_may_give_a_first_and_a_last_name() {
     ];
     let done = browser.fill_in(&to, &fields).await;
     assert_eq!(done.onward(), "/", "{}", done.body);
-    assert_eq!(told(&app.opened_by(&mut browser).await), (some("Sam"), None));
+    assert_eq!(
+        told(&app.opened_by(&mut browser).await),
+        (some("Sam"), None)
+    );
 
     // Somebody new with a passkey, elsewhere. What they say there is not said here, and is not put into
     // the fields when they join here.
@@ -2725,7 +2736,11 @@ async fn whoever_joins_may_give_a_first_and_a_last_name() {
     let work = json!({ "address": "kim@example.com", "name": "Kim", "groups": ["staff"] });
     let link = invite(&mut owner, work).await;
     let page = other.get(&link).await;
-    assert!(EMPTY.iter().all(|one| page.body.contains(one)), "{}", page.body);
+    assert!(
+        EMPTY.iter().all(|one| page.body.contains(one)),
+        "{}",
+        page.body
+    );
     // What is typed goes along to the page that says what stops working, and from there.
     let (form, session) = (page.form_token(), hidden(&page, "session"));
     let mut body = format!("form={form}&session={session}&given_name=&family_name=Lee-Work");
@@ -2742,7 +2757,8 @@ async fn whoever_joins_may_give_a_first_and_a_last_name() {
         (None, some("Lee-Work"))
     );
 
-    let kept = "SELECT string_agg(coalesce(given_name, '-') || ' ' || coalesce(family_name, '-'), ', '
+    let kept =
+        "SELECT string_agg(coalesce(given_name, '-') || ' ' || coalesce(family_name, '-'), ', '
         ORDER BY created_at) FROM memberships";
     assert_eq!(
         server.database.value(kept).await,

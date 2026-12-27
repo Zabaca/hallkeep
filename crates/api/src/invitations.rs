@@ -350,7 +350,7 @@ pub struct LinkToMake {
 
 /// What to change of a person.
 #[derive(ToSchema)]
-#[schema(example = json!({ "name": "Robin Vega" }))]
+#[schema(example = json!({ "name": "Robin Vega", "given_name": "Robin", "family_name": "Vega" }))]
 #[allow(dead_code, reason = "it describes what `change_person` reads")]
 pub struct PersonToChange {
     /// It is what apps are told when somebody comes to them through this organization.
