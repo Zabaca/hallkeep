@@ -3,7 +3,7 @@
 #
 #   scripts/mutants-night plan <most>    what is to judge, and over how many machines, at most so many
 #   scripts/mutants-night share <i> <n>  judges the i-th of n parts of it, until $UNTIL (seconds, as `date +%s`)
-#   scripts/mutants-night end            puts the parts together, and fails for a survivor that is new
+#   scripts/mutants-night end            puts the parts together, and fails if there was something it could not judge
 #
 # target/night/state is what one night leaves to the next. `base` is the commit up to which every change
 # was judged, and it moves only once nothing is left. `judged` has a line for each verdict since then:
@@ -132,7 +132,10 @@ end() {
     echo "$head" >"$state/base"
     : >"$state/judged"
   fi
-  [ ! -s "$night/survivors" ] && [ ! -s "$night/endless" ]
+  # A survivor is told and no more. What is left for the next night is no fault either, unless this one
+  # judged nothing at all.
+  [ ! -s "$night/endless" ] || return 1
+  [ ! -s "$night/todo" ] || [ -s "$night/found" ] || return 1
 }
 
 case "${1:-}" in

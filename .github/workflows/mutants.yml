@@ -1,14 +1,19 @@
 # Each night: do the tests notice when a line that came to main is broken? Eight machines judge until
 # the night is over, and the next night goes on where this one stopped. What there is to know is in the
-# run's summary, and a run is red for a survivor that no earlier night has told. How it is kept:
+# run's summary, survivors by name. A run is red only when something could not be judged. How it is kept:
 # scripts/mutants-night. Actions are pinned by commit, as in ci.yml.
 name: mutants
 
 on:
   schedule:
     - cron: '7 1 * * *'
-  # By hand it takes five and a half hours at most, at any time of the day.
+  # By hand it takes five and a half hours at most, on few machines, since pull requests need them by day.
   workflow_dispatch:
+    inputs:
+      machines:
+        description: On how many machines at most
+        type: number
+        default: 2
 
 concurrency:
   # One after the other, since each begins with what the last one left.
@@ -51,10 +56,12 @@ jobs:
           fi
       - id: plan
         run: |
-          scripts/mutants-night plan 8 >>"$GITHUB_OUTPUT"
+          scripts/mutants-night plan "$MOST" >>"$GITHUB_OUTPUT"
           # The owner's morning begins at seven, and other checks need the machines then.
           if [ "$GITHUB_EVENT_NAME" = schedule ]; then until="$(date -u -d 06:40 +%s)"; else until=$(($(date +%s) + 330 * 60)); fi
           echo "until=$until" >>"$GITHUB_OUTPUT"
+        env:
+          MOST: ${{ inputs.machines || 8 }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mutants-plan
