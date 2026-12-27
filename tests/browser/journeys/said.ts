@@ -74,6 +74,8 @@ export async function focused(page: Page): Promise<string> {
     () => document.activeElement === null || document.activeElement === document.body,
   );
   if (nowhere) return "nothing: the top of the page";
-  const [first, ...rest] = (await page.locator("*:focus").last().ariaSnapshot()).split("\n");
+  // When another page came since, nothing has it, and this would wait for as long as the test may last.
+  const snapshot = await page.locator("*:focus").last().ariaSnapshot({ timeout: 2_000 });
+  const [first, ...rest] = snapshot.split("\n");
   return `${first?.replace(/^- /, "") ?? "?"}${rest.length > 0 ? " …" : ""}`;
 }

@@ -66,6 +66,34 @@ async function typePassword(page: Page, password: string) {
   await press(page, "Sign in");
 }
 
+test("whoever signed in by a password that is not enough is asked for the passkey, and gets in with it", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  await setUp(hallkeep, page);
+  await showAddress(hallkeep, page);
+  await setPassword(page);
+  await signOut(hallkeep, page);
+  await another(page, "Use your password");
+  await typePassword(page, PASSWORD);
+
+  await expect(heading(page)).toHaveText("Sign in");
+  await expect(page.getByText("your password is not enough here")).toBeVisible();
+  await expect(page.getByRole("link", { name: "I cannot get in" })).toBeVisible();
+  await page.getByText("Another way", { exact: true }).click();
+  await expect(page.getByRole("link", { name: "Use your password" })).toHaveCount(0);
+  for (const width of [360, 1440]) {
+    await page.setViewportSize({ width, height: 800 });
+    const wide = await page.evaluate(() => document.documentElement.scrollWidth);
+    expect(wide).toBeLessThanOrEqual(width);
+    if (process.env.LOOK) await page.screenshot({ path: `shots/not-enough-${width}.png`, fullPage: true });
+  }
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await press(page, "Use your passkey");
+  await expect(page).toHaveURL(`${hallkeep.address}/console/northwind-dental`);
+});
+
 test("a password and a second step, set up and used, with the wrong ones", async ({
   hallkeep,
   device: _,

@@ -1,6 +1,7 @@
 import { useRead } from "../api/read.ts";
 import { Thing } from "../app/Page.tsx";
 import { NotFound } from "../frame/States.tsx";
+import { Agents } from "./Agents.tsx";
 import { Kept } from "./Kept.tsx";
 import { Lasting } from "./Lasting.tsx";
 import { Mail } from "./Mail.tsx";
@@ -14,6 +15,7 @@ import "./Settings.css";
 export default function Setting({ id }: { id: string }) {
   if (id === "signin") return <SignInPage />;
   if (id === "lasting") return <LastingPage />;
+  if (id === "agents") return <Agents />;
   if (id === "mail") return <Mail />;
   if (id === "log") return <Kept />;
   if (id === "name") return <Naming />;

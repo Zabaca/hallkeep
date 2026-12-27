@@ -15,12 +15,18 @@ const rules = (more: Partial<Rules> = {}): Rules => ({
 describe("what is as usual", () => {
   test("a new organization has nothing that is not", () => {
     const of = { rules: rules(), audit_kept_days: 365, through: "installation" as const };
-    expect(notUsual(of)).toEqual({ signIn: 0, lasting: 0, mail: 0, log: 0 });
+    expect(notUsual({ ...of, agents_need_approval: true })).toEqual({
+      signIn: 0,
+      lasting: 0,
+      mail: 0,
+      log: 0,
+      agents: 0,
+    });
   });
 
   test("a mail server of their own is as usual", () => {
     const of = { rules: rules(), audit_kept_days: 365, through: "own" as const };
-    expect(notUsual(of).mail).toBe(0);
+    expect(notUsual({ ...of, agents_need_approval: true }).mail).toBe(0);
   });
 
   test("the order of the ways says nothing", () => {
@@ -29,16 +35,17 @@ describe("what is as usual", () => {
       audit_kept_days: 365,
       through: "installation" as const,
     };
-    expect(notUsual(of).signIn).toBe(0);
+    expect(notUsual({ ...of, agents_need_approval: true }).signIn).toBe(0);
   });
 
   test("each setting that differs counts", () => {
     const of = {
       rules: rules({ methods: ["passkey"], second_step: false, longest_hours: 24 }),
       audit_kept_days: 30,
+      agents_need_approval: false,
       through: "nothing" as const,
     };
-    expect(notUsual(of)).toEqual({ signIn: 2, lasting: 1, mail: 1, log: 1 });
+    expect(notUsual(of)).toEqual({ signIn: 2, lasting: 1, mail: 1, log: 1, agents: 1 });
   });
 });
 

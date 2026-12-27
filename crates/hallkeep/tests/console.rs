@@ -152,6 +152,69 @@ async fn visits_from_the_console_do_not_pile_up() {
     assert_eq!(signed_in.get("/console").await.header("location"), "");
 }
 
+/// The sign-in page sends whoever is signed in back to the first page. So when there can be no request to sign
+/// in with, they are told so, and whoever is not signed in begins at the first page.
+#[tokio::test]
+async fn whoever_cannot_begin_a_sign_in_is_told_and_not_sent_round() {
+    const GO: &str = "/console/_sign-in?to=/console/northwind-dental";
+    let server = Server::start().await;
+    let (signed_in, _) = server.set_up().await;
+    let mut over = signed_in.clone();
+    let mut made_up = server.browser();
+    let cookie = support::altered(&signed_in.cookies[SESSION]);
+    made_up.cookies.insert(SESSION.to_owned(), cookie);
+    let refused = async |status: u16, code: &str| {
+        let mut signed_in = signed_in.clone();
+        let page = signed_in.get(GO).await;
+        assert_eq!(page.status, status, "{}", page.body);
+        assert!(page.body.contains(code), "{code}: {}", page.body);
+        assert_eq!(page.header("cache-control"), "no-store");
+        assert_eq!(page.header("x-frame-options"), "DENY");
+        for mut other in [server.browser(), made_up.clone()] {
+            let page = other.get(GO).await;
+            assert_eq!((page.status, page.header("location")), (303, "/sign-in"));
+            assert_eq!(page.header("retry-after"), "");
+            assert_eq!(other.get("/sign-in").await.status, 200);
+        }
+        page
+    };
+
+    // Each has begun one, and then as many as it may.
+    for mut browser in [signed_in.clone(), server.browser(), made_up.clone()] {
+        assert!(browser.get(GO).await.onward().contains("?request="));
+    }
+    let used_up = "UPDATE tries SET held_until = now() + interval '90 seconds',
+        kept_until = now() + interval '1 hour' WHERE kind = 'sign_in_begun'";
+    server.database.run(used_up).await;
+    let page = refused(429, "That was tried too often").await;
+    let wait: u32 = page.header("retry-after").parse().unwrap();
+    assert!((30..=90).contains(&wait), "{wait}");
+
+    // What is kept for it cannot be.
+    server.database.run("DELETE FROM tries").await;
+    let hold = "CREATE FUNCTION not_now() RETURNS trigger LANGUAGE plpgsql AS
+            $$ BEGIN RAISE EXCEPTION 'not now'; END $$;
+        CREATE TRIGGER not_now BEFORE INSERT ON pending_requests FOR EACH ROW EXECUTE FUNCTION not_now()";
+    server.database.run(hold).await;
+    // What was refused a moment ago is remembered for a few seconds.
+    let mut waited = 0;
+    while signed_in.clone().get(GO).await.status == 429 {
+        waited += 1;
+        assert!(waited < 100, "it is held for good");
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    let page = refused(500, "Something went wrong here").await;
+    assert!(!page.body.contains("not now"), "{}", page.body);
+
+    // A session that is over is none.
+    server
+        .database
+        .run("UPDATE sessions SET revoked_at = now()")
+        .await;
+    let page = over.get(GO).await;
+    assert_eq!((page.status, page.header("location")), (303, "/sign-in"));
+}
+
 /// Refusal R2 for the console: nobody is sent anywhere but to a page of it, and only the browser that
 /// left from there.
 #[tokio::test]

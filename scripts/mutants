@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # Breaks each line this branch changed, in turn, and fails when the tests do not notice.
-# What is looked at and what is skipped: .cargo/mutants.toml. CI runs this on every pull request.
+# What is looked at and what is skipped: .cargo/mutants.toml. CI runs this each night on what came to
+# main (scripts/mutants-night).
 #
 #   scripts/mutants                  changes since origin/main, in files git knows (git add new ones)
 #   scripts/mutants <base> <args>    since another commit; the rest goes to cargo mutants
+#   scripts/mutants <base> --names <file> <args>   only those that the file names, a line each
 #   scripts/mutants --left           names what the last run here did not judge, when it was cut off
+#   scripts/mutants --verdicts       what it did judge: `caught`, `unviable`, `missed` or `timeout`, and the name
 #
 # With nextest a mutant is done at the first test that fails, where `cargo test` finishes the test
 # program it is in. The tests that are named after the files of these mutants go first, then the quick
@@ -16,38 +19,75 @@ cd "$(dirname "$0")/.."
 
 first=target/mutants.first
 
-# without_verdict <names, sorted> <mutants.out>
-without_verdict() {
-  { cat "$2"/{caught,unviable,missed,timeout}.txt 2>/dev/null || true; } | LC_ALL=C sort | LC_ALL=C comm -23 "$1" -
+# in_order <file>...: the lines of those that there are.
+in_order() {
+  { cat "$@" 2>/dev/null || true; } | LC_ALL=C sort
 }
 
 # all_judged <names, sorted> <mutants.out>: a mutant without a verdict must not pass for a caught one.
 all_judged() {
   local unjudged
-  unjudged="$(without_verdict "$1" "$2")"
+  unjudged="$(in_order "$2"/{caught,unviable,missed,timeout}.txt | LC_ALL=C comm -23 "$1" -)"
   if [ -n "$unjudged" ]; then
     printf 'scripts/mutants: these were not judged, which is a fault of this script:\n%s\n' "$unjudged" >&2
     exit 1
   fi
 }
 
-if [ "${1:-}" = --left ]; then
-  if [ ! -e "$first/listed" ]; then
-    echo "scripts/mutants: there is no run here that got as far as its list, so nothing was judged." >&2
-    exit 1
-  fi
-  unjudged="$(for names in "$first"/*.txt; do without_verdict "$names" "${names%.txt}/mutants.out"; done)"
-  { cat "$first"/*/mutants.out/missed.txt 2>/dev/null || true; } | LC_ALL=C sort >"$first/missed"
-  missed="$(without_verdict "$first/missed" target/mutants.out)"
-  [ -z "$unjudged" ] || printf 'Not judged, %s:\n%s\n' "$(wc -l <<<"$unjudged" | tr -d ' ')" "$unjudged"
-  [ -z "$missed" ] || printf 'No test caught these, and those of documentation were still to come:\n%s\n' "$missed"
-  [ -z "$unjudged$missed" ] || exit 1
-  echo "Every mutant was judged."
-  exit 0
-fi
+# found <names, sorted> <mutants.out> <word>...: which of the names got these verdicts there.
+found() {
+  local names="$1" out="$2" word
+  shift 2
+  for word in "$@"; do
+    in_order "$out/$word.txt" | LC_ALL=C comm -12 "$names" - | sed "s/^/$word /"
+  done
+}
+
+# What no test caught is judged only once those of documentation have looked at it. Where nextest
+# stopped a test that never ended, the log names the mutant, and no test has judged that one either.
+verdicts() {
+  local list part log
+  { grep -l TIMEOUT-PASS "$first"/*/mutants.out/log/*.log 2>/dev/null || true; } | while read -r log; do
+    sed -n 's#^\*\*\* \(crates/.*\)#missed \1#p' "$log"
+  done >"$first/endless"
+  for list in "$first"/*.txt; do
+    part="${list%.txt}"
+    found "$list" "$part/mutants.out" caught unviable timeout
+    [ ! -e "$part/left" ] || found "$part/left" "$part/documentation/mutants.out" caught unviable timeout missed
+  done | awk -v endless="$first/endless" '
+    BEGIN { while ((getline line <endless) > 0) stopped[line] }
+    $0 in stopped { sub(/^missed/, "timeout") }
+    { print }'
+}
+
+case "${1:-}" in
+  --left | --verdicts)
+    if [ ! -e "$first/listed" ]; then
+      echo "scripts/mutants: there is no run here that got as far as its list, so nothing was judged." >&2
+      exit 1
+    fi
+    if [ "$1" = --verdicts ]; then
+      verdicts
+      exit 0
+    fi
+    verdicts | cut -d' ' -f2- | LC_ALL=C sort >"$first/judged"
+    left="$(LC_ALL=C comm -23 "$first/share" "$first/judged")"
+    if [ -n "$left" ]; then
+      printf 'Not judged, %s:\n%s\n' "$(wc -l <<<"$left" | tr -d ' ')" "$left"
+      exit 1
+    fi
+    echo "Every mutant was judged."
+    exit 0
+    ;;
+esac
 
 base="${1:-origin/main}"
 shift || true
+wanted=
+if [ "${1:-}" = --names ]; then
+  wanted="$2"
+  shift 2
+fi
 
 command -v cargo-mutants >/dev/null || {
   echo "scripts/mutants: install it first: cargo install --locked cargo-mutants" >&2
@@ -121,6 +161,10 @@ can_notice() {
 if [ "$passes" -eq 2 ]; then
   mkdir -p "$first"
   cargo mutants --list --in-diff target/mutants.diff "$@" | LC_ALL=C sort >"$first/share"
+  if [ -n "$wanted" ]; then
+    in_order "$wanted" | LC_ALL=C comm -12 "$first/share" - >"$first/named"
+    mv "$first/named" "$first/share"
+  fi
   if [ ! -s "$first/share" ]; then
     echo "scripts/mutants: no mutants here."
     exit 0
@@ -148,7 +192,8 @@ if [ "$passes" -eq 2 ]; then
   export NEXTEST_PROFILE=mutants
   cargo test --quiet --workspace --no-run
   SECONDS=0
-  if ! cargo nextest run --workspace --filterset="$(can_notice "$first/share")"; then
+  if ! { cargo nextest run --workspace --filterset="$(can_notice "$first/share")" &&
+    cargo test --quiet --workspace --doc; }; then
     echo "scripts/mutants: tests fail on the code as it is, so nothing is judged." >&2
     exit 4
   fi
@@ -207,30 +252,32 @@ if [ "$passes" -eq 2 ]; then
         ;;
     esac
     all_judged "$list" "$part/mutants.out"
-  done
-  LC_ALL=C sort "$first"/*/mutants.out/missed.txt >"$first/left"
-  code=0
+    in_order "$part/mutants.out/missed.txt" >"$part/left"
+    [ -s "$part/left" ] || continue
 
-  if [ -s "$first/left" ]; then
     echo "== The tests of documentation, for what no other test caught:"
-    cat "$first/left"
-    only "$first/left" target
-    cargo mutants --output target $say --iterate "${unsharded[@]}" -- --doc || code=$?
-    case "$code" in 0 | 2 | 3) all_judged "$first/left" target/mutants.out ;; esac
-  fi
+    cat "$part/left"
+    only "$part/left" "$part/documentation"
+    code=0
+    cargo mutants --output "$part/documentation" $say $baseline $limit --iterate "${unsharded[@]}" -- --doc || code=$?
+    case "$code" in 0 | 2 | 3) ;; *) exit "$code" ;; esac
+    all_judged "$part/left" "$part/documentation/mutants.out"
+  done
+  verdicts >"$first/verdicts"
+  code=0
+  ! grep -q '^missed ' "$first/verdicts" || code=2
+  timeouts="$(sed -n 's/^timeout //p' "$first/verdicts")"
 else
+  if [ -n "$wanted" ]; then
+    echo "scripts/mutants: --names needs nextest, and no arguments that choose the tests." >&2
+    exit 1
+  fi
   cargo mutants --in-diff target/mutants.diff --output target $say "$@" || code=$?
+  timeouts="$(in_order target/mutants.out/timeout.txt)"
 fi
 
 # A line that ran into the time limit was judged by no test: either the change loops without end, or
 # the tests have outgrown the limit, and then every survivor hides behind it. So it fails as well.
-timeouts="$(cat "$first"/*/mutants.out/timeout.txt target/mutants.out/timeout.txt 2>/dev/null || true)"
-# With nextest it is only the test that is stopped, and its log names the mutant.
-if [ -s "$first/left" ]; then
-  timeouts+="$(grep -l TIMEOUT-PASS "$first"/*/mutants.out/log/*.log | while read -r log; do
-    sed -n 's#^\*\*\* \(crates/.*\)#\1#p' "$log"
-  done | LC_ALL=C sort | LC_ALL=C comm -12 "$first/left" - || true)"
-fi
 if [ -n "$timeouts" ]; then
   echo "scripts/mutants: these ran into the time limit, so no test has judged them. One that is an endless loop goes in .cargo/mutants.toml, with the reason. If the tests take longer than minimum_test_timeout there, raise it:" >&2
   echo "$timeouts" >&2

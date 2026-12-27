@@ -8,7 +8,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use hallkeep_core::{
     AskedState, Has, Home, Method, Next, OwnKey, OwnMeans, OwnSession, OwnSessions, RecoveryNeeds,
-    SessionId, SetUp, ToShow,
+    SessionId, SetUp, Show, ToShow,
 };
 
 use crate::asking::Ask;
@@ -185,10 +185,35 @@ pub struct SignInPage {
     pub app: Option<String>,
     pub asked: Asked,
     pub signed_out: bool,
-    /// Whether they are signed in, and it was not enough.
-    pub is_in: bool,
+    /// Who is signed in, when that was not enough. Somebody else may sit there by now.
+    pub name: Option<String>,
+    /// What is asked for in place of the password that they have, and where they show it or set it up.
+    pub instead: Option<(Next, String)>,
+    /// Where they make a passkey, when they have none and it would do as well as what is asked for.
+    pub new_passkey: Option<String>,
     pub takes_password: bool,
     pub takes_code: bool,
+}
+
+impl SignInPage {
+    /// Whether nothing but a passkey helps somebody who may have lost it, so that the way back stands in the
+    /// open.
+    fn is_for_a_passkey(&self) -> bool {
+        matches!(self.instead, Some((Next::Show(Show::Passkey), _)))
+    }
+
+    /// What the main button does when a passkey of theirs is not what gets them in: what it says, and where
+    /// it leads.
+    fn main(&self) -> Option<(&'static str, &str)> {
+        let (next, address) = self.instead.as_ref()?;
+        (!self.is_for_a_passkey()).then(|| (NoAccess::words(next).1, address.as_str()))
+    }
+
+    /// Whether a code by mail stands under "Another way", and not on the main button already.
+    fn also_takes_code(&self) -> bool {
+        let is_main = matches!(self.instead, Some((Next::Show(Show::EmailCode), _)));
+        self.takes_code && !is_main
+    }
 }
 
 #[derive(Template)]

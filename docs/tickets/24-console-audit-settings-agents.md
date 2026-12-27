@@ -78,6 +78,12 @@ A change that takes a fresh sign-in is refused with `sign_in_again`, and the ref
 - What is folded away is open when something in it was filled in, or it would seem to be gone.
 - At the mail server form an emptied port is the usual one, and two admins both keep what they changed or are shown both.
 
-The program on `main` answers `sign_in_again` nowhere yet, so the browser tests make that answer themselves; the way back from it is the program's own.
+Each of these forms has since been tried against the program's own `sign_in_again`, and one more was found to lose what was typed: the address that is pasted to give an app back its way in. It is kept now.
 
 Not kept: what is typed to search, and a tick that confirms a loss, which is given again.
+
+## Result of 24b: what waits, and the switch
+
+- **Home** has one list of what waits. An agent's request gives its name in quotes, the first sentence of the API as it is, how much more its page says, on whose word it asks and until when it can be answered. "Read and answer" leads to the page of the request. What the reader's role may not answer comes after, without the accent, says who answers it and is not counted in the title. Whoever may only read the organization sees agents' requests and not people's.
+- **Settings** has a sixth line, "Risky changes by agents", marked when they are not waited for. Turning that off is behind Advanced and says what an agent then does without a person. What already waited stays listed and can still be answered.
+- The console cannot tell from the API that a request is to start the reader's own recovery, which they may not answer. It stands in the accent for them too, and its page refuses.

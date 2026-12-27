@@ -1,0 +1,147 @@
+# Each night: do the tests notice when a line that came to main is broken? Eight machines judge until
+# the night is over, and the next night goes on where this one stopped. What there is to know is in the
+# run's summary, survivors by name. A run is red only when something could not be judged. How it is kept:
+# scripts/mutants-night. Actions are pinned by commit, as in ci.yml.
+name: mutants
+
+on:
+  schedule:
+    - cron: '7 1 * * *'
+  # By hand it takes five and a half hours at most, on few machines, since pull requests need them by day.
+  workflow_dispatch:
+    inputs:
+      machines:
+        description: On how many machines at most
+        type: number
+        default: 2
+
+concurrency:
+  # One after the other, since each begins with what the last one left.
+  group: mutants-${{ github.ref }}
+
+permissions:
+  contents: read
+  # For what the last night left, which is an artifact of its run.
+  actions: read
+
+env:
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      machines: ${{ steps.plan.outputs.machines }}
+      until: ${{ steps.plan.outputs.until }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        with:
+          tool: cargo-mutants@27.1.0
+      # A fork can have a branch of the same name, and what it uploads is not ours.
+      - name: What the last night left
+        run: |
+          mkdir -p target/night/state
+          last="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=mutants-state&per_page=100" --jq '
+            [.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == env.GITHUB_REF_NAME
+              and .workflow_run.head_repository_id == .workflow_run.repository_id)] | max_by(.created_at) | .id // empty')"
+          if [ -n "$last" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$last/zip" >"$RUNNER_TEMP/state.zip"
+            unzip -q "$RUNNER_TEMP/state.zip" -d target/night/state
+          fi
+      - id: plan
+        run: |
+          scripts/mutants-night plan "$MOST" >>"$GITHUB_OUTPUT"
+          # The owner's morning begins at seven, and other checks need the machines then.
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then until="$(date -u -d 06:40 +%s)"; else until=$(($(date +%s) + 330 * 60)); fi
+          echo "until=$until" >>"$GITHUB_OUTPUT"
+        env:
+          MOST: ${{ inputs.machines || 8 }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutants-plan
+          path: target/night
+          retention-days: 7
+          overwrite: true
+
+  judge:
+    needs: plan
+    if: needs.plan.outputs.machines != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      # GitHub gives the owner twenty machines at once, for all repositories together.
+      max-parallel: 8
+      matrix:
+        machine: ${{ fromJSON(needs.plan.outputs.machines) }}
+    env:
+      HALLKEEP_TEST_DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres
+      MACHINE: ${{ matrix.machine }}
+    services:
+      postgres:
+        # The version in scripts/test-postgres.
+        image: postgres:18.7-alpine
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ['127.0.0.1:5432:5432']
+        options: >-
+          --tmpfs /var/lib/postgresql
+          --health-cmd "pg_isready --host 127.0.0.1"
+          --health-interval 2s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        with:
+          tool: cargo-mutants@27.1.0,nextest@0.9.154
+      - run: gh run download "$GITHUB_RUN_ID" --name mutants-plan --dir target/night
+      - run: scripts/mutants-night share "$MACHINE" "$MACHINES"
+        env:
+          MACHINES: ${{ strategy.job-total }}
+          UNTIL: ${{ needs.plan.outputs.until }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutants-found-${{ matrix.machine }}
+          path: |
+            target/night/verdicts.*
+            target/night/seconds.*
+          if-no-files-found: ignore
+          retention-days: 7
+          overwrite: true
+
+  # Also when a machine failed: what the others found still counts.
+  end:
+    needs: [plan, judge]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          gh run download "$GITHUB_RUN_ID" --name mutants-plan --dir target/night
+          gh run download "$GITHUB_RUN_ID" --pattern 'mutants-found-*' --dir target/found || echo "No machine found anything."
+          find target/found -type f -exec mv {} target/night/ \; 2>/dev/null || true
+      - run: scripts/mutants-night end
+      - run: cat target/night/told >>"$GITHUB_STEP_SUMMARY"
+        if: ${{ !cancelled() }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: mutants-state
+          path: target/night/state
+          # The longest there is. Without one, everything since the beginning is judged again.
+          retention-days: 90
+          overwrite: true

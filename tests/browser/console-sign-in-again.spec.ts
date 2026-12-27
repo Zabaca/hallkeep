@@ -10,33 +10,11 @@ const ELSEWHERE = "Type the password again: the server or the login beside it is
 const MOVED = "The mail server was changed meanwhile. Look at it, then type the password again.";
 
 /**
- * Answers the next changes as the API does when the sign-in is not fresh enough for them, and says
- * how often it did. Nothing of them reaches the program.
+ * A quarter of an hour on. What is risky asks for a new sign-in from here, and it is the program
+ * that says so: nothing here answers in its place.
  */
-async function refuse(page: Page, method: string, path: string, times = 1, after = 0) {
-  const refused = { times: 0 };
-  let through = after;
-  await page.route(`**/api/v1/organizations/*${path}`, async (route) => {
-    if (route.request().method() !== method || refused.times === times) return route.fallback();
-    if (through > 0) {
-      through -= 1;
-      return route.fallback();
-    }
-    refused.times += 1;
-    await route.fulfill({
-      status: 403,
-      contentType: "application/problem+json",
-      json: {
-        code: "sign_in_again",
-        title: "This takes a sign-in from the last minutes",
-        detail:
-          "This is a change that takes a sign-in from the last 15 minutes. Nothing was changed.",
-        fix: "Sign in again, then make the change once more.",
-      },
-    });
-  });
-  return refused;
-}
+const later = (hallkeep: Hallkeep) =>
+  hallkeep.database`UPDATE session_proofs SET proven_at = now() - interval '16 minutes'`;
 
 /** Presses the button under the refusal, signs in, and comes back to where one was. */
 async function signInAndBack(page: Page) {
@@ -49,6 +27,8 @@ async function signInAndBack(page: Page) {
 
 /** A change through the API, on top of what is there: by somebody else, as this page sees it. */
 async function meanwhile(page: Page, hallkeep: Hallkeep, change: object) {
+  // Somebody else has just signed in, and here it is the same sign-in that they use.
+  await hallkeep.database`UPDATE session_proofs SET proven_at = now()`;
   const at = `${hallkeep.address}/api/v1/organizations/northwind-dental/mail`;
   const headers = { origin: hallkeep.address };
   const is = await page.request.get(at, { headers });
@@ -115,10 +95,10 @@ test("the mail server's form is there after signing in again, but for the passwo
   await page.getByText("Advanced").click();
   await mail.security(page).selectOption("starttls");
   await mail.port(page).fill("2525");
-  const refused = await refuse(page, "PATCH", "/mail");
+  await later(hallkeep);
   await save(page);
+  await expect(beside(page)).toContainText("This takes a sign-in from the last minutes");
   await expect(beside(page)).toContainText("You come back to this page.");
-  expect(refused.times).toBe(1);
   expect(await kept(page)).not.toContain(PASSWORD);
 
   await signInAndBack(page);
@@ -216,7 +196,7 @@ test("a password goes to no other server when theirs is taken", async ({
   await withServer(page, hallkeep);
   await mail.host(page).fill("smtp.b.example.com");
   await mail.password(page).fill("password of b");
-  await refuse(page, "PATCH", "/mail");
+  await later(hallkeep);
   await save(page);
   await page.getByRole("button", { name: AGAIN }).waitFor();
   await meanwhile(page, hallkeep, { host: "smtp.c.example.com", password: "password of c" });
@@ -294,7 +274,7 @@ test("whatever is taken from somebody else, the password is typed again", async 
   await withServer(page, hallkeep);
   await page.getByText("Advanced").click();
   await mail.port(page).fill("2525");
-  await refuse(page, "PATCH", "/mail");
+  await later(hallkeep);
   await mail.password(page).fill(PASSWORD);
   await save(page);
   await page.getByRole("button", { name: AGAIN }).waitFor();
@@ -320,13 +300,15 @@ test("whatever is taken from somebody else, the password is typed again", async 
   expect(bodies).toHaveLength(1);
 });
 
-test("a test address is there after signing in again", async ({ hallkeep, device: _, page }) => {
+test("a test address is there when the page is loaded anew", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
   await withServer(page, hallkeep);
   await page.getByLabel("Send it to").fill("robin@example.com");
-  // The program asks for no fresh sign-in here: what is tried is that the page is loaded anew.
-  await refuse(page, "POST", "/mail/test");
-  await page.getByRole("button", { name: "Send a test letter" }).click();
-  await signInAndBack(page);
+  // A test letter takes no new sign-in. It is there after one that something else asked for.
+  await page.reload();
   await expect(page.getByLabel("Send it to")).toHaveValue("robin@example.com");
 });
 
@@ -340,7 +322,7 @@ test("a name and a role that were chosen are there after signing in again", asyn
   await page.getByText("Advanced").click();
   await page.getByLabel("What they are called").fill("Ana D.");
   await page.getByLabel("Give a role").selectOption("admin");
-  await refuse(page, "POST", "/people/*/roles");
+  await later(hallkeep);
   await page.getByRole("button", { name: "Give the admin role" }).click();
 
   await signInAndBack(page);
@@ -378,7 +360,7 @@ test("many who were to be invited as admins are all still there", async ({
   await addresses.fill(THREE);
   await page.getByText("Advanced").click();
   await page.getByLabel("Role in Hallkeep").selectOption("admin");
-  await refuse(page, "POST", "/invitations");
+  await later(hallkeep);
   await page.getByRole("button", { name: /^(Send|Make) 3 / }).click();
 
   await signInAndBack(page);
@@ -396,7 +378,12 @@ test("what of a long list did not go before the sign-in ran out waits for the ne
   await addresses.fill(THREE);
   await page.getByText("Advanced").click();
   await page.getByLabel("Role in Hallkeep").selectOption("admin");
-  await refuse(page, "POST", "/invitations", 1, 1);
+  // The first goes, and before the second the quarter of an hour is over.
+  let sent = 0;
+  await page.route("**/api/v1/organizations/*/invitations", async (route) => {
+    if (route.request().method() === "POST" && ++sent === 2) await later(hallkeep);
+    await route.fallback();
+  });
   await page.getByRole("button", { name: /^(Send|Make) 3 / }).click();
   await expect(page.getByRole("heading", { name: /1 of 3/ })).toBeVisible();
   await signInAndBack(page);
@@ -415,21 +402,121 @@ test("what is folded away on a group's and an app's page is open again", async (
   await page.goto(`${home}/groups?open=group.${groups.get("front-desk")}`);
   await page.getByText("Advanced").click();
   await page.getByLabel("What people call it").fill("Reception");
-  await refuse(page, "PATCH", "/groups/*");
-  await save(page);
-  await signInAndBack(page);
+  // A group takes no new sign-in: what is tried is that the page is loaded anew.
+  await page.reload();
   // Seen, and not only there: a folded part keeps its fields all the same.
   await expect(page.getByLabel("What people call it")).toBeVisible();
   await expect(page.getByLabel("What people call it")).toHaveValue("Reception");
 
+  // An app that people have does: a new host is where they would be sent signed in.
   await page.goto(`${home}/apps?open=app.${apps.get("wiki")}`);
   await page.getByText("Advanced", { exact: true }).click();
   await page.getByLabel("What people call it").fill("Team wiki");
-  await refuse(page, "PATCH", "/apps/*");
+  const addresses = "Addresses to come back to after signing in";
+  await page.getByLabel(`${addresses}, 1`).fill("https://team.example.com/callback");
+  await later(hallkeep);
   await save(page);
   await signInAndBack(page);
   await expect(page.getByLabel("What people call it")).toBeVisible();
   await expect(page.getByLabel("What people call it")).toHaveValue("Team wiki");
+  await expect(page.getByLabel(`${addresses}, 1`)).toHaveValue("https://team.example.com/callback");
+  await save(page);
+  await expect(beside(page).getByText("Saved", { exact: true })).toBeVisible();
+});
+
+test("an address that an app shows, and the host of a front check, are there after it", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, apps } = await northwind(hallkeep, page);
+  await ask(page, hallkeep, "POST", `/apps/${apps.get("patient-recall")}/front-check`, {
+    host: "recall.example.com",
+  });
+
+  await page.goto(`${home}/apps?open=app.${apps.get("wiki")}`);
+  const shown = page.getByRole("textbox", { name: /show you an address to give back/ });
+  await shown.fill("https://team.example.com/callback");
+  await later(hallkeep);
+  await page.getByRole("button", { name: "Add the address" }).click();
+  await signInAndBack(page);
+  await expect(shown).toHaveValue("https://team.example.com/callback");
+  await page.getByRole("button", { name: "Add the address" }).click();
+  await expect(page.getByText("Added. Hallkeep may now send people back")).toBeVisible();
+
+  await page.goto(`${home}/apps?open=app.${apps.get("patient-recall")}`);
+  await page.getByText("Advanced", { exact: true }).click();
+  await page.getByLabel("Its host").fill("calls.example.com");
+  await later(hallkeep);
+  await page.getByRole("form", { name: "Its front check" }).getByRole("button", { name: "Save" }).click();
+  await signInAndBack(page);
+  await expect(page.getByLabel("Its host")).toBeVisible();
+  await expect(page.getByLabel("Its host")).toHaveValue("calls.example.com");
+});
+
+test("how long a sign-in lasts, and how long the log is kept, are there after it", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(`${home}/settings?open=setting.lasting`);
+  const longest = page.getByRole("textbox", { name: "Sign in again after at most" });
+  await longest.fill("3");
+  await later(hallkeep);
+  await save(page);
+  await signInAndBack(page);
+  await expect(longest).toHaveValue("3");
+  await save(page);
+  await expect(beside(page).getByText("Saved", { exact: true })).toBeVisible();
+
+  await page.goto(`${home}/settings?open=setting.log`);
+  const days = page.getByLabel("Days that an entry is kept");
+  const tick = page.getByRole("checkbox", { name: /Remove what is older than 90 days/ });
+  await days.fill("90");
+  await tick.check();
+  await later(hallkeep);
+  await save(page);
+  await signInAndBack(page);
+  await expect(days).toHaveValue("90");
+  // The yes to a loss is given again.
+  await expect(tick).not.toBeChecked();
+  await tick.check();
+  await save(page);
+  await expect(beside(page).getByText("Saved", { exact: true })).toBeVisible();
+});
+
+test("a changed address of a person is there after signing in again", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, people } = await northwind(hallkeep, page);
+  await page.goto(`${home}/people?open=person.${people.get("Ana Duarte")}`);
+  await page.getByText("Advanced").click();
+  await page.getByRole("textbox", { name: "Address", exact: true }).fill("ana@example.com");
+  await later(hallkeep);
+  await save(page);
+  await signInAndBack(page);
+  await expect(page.getByRole("textbox", { name: "Address", exact: true })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Address", exact: true })).toHaveValue("ana@example.com");
+});
+
+test("a question that is asked before something is lost has the way to sign in too", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  await withServer(page, hallkeep);
+  await later(hallkeep);
+  const remove = async () => {
+    await page.getByRole("button", { name: "Remove your mail server" }).click();
+    await page.getByRole("button", { name: "Yes, remove it" }).click();
+  };
+  await remove();
+  await signInAndBack(page);
+  await remove();
+  await expect(page.getByRole("button", { name: "Remove your mail server" })).toHaveCount(0);
 });
 
 test("the rules that were ticked are there after signing in again", async ({
@@ -440,7 +527,7 @@ test("the rules that were ticked are there after signing in again", async ({
   const { home } = await northwind(hallkeep, page);
   await page.goto(`${home}/settings?open=setting.signin`);
   await page.getByRole("checkbox", { name: /A code by mail/ }).check();
-  await refuse(page, "PATCH", "/rules");
+  await later(hallkeep);
   await save(page);
   await signInAndBack(page);
   await expect(page.getByRole("checkbox", { name: /A code by mail/ })).toBeChecked();

@@ -21,6 +21,7 @@ export const area: Area = {
   jobs: [
     job(words.signIn, words.signInWords, "signin"),
     job(words.lasting, words.lastingWords, "lasting"),
+    job(words.agents, words.agentsWords, "agents"),
     job(words.mail, words.mailWords, "mail"),
     job(words.log, words.logWords, "log"),
     job(words.name, words.nameWords, "name"),
