@@ -29,6 +29,8 @@ use super::{LONGEST, NotDone, Told, With, can_work, codes, ended, recovery, say_
 const BEAT: Duration = Duration::from_secs(1);
 /// How many moments after it was taken it is written down what came of a letter.
 const WRITTEN_AFTER: u64 = 2;
+/// How long the end waits for the mail server's word on what is still on its way.
+const LAST_LETTERS: Duration = Duration::from_secs(1);
 
 /// What came of a letter: a recovery link that somebody may have now, and whether it went out.
 pub struct Sent {
@@ -52,6 +54,8 @@ pub struct Letters {
     under_way: HashMap<Id, (Job, u64)>,
     /// What came of those that are not written down yet.
     ended: Vec<(Job, u64, Sent)>,
+    /// What went out and is just being written down, with the links. The end can come in the middle of it.
+    writing: (Vec<Job>, Vec<[u8; 32]>),
     told: Told,
 }
 
@@ -64,6 +68,7 @@ impl Letters {
             tasks: JoinSet::new(),
             under_way: HashMap::new(),
             ended: Vec::new(),
+            writing: Default::default(),
             told: Told::default(),
         }
     }
@@ -85,7 +90,13 @@ impl Letters {
 
     /// For the end: nobody is sent a second letter because what came of the first was not written down yet.
     pub async fn write_down_what_was_sent(&mut self) {
-        self.look_what_ended();
+        let last = async {
+            while let Some(one) = self.tasks.join_next_with_id().await {
+                Self::note(&mut self.under_way, &mut self.ended, one);
+            }
+        };
+        let _ = timeout(LAST_LETTERS, last).await;
+        self.write_down_the_sent().await;
         self.write_down(self.beat).await;
     }
 
@@ -118,12 +129,19 @@ impl Letters {
 
     fn look_what_ended(&mut self) {
         while let Some(one) = self.tasks.try_join_next_with_id() {
-            let (id, sent) = one.unwrap_or_else(|error: JoinError| {
-                (error.id(), Sent::from(Err(ended::by_a_fault())))
-            });
-            if let Some((job, taken)) = self.under_way.remove(&id) {
-                self.ended.push((job, taken, sent));
-            }
+            Self::note(&mut self.under_way, &mut self.ended, one);
+        }
+    }
+
+    fn note(
+        under_way: &mut HashMap<Id, (Job, u64)>,
+        ended: &mut Vec<(Job, u64, Sent)>,
+        one: Result<(Id, Sent), JoinError>,
+    ) {
+        let (id, sent) =
+            one.unwrap_or_else(|error| (error.id(), Sent::from(Err(ended::by_a_fault()))));
+        if let Some((job, taken)) = under_way.remove(&id) {
+            ended.push((job, taken, sent));
         }
     }
 
@@ -135,21 +153,30 @@ impl Letters {
             return;
         }
         let now = OffsetDateTime::now_utc();
-        let links: Vec<_> = due.iter().filter_map(|(_, _, sent)| sent.link).collect();
-        let mut done = Vec::new();
         let mut failed = Vec::new();
         for (job, _, sent) in due {
+            self.writing.1.extend(sent.link);
             match sent.done {
-                Ok(()) => done.push(job),
+                Ok(()) => self.writing.0.push(job),
                 Err(why) => failed.push((job, why)),
             }
         }
-        if let Err(error) = self.with.store.letters_done(&done, &links, now).await {
-            tracing::error!(code = error.code(), "{error}");
-        }
+        self.write_down_the_sent().await;
         for (job, why) in failed {
             say_failed(&self.with.store, &job, why, now, &mut self.told).await;
         }
+    }
+
+    async fn write_down_the_sent(&mut self) {
+        let (done, links) = &self.writing;
+        if done.is_empty() && links.is_empty() {
+            return;
+        }
+        let now = OffsetDateTime::now_utc();
+        if let Err(error) = self.with.store.letters_done(done, links, now).await {
+            tracing::error!(code = error.code(), "{error}");
+        }
+        self.writing = Default::default();
     }
 }
 

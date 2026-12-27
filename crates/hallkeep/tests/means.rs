@@ -2335,3 +2335,22 @@ async fn ones_own_letter_tells_nothing_of_anothers() {
         );
     }
 }
+
+/// What came of a letter is written down two seconds later. Whoever stops the program before then has
+/// nobody sent a second one.
+#[tokio::test]
+async fn what_was_sent_is_written_down_when_the_program_stops() {
+    let mut place = Place::with_a_password().await;
+    place.rules(ONE_STEP).await;
+    let mut browser = place.server.browser();
+    for path in ["/sign-in/code", "/recover"] {
+        let page = browser.fill_in(path, &[("address", ROBIN)]).await;
+        assert_eq!(page.status, 303, "{}", page.body);
+    }
+    place.letter(ROBIN, 1).await;
+    place.server.stop();
+    let left = "SELECT count(*) FROM jobs WHERE done_at IS NULL";
+    assert_eq!(place.value(left).await, "0");
+    let link = "SELECT count(*) FROM recovery_links WHERE sent_at IS NOT NULL";
+    assert_eq!(place.value(link).await, "1");
+}
