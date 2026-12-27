@@ -7,6 +7,7 @@ import { expect, type Hallkeep, test } from "./hallkeep.ts";
 const AGAIN = "Sign in again, and come back here";
 const PASSWORD = "a password for the mail server";
 const ELSEWHERE = "Type the password again: the server or the login beside it is another now.";
+const MOVED = "The mail server was changed meanwhile. Look at it, then type the password again.";
 
 /**
  * Answers the next changes as the API does when the sign-in is not fresh enough for them, and says
@@ -108,12 +109,12 @@ test("the mail server's form is there after signing in again, but for the passwo
   await mail.host(page).fill("smtp.example.com");
   await mail.sender(page).fill("login@example.com");
   await mail.login(page).fill("hallkeep");
+  await mail.password(page).fill(PASSWORD);
   await mail.from(page).fill("Northwind Dental");
+  // Chosen after the password, in one\x27s own hand: the password stays.
   await page.getByText("Advanced").click();
   await mail.security(page).selectOption("starttls");
   await mail.port(page).fill("2525");
-  // Last: it is for the server that stands beside it then.
-  await mail.password(page).fill(PASSWORD);
   const refused = await refuse(page, "PATCH", "/mail");
   await save(page);
   await expect(beside(page)).toContainText("You come back to this page.");
@@ -226,9 +227,10 @@ test("a password goes to no other server when theirs is taken", async ({
   await page.getByRole("button", { name: "Use theirs" }).click();
   await expect(mail.host(page)).toHaveValue("smtp.c.example.com");
   expect(bodies).toEqual([]);
-  await save(page);
-  await expect(beside(page)).toContainText(ELSEWHERE);
   await expect(mail.password(page)).toHaveValue("");
+  await save(page);
+  await expect(beside(page)).toContainText(MOVED);
+  expect(bodies).toEqual([]);
 
   // Nor to one that is written over it by hand afterwards.
   await mail.password(page).fill("password of c");
@@ -236,7 +238,45 @@ test("a password goes to no other server when theirs is taken", async ({
   await save(page);
   await expect(beside(page)).toContainText(ELSEWHERE);
   await expect(mail.password(page)).toHaveValue("");
+  await mail.password(page).fill("password of d");
+  await mail.login(page).fill("somebody");
+  await save(page);
+  await expect(beside(page)).toContainText(ELSEWHERE);
   expect(bodies).toEqual([]);
+});
+
+test("whatever is taken from somebody else, the password is typed again", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  await withServer(page, hallkeep);
+  await page.getByText("Advanced").click();
+  await mail.port(page).fill("2525");
+  await refuse(page, "PATCH", "/mail");
+  await mail.password(page).fill(PASSWORD);
+  await save(page);
+  await page.getByRole("button", { name: AGAIN }).waitFor();
+  await meanwhile(page, hallkeep, { port: 587, password: PASSWORD });
+  await signInAndBack(page);
+
+  // Theirs is taken for the port alone, which by one\x27s own hand would not matter.
+  await mail.password(page).fill(PASSWORD);
+  await page.getByRole("button", { name: "Use theirs" }).click();
+  await expect(mail.password(page)).toHaveValue("");
+  await expect(beside(page)).toContainText(MOVED);
+
+  // And something newer that only shows when Save is pressed.
+  const bodies = sent(page);
+  await mail.from(page).fill("Front desk");
+  await mail.password(page).fill(PASSWORD);
+  await meanwhile(page, hallkeep, { security: "starttls", password: PASSWORD });
+  await save(page);
+  await expect(beside(page)).toContainText(MOVED);
+  await expect(mail.password(page)).toHaveValue("");
+  await expect(mail.security(page)).toHaveValue("starttls");
+  // The one try with the old version, which the program does not take.
+  expect(bodies).toHaveLength(1);
 });
 
 test("a test address is there after signing in again", async ({ hallkeep, device: _, page }) => {

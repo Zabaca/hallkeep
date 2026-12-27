@@ -161,16 +161,33 @@ const fieldsOf = ({ server }: Settings) => ({
 });
 
 /** Where a password would go, and as whom. */
-const besideIt = ({ host, login, port, security }: ReturnType<typeof fieldsOf>) =>
-  JSON.stringify([host, login, port, security]);
+const besideIt = ({ host, login }: ReturnType<typeof fieldsOf>) => JSON.stringify([host, login]);
+
+interface Password {
+  value: string;
+  /** The version and `besideIt` when it was typed. */
+  on: string | undefined;
+  beside: string;
+  /** Why the field was emptied: somebody else changed something, or a refusal at it says why. */
+  gone: "moved" | "refused" | undefined;
+}
+
+const noPassword = (gone?: Password["gone"]): Password => ({
+  value: "",
+  on: undefined,
+  beside: "",
+  gone,
+});
 
 /** Three questions, and the rest folded. The password is typed, sent once and kept nowhere. */
 const Server = ({ settings, read }: { settings: Settings; read: Read<Settings> }) => {
   const api = useApi();
   const organization = useOrganization();
-  // With what it was typed beside: it is for that server and that login, and goes to no other.
-  const [password, setPassword] = useState({ value: "", on: read.version, beside: "" });
-  const forget = () => setPassword({ value: "", on: undefined, beside: "" });
+  // It is for the server and the login that it was typed beside, and goes to no other. And whatever
+  // somebody else changed meanwhile, it is typed again.
+  const [password, setPassword] = useState(() => noPassword());
+  const forget = (gone?: Password["gone"]) => setPassword(noPassword(gone));
+  if (password.value !== "" && password.on !== read.version) forget("moved");
   const saving = useSaving({
     name: "mail",
     read,
@@ -185,14 +202,16 @@ const Server = ({ settings, read }: { settings: Settings; read: Read<Settings> }
         // The version too: after a try that was too late, `settings` is not what is there.
         const title =
           password.value === ""
-            ? text.passwordAgain
+            ? password.gone === "moved"
+              ? text.passwordMoved
+              : text.passwordAgain
             : password.on !== version
               ? text.passwordMoved
               : password.beside !== besideIt(all)
                 ? text.passwordElsewhere
                 : undefined;
         if (title !== undefined) {
-          forget();
+          forget("refused");
           throw new ProblemError({ code: "value_missing", title, detail: "", field: "password" });
         }
         body["password"] = password.value;
@@ -227,8 +246,10 @@ const Server = ({ settings, read }: { settings: Settings; read: Read<Settings> }
     values.port !== "" && values.port !== USUAL_PORTS[values.security],
   ].filter(Boolean).length;
   const help =
-    values.password_typed && password.value === ""
-      ? text.passwordAgain
+    values.password_typed && password.value === "" && password.gone !== "refused"
+      ? password.gone === "moved"
+        ? text.passwordMoved
+        : text.passwordAgain
       : settings.server?.login == null
         ? text.passwordNew
         : text.passwordKept;
@@ -242,6 +263,10 @@ const Server = ({ settings, read }: { settings: Settings; read: Read<Settings> }
             undo: () => {
               saving.undo();
               forget();
+            },
+            take: (name) => {
+              saving.take(name);
+              if (password.value !== "") forget("moved");
             },
           }}
           label={text.form}
@@ -287,7 +312,7 @@ const Server = ({ settings, read }: { settings: Settings; read: Read<Settings> }
             help={help}
             value={password.value}
             onChange={(value) => {
-              setPassword({ value, on: read.version, beside: besideIt(values) });
+              setPassword({ value, on: read.version, beside: besideIt(values), gone: undefined });
               mark.onChange(value !== "");
             }}
             autoComplete="new-password"
