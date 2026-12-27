@@ -1382,7 +1382,7 @@ async fn a_person_signs_out_their_other_browsers_from_their_page() {
         page.body
     );
     assert_eq!(page.body.matches("This browser").count(), 1);
-    assert_eq!(page.body.matches("Another browser").count(), 2);
+    assert_eq!(page.body.matches("Another sign-in").count(), 2);
     assert!(page.body.contains("Signed in with your password on "));
     assert!(!page.body.contains(&kims_session));
     let form = page.form_token();
@@ -1410,7 +1410,7 @@ async fn a_person_signs_out_their_other_browsers_from_their_page() {
     assert_ne!(laptop.get("/apps").await.status, 200);
     assert_eq!(kims.get("/apps").await.status, 200);
     let page = place.browser.get("/ways-in").await;
-    assert!(!page.body.contains("Another browser"), "{}", page.body);
+    assert!(!page.body.contains("Another sign-in"), "{}", page.body);
     assert!(!page.body.contains("Sign out everywhere else"));
 
     // Whoever finds a browser left open later signs nobody out from it.

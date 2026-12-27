@@ -268,7 +268,7 @@ test("another browser is seen, and signed out from here, on a phone too", async 
     WHERE cookie_hash = decode(repeat('ab', 32), 'hex')`;
   await page.setViewportSize({ width: 360, height: 800 });
   await page.goto(`${hallkeep.address}/ways-in`);
-  await expect(page.getByText("Another browser")).toBeVisible();
+  await expect(page.getByText("Another sign-in")).toBeVisible();
   const { violations } = await new AxeBuilder({ page }).analyze();
   expect(violations).toEqual([]);
   const over = await page.evaluate(
@@ -277,6 +277,6 @@ test("another browser is seen, and signed out from here, on a phone too", async 
   expect(over).toBe(0);
   await page.getByRole("button", { name: /^Sign out there/ }).click();
   await expect(page.getByRole("status")).toHaveText("You are signed out there.");
-  await expect(page.getByText("Another browser")).toHaveCount(0);
+  await expect(page.getByText("Another sign-in")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Sign out everywhere else" })).toHaveCount(0);
 });
