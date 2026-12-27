@@ -54,7 +54,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 34 | Offboarding with its report | 33 | todo |
 | 35a | The data of the templates, ahead of 35 | 22 | doing |
 | 35b | [An app can get the address in its ID token](tickets/35b-address-in-the-id-token.md) | 17, 35a | todo |
-| 35c | First and last name, beside the name (`given_name`, `family_name`, SAML) | 32c | todo |
+| 35c | First and last name, beside the name (`given_name`, `family_name`, SAML) | 32e | todo |
 | 35 | Templates: 25 apps and two general ones, picked and tried | 32, 35a | todo |
 | 36 | Importer from authentik | 31 | todo |
 | | **5. App login** | | |
