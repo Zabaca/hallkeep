@@ -1396,8 +1396,7 @@ mod tests {
             ),
         ] {
             let sid = Uuid::now_v7();
-            let opened =
-                format!(r#"{{"app": {wiki}, "scopes": [], "without": [], "sign_in": "{sid}"}}"#);
+            let opened = format!(r#"{{"app": {wiki}, "scopes": [], "sign_in": "{sid}"}}"#);
             write(a, "app_opened", &opened, 50).await;
             for (kind, details, ago) in &entries {
                 write(a, kind, details, *ago).await;
@@ -2352,7 +2351,7 @@ mod tests {
         let opened = &Event::AppOpened {
             app: wiki(a.app),
             scopes: Vec::new(),
-            without: Vec::new(),
+            email: None,
             sign_in: None,
             with: with.clone(),
         };

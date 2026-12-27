@@ -6,6 +6,8 @@ the same whatever the reason was that they were turned away: see `asking.rs`. -#
 {% when AskedState::No { again_from } %}<p>{% if ask.is_among_apps() %}You asked for <b>{{ ask.title }}</b>. {% endif %}{% if let Some((no_on, _)) = &ask.no %}The answer was no, on {{ no_on }}.{% endif %}</p>
 {% if let Some((_, Some(reason))) = &ask.no %}<blockquote>{{ reason }}</blockquote>
 {% endif %}{% if let Some(from) = again_from %}<p>You can ask again from {{ self::day(from) }}.</p>
+{% endif %}{% when AskedState::Yes %}<p>You asked for <b>{{ ask.title }}</b>, and the answer is yes: it is open to you.{% if ask.opens_at.is_none() %} You open it at its own address.{% endif %}</p>
+{% if let Some(address) = &ask.opens_at %}<a class="b" href="{{ address }}">Open {{ ask.title }}</a>
 {% endif %}{% endmatch %}{% if ask.may %}<form method="post" action="{{ frame.issuer }}{% if ask.is_among_apps() %}/apps/ask{% else %}/no-access/ask{% endif %}">
 <input type="hidden" name="form" value="{{ frame.form }}">{% for (name, value) in &ask.fields %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
 {% if ask.is_among_apps() %}<button class="b">Ask for {{ ask.title }} again</button>

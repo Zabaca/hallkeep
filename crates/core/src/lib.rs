@@ -129,8 +129,8 @@ pub use access::{
     decide_inside_each, decide_trying, decide_while_there, judge_opening,
 };
 pub use audit::{
-    Actor, Change, CodesGone, Entry, EntryActor, EntryFilter, Event, Named, RequestFault, ToldApp,
-    Word,
+    Actor, Change, CodesGone, EmailTold, Entry, EntryActor, EntryFilter, Event, Named,
+    RequestFault, ToldApp, Word,
 };
 pub use id::*;
 pub use manage::{
