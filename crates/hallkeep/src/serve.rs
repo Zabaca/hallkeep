@@ -19,7 +19,7 @@ use zeroize::Zeroizing;
 
 use crate::config::{LogFormat, ServeConfig, ServeSettings};
 use crate::connections::most_open;
-use crate::jobs;
+use crate::jobs::{self, beat::Letters};
 use crate::keys::Opened;
 use crate::links::{about_setup_link, new_setup_link};
 use crate::mail::{Mailer, Post};
@@ -66,6 +66,7 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
         proxies,
         mailer,
         outgoing,
+        letters_at_once,
     } = started;
     let store = opened.store();
     let set_up = Arc::new(Notify::new());
@@ -101,6 +102,7 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
         open: most_open(),
         ..LIMITS
     };
+    let mut letters = Letters::new(work.clone(), letters_at_once);
     let came_from = move |from, request: &_| proxies.came_from(from, request);
     tokio::select! {
         () = server::run(listener, router, limits, came_from, told) => {}
@@ -109,9 +111,19 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
         () = forget_salts(store) => {}
         () = say_who_is_locked_out(&mailing) => {}
         () = jobs::keep_doing(work) => {}
+        () = letters.keep_sending() => {}
+    }
+    let (sent, refused) = tokio::join!(
+        timeout(LAST_WORDS, letters.write_down_what_was_sent()),
+        timeout(LAST_WORDS, store.note_refused())
+    );
+    if sent.is_err() {
+        tracing::warn!(
+            "which codes and recovery links went out last could not be written down, so they are sent again"
+        );
     }
     // What was only counted until now would be lost.
-    if !matches!(timeout(LAST_WORDS, store.note_refused()).await, Ok(Ok(()))) {
+    if !matches!(refused, Ok(Ok(()))) {
         tracing::warn!("how many tries were refused last could not be written to the audit log");
     }
     Ok(STOPPED.to_owned())
@@ -131,6 +143,7 @@ struct Started {
     proxies: Proxies,
     mailer: Mailer,
     outgoing: Outgoing,
+    letters_at_once: usize,
 }
 
 /// Everything that can keep Hallkeep from starting.
@@ -162,6 +175,7 @@ async fn start(config: ServeConfig) -> Result<Started, String> {
         proxies: config.proxies,
         mailer: config.mailer,
         outgoing: config.outgoing,
+        letters_at_once: config.letters_at_once,
     })
 }
 

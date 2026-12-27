@@ -2229,3 +2229,109 @@ async fn an_owner_with_a_mailed_code_makes_no_rules_that_nobody_meets() {
     let done = robin.patch(rules, &only).await;
     assert_eq!(done.status, 200, "{}", done.body);
 }
+
+/// People enough that nobody is asked about twice, which would be counted. They belong here.
+async fn known_people(place: &Place, count: usize) {
+    place
+        .run(&format!(
+            "INSERT INTO people (id, name) SELECT md5('p' || n)::uuid, 'Person' FROM generate_series(1, {count}) n;
+            INSERT INTO person_emails (id, person_id, address, verified_at)
+                SELECT gen_random_uuid(), md5('p' || n)::uuid, 'known' || n || '@example.com', now()
+                FROM generate_series(1, {count}) n;
+            INSERT INTO memberships (id, organization_id, person_id, name, address)
+                SELECT gen_random_uuid(), id, md5('p' || n)::uuid, 'Person', 'known' || n || '@example.com'
+                FROM organizations, generate_series(1, {count}) n"
+        ))
+        .await;
+}
+
+/// Refusal R13, by one's own letters: somebody who has an address of their own here asks about others, and
+/// sees when their own letter comes. They ask for so many others, and for a code of their own just after
+/// those were taken, while a letter to somebody is still on its way.
+async fn waits_for_ones_own(place: &Place, others: usize, takes: u64) -> [Vec<f64>; 3] {
+    const EACH: usize = 16;
+    place.mail.answer(Answers {
+        takes: Duration::from_millis(takes),
+        ..Answers::default()
+    });
+    let own = || {
+        let letters = place.mail.letters().into_iter();
+        letters.filter(|letter| letter.to == ROBIN).count()
+    };
+    let mut seed = u64::from(std::process::id()) | 1;
+    let mut took = [const { Vec::new() }; 3];
+    let mut asked = 0;
+    for _ in 0..EACH {
+        for at in drawn(&mut seed) {
+            place.run("DELETE FROM tries").await;
+            let mut all = JoinSet::new();
+            for _ in 0..others {
+                asked += 1;
+                let mut browser = place.server.browser();
+                let address = format!("{}{asked}@example.com", WHO[at]);
+                all.spawn(async move {
+                    let page = browser.fill_in("/recover", &[("address", &address)]).await;
+                    assert_eq!(page.status, 303, "{}", page.body);
+                });
+            }
+            all.join_all().await;
+            let taken = "SELECT count(*) FROM jobs WHERE kind = 'send_recovery' AND attempts > 0";
+            while place.value(taken).await != asked.to_string() {
+                sleep(Duration::from_millis(5)).await;
+            }
+            sleep(Duration::from_millis(takes / 3)).await;
+            let before = own();
+            let mut browser = place.server.browser();
+            let began = Instant::now();
+            let page = browser
+                .fill_in("/sign-in/code", &[("address", ROBIN)])
+                .await;
+            assert_eq!(page.status, 303, "{}", page.body);
+            while own() == before {
+                assert!(
+                    began.elapsed().as_secs() < 60,
+                    "their own letter never came"
+                );
+                sleep(Duration::from_millis(1)).await;
+            }
+            took[at].push(began.elapsed().as_secs_f64());
+        }
+    }
+    took
+}
+
+#[tokio::test]
+async fn ones_own_letter_tells_nothing_of_anothers() {
+    let place = Place::alone().await;
+    place.rules(ONE_STEP).await;
+    known_people(&place, 3000).await;
+    let others = std::env::var("HK_OTHERS").map_or(12, |n| n.parse().unwrap());
+    let takes = std::env::var("HK_TAKES").map_or(300, |n| n.parse().unwrap());
+    {
+        let [known, nobody, other] = &waits_for_ones_own(&place, others, takes).await;
+        let middle = |one: &[f64]| {
+            let mut one = one.to_vec();
+            one.sort_by(f64::total_cmp);
+            one[one.len() / 2] * 1000.0
+        };
+        println!(
+            "HK middle: known {:.0}, nobody {:.0}, other {:.0} ms",
+            middle(known),
+            middle(nobody),
+            middle(other)
+        );
+        let control = differ(nobody, other);
+        let sure = [differ(known, nobody), differ(known, other)];
+        println!(
+            "{others} others, {takes} ms: {sure:.2?} standard deviations apart, and {control:.2} where nobody is known"
+        );
+        assert!(
+            control < 4.0,
+            "{others}: this measured the machine: {control}"
+        );
+        assert!(
+            sure.iter().all(|sure| *sure < 4.0),
+            "{others}: {sure:?}, with {control} beside it"
+        );
+    }
+}

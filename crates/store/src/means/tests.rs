@@ -4,9 +4,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use hallkeep_core::{
-    Attempt, Decision, Failure, Invitations, JustShown, KeyId, Made, Management, NewInvitation,
-    NewKey, NewLink, NewPasskey, Proven, RecoveryNeeds, Role, Sessions, SignInRefusal, SignIns,
-    Try, Whose, Work, decide_access, decide_fully_signed_in, decide_inside, decide_key,
+    Attempt, Decision, Failure, Invitations, Jobs, JustShown, KeyId, Made, Management,
+    NewInvitation, NewKey, NewLink, NewPasskey, Proven, RecoveryNeeds, Role, Sessions,
+    SignInRefusal, SignIns, Try, Whose, Work, decide_access, decide_fully_signed_in, decide_inside,
+    decide_key,
 };
 use sqlx::{AssertSqlSafe, Executor};
 use time::Duration;
@@ -137,7 +138,7 @@ fn code(purpose: CodeFor, person: Option<PersonId>) -> MailedCode {
 
 async fn keep(store: &Store, code: &MailedCode, at: OffsetDateTime) {
     let job = job(Work::SendCode { code: code.id });
-    store.keep_code(code, &job, at).await.unwrap();
+    store.keep_code(code, &job, None, at).await.unwrap();
 }
 
 #[tokio::test]
@@ -266,7 +267,8 @@ async fn a_code_is_sent_only_to_whoever_has_the_address() {
     let (store, database, shared) = (&fixture.store, &fixture.database, fixture.shared);
     let sent = async |code: &MailedCode, at| {
         keep(store, code, now()).await;
-        store.code_to_send(code.id, at).await.unwrap()
+        let found = store.code_to_send(code.id, at).await.unwrap();
+        found.filter(|code| code.has_somebody)
     };
     let sign_in = || code(CodeFor::SignIn, None);
     // A password alone makes a code worth something, whatever their organizations take.
@@ -1080,6 +1082,7 @@ async fn an_address_that_is_taken_back_opens_nothing_any_more() {
         let tried = store.try_code(code.id, BROWSER, code.purpose, now()).await;
         assert_eq!(tried.unwrap().is_some(), still_works, "{:?}", code.purpose);
         let sent = store.code_to_send(code.id, now()).await.unwrap();
+        let sent = sent.filter(|code| code.has_somebody);
         assert_eq!(sent.is_some(), still_works, "{:?}", code.purpose);
     }
     // Whoever is in may have got in by it.
@@ -1160,7 +1163,7 @@ async fn whoever_asked_once_has_one_link_that_works() {
         assert_eq!(kept, Ok(()));
     };
     let sent = async |link| {
-        let noted = store.link_was_sent(link, whom.person, now()).await;
+        let noted = store.letters_done(&[], &[link], now()).await;
         assert_eq!(noted, Ok(()));
     };
     add([1; 32], asked).await;
@@ -1186,7 +1189,7 @@ async fn keep_link(store: &Store, link: [u8; 32], to: &ToRecover, by: Option<Org
         .add_link_to_send(link, to, by, JobId::new(), now())
         .await
         .unwrap();
-    store.link_was_sent(link, to.person, now()).await.unwrap();
+    store.letters_done(&[], &[link], now()).await.unwrap();
 }
 
 /// Their mailbox can be somebody else's by now, and nobody can say that it is them.

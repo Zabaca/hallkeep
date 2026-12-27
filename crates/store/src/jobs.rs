@@ -9,9 +9,9 @@ use hallkeep_core::{
     pause_for_new_after, share_out,
 };
 use serde_json::Value;
-use sqlx::Row;
 use sqlx::postgres::PgRow;
 use sqlx::types::Json;
+use sqlx::{AssertSqlSafe, Row};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
@@ -29,21 +29,33 @@ const PORTION: i32 = 500;
 /// For how long the ends that an app is not told of any more are counted into one entry.
 const COUNTED_FOR: Duration = Duration::hours(1);
 
-/// The names of [`Work`]. What a later version queued is left to it.
-const KINDS: [&str; 7] = [
+/// The names of [`Work`], but for the letters that anybody can ask for ([`WAITING_LETTER`]). What a later
+/// version queued is left to it.
+const KINDS: [&str; 5] = [
     "tell_signed_out",
     "end_sign_ins_to_app",
     "end_sign_ins_of_session",
-    "send_recovery",
-    "send_code",
     "send_mail",
     "send_own_mail",
 ];
+
+/// A letter that anybody can ask for, as the index has it that they are found by.
+const WAITING_LETTER: &str =
+    "j.done_at IS NULL AND j.kind IN ('send_code', 'send_recovery') AND j.tried";
+/// Several copies of the program can take letters at the same moment, and each passes over what another
+/// has just taken. So each looks at as many as so many copies take.
+const COPIES: i64 = 4;
 
 impl<S> Tx<S> {
     /// Queues work with the change that it follows from. The same work, by its key, waits only
     /// once: what waits already stays as it is.
     pub async fn queue(&mut self, job: &NewJob) -> Result<()> {
+        self.queue_from(job, &[]).await
+    }
+
+    /// The same for a letter that anybody can ask for, with a hash of where that was: see
+    /// [`Jobs::take_letters`].
+    pub(crate) async fn queue_from(&mut self, job: &NewJob, asked_from: &[u8]) -> Result<()> {
         let (organization, person) = match job.whose {
             Whose::Organization(id) => (Some(id.as_uuid()), None),
             Whose::Person(id) => (None, Some(id.as_uuid())),
@@ -56,8 +68,8 @@ impl<S> Tx<S> {
         };
         let kind = data.remove("kind");
         sqlx::query(
-            "INSERT INTO jobs (id, organization_id, person_id, kind, app_id, data, key, sealed)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING",
+            "INSERT INTO jobs (id, organization_id, person_id, kind, app_id, data, key, sealed, came_from)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT DO NOTHING",
         )
         .bind(job.id.as_uuid())
         .bind(organization)
@@ -67,6 +79,7 @@ impl<S> Tx<S> {
         .bind(Value::Object(data))
         .bind(&job.key)
         .bind(&job.sealed)
+        .bind(asked_from)
         .execute(self.connection())
         .await?;
         Ok(())
@@ -144,32 +157,85 @@ impl Jobs for Store {
             // A last try is no turn of its line's: it says nothing of how long the pause is to be.
             let last_try = waiting.iter().filter(|one| one.is_last_try);
             let last_try: BTreeSet<_> = last_try.map(|one| one.line.name.as_str()).collect();
-            let needs_turn = |line: &Line| line.is_failing && !last_try.contains(line.name.as_str());
+            let needs_turn =
+                |line: &Line| line.is_failing && !last_try.contains(line.name.as_str());
             let failing = lines.iter().filter(|(line, _)| needs_turn(line));
             let failing: Vec<_> = failing.map(|(line, _)| line.name.as_str()).collect();
             let turns = tx.take_turns(&failing, now).await?;
             lines.retain(|(line, _)| !needs_turn(line) || turns.contains(&line.name));
             let rows = tx.take_from(&lines, now).await?;
-
-            let mut jobs = Vec::with_capacity(rows.len());
-            for row in &rows {
-                let id = JobId::from_uuid(row.try_get("id")?);
-                let name: String = row.try_get("line")?;
+            let line = |name: &str| {
                 let line = lines.iter().find(|(line, _)| line.name == name);
-                if let (Some(work), Some((line, _))) = (work(row)?, line) {
-                    jobs.push(job(row, id, work, (*line).clone())?);
-                    continue;
-                }
-                let unreadable = "What there is to do cannot be read.";
-                tracing::error!(
-                    code = "job_unreadable",
-                    job = %id.as_uuid(),
-                    "Work that waited cannot be read, so it is given up. Run the version of Hallkeep that queued it, or a later one."
-                );
-                tx.not_done(id, row.try_get("attempts")?, None, unreadable, None, now)
-                    .await?;
-            }
+                line.map(|(line, _)| (*line).clone())
+            };
+            let jobs = tx.read_jobs(&rows, line, now).await?;
             Ok((tx, jobs))
+        })
+        .await
+    }
+
+    async fn take_letters(&self, most: usize, now: OffsetDateTime) -> Result<Vec<Job>> {
+        let most = i64::try_from(most).unwrap_or(i64::MAX);
+        self.system(System::Jobs, |mut tx| async move {
+            let rows = tx.take_in_turn(most, now).await?;
+            let line = |name: &str| {
+                let kind = name.split(' ').next().unwrap_or_default().to_owned();
+                Some(Line {
+                    name: name.to_owned(),
+                    share: format!("{kind} "),
+                    kind,
+                    is_failing: false,
+                })
+            };
+            let jobs = tx.read_jobs(&rows, line, now).await?;
+            Ok((tx, jobs))
+        })
+        .await
+    }
+
+    async fn letters_done(
+        &self,
+        done: &[Job],
+        links: &[[u8; 32]],
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        let ids: &Vec<_> = &done.iter().map(|job| job.id.as_uuid()).collect();
+        let taken: &Vec<_> = &done.iter().map(attempts).collect();
+        let lines: &Vec<_> = &done.iter().map(|job| job.line.name.as_str()).collect();
+        let links: &Vec<_> = &links.iter().map(|link| link.as_slice()).collect();
+        self.system(System::Jobs, |mut tx| async move {
+            sqlx::query(
+                "UPDATE jobs SET done_at = $3, last_error = NULL
+                WHERE id = ANY ($1) AND attempts = ($2::integer[])[array_position($1, id)]
+                    AND done_at IS NULL",
+            )
+            .bind(ids)
+            .bind(taken)
+            .bind(now)
+            .execute(tx.connection())
+            .await?;
+            sqlx::query("DELETE FROM silent_lines WHERE line = ANY ($1)")
+                .bind(lines)
+                .execute(tx.connection())
+                .await?;
+            sqlx::query("UPDATE recovery_links SET sent_at = $2 WHERE token_hash = ANY ($1)")
+                .bind(links)
+                .bind(now)
+                .execute(tx.connection())
+                .await?;
+            // Those that the same job sent before end here: whoever asked once has one link that works.
+            sqlx::query(
+                "UPDATE recovery_links SET used_at = $2 WHERE used_at IS NULL AND token_hash = ANY (ARRAY(
+                    SELECT before.token_hash FROM recovery_links sent
+                    JOIN recovery_links before ON before.person_id = sent.person_id
+                    WHERE sent.token_hash = ANY ($1) AND before.job_id = sent.job_id
+                        AND before.token_hash <> sent.token_hash))",
+            )
+            .bind(links)
+            .bind(now)
+            .execute(tx.connection())
+            .await?;
+            Ok((tx, ()))
         })
         .await
     }
@@ -222,6 +288,10 @@ impl Jobs for Store {
                 Met::Silence => {
                     let silence = tx.note_silence(&job.line, now).await?;
                     again_at = again_at.map(|at| at.max(silence.until));
+                    if job.work.is_asked_for_by_anybody() {
+                        // These are not taken by their line, which is this one alone.
+                        tx.put_off(job.id, again_at).await?;
+                    }
                     if job.work.can_be_given_up() {
                         lost.extend(tx.give_up_old(&job.line, why, now).await?);
                     }
@@ -300,15 +370,24 @@ fn attempts(job: &Job) -> i32 {
 }
 
 impl Tx<System> {
-    /// The lines in which something can be done now. It goes from each line to the next, and reads one
-    /// job of each, however many wait. That is the one that would be taken: what was never tried is before
+    /// The lines in which something can be done now. It goes from each line to the next in each kind, and
+    /// reads one job of each, however many wait. That is the one that would be taken: what was never tried is before
     /// all else.
     async fn waiting_lines(&mut self, now: OffsetDateTime) -> Result<Vec<WaitingLine>> {
+        // The names of a kind's lines lie between these. They are put together here, because behind the walls
+        // Postgres reads an index only for a comparison that it knows to tell nothing of hidden rows.
+        let before = KINDS.map(|kind| format!("{kind} "));
+        let behind = KINDS.map(|kind| format!("{kind}!"));
+        self.follow_indexes().await?;
         let rows = sqlx::query(
             "WITH RECURSIVE lines AS (
-                (SELECT line FROM jobs WHERE done_at IS NULL ORDER BY line LIMIT 1)
+                SELECT own.behind, (SELECT j.line FROM jobs j WHERE j.done_at IS NULL
+                    AND j.line > own.before AND j.line < own.behind
+                    ORDER BY j.line LIMIT 1) AS line
+                FROM unnest($2::text[], $4::text[]) AS own (before, behind)
                 UNION ALL
-                SELECT (SELECT j.line FROM jobs j WHERE j.done_at IS NULL AND j.line > lines.line
+                SELECT lines.behind, (SELECT j.line FROM jobs j WHERE j.done_at IS NULL
+                    AND j.line > lines.line AND j.line < lines.behind
                     ORDER BY j.line LIMIT 1)
                 FROM lines WHERE lines.line IS NOT NULL)
             SELECT lines.line, first.kind, first.share, first.next_at, s.line IS NOT NULL AS failing,
@@ -323,12 +402,13 @@ impl Tx<System> {
                     ORDER BY j.next_at, j.id LIMIT 1) due
                 LIMIT 1) first
             LEFT JOIN silent_lines s ON s.line = lines.line
-            WHERE first.kind = ANY($2) AND (s.line IS NULL OR s.next_at <= $1
-                OR (first.tried = 0 AND (s.new_at <= $1 OR first.created_at <= $3)))",
+            WHERE s.line IS NULL OR s.next_at <= $1
+                OR (first.tried = 0 AND (s.new_at <= $1 OR first.created_at <= $3))",
         )
         .bind(now)
-        .bind(KINDS.as_slice())
+        .bind(before.as_slice())
         .bind(now - GIVEN_UP_AFTER)
+        .bind(behind.as_slice())
         .fetch_all(self.connection())
         .await?;
         let waiting = |row: &PgRow| {
@@ -344,6 +424,15 @@ impl Tx<System> {
             })
         };
         rows.iter().map(waiting).collect()
+    }
+
+    /// Postgres cannot tell how many rows a policy lets through and takes it for one, and so would rather
+    /// read all of a line and sort it than follow the index, which has the order.
+    async fn follow_indexes(&mut self) -> Result<()> {
+        sqlx::query("SELECT set_config('enable_sort', 'off', true)")
+            .execute(self.connection())
+            .await?;
+        Ok(())
     }
 
     /// Which of these lines, that were silent the last time, are this copy's to try. Nobody else does until
@@ -374,12 +463,8 @@ impl Tx<System> {
         let names: Vec<_> = lines.iter().map(|(line, _)| line.name.as_str()).collect();
         let places = lines.iter().map(|(_, places)| i64::try_from(*places));
         let places: Vec<_> = places.map(|places| places.unwrap_or(i64::MAX)).collect();
-        // Postgres cannot tell how many rows a policy lets through and takes it for one, and so would
-        // rather read all of a line and sort it than follow the index, which has the order. For the
-        // same reason there is an array here and no join.
-        sqlx::query("SELECT set_config('enable_sort', 'off', true)")
-            .execute(self.connection())
-            .await?;
+        // There is an array here and no join for the same reason as in `follow_indexes`.
+        self.follow_indexes().await?;
         let rows = sqlx::query(
             "UPDATE jobs SET attempts = attempts + 1, next_at = $1 + $4 WHERE id = ANY (ARRAY(
                 SELECT due.id FROM unnest($2::text[], $3::bigint[]) AS own (line, places)
@@ -401,6 +486,89 @@ impl Tx<System> {
         .fetch_all(self.connection())
         .await?;
         Ok(rows)
+    }
+
+    /// Takes so many letters that anybody can ask for: see [`Jobs::take_letters`]. It goes from each network
+    /// to the next, and reads as many of each as could be taken, however many wait there.
+    async fn take_in_turn(&mut self, most: i64, now: OffsetDateTime) -> Result<Vec<PgRow>> {
+        self.follow_indexes().await?;
+        let sql = format!(
+            "WITH RECURSIVE asked AS (
+                SELECT own.tried, (SELECT j.came_from FROM jobs j
+                    WHERE {WAITING_LETTER} = own.tried ORDER BY j.came_from LIMIT 1) AS came_from
+                FROM (VALUES (0), (1)) AS own (tried)
+                UNION ALL
+                SELECT asked.tried, (SELECT j.came_from FROM jobs j
+                    WHERE {WAITING_LETTER} = asked.tried AND j.came_from > asked.came_from
+                    ORDER BY j.came_from LIMIT 1)
+                FROM asked WHERE asked.came_from IS NOT NULL),
+            due AS (
+                SELECT asked.tried, first.id, first.next_at, row_number() OVER (
+                    PARTITION BY asked.tried, asked.came_from ORDER BY first.next_at, first.id) AS turn
+                FROM asked CROSS JOIN LATERAL (SELECT j.id, j.next_at FROM jobs j
+                    WHERE {WAITING_LETTER} = asked.tried AND j.came_from = asked.came_from
+                        AND j.next_at <= $1
+                    ORDER BY j.next_at, j.id LIMIT $2 * $3) first),
+            in_turn AS (SELECT ARRAY(
+                SELECT id FROM due ORDER BY tried, turn, next_at, id LIMIT $2 * $3) AS ids)
+            UPDATE jobs SET attempts = attempts + 1, next_at = $1 + $4 WHERE id = ANY (ARRAY(
+                SELECT j.id FROM jobs j WHERE j.id = ANY ((SELECT ids FROM in_turn)::uuid[])
+                    AND j.done_at IS NULL AND j.next_at <= $1
+                ORDER BY array_position((SELECT ids FROM in_turn), j.id) LIMIT $2
+                FOR NO KEY UPDATE SKIP LOCKED))
+            RETURNING id, organization_id, person_id, kind, app_id, data, sealed, attempts,
+                refusals, unsure, created_at, line"
+        );
+        let rows = sqlx::query(AssertSqlSafe(sql))
+            .bind(now)
+            .bind(most)
+            .bind(COPIES)
+            .bind(TAKEN_FOR)
+            .fetch_all(self.connection())
+            .await?;
+        // One that nobody answered the last time is being tried, so that its next pause is longer.
+        let lines = rows.iter().map(|row| row.try_get("line"));
+        let lines = lines.collect::<Result<Vec<String>, _>>()?;
+        sqlx::query("UPDATE silent_lines SET trying = true WHERE line = ANY ($1)")
+            .bind(lines)
+            .execute(self.connection())
+            .await?;
+        Ok(rows)
+    }
+
+    /// What was taken. One that this version cannot read is given up.
+    async fn read_jobs(
+        &mut self,
+        rows: &[PgRow],
+        line: impl Fn(&str) -> Option<Line>,
+        now: OffsetDateTime,
+    ) -> Result<Vec<Job>> {
+        let mut jobs = Vec::with_capacity(rows.len());
+        for row in rows {
+            let id = JobId::from_uuid(row.try_get("id")?);
+            if let (Some(work), Some(line)) = (work(row)?, line(row.try_get("line")?)) {
+                jobs.push(job(row, id, work, line)?);
+                continue;
+            }
+            let unreadable = "What there is to do cannot be read.";
+            tracing::error!(
+                code = "job_unreadable",
+                job = %id.as_uuid(),
+                "Work that waited cannot be read, so it is given up. Run the version of Hallkeep that queued it, or a later one."
+            );
+            self.not_done(id, row.try_get("attempts")?, None, unreadable, None, now)
+                .await?;
+        }
+        Ok(jobs)
+    }
+
+    async fn put_off(&mut self, id: JobId, until: Option<OffsetDateTime>) -> Result<()> {
+        sqlx::query("UPDATE jobs SET next_at = coalesce($2, next_at) WHERE id = $1")
+            .bind(id.as_uuid())
+            .bind(until)
+            .execute(self.connection())
+            .await?;
+        Ok(())
     }
 
     /// Without a time to try it again, it is given up. Says since when it is refused, if it is, and
@@ -650,8 +818,9 @@ fn job(row: &PgRow, id: JobId, work: Work, line: Line) -> Result<Job, sqlx::Erro
 
 #[cfg(test)]
 mod tests {
+    use std::net::IpAddr;
 
-    use hallkeep_core::{ASKED_AGAIN_AFTER, SignedOut};
+    use hallkeep_core::{ASKED_AGAIN_AFTER, CameFrom, Means, SignedOut};
 
     use super::*;
     use hallkeep_core::{Acting, Management, Ref};
@@ -1595,6 +1764,162 @@ mod tests {
         );
     }
 
+    /// Asks for a recovery link from a network, each time for another address.
+    async fn ask_from(store: &Store, network: u8, count: usize) -> Vec<JobId> {
+        let from = Some(CameFrom(IpAddr::from([198, 51, 100, network])));
+        let mut asked = Vec::new();
+        for _ in 0..count {
+            let id = JobId::new();
+            let job = NewJob {
+                id,
+                whose: Whose::Nobody,
+                app: None,
+                key: id.to_string(),
+                work: Work::SendRecovery { started: None },
+                sealed: None,
+            };
+            store.ask_recovery(&job, from).await.unwrap();
+            asked.push(id);
+        }
+        asked
+    }
+
+    fn ids(jobs: &[Job]) -> BTreeSet<JobId> {
+        jobs.iter().map(|job| job.id).collect()
+    }
+
+    #[tokio::test]
+    async fn letters_that_anybody_can_ask_for_go_out_in_turn_by_network() {
+        let fixture = Fixture::create().await;
+        let store = &fixture.store;
+        let flood = ask_from(store, 1, 30).await;
+        let (second, third) = (ask_from(store, 2, 2).await, ask_from(store, 3, 1).await);
+        // Nothing else takes them.
+        assert!(store.take_jobs(&nothing(), now()).await.unwrap().is_empty());
+
+        let first = store.take_letters(4, now()).await.unwrap();
+        let expected = [flood[0], second[0], third[0], flood[1]];
+        assert_eq!(ids(&first), BTreeSet::from(expected));
+        let next = store.take_letters(4, now()).await.unwrap();
+        let expected = [flood[2], second[1], flood[3], flood[4]];
+        assert_eq!(ids(&next), BTreeSet::from(expected));
+        // Whoever is there has all the places.
+        let rest = store.take_letters(10, now()).await.unwrap();
+        assert_eq!(ids(&rest), flood[5..15].iter().copied().collect());
+    }
+
+    /// A letter to an address that nobody has never fails. So one that failed, which somebody has, takes no
+    /// place from a new one, or a mail server that takes nothing would have the others say who is known.
+    #[tokio::test]
+    async fn a_letter_that_failed_goes_behind_all_that_were_never_tried() {
+        let fixture = Fixture::create().await;
+        let store = &fixture.store;
+        let failed = ask_from(store, 1, 2).await;
+        for job in store.take_letters(2, now()).await.unwrap() {
+            let again = store.job_failed(&job, Met::Silence, "Why.", now()).await;
+            let again = again.unwrap().unwrap().again_at.unwrap();
+            assert!(is_at(again, now() + Duration::seconds(10)) || again > now());
+        }
+        let later = now() + Duration::hours(1);
+        let new = ask_from(store, 2, 3).await;
+        let taken = store.take_letters(4, later).await.unwrap();
+        assert_eq!(
+            ids(&taken).intersection(&new.into_iter().collect()).count(),
+            3
+        );
+        assert_eq!(
+            ids(&taken)
+                .intersection(&failed.into_iter().collect())
+                .count(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn a_letter_waits_longer_each_time_that_nobody_answers() {
+        let fixture = Fixture::create().await;
+        let store = &fixture.store;
+        ask_from(store, 1, 1).await;
+        let mut at = now();
+        for pause in [10, 30, 90] {
+            let job = store.take_letters(1, at).await.unwrap().remove(0);
+            let failed = store.job_failed(&job, Met::Silence, "Why.", at).await;
+            let again = at + Duration::seconds(pause);
+            assert!(is_at(failed.unwrap().unwrap().again_at.unwrap(), again));
+            let early = again - Duration::SECOND;
+            assert!(store.take_letters(1, early).await.unwrap().is_empty());
+            at = again;
+        }
+        let job = store.take_letters(1, at).await.unwrap().remove(0);
+        store.letters_done(&[job], &[], at).await.unwrap();
+        let left = "SELECT count(*) FROM silent_lines WHERE line LIKE 'send_recovery%'";
+        assert_eq!(fixture.database.value(left).await, "0");
+        let later = at + Duration::DAY;
+        assert!(store.take_letters(1, later).await.unwrap().is_empty());
+    }
+
+    /// Several copies of the program take at the same moment. None gets what another has, and none goes
+    /// without while there are some left.
+    #[tokio::test]
+    async fn copies_that_take_letters_at_once_take_different_ones() {
+        let fixture = Fixture::create().await;
+        let store = &fixture.store;
+        ask_from(store, 1, 40).await;
+        for _ in 0..3 {
+            let (one, other) =
+                tokio::join!(store.take_letters(5, now()), store.take_letters(5, now()));
+            let (one, other) = (ids(&one.unwrap()), ids(&other.unwrap()));
+            assert_eq!((one.len(), other.len()), (5, 5));
+            assert!(one.is_disjoint(&other));
+        }
+    }
+
+    /// One that was taken again meanwhile is another copy's.
+    #[tokio::test]
+    async fn only_whoever_has_a_letter_says_that_it_is_done() {
+        let fixture = Fixture::create().await;
+        let store = &fixture.store;
+        ask_from(store, 1, 2).await;
+        let first = store.take_letters(2, now()).await.unwrap();
+        let later = now() + Duration::minutes(3);
+        assert_eq!(store.take_letters(1, later).await.unwrap().len(), 1);
+        store.letters_done(&first, &[], later).await.unwrap();
+        let open = "SELECT count(*) FROM jobs WHERE done_at IS NULL AND kind = 'send_recovery'";
+        assert_eq!(fixture.database.value(open).await, "1");
+    }
+
+    /// Whatever Postgres counted last. It looks once at each network, and at no more of each than it takes.
+    #[tokio::test]
+    async fn to_take_letters_reads_no_more_the_more_wait() {
+        let mut fixture = Fixture::create().await;
+        let fill = "INSERT INTO jobs (id, kind, data, key, came_from)
+            SELECT gen_random_uuid(), 'send_recovery', '{\"started\": null}', n || ' ' || m,
+                sha256(m::text::bytea) FROM generate_series(1, 500) n, generate_series(1, 20) m";
+        fixture.database.run(fill).await;
+        for (rows, pages) in [(0, 0), (1_000_000, 50_000)] {
+            fixture.count_as(rows, pages, pages).await;
+            let before = fixture.rows_read("jobs").await;
+            assert_eq!(
+                fixture.store.take_letters(25, now()).await.unwrap().len(),
+                25
+            );
+            let read = fixture.rows_read("jobs").await - before;
+            // Of 10,000: a hundred of each network at most, which are looked at twice.
+            assert!(read < 5_000, "{rows} rows counted: read {read}");
+            let before = fixture.rows_read("jobs").await;
+            assert!(
+                fixture
+                    .store
+                    .take_jobs(&nothing(), now())
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+            let read = fixture.rows_read("jobs").await - before;
+            assert!(read < 50, "{rows} rows counted: read {read} for nothing");
+        }
+    }
+
     #[test]
     fn every_kind_of_work_is_known() {
         let (app, session) = (AppId::new(), SessionId::new().as_uuid());
@@ -1618,7 +1943,11 @@ mod tests {
                 | Work::SendOwnMail => {}
             }
             let stored = serde_json::to_value(&work).unwrap();
-            assert!(KINDS.contains(&stored["kind"].as_str().unwrap()));
+            let kind = stored["kind"].as_str().unwrap();
+            // Each is taken in one of the two ways.
+            let is_letter = WAITING_LETTER.contains(&format!("'{kind}'"));
+            assert_eq!(is_letter, work.is_asked_for_by_anybody());
+            assert_ne!(is_letter, KINDS.contains(&kind));
         }
     }
 }

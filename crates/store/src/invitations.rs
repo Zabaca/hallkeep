@@ -3617,7 +3617,7 @@ mod tests {
             work: Work::SendCode { code: id },
             sealed: None,
         };
-        store.keep_code(&code, &job, now()).await.unwrap();
+        store.keep_code(&code, &job, None, now()).await.unwrap();
         let tried = store.try_code(id, browser, CodeFor::SignIn, now()).await;
         assert!(tried.unwrap().is_some());
         let used = store.use_code(id, now()).await.unwrap().unwrap();

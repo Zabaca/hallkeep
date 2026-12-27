@@ -58,7 +58,7 @@ pending_requests  |      |      |      |      | sign_in sid
 people            |      | siu  | siu  |      | operator su
 person_emails     |      | siud | siud |      | operator su, find_person s
 plans             | siud |      |      |      |
-recovery_links    |      | su   | su   |      | operator i, find_person s, jobs i
+recovery_links    |      | su   | su   |      | operator i, find_person s, jobs siu
 refresh_tokens    | su   | siu  | su   |      | find_token s, upkeep s
 removed_apps      |      |      |      |      | upkeep sd
 roles             | siud | s    |      |      | operator s
@@ -1464,6 +1464,17 @@ async fn a_purpose_finds_only_what_it_is_for() {
         let sql = format!("DELETE FROM {table}");
         assert_eq!(attempt(store, system(System::Upkeep), sql).await, Ok(1));
     }
+
+    // A link that was made at the machine itself, and no letter's, is nothing that sending letters finds.
+    let sql = "UPDATE recovery_links SET sent_at = now() WHERE sent_to IS NOT NULL";
+    let own = "UPDATE recovery_links SET job_id = NULL";
+    let sent = attempt(store, system(System::Jobs), sql.into()).await;
+    assert!(sent.is_ok_and(|rows| rows > 0));
+    superuser.execute(own).await.unwrap();
+    assert_eq!(
+        attempt(store, system(System::Jobs), sql.into()).await,
+        Ok(0)
+    );
 
     // These have another name for their end, or another end.
     for (table, over) in [

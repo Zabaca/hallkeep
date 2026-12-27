@@ -12,7 +12,7 @@ use std::io;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -137,7 +137,17 @@ pub struct MailSettings {
     /// A file with that in it.
     #[arg(long, env = "HALLKEEP_MAIL_LETTERS_A_DAY_FILE", value_name = "FILE")]
     mail_letters_a_day_file: Option<PathBuf>,
+    /// How many codes and recovery links are on their way at once, from 2 to 1000, and so how many
+    /// connections the mail server sees. Half as many go out each second. [default: 50]
+    #[arg(long, env = "HALLKEEP_LETTERS_AT_ONCE", value_name = "NUMBER")]
+    letters_at_once: Option<String>,
+    /// A file with that in it.
+    #[arg(long, env = "HALLKEEP_LETTERS_AT_ONCE_FILE", value_name = "FILE")]
+    letters_at_once_file: Option<PathBuf>,
 }
+
+const LETTERS_AT_ONCE: usize = 50;
+const MOST_LETTERS_AT_ONCE: usize = 1000;
 
 /// A mail server with its password, so it has no `Debug`.
 #[derive(Clone)]
@@ -168,6 +178,32 @@ impl MailSettings {
         let letters = letters.filter(|number| (1..=MOST_LETTERS_IN_A_DAY).contains(number));
         if letters.is_none() {
             faults.add(format!("HALLKEEP_MAIL_LETTERS_A_DAY cannot be used. Give a number from 1 to {MOST_LETTERS_IN_A_DAY}, or leave it out for {LETTERS_IN_A_DAY}. [mail_letters_a_day_wrong]"));
+        }
+        letters
+    }
+
+    /// None when it is wrong.
+    pub fn letters_at_once(&self, faults: &mut Faults) -> Option<usize> {
+        let setting = Setting {
+            name: "How many codes and recovery links are on their way at once",
+            variable: "HALLKEEP_LETTERS_AT_ONCE",
+            example: "",
+            given: self.letters_at_once.as_deref(),
+            file: self.letters_at_once_file.as_deref(),
+        };
+        let text = match setting.read() {
+            Ok(Some(text)) => text,
+            Ok(None) => return Some(LETTERS_AT_ONCE),
+            Err(fault) => {
+                faults.add(fault);
+                return None;
+            }
+        };
+        let letters = text.parse().ok();
+        // Half of them go out each second.
+        let letters = letters.filter(|number| (2..=MOST_LETTERS_AT_ONCE).contains(number));
+        if letters.is_none() {
+            faults.add(format!("HALLKEEP_LETTERS_AT_ONCE cannot be used. Give a number from 2 to {MOST_LETTERS_AT_ONCE}, or leave it out for {LETTERS_AT_ONCE}. [letters_at_once_wrong]"));
         }
         letters
     }
@@ -347,6 +383,9 @@ pub struct Mailer {
     outgoing: Outgoing,
     /// What Hallkeep calls itself: its own public name, and not what its machine is called inside.
     name: String,
+    /// For STARTTLS with the installation's own: whom the machine trusts is read from its disk once, and
+    /// not with each letter.
+    own_parameters: Arc<OnceLock<TlsParameters>>,
     /// Another authority than those that the machine trusts.
     #[cfg(test)]
     trusted: Option<rustls::pki_types::CertificateDer<'static>>,
@@ -558,6 +597,7 @@ impl Mailer {
             anywhere: outgoing.to_anywhere(),
             outgoing: outgoing.clone(),
             name,
+            own_parameters: Arc::default(),
             #[cfg(test)]
             trusted: None,
         }
@@ -573,6 +613,14 @@ impl Mailer {
     pub async fn send(&self, mail: &Mail) -> Result<(), NotSent> {
         let own = self.own.as_ref().ok_or(NotSent::NoServer)?;
         self.through(&self.anywhere, own, mail, PATIENT).await
+    }
+
+    /// Writes a letter to an address that nobody has, and throws it away. The mail server hears nothing of it:
+    /// somebody could have it turn Hallkeep away by asking for thousands that are not there.
+    pub fn write_for_nobody(&self, mail: &Mail) -> Result<(), NotSent> {
+        let own = self.own.as_ref().ok_or(NotSent::NoServer)?;
+        letter::write(&own.server, mail).ok_or(NotSent::NoAddress)?;
+        Ok(())
     }
 
     /// The same through the one that an organization named.
@@ -674,6 +722,21 @@ impl Mailer {
     }
 
     fn parameters(&self, server: &MailServer) -> Result<TlsParameters, NotSent> {
+        let is_own = self
+            .own
+            .as_ref()
+            .is_some_and(|own| own.server.host == server.host);
+        if !is_own {
+            return self.new_parameters(server);
+        }
+        if let Some(parameters) = self.own_parameters.get() {
+            return Ok(parameters.clone());
+        }
+        let parameters = self.new_parameters(server)?;
+        Ok(self.own_parameters.get_or_init(|| parameters).clone())
+    }
+
+    fn new_parameters(&self, server: &MailServer) -> Result<TlsParameters, NotSent> {
         let parameters = TlsParameters::builder(server.host.clone());
         #[cfg(test)]
         let parameters = match &self.trusted {
@@ -1447,6 +1510,8 @@ mod tests {
             mail_sender_name_file: None,
             mail_letters_a_day: given("letters"),
             mail_letters_a_day_file: None,
+            letters_at_once: given("at_once"),
+            letters_at_once_file: None,
         }
     }
 
@@ -1469,6 +1534,24 @@ mod tests {
                 said.contains("[mail_letters_a_day_wrong]"),
                 expected.is_none()
             );
+        }
+    }
+
+    #[test]
+    fn whoever_runs_it_says_how_many_letters_are_on_their_way() {
+        for (given, expected) in [
+            (vec![], Some(50)),
+            (vec![("at_once", "2")], Some(2)),
+            (vec![("at_once", "1000")], Some(1000)),
+            (vec![("at_once", "1")], None),
+            (vec![("at_once", "1001")], None),
+            (vec![("at_once", "many")], None),
+        ] {
+            let mut faults = Faults::default();
+            let read = settings(&given).letters_at_once(&mut faults);
+            assert_eq!(read, expected, "{given:?}");
+            let said = faults.to_string().contains("[letters_at_once_wrong]");
+            assert_eq!(said, expected.is_none());
         }
     }
 
