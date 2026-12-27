@@ -26,6 +26,7 @@
 | A change of the sign-in rules does not say how it is now, nor what it means for the people here | Now and then side by side, and the count that Settings shows before saving; a link to the settings |
 | "...has the address X, which nothing here shows to be theirs and belongs here since 27 December 2026." | Two sentences, and whether it is a warning: "Nobody has shown yet that this address is Ana's: an admin wrote it. She belongs here since 27 December 2026." |
 | Asked for something that is there already: "The name: Something of this kind ... has this name already" | "There is a group called night-shift already", with its link |
+| An invitation that an agent made waits for a yes, and whoever opens its link before that reads that it "does not work any more" (seen while the trial was rehearsed) | "This invitation is not ready yet. Somebody has to say yes to it first; try the same link later." It names nobody, and a link that is over or was never one is still answered alike |
 
 **Not a finding:** the agent "owner" in the demo is the demo's own.
 
