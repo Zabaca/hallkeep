@@ -251,8 +251,8 @@ fn every_form_says_where_it_leads_and_each_way_to_an_app_is_walked() {
         }
         let mut all = Vec::new();
         sources(one.join("src"), &mut all);
-        // Only a test, and the text that it is tried with.
-        all.retain(|path| !path.ends_with("strangers.rs"));
+        // Only tests, the servers that they talk to, and the text that one is tried with.
+        all.retain(|path| !path.ends_with("strangers.rs") && !path.ends_with("tests.rs"));
         for path in all {
             there.extend(forms_in(&std::fs::read_to_string(path).unwrap()));
         }
