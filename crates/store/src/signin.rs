@@ -280,7 +280,7 @@ impl SignIns for Store {
 /// is asked of each row says after `WHERE` only by what it is found, and all else in `bool_or`. By an old
 /// count any other index would seem as good, such as that of when something is over, and a join of all
 /// with all as good as a question for each.
-const EXPIRED: [&str; 23] = [
+const EXPIRED: [&str; 25] = [
     "DELETE FROM setup_links WHERE expires_at < now()",
     "DELETE FROM recovery_links WHERE expires_at < now()",
     "DELETE FROM passkey_steps WHERE expires_at < now()",
@@ -299,9 +299,11 @@ const EXPIRED: [&str; 23] = [
     // 15
     "DELETE FROM front_sessions WHERE expires_at < now()",
     // 16
-    "DELETE FROM plans WHERE expires_at < now()",
+    "DELETE FROM plans WHERE greatest(expires_at, waits_until) < now()",
     // 17
-    "DELETE FROM approvals WHERE expires_at < now()",
+    "UPDATE approvals SET request = NULL WHERE expires_at < now() AND request IS NOT NULL",
+    "DELETE FROM approvals WHERE expires_at < now() - interval '7 days'",
+    "DELETE FROM access_lost WHERE expires_at < now()",
     // 25b
     "DELETE FROM asked_access WHERE expires_at < now()",
     "DELETE FROM access_requests WHERE expires_at < now()",

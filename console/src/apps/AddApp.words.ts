@@ -24,6 +24,7 @@ export const words = {
   taken: "Another app is called this already. Give it another name.",
   noName: "Say what the app is called.",
   noAddress: "Say where the app is.",
+  notChosen: "Say whether it has a setting for single sign-on.",
   notSure: "Choose Yes or No first.",
   labels: {
     title: "What it is called",

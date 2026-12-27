@@ -1723,7 +1723,8 @@ mod tests {
         read_log(&fixture).await;
         listens(&fixture, wiki).await;
         let ends = async |came: Option<Met>| {
-            opens(&fixture, a, me, wiki, 0).await;
+            // A day ago, since that is the database's clock and when the app is told is ours.
+            opens(&fixture, a, me, wiki, 1).await;
             signs_in(&fixture, a, wiki).await;
             let end = format!(
                 "{EXCHANGED}; UPDATE app_sessions SET ended_at = now()
@@ -1751,10 +1752,12 @@ mod tests {
         // It is known for as long as the log is kept, however often the app is told since.
         let long_ago = "UPDATE last_told SET not_told_at = now() - interval '400 days'";
         fixture.database.run(long_ago).await;
-        assert!(matches!(state().await, SignInsLeft::Told { .. }));
+        let told = state().await;
+        assert!(matches!(told, SignInsLeft::Told { .. }), "{told:?}");
         let lately = "UPDATE last_told SET not_told_at = now() - interval '300 days'";
         fixture.database.run(lately).await;
-        assert!(is_missed(&state().await));
+        let missed = state().await;
+        assert!(is_missed(&missed), "{missed:?}");
 
         // They leave with the phone still signed in. The app is told of that, and of the laptop it is not.
         signs_in(&fixture, a, wiki).await;

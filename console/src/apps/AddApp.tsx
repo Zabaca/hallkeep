@@ -7,12 +7,14 @@ import { shortName } from "../groups/short-name.ts";
 import { Checks, Field } from "../kit/Form.tsx";
 import { ready } from "../lib/load.ts";
 import { ProblemError, toProblem } from "../lib/problem.ts";
+import { say } from "../lib/say.ts";
 import { SavingForm } from "../save/SavingForm.tsx";
 import { useAdding } from "../save/use-saving.ts";
 import { words } from "./AddApp.words.ts";
 import { hostOf, launchOf, withScheme } from "./address.ts";
 import { Choice } from "./Choice.tsx";
 import { keep, unseen } from "./made.ts";
+import { words as top } from "./Top.words.ts";
 import "./apps.css";
 
 const OFFERED = 6;
@@ -32,7 +34,7 @@ export default function AddApp() {
     empty: {
       title: "",
       address: "",
-      sso: "yes" as "yes" | "no" | "unsure",
+      sso: "" as "" | "yes" | "no" | "unsure",
       who: [caller.id] as readonly string[],
     },
     send: async (values, once) => {
@@ -41,6 +43,7 @@ export default function AddApp() {
       const front = values.sso === "no";
       const at = front ? "host" : "oidc.redirect_addresses";
       if (values.address.trim() === "") throw missing(at, words.noAddress);
+      if (values.sso === "") throw missing("sso", words.notChosen);
       if (values.sso === "unsure") throw missing("sso", words.notSure);
       const address = withScheme(values.address);
       // For commands and files. It can be changed on the app's page.
@@ -85,7 +88,11 @@ export default function AddApp() {
       }
       return made;
     },
-    onMade: (app) => show(thingId("app", app.id)),
+    onMade: (app) => {
+      show(thingId("app", app.id));
+      // It arrives with the page, already worded, so it is said.
+      say(top.added(app.title));
+    },
   });
 
   const title = adding.field("title");

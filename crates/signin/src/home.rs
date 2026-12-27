@@ -99,7 +99,12 @@ impl<S: Storage> App<S> {
                 }
             }
         }
-        Ok(first.map(page_of))
+        // The sign-in page sends whoever is signed in back to the first page, which would send them
+        // there again. The console's own way there says where they are going.
+        Ok(first.map(|next| match next {
+            Next::Show(Show::Passkey) => "/console/_sign-in",
+            next => page_of(next),
+        }))
     }
 
     /// The same for an app, through whichever of their organizations it is nearest.

@@ -102,6 +102,7 @@ pub struct ServeConfig {
     pub proxies: Proxies,
     pub mailer: Mailer,
     pub letters_a_day: i64,
+    pub letters_at_once: usize,
     pub outgoing: Outgoing,
 }
 
@@ -261,6 +262,7 @@ impl ServeSettings {
         let proxies = self.proxies.read(&mut faults);
         let mail = self.mail.read(&mut faults);
         let letters_a_day = self.mail.letters_a_day(&mut faults);
+        let letters_at_once = self.mail.letters_at_once(&mut faults);
         let outgoing = self.outgoing.read(&mut faults);
         if let (
             Some(database_url),
@@ -271,6 +273,7 @@ impl ServeSettings {
             Some(proxies),
             Some(mail),
             Some(letters_a_day),
+            Some(letters_at_once),
             Some(outgoing),
         ) = (
             database_url,
@@ -281,6 +284,7 @@ impl ServeSettings {
             proxies,
             mail,
             letters_a_day,
+            letters_at_once,
             outgoing,
         ) {
             let name = address.domain().to_owned();
@@ -295,6 +299,7 @@ impl ServeSettings {
                 proxies,
                 mailer,
                 letters_a_day,
+                letters_at_once,
                 outgoing,
             })
         } else {

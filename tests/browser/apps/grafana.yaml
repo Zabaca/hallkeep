@@ -1,0 +1,41 @@
+# Grafana for scripts/try-app, the release that examples/grafana pins.
+services:
+  proxy:
+    environment: { APP_UPSTREAM: "app:3000" }
+
+  app:
+    image: grafana/grafana:13.4.1-slim@sha256:71d6021847b5a4699e9cc1559a90325e978189fff475cd5008d8e7be248dfe91
+    mem_limit: 1g
+    environment:
+      # An admin of Grafana's own, who does not need Hallkeep.
+      GF_SECURITY_ADMIN_USER: local-admin
+      GF_SECURITY_ADMIN_PASSWORD: seven-green-boats-4711
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      # What Go takes as its authorities.
+      SSL_CERT_FILE: /certs/ca.crt
+      # From the template, set by the test. One that is not set here is not set in the container.
+      GF_SERVER_ROOT_URL:
+      GF_AUTH_GENERIC_OAUTH_ENABLED:
+      GF_AUTH_GENERIC_OAUTH_NAME:
+      GF_AUTH_GENERIC_OAUTH_CLIENT_ID:
+      GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET:
+      GF_AUTH_GENERIC_OAUTH_AUTH_URL:
+      GF_AUTH_GENERIC_OAUTH_TOKEN_URL:
+      GF_AUTH_GENERIC_OAUTH_API_URL:
+      GF_AUTH_GENERIC_OAUTH_SCOPES:
+      GF_AUTH_GENERIC_OAUTH_USE_PKCE:
+      GF_AUTH_GENERIC_OAUTH_USE_REFRESH_TOKEN:
+      GF_AUTH_GENERIC_OAUTH_LOGIN_ATTRIBUTE_PATH:
+      GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_PATH:
+      GF_AUTH_GENERIC_OAUTH_VALIDATE_ID_TOKEN:
+      GF_AUTH_GENERIC_OAUTH_JWK_SET_URL:
+      GF_AUTH_GENERIC_OAUTH_SIGNOUT_REDIRECT_URL:
+    volumes:
+      - app:/var/lib/grafana
+      - ${TRIES}/certs/ca.crt:/certs/ca.crt:ro
+
+volumes:
+  app:

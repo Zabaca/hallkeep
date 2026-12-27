@@ -1,0 +1,89 @@
+{
+  "$schema": "../schema.json",
+  "name": "google-workspace",
+  "title": "Google Workspace",
+  "plan": { "single_sign_on": "unknown", "needs": "Google's pages for this name no edition." },
+  "blanks": [
+    {
+      "name": "redirect_uri",
+      "title": "The redirect URI of your OIDC profile",
+      "find": "Google shows it as Redirect URI on the OIDC SSO settings page after you save the profile.",
+      "example": "https://example.com/copied-from-google"
+    }
+  ],
+  "connections": [
+    {
+      "type": "oidc",
+      "hallkeep": "ready",
+      "why": "Signing in may fail: Google's pages do not say whether it reads the address from userinfo or only from the ID token, where Hallkeep puts none until ticket 35b. They do not say that it sends PKCE either, so the app is added without requiring it.",
+      "pkce": "unknown",
+      "add": {
+        "redirect_addresses": ["{redirect_uri}"],
+        "public": false,
+        "pkce_required": false
+      },
+      "where": {
+        "text": "Admin console, Security, Authentication, SSO with third party IdP, Add OIDC profile. Save it and give Hallkeep the redirect URI it shows. Assigning the profile to organizational units or groups comes last, since those people then sign in through Hallkeep: try it on one unit or group with one person first. To go back, a super admin turns SSO off for that unit or group: Google's page gives single sign-on for super admins with its legacy profile only.",
+        "address": "https://admin.google.com/ac/security/sso"
+      },
+      "settings": [
+        { "field": "Client ID", "value": "{client_id}" },
+        { "field": "Issuer URL", "value": "{issuer}" },
+        { "field": "Client secret", "value": "{client_secret}" },
+        { "field": "Change password URL", "value": "{issuer}/ways-in/password", "note": "Google asks for one, where people change their password. This is Hallkeep's page for that." }
+      ],
+      "scopes": ["openid", "email"],
+      "reads": [{ "claim": "email", "for": "Has to be the person's primary address in Google.", "required": true }],
+      "from": ["setup", "password-page"]
+    },
+    {
+      "type": "saml",
+      "hallkeep": "not_yet",
+      "why": "Hallkeep does not sign in by SAML yet. Google Workspace takes OpenID Connect too.",
+      "app": {},
+      "name_id": {
+        "format": "urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress",
+        "value": "The person's primary address in Google, in the same letters."
+      },
+      "attributes": [],
+      "where": {
+        "text": "Admin console, Security, Authentication, SSO with third party IdP, Add SAML profile. Copy the Entity ID and ACS URL from its SP details. Assigning the profile to organizational units or groups comes last: try it on one unit or group with one person first. To go back, a super admin turns SSO off for that unit or group: Google's page gives single sign-on for super admins with its legacy profile only.",
+        "address": "https://admin.google.com/ac/security/sso"
+      },
+      "settings": [
+        { "field": "IDP entity ID", "value": "{saml_issuer}" },
+        { "field": "Sign-in page URL", "value": "{saml_sso_address}" },
+        { "field": "Upload certificate", "value": "{saml_certificate}" },
+        { "field": "Change password URL", "value": "The address of Hallkeep's page /ways-in/password.", "note": "Where people change their password." }
+      ],
+      "from": ["setup", "assertion", "password-page"]
+    }
+  ],
+  "provisioning": { "scim": "unknown" },
+  "notes": [
+    {
+      "text": "A profile is given to organizational units or groups, so that it can be tried on one group first. Changes can take up to a day.",
+      "from": ["setup"]
+    },
+    {
+      "text": "Google says that reauthentication of its command line tool does not work with OIDC.",
+      "from": ["setup"]
+    }
+  ],
+  "unknown": [
+    { "what": "Which scopes Google asks for. Its page names none. openid and email are what OpenID Connect itself has for signing in with an address.", "looked": ["setup"] },
+    { "what": "Whether Google sends PKCE, so it is left off.", "looked": ["setup"] },
+    {
+      "what": "Whether Google reads the address from userinfo. Hallkeep puts none in the ID token unless an app asks for it by name, so if it reads only the ID token, signing in fails.",
+      "looked": ["setup"]
+    },
+    { "what": "Which editions have single sign-on with another provider.", "looked": ["setup"] },
+    { "what": "What the SAML Sign-out page URL should be for Hallkeep, and the ACS URL and entity ID, which each profile has for itself.", "looked": ["setup"] }
+  ],
+  "sources": [
+    { "id": "setup", "url": "https://support.google.com/a/answer/12032922", "read": "2026-12-27" },
+    { "id": "assertion", "url": "https://support.google.com/a/answer/6330801", "read": "2026-12-27" },
+    { "id": "password-page", "url": "https://github.com/Zabaca/hallkeep/blob/main/crates/signin/src/means.rs", "read": "2026-12-27" }
+  ],
+  "checked": { "kind": "read", "date": "2026-12-27", "version": null }
+}

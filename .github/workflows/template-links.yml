@@ -1,0 +1,25 @@
+# Asks every week whether the sources of the app templates are still there (scripts/template-links).
+# Not on a pull request: somebody else's site must not hold one up. Actions are pinned by commit,
+# because a tag can be moved to other code.
+name: template links
+
+on:
+  schedule:
+    - cron: '23 13 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  links:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: tests/templates/package.json
+      - run: scripts/template-links

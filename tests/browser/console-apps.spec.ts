@@ -36,6 +36,8 @@ async function open(page: Page, link: RegExp): Promise<Page> {
 
 /** Adds an app as somebody would who has its address and nothing else. */
 async function add(page: Page, name: string, address: string) {
+  const none = page.getByLabel("No, it has none");
+  if (!(await none.isChecked())) await page.getByLabel("Yes", { exact: true }).check();
   await page.getByLabel("What is it called?").fill(name);
   await page.getByLabel("Its address").fill(address);
   await page.getByRole("button", { name: "Add the app" }).click();
@@ -64,9 +66,10 @@ async function walk(
   await page.getByLabel("What is it called?").fill("Metrics");
   await page.getByLabel("Its address").fill(app.address);
   await see("add");
+  await page.getByLabel("Yes", { exact: true }).check();
   await page.getByRole("button", { name: "Add the app" }).click();
 
-  await expect(page.getByText("Metrics is added. Now connect it.")).toBeVisible();
+  await expect(beside(page).getByText("Metrics is added. Now connect it.")).toBeVisible();
   // One thing in the accent at a time: the secret first.
   const trying = page.getByRole("link", { name: "Open Metrics and sign in" });
   await expect(trying).toHaveClass(/button-main/);
@@ -173,7 +176,13 @@ test("an app is added with three things, and nobody need know what a redirect is
   await expect(page.locator("details.advanced")).toHaveCount(0);
   await page.getByRole("button", { name: "Add the app" }).click();
   await expect(page.getByText("Say what the app is called.")).toBeVisible();
+  await expect(page.getByText("value_missing")).toHaveCount(0);
   await page.getByLabel("What is it called?").fill("Wiki");
+  await page.getByLabel("Its address").fill("wiki.example.com");
+  await page.getByRole("button", { name: "Add the app" }).click();
+  const unsaid = page.getByRole("group", { name: "Does it have a setting for single sign-on" });
+  await expect(unsaid).toContainText("Say whether it has a setting for single sign-on.");
+  await expect(page.getByLabel("Yes", { exact: true })).toBeFocused();
   await page.getByLabel("I am not sure").check();
   await expect(page.getByText("often under Authentication or Security")).toBeVisible();
   await page.getByLabel("Its address").fill("wiki.example.com");
@@ -191,6 +200,7 @@ test("an app is added with three things, and nobody need know what a redirect is
   await page.getByRole("button", { name: "Add an app" }).click();
   await page.getByLabel("What is it called?").fill("Wiki");
   await page.getByLabel("Its address").fill("other.example.com");
+  await page.getByLabel("Yes", { exact: true }).check();
   await expect(page.getByText("Not saved yet")).toHaveCount(0);
   await page.getByRole("button", { name: "Add the app" }).click();
   await expect(page.getByText("Another app is called this already.")).toBeVisible();
@@ -241,6 +251,8 @@ test("a wrong address and a missing grant are each mended from their number", as
   await expect(page.getByText("They differ only in the path.")).toBeVisible();
   await page.getByRole("button", { name: "Allow this address" }).click();
   await expect(page.getByText("This is mended now. Open Metrics again.")).toBeVisible();
+  // What was asked for is not left beside what was there before.
+  await expect(page.getByText(`It may use: ${app.address}/callback`)).toBeAttached();
   const mended = await ask<Made>(page, hallkeep, "GET", "/apps/metrics");
   // Added beside what was there.
   expect(mended.oidc.redirect_addresses.sort()).toEqual([
@@ -464,7 +476,7 @@ test("turning off, removing and a new secret say first who loses what", async ({
   await dialog.getByRole("button", { name: "Yes, turn Handbook off" }).click();
   await expect(page.getByText("Handbook is turned off. Nobody can sign in to it.")).toBeVisible();
   await page.getByRole("button", { name: "Turn Handbook on" }).click();
-  await expect(page.getByText("Handbook is added. Now connect it.")).toBeVisible();
+  await expect(beside(page).getByText("Handbook is added. Now connect it.")).toBeVisible();
 
   await page.getByRole("button", { name: "Remove Handbook" }).click();
   await expect(dialog).toContainText("All access to it that was given.");
@@ -506,6 +518,7 @@ test("a secret whose answer was lost is not called saved", async ({
     await route.fetch();
     await route.abort();
   });
+  await page.getByLabel("Yes", { exact: true }).check();
   await page.getByLabel("What is it called?").fill("Wiki");
   await page.getByLabel("Its address").fill("wiki.example.com");
   await page.getByRole("button", { name: "Add the app" }).click();
@@ -1228,4 +1241,106 @@ test("the 40th app opens where the reader is, and is read to its end beside a li
   await list.getByRole("button", { name: "App Practice 39" }).click();
   await expect(opened).toHaveText("Practice 39");
   await expect(opened).toBeInViewport();
+});
+
+test("an app that shows its own address is given it, and the first try goes through", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  await setUp(hallkeep, page);
+  await page.goto(`${hallkeep.address}/console/northwind-dental/apps?open=new-app`);
+  const app = await App.listen("/login/generic_oauth");
+  await add(page, "Metrics", app.address);
+  // What comes with the page, already worded, is said.
+  const added = "Metrics is added. Now connect it.";
+  await expect(page.getByRole("log").filter({ hasText: added })).toBeAttached();
+  // The page has one first heading, that of what is open.
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Metrics");
+  const made = await ask<Made>(page, hallkeep, "GET", "/apps/metrics");
+  const secret = await page.locator(".secret-value code").innerText();
+  app.use({ ...made.settings, client_secret: secret });
+  const field = page.getByLabel("Does Metrics show you an address to give back");
+  await field.fill(`${app.address}/login/generic_oauth`);
+  await page.getByRole("button", { name: "Add the address" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Added." })).toContainText(
+    `${app.address}/login/generic_oauth`,
+  );
+  const now = await ask<Made>(page, hallkeep, "GET", "/apps/metrics");
+  expect(now.oidc.redirect_addresses).toEqual([
+    app.address,
+    `${app.address}/login/generic_oauth`,
+  ]);
+  const tab = await open(page, /^Open Metrics/);
+  await expect(tab.getByText("Hello Robin Vega")).toBeVisible();
+  await tab.close();
+  await expect(page.getByText("It works.")).toBeVisible();
+  app.stop();
+});
+
+test("a try that was refused is shown to an owner who has no access, without a reload", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, people } = await northwind(hallkeep, page);
+  const app = await App.listen("/login/generic_oauth");
+  const made = await ask<Made>(page, hallkeep, "POST", "/apps", {
+    name: "metrics",
+    title: "Metrics",
+    launch_address: app.address,
+    oidc: { redirect_addresses: [`${app.address}/back`] },
+  });
+  app.use(made.settings);
+  await ask(page, hallkeep, "POST", "/access", { app: made.id, person: people.get("Ana Duarte") });
+  await page.goto(`${home}/apps?open=app.${made.id}`);
+  const tab = await open(page, /^Open Metrics/);
+  const refused = tab.getByRole("link", { name: "See what to change" });
+  await expect(refused).toBeVisible();
+  // The console's page says it by itself, and asks.
+  await expect(page.getByText("Metrics wants people sent back to")).toBeVisible();
+  await expect(page.getByText("Waiting for Metrics to send you to Hallkeep")).toHaveCount(0);
+  // And the link of the refusal leads there too.
+  await refused.click();
+  await expect(tab).toHaveURL(/\/console\/northwind-dental\?open=why\./);
+  await expect(beside(tab).getByText("They differ only in the path.")).toBeVisible();
+  await tab.close();
+  app.stop();
+});
+
+test("whoever can use an app already is not said to be nobody", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, apps } = await northwind(hallkeep, page);
+  await page.goto(`${home}/apps?open=app.${apps.get("grafana")}`);
+  const find = page.getByLabel("Let someone in");
+  await find.fill("Priya");
+  await offered(page, "Priya Natarajan").click();
+  await expect(find).toHaveValue("");
+  await find.fill("Priya");
+  await expect(beside(page).getByText("They can use it already.")).toBeVisible();
+  await find.fill("Nobody at all");
+  await expect(beside(page).getByText("No person or group here is called that.")).toBeVisible();
+
+  // Taking one's own access is giving it up, not taking it from somebody.
+  await find.fill("Robin");
+  await offered(page, "Robin Vega").click();
+  await page.getByRole("button", { name: "Take access away from Robin Vega" }).click();
+  await expect(beside(page)).toContainText(/You gave up your own access to .*Grafana/);
+});
+
+test("that the rules allow it is not said to mean that the app is connected", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, apps } = await northwind(hallkeep, page);
+  await page.goto(`${home}/apps?open=app.${apps.get("wiki")}`);
+  await page.getByText("Check it for somebody else").click();
+  await page.getByLabel("Who", { exact: true }).fill("Ana");
+  await page.getByRole("button", { name: "Check", exact: true }).first().click();
+  await expect(beside(page)).toContainText("Ana Duarte can open Wiki.");
+  await expect(beside(page)).toContainText("Nobody has signed in to Wiki yet");
 });

@@ -408,7 +408,7 @@ async fn whoever_came_back_is_made_no_owner_by_a_file() {
 
     // An owner lets them go, and an admin invites them again, as a member.
     api.delete(&person, &owner).await.good();
-    let invite = json!({ "address": "member@example.com", "send": false });
+    let invite = json!({ "address": "member@example.com", "hand_me_the_link": true });
     let invitations = format!("{HERE}/invitations");
     let invited = api.post(&invitations, invite, &admin).await.good();
     let link = invited["link"].as_str().unwrap().to_owned();

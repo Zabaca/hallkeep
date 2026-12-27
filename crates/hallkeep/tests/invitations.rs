@@ -1261,7 +1261,8 @@ async fn no_admin_gets_into_another_organization_by_a_letter_that_they_passed_on
         thief.fill_in(page, &address).await.onward();
     }
     let waiting = "SELECT count(*) FROM jobs WHERE done_at IS NULL AND kind <> 'upkeep'";
-    let due = "UPDATE jobs SET next_at = now() WHERE done_at IS NULL";
+    // Not what is being done, or it would be begun again and again.
+    let due = "UPDATE jobs SET next_at = now() WHERE done_at IS NULL AND attempts = 0";
     for _ in 0..200 {
         if server.database.value(waiting).await == "0" {
             break;
@@ -2582,4 +2583,8 @@ async fn an_admin_hears_of_who_asks_through_the_installations_mail_server() {
         "{text}"
     );
     assert!(!text.contains("example.org"), "{text}");
+    assert!(
+        text.contains("This is the only letter while anybody waits"),
+        "{text}"
+    );
 }

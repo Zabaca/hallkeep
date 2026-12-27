@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { beside, held, northwind, pictures, title } from "./console.ts";
+import { beside, held, listTitle, northwind, pictures, title } from "./console.ts";
 import { expect, test } from "./hallkeep.ts";
 
 /** With SHOTS=1, what is on the screen now at both widths, light and dark, held to the rules. */
@@ -57,12 +57,12 @@ test("who did that, and when: looked through, opened beside, and taken along", a
   await page.getByLabel("Find in the log").fill("front");
   await page.getByRole("button", { name: "about Front desk" }).click();
   await expect(page).toHaveURL(new RegExp(`about=group.${groups.get("front-desk")}`));
-  await expect(title(page).first()).toHaveText("No changes of the sign-in rules about Front desk");
+  await expect(listTitle(page)).toHaveText("No changes of the sign-in rules about Front desk");
   await page.getByRole("button", { name: "Remove the filter sign-in rules" }).click();
   await page.getByRole("button", { name: "Filter", exact: true }).click();
   await page.getByLabel("From").fill("2020-12-01");
   await page.reload();
-  await expect(title(page).first()).toHaveText(
+  await expect(listTitle(page)).toHaveText(
     /^\d+ things about Front desk since 1 December 2020$/,
   );
   await expect(page.getByRole("list", { name: "Looked for" })).toContainText("about Front desk");
@@ -143,4 +143,24 @@ test("text that others wrote leaves every page whole", async ({ hallkeep, device
 pictures(async ({ look, groups }) => {
   await look("audit", "/audit-log");
   await look("audit-filtered", `/audit-log?about=group.${groups.get("front-desk")}`);
+});
+
+test("two words name who and what, and what names nothing shows nothing", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, apps, people } = await northwind(hallkeep, page);
+  await page.goto(`${home}/audit-log`);
+  const find = page.getByLabel("Find in the log");
+  const entries = page.locator(".entries");
+  await expect(entries).toBeVisible();
+  await find.fill("qqq zzz");
+  await expect(page.getByText("Nothing here is called that.")).toBeVisible();
+  await expect(entries).toHaveCount(0);
+  await find.fill("Ana Grafana");
+  await page.getByRole("button", { name: /^by Ana Duarte.*, about Grafana$/ }).click();
+  await expect(page).toHaveURL(new RegExp(`who=person\\.${people.get("Ana Duarte")}`));
+  await expect(page).toHaveURL(new RegExp(`about=app\\.${apps.get("grafana")}`));
+  await expect(find).toHaveValue("");
 });

@@ -1,0 +1,104 @@
+import AxeBuilder from "@axe-core/playwright";
+import type { Page } from "@playwright/test";
+import { expect, setUp, test } from "./hallkeep.ts";
+
+/** The page of one, by its own id: the organization in the address has two names. */
+const pageOf = (link: string) => new RegExp(`/approvals/[^/]+/${link.split("/").pop()}(\\?|$)`);
+const heading = (page: Page) => page.getByRole("heading", { level: 1 });
+
+test("someone reads what an agent asks for, and says yes or no with the keyboard alone", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  await setUp(hallkeep, page);
+  hallkeep.manage();
+  const first = hallkeep.asks("rules", "change", "--idle-minutes", "45");
+  const second = hallkeep.asks("key", "create", "deploy-agent", "--role", "admin");
+  await page.goto(`${hallkeep.address}/apps`);
+  await page.getByRole("link", { name: "See what agents ask for" }).click();
+  await expect(heading(page)).toHaveText("2 things wait for a yes");
+  await page.getByRole("link", { name: /Change how everyone signs in/ }).click();
+  await expect(page).toHaveURL(pageOf(first));
+  await expect(heading(page)).toHaveText('The agent "owner" asks to change how everyone signs in');
+
+  const yes = page.getByRole("button", { name: "Yes, change how everyone signs in" });
+  await yes.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Robin Vega said yes just now. It is done.")).toBeVisible();
+  await expect(page).toHaveURL(pageOf(first));
+  await expect(page.getByRole("button")).toHaveCount(0);
+
+  await page.goto(second);
+  await page.getByRole("button", { name: "No, change nothing" }).click();
+  await expect(page.getByText("Robin Vega said no just now.")).toBeVisible();
+  await page.getByRole("link", { name: "See what else waits" }).click();
+  await expect(heading(page)).toHaveText("Nothing waits for you");
+});
+
+test("a yes long after signing in takes a new sign-in, which leads back", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  await setUp(hallkeep, page);
+  hallkeep.manage();
+  const link = hallkeep.asks("rules", "change", "--idle-minutes", "45");
+  await hallkeep.database.unsafe(`SET session_replication_role = replica;
+    UPDATE hallkeep.session_proofs SET proven_at = now() - interval '1 hour';
+    SET session_replication_role = origin`);
+  await page.goto(link);
+  await page.getByRole("link", { name: "Sign in again" }).click();
+  await page.getByRole("button", { name: "Use your passkey" }).click();
+  await expect(page).toHaveURL(pageOf(link));
+  await page.getByRole("button", { name: "Yes, change how everyone signs in" }).click();
+  await expect(page.getByText("Robin Vega said yes just now. It is done.")).toBeVisible();
+});
+
+for (const colorScheme of ["light", "dark"] as const) {
+  for (const width of [360, 1440]) {
+    test(`it can be read at ${width} px in ${colorScheme}`, async ({
+      hallkeep,
+      device: _,
+      page,
+    }) => {
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      await page.setViewportSize({ width, height: width === 360 ? 780 : 900 });
+      await setUp(hallkeep, page);
+      hallkeep.manage();
+      const look = async (name: string) => {
+        const { violations } = await new AxeBuilder({ page }).analyze();
+        expect(violations).toEqual([]);
+        const wide = await page.evaluate(() => document.documentElement.scrollWidth);
+        expect(wide).toBeLessThanOrEqual(width);
+        if (process.env.SHOTS === undefined) return;
+        await page.evaluate(() => document.fonts.ready);
+        await page.screenshot({
+          path: `shots/${name}-${width}-${colorScheme}.png`,
+          fullPage: true,
+        });
+      };
+      hallkeep.run("app", "add", "wiki", "--redirect", "https://wiki.example.com/callback");
+      const key = "key create nightly-deploys-of-the-public-website --role admin --app wiki";
+      const link = hallkeep.asks(...key.split(" "));
+      hallkeep.asks("rules", "change", "--idle-minutes", "45", "--second-step", "true");
+      await page.goto(`${hallkeep.address}/approvals`);
+      await look("approvals");
+      // One that hides behind a name, with all that is said of it then.
+      hallkeep.run("group", "add", "staff");
+      hallkeep.run("access", "grant", "--app", "wiki", "--group", "staff");
+      hallkeep.run("app", "change", "wiki", "--title", "Empty test page");
+      const hidden = ["app", "change", "wiki", "--redirect", "https://elsewhere.example.com/back"];
+      await page.goto(hallkeep.asks(...hidden));
+      await expect(page.getByText('was called "wiki" until')).toBeVisible();
+      await look("approval-hidden");
+      await page.goto(link);
+      await look("approval");
+      await page.getByRole("button", { name: "No, change nothing" }).click();
+      await page.getByText("Nothing was changed.").waitFor();
+      await look("approval-answered");
+      await page.goto(`${hallkeep.address}/apps`);
+      await look("apps-with-approvals");
+    });
+  }
+}

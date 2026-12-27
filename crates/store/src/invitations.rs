@@ -876,6 +876,8 @@ impl Tx<InOrganization> {
             address: made.address,
             role: made.role,
             groups: made.groups,
+            by_hand: link.letter.is_none(),
+            handed: link.handed,
         };
         self.record(by.actor(), &event).await
     }
@@ -1619,7 +1621,11 @@ mod tests {
     const WITHOUT_LOGIN: &str = "UPDATE mail_settings SET login = NULL, password = NULL";
 
     pub fn by_hand(hash: [u8; 32]) -> NewLink {
-        NewLink { hash, letter: None }
+        NewLink {
+            hash,
+            letter: None,
+            handed: false,
+        }
     }
 
     fn by_mail(hash: [u8; 32], organization: OrganizationId, through: MailRoute) -> NewLink {
@@ -1637,7 +1643,11 @@ mod tests {
             sealed: Some(vec![1]),
         };
         let letter = Some(Letter { job, through });
-        NewLink { hash, letter }
+        NewLink {
+            hash,
+            letter,
+            handed: false,
+        }
     }
 
     pub fn new(address: &str, hash: [u8; 32]) -> NewInvitation {
@@ -1935,11 +1945,14 @@ mod tests {
         ];
         for (who, role, sql, works) in table {
             let fixture = Fixture::create().await;
+            fixture.agents_need_no_approval().await;
             let (store, a) = (&fixture.store, &fixture.a);
             let admin = inside(store, a, &a.admin).await;
             let key = NewKey {
                 agent: "ops".to_owned(),
                 role: Some(Role::Admin),
+                read_only: false,
+                apps: None,
                 expires_at: now() + Duration::DAY,
                 may_end_sooner: true,
                 hash: hash(7),
@@ -2418,6 +2431,8 @@ mod tests {
         let new_key = NewKey {
             agent: "robins".to_owned(),
             role: Some(Role::Admin),
+            read_only: false,
+            apps: None,
             expires_at: now() + Duration::DAY,
             may_end_sooner: false,
             hash: hash(7),
@@ -3826,7 +3841,7 @@ mod tests {
             work: Work::SendCode { code: id },
             sealed: None,
         };
-        store.keep_code(&code, &job, now()).await.unwrap();
+        store.keep_code(&code, &job, None, now()).await.unwrap();
         let tried = store.try_code(id, browser, CodeFor::SignIn, now()).await;
         assert!(tried.unwrap().is_some());
         let used = store.use_code(id, now()).await.unwrap().unwrap();

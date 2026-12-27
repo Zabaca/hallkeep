@@ -446,7 +446,9 @@ const Results = ({
                     label={text.instead}
                     busyLabel={text.making}
                     action={() => byHandFor(one)}
-                  />
+                  >
+                    <span className="soft">{text.insteadHelp}</span>
+                  </ActionButton>
                 </li>
               ))}
             </Lines>
@@ -455,6 +457,7 @@ const Results = ({
               <p>{text.letters(byLetter.length)}</p>
               <details className="more">
                 <summary>{text.whom}</summary>
+                <p className="soft">{text.insteadHelp}</p>
                 <Lines label={words.form}>
                   {byLetter.map((one) => (
                     <Line
@@ -473,9 +476,7 @@ const Results = ({
               </details>
             </>
           )}
-          <p className="soft">
-            {text.letterHelp} {text.insteadHelp}
-          </p>
+          <p className="soft">{text.letterHelp}</p>
         </div>
       )}
 

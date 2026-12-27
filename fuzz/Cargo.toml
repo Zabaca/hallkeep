@@ -5,6 +5,9 @@
 #   cargo +nightly fuzz run oidc_authorize
 #   cargo +nightly fuzz run oidc_token
 #   cargo +nightly fuzz run oidc_sign_out
+#   cargo +nightly fuzz run saml_request
+#   cargo +nightly fuzz run saml_bytes
+#   cargo +nightly fuzz run saml_metadata
 [package]
 name = "hallkeep-fuzz"
 version = "0.0.0"
@@ -17,6 +20,7 @@ cargo-fuzz = true
 
 [dependencies]
 hallkeep-oidc = { path = "../crates/oidc", features = ["fuzz"] }
+hallkeep-saml = { path = "../crates/saml", features = ["fuzz"] }
 libfuzzer-sys = "0.4.13"
 
 [[bin]]
@@ -36,6 +40,27 @@ bench = false
 [[bin]]
 name = "oidc_sign_out"
 path = "fuzz_targets/oidc_sign_out.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "saml_request"
+path = "fuzz_targets/saml_request.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "saml_bytes"
+path = "fuzz_targets/saml_bytes.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "saml_metadata"
+path = "fuzz_targets/saml_metadata.rs"
 test = false
 doc = false
 bench = false

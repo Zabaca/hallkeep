@@ -30,7 +30,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 15 | Front check behind nginx, Caddy, Traefik, Envoy | 10 | merged |
 | 15b | The front check keeps the idle limit; whose host it is | 15, 10b, 14 | merged |
 | 16 | Configuration files: export, plan, apply | 14 | merged |
-| 17 | Agent keys, approval, MCP | 14 | doing |
+| 17 | Agent keys, approval | 14 | merged 4e2eb62 |
 | 18 | Sign-in explainer and test sign-in | 11, 14 | merged |
 | | **3. Console** | | |
 | 20 | Three design directions, one chosen | 00 | merged |
@@ -43,16 +43,18 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 25 | Sign-in pages in the chosen look, own page for a person | 20, 12 | merged |
 | 25b | Asking for access | 13, 14, 22 | merged |
 | 26 | Browser tests: passkey, phone, dark, keyboard, screen reader | 22 to 25 | doing |
+| 26b | What the second fresh look found | 26 | doing |
 | 27 | Private trial with a real Grafana | 26, 15b | todo |
 | | **4. SAML, provisioning, moving in** | | |
 | 30 | SAML library decision | 00 | merged |
 | 31 | Contract for stage 4 | 27, 30 | todo |
-| 32a | The SAML crate alone, ahead of 31 | 30 | doing |
+| 32a | The SAML crate alone, ahead of 31 | 30 | merged 84b2f1f |
 | 32 | SAML sign-in, checked by outside judges | 31, 32a | todo |
 | 33 | Jobs, provisioning over SCIM, with a preview | 31 | todo |
 | 34 | Offboarding with its report | 33 | todo |
-| 35a | The data of the templates, ahead of 35 | 22 | doing |
-| 35b | [An app can get the address in its ID token](tickets/35b-address-in-the-id-token.md) | 17, 35a | todo |
+| 35a | The data of the templates, ahead of 35, ten of them tried with the real app | 22 | merged b6a3bbf |
+| 35b | [An app can get the address in its ID token](tickets/35b-address-in-the-id-token.md) | 17, 35a | doing |
+| 35c | First and last name, beside the name (`given_name`, `family_name`, SAML) | 32c | todo |
 | 35 | Templates: 25 apps and two general ones, picked and tried | 32, 35a | todo |
 | 36 | Importer from authentik | 31 | todo |
 | | **5. App login** | | |

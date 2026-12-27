@@ -1,7 +1,7 @@
 import { useOrganization } from "../api/organization.ts";
 import { type ReadList, useList } from "../api/read.ts";
 import { addressIn, areas } from "../app/areas.ts";
-import { Page } from "../app/Page.tsx";
+import { ListHeading, Page } from "../app/Page.tsx";
 import { useOpen } from "../frame/use-open.ts";
 import { buttonClass } from "../kit/Button.tsx";
 import { dayName } from "../lib/time.ts";
@@ -42,6 +42,9 @@ const Shown = ({ asked }: { asked?: ReadList<AccessRequest> }) => {
     asked?.load.state === "ready" ? othersOf(asked.load.value, organization.caller.id).length : 0;
   const happened =
     load.state === "ready" ? titleOf(load.value, log.more !== undefined) : words.plain;
+  // What stands over the links grows when it is read: a title of two lines on a phone, and who waits.
+  // A link that moves under a finger is not pressed, so none is offered before then.
+  const settled = load.state !== "loading" && asked?.load.state !== "loading";
   return (
     <Page
       title={words.title}
@@ -54,15 +57,15 @@ const Shown = ({ asked }: { asked?: ReadList<AccessRequest> }) => {
         )
       }
     >
-      <h1 aria-live="polite">
+      <ListHeading aria-live="polite">
         {waits > 0 ? words.waiting(waits, asked?.more !== undefined) : happened}
-      </h1>
+      </ListHeading>
       {asked !== undefined && <Asked of={asked} />}
       {list ? (
         <div className="home-list">
           <Happened of={log} />
         </div>
-      ) : (
+      ) : settled ? (
         <>
           {organization.unverified && (
             <div className="home-owed stack-tight">
@@ -75,6 +78,14 @@ const Shown = ({ asked }: { asked?: ReadList<AccessRequest> }) => {
               </div>
             </div>
           )}
+          {organization.onePasskey && organization.role === "owner" && (
+            <div className="home-owed stack-tight">
+              <p>{words.onePasskey}</p>
+              <p>
+                <a href="/ways-in">{words.addWay}</a>
+              </p>
+            </div>
+          )}
           {jobs.length > 0 && (
             <ul className="jobs" aria-label={words.jobs}>
               {jobs.map((job) => (
@@ -85,7 +96,7 @@ const Shown = ({ asked }: { asked?: ReadList<AccessRequest> }) => {
             </ul>
           )}
         </>
-      )}
+      ) : null}
     </Page>
   );
 };

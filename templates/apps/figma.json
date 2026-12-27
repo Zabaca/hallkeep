@@ -1,0 +1,70 @@
+{
+  "$schema": "../schema.json",
+  "name": "figma",
+  "title": "Figma",
+  "plan": {
+    "single_sign_on": "paid",
+    "needs": "Organization, Enterprise, Government or Education (K-12).",
+    "from": ["guide", "custom-saml"]
+  },
+  "blanks": [],
+  "connections": [
+    {
+      "type": "saml",
+      "hallkeep": "not_yet",
+      "why": "Figma takes SAML only here, and Hallkeep does not sign in by SAML yet.",
+      "app": {},
+      "name_id": {
+        "format": "urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress",
+        "value": "The person's email address."
+      },
+      "attributes": [
+        { "name": "givenName", "value": "first_name", "required": false },
+        { "name": "familyName", "value": "last_name", "required": false },
+        { "name": "displayName", "value": "name", "required": false },
+        { "name": "title", "value": "title", "required": false }
+      ],
+      "where": {
+        "text": "Admin in the file browser, then Settings, and SAML SSO under Log in and provisioning. Choose Other as the identity provider. Register each of your email domains first. Let members log in by any method while you set it up: making SAML SSO mandatory comes last, once you have signed in through Hallkeep."
+      },
+      "settings": [
+        { "field": "IdP Entity ID", "value": "{saml_issuer}" },
+        { "field": "IdP SSO Target URL", "value": "{saml_sso_address}" },
+        { "field": "Signing certificate", "value": "{saml_certificate}" }
+      ],
+      "from": ["guide", "custom-saml"]
+    }
+  ],
+  "provisioning": {
+    "scim": "yes",
+    "needs": "The same plans. The token and the tenant ID are under Admin, Settings.",
+    "habits": [
+      "The base address is https://www.figma.com/scim/v2/ followed by your tenant ID, and another one for Figma for Government.",
+      "On Organization a person's seat is set in Figma only. On Enterprise, SCIM can set it."
+    ],
+    "from": ["scim", "guide"]
+  },
+  "notes": [
+    {
+      "text": "People at a domain that you have registered are members. Everybody else is a guest and cannot use SAML.",
+      "from": ["guide"]
+    },
+    {
+      "text": "Keep other ways of signing in until SAML is seen to work. The first sign-in may ask for a code that Figma sends by email.",
+      "from": ["guide", "custom-saml"]
+    }
+  ],
+  "unknown": [
+    { "what": "How somebody gets back in when SAML SSO is mandatory and Hallkeep is down.", "looked": ["guide", "custom-saml"] },
+    {
+      "what": "The SP entity ID and ACS URL. Figma shows them under Your configuration details.",
+      "looked": ["custom-saml"]
+    }
+  ],
+  "sources": [
+    { "id": "guide", "url": "https://help.figma.com/hc/en-us/articles/360040532333", "read": "2026-12-27" },
+    { "id": "custom-saml", "url": "https://help.figma.com/hc/en-us/articles/360040047774", "read": "2026-12-27" },
+    { "id": "scim", "url": "https://help.figma.com/hc/en-us/articles/360048514653", "read": "2026-12-27" }
+  ],
+  "checked": { "kind": "read", "date": "2026-12-27", "version": null }
+}

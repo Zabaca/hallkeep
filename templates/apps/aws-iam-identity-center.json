@@ -1,0 +1,67 @@
+{
+  "$schema": "../schema.json",
+  "name": "aws-iam-identity-center",
+  "title": "AWS IAM Identity Center",
+  "plan": {
+    "single_sign_on": "free",
+    "needs": "IAM Identity Center costs nothing extra.",
+    "from": ["faq"]
+  },
+  "blanks": [],
+  "connections": [
+    {
+      "type": "saml",
+      "hallkeep": "not_yet",
+      "why": "IAM Identity Center takes SAML only, and Hallkeep does not sign in by SAML yet.",
+      "app": {},
+      "name_id": {
+        "format": "urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress",
+        "value": "The email address, the same as the person's Username in IAM Identity Center."
+      },
+      "attributes": [],
+      "where": {
+        "text": "In the IAM Identity Center console: Settings, the Identity source tab, Actions, Change identity source, External identity provider. Confirming the change comes last: it changes how everybody signs in to IAM Identity Center. Keep first a way into the AWS account that does not go through it, to change the source back.",
+        "address": "https://console.aws.amazon.com/singlesignon/"
+      },
+      "settings": [
+        { "field": "Identity provider metadata", "value": "{saml_metadata_address}", "note": "Save it as a file and upload it. It must be under 75000 characters." }
+      ],
+      "from": ["connect", "considerations"]
+    }
+  ],
+  "provisioning": {
+    "scim": "yes",
+    "needs": "The SCIM endpoint and an access token from IAM Identity Center.",
+    "habits": [
+      "Without provisioning or adding each person by hand, nobody can sign in: SAML tells AWS nothing about who there is.",
+      "A person is not made without a first name, a last name, a username and a display name.",
+      "An attribute with more than one value fails.",
+      "The token lasts one year."
+    ],
+    "from": ["scim", "considerations"]
+  },
+  "notes": [
+    {
+      "text": "Changing the identity source to or from Active Directory removes every assignment.",
+      "from": ["connect"]
+    },
+    {
+      "text": "AWS signs no SAML requests and takes no encryption key.",
+      "from": ["considerations"]
+    }
+  ],
+  "unknown": [
+    { "what": "What changing the identity source back restores.", "looked": ["connect"] },
+    {
+      "what": "The ACS URL and the entity ID. AWS gives them in the metadata file that you download while setting this up.",
+      "looked": ["connect"]
+    }
+  ],
+  "sources": [
+    { "id": "connect", "url": "https://docs.aws.amazon.com/singlesignon/latest/userguide/how-to-connect-idp.html", "read": "2026-12-27" },
+    { "id": "considerations", "url": "https://docs.aws.amazon.com/singlesignon/latest/userguide/other-idps.html", "read": "2026-12-27" },
+    { "id": "scim", "url": "https://docs.aws.amazon.com/singlesignon/latest/userguide/provision-automatically.html", "read": "2026-12-27" },
+    { "id": "faq", "url": "https://aws.amazon.com/iam/identity-center/faqs/", "read": "2026-12-27" }
+  ],
+  "checked": { "kind": "read", "date": "2026-12-27", "version": null }
+}

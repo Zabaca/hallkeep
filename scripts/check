@@ -1,62 +1,99 @@
 #!/usr/bin/env bash
-# Says whether a change is good. CI runs this same script.
+# Says whether a change is good.
 #
-#   scripts/check          everything
-#   scripts/check store    one crate and the crates that use it
+#   scripts/check                 everything
+#   scripts/check store           one crate and the crates that use it
+#   scripts/check --part store    one of the parts that together are everything: rust, store, browser
+#
+# CI runs each part on a machine of its own.
 #
 # Tests need Postgres: the server at HALLKEEP_TEST_DATABASE_URL when that is set, otherwise a
 # throwaway container (scripts/test-postgres).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+parts=(rust store browser)
+
+fail() {
+  echo "scripts/check: $*" >&2
+  exit 1
+}
+
 step() {
   printf '\n== %s\n' "$*"
   "$@"
 }
 
+postgres() {
+  HALLKEEP_TEST_DATABASE_URL="${HALLKEEP_TEST_DATABASE_URL:-$(scripts/test-postgres)}"
+  export HALLKEEP_TEST_DATABASE_URL
+}
+
+# What cargo is told of the crates: all that are looked at, and those whose tests are not the store's.
 packages=(--workspace)
-store=yes
-if [ $# -gt 0 ]; then
-  crate="hallkeep-${1#hallkeep-}"
-  if [ "$1" = hallkeep ]; then crate=hallkeep; fi
-  if [ ! -d "crates/${crate#hallkeep-}" ]; then
-    echo "scripts/check: there is no crate '$1'. There are: $(ls crates | xargs)" >&2
-    exit 1
-  fi
-  packages=()
-  store=
-  # Only our own crates use our crates, so the inverted tree names nothing else.
-  users="$(cargo tree --locked --workspace --invert "$crate" --edges all --prefix none --format '{p}')"
-  for package in $(cut -d ' ' -f 1 <<<"$users" | sort -u); do
-    packages+=(--package "$package")
-    if [ "$package" = hallkeep-store ]; then store=yes; fi
-  done
-fi
+others=(--workspace --exclude hallkeep-store)
 
-step cargo fmt --all --check
-step cargo clippy --quiet --locked --all-targets "${packages[@]}" -- -D warnings
+part_rust() {
+  step cargo fmt --all --check
+  step cargo clippy --quiet --locked --all-targets "${packages[@]}" -- -D warnings
+  postgres
+  step cargo test --quiet --locked "${others[@]}"
+}
 
-HALLKEEP_TEST_DATABASE_URL="${HALLKEEP_TEST_DATABASE_URL:-$(scripts/test-postgres)}"
-export HALLKEEP_TEST_DATABASE_URL
-step cargo test --quiet --locked "${packages[@]}"
-# These measure how long people wait, so nothing else runs beside them, and the mutants leave them out.
-if [ -n "$store" ]; then
+# The store's tests take almost as long as those of all other crates together.
+part_store() {
+  postgres
+  step cargo test --quiet --locked --package hallkeep-store
+  # These measure how long people wait, so nothing else runs beside them, and the mutants leave them out.
   step cargo test --quiet --locked --package hallkeep-store --test busy -- --ignored
-fi
+}
 
-if [ $# -eq 0 ]; then
-  if command -v bun >/dev/null; then
-    step scripts/test-api-types
-    step bun --cwd=conformance test
-    step scripts/test-browser
-  else
-    printf '\n== bun is not installed, so CI makes types of the API and goes through the pages in a browser\n'
-  fi
-  if command -v cargo-deny >/dev/null; then
-    step cargo deny --locked check
-  else
-    printf '\n== cargo deny is not installed, so CI checks the dependencies\n'
-  fi
-fi
+part_browser() {
+  postgres
+  step scripts/test-api-types
+  step bun --cwd=conformance test
+  step scripts/test-templates
+  step scripts/test-browser
+}
+
+case "${1:-}" in
+  --part)
+    # A part that CI did not run would be missed by nobody.
+    in_ci="part: [$(printf '%s, ' "${parts[@]}" | sed 's/, $//')]"
+    grep -qF "$in_ci" .github/workflows/ci.yml || fail "CI does not run all parts: ci.yml has no '$in_ci'."
+    [[ $# -eq 2 && " ${parts[*]} " == *" $2 "* ]] || fail "the parts are: ${parts[*]}"
+    "part_$2"
+    ;;
+  '')
+    part_rust
+    part_store
+    if command -v bun >/dev/null; then
+      part_browser
+    else
+      printf '\n== bun is not installed, so CI makes types of the API, checks the app templates and goes through the pages in a browser\n'
+    fi
+    if command -v cargo-deny >/dev/null; then
+      step cargo deny --locked check
+    else
+      printf '\n== cargo deny is not installed, so CI checks the dependencies\n'
+    fi
+    ;;
+  *)
+    crate="hallkeep-${1#hallkeep-}"
+    if [ "$1" = hallkeep ]; then crate=hallkeep; fi
+    [ -d "crates/${crate#hallkeep-}" ] || fail "there is no crate '$1'. There are: $(ls crates | xargs)"
+    packages=()
+    others=()
+    store=
+    # Only our own crates use our crates, so the inverted tree names nothing else.
+    users="$(cargo tree --locked --workspace --invert "$crate" --edges all --prefix none --format '{p}')"
+    for package in $(cut -d ' ' -f 1 <<<"$users" | sort -u); do
+      packages+=(--package "$package")
+      if [ "$package" = hallkeep-store ]; then store=yes; else others+=(--package "$package"); fi
+    done
+    part_rust
+    if [ -n "$store" ]; then part_store; fi
+    ;;
+esac
 
 printf '\nscripts/check: all good\n'

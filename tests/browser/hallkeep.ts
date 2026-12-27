@@ -108,6 +108,20 @@ export class Hallkeep {
     return execFileSync(program, command, { env: this.env, encoding: "utf8" });
   }
 
+  /** Runs a command that a person has to allow, and gives the page where they do. */
+  asks(...command: string[]): string {
+    try {
+      this.run(...command);
+    } catch (error) {
+      const { status, stdout } = error as { status: number; stdout: string };
+      // What the change is about can have an address too.
+      const page = /https?:\/\/\S+\/approvals\/\S+/.exec(stdout)?.[0];
+      if (status === 9 && page !== undefined) return page;
+      throw error;
+    }
+    throw new Error(`${command.join(" ")} waited for nobody`);
+  }
+
   /** Makes a key, so that the commands after this one can change what is in the organization, which
    * has to be named when there are several. They ask the program itself: while one runs, nothing
    * else here does, so nothing would be passed on. */
@@ -116,6 +130,11 @@ export class Hallkeep {
     const made = this.run("key", "create", "--owner", "--json", ...which);
     this.env.HALLKEEP_KEY = JSON.parse(made).secret;
     this.env.HALLKEEP_SERVER = `http://127.0.0.1:${this.port}`;
+  }
+
+  /** For what is not about approval: a command does at once what would wait for a person. */
+  async agentsWaitForNobody() {
+    await this.database.unsafe("UPDATE hallkeep.organizations SET agents_need_approval = false");
   }
 
   recoveryLink(): string {
