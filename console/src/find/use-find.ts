@@ -44,7 +44,9 @@ const look = async (
     .flatMap((area) => area.finds ?? [])
     .filter((one) => organization.may(one.needs) && one.when?.(search) !== false)
     .sort((a, b) => a.order - b.order);
-  const answers = await Promise.allSettled(all.map((one) => one.look(api, search, signal)));
+  const answers = await Promise.allSettled(
+    all.map((one) => one.look(api, search, signal, organization)),
+  );
   const failed = answers.find((one) => one.status === "rejected");
   if (failed !== undefined && answers.every((one) => one.status === "rejected")) {
     throw failed.reason;

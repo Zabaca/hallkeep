@@ -431,6 +431,17 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
         Ok(&[|they| they.opens("/ways-in?said=password-set")]),
     ),
     (
+        "signin \"/ways-in/sessions/end\"",
+        Ok(&[|they| {
+            let sent = format!("session={}", Uuid::now_v7());
+            they.fills_in("/ways-in/sessions/end", &sent)
+        }]),
+    ),
+    (
+        "signin \"/ways-in/sessions/end-others\"",
+        Ok(&[|they| they.fills_in("/ways-in/sessions/end-others", "")]),
+    ),
+    (
         "signin \"/ways-in/passkeys/{id}/name\"",
         Ok(&[|they| {
             let path = format!("/ways-in/passkeys/{}/name", Uuid::now_v7());

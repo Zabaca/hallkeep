@@ -8,7 +8,7 @@
 <main class="door">
 <div class="ask">
 <p class="place">Hallkeep</p>
-<div><h1>{{ shown.title }}</h1></div>
+<div><h1>{% for word in shown.title.split(' ') %}{% if !loop.first %} {% endif %}{% if word.contains('-') %}<span class="unbroken">{{ word }}</span>{% else %}{{ word }}{% endif %}{% endfor %}</h1></div>
 <p class="soft small">{% if let Some(reference) = shown.reference %}If you ask someone for help, give them this number: {{ reference }}.{% endif %}</p>
 </div>
 <div class="answer accent">

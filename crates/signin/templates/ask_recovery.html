@@ -3,7 +3,6 @@
 {% block title %}Get back in{% endblock %}
 {% block question %}Get back in{% endblock %}
 {% block more %}{% if sends_mail %}<p class="lede">You get a link by email. With it you set up a new way to sign in.</p>{% endif %}{% endblock %}
-{% block note %}<a href="{{ frame.issuer }}{{ asked.at("/sign-in") }}">Back to signing in</a>{% endblock %}
 {% block answer %}
 {% if sends_mail %}<form method="post" action="{{ frame.issuer }}/recover">
 <input type="hidden" name="form" value="{{ frame.form }}">{% include "going.html" %}
@@ -15,4 +14,5 @@
 <summary>I am an owner</summary>
 <p>Whoever runs this Hallkeep can make you a link without any mail, with <code>hallkeep recover-owner</code>.</p>
 </details>
+<p class="other"><a href="{{ frame.issuer }}{{ asked.at("/sign-in") }}">Back to signing in</a></p>
 {% endblock %}

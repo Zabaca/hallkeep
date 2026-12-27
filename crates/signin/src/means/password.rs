@@ -22,14 +22,22 @@ use crate::site::Here;
 use crate::steps::{Nothing, Posted};
 use crate::{App, Storage};
 
+/// The way to recovery from a password that did not work.
+fn and_after_password(recover: &str) -> String {
+    let with = if recover.contains('?') { '&' } else { '?' };
+    format!("{recover}{with}after=password")
+}
+
 pub async fn page<S: Storage>(
     State(_): State<App<S>>,
     Extension(here): Extension<Here>,
     asked: Result<Query<Asked>, QueryRejection>,
 ) -> Result<Response, Problem> {
+    let asked = Asked::of(asked);
     show(&PasswordPage {
         frame: Frame::of(&here),
-        asked: Asked::of(asked),
+        recover: asked.at("/recover"),
+        asked,
         address: String::new(),
         wrong_address: None,
         wrong: None,
@@ -54,6 +62,7 @@ pub async fn typed<S: Storage>(
     let again = |wrong_address, wrong| PasswordPage {
         frame: Frame::of(&here),
         asked: asked.clone(),
+        recover: asked.at("/recover"),
         address: typed.address.trim().to_owned(),
         wrong_address,
         wrong,
@@ -87,7 +96,12 @@ pub async fn typed<S: Storage>(
             detail: "Check both. If you are sure that it is right, try once more in a moment. If you are not sure of your password, sign in another way.",
             reference,
         };
-        return show_as(StatusCode::FORBIDDEN, &again(None, Some(wrong)));
+        let mut page = again(None, Some(wrong));
+        // Whoever gives up on the password does not type the address again.
+        page.recover = and_after_password(&page.recover);
+        let mut response = show_as(StatusCode::FORBIDDEN, &page)?;
+        here.keep(&here.browser(), typed.address.trim(), &mut response)?;
+        return Ok(response);
     };
     app.hashing.was_right(here.from);
     app.storage.it_worked(attempt).await;

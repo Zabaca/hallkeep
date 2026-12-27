@@ -11,7 +11,10 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::means::asked_of_own;
-use crate::{Has, Missing, OrganizationId, PersonId, Rules, SessionId, SignInRefusal, Storage};
+use crate::{
+    Changed, FullySignedIn, Has, Missing, OrganizationId, PersonId, Rules, SessionId,
+    SignInRefusal, Storage,
+};
 
 /// A way to sign in, as an organization's rules name it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -160,6 +163,40 @@ pub struct ToSignOut {
     pub is_open: bool,
 }
 
+/// One of a person's sessions, as they see it on their own page. Nothing about the browser it is in
+/// is kept, so this is what there is to tell one from another by.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnSession {
+    pub id: SessionId,
+    /// When they last signed in to it, and by what.
+    pub signed_in_at: OffsetDateTime,
+    pub signed_in_by: SignedInBy,
+    /// When they were last seen in it, at Hallkeep or in an app behind a front check.
+    pub last_seen_at: OffsetDateTime,
+    /// Whether it is still signed in to Hallkeep. One that is not is listed because apps that were
+    /// opened from it still are.
+    pub is_open: bool,
+    /// The apps that were opened from it and are still signed in, by name.
+    pub apps: Vec<SignedInApp>,
+}
+
+/// An app that was opened from a session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignedInApp {
+    pub title: String,
+    /// Whether it stays signed in when this session is signed out of, as the app was set up.
+    pub stays: bool,
+}
+
+/// Where someone is signed in.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OwnSessions {
+    /// The latest first.
+    pub sessions: Vec<OwnSession>,
+    /// Whether there are more than are listed.
+    pub has_more: bool,
+}
+
 /// Sessions as the store keeps them. The cookie holds a random token of which the store sees only
 /// the hash, and each of these that makes a session takes the hash of a new one.
 pub trait Sessions: Storage {
@@ -233,6 +270,33 @@ pub trait Sessions: Storage {
         session: SessionId,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+
+    /// Where the person is signed in: their sessions of which something is left, whichever organization
+    /// they were begun for. It is the person's own to see. No organization is shown it.
+    fn own_sessions(
+        &self,
+        person: PersonId,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<OwnSessions, Self::Error>> + Send;
+
+    /// Signs out `which`, a session of the person who does it, as [`Sessions::end_session`] does.
+    /// [`Changed::Gone`] when it is not one of theirs that is still there, somebody else's included,
+    /// and [`Changed::SessionOver`] when the session that it is done from has ended meanwhile.
+    fn end_own_session(
+        &self,
+        by: &FullySignedIn,
+        which: SessionId,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Changed, Self::Error>> + Send;
+
+    /// Signs out every session of theirs but the one that it is done from, and whatever is halfway in:
+    /// a link to get back, a second step that was begun. [`Changed::SessionOver`] when that one has
+    /// ended meanwhile, and then nothing is.
+    fn end_other_own_sessions(
+        &self,
+        by: &FullySignedIn,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Changed, Self::Error>> + Send;
 }
 
 /// A session as it is stored.

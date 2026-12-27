@@ -1176,6 +1176,28 @@ mod tests {
         assert!(matches!(decided.await.unwrap(), Decision::Granted(_)));
     }
 
+    /// They may not answer their own, and may give access by hand as before, also to themselves. That ends what
+    /// they asked for, and the log says who gave it.
+    #[tokio::test]
+    async fn an_admin_who_gives_themselves_access_waits_no_more() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let app = payroll(&fixture).await;
+        ask(&fixture, &a.admin, app, now()).await;
+        pass_on(&fixture, now()).await;
+        assert_eq!(one(&fixture, a).await.person.id, a.admin.membership);
+        let by = inside(store, a, &a.admin).await;
+        let to = Holder::Person(a.admin.membership);
+        let app = Ref::Id(app);
+        let given = store.grant(&by, &app, &to, None, None, now());
+        drop(given.await.unwrap());
+        assert_eq!(waiting(&fixture, a).await, []);
+        assert_eq!(
+            noted(&fixture, a).await,
+            "access_asked person admin admin payroll, access_given person admin payroll"
+        );
+    }
+
     /// Of two who answer at once one does, and the other hears that it is over.
     #[tokio::test]
     async fn two_answers_at_once_are_one() {
@@ -1409,6 +1431,42 @@ mod tests {
             }
             let left = "SELECT count(*) FROM access_requests WHERE why IS NOT NULL";
             assert_eq!(fixture.database.value(left).await, "0");
+        }
+    }
+
+    /// A large group gets access while thousands wait: neither is gone through once for each of the other,
+    /// whatever Postgres counted last.
+    #[tokio::test]
+    async fn a_group_gets_access_without_comparing_everybody_with_everybody() {
+        const MANY: usize = 2_000;
+        for (pages, of_indexes) in [(0, 2), (500, 200)] {
+            let mut fixture = Fixture::create().await;
+            let app = payroll(&fixture).await;
+            let (own, group) = (fixture.a.organization, fixture.a.group);
+            // Every other one of those who wait is in the group.
+            let many = format!(
+                "SET session_replication_role = replica;
+                CREATE TEMPORARY TABLE one AS SELECT uuidv7() AS id, n FROM generate_series(1, {MANY}) n;
+                INSERT INTO access_requests (id, organization_id, app_id, membership_id, person_id,
+                    created_at, expires_at)
+                SELECT uuidv7(), '{own}', '{app}', id, id, now(), now() + interval '30 days' FROM one;
+                INSERT INTO group_members (organization_id, group_id, membership_id)
+                SELECT '{own}', '{group}', id FROM one WHERE n % 2 = 0"
+            );
+            fixture.database.run(many).await;
+            fixture.count_as(0, pages, of_indexes).await;
+            let before = fixture.all_read_of("group_members").await;
+            let (by, app) = (Acting::operator(own), Ref::Id(app));
+            let to = Holder::Group(Ref::Id(group));
+            let given = fixture.store.grant(&by, &app, &to, None, None, now());
+            drop(given.await.unwrap());
+            let read = fixture.all_read_of("group_members").await - before;
+            assert!(
+                read < MANY * 10,
+                "it reads {read}, where Postgres counted {pages} pages"
+            );
+            let left = "SELECT count(*) FROM access_requests";
+            assert_eq!(fixture.database.value(left).await, (MANY / 2).to_string());
         }
     }
 

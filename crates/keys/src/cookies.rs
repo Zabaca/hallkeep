@@ -2,6 +2,9 @@
 
 use std::collections::BTreeMap;
 
+use aws_lc_rs::digest;
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use time::Duration;
 use uuid::Uuid;
 
@@ -11,6 +14,12 @@ use crate::{LibraryFailed, RandomToken, TokenKind};
 /// a proxy in front gives up on an answer with too many headers. The next answer takes more, so they
 /// go faster than they come.
 const CLEARED_AT_ONCE: usize = 5;
+
+/// How much of what somebody typed is kept, in bytes. More than any name that a page takes.
+const MOST_TYPED: usize = 512;
+
+/// How long it is kept: as long as it takes to sign in.
+const TYPED_LASTS: Duration = Duration::minutes(15);
 
 /// Whether the browser says that a page of `issuer` sent this. All of today's say so with every
 /// change, so what says nothing is refused too. `origins` and `sites` are the values of all headers
@@ -190,6 +199,46 @@ impl Cookies {
         })
     }
 
+    /// Keeps what somebody typed on a page and would lose by having to sign in again. It is in their
+    /// browser and never in an address or a log, and it is for `whose` alone. Gives the value of
+    /// `Set-Cookie`, or nothing where there is nothing to keep.
+    pub fn keep_typed(self, whose: &[u8], typed: &str) -> Option<String> {
+        if typed.is_empty() || typed.len() > MOST_TYPED {
+            return None;
+        }
+        let secure = if self.secure { "; Secure" } else { "" };
+        Some(format!(
+            "{}={}.{}; Path=/; HttpOnly; SameSite=Lax; Max-Age={}{secure}",
+            self.typed_name(),
+            mark_of(whose),
+            URL_SAFE_NO_PAD.encode(typed),
+            TYPED_LASTS.whole_seconds()
+        ))
+    }
+
+    /// The value of `Set-Cookie` that takes it away.
+    pub fn forget_typed(self) -> String {
+        let secure = if self.secure { "; Secure" } else { "" };
+        format!(
+            "{}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0{secure}",
+            self.typed_name()
+        )
+    }
+
+    /// What was kept, as the values of `Cookie` have it.
+    pub fn typed<'a>(self, headers: impl IntoIterator<Item = &'a str>) -> Option<Typed> {
+        let name = self.typed_name();
+        let mut found = pairs(headers).filter(|(named, _)| *named == name);
+        let (_, value) = found.next()?;
+        let once = found.next().is_none();
+        once.then(|| Typed(value.to_owned()))
+    }
+
+    fn typed_name(self) -> String {
+        let start = if self.secure { "__Host-" } else { "" };
+        format!("{start}hk_typed")
+    }
+
     fn name_for(self, kind: TokenKind, what: Uuid) -> String {
         format!("{}_{}", self.name(kind), what.simple())
     }
@@ -214,6 +263,26 @@ impl Cookies {
     ) -> Option<RandomToken> {
         read(headers, &self.name(kind), kind)
     }
+}
+
+/// What a browser kept of somebody's typing. It says nothing until it is known who asks.
+pub struct Typed(String);
+
+impl Typed {
+    /// What was typed, if it was `whose`. Somebody else who signs in at the same browser is not shown
+    /// it.
+    pub fn by(&self, whose: &[u8]) -> Option<String> {
+        let (mark, typed) = self.0.split_once('.')?;
+        if mark != mark_of(whose) || typed.len() > MOST_TYPED * 2 {
+            return None;
+        }
+        String::from_utf8(URL_SAFE_NO_PAD.decode(typed).ok()?).ok()
+    }
+}
+
+/// Tells one from another without saying who.
+fn mark_of(whose: &[u8]) -> String {
+    URL_SAFE_NO_PAD.encode(digest::digest(&digest::SHA256, whose))
 }
 
 fn read<'a>(
@@ -246,6 +315,42 @@ mod tests {
     use super::*;
 
     const KIND: TokenKind = TokenKind::Session;
+
+    #[test]
+    fn what_was_typed_comes_back_to_who_typed_it_and_to_nobody_else() {
+        let cookies = Cookies::of("https://login.example.com");
+        let (robin, sam) = (Uuid::now_v7(), Uuid::now_v7());
+        let (mine, theirs) = (robin.as_bytes().as_slice(), sam.as_bytes().as_slice());
+        let typed = "Zoë's phone; the \"old\" one";
+        let set = cookies.keep_typed(mine, typed).unwrap();
+        for part in [
+            "__Host-hk_typed=",
+            "; HttpOnly",
+            "; Secure",
+            "; Max-Age=900",
+        ] {
+            assert!(set.contains(part), "{set}");
+        }
+        // Neither who it is nor what they typed is there to be read at a glance.
+        assert!(!set.contains("Zo") && !set.contains(&robin.to_string()));
+        let sent = set.split(';').next().unwrap();
+        let kept = cookies.typed([sent]).unwrap();
+        assert_eq!(kept.by(mine).as_deref(), Some(typed));
+        assert_eq!(kept.by(theirs), None);
+        // One that somebody else put beside it, and ones that make no sense.
+        assert!(cookies.typed([sent, "__Host-hk_typed=other"]).is_none());
+        for wrong in [
+            "",
+            "other",
+            "a.b",
+            &format!("{}!", sent.split_once('=').unwrap().1),
+        ] {
+            let sent = format!("__Host-hk_typed={wrong}");
+            assert_eq!(cookies.typed([sent.as_str()]).unwrap().by(mine), None);
+        }
+        assert_eq!(cookies.keep_typed(mine, ""), None);
+        assert_eq!(cookies.keep_typed(mine, &"a".repeat(MOST_TYPED + 1)), None);
+    }
 
     #[test]
     fn a_cookie_is_kept_to_its_host_and_from_scripts() {

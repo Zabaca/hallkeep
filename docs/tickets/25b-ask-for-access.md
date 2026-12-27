@@ -52,8 +52,8 @@ Each rule above has a test that fails without it; every route is run as organiza
 - Each rule has a test; `docs/refusals.md` R33 names them. Two answers at once are run against each other. So is a request on its way to the admins against the person getting in or leaving, the app being removed and a second press: each ends in one state, and without the lock that sees to it the test fails.
 - The four reasons are compared by page, status, headers and what is queued (the fourth as said above).
 - Every route as organization B on A's ids and with each role; the walls for person, organization and agent.
-- A browser asks and answers, yes and no, with the keyboard; Home with who waits at 360 and 1440 px, light and dark, by axe. It found that the worker knew of no mail server, so that no letter would have gone out through the installation's own: mended in `serve.rs`.
-- With 5000 that wait, a tenth of them in the organization, nothing here reads those of others, whatever Postgres counted last. In the organization's own it can read all of them.
+- A browser asks and answers, yes and no, with the keyboard; Home with who waits at 360 and 1440 px, light and dark, by axe. It found that the worker knew of no mail server, so that no letter would have gone out through the installation's own: mended in `serve.rs`, and held by a test without a browser.
+- With 5000 that wait, a tenth of them in the organization, nothing here reads those of others, whatever Postgres counted last. In the organization's own it can read all of them. Giving a group access while thousands wait does not compare each with each: a reviewer found that it took 3.3 s by old counts, and was refused beyond that.
 - Left over from the lists by name: a name with marks, a plain address and one of another alphabet, each found by what is typed, with `total`.
 
 **Not done**

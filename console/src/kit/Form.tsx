@@ -137,6 +137,7 @@ export const Field = ({
   type = "text",
   mono = false,
   autoComplete = "off",
+  multiline = false,
 }: {
   name: string;
   label: string;
@@ -146,28 +147,43 @@ export const Field = ({
   type?: "text" | "email" | "url" | "password";
   mono?: boolean;
   autoComplete?: string;
+  /** Several lines, such as a list that is pasted. */
+  multiline?: boolean;
 }) => {
   const id = useId();
   const problem = useFieldProblem(name);
   const described = [help !== undefined && `${id}-help`, problem !== undefined && `${id}-error`]
     .filter(Boolean)
     .join(" ");
+  const asked = {
+    id,
+    name,
+    className: mono ? "input mono" : "input",
+    value,
+    autoComplete,
+    "aria-invalid": problem !== undefined || undefined,
+    "aria-describedby": described === "" ? undefined : described,
+  };
   return (
     <div className="field">
       <label htmlFor={id}>{label}</label>
-      <input
-        id={id}
-        name={name}
-        type={type}
-        className={mono ? "input mono" : "input"}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        autoComplete={autoComplete}
-        spellCheck={type === "text" && !mono}
-        autoCapitalize={type === "text" && !mono ? undefined : "off"}
-        aria-invalid={problem !== undefined || undefined}
-        aria-describedby={described === "" ? undefined : described}
-      />
+      {multiline ? (
+        <textarea
+          {...asked}
+          rows={3}
+          spellCheck={false}
+          autoCapitalize="off"
+          onChange={(event) => onChange(event.target.value)}
+        />
+      ) : (
+        <input
+          {...asked}
+          type={type}
+          onChange={(event) => onChange(event.target.value)}
+          spellCheck={type === "text" && !mono}
+          autoCapitalize={type === "text" && !mono ? undefined : "off"}
+        />
+      )}
       {problem !== undefined && <ProblemView problem={problem} id={`${id}-error`} />}
       {help !== undefined && (
         <p className="help" id={`${id}-help`}>

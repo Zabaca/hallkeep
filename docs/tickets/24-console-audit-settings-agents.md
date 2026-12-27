@@ -39,3 +39,12 @@ Built 2026-12-26 (`for-the-console-3`), for the log and the settings.
 - **`set_by_file`** on the organization and on its rules, as on apps and groups.
 - **One entry of the log:** `GET /audit-log/{entry}`. The log has no network address of whoever did something, and none was added: `Event` says what is told of each kind, and that is a decision by itself.
 - **Letters that failed:** `GET /mail/failed-letters`, those of all invitations whatever became of them. A recovery or a code by mail is not among them: that it failed would tell an admin what somebody did to sign in, and which address they have.
+
+## 24b, how it looks (agreed before building)
+
+- **Home** has one list of what waits, people's requests for access and agents' requests alike. An agent's leads to the approval page by "Read and answer"; the console never says yes itself. In the accent only what the reader may answer. A list that could not be read says so.
+- **Agents**, first look: what each did, what it may do now, last used, when its key ends. "Add an agent" asks a name and what it may do ("Only reads" preselected) and ends with the key once, the server's address and a line to paste. Behind Advanced: only these apps, how long, each key. "End this agent" shows first which keys end.
+- **What an agent wrote itself** stands apart from what Hallkeep says.
+- **Settings:** whether risky changes by agents wait for a person. Turning it off is behind Advanced, turning it on is not.
+- **Every form** keeps what was typed when a change asks for a fresh sign-in; a pull request of its own, first.
+- **Left out:** a page for plans. There is no list of them, and the approval page shows all that a file does.

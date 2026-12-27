@@ -137,7 +137,9 @@ CREATE TRIGGER opened_after_asking AFTER INSERT ON app_sessions
     FOR EACH ROW EXECUTE FUNCTION opened_after_asking();
 
 -- By the index, whatever was counted when these were planned.
-ALTER FUNCTION access_answers() SET enable_seqscan = off SET jit = off;
+-- Giving a group access puts everyone in it beside everyone who waits. With old counts, Postgres would
+-- compare each of the one with each of the other.
+ALTER FUNCTION access_answers() SET enable_seqscan = off SET enable_nestloop = off SET jit = off;
 ALTER FUNCTION group_answers() SET enable_seqscan = off SET jit = off;
 ALTER FUNCTION asks_no_more() SET enable_seqscan = off SET jit = off;
 ALTER FUNCTION opened_after_asking() SET enable_seqscan = off SET jit = off;

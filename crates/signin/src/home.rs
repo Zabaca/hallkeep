@@ -4,6 +4,7 @@
 use axum::Extension;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
+use axum::http::header::SET_COOKIE;
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
     Decision, Home, JustShown, Missing, Next, OrganizationId, OwnMeans, PersonId, Proven, Reason,
@@ -20,7 +21,7 @@ use crate::pages::{AppsPage, Frame, NoAccess, NoAccessPage, PasskeyPage, day, sh
 use crate::problem::{Problem, WrongField};
 use crate::setup::wrong_title;
 use crate::sign_in::{Asked, Own, onward};
-use crate::site::Here;
+use crate::site::{Here, secret_value};
 use crate::steps::{Answer, Posted, Sent, Step, go};
 use crate::{App, Storage};
 
@@ -238,6 +239,20 @@ pub async fn passkey_page_again<S: Storage>(
     passkey_shown(&app, &here, frame, asked, typed.name).await
 }
 
+/// Keeps what they typed for a page of theirs, until they have signed in again and are back at it.
+async fn keeping<S: Storage>(
+    app: &App<S>,
+    here: &Here,
+    typed: &str,
+    mut response: Response,
+) -> Result<Response, Problem> {
+    // Whose it is has to be known: nobody else is to be shown it.
+    if let Some(session) = here.session(app).await? {
+        here.keep(session.person.as_uuid().as_bytes(), typed, &mut response)?;
+    }
+    Ok(response)
+}
+
 async fn passkey_shown<S: Storage>(
     app: &App<S>,
     here: &Here,
@@ -245,10 +260,23 @@ async fn passkey_shown<S: Storage>(
     asked: Asked,
     name: String,
 ) -> Result<Response, Problem> {
-    match fresh(app, here, Own::Passkey, &asked).await? {
-        Ok(_) => show(&PasskeyPage { frame, asked, name }),
-        Err(show_first) => Ok(show_first),
+    let full = match fresh(app, here, Own::Passkey, &asked).await? {
+        Ok(full) => full,
+        Err(show_first) => return keeping(app, here, &name, show_first).await,
+    };
+    let kept = here.typed_by(full.person().as_uuid().as_bytes());
+    let had_kept = kept.is_some();
+    let name = if name.is_empty() {
+        kept.unwrap_or_default()
+    } else {
+        name
+    };
+    let mut response = show(&PasskeyPage { frame, asked, name })?;
+    if had_kept {
+        let cookie = secret_value(&here.site.cookies.forget_typed())?;
+        response.headers_mut().append(SET_COOKIE, cookie);
     }
+    Ok(response)
 }
 
 #[derive(Deserialize)]
@@ -263,8 +291,15 @@ pub async fn passkey_start<S: Storage>(
     State(app): State<App<S>>,
     Sent(here, fields): Sent<Fields>,
 ) -> Result<Response, Problem> {
-    let person = fresh_to_change(&app, &here).await?.person();
     let name = fields.name.trim().to_owned();
+    let person = match fresh_to_change(&app, &here).await {
+        Ok(full) => full.person(),
+        Err(Problem::SignInAgain) => {
+            let refused = Problem::SignInAgain.into_response();
+            return keeping(&app, &here, &name, refused).await;
+        }
+        Err(other) => return Err(other),
+    };
     if let Some(message) = wrong_title(&name) {
         let name = "name";
         return Err(Problem::Fields(vec![WrongField {
