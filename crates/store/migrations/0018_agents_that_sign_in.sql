@@ -50,10 +50,14 @@ CREATE POLICY upkeep_changes ON agent_sign_ins FOR UPDATE
 ALTER TABLE plans ADD COLUMN once boolean NOT NULL DEFAULT false;
 
 -- A name as somebody reads it, so that two that look the same are the same: in one form where a letter can be
--- written in two, without what nobody sees, with one space between two words, and without capitals.
+-- written in two, without what nobody sees, with one space between two words, without capitals, and with the
+-- plain letter in the place of one of another alphabet that is drawn like it. Those are the letters of `ALIKE` in
+-- `core`'s `address.rs`, as small ones; a test in `people.rs` holds the two together.
 CREATE FUNCTION as_read(name text) RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE
     SET search_path = pg_catalog AS $$
-    SELECT replace(replace(lower(btrim(regexp_replace(regexp_replace(normalize(name, NFKC),
+    SELECT replace(replace(translate(lower(btrim(regexp_replace(regexp_replace(normalize(name, NFKC),
         '[\u00ad\u0307\u034f\u061c\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufe00-\ufe0f\ufeff]', '', 'g'),
-        '\s+', ' ', 'g'))), 'ß', 'ss'), 'ς', 'σ')
+        '\s+', ' ', 'g'))),
+        'асԁеһіјӏкорԛѕѵԝхуѡвнмтαγικνορυχωβεζημτɑɡı',
+        'acdehijlkopqsvwxywbhmtayikvopuxwbezhmtagi'), 'ß', 'ss'), 'ς', 'σ')
 $$;

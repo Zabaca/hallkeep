@@ -841,19 +841,23 @@ async fn whoever_ends_the_agent_that_asked_about_them_is_named() {
 async fn somebody_with_the_name_of_another_who_is_here_is_told_from_them() {
     let place = Place::new().await;
     let agent = place.agent(Role::Admin).await;
-    let (org, other) = (place.a.organization, uuid::Uuid::now_v7());
-    let second = format!(
-        "SET session_replication_role = replica;
-        INSERT INTO people (id, name) VALUES ('{other}', 'Member');
-        INSERT INTO memberships (id, organization_id, person_id, name, address)
-            VALUES ('{other}', '{org}', '{other}', 'Member', 'sam@example.com')"
-    );
-    place.server.database.run(second).await;
-    let roles = format!("/people/{other}/roles");
-    let asked = place.post(&roles, json!({ "role": "admin" }), &agent).await;
-    let says = asked.body["approval"]["says"].to_string();
-    let told = "is not the other \\\"member\\\", who is here too with the same name or address";
-    assert!(says.contains(told), "{says}");
+    let org = place.a.organization;
+    // The second one with a letter of another alphabet that is drawn like the plain one.
+    for (name, address) in [("Member", "sam"), ("M\u{435}mber", "max")] {
+        let other = uuid::Uuid::now_v7();
+        let one_more = format!(
+            "SET session_replication_role = replica;
+            INSERT INTO people (id, name) VALUES ('{other}', '{name}');
+            INSERT INTO memberships (id, organization_id, person_id, name, address)
+                VALUES ('{other}', '{org}', '{other}', '{name}', '{address}@example.com')"
+        );
+        place.server.database.run(one_more).await;
+        let roles = format!("/people/{other}/roles");
+        let asked = place.post(&roles, json!({ "role": "admin" }), &agent).await;
+        let says = asked.body["approval"]["says"].to_string();
+        let told = "is not the other \\\"member\\\", who is here too with the same name or address";
+        assert!(says.contains(told), "{name}: {says}");
+    }
 }
 
 /// Refusal: an address with a letter of another alphabet that looks like the one of somebody here, as an

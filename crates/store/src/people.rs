@@ -689,7 +689,9 @@ impl Tx<AsPerson> {
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::{InvitationFilter, InvitationKind, Invitations, Management, Words};
+    use hallkeep_core::{
+        InvitationFilter, InvitationKind, Invitations, Management, Words, looks_like,
+    };
 
     use super::*;
     use crate::testing::Fixture;
@@ -718,6 +720,30 @@ mod tests {
             let sql = format!("SELECT name_key('{}')", name.replace('\'', "''"));
             assert_eq!(fixture.database.value(sql).await, key, "{name}");
         }
+    }
+
+    /// Every letter that `core` knows to be drawn like a plain one is that one here too.
+    #[tokio::test]
+    async fn a_name_is_read_with_the_plain_letters_that_its_own_look_like() {
+        let fixture = Fixture::create().await;
+        // As small letters two of them are drawn like others, and the third is written for an s.
+        let others = ['\u{39d}', '\u{3a5}', '\u{17f}'];
+        let alike = (char::MIN..=char::MAX)
+            .filter(|letter| !letter.is_ascii() && !others.contains(letter))
+            .filter_map(|letter| Some((letter, looks_like(letter)?)));
+        let (letters, plain): (Vec<_>, Vec<_>) = alike
+            .map(|(letter, plain)| (letter.to_string(), plain.to_string()))
+            .unzip();
+        assert!(letters.len() > 150, "{}", letters.len());
+        let as_read = "SELECT letter FROM unnest($1::text[], $2::text[]) AS a (letter, plain)
+            WHERE hallkeep.as_read(letter) <> hallkeep.as_read(plain)";
+        let not: Vec<String> = sqlx::query_scalar(as_read)
+            .bind(letters)
+            .bind(plain)
+            .fetch_all(fixture.database.pool())
+            .await
+            .unwrap();
+        assert_eq!(not, Vec::<String>::new());
     }
 
     /// Refusal R17: another organization's are neither among them nor in the number.

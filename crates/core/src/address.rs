@@ -106,7 +106,7 @@ const ALIKE: [(&str, &str); 4] = [
 ];
 
 /// The plain letter that one of another alphabet is taken for.
-fn looks_like(letter: char) -> Option<char> {
+pub fn looks_like(letter: char) -> Option<char> {
     // Plain ones that are as wide as a Chinese letter.
     if let wide @ '\u{ff01}'..='\u{ff5e}' = letter {
         return char::from_u32(u32::from(wide) - 0xfee0);

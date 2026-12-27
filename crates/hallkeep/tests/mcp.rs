@@ -696,6 +696,7 @@ async fn nothing_is_done_for_one_of_two_people_with_the_same_name() {
         ("Kim Seven", "Kim\u{a0}Seven"),
         ("Kim Eight", "Kim\u{200b} Eight"),
         ("Gro\u{df} Karl", "GROSS KARL"),
+        ("Sam Nine", "S\u{430}m Nine"),
     ];
     for (n, (one, two)) in twins.iter().enumerate() {
         for (twin, name) in [("a", one), ("b", two)] {

@@ -922,15 +922,15 @@ impl Tx<InOrganization> {
                 WHERE l.organization_id = $1 AND l.kind = 'invitation_made'
                     AND l.details ->> 'invitation' IN (SELECT invitation FROM joined)),
             them AS (
-                SELECT id, lower(name) AS name, lower(address COLLATE \"C\") AS address
+                SELECT id, as_read(name) AS name, lower(address COLLATE \"C\") AS address
                 FROM memberships WHERE organization_id = $1 AND id = ANY($2)),
             others AS (
-                SELECT id, name, lower(name) AS lower_name, lower(address COLLATE \"C\") AS address, ended_at
+                SELECT id, name, as_read(name) AS as_read, lower(address COLLATE \"C\") AS address, ended_at
                 FROM memberships WHERE organization_id = $1
                     AND (ended_at IS NULL OR ended_at > now() - make_interval(secs => $3))),
             alike AS (
                 SELECT t.id AS member, o.id, o.name, o.ended_at FROM them t
-                    JOIN others o ON o.lower_name = t.name AND o.id <> t.id
+                    JOIN others o ON o.as_read = t.name AND o.id <> t.id
                 UNION SELECT t.id, o.id, o.name, o.ended_at FROM them t
                     JOIN others o ON o.address = t.address AND o.id <> t.id),
             first_alike AS (
