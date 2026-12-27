@@ -99,6 +99,18 @@ pub fn may_ask(all: &[AskedFor], app: AppId, now: OffsetDateTime) -> bool {
     before.is_none_or(|one| one.state(now).is_open()) && !waits_for_most(all, now)
 }
 
+/// The few words as they are kept: one line of what can be seen, and no longer than [`FEW_WORDS`]. A mark
+/// that turns the direction of writing goes, with which a line can look like another. None when nothing is
+/// left.
+pub fn few_words(sent: &str) -> Option<String> {
+    let turns = |letter: &char| matches!(letter, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    let seen = |letter: char| if letter.is_control() { ' ' } else { letter };
+    let line: String = sent.chars().filter(|one| !turns(one)).map(seen).collect();
+    let short: String = line.trim().chars().take(FEW_WORDS).collect();
+    let short = short.trim_end();
+    (!short.is_empty()).then(|| short.to_owned())
+}
+
 /// Somebody who waits for an app, as their organization sees it. It names no other organization, also when the
 /// app is open to several of theirs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -145,8 +157,7 @@ pub enum AskingFailure {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ToTell {
     pub admin: Member,
-    /// The organization's title.
-    pub organization: String,
+    pub organization: Mention<OrganizationId>,
     /// The one that has waited longest.
     pub first: AccessRequest,
     pub waiting: u64,
@@ -267,6 +278,21 @@ mod tests {
             }
         }
         assert!(may_ask(&[], app, start));
+    }
+
+    #[test]
+    fn a_few_words_are_one_short_line() {
+        for (sent, kept) in [
+            ("  For the month's end. ", Some("For the month's end.")),
+            ("one\r\ntwo\0", Some("one  two")),
+            ("a\u{202e}b", Some("ab")),
+            (" \n\u{2066}", None),
+            ("", None),
+        ] {
+            assert_eq!(few_words(sent).as_deref(), kept, "{sent:?}");
+        }
+        let long = "\u{e9}".repeat(FEW_WORDS + 1);
+        assert_eq!(few_words(&long).unwrap().chars().count(), FEW_WORDS);
     }
 
     #[test]

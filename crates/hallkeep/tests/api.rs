@@ -1238,6 +1238,16 @@ async fn the_description_is_true() {
             );
             api.fixture.database.run(again).await;
         }
+        // So did the yes with who asked.
+        if route.id == "decline_access_request" {
+            let again = format!(
+                "INSERT INTO access_requests (id, organization_id, app_id, membership_id, person_id, created_at, expires_at)
+                SELECT '{}', organization_id, '{}', id, person_id, now(), now() + interval '30 days'
+                FROM memberships WHERE organization_id = '{}' AND name = 'member'",
+                ids["request"], ids["app"], ids["organization"],
+            );
+            api.fixture.database.run(again).await;
+        }
         let said = api.ask(&route.method, &right, &admin).await;
         assert_eq!(
             said.status,

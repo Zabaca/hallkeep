@@ -713,6 +713,16 @@ fn did(event: &Event) -> String {
         }
         .to_owned(),
         Event::AgentEnded { agent } => format!("ended the agent {} and its keys", agent.name),
+        // 25b
+        // Whoever did it is who asked.
+        Event::AccessAsked { app: one, .. } => format!("asked for access to {}", app(one)),
+        Event::AccessDeclined { member, app: one } => {
+            format!(
+                "said no to {}, who asked for access to {}",
+                member.name,
+                app(one)
+            )
+        }
     }
 }
 

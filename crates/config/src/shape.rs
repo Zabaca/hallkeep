@@ -441,6 +441,11 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "It ends what two organizations agreed on, and both know of it.",
     ),
     (
+        "accept_access_request",
+        "It is an answer to somebody, given once. A file gives access as such.",
+    ),
+    ("decline_access_request", "It is an answer, given once."),
+    (
         "invite",
         "It asks somebody, who answers once, and it ends by itself. A file names whoever has joined.",
     ),

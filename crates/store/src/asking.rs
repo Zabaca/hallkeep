@@ -402,21 +402,21 @@ impl Tx<InOrganization> {
         .fetch_one(self.connection())
         .await?;
         let is_theirs = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT FROM person_emails WHERE person_id = $1
-                AND address_key = lower($2 COLLATE \"C\") AND verified_at IS NOT NULL)",
+            "SELECT EXISTS (SELECT FROM person_emails e JOIN people p ON p.id = e.person_id
+                WHERE e.person_id = $1 AND e.address_key = lower($2 COLLATE \"C\")
+                    AND e.verified_at IS NOT NULL AND p.disabled_at IS NULL)",
         )
         .bind(person)
         .bind(admin.address.clone());
         if !self.ask_as(PersonId::from_uuid(person), is_theirs).await? {
             return Ok(None);
         }
-        let title = sqlx::query_scalar("SELECT title::text FROM organizations WHERE id = $1");
+        let own = "SELECT id, name::text, title::text FROM organizations WHERE id = $1";
+        let own = sqlx::query(own).bind(self.organization());
+        let own = own.fetch_one(self.connection()).await?;
         Ok(Some(ToTell {
             admin,
-            organization: title
-                .bind(self.organization())
-                .fetch_one(self.connection())
-                .await?,
+            organization: mention(&own, ["id", "name", "title"], OrganizationId::from_uuid)?,
             first: read(&first)?,
             waiting: waiting.unsigned_abs(),
         }))
@@ -1237,7 +1237,7 @@ mod tests {
             (told.waiting, told.first.person.name.as_str()),
             (1, "member")
         );
-        assert_eq!(told.organization, "Organization a");
+        assert_eq!(told.organization.title, "Organization a");
         assert_eq!(told.admin.address, "admin-a@example.com");
         assert_eq!(tell(&a.shared).await.unwrap().waiting, 2);
         assert_eq!(tell(&a.member).await, None);
@@ -1246,6 +1246,17 @@ mod tests {
         assert_eq!(tell(&a.admin).await, None);
         database.run(shown("admin-a@example.com")).await;
         assert_eq!(tell(&a.admin).await.unwrap().waiting, 1);
+        // One who can open nothing here hears nothing of it either.
+        for (at, told) in [("now()", None), ("NULL", Some(1))] {
+            let disabled = format!(
+                "SET session_replication_role = replica;
+                UPDATE people SET disabled_at = {at} WHERE id = '{}'",
+                a.admin.person.as_uuid()
+            );
+            database.run(disabled).await;
+            let waiting = tell(&a.admin).await.map(|told| told.waiting);
+            assert_eq!(waiting, told);
+        }
         // When all are answered nobody is told of them any more, and the next is a first one again.
         let by = Acting::operator(a.organization);
         for one in waiting(&fixture, a).await {

@@ -1338,6 +1338,21 @@ mod tests {
                 },
                 json!({ "kind": "agent_ended", "agent": ops }),
             ),
+            // 25b
+            (
+                Event::AccessAsked {
+                    member: member.clone(),
+                    app: app.clone(),
+                },
+                json!({ "kind": "access_asked", "member": robin, "app": wiki }),
+            ),
+            (
+                Event::AccessDeclined {
+                    member: member.clone(),
+                    app: app.clone(),
+                },
+                json!({ "kind": "access_declined", "member": robin, "app": wiki }),
+            ),
         ] {
             assert_eq!(serde_json::to_value(&event).unwrap(), stored);
             kinds.push(stored["kind"].as_str().unwrap().to_owned());
