@@ -40,6 +40,7 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | A copy kept after such a failure is still shown as the only one when somebody came back, left again and that report was written | An old report in that tab until it is closed; comparing with `report.at` would end it | 23 |
 | Two admins end the same membership: the second reads that there is no such person, without a way to the report | They look it up in the log | 23 |
 | A link that downloads by the server's answer, pressed in the moment in which a part of the console is lost to an update, counts as leaving | Grey bars for ten seconds, then a message with a button; no such link in the console now | PR 69 |
+| Listening over days tells whether an address is known: a letter for somebody costs a TLS handshake with the mail server, one for nobody none (61.8 of 100 with STARTTLS, 49.6 without TLS) | Way to mend it: the same connection and login for nobody, then the end without a letter; look first at what that lets a stranger do to the mail server | letters-alike |
 | **Tests** | | |
 | No test of the walls notices when `person_groups()` itself is wrong; a second wall holds it | A mistake there would be seen only by the time it takes | PR 63 |
 | No test notices when `forget_departures` finds its rows with `IN` again | It would be slow by an old count | PR 52 |
