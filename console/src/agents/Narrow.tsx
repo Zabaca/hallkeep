@@ -4,6 +4,7 @@ import { Advanced } from "../kit/Advanced.tsx";
 import { Checks } from "../kit/Form.tsx";
 import type { FieldOf } from "../save/use-saving.ts";
 import { words } from "./Key.words.ts";
+import "../apps/apps.css";
 
 export const USUAL_DAYS = "90";
 const DAYS = ["7", "30", USUAL_DAYS, "365"] as const;

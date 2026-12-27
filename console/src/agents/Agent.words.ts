@@ -20,8 +20,7 @@ export const words = {
   lessened:
     "Its key does less than its role, because whoever made it may do less than before. A new key gets the role back.",
   why: {
-    expired: "Its key has run out. Make it a new one.",
-    ended: "No key of it works any more. Make it a new one.",
+    ended: "No key of it works: each has run out or was ended. Make it a new one.",
     maker: (who: string) =>
       `${who} made its key and may not do this any more, or has left. Make a new key: it then acts on your word.`,
     askAdmin: "An admin can make it a new key.",
@@ -34,6 +33,7 @@ export const words = {
     `${n} keys of it work. The one that does the most works until ${date}.`,
   newKey: "Make a new key",
   keys: "Its keys",
+  held: (n: number) => (n === 1 ? "1 key" : `${n} keys`),
   key: (date: string) => `Key made on ${date}`,
   keyLine: {
     does: (what: string) => what,
@@ -74,4 +74,5 @@ export const words = {
   over: (date: string) =>
     `This agent ended on ${date}. An agent ends for good. For the same work, add a new one.`,
   only: "Only an admin changes this.",
+  above: "Only an owner changes this agent.",
 } as const;

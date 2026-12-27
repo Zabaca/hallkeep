@@ -9,9 +9,11 @@ import { Advanced } from "../kit/Advanced.tsx";
 import { Button } from "../kit/Button.tsx";
 import { Confirm } from "../kit/Confirm.tsx";
 import { Happened } from "../log/Happened.tsx";
+import { inReach } from "../people/roles.ts";
 import { words } from "./Agent.words.ts";
 import { words as area } from "./area.words.ts";
 import { doing, endsSoon, type Key, lessened, mostOf } from "./does.ts";
+import "./agents.css";
 
 type Shown = Answer<"get", "/agents/{agent}">;
 
@@ -76,7 +78,9 @@ const Over = ({ at }: { at: string }) => {
 
 const Live = ({ agent }: { agent: Shown }) => {
   const organization = useOrganization();
-  const may = organization.may("manage_agents");
+  // Nobody changes an agent whose role is above their own, such as an owner's when they are no owner.
+  const manages = organization.may("manage_agents");
+  const may = manages && inReach(organization.role, [agent.role]);
   const own = ownKeys(agent);
   const most = mostOf(own);
   const does = most === undefined ? "nothing" : doing(most);
@@ -86,12 +90,12 @@ const Live = ({ agent }: { agent: Shown }) => {
         <p>{words.does[does]}</p>
         <Limits of={most} />
         <Health own={own} most={most} />
-        {!may && <p className="soft">{words.only}</p>}
+        {!may && <p className="soft">{manages ? words.above : words.only}</p>}
         {may && <NewKeyButton id={agent.id} />}
         {own.length > 0 && (
-          <Advanced count={own.length}>
+          <Advanced count={own.length} holds={words.held(own.length)}>
             <h3>{words.keys}</h3>
-            <ul className="ruled">
+            <ul className="keys">
               {own.map((key) => (
                 <li key={key.id}>
                   <OneKey of={key} may={may} />
@@ -157,7 +161,6 @@ const Health = ({ own, most }: { own: readonly Key[]; most: Key | undefined }) =
   if (most === undefined || most.does === null) {
     const why = () => {
       if (most === undefined) return words.why.ended;
-      if (most.state === "expired") return words.why.expired;
       const by = most.made_by.name;
       return by === null ? words.why.ended : words.why.maker(by);
     };
@@ -169,12 +172,13 @@ const Health = ({ own, most }: { own: readonly Key[]; most: Key | undefined }) =
     );
   }
   const date = theDate(most.expires_at);
+  const working = own.filter((key) => key.does !== null).length;
   return (
     <>
       <p>{used === undefined ? words.never : words.used(inASentence(used))}</p>
       <p>
-        {own.length > 1
-          ? words.several(own.length, date)
+        {working > 1
+          ? words.several(working, date)
           : endsSoon(most.expires_at)
             ? words.soon(date)
             : words.ends(date)}
@@ -195,24 +199,28 @@ const OneKey = ({ of, may }: { of: Key; may: boolean }) => {
     by === null ? words.keyLine.operator : words.keyLine.by(by),
   ].join(" · ");
   return (
-    <div className="row">
-      <span className="row-name">{words.key(theDate(of.created_at))}</span>
-      <span className="row-meta">{line}</span>
+    <div className="stack-tight">
+      <div>
+        <p>{words.key(theDate(of.created_at))}</p>
+        <p className="soft">{line}</p>
+      </div>
       {may && (
-        <Confirm
-          trigger={words.endKey.trigger}
-          title={words.endKey.ask}
-          lost={[words.endKey.stops]}
-          no={words.endKey.no}
-          yes={{
-            label: words.endKey.yes,
-            busyLabel: words.endKey.busy,
-            action: async () => {
-              await api.remove("/keys/{key}", { key: of.id });
-              await readAgain();
-            },
-          }}
-        />
+        <div className="buttons">
+          <Confirm
+            trigger={words.endKey.trigger}
+            title={words.endKey.ask}
+            lost={[words.endKey.stops]}
+            no={words.endKey.no}
+            yes={{
+              label: words.endKey.yes,
+              busyLabel: words.endKey.busy,
+              action: async () => {
+                await api.remove("/keys/{key}", { key: of.id });
+                await readAgain();
+              },
+            }}
+          />
+        </div>
       )}
     </div>
   );

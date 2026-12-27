@@ -43,6 +43,8 @@ export const words = {
   label: "key",
   works: (date: string) => `The key works until ${date}.`,
   server: "Hallkeep's address",
+  line: "line to paste",
+  address: "address",
   paste: "Paste this where the agent runs",
   whoami: "Then “hallkeep whoami” there says who it is.",
   api: "A program that asks the API itself finds all of it described at",

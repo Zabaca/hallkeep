@@ -6,11 +6,10 @@ import { thingId } from "../app/areas.ts";
 import { Page, PageHead } from "../app/Page.tsx";
 import { inASentence, theDate } from "../apps/when.ts";
 import { useOpen } from "../frame/use-open.ts";
-import { Button } from "../kit/Button.tsx";
+import { ActionButton, Button } from "../kit/Button.tsx";
 import { Field } from "../kit/Form.tsx";
 import { type Row, RuledList } from "../kit/RuledList.tsx";
 import { ready } from "../lib/load.ts";
-import { More } from "../log/Happened.tsx";
 import { words } from "./Agents.words.ts";
 import { words as area } from "./area.words.ts";
 import { doing } from "./does.ts";
@@ -91,7 +90,9 @@ export default function Agents() {
           selected={open}
           onOpen={show}
         />
-        <More of={agents} />
+        {agents.more !== undefined && (
+          <ActionButton label={words.more} busyLabel={words.getting} action={agents.more} />
+        )}
         <label className="check">
           <input type="checkbox" checked={ended} onChange={(e) => setEnded(e.target.checked)} />
           <span>{words.withEnded}</span>

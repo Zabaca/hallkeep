@@ -87,3 +87,19 @@ Not kept: what is typed to search, and a tick that confirms a loss, which is giv
 - **Home** has one list of what waits. An agent's request gives its name in quotes, the first sentence of the API as it is, how much more its page says, on whose word it asks and until when it can be answered. "Read and answer" leads to the page of the request. What the reader's role may not answer comes after, without the accent, says who answers it and is not counted in the title. Whoever may only read the organization sees agents' requests and not people's.
 - **Settings** has a sixth line, "Risky changes by agents", marked when they are not waited for. Turning that off is behind Advanced and says what an agent then does without a person. What already waited stays listed and can still be answered.
 - The console cannot tell from the API that a request is to start the reader's own recovery, which they may not answer. It stands in the accent for them too, and its page refuses.
+
+## Result of 24b: agents
+
+- **The list** has every agent by name, with what it may do now, when it was last used and when its key ends. One that does nothing at the moment says so. The server finds by name and gives 50 at a time; ended ones are shown on asking.
+- **One agent:** what it did comes first (the last five entries of the log, and the way to all of them), then what it may do, the apps that narrow it, whether what is risky waits, and why it does nothing when it does, with what to do. Its keys are behind Advanced, each with the button that ends it.
+- **Add an agent** asks a name and what it may do, "Only reads" preselected. It ends with the key once, one line to paste where the agent runs (`export HALLKEEP_SERVER=... HALLKEEP_KEY=...`, tried as pasted), the server's address and the description of the API. Behind Advanced: only these apps, and for how long.
+- **A lost answer with the key:** "Make a new key" ends the lost key before it makes another, so no two work, also when that answer is lost too.
+- **A name that an agent has** is refused. The API would have given that agent another key, which is not what "Add" says.
+- **End this agent** lists the keys that stop, those of other agents that were made with them too, and says that what it asked for is dropped.
+- Whoever may only read sees agents and changes nothing. An owner's agent is changed by an owner only.
+
+What an agent wrote stands on these pages only as names of things, each as a handle. Its words about a request are on the request's page and on Home.
+
+Changed outside `console/src/agents`: what stands beside a secret that is shown once (`kit/SecretOnce.tsx`, `save/`), what `Advanced` says when it holds no settings, and `save/kept.ts` for the look at the name.
+
+No line for programs that speak MCP: 17b is not on main.

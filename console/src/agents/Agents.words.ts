@@ -12,10 +12,12 @@ export const words = {
     detail: "Look for part of the name, or show the ones that have ended.",
   },
   withEnded: "Show the ones that have ended",
+  more: "Show more",
+  getting: "Getting them…",
   ended: "Ended",
   endedOn: (date: string) => `ended on ${date}`,
   used: (when: string) => `used ${when}`,
   never: "never used",
   keyEnds: (date: string) => `key ends on ${date}`,
-  keyOver: "its key has run out",
+  keyOver: "Its key has run out",
 } as const;

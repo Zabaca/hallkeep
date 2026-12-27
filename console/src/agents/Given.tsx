@@ -16,7 +16,7 @@ export const Given = ({ of }: { of: KeyMade }) => {
           <h3>{words.paste}</h3>
           <div className="secret-value">
             <code>{line}</code>
-            <CopyButton text={line} what={words.paste} />
+            <CopyButton text={line} what={words.line} />
           </div>
           <p className="help">{words.whoami}</p>
         </div>
@@ -25,7 +25,7 @@ export const Given = ({ of }: { of: KeyMade }) => {
         <h3>{words.server}</h3>
         <div className="secret-value">
           <code>{server}</code>
-          <CopyButton text={server} what={words.server} />
+          <CopyButton text={server} what={words.address} />
         </div>
       </div>
       <p>
