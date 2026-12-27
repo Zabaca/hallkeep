@@ -97,7 +97,8 @@ jobs:
         with:
           tool: cargo-mutants@27.1.0,nextest@0.9.154
       # In place, because nobody else works in this checkout, so it can use the build cache.
-      - run: scripts/mutants "origin/$GITHUB_BASE_REF" --in-place --shard "$SHARD/16"
+      # In turn, since survivors are neighbours: a share of neighbours got 16 of 74, and was cut off.
+      - run: scripts/mutants "origin/$GITHUB_BASE_REF" --in-place --shard "$SHARD/16" --sharding round-robin
         env:
           SHARD: ${{ matrix.shard }}
 
