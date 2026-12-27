@@ -45,8 +45,12 @@
   "provisioning": { "scim": "unknown" },
   "notes": [
     {
+      "text": "Hallkeep tells an app an address only when it is shown to be the person's, by a letter or a code that was sent there, or by the command hallkeep vouch.",
+      "from": ["claims"]
+    },
+    {
       "text": "Once sign-in by OAuth is on, only the first admin can still sign in with a password of Portainer's own.",
-      "from": ["docs"]
+      "from": ["docs", "tried"]
     }
   ],
   "unknown": [{ "what": "Whether Portainer has SCIM.", "looked": ["docs"] }],
@@ -54,7 +58,9 @@
     { "id": "docs", "url": "https://github.com/portainer/portainer-docs/blob/2.45/admin/settings/authentication/oauth.md", "read": "2026-12-27" },
     { "id": "exchange", "url": "https://github.com/portainer/portainer/blob/2.45.6/api/oauth/oauth.go", "read": "2026-12-27" },
     { "id": "login", "url": "https://github.com/portainer/portainer/blob/2.45.6/api/http/handler/auth/authenticate_oauth.go", "read": "2026-12-27" },
-    { "id": "login-address", "url": "https://github.com/portainer/portainer/blob/2.45.6/api/http/handler/settings/settings_public.go", "read": "2026-12-27" }
+    { "id": "login-address", "url": "https://github.com/portainer/portainer/blob/2.45.6/api/http/handler/settings/settings_public.go", "read": "2026-12-27" },
+    { "id": "claims", "url": "https://github.com/Zabaca/hallkeep/blob/main/crates/oidc/src/claims.rs", "read": "2026-12-27" },
+    { "id": "tried", "url": "https://github.com/Zabaca/hallkeep/blob/main/tests/browser/apps/portainer.spec.ts", "read": "2026-12-27" }
   ],
-  "checked": { "kind": "read", "date": "2026-12-27", "version": "2.45.6" }
+  "checked": { "kind": "tried", "date": "2026-12-27", "version": "2.45.6" }
 }
