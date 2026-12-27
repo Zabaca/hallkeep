@@ -1045,8 +1045,10 @@ async fn the_passkey_after_a_password_counts_once_it_is_shown() {
         "/console/northwind-dental/people"
     );
 
-    // Somebody else's passkey on the same page: nobody becomes two.
+    // Somebody else's passkey on the same page: nobody becomes two. The page has a button for it where the
+    // password of the one who is signed in is enough.
     place.kim().await;
+    place.rules(ONE_STEP).await;
     let mut kim = place.server.browser();
     password(&mut kim, KIM, PASSWORD).await.onward();
     let asks = kim.get("/console/_sign-in").await.onward();
