@@ -38,6 +38,7 @@ export const words = {
     } satisfies Record<Step, (a: About) => string>,
   },
   mended: (app: string) => `This is mended now. Open ${app} again.`,
+  mendedThen: "This is mended now. One more thing stands in the way.",
   sent: (app: string) => `${app} asked for`,
   may: "It may use",
   mend: "How to mend it",

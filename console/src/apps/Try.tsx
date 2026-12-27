@@ -121,7 +121,8 @@ const Other = ({ app }: { app: Tried }) => {
       <Field
         name="who"
         label={words.find}
-        help={words.otherHelp}
+        // Said before it is asked, so that a yes is not taken for more than it is.
+        help={app.proven ? words.otherHelp : `${words.otherHelp} ${words.unproven(app.title)}`}
         value={typed}
         onChange={(value) => {
           setTyped(value);
@@ -131,7 +132,6 @@ const Other = ({ app }: { app: Tried }) => {
       {answer !== undefined ? (
         <div className="stack-tight">
           <Explained of={answer} />
-          {answer.outcome === "would_open" && !app.proven && <p>{words.unproven(app.title)}</p>}
         </div>
       ) : (
         asked !== "" &&

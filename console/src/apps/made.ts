@@ -7,6 +7,12 @@
 
 import { useSyncExternalStore } from "react";
 
+/**
+ * Apps that were added, or given their connection, on this very visit: the ones to say "now connect
+ * it" of. Later the same app is one that nobody has signed in to.
+ */
+export const fresh = new Set<string>();
+
 export type Made = "secret" | "key";
 /**
  * `waiting`: it was made and nobody has said that they saved it. `unsure`: a new one was asked for
