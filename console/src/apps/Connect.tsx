@@ -4,6 +4,7 @@ import type { Read } from "../api/read.ts";
 import { Values } from "../kit/Values.tsx";
 import { ready } from "../lib/load.ts";
 import { words } from "./Connect.words.ts";
+import { GiveBack } from "./GiveBack.tsx";
 import { ClientSecret, type Users } from "./Secret.tsx";
 
 type AppInFull = Answer<"get", "/apps/{app}">;
@@ -35,6 +36,9 @@ export const Connect = ({
         <Values label={words.issuer} of={ready([exact(words.issuer, settings.issuer)])} />
         <p className="help">{words.also}</p>
       </div>
+      {app.sign_ins?.ever_worked === false && organization.may("manage_apps") && (
+        <GiveBack read={read} app={app} />
+      )}
       <details className="quiet-details">
         <summary>{words.more}</summary>
         <Values

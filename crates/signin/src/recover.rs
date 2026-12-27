@@ -294,16 +294,16 @@ impl<S: Storage> App<S> {
         let lost_password = found.replaces_password(with_password);
         let old = match (lost_password, found.loses_step(with_password, keeps_old)) {
             _ if !keeps_old => {
-                "What you signed in with before does not work any more, and you are signed out everywhere else."
+                "What you signed in with before does not work any more, and you are signed out of Hallkeep everywhere else. An app you opened there may keep you signed in until you sign out in it too."
             }
             (true, true) => {
-                "The password and the second step you had before do not work any more, and you are signed out everywhere else. Your passkeys go on working, if you have any."
+                "The password and the second step you had before do not work any more, and you are signed out of Hallkeep everywhere else. An app you opened there may keep you signed in until you sign out in it too. Your passkeys go on working, if you have any."
             }
             (true, false) => {
-                "The password you had before does not work any more, and you are signed out everywhere else. Whatever else you signed in with goes on working."
+                "The password you had before does not work any more, and you are signed out of Hallkeep everywhere else. An app you opened there may keep you signed in until you sign out in it too. Whatever else you signed in with goes on working."
             }
             (false, true) => {
-                "The second step you had before does not work any more, and you are signed out everywhere else. Whatever else you signed in with goes on working."
+                "The second step you had before does not work any more, and you are signed out of Hallkeep everywhere else. An app you opened there may keep you signed in until you sign out in it too. Whatever else you signed in with goes on working."
             }
             (false, false) => "What you signed in with before goes on working.",
         };

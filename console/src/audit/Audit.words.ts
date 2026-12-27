@@ -37,6 +37,7 @@ export const words = {
   findHelp: "A name, an app, or a word for what happened.",
   found: "What can be looked for",
   nobody: "Nothing here is called that.",
+  aboutToo: (app: string) => `, about ${app}`,
   chosen: "Looked for",
   remove: "Remove the filter",
   filter: "Filter",

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useApi, useOrganization } from "../api/organization.ts";
-import { type ReadList, readAgain } from "../api/read.ts";
+import { type ReadList, readAgain, useRead } from "../api/read.ts";
 import type { components } from "../api/schema.ts";
 import { Handle } from "../app/Page.tsx";
 import { Button } from "../kit/Button.tsx";
@@ -58,6 +58,12 @@ const One = ({
   const api = useApi();
   const { caller } = useOrganization();
   const [saysNo, setSaysNo] = useState(false);
+  const rules = useRead("/rules", {});
+  // What somebody has set up is not told to the console, so it is said of whoever has not.
+  const asksMore =
+    rules.load.state === "ready" &&
+    rules.load.value.second_step &&
+    rules.load.value.methods.some((way) => way === "password" || way === "email_code");
   const { person, app } = of;
   const params = { request: of.id };
   const answered = (said: Answer["said"], outcome: string) => {
@@ -86,7 +92,8 @@ const One = ({
             busyLabel: words.giving,
             action: async () => {
               await api.post("/access-requests/{request}/accept", params, {});
-              answered("yes", words.opens(person.name, app.title));
+              const opens = words.opens(person.name, app.title);
+              answered("yes", asksMore ? `${opens} ${words.secondStep}` : opens);
             },
           },
           no: { label: words.no, busyLabel: words.sayingNo, action: () => setSaysNo(true) },

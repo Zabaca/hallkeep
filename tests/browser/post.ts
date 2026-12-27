@@ -64,6 +64,11 @@ export class Mailbox {
     });
   }
 
+  /** Every letter so far, in the order that they came. */
+  all(): readonly Letter[] {
+    return this.letters;
+  }
+
   /** The letters to this address, as they read. */
   to(address: string): string[] {
     return this.letters.filter((one) => one.to === address).map((one) => one.text);

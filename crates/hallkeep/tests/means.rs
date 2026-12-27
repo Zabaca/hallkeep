@@ -764,6 +764,24 @@ async fn whoever_lacks_a_second_step_is_led_to_it() {
     assert_eq!(kim.get("/").await.onward(), "/console");
 }
 
+/// The first page sends nobody to a sign-in page that sends them back to it: one who looks after
+/// something and has a passkey signs in with their password.
+#[tokio::test]
+async fn whoever_looks_after_something_and_typed_a_password_is_asked_for_the_passkey() {
+    let place = Place::with_a_password().await;
+    place
+        .run("UPDATE passwords SET changed_at = now() - interval '1 minute'")
+        .await;
+    let mut robin = place.server.browser();
+    assert_eq!(password(&mut robin, ROBIN, PASSWORD).await.onward(), "/");
+    let to = robin.get("/").await.onward();
+    assert_eq!(to, "/console/_sign-in");
+    let asks = robin.get(&to).await.onward();
+    let page = robin.get(&asks).await;
+    assert_eq!(page.status, 200, "{}", page.body);
+    assert!(page.body.contains("You are signed in already."));
+}
+
 #[tokio::test]
 async fn a_recovery_link_and_a_second_step_bring_someone_back_once() {
     let mut place = Place::with_a_password().await;

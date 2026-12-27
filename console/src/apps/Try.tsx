@@ -19,6 +19,8 @@ interface Tried {
   address: string | undefined;
   /** Of an app that signs people in itself: its client id. */
   client: string | undefined;
+  /** Whether anyone has ever got in. */
+  proven: boolean;
 }
 
 /** A link to the test sign-in, which shows what the app would be told and tells it nothing. */
@@ -127,7 +129,10 @@ const Other = ({ app }: { app: Tried }) => {
         }}
       />
       {answer !== undefined ? (
-        <Explained of={answer} />
+        <div className="stack-tight">
+          <Explained of={answer} />
+          {answer.outcome === "would_open" && !app.proven && <p>{words.unproven(app.title)}</p>}
+        </div>
       ) : (
         asked !== "" &&
         typed.trim() !== "" && (

@@ -42,7 +42,9 @@ export async function listenForSpeech(context: BrowserContext, who: () => string
     const say = (window as never as { hallkeepSaid: (text: string) => void }).hallkeepSaid;
     const look = (born: Set<Element>) => {
       for (const region of document.querySelectorAll(live)) {
-        const text = (region.textContent ?? "").replace(/\s+/g, " ").trim();
+        // Of a log, what was added is spoken, and not all of it again.
+        const spoken = region.getAttribute("role") === "log" ? region.lastElementChild : region;
+        const text = (spoken?.textContent ?? "").replace(/\s+/g, " ").trim();
         if (text === "" || last.get(region) === text) {
           last.set(region, text);
           continue;

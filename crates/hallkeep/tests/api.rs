@@ -2346,6 +2346,13 @@ async fn everyone_is_told_who_they_are_and_what_they_may_do() {
     shows(b, "mine@example.com").await;
     assert_eq!(verified().await, [false, true]);
 
+    // One passkey and nothing else: without its device they are out. A password is another way.
+    assert_eq!(agent["only_one_passkey"], json!(false));
+    assert_eq!(me(&console).await["only_one_passkey"], json!(false));
+    let alone = format!("DELETE FROM passwords WHERE person_id = '{person}'");
+    api.fixture.database.run(alone).await;
+    assert_eq!(me(&console).await["only_one_passkey"], json!(true));
+
     // An organization that asks for more than they have proven.
     let rules = "UPDATE organizations SET rules = '{\"methods\": [\"outside_login\"]}' WHERE name = 'org-a'";
     api.fixture.database.run(rules).await;

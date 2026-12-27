@@ -43,7 +43,10 @@ export const onlyOf = (
 ): Departure | undefined => {
   const only =
     held.get(heldAs(of, person)) ?? (keptDraft(of, named(person)) as unknown as Partial<Only>);
-  if (only.ended !== undefined && only.ended !== ended) return undefined;
+  // As the person was read after the end, or as the report says when that read failed. The times are
+  // compared as instants: the two are written with different precision.
+  const when = only.ended ?? only.report?.at ?? undefined;
+  if (when !== undefined && Date.parse(when) !== Date.parse(ended ?? "")) return undefined;
   return only.report;
 };
 

@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Shows what Hallkeep signs for SAML to three programs that others wrote (ADR 0009): xmlsec1,
+# python3-saml and node-saml. They get the odd names and a few hundred random ones, and for each an
+# altered copy that they have to refuse. Needs Docker. None of the three has a network while it reads.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+judges=(xmlsec1 python3-saml node-saml)
+image="hallkeep-saml-judge-$$"
+documents="$(mktemp -d)"
+finish() {
+  rm -rf "$documents"
+  for judge in "${judges[@]}"; do docker image rm "$image-$judge" >/dev/null 2>&1 || true; done
+}
+trap finish EXIT
+
+# First, because an answer counts for five minutes.
+for judge in "${judges[@]}"; do docker build --quiet --tag "$image-$judge" "tests/saml/$judge" >/dev/null; done
+HALLKEEP_SAML_DOCUMENTS="$documents" \
+  cargo test --quiet --locked --package hallkeep-saml --test judged -- --ignored >/dev/null
+chmod -R a+rX "$documents"
+for judge in "${judges[@]}"; do
+  docker run --rm --name "$image-$judge" --network none --read-only --tmpfs /tmp \
+    --volume "$documents:/documents:ro" "$image-$judge"
+done

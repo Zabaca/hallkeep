@@ -56,22 +56,23 @@ export default function Audit() {
             words.tab
           )}
         </h1>
-        <Look filters={filters} set={set} />
-        <Loaded of={log.load} what={words.tab} rows={5}>
-          {(entries) =>
-            entries.length > 0 ? (
-              <Entries entries={entries} />
-            ) : filtered ? (
-              <div className="empty">
-                <p className="empty-title">{words.nothing.title}</p>
-                <Button onClick={clear}>{words.nothing.clear}</Button>
-              </div>
-            ) : (
-              <p>{words.none.title}</p>
-            )
-          }
-        </Loaded>
-        <More of={log} />
+        <Look filters={filters} set={set}>
+          <Loaded of={log.load} what={words.tab} rows={5}>
+            {(entries) =>
+              entries.length > 0 ? (
+                <Entries entries={entries} />
+              ) : filtered ? (
+                <div className="empty">
+                  <p className="empty-title">{words.nothing.title}</p>
+                  <Button onClick={clear}>{words.nothing.clear}</Button>
+                </div>
+              ) : (
+                <p>{words.none.title}</p>
+              )
+            }
+          </Loaded>
+          <More of={log} />
+        </Look>
         <div className="buttons">
           <a
             className={buttonClass()}

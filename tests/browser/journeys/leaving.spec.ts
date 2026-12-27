@@ -37,6 +37,7 @@ for (const { width, scheme } of WAYS) {
     const report = beside(page);
     await expect(report.getByRole("heading", { level: 1 })).toHaveText("Lena Ortiz is out");
     await expect(report.getByText("They can no longer sign in")).toBeFocused();
+    await expect(report).toContainText("Their sign-in to Hallkeep itself stays theirs");
     await robin.see("report");
 
     // What renews for the app does not any more, and her phone is signed out.
