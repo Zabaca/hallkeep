@@ -10,6 +10,7 @@ import { Field } from "../kit/Form.tsx";
 import { Values } from "../kit/Values.tsx";
 import { ready } from "../lib/load.ts";
 import { SavingForm } from "../save/SavingForm.tsx";
+import { useKept, useWasKept } from "../save/use-kept.ts";
 import { useSaving } from "../save/use-saving.ts";
 import { Choose } from "./Choose.tsx";
 import { moment } from "./moment.ts";
@@ -30,8 +31,9 @@ export const Details = ({ person, read }: { person: Person; read: Read<Person> }
   const may = organization.may("manage_people") && reach;
   const unusual = [rankOf(person.roles) > 0, person.external_id !== null].filter(Boolean).length;
   const changed = person.changed;
+  const open = useWasKept(`person.${person.id}`, `person.${person.id}.role`);
   return (
-    <Advanced count={4} unusual={unusual}>
+    <Advanced count={4} unusual={unusual} open={open}>
       {may ? (
         <Naming person={person} read={read} />
       ) : (
@@ -123,7 +125,7 @@ const Roles = ({ person }: { person: Person }) => {
   const mine = ROLES.indexOf(organization.role);
   const has: Role[] = person.roles.filter((role) => role !== "member");
   const may = ROLES.slice(1, mine + 1).filter((role) => !has.includes(role));
-  const [chosen, setChosen] = useState<string>("");
+  const [chosen, setChosen] = useKept(`person.${person.id}.role`);
   const giving = may.find((role) => role === chosen) ?? may[0];
   const [lowered, setLowered] = useState<string[]>([]);
 
