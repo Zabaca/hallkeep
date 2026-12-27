@@ -58,6 +58,6 @@ Each rule above has a test that fails without it; every route is run as organiza
 
 **Not done**
 
-- The time that the page takes is not measured for the four reasons. What they do is the same, and nothing waits for the job.
+- The time that the page takes is not measured for the four reasons. What they do is the same. When a code of one's own comes says nothing either, since codes go by the clock of ticket 12: 0.2 to 2.3 standard deviations in three runs, up to 0.9 between two apps for which nobody could say yes (16 of each), and 4.8 without that clock.
 - Home shows the oldest 200 that wait and says "More than 200" beyond that, five at first.
 - A yes on Home for a group: see above.

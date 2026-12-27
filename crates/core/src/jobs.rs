@@ -56,6 +56,13 @@ pub enum Work {
 }
 
 impl Work {
+    /// Whether anybody can cause it by typing an address. Only the letter may tell whether somebody has
+    /// that, and no other work and no other letter by when it is done. So these are taken by the clock,
+    /// see [`Jobs::take_letters`].
+    pub fn is_asked_for_by_anybody(&self) -> bool {
+        matches!(self, Self::SendRecovery { .. } | Self::SendCode { .. })
+    }
+
     /// Whether nothing may come of it at all, when it could not be done for a day. What Hallkeep does
     /// by itself is always done in the end.
     pub fn can_be_given_up(&self) -> bool {
@@ -502,6 +509,25 @@ pub trait Jobs: Storage {
         doing: &Doing,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Vec<Job>, Self::Error>> + Send;
+
+    /// The same for the letters that anybody can ask for, which [`Jobs::take_jobs`] leaves alone: so many
+    /// at most. What was never tried goes first, and only what that leaves is for those that failed before,
+    /// since one to an address that nobody has never fails. Of those that wait it is one from each network
+    /// or person in turn, and whoever had theirs goes behind all that did not.
+    fn take_letters(
+        &self,
+        most: usize,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Vec<Job>, Self::Error>> + Send;
+
+    /// Writes down that these are done, and which recovery links went out or may have, with those that did
+    /// not come to an end: in the same statements, whatever became of each.
+    fn letters_done(
+        &self,
+        done: &[Job],
+        links: &[[u8; 32]],
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
     /// Nothing comes of this, nor of [`Jobs::job_failed`], when the job was taken again meanwhile.
     fn job_done(
