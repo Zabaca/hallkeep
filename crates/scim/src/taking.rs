@@ -8,8 +8,8 @@ use time::OffsetDateTime;
 
 use crate::reading::{self, Asked, Read, field, key};
 use crate::{
-    AccountId, App, AppAccount, By, Changes, Closing, Difference, Fault, Field, Method, Person,
-    Profile, Sends, Should, Step, matching,
+    AccountId, App, AppAccount, By, Changes, Closing, Difference, ExternalIds, Fault, Field,
+    Method, Person, Profile, Sends, Should, Step, matching,
 };
 
 const USER: &str = "urn:ietf:params:scim:schemas:core:2.0:User";
@@ -22,7 +22,7 @@ fn is_open_question(fault: Fault) -> bool {
 
 impl App {
     /// Does what a step says for this person, if it still says that. [`Fault::Different`] means that it
-    /// would be another step by now, and nothing was sent.
+    /// would be another step by now.
     ///
     /// It gives back the account as the app has it afterwards, whose id the caller keeps. None is there for
     /// somebody who should have none. A step that was taken before, by a program that was stopped in the
@@ -75,7 +75,9 @@ impl App {
             .await
             .and_then(|answer| reading::one(&answer.body, self.token()));
         let fault = match made {
-            Ok(read) => return Ok(read.account),
+            Ok(read) if self.can_be_theirs(person, &read.account) => return Ok(read.account),
+            // Its id would be kept as this person's, and the account closed when they leave.
+            Ok(_) => Fault::NotScim,
             Err(fault) if is_open_question(fault) || fault == Fault::AddressTaken => fault,
             Err(fault) => return Err(fault),
         };
@@ -161,6 +163,15 @@ impl App {
             Some(after) if after.account.is_open => Err(fault.unwrap_or(Fault::StillOpen)),
             _ => Ok(()),
         }
+    }
+
+    /// Whether an app that made an account answered with that one: it has our id or their address, and no
+    /// id from somewhere else.
+    fn can_be_theirs(&self, person: &Person, account: &AppAccount) -> bool {
+        let step = self.step_now(person, account);
+        let keeps_ours = self.ways().external_ids != ExternalIds::NotKept;
+        let is_foreign = keeps_ours && step.foreign_id(person.id).is_some();
+        step.account().is_some() && !is_foreign
     }
 
     /// The step for this person if this is their account.

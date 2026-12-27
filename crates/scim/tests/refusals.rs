@@ -447,6 +447,31 @@ async fn an_answer_about_somebody_else_is_not_taken() {
     assert_eq!(taken, Err(Fault::NotScim));
 }
 
+/// The id in this answer would be kept as this person's, and whoever has it closed when they leave.
+#[tokio::test]
+async fn an_app_that_makes_one_account_and_names_another_is_not_believed() {
+    let robin = has(ROBIN, "Robin Vega");
+    let none = json!({ "id": "a", "externalId": null });
+    for (named, is_theirs) in [
+        (with(account(KIM, "Kim Roy"), none.clone()), false),
+        (
+            with(account(ROBIN, "Robin Vega"), json!({ "id": "a" })),
+            false,
+        ),
+        (json!({ "id": "a" }), false),
+        (with(account(ROBIN, "Robin Vega"), none), true),
+        (json!({ "id": "a", "externalId": id(&robin) }), true),
+    ] {
+        let names = says(|_, request| match request.method {
+            Method::Post => plain(201, &named),
+            _ => list(0, &[]),
+        });
+        let done = job(&usual(), &names, &robin).await;
+        assert_eq!(done.is_ok(), is_theirs, "{named}");
+        assert!(is_theirs || done == Err(Fault::NotScim));
+    }
+}
+
 /// What was sent and not answered is looked for. It is not sent a second time.
 #[tokio::test]
 async fn a_lost_answer_is_looked_up_and_not_sent_again() {
