@@ -1624,9 +1624,35 @@ async fn what_an_organization_started_is_stopped_by_it_and_nothing_else_is() {
             .recovery,
         None
     );
-    // Its letter can wait for a day, and the link that is in it works for an hour.
-    let day = LINK_LASTS + Duration::DAY + Duration::MINUTE;
-    for (later, notes) in [(day, "1"), (day - Duration::minutes(30), "2")] {
+    // The mail server said "later" for the last time a minute before the day was over, and is asked again two
+    // hours after that. The link in that letter works, so its end is written down.
+    let late = recovery(a);
+    store
+        .start_recovery(&by, member, &late, now())
+        .await
+        .unwrap();
+    let sent = now() + Duration::hours(26) - Duration::MINUTE;
+    let to = store.to_recover(None, Some(started(a, member)), late.id, sent);
+    let to = to.await.unwrap().unwrap();
+    let kept = store.add_link_to_send([5; 32], &to, Some(a.organization), late.id, sent);
+    assert_eq!(kept.await, Ok(true));
+    let stopped = sent + LINK_LASTS / 2;
+    for works in [true, false] {
+        let found = store.recovering([5; 32], BROWSER, stopped).await;
+        assert_eq!(found.unwrap().is_some(), works);
+        assert_eq!(store.stop_recovery(&by, member, stopped).await, Ok(()));
+        assert_eq!(noted().await, "2");
+    }
+    // Of what was started two days ago it is not written down.
+    store
+        .start_recovery(&by, member, &recovery(a), now())
+        .await
+        .unwrap();
+    let days = Duration::days(2);
+    for (later, notes) in [
+        (days + Duration::MINUTE, "2"),
+        (days - Duration::MINUTE, "3"),
+    ] {
         let stopped = store.stop_recovery(&by, member, now() + later).await;
         assert_eq!(stopped, Ok(()));
         assert_eq!(noted().await, notes, "{later}");

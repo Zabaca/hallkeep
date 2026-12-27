@@ -7,15 +7,15 @@ use std::collections::BTreeSet;
 
 use hallkeep_core::{
     Acting, Attempt, CODE_LASTS, Changed, CodeFor, CodeToSend, CodesGone, Event, FIRST_STEP_LASTS,
-    FirstStep, FullySignedIn, GIVEN_UP_AFTER, Has, JobId, KeptPasskey, KeptPassword, KeptTotp,
-    LINK_LASTS, MOST_LINKS, MailedCode, Means, MeansChange, MeansVersion, MembershipId, Method,
-    NewJob, NewMeans, NotAllowed, Opens, OrganizationId, OwnAddress, OwnKey, OwnMeans, OwnPlace,
+    FirstStep, FullySignedIn, Has, JobId, KeptPasskey, KeptPassword, KeptTotp, LINK_LASTS,
+    MOST_LINKS, MailedCode, Means, MeansChange, MeansVersion, MembershipId, Method, NewJob,
+    NewMeans, NotAllowed, Opens, OrganizationId, OwnAddress, OwnKey, OwnMeans, OwnPlace,
     Permission, PersonId, RecoverWith, Recovering, RecoveryRow, RequestId, SecondStep, SessionId,
     SignedInBy, StartedBy, Thing, ToRecover, TriedCode, UsedCode, WaysIn, highest, recovery_needs,
 };
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::Store;
@@ -24,6 +24,11 @@ use crate::manage::missing;
 use crate::scope::{AsPerson, System, Tx};
 use crate::sessions::{hold, not_disabled, still_open};
 use crate::tokens::Ended;
+
+/// For how long after a recovery was started it is written down that it was stopped. A letter is given up only
+/// when a try fails after a day. The next try can be some hours after the last one before that, and the link
+/// in it works for an hour more.
+const CAN_BE_UNDER_WAY: Duration = Duration::days(2);
 
 /// Has nobody's id, for work that is done for someone who is not there.
 fn nobody() -> PersonId {
@@ -456,8 +461,8 @@ impl Means for Store {
                 return Err(NotAllowed::AboveOwnRole.into());
             }
             // By the log, as it is shown. What waits or was sent would tell whether they have an address.
-            let after = now - GIVEN_UP_AFTER - LINK_LASTS;
-            let under_way = tx.recovery_under_way(member, after).await?;
+            let under_way = tx.recovery_under_way(member, now - CAN_BE_UNDER_WAY);
+            let under_way = under_way.await?;
             let organization = by.organization();
             // The letter first. Whoever is sending it holds the job while the link is kept, so either
             // that link is found below, or none is kept any more.
