@@ -1134,6 +1134,9 @@ fn an_app_that_nobody_can_sign_in_to_there_is_for_nobody() {
         let in_browser = whys(&moving).contains(&Why::TokensInBrowser);
         assert_eq!(in_browser, grant != "authorization_code");
     }
+    // One that can do both needs nothing.
+    with(&mut theirs, vec!["authorization_code", "implicit"]);
+    assert!(!whys(&judged(&theirs)).contains(&Why::TokensInBrowser));
     // An address to go to after signing out is no way in.
     theirs.oauth2[0].redirect_uris[0].redirect_uri_type = "logout".to_owned();
     assert_eq!(because(&judged(&theirs), "app0"), [Condition::NoRedirect]);
