@@ -16,6 +16,9 @@
 //! which nothing but an [`App`] gives out, and only for one of its own. The answer is for that app
 //! too, so one app's cannot be sent to another.
 //!
+//! **An answer is from whoever's key signs it.** A [`Signer`] holds an organization's id and its key
+//! together, and an answer takes the id from there.
+//!
 //! **What an app signs is checked only over the address of a redirect.** Checking a signature inside
 //! a document from outside is what most faults in SAML were about, and ADR 0009 leaves it out.
 //!

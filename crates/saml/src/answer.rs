@@ -69,8 +69,6 @@ pub enum Signed {
 /// An answer that says who somebody is.
 #[derive(Clone, Debug)]
 pub struct Answer<'a> {
-    /// The id of the organization's own login, as it is in its metadata.
-    pub issuer: &'a str,
     pub to: Registered<'a>,
     /// The id of the request. None for a sign-in that began here.
     pub answers: Option<&'a str>,
@@ -98,7 +96,6 @@ pub enum WhyNot {
 /// An answer that says only that there is none. It is signed too.
 #[derive(Clone, Copy, Debug)]
 pub struct NoAnswer<'a> {
-    pub issuer: &'a str,
     pub to: Registered<'a>,
     pub answers: Option<&'a str>,
     /// One id, as in [`Ids`].
@@ -140,7 +137,7 @@ impl fmt::Debug for Posted {
 
 impl Answer<'_> {
     pub fn sign(&self, signer: &Signer) -> Result<Posted, Refusal> {
-        fits(self.issuer, self.answers)?;
+        fits(self.answers)?;
         if self.ids.answer == self.ids.assertion {
             return Err(Refusal::SameIds);
         }
@@ -185,7 +182,7 @@ impl Answer<'_> {
         };
         let document = library::Outer {
             id,
-            issuer: self.issuer,
+            issuer: signer.id(),
             to: self.to,
             answers: self.answers,
             now: self.now,
@@ -197,10 +194,10 @@ impl Answer<'_> {
 
 impl NoAnswer<'_> {
     pub fn sign(&self, signer: &Signer) -> Result<Posted, Refusal> {
-        fits(self.issuer, self.answers)?;
+        fits(self.answers)?;
         let document = library::Outer {
             id: written(&self.id),
-            issuer: self.issuer,
+            issuer: signer.id(),
             to: self.to,
             answers: self.answers,
             now: self.now,
@@ -210,10 +207,7 @@ impl NoAnswer<'_> {
     }
 }
 
-fn fits(issuer: &str, answers: Option<&str>) -> Result<(), Refusal> {
-    if !text::is_entity_id(issuer) {
-        return Err(Refusal::UnfitIssuer);
-    }
+fn fits(answers: Option<&str>) -> Result<(), Refusal> {
     if !answers.is_none_or(is_id) {
         return Err(Refusal::UnfitId);
     }

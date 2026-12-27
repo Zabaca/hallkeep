@@ -7,7 +7,7 @@ use aws_lc_rs::rsa::{KeyPair, KeySize};
 use time::{Duration, OffsetDateTime};
 use zeroize::Zeroizing;
 
-use crate::{Certificate, Refusal, library};
+use crate::{Certificate, Refusal, library, text};
 
 /// How long a certificate counts. Changing one is work at every app, so it is long. It is not longer
 /// than an RSA key of 2,048 bits is thought good for.
@@ -59,20 +59,48 @@ impl NewKey {
     }
 }
 
-/// A private key that was opened to sign with, and its certificate. `Debug` shows nothing of the key.
-/// Dropping it wipes the key, as far as the library does: see `docs/research/saml-library.md`.
+/// An organization's own login, to sign as: its id, its private key and the certificate of that. All
+/// three belong to one organization and are read together, in its own scope. An answer says it is from
+/// this id and has no other way to say from whom, so no organization's key signs in another's name.
+///
+/// ```compile_fail
+/// # use hallkeep_saml::Signer;
+/// fn as_another(own: Signer) -> Signer {
+///     Signer { id: "https://login.example.com/saml/another".to_owned(), ..own }
+/// }
+/// ```
+///
+/// `Debug` shows nothing of the key. Dropping it wipes the key, as far as the library does: see
+/// `docs/research/saml-library.md`.
 #[derive(Clone)]
-pub struct Signer(library::Key);
+pub struct Signer {
+    id: String,
+    key: library::Key,
+}
 
 impl Signer {
     /// Only for an RSA key, and only with its own certificate: with another, every app would refuse
     /// every answer.
-    pub fn open(private_key: &[u8], certificate: &Certificate) -> Result<Self, Refusal> {
-        library::Key::open(private_key, certificate.inner()).map(Self)
+    pub fn open(
+        id: impl Into<String>,
+        private_key: &[u8],
+        certificate: &Certificate,
+    ) -> Result<Self, Refusal> {
+        let id = id.into();
+        if !text::is_entity_id(&id) {
+            return Err(Refusal::UnfitIssuer);
+        }
+        let key = library::Key::open(private_key, certificate.inner())?;
+        Ok(Self { id, key })
+    }
+
+    /// The id that is in our metadata and in every answer.
+    pub fn id(&self) -> &str {
+        &self.id
     }
 
     pub(crate) fn key(&self) -> &library::Key {
-        &self.0
+        &self.key
     }
 }
 

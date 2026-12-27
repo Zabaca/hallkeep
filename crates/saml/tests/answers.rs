@@ -4,10 +4,12 @@
 
 mod common;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use common::*;
 use hallkeep_saml::{
-    Answer, App, Attribute, CLOCKS_APART, COUNTS_FOR, Ids, NameFormat, NoAnswer, Posted, Refusal,
-    Requests, Signed, WhyNot,
+    Answer, App, Attribute, CLOCKS_APART, COUNTS_FOR, Ids, NameFormat, NewKey, NoAnswer, Posted,
+    Refusal, Requests, Signed, Signer, WhyNot,
 };
 use proptest::prelude::*;
 use time::Duration;
@@ -269,11 +271,6 @@ fn an_answer_that_says_two_things_is_not_made() {
         over.until = Some(until);
         assert_eq!(refused(over), Some(Refusal::AlreadyOver));
     }
-    for issuer in ["", "a b", "a\u{85}"] {
-        let mut unfit = usual();
-        unfit.issuer = issuer;
-        assert_eq!(refused(unfit), Some(Refusal::UnfitIssuer));
-    }
     for id in ["", "1", "a\"b", "a b"] {
         let mut unfit = usual();
         unfit.answers = Some(id);
@@ -311,6 +308,33 @@ fn a_clock_that_is_ahead_makes_nobody_sign_in_later_than_they_are_told_of() {
 }
 
 #[test]
+fn an_answer_is_from_the_organization_whose_key_signs_it() {
+    let app = wiki();
+    let to = app.first_address().unwrap();
+    let another = "https://login.example.com/saml/another/metadata";
+    let opened = |id, key: &NewKey| Signer::open(id, key.private_key.expose(), &key.certificate);
+    for (id, key) in [(ISSUER, &KEY), (another, &OTHER)] {
+        let signer = opened(id, key).unwrap();
+        assert_eq!(signer.id(), id);
+        let certificate = STANDARD.encode(key.certificate.der());
+        let posted = answer(to, "zoe").sign(&signer).unwrap();
+        // The answer's own, and that of what it says of the person.
+        assert_eq!(inside(posted.document(), "saml2:Issuer"), [id, id]);
+        assert_eq!(posted.document().matches(&certificate).count(), 2);
+        let none = NoAnswer {
+            to,
+            answers: None,
+            id: [1; 20],
+            now: NOW,
+            why: WhyNot::Denied,
+        };
+        let posted = none.sign(&signer).unwrap();
+        assert_eq!(inside(posted.document(), "saml2:Issuer"), [id]);
+        assert_eq!(posted.document().matches(&certificate).count(), 1);
+    }
+}
+
+#[test]
 fn an_app_is_told_why_it_gets_nobody() {
     let app = wiki();
     let status = "urn:oasis:names:tc:SAML:2.0:status:";
@@ -320,7 +344,6 @@ fn an_app_is_told_why_it_gets_nobody() {
         (WhyNot::Failed, vec!["Responder"]),
     ] {
         let mut answer = NoAnswer {
-            issuer: ISSUER,
             to: app.first_address().unwrap(),
             answers: Some("_a1"),
             id: [1; 20],
@@ -341,8 +364,6 @@ fn an_app_is_told_why_it_gets_nobody() {
         assert!(!document.contains("Assertion"));
         answer.answers = Some("a b");
         assert_eq!(answer.sign(&signer()).err(), Some(Refusal::UnfitId));
-        answer.issuer = "";
-        assert_eq!(answer.sign(&signer()).err(), Some(Refusal::UnfitIssuer));
     }
 }
 

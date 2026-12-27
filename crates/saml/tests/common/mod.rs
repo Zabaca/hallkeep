@@ -37,7 +37,7 @@ pub fn signer() -> Signer {
 }
 
 pub fn signer_of(key: &NewKey) -> Signer {
-    Signer::open(key.private_key.expose(), &key.certificate).unwrap()
+    Signer::open(ISSUER, key.private_key.expose(), &key.certificate).unwrap()
 }
 
 pub fn addresses() -> Vec<Address> {
@@ -115,7 +115,6 @@ pub fn signed(query: &str, key: &NewKey, algorithm: &str) -> String {
 
 pub fn answer<'a>(to: Registered<'a>, name: &'a str) -> Answer<'a> {
     Answer {
-        issuer: ISSUER,
         to,
         answers: Some("_a1"),
         ids: Ids {

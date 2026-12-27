@@ -16,7 +16,7 @@ use time::Duration;
 #[test]
 fn a_new_key_signs_with_its_own_certificate_for_years() {
     let key = NewKey::make(NOW).unwrap();
-    assert!(Signer::open(key.private_key.expose(), &key.certificate).is_ok());
+    assert!(Signer::open(ISSUER, key.private_key.expose(), &key.certificate).is_ok());
     assert_eq!(LASTS_FOR.whole_days(), 1825);
     assert_eq!(key.certificate.ends(), Ok(NOW + LASTS_FOR));
     let length = key.certificate.der().len();
@@ -44,7 +44,7 @@ fn a_key_is_never_shown() {
 #[test]
 fn only_an_rsa_key_that_is_long_enough_signs_and_only_with_its_own_certificate() {
     let own = &KEY.certificate;
-    let open = |key: &[u8], certificate| Signer::open(key, certificate).err();
+    let open = |key: &[u8], certificate| Signer::open(ISSUER, key, certificate).err();
     assert_eq!(
         open(KEY.private_key.expose(), &OTHER.certificate),
         Some(Refusal::AnotherKey)
@@ -53,6 +53,10 @@ fn only_an_rsa_key_that_is_long_enough_signs_and_only_with_its_own_certificate()
     let curve = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &random).unwrap();
     assert_eq!(open(curve.as_ref(), own), Some(Refusal::UnfitKey));
     assert_eq!(open(b"", own), Some(Refusal::UnfitKey));
+    for id in ["", "a b", "a\u{85}"] {
+        let unfit = Signer::open(id, KEY.private_key.expose(), own).err();
+        assert_eq!(unfit, Some(Refusal::UnfitIssuer));
+    }
     let cut = KEY.private_key.expose().split_last().unwrap().1;
     assert_eq!(open(cut, own), Some(Refusal::UnfitKey));
     assert_eq!(open(SHORT_KEY, own), Some(Refusal::UnfitKey));

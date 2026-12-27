@@ -197,7 +197,6 @@ fn what_is_signed_is_written_for_others_to_judge() {
     }
     for why in [WhyNot::NotSignedIn, WhyNot::Denied, WhyNot::Failed] {
         let answer = NoAnswer {
-            issuer: ISSUER,
             to: app.first_address().unwrap(),
             answers: Some("_a1"),
             id: [1; 20],

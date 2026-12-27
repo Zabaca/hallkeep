@@ -35,7 +35,7 @@ Built 2026-12-27: `crates/saml`, with nothing that calls it yet. `samael` was lo
 |---|---|
 | Reading | `Asked::read` says which app claims to have sent a request; `Asked::of` holds it against that `App`, the address it came to and the time. While the person signs in, keep the id, the address, `RelayState`, `again` and `quietly`, and take the address through `App::address` afterwards, so that the app counts as it is by then |
 | **Sent again** | The crate has no memory. Each id is to be taken once for an app, and kept for twice `REQUEST_COUNTS_FOR` (ten minutes) |
-| Answering | `Answer::sign` and `NoAnswer::sign` take a `Registered`, so the address and the app always belong together. The ids are 160 random bits each. A `Posted` goes into no log |
+| Answering | `Answer::sign` and `NoAnswer::sign` take a `Registered`, so the address and the app always belong together. A `Signer` holds the login's id, its key and its certificate, so the sender and the key belong together too: open one only from rows of one organization, read in its own scope. The ids are 160 random bits each. A `Posted` goes into no log |
 | Keys | `NewKey::make` gives the private key as PKCS #8 bytes for the key ring, and the certificate to store as it is |
 
 **Decided here**
