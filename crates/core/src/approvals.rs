@@ -10,9 +10,9 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::{
-    Acting, AgentId, AppId, ApprovalId, ByName, Change, Event, GroupId, Holder, Key, KeyId, Listed,
-    Maker, Management, MembershipId, Mention, Named, OrganizationId, Page, PlanId, Ref, Role,
-    Rules, SessionRow, Sorted, Words, origin_of,
+    Acting, AgentId, AppId, ApprovalId, ByName, Change, EntryActor, Event, Gravest, GroupId,
+    Holder, Key, KeyId, Listed, Maker, Management, MembershipId, Mention, Named, OrganizationId,
+    Page, PlanId, Ref, Role, Rules, SessionRow, Sorted, Words, origin_of,
     saml::{decides_otherwise, field as saml},
 };
 
@@ -393,6 +393,10 @@ impl Event {
             Self::AppAdded { app: one } | Self::AppOfferAnswered { app: one, .. } => {
                 names.push(app(one));
             }
+            Self::ApprovalAsked { about, .. } => {
+                names.extend(about.member.iter().map(person));
+                names.extend(about.app.iter().map(app));
+            }
             _ => {}
         }
         names
@@ -459,7 +463,7 @@ impl Event {
     }
 
     /// Whether it says only that something was asked for or done, and changes nothing by itself.
-    fn only_says(&self) -> bool {
+    pub fn only_says(&self) -> bool {
         matches!(
             self,
             Self::PlanApplied { .. } | Self::ApprovalAsked { .. } | Self::ApprovalAnswered { .. }
@@ -662,10 +666,11 @@ pub struct Asked {
     /// The file that the plan was made of.
     #[serde(default)]
     pub file: Option<String>,
-    /// How many changes it is in all. Of a plan, only the risky ones are here.
+    /// How many changes it is in all. Of a plan, only some are here.
     #[serde(default)]
     pub all: usize,
-    /// What it does, in the words of the audit log. Of a plan, only what is risky.
+    /// What it does, in the words of the audit log. Of a plan, only what is risky and who gets a role, here
+    /// or in an app.
     pub events: Vec<Event>,
     /// What it does to the people of other organizations.
     pub elsewhere: Vec<Event>,
@@ -685,9 +690,36 @@ pub struct Asked {
     /// Of how many more it is not said, and they had other names.
     #[serde(default)]
     pub not_known: usize,
+    /// What comes after the @ in the address of somebody who gets a role or is invited, where nobody else
+    /// here has such an address.
+    #[serde(default)]
+    pub alone_at: Vec<String>,
+    /// Whom all of it is about, also what is not among `events`.
+    #[serde(default)]
+    pub about: BTreeSet<MembershipId>,
     /// The hash of all that it does. When it is another one by the time that someone says yes, they
     /// did not see what would happen.
     pub seen: String,
+}
+
+/// The people that a change does something to by name: their place here, a role of theirs, their address or a
+/// recovery, access that they lose or a group that they are taken out of. Whoever loses something with a crowd,
+/// as when an app is turned off, is not named.
+pub fn about(events: &[Event]) -> BTreeSet<MembershipId> {
+    let about = events.iter().filter_map(|event| match event {
+        Event::RoleGiven { to: who, .. }
+        | Event::RoleTaken { from: who, .. }
+        | Event::MembershipEnded { member: who, .. }
+        | Event::MemberChanged { member: who, .. }
+        | Event::RecoveryStarted { member: who }
+        | Event::GroupMemberRemoved { member: who, .. }
+        | Event::AccessTaken {
+            from: Holder::Person(who),
+            ..
+        } => Some(who.id),
+        _ => None,
+    });
+    about.collect()
 }
 
 impl Asked {
@@ -707,6 +739,8 @@ impl Asked {
             known: Vec::new(),
             unchanged: 0,
             not_known: 0,
+            alone_at: Vec::new(),
+            about: BTreeSet::new(),
             seen: String::new(),
             file: None,
             all: 0,
@@ -723,6 +757,62 @@ impl Asked {
             .filter(has)
             .or(who.filter(has))
             .or(stops.filter(has))
+    }
+
+    /// The gravest part of it, when one part is, and how many more things there are to tell.
+    pub fn gravest(&self) -> (Option<&Event>, usize) {
+        let mut risky = self.events.iter();
+        let gravest = self.risks.first();
+        let event = risky.find(|event| self.risk_of(event).as_ref() == gravest);
+        let Some(event) = event.filter(|_| gravest.is_some()) else {
+            return (None, 0);
+        };
+        let all = if self.plan.is_some() {
+            self.all
+        } else {
+            let risky = self.events.iter();
+            risky.filter(|event| self.risk_of(event).is_some()).count()
+        };
+        (Some(event), all.saturating_sub(1))
+    }
+
+    /// The same for the audit log.
+    pub fn asked_for(&self) -> Gravest {
+        let (event, more) = self.gravest();
+        let mut about = Gravest {
+            count: (self.risks.first() == Some(&Risk::TakesFromMany)).then_some(self.lose),
+            more: Some(more).filter(|more| *more > 0),
+            app: event.and_then(Event::about_app).cloned(),
+            ..Gravest::default()
+        };
+        match event {
+            Some(Event::RoleGiven { to: who, role } | Event::RoleTaken { from: who, role }) => {
+                about.member = Some(who.clone());
+                about.role = Some(*role);
+            }
+            Some(Event::MembershipEnded { member, .. } | Event::RecoveryStarted { member }) => {
+                about.member = Some(member.clone());
+            }
+            Some(Event::MemberChanged { member, changes }) => {
+                about.member = Some(member.clone());
+                let address = changes.iter().find(|change| change.field == "address");
+                about.address = address.map(|change| change.to.clone());
+            }
+            Some(Event::InvitationMade { address, role, .. }) => {
+                about.address = Some(address.clone());
+                about.role = Some(*role);
+            }
+            Some(Event::KeyMade { agent, .. }) => about.agent = Some(agent.clone()),
+            Some(Event::AppOfferAnswered { app, .. }) => about.app = Some(app.clone()),
+            _ => {}
+        }
+        about
+    }
+
+    /// The people that it is about: see [`about`]. None of
+    /// them answers it, neither with a yes nor with a no.
+    pub fn about(&self) -> BTreeSet<MembershipId> {
+        &self.about | &about(&self.events)
     }
 
     /// Whether it starts a recovery of this person, who is not the one to say who they are.
@@ -783,6 +873,29 @@ impl ApprovalState {
     }
 }
 
+/// Whether the person that an agent works for can allow what it asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MayAllow {
+    Yes,
+    /// Their role does not reach as far.
+    AboveOwnRole,
+    /// It is about them, so somebody else answers. If there is nobody else who can, they do.
+    AboutThemselves,
+    /// There is no such person.
+    Nobody,
+}
+
+impl MayAllow {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Yes => "yes",
+            Self::AboveOwnRole => "above_own_role",
+            Self::AboutThemselves => "about_themselves",
+            Self::Nobody => "nobody",
+        }
+    }
+}
+
 /// A change that an agent asked for and that a person has to allow.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Approval {
@@ -791,12 +904,68 @@ pub struct Approval {
     pub key: KeyId,
     /// The person that the key goes back to. None for one that was made at the machine.
     pub on_word_of: Option<Named<MembershipId>>,
+    /// Whether that person can allow it themselves.
+    pub may_allow: MayAllow,
+    /// Of whoever reads it.
+    pub can: CanAnswer,
     pub asked: Asked,
     pub state: ApprovalState,
     pub created_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
     pub answered_at: Option<OffsetDateTime>,
     pub answered_by: Option<Named<MembershipId>>,
+    /// Somebody whom it is about, when they ended the agent or its key while it waited. They may, and it is
+    /// told to whoever looks, or their own removal would be gone without a word.
+    pub stopped_by: Option<Named<MembershipId>>,
+    /// Of one that is outdated: what was asked for is so already. It is nobody's no.
+    pub done_already: bool,
+    /// Who did it meanwhile, as they were called then. None when the audit log does not say that one alone did.
+    pub done_by: Option<EntryActor>,
+}
+
+/// What whoever reads an approval can do about it, by the check that their yes goes through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CanAnswer {
+    Yes,
+    /// Once they have signed in again. They can say no as they are.
+    SignInAgain,
+    /// The agent works for them, and their role does not reach so far. They can only say no.
+    OnlyRefuse,
+    /// It is a recovery of theirs, and nobody else could answer it. Still they do not say who they are, and can
+    /// only say no.
+    OwnRecovery,
+    /// It cannot be shown here, so nobody can say yes to it.
+    Unreadable,
+    /// It is about them, so somebody else answers it.
+    IsAboutThem,
+    /// Their role does not reach that far, or they are an agent.
+    Look,
+    /// It is over.
+    Nothing,
+}
+
+impl CanAnswer {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Yes => "yes",
+            Self::SignInAgain => "sign_in_again",
+            Self::OnlyRefuse | Self::OwnRecovery | Self::Unreadable => "only_no",
+            Self::IsAboutThem => "about_you",
+            Self::Look | Self::Nothing => "no",
+        }
+    }
+}
+
+/// Why a change that waits is waited for no longer, without an answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Over {
+    /// It can no longer be done as it was asked for.
+    Changed,
+    /// Nothing of it is left to do.
+    DoneAlready,
+    /// Nothing of it is left to do if the audit log has all of it since it was asked for, and it is still so. Of a
+    /// file: if working it out again changes nothing. Otherwise it is as with [`Self::Changed`].
+    DoneIfSo,
 }
 
 /// Which of them to read.
@@ -971,11 +1140,12 @@ pub trait Approvals: Management {
         asked: &Asked,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
-    /// What it was made of has changed since, so a yes to it does nothing any more.
+    /// A yes to it does nothing any more.
     fn outdate(
         &self,
         by: &Acting,
         id: ApprovalId,
+        over: Over,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
     /// A person says no.
@@ -1040,8 +1210,12 @@ pub enum ApprovalFailure {
     NoLongerWaits(ApprovalState),
     /// It would do something else by now than what was shown.
     Changed(Box<Asked>),
+    /// All of it is so by now, so that a yes does nothing.
+    DoneAlready,
     /// The person signed in too long ago for this.
     SignInAgain,
+    /// It is about whoever would answer it, so somebody else does.
+    AboutThemselves,
     /// Whether agents need approval, and what is allowed, is for people.
     ForPeople,
     /// The key is good for named apps alone, and this is about something else.
@@ -1087,6 +1261,7 @@ mod tests {
             role,
             read_only,
             apps: None,
+            client_id: None,
         }
     }
 
@@ -1212,6 +1387,7 @@ mod tests {
         let agent = |role| Event::AgentAdded {
             agent: who(AgentId::new()),
             role,
+            client_id: None,
         };
         let answered = |accepted| Event::AppOfferAnswered {
             app: app(),
@@ -1649,6 +1825,7 @@ mod tests {
             Event::AgentAdded {
                 agent,
                 role: Role::Admin,
+                client_id: None,
             },
             new,
             Event::InvitationMade {

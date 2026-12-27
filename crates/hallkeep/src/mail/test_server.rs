@@ -52,6 +52,8 @@ pub struct Answers {
     pub takes: Duration,
     /// Nothing is said when it is empty.
     pub bye: &'static str,
+    /// How many connections it takes. It turns away whoever comes while so many are open.
+    pub at_once: usize,
 }
 
 impl Default for Answers {
@@ -66,6 +68,7 @@ impl Default for Answers {
             letter: "250 taken",
             takes: Duration::ZERO,
             bye: "221 bye",
+            at_once: usize::MAX,
         }
     }
 }
@@ -89,6 +92,7 @@ struct Seen {
     connections: AtomicUsize,
     open: AtomicUsize,
     most_open: AtomicUsize,
+    turned_away: AtomicUsize,
     logins: AtomicUsize,
     resumed: AtomicUsize,
 }
@@ -97,10 +101,16 @@ struct Seen {
 struct Open(Arc<Seen>);
 
 impl Open {
-    fn one_more(seen: &Arc<Seen>) -> Self {
+    /// None when so many are open already.
+    fn one_more(seen: &Arc<Seen>, at_once: usize) -> Option<Self> {
         let open = seen.open.fetch_add(1, Ordering::SeqCst) + 1;
+        let one = Self(seen.clone());
+        if open > at_once {
+            seen.turned_away.fetch_add(1, Ordering::SeqCst);
+            return None;
+        }
         seen.most_open.fetch_max(open, Ordering::SeqCst);
-        Self(seen.clone())
+        Some(one)
     }
 }
 
@@ -149,7 +159,11 @@ impl TestServer {
                 let (seen, acceptor) = (all.clone(), acceptor.clone());
                 let answers = *now.lock().unwrap();
                 tokio::spawn(async move {
-                    let _open = Open::one_more(&seen);
+                    let Some(_open) = Open::one_more(&seen, answers.at_once) else {
+                        let mut stream = BufReader::new(stream);
+                        say(&mut stream, "421 4.7.0 Error: too many connections").await;
+                        return;
+                    };
                     let all = seen.clone();
                     let mut talk = Talk::new(seen, answers);
                     match (security, acceptor) {
@@ -206,6 +220,10 @@ impl TestServer {
     /// The most connections that it ever had at once.
     pub fn most_open(&self) -> usize {
         self.seen.most_open.load(Ordering::SeqCst)
+    }
+
+    pub fn turned_away(&self) -> usize {
+        self.seen.turned_away.load(Ordering::SeqCst)
     }
 
     /// How many times TLS was begun with what was kept of an earlier connection.

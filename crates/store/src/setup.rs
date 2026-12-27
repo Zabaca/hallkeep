@@ -1362,6 +1362,45 @@ mod tests {
         before.run(&mut connection).await.unwrap();
     }
 
+    /// Nobody noted whether they had said that an address is theirs. Whoever joined with it had.
+    #[tokio::test]
+    async fn an_address_that_was_changed_before_is_asked_about_once() {
+        let login = TestLogin::create("").await;
+        let database = TestDatabase::create_for(&login).await;
+        let url = database.url_as(&login);
+        migrate_before(42, &url).await;
+        let mut rows = "SET search_path = hallkeep;
+            INSERT INTO organizations (id, name, title) VALUES (md5('org')::uuid, 'org', 'Org');"
+            .to_owned();
+        for (name, changed_at, back_since) in [
+            ("joined", "NULL", "NULL"),
+            ("changed", "now()", "NULL"),
+            ("back", "now()", "now()"),
+            ("changed since", "now()", "now() - interval '1 day'"),
+        ] {
+            rows += &format!(
+                "INSERT INTO people (id, name) VALUES (md5('{name}')::uuid, '{name}');
+                INSERT INTO memberships
+                    (id, organization_id, person_id, name, address, changed_at, back_since)
+                VALUES (gen_random_uuid(), md5('org')::uuid, md5('{name}')::uuid, '{name}',
+                    'sam@example.com', {changed_at}, {back_since});"
+            );
+        }
+        superuser(&database, rows).await;
+        open(&url).await.unwrap();
+        let said =
+            "SELECT string_agg(name, ', ' ORDER BY name) FROM memberships WHERE address_said";
+        assert_eq!(database.value(said).await, "back, joined");
+        // From now on, nothing is told of one that is made without a thought of it.
+        let more = "SET search_path = hallkeep;
+            INSERT INTO people (id, name) VALUES (md5('new')::uuid, 'new');
+            INSERT INTO memberships (id, organization_id, person_id, name, address)
+            VALUES (gen_random_uuid(), md5('org')::uuid, md5('new')::uuid, 'new', 'new@example.com')";
+        superuser(&database, more.to_owned()).await;
+        assert_eq!(database.value(said).await, "back, joined");
+        assert_eq!(forced(&database).await.len(), walled(&database).await);
+    }
+
     /// One organization's mistake from before it was refused holds nobody up.
     #[tokio::test]
     async fn rules_from_before_that_nobody_can_meet_do_not_keep_hallkeep_from_starting() {
@@ -1386,6 +1425,41 @@ mod tests {
         database
             .run("UPDATE organizations SET rules = '{}' WHERE name <> 'd'")
             .await;
+    }
+
+    /// Names from before they were kept as they are read are found like new ones, whoever writes one next.
+    #[tokio::test]
+    async fn names_from_before_are_kept_as_they_are_read() {
+        let login = TestLogin::create("").await;
+        let database = TestDatabase::create_for(&login).await;
+        let url = database.url_as(&login);
+        migrate_before(39, &url).await;
+        let organization = uuid::Uuid::now_v7();
+        let mut rows = format!(
+            "SET search_path = hallkeep;
+            INSERT INTO organizations (id, name, title) VALUES ('{organization}', 'org', 'Org');"
+        );
+        for name in [
+            "Eva Lind",
+            "\u{415}va  Lind",
+            "\u{c9}va\u{200b} Lind",
+            "Robin Vega",
+        ] {
+            let id = uuid::Uuid::now_v7();
+            rows += &format!(
+                "INSERT INTO people (id, name) VALUES ('{id}', '{name}');
+                INSERT INTO memberships (id, organization_id, person_id, name, address)
+                    VALUES ('{id}', '{organization}', '{id}', '{name}', '{id}@example.com');"
+            );
+        }
+        superuser(&database, rows).await;
+        assert!(open(&url).await.is_ok());
+        let named =
+            format!("SELECT count(*) FROM memberships WHERE name_here = '{organization} eva lind'");
+        assert_eq!(database.value(named.clone()).await, "3");
+        let renamed = "UPDATE memberships SET name = 'EVA LIND' WHERE name = 'Robin Vega'";
+        superuser(&database, format!("SET search_path = hallkeep; {renamed}")).await;
+        assert_eq!(database.value(named).await, "4");
     }
 
     /// Whoever had come back before this was written down counts as somebody who did, since a while ago.

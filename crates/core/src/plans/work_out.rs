@@ -70,6 +70,7 @@ pub fn work_out(
         tells: Tells::default(),
         made: Vec::new(),
         marks: BTreeSet::new(),
+        kept: Vec::new(),
         named: BTreeSet::new(),
         seen: BTreeMap::new(),
         looked: BTreeSet::new(),
@@ -139,6 +140,8 @@ struct Work<'a> {
     steps: Vec<Step>,
     tells: Tells,
     made: Vec<AppMade>,
+    /// What a change for once names and a file sets, by its place.
+    kept: Vec<(String, Spot, String)>,
     marks: BTreeSet<Mark>,
     named: BTreeSet<MembershipId>,
     seen: BTreeMap<String, String>,
@@ -280,6 +283,12 @@ impl Work<'_> {
 
     /// Takes something for this file. Refused when another has it.
     fn mark(&mut self, mark: Mark, spot: Spot, at: &str) {
+        if self.wanted.once {
+            if let Some(file) = self.was.marks.get(&mark) {
+                self.kept.push((at.to_owned(), spot, file.clone()));
+            }
+            return;
+        }
         match self.was.marks.get(&mark) {
             Some(file) if !self.is_ours(file) => {
                 let file = file.clone();
@@ -297,7 +306,8 @@ impl Work<'_> {
 
     /// Whether what this file sets is what the plan is about: its own, or that of the one it follows.
     fn is_ours(&self, file: &str) -> bool {
-        file == self.wanted.file || self.wanted.takes_over.as_deref() == Some(file)
+        !self.wanted.once
+            && (file == self.wanted.file || self.wanted.takes_over.as_deref() == Some(file))
     }
 
     /// Notes something that the plan rests on, as it is.
@@ -1859,7 +1869,19 @@ impl Work<'_> {
         }
     }
 
+    /// What a file sets can be named in a change for once, as long as it stays as it is.
+    fn leave_to_files(&mut self) {
+        for (at, spot, file) in std::mem::take(&mut self.kept) {
+            let within = format!("{at}.");
+            let mut entries = self.tells.changes.iter();
+            if entries.any(|entry| entry.at == at || entry.at.starts_with(&within)) {
+                self.fault(spot, &at, Misfit::KeptByFile(file));
+            }
+        }
+    }
+
     fn done(mut self) -> Result<Planned, PlanFailure> {
+        self.leave_to_files();
         if self.effort.is_over() {
             return Err(PlanFailure::TooMuch);
         }

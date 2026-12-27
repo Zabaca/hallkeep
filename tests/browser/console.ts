@@ -34,8 +34,8 @@ export async function addPeople(
   const db = hallkeep.database;
   await db`INSERT INTO people (id, name)
     SELECT * FROM unnest(${rows.map((one) => one.person)}::uuid[], ${rows.map((one) => one.name)}::text[])`;
-  await db`INSERT INTO memberships (id, organization_id, person_id, name, address)
-    SELECT one.id, o.id, one.person, one.name, one.address FROM organizations o, unnest(
+  await db`INSERT INTO memberships (id, organization_id, person_id, name, address, address_said)
+    SELECT one.id, o.id, one.person, one.name, one.address, true FROM organizations o, unnest(
       ${rows.map((one) => one.id)}::uuid[], ${rows.map((one) => one.person)}::uuid[],
       ${rows.map((one) => one.name)}::text[], ${rows.map((one) => one.address)}::text[]
     ) AS one (id, person, name, address)`;

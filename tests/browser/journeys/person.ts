@@ -101,10 +101,13 @@ export class Person {
   }
 
   async type(field: Locator, text: string) {
-    if (this.hand !== "keyboard") return field.fill(text);
-    await this.reach(field);
-    await this.page.keyboard.type(text);
-    write(`  types ${text}`);
+    if (this.hand === "keyboard") {
+      await this.reach(field);
+      await this.page.keyboard.type(text);
+      write(`  types ${text}`);
+    } else await field.fill(text);
+    // Said here, and not by what is pressed later, when a field did not take what was typed.
+    await expect(field).toHaveValue(text);
   }
 
   /** One of the entries under the one line, which keeps the keyboard where one types. */

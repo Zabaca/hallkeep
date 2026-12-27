@@ -91,4 +91,12 @@ pub trait Waiting: Storage {
         browser: [u8; 32],
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Option<PendingRequest>, Self::Error>> + Send;
+
+    /// Takes a request out, so that of any number of answers one is given. Whether this is the one.
+    fn take_request(
+        &self,
+        id: RequestId,
+        browser: [u8; 32],
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
 }

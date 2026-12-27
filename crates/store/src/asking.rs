@@ -14,7 +14,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::Store;
-use crate::called::{Called, as_they_joined, name_in};
+use crate::called::{Called, name_in};
 use crate::error::{Error, Result};
 use crate::manage::{listed, mention, missing, rows_of};
 use crate::scope::{AsPerson, InOrganization, System, Tx};
@@ -319,17 +319,16 @@ impl PassesOn for Store {
 
 /// $1 is the organization, and $2 is now. Whether one is over is asked in a way for which there is no index:
 /// with old counts, Postgres would go through all of everybody's that are not, to find a few by both. For the
-/// same reason each of those who ask is looked up by itself.
+/// same reason each of those who ask is looked up by itself, and whoever has the same name by that alone: the
+/// organization is in `name_here`.
 macro_rules! select_requests {
     ($rest:literal) => {
         concat!(
             "SELECT r.id, r.why, r.created_at, r.expires_at, r.person_id,
                 m.id AS membership_id, m.name::text AS membership_name, m.address::text,
-                ",
-            as_they_joined!(),
-            " AS address_is_as_they_joined,
-                EXISTS (SELECT FROM memberships o WHERE o.organization_id = $1
-                    AND o.name_key = m.name_key AND o.id <> m.id AND o.ended_at IS NULL)
+                m.address_said,
+                EXISTS (SELECT FROM memberships o
+                    WHERE o.name_here = m.name_here AND o.id <> m.id AND o.ended_at IS NULL)
                     AS name_is_shared,
                 p.id AS app_id, p.name::text AS app_name, p.title::text AS app_title
             FROM access_requests r
@@ -346,8 +345,8 @@ macro_rules! select_requests {
 struct Found {
     request: AccessRequest,
     person: PersonId,
-    /// Whether the address is the one that they joined with.
-    is_as_they_joined: bool,
+    /// Whether they have said here that the address is theirs.
+    address_is_said: bool,
 }
 
 fn read(row: &PgRow) -> Result<Found> {
@@ -369,7 +368,7 @@ fn read(row: &PgRow) -> Result<Found> {
     Ok(Found {
         request,
         person: PersonId::from_uuid(row.try_get("person_id")?),
-        is_as_they_joined: row.try_get("address_is_as_they_joined")?,
+        address_is_said: row.try_get("address_said")?,
     })
 }
 
@@ -380,9 +379,9 @@ fn the_one(requests: Vec<AccessRequest>) -> Result<AccessRequest> {
 
 impl Tx<InOrganization> {
     /// Looks who of them has shown that their address is theirs, which the organization cannot see: all at
-    /// once, and only of an address that they joined with.
+    /// once, and only of an address that they have said here to be theirs.
     async fn with_verified(self, found: Vec<Found>) -> Result<(Self, Vec<AccessRequest>)> {
-        let to_look_up = || found.iter().filter(|one| one.is_as_they_joined);
+        let to_look_up = || found.iter().filter(|one| one.address_is_said);
         if to_look_up().next().is_none() {
             let requests = found.into_iter().map(|one| one.request).collect();
             return Ok((self, requests));
@@ -406,7 +405,7 @@ impl Tx<InOrganization> {
         let tx = finding.in_organization(here).await?;
         let requests = found.into_iter().map(|mut one| {
             one.request.person.address_is_verified =
-                one.is_as_they_joined && verified.contains(&one.person.as_uuid());
+                one.address_is_said && verified.contains(&one.person.as_uuid());
             one.request
         });
         Ok((tx, requests.collect()))
@@ -561,13 +560,17 @@ impl Tx<InOrganization> {
         .bind(admin.id.as_uuid())
         .fetch_one(self.connection())
         .await?;
-        let person: Uuid = sqlx::query_scalar(
-            "SELECT person_id FROM memberships WHERE organization_id = $1 AND id = $2",
+        let (person, is_said): (Uuid, bool) = sqlx::query_as(
+            "SELECT person_id, address_said FROM memberships WHERE organization_id = $1 AND id = $2",
         )
         .bind(self.organization())
         .bind(admin.id.as_uuid())
         .fetch_one(self.connection())
         .await?;
+        // The organization can have a mail server of its own, and would read there who gets a letter.
+        if !is_said {
+            return Ok((self, None));
+        }
         let is_theirs = sqlx::query_scalar(IS_THEIRS)
             .bind(person)
             .bind(admin.address.clone());
@@ -914,12 +917,12 @@ mod tests {
             let is = one.person;
             (is.address, is.address_is_verified, is.name_is_shared)
         };
-        let joined = format!(
-            "UPDATE memberships SET address = name || '-a@example.com'
-            WHERE organization_id = '{}' AND name IN ('admin', 'member')",
-            a.organization
-        );
-        database.run(joined).await;
+        for (who, address) in [
+            (&a.admin, "admin-a@example.com"),
+            (&a.member, "member-a@example.com"),
+        ] {
+            fixture.joined_with(who.membership, address).await;
+        }
         let own = "member-a@example.com".to_owned();
         assert_eq!(is().await, (own.clone(), true, false));
         let not_shown = "UPDATE person_emails SET verified_at = NULL WHERE person_id =";
@@ -930,26 +933,20 @@ mod tests {
         let other = format!(
             "INSERT INTO person_emails (id, person_id, address, verified_at)
                 VALUES (gen_random_uuid(), '{person}', 'elsewhere@example.com', now());
-            UPDATE memberships SET address = 'elsewhere@example.com', changed_at = now() {member}"
+            UPDATE memberships SET address = 'elsewhere@example.com' {member}"
         );
         database.run(other).await;
         let elsewhere = "elsewhere@example.com".to_owned();
         assert_eq!(is().await, (elsewhere.clone(), false, false));
-        // Whoever comes back joins with the one that the invitation was for, and it can be changed again.
-        let back =
-            format!("UPDATE memberships SET back_since = now(), changed_at = now() {member}");
-        database.run(back).await;
-        assert_eq!(is().await, (elsewhere.clone(), true, false));
-        let later = "changed_at = back_since + interval '1 microsecond'";
-        database
-            .run(format!("UPDATE memberships SET {later} {member}"))
-            .await;
-        assert_eq!(is().await, (elsewhere, false, false));
+        // They come back with it, or say that it is theirs. A new name takes nothing from that.
+        fixture.joined_with(a.member.membership, &elsewhere).await;
+        let renamed = format!("UPDATE memberships SET name = 'Kim', changed_at = now() {member}");
+        database.run(renamed).await;
+        assert_eq!(is().await, (elsewhere, true, false));
         // Another person's address is not theirs, however often that one has shown it.
-        let taken = format!(
-            "UPDATE memberships SET address = 'admin-a@example.com', changed_at = NULL {member}"
-        );
-        database.run(taken).await;
+        fixture
+            .joined_with(a.member.membership, "admin-a@example.com")
+            .await;
         assert!(!is().await.1);
 
         let (admin, ended) = (a.admin.membership.as_uuid(), a.ended.membership.as_uuid());
@@ -962,8 +959,13 @@ mod tests {
         let there = fixture.b.member.membership.as_uuid();
         database.run(named(there, "Zo\u{eb} Park")).await;
         assert!(!is().await.2);
-        database.run(named(admin, "zoe park")).await;
-        assert!(is().await.2);
+        // The last has a Cyrillic letter, a space without width and two spaces.
+        for reads_the_same in ["zoe park", "Z\u{43e}\u{eb}\u{200b}  Park"] {
+            database.run(named(admin, "Robin Vega")).await;
+            assert!(!is().await.2);
+            database.run(named(admin, reads_the_same)).await;
+            assert!(is().await.2, "{reads_the_same:?}");
+        }
     }
 
     /// A name from before there was a rule for them is read without what nobody sees.
@@ -1754,7 +1756,7 @@ mod tests {
                 assert_eq!(answers(&by, of(&a.member), answer).await, refused, "{name}");
             }
         }
-        // Their own, also with a key that they made.
+        // Their own, also with a key that they made, and though nobody else here could answer it now.
         let admin = inside(store, a, &a.admin).await;
         let (key, _) = key_by(store, &admin, "own", [7; 32]).await;
         let own: Error = AskingFailure::Own.into();
@@ -1774,6 +1776,12 @@ mod tests {
                 seen: to_ask.asked.seen.clone(),
             })
         };
+        // Their yes would count for what is about them while nobody else can answer, and not for this.
+        for answer in [&YES, &no("")] {
+            let store = allowed_by(&admin);
+            let done = store.answer_access_request(&agent, of(&a.admin), answer, now());
+            assert_eq!(done.await.map(drop), Err(own.clone()));
+        }
         database.run(role(&a.shared, Role::Admin)).await;
         let other = inside(store, a, &a.shared).await;
         for answer in [&YES, &no("Not now.")] {
@@ -2097,8 +2105,8 @@ mod tests {
                 INSERT INTO people (id, name) SELECT id, 'Kim ' || n FROM one;
                 INSERT INTO person_emails (id, person_id, address, verified_at)
                     SELECT uuidv7(), id, 'kim' || n || '@example.com', now() FROM one;
-                INSERT INTO memberships (id, organization_id, person_id, name, address)
-                    SELECT id, '{own}', id, 'Kim ' || n / 2, 'kim' || n || '@example.com' FROM one;
+                INSERT INTO memberships (id, organization_id, person_id, name, address, address_said)
+                    SELECT id, '{own}', id, 'Kim ' || n / 2, 'kim' || n || '@example.com', true FROM one;
                 INSERT INTO access_requests (id, organization_id, app_id, membership_id, person_id,
                     created_at, expires_at)
                 SELECT uuidv7(), '{own}', '{app}', id, id, now(), now() + interval '30 days'
@@ -2214,7 +2222,9 @@ mod tests {
         let shown = |address: &str| {
             format!("UPDATE memberships SET address = '{address}' WHERE name = 'admin'")
         };
-        database.run(shown("admin-a@example.com")).await;
+        fixture
+            .joined_with(a.admin.membership, "admin-a@example.com")
+            .await;
         let tell = async |who: &Member| {
             let told = store.who_waits(a.organization, who.membership, now());
             told.await.unwrap()
@@ -2231,7 +2241,13 @@ mod tests {
         // An address that somebody typed for them may be a stranger's.
         database.run(shown("typed@example.com")).await;
         assert_eq!(tell(&a.admin).await, None);
+        // And one that they have shown gets a letter only once they say so here: the organization can have a mail
+        // server of its own, and would read there which address is theirs.
         database.run(shown("admin-a@example.com")).await;
+        assert_eq!(tell(&a.admin).await, None);
+        fixture
+            .joined_with(a.admin.membership, "admin-a@example.com")
+            .await;
         assert_eq!(tell(&a.admin).await.unwrap().waiting, 1);
         // One who can open nothing here hears nothing of it either.
         for (at, told) in [("now()", None), ("NULL", Some(1))] {
