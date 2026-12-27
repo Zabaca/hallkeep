@@ -71,6 +71,8 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Whoever is signed in and signs in again in the same browser with a password keeps the old line under "How you sign in" ("Signed in with a passkey on ...") | The password is added to the session that is there. With a passkey the line is new | PR 95 |
 | Turning off the address in the ID token does not reach an app that somebody is signed in to until that sign-in ends | It is said at the setting. The same holds for groups | PR 104 |
 | The first page and the page to sign in take longer than in step with the number of somebody's organizations: 1,000 in 91 ms, 5,000 in 786 ms, and of 50 loads at once by such a person 40 are told to come back | Only for somebody in thousands. `judge_inside_each` copies the whole session for each organization, which is probably why (not measured apart) | PR 106 |
+| A name with a Greek capital Nu or Upsilon in place of N or Y is not taken for the same name | Two letters more in the table of `plain-addresses` | PR 41 |
+| Whether a name on a page is one of a kind is read through all names: about 0.3 s for 100,000 people | A column with the name as it reads, and an index | PR 41 |
 | **Tests** | | |
 | The test that a request and its answer are read by one clock catches its mutant in only 2 of 20 runs | Hold the clock, or drop the test and say so | PR 83, hk-r12-1 |
 | `whoever_comes_back_begins_with_nothing...` finds two clocks put back in only 2 of 20 runs, since both often fall in the same microsecond (83) | Low: a failure would only hide an address that was shown | Have the test set the two times apart by hand |
