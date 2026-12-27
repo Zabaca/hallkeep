@@ -262,6 +262,11 @@ impl Answer {
     pub async fn is_due(&self) {
         sleep_until(self.at).await;
     }
+
+    /// Until when a hash from elsewhere is waited for.
+    fn has_to_know_by(&self) -> Instant {
+        self.at - TO_WRITE
+    }
 }
 
 impl Hashing {
@@ -343,7 +348,7 @@ impl<S: Storage> App<S> {
         };
         // Apart, so that it goes on when the answer is given.
         let looking = tokio::spawn(self.clone().look_elsewhere(who, password, person, hash));
-        match timeout_at(answer.at - TO_WRITE, looking).await {
+        match timeout_at(answer.has_to_know_by(), looking).await {
             Ok(looked) => Ok((looked.map_err(Problem::failed)?, answer)),
             Err(_) => {
                 tracing::warn!(
@@ -551,6 +556,14 @@ mod tests {
         assert_eq!(places.0.lock().working, 0);
         places.work(known(), LONG, || ()).await.unwrap();
         assert_eq!(places.0.lock().persons.len(), 1);
+        // Whoever comes meanwhile does not make them forgotten who are being seen to.
+        let first = places.alone(me).await;
+        let other = places.alone(known()).await;
+        assert!(first.is_some() && other.is_some());
+        let again = timeout(Duration::from_millis(50), places.alone(me)).await;
+        assert!(again.is_err());
+        drop(first);
+        assert!(places.alone(me).await.is_some());
     }
 
     /// Refusal R13: nothing of what was looked at is in it, since it is set before.
@@ -570,6 +583,10 @@ mod tests {
             assert_eq!(due(from(1), ms(0)), (LATEST, true));
         }
         assert_eq!(due(from(1), ms(100)), (LATEST + ms(100), true));
+        // There is time left to write down who was refused.
+        let answer = hashing.answer(None, now);
+        assert_eq!(answer.at - answer.has_to_know_by(), TO_WRITE);
+        hashing.was_right(None);
         // Nobody elsewhere waits for that.
         assert_eq!(due(from(2), ms(0)), (ms(2000), false));
         assert_eq!(due(None, ms(0)), (ms(2000), false));
@@ -583,7 +600,7 @@ mod tests {
             let from = CameFrom(IpAddr::V4(Ipv4Addr::from(n)));
             hashing.answer(Some(from), now + LONG);
         }
-        hashing.answer(from(3), now + 2 * LONG);
+        hashing.answer(from(3), now + LONG + ms(2000));
         assert_eq!(hashing.answers().len(), 1);
     }
 

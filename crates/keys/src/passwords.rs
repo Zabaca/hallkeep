@@ -376,7 +376,9 @@ mod tests {
             "twelve chars",
             "\u{1f511}\u{1f98a}\u{1f332}\u{1f3d4}\u{1f511}\u{1f98a}\u{1f332}\u{1f3d4}\u{1f30a}\u{1f98a}\u{1f332}\u{1f3d4}",
             "Robin likes their old bicycle",
-            &"long ".repeat(LONGEST / 5),
+            &format!("{}!", "long ".repeat(LONGEST / 5)),
+            // Six characters beside their name.
+            "RobinVega7qwzkm",
         ] {
             assert_eq!(fit(good), Ok(()), "{good}");
         }
@@ -392,6 +394,7 @@ mod tests {
             ("123456789012", Unfit::Common),
             ("robin@example.com", Unfit::AboutThem),
             ("RobinVega2027", Unfit::AboutThem),
+            ("RobinVega7qwzk", Unfit::AboutThem),
             ("Northwind2027!", Unfit::AboutThem),
         ] {
             assert_eq!(fit(short), Err(why), "{short}");

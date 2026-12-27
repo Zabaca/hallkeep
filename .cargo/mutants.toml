@@ -24,6 +24,8 @@ exclude_re = [
     # goes for what was made of them.
     'replace purge -> Result<u64> with Ok\(1\)',
     'replace Tx<InOrganization>::forget_departures -> Result<u64> with Ok\(1\)',
+    # The library's default is what this names, so that a new version of it changes nothing here.
+    'replace argon2 -> Argon2.* with Default::default\(\)',
 ]
 
 # `core` and the ways in may not use the store, so much of what tests them is in other crates.

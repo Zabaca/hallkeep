@@ -72,7 +72,13 @@ async function openWhole(address: string, page: Page) {
  * signing out is. */
 export async function setUpAt(link: string, page: Page) {
   await openWhole(link, page);
-  await page.getByLabel("Your organization's name").fill("Northwind Dental");
+  const organization = page.getByLabel("Your organization's name");
+  // The page is made whole on the server: what is not in it now does not come.
+  if ((await organization.count()) === 0) {
+    const says = await page.locator("body").innerText();
+    throw new Error(`no setup form at ${new URL(link).origin}; the page says:\n${says}`);
+  }
+  await organization.fill("Northwind Dental");
   await page.getByLabel("Your name").fill("Robin Vega");
   await page.getByLabel("Your email address").fill("robin@example.com");
   await page.getByRole("button", { name: "Make your passkey" }).click();

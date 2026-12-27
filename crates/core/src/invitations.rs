@@ -697,6 +697,33 @@ mod tests {
         assert_eq!(asked(&apart, &both), "");
     }
 
+    /// The page of somebody new says by this what they are asked for later.
+    #[test]
+    fn an_invitation_says_how_people_get_in_there() {
+        use Method::*;
+        for method in [Passkey, Password, EmailCode, OutsideLogin] {
+            for by_mail in [true, false] {
+                let invited = Invited {
+                    organization: OrganizationId::new(),
+                    to: "Northwind Dental".to_owned(),
+                    address: "work@example.com".to_owned(),
+                    name: None,
+                    is_known: false,
+                    has_left: false,
+                    was_here: false,
+                    by_mail,
+                    takes: BTreeSet::from([method]),
+                    expires_at: DAY,
+                };
+                let is = |one| method == one;
+                assert_eq!(invited.takes_passkey(), is(Passkey));
+                assert_eq!(invited.wants_password(), is(Password));
+                assert_eq!(invited.takes_password(), is(Password) && by_mail);
+                assert_eq!(invited.wants_code(), is(EmailCode));
+            }
+        }
+    }
+
     /// Whoever is left with nothing makes a passkey, by whatever they do not say is theirs.
     #[test]
     fn a_passkey_is_asked_for_where_nothing_else_is_left() {
@@ -763,6 +790,33 @@ mod tests {
             ..joins.clone()
         };
         assert!(!theirs.needs_passkey(&but(&[first, &address])));
+        // Where no mail is sent a code is no way in that is left, and no address is one either.
+        let codes = rules(&[Method::Passkey, Method::EmailCode], false);
+        for (sends_mail, is_theirs, needs) in [
+            (true, true, false),
+            (false, true, true),
+            (true, false, true),
+        ] {
+            let there = ToJoin {
+                is_theirs,
+                has: Has {
+                    gets_codes: sends_mail,
+                    ..joins.has
+                },
+                rules: codes.clone(),
+                belongs_to: vec![RulesRow {
+                    organization: OrganizationId::new(),
+                    rules: codes.clone(),
+                }],
+                ..joins.clone()
+            };
+            let lost = but(&[first, &password, &address]);
+            assert_eq!(
+                there.needs_passkey(&lost),
+                needs,
+                "{sends_mail} {is_theirs}"
+            );
+        }
         // One that they join, which asks for more than what is left.
         let strict = ToJoin {
             rules: rules(&[Method::Passkey, Method::Password], true),

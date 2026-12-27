@@ -4,9 +4,10 @@
 use std::collections::HashMap;
 
 use hallkeep_core::{
-    AppId, AppSessionId, AppSignIn, CameAs, CameFrom, ClaimsAsked, CodeIssued, CodeOf, CodeRow,
-    CodeTaken, ConnectedApp, Connections, EndedBy, Event, Granted, KnownSignIn, Mention, NewCode,
-    OrganizationId, PersonId, Profile, RequestId, SessionId, back_address, is_back_address,
+    AgainstTheApp, AppId, AppSessionId, AppSignIn, AskedAt, CameAs, CameFrom, ClaimsAsked,
+    CodeIssued, CodeOf, CodeRow, CodeTaken, ConnectedApp, Connections, EndedBy, Event, Granted,
+    KnownSignIn, Mention, NewCode, OrganizationId, PersonId, Profile, RequestId, SessionId,
+    back_address, is_back_address,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -50,6 +51,10 @@ impl Store {
     async fn origins(self, origins: Vec<String>) -> Result<HashMap<String, ()>> {
         let origins = &origins;
         self.system(System::FindApp, |mut tx| async move {
+            // Where Postgres last counted few apps, it would go through all of them for each connection.
+            sqlx::query("SELECT set_config('enable_nestloop', 'off', true)")
+                .execute(tx.connection())
+                .await?;
             // An origin is all before the path, so each address is held against all of them at once.
             let found: Vec<String> = sqlx::query_scalar(
                 "SELECT DISTINCT origin FROM oidc_connections c
@@ -239,11 +244,14 @@ impl Connections for Store {
             let row = sqlx::query(
                 "SELECT c.person_id, c.organization_id, c.app_id, c.app_session_id, s.sid,
                     c.redirect_address, c.code_challenge, c.nonce, c.scopes, c.id_token_claims,
-                    c.userinfo_claims
+                    c.userinfo_claims, EXISTS (SELECT FROM apps_that_worked w
+                        WHERE w.organization_id = $2 AND w.app_id = c.app_id
+                            AND w.went_wrong_at IS NULL) AS is_app_known_to_work
                 FROM auth_codes c JOIN app_sessions s ON s.id = c.app_session_id
                 WHERE c.hash = $1",
             )
             .bind(hash.as_slice())
+            .bind(owner.as_uuid())
             .fetch_optional(tx.connection())
             .await?;
             // Without a code there is no person either, and none has the id zero.
@@ -277,6 +285,28 @@ impl Connections for Store {
         let taken = taken.await;
         turn.done();
         taken
+    }
+
+    async fn app_worked(
+        &self,
+        app: AppId,
+        owner: OrganizationId,
+        at: OffsetDateTime,
+    ) -> Result<()> {
+        self.in_organization(owner, |mut tx| async move {
+            sqlx::query(
+                "INSERT INTO apps_that_worked AS w (organization_id, app_id) VALUES ($1, $2)
+                ON CONFLICT (organization_id, app_id) DO UPDATE SET went_wrong_at = NULL
+                    WHERE w.went_wrong_at < $3",
+            )
+            .bind(owner.as_uuid())
+            .bind(app.as_uuid())
+            .bind(at)
+            .execute(tx.connection())
+            .await?;
+            Ok((tx, ()))
+        })
+        .await
     }
 
     async fn code_of(&self, app: AppId, hash: [u8; 32]) -> Result<Option<CodeOf>> {
@@ -388,6 +418,9 @@ impl Connections for Store {
                 None => None,
             };
             tx.record_for(member, reference, event).await?;
+            if let Some(app) = failed_with_a_code(event) {
+                tx.app_failed(app).await?;
+            }
             if let Some((person, through)) = elsewhere {
                 tx = tx.in_organization(through).await?;
                 let member = tx.membership_of(person).await?;
@@ -398,6 +431,47 @@ impl Connections for Store {
         .await
     }
 }
+
+/// The app that came with the code of a sign-in and gets nobody in like that.
+fn failed_with_a_code(event: &Event) -> Option<AppId> {
+    match event {
+        Event::AppRequestRefused {
+            app: Some(app),
+            why,
+            sign_in: Some(_),
+            asked_at: Some(AskedAt::Token),
+            ..
+        } if why.against_the_app() == AgainstTheApp::AtOnce => Some(app.id),
+        _ => None,
+    }
+}
+
+impl Tx<InOrganization> {
+    /// Only the first time since it last worked, or since it was set in another way. An app that nobody
+    /// ever got into has no row, and needs none.
+    async fn app_failed(&mut self, app: AppId) -> Result<()> {
+        let sql = format!(
+            "UPDATE apps_that_worked w SET went_wrong_at = now()
+            WHERE w.organization_id = $1 AND w.app_id = $2 AND (w.went_wrong_at IS NULL
+                OR w.went_wrong_at <= (SELECT {SET_AT} FROM apps a WHERE a.id = w.app_id))"
+        );
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(self.organization())
+            .bind(app.as_uuid())
+            .execute(self.connection())
+            .await?;
+        Ok(())
+    }
+}
+
+/// When something that signing in to an app `a` rests on was last set in another way: whether it is turned
+/// on, how it is connected, its front check, and to whom it is open.
+pub(crate) const SET_AT: &str = "greatest(a.set_at,
+    (SELECT set_at FROM oidc_connections
+        WHERE organization_id = a.organization_id AND app_id = a.id),
+    (SELECT set_at FROM front_checks
+        WHERE organization_id = a.organization_id AND app_id = a.id),
+    (SELECT max(created_at) FROM app_organizations WHERE app_id = a.id))";
 
 /// What another organization than the app's own may read of a request that was wrong.
 fn without_what_is_the_apps(event: &Event) -> Event {
@@ -447,6 +521,7 @@ fn code_row(row: &PgRow, sign_in: AppSignIn) -> Result<CodeRow, sqlx::Error> {
         redirect_address: row.try_get("redirect_address")?,
         code_challenge: row.try_get("code_challenge")?,
         nonce: row.try_get("nonce")?,
+        is_app_known_to_work: row.try_get("is_app_known_to_work")?,
     })
 }
 
@@ -504,6 +579,11 @@ impl Tx<System> {
         Ok(taken.rows_affected() == 1)
     }
 }
+
+/// Whether an address, $2, is a verified one of the person $1.
+pub(crate) const HAS_SHOWN: &str = "SELECT EXISTS (SELECT FROM person_emails
+    WHERE person_id = $1 AND verified_at IS NOT NULL
+        AND address_key = lower($2 COLLATE \"C\"))";
 
 impl Tx<AsPerson> {
     /// What the apps of `owner` are told of someone who comes `through` this organization: the address that it
@@ -696,6 +776,55 @@ mod tests {
     /// Whoever was let in and finds the app gone before they have the code is told that something changed,
     /// whichever of the two is first and however close they are. It is no fault of ours. The app is the
     /// only one that its owner has open to them, so the owner is nobody to them once it is gone.
+    /// Only what an app does with the code of a sign-in to it says that it gets nobody in.
+    #[test]
+    fn an_app_fails_with_a_code_and_with_nothing_else() {
+        let app = Mention {
+            id: AppId::new(),
+            name: "wiki".to_owned(),
+            title: "Wiki".to_owned(),
+        };
+        let (sign_in, token) = (Some(Uuid::now_v7()), Some(AskedAt::Token));
+        for (app, why, sign_in, asked_at, fails) in [
+            (Some(&app), RequestFault::AppNotProven, sign_in, token, true),
+            (
+                Some(&app),
+                RequestFault::VerifierWrong,
+                sign_in,
+                token,
+                true,
+            ),
+            (Some(&app), RequestFault::CodeUsed, sign_in, token, false),
+            (Some(&app), RequestFault::CodeOver, sign_in, token, false),
+            // Whoever knows its client_id can send any secret, and has no code.
+            (Some(&app), RequestFault::AppNotProven, None, token, false),
+            // With a refresh token of somebody who is in.
+            (
+                Some(&app),
+                RequestFault::AppNotProven,
+                sign_in,
+                Some(AskedAt::Refresh),
+                false,
+            ),
+            (Some(&app), RequestFault::AppNotProven, sign_in, None, false),
+            (None, RequestFault::AppNotProven, sign_in, token, false),
+        ] {
+            let event = Event::AppRequestRefused {
+                app: app.cloned(),
+                why,
+                sign_in,
+                sent: None,
+                allowed: Vec::new(),
+                asked_at,
+                told_app: None,
+            };
+            let expected = app.filter(|_| fails).map(|app| app.id);
+            assert_eq!(failed_with_a_code(&event), expected, "{event:?}");
+        }
+        let refused = Event::RefreshReplayed { app, sign_in };
+        assert_eq!(failed_with_a_code(&refused), None);
+    }
+
     #[tokio::test]
     async fn an_app_that_is_removed_while_someone_opens_it_is_no_fault() {
         let fixture = Fixture::create().await;

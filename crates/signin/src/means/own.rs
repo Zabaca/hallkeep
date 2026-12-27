@@ -5,8 +5,8 @@ use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
-    Changed, FullySignedIn, MeansChange, MeansVersion, Method, Proven, RECOVERY_IS_SHOWN_FOR,
-    Session, Show, decide_fully_signed_in,
+    Changed, FullySignedIn, MeansChange, MeansVersion, Method, Proven, Session, Show,
+    decide_fully_signed_in, recovered_lately,
 };
 use serde::Deserialize;
 use time::{Duration, OffsetDateTime};
@@ -247,8 +247,7 @@ pub async fn page<S: Storage>(
     let means = app.storage.own_means(full.person()).await;
     let means = means.map_err(Problem::stored::<S>)?;
     let now = OffsetDateTime::now_utc();
-    let recovered = means.recovered_at;
-    let recovered = recovered.filter(|at| now - *at < RECOVERY_IS_SHOWN_FOR);
+    let recovered = recovered_lately(means.recovered_at, now);
     let said = saying.ok().and_then(|Query(saying)| saying.said);
     let said = said.and_then(|name| Said::ALL.iter().find(|(_, known, _)| *known == name));
     // Whether a password or a second step does anything for them.

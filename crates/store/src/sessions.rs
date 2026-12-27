@@ -398,12 +398,12 @@ impl Tx<AsPerson> {
         // Their ids are in the order in which they began. One that is held is being ended, or used, and
         // is left to the next time.
         let oldest: Vec<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM app_sessions WHERE id IN (
+            "SELECT id FROM app_sessions WHERE id = ANY (ARRAY(
                 SELECT s.id FROM app_sessions s
                 WHERE s.person_id = $1 AND s.session_id = $2 AND s.app_id = $3
                     AND s.ended_at IS NULL AND $5 = EXISTS (
                         SELECT FROM auth_codes c WHERE c.app_session_id = s.id AND c.used_at IS NULL)
-                ORDER BY s.id DESC OFFSET $4)
+                ORDER BY s.id DESC OFFSET $4))
             ORDER BY id FOR NO KEY UPDATE SKIP LOCKED",
         )
         .bind(self.person())
@@ -752,10 +752,10 @@ impl Tx<AsPerson> {
     async fn move_app_sessions(&mut self, old: SessionId, new: SessionId) -> Result<()> {
         // In the order in which whoever ends several takes them.
         sqlx::query(
-            "UPDATE app_sessions SET session_id = $3 WHERE id IN (
+            "UPDATE app_sessions SET session_id = $3 WHERE id = ANY (ARRAY(
                 SELECT id FROM app_sessions
                 WHERE person_id = $1 AND session_id = $2 AND ended_at IS NULL
-                ORDER BY app_id, id FOR NO KEY UPDATE)",
+                ORDER BY app_id, id FOR NO KEY UPDATE))",
         )
         .bind(self.person())
         .bind(old.as_uuid())

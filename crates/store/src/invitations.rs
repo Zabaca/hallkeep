@@ -3452,8 +3452,15 @@ mod tests {
     }
 
     /// Between the look at whose an address is and the lock, they join another organization. Then they keep it.
+    /// Or whoever runs the machine takes it back from them, and it is free.
     #[tokio::test]
-    async fn an_address_does_not_go_over_from_somebody_who_joins_at_that_moment() {
+    async fn whose_an_address_is_when_somebody_new_gets_the_lock_is_what_counts() {
+        for joins_elsewhere in [true, false] {
+            an_address_is_looked_at_again(joins_elsewhere).await;
+        }
+    }
+
+    async fn an_address_is_looked_at_again(they_join: bool) {
         let fixture = Fixture::create().await;
         let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
         let by = inside(store, a, &a.admin).await;
@@ -3475,19 +3482,30 @@ mod tests {
         other.execute(AssertSqlSafe(hold)).await.unwrap();
         let new = person();
         let joins = store.join_as_new(hash(2), &new, now());
-        let joins_elsewhere = async {
+        let meanwhile = async {
             fixture.database.until_one_waits().await;
-            let there = format!(
-                "INSERT INTO memberships (id, organization_id, person_id, name, address)
-                    VALUES (uuidv7(), '{}', '{id}', 'Robin Vega', 'work@example.com'); COMMIT",
-                b.organization
-            );
-            other.execute(AssertSqlSafe(there)).await.unwrap();
+            let change = if they_join {
+                format!(
+                    "INSERT INTO memberships (id, organization_id, person_id, name, address)
+                        VALUES (uuidv7(), '{}', '{id}', 'Robin Vega', 'work@example.com')",
+                    b.organization
+                )
+            } else {
+                format!("UPDATE person_emails SET verified_at = NULL WHERE person_id = '{id}'")
+            };
+            let change = format!("{change}; COMMIT");
+            other.execute(AssertSqlSafe(change)).await.unwrap();
         };
-        let (joined, ()) = tokio::join!(joins, joins_elsewhere);
-        assert_eq!(joined, Ok(Accepted::IsKnown));
+        let new_one = new.id;
+        let (joined, ()) = tokio::join!(joins, meanwhile);
+        let (answer, whose) = if they_join {
+            (Accepted::IsKnown, robin)
+        } else {
+            (Accepted::Joined, new_one)
+        };
+        assert_eq!(joined, Ok(answer));
         let is = fixture.person_at("robin@example.com").await;
-        assert_eq!(is, Ok(Some(robin)));
+        assert_eq!(is, Ok(Some(whose)));
     }
 
     /// The operator is told whose it was. Between that look and the lock it goes over to somebody else, who
@@ -3911,6 +3929,18 @@ mod tests {
         let log = "SELECT string_agg(actor || organization_id, ' ' ORDER BY id) FROM audit_log
             WHERE kind = 'address_taken_back'";
         let written = format!("operator{} operator{}", b.organization, a.organization);
+        assert_eq!(fixture.database.value(log).await, written);
+        // Where they belong it is written down, and not where they once did.
+        let was_there = format!(
+            "INSERT INTO memberships (id, organization_id, person_id, name, address, ended_at)
+                SELECT uuidv7(), '{}', person_id, 'Vega', 'vega@example.com', now()
+                FROM memberships WHERE address = 'new@example.com'",
+            a.organization
+        );
+        fixture.database.run(was_there).await;
+        let vega = store.take_back_address("new@example.com", now()).await;
+        assert_eq!(vega.unwrap().unwrap().organizations.len(), 2);
+        let written = format!("{written} operator{}", b.organization);
         assert_eq!(fixture.database.value(log).await, written);
     }
 }

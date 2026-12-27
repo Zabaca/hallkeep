@@ -73,10 +73,34 @@ impl Fixture {
         Self::fill(database, store.with_mail(true)).await
     }
 
-    /// How many rows of a table were read until now, from end to end or by an index. It ends every
-    /// connection of the store, because only then what it read is sure to be counted, and opens it again.
+    /// How many rows of a table were read until now, from end to end or by an index.
     #[cfg(test)]
     pub(crate) async fn rows_read(&mut self, table: &str) -> usize {
+        self.close_all().await;
+        let read = format!(
+            "SELECT coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0)
+            FROM pg_stat_user_tables WHERE relname = '{table}'"
+        );
+        let read = self.database.value(read).await;
+        self.store = super::open(&self.database.url()).await;
+        read.parse().expect("a number")
+    }
+
+    /// How much was read until now of all tables together: the rows of those that were read from end to
+    /// end, what was found in an index, and how often one was searched.
+    #[cfg(test)]
+    pub(crate) async fn all_read(&mut self) -> usize {
+        self.close_all().await;
+        let read = "SELECT (SELECT sum(seq_tup_read) FROM pg_stat_user_tables)
+            + (SELECT sum(idx_scan + idx_tup_read) FROM pg_stat_user_indexes)";
+        let read = self.database.value(read).await;
+        self.store = super::open(&self.database.url()).await;
+        read.parse().expect("a number")
+    }
+
+    /// Ends every connection, because only then what it read is sure to be counted.
+    #[cfg(test)]
+    async fn close_all(&self) {
         let lanes = [
             &self.store.judging,
             &self.store.reading,
@@ -96,13 +120,39 @@ impl Fixture {
             self.database.value(others).await == "0"
         })
         .await;
-        let read = format!(
-            "SELECT coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0)
-            FROM pg_stat_user_tables WHERE relname = '{table}'"
+    }
+
+    /// Postgres counts no table by itself from here on. Where a test takes long, it would do so in the
+    /// middle, and find other ways than the next time.
+    #[cfg(test)]
+    async fn stop_counting(&self) {
+        let by_itself = "DO $$ DECLARE t text; BEGIN
+            FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = 'hallkeep' LOOP
+                EXECUTE format('ALTER TABLE hallkeep.%I SET (autovacuum_enabled = off)', t);
+            END LOOP; END $$";
+        self.database.run(by_itself).await;
+    }
+
+    /// Puts so many more rows into every table, each like one that is there.
+    #[cfg(test)]
+    pub(crate) async fn fill_all(&self, many: u32) {
+        self.stop_counting().await;
+        self.database.run(include_str!("fill.sql")).await;
+        self.database.run(format!("CALL public.fill({many})")).await;
+    }
+
+    /// Makes Postgres believe that it counted so many rows on so many pages, in each table and index. It
+    /// goes by that until it counts again, however many there are.
+    #[cfg(test)]
+    pub(crate) async fn count_as(&self, rows: u32, pages: u32, of_indexes: u32) {
+        self.stop_counting().await;
+        let counted = format!(
+            "SELECT pg_restore_relation_stats('schemaname', n.nspname::text, 'relname', c.relname::text,
+                'relpages', CASE c.relkind WHEN 'i' THEN {of_indexes} ELSE {pages} END, 'reltuples', {rows}::real)
+            FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'hallkeep' AND c.relkind IN ('r', 'i')"
         );
-        let read = self.database.value(read).await;
-        self.store = super::open(&self.database.url()).await;
-        read.parse().expect("a number")
+        self.database.run(counted).await;
     }
 
     /// The same in a database that is already set up.
@@ -573,6 +623,7 @@ async fn side(
         "INSERT INTO last_told (organization_id, membership_id, app_id, told_at) VALUES ($1, $7, $2, now())",
         "INSERT INTO log_to_read (organization_id, known_since) VALUES ($1, '2026-01-01')",
         "INSERT INTO last_opened (organization_id, membership_id, app_id, at, name, title) VALUES ($1, $7, $2, now(), 'wiki', 'Wiki')",
+        "INSERT INTO apps_that_worked (organization_id, app_id) VALUES ($1, $2)",
         "INSERT INTO not_told (organization_id, app_id, app, job_id, why, since, given_up_at, count) VALUES ($1, gen_random_uuid(), '{\"id\": \"00000000-0000-0000-0000-000000000001\", \"name\": \"gone\", \"title\": \"Gone\"}', gen_random_uuid(), 'It is silent.', now(), 'infinity', 1)",
     ] {
         // Postgres wants to know the type of a parameter that a statement leaves out.
