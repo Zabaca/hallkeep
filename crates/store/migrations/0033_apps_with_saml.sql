@@ -65,6 +65,20 @@ CREATE TABLE saml_person_ids (
         REFERENCES saml_connections (organization_id, app_id) ON DELETE CASCADE,
     FOREIGN KEY (organization_id, membership_id) REFERENCES memberships (organization_id, id)
 );
+-- Who was called so last, of the ids that were taken from somebody. Whoever is called so next is them at the
+-- app, so nobody is before a person has said it knowing whose it was.
+CREATE TABLE saml_person_ids_before (
+    organization_id uuid NOT NULL REFERENCES organizations,
+    app_id uuid NOT NULL,
+    folded text COLLATE "C" NOT NULL,
+    membership_id uuid NOT NULL,
+    PRIMARY KEY (organization_id, app_id, folded),
+    FOREIGN KEY (organization_id, app_id)
+        REFERENCES saml_connections (organization_id, app_id) ON DELETE CASCADE,
+    FOREIGN KEY (organization_id, membership_id) REFERENCES memberships (organization_id, id)
+);
+CREATE INDEX saml_person_ids_before_of_membership
+    ON saml_person_ids_before (organization_id, membership_id);
 CREATE INDEX saml_person_ids_of_membership ON saml_person_ids (organization_id, membership_id);
 
 -- The ids of requests that were answered, as hashes, so that none is answered twice.
@@ -82,7 +96,8 @@ CREATE INDEX saml_requests_expired ON saml_requests (expires_at);
 DO $$
 DECLARE one text;
 BEGIN
-    FOREACH one IN ARRAY ARRAY['saml_connections', 'saml_addresses', 'saml_person_ids', 'saml_requests'] LOOP
+    FOREACH one IN ARRAY ARRAY['saml_connections', 'saml_addresses', 'saml_person_ids',
+        'saml_person_ids_before', 'saml_requests'] LOOP
         EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', one);
         EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', one);
         EXECUTE format(
@@ -95,6 +110,7 @@ CREATE POLICY find_app ON saml_connections FOR SELECT USING (scope_purpose() = '
 CREATE POLICY organization ON saml_addresses USING (organization_id = scope_organization());
 CREATE POLICY find_app ON saml_addresses FOR SELECT USING (scope_purpose() = 'find_app');
 CREATE POLICY organization ON saml_person_ids USING (organization_id = scope_organization());
+CREATE POLICY organization ON saml_person_ids_before USING (organization_id = scope_organization());
 CREATE POLICY organization_reads ON saml_requests FOR SELECT
     USING (organization_id = scope_organization());
 CREATE POLICY organization_creates ON saml_requests FOR INSERT

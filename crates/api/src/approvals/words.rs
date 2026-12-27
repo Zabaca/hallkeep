@@ -749,9 +749,17 @@ fn will(event: &Event, known: &[Known]) -> String {
         Event::SamlPersonIdChanged {
             app,
             member,
+            was,
             changes,
         } => {
-            let (app, who) = (of(app), who(member));
+            let called = |one: &Named<MembershipId>| with_address(who(one), one, known);
+            let was = was.as_ref().map_or_else(String::new, |was| {
+                format!(
+                    " It was {} who was called this there before. For the app they are one person from then on.",
+                    called(was)
+                )
+            });
+            let (app, who) = (of(app), called(member));
             let each = changes.iter().map(|change| {
                 let before = if change.from.is_empty() {
                     String::new()
@@ -762,7 +770,7 @@ fn will(event: &Event, known: &[Known]) -> String {
                     format!("Let the app {app} know {who} by what it knows everybody by.{before} What belongs to that name there is theirs no more.")
                 } else {
                     let to = quoted(&change.to);
-                    format!("Let the app {app} take {who} for {to}.{before} Whatever belongs to that name there is theirs from then on.")
+                    format!("Let the app {app} take {who} for {to}.{before} Whatever belongs to that name there is theirs from then on.{was}")
                 }
             });
             each.collect::<Vec<_>>().join(" ")
@@ -1051,6 +1059,7 @@ mod tests {
         let called = |from: Option<&str>, to: Option<&str>| Event::SamlPersonIdChanged {
             app: app("Wiki"),
             member: robin(),
+            was: None,
             changes: vec![hallkeep_core::SamlPersonId::change(
                 from.map(str::to_owned),
                 to,
@@ -1074,6 +1083,17 @@ mod tests {
         ] {
             assert_eq!(will(&event, &[]), words);
         }
+        let mut taken = called(None, Some("boss"));
+        if let Event::SamlPersonIdChanged { was, .. } = &mut taken {
+            *was = Some(Named {
+                id: MembershipId::new(),
+                name: "Sam".to_owned(),
+            });
+        }
+        assert_eq!(
+            will(&taken, &[]),
+            "Let the app \"Wiki\" (wiki) take \"Robin\" for \"boss\". Whatever belongs to that name there is theirs from then on. It was \"Sam\" who was called this there before. For the app they are one person from then on."
+        );
 
         let changed = |field: &str, from: &str, to: &str| {
             let changes = vec![Change {

@@ -327,7 +327,7 @@ impl SamlPersonId {
 }
 
 /// Why something was not done with an app that uses SAML. Its words are in `api`'s module of the same name.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SamlFailure {
     /// The app does not use SAML.
     AnotherWay,
@@ -336,6 +336,9 @@ pub enum SamlFailure {
     AddressTaken,
     /// Somebody else is called so at the app, or could be, by what an app might take for the same letters.
     PersonIdTaken,
+    /// This other person was called so at the app until it was taken from them, and whoever asks did not say
+    /// that they know.
+    PersonIdWas(Named<MembershipId>),
     /// Nobody can be called so.
     PersonIdUnfit,
 }
@@ -424,13 +427,15 @@ pub trait SamlApps: Storage {
     ) -> impl Future<Output = Result<Listed<SamlPersonId>, Self::Error>> + Send;
 
     /// From now on the person is called this at the app, or again what everybody is called. `id` is one that
-    /// `saml-sign-in` finds fit.
+    /// `saml-sign-in` finds fit. When somebody else was called so there last, whoever asks has to say who in
+    /// `was`: the person is them at the app from then on.
     fn set_saml_person_id(
         &self,
         by: &Acting,
         app: &Ref<AppId>,
         member: MembershipId,
         id: Option<&str>,
+        was: Option<MembershipId>,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
     /// Writes down that somebody who was let in opens the app, and says what it is to be told of them. Of any

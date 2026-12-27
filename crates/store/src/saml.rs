@@ -250,6 +250,7 @@ impl SamlApps for Store {
         app: &Ref<AppId>,
         member: MembershipId,
         id: Option<&str>,
+        was: Option<MembershipId>,
     ) -> Result<()> {
         self.change(by, Permission::ManageApps, |mut tx, own| async move {
             let held = tx.hold_app(app).await?;
@@ -264,6 +265,20 @@ impl SamlApps for Store {
             }
             let from = tx.replace_saml_person_id(app.id, member, id).await?;
             if from.as_deref() != id {
+                let had = match id {
+                    Some(id) => tx.had_saml_person_id(app.id, member, id).await?,
+                    None => None,
+                };
+                if let Some(had) = &had {
+                    // They are this person at the app, so it takes whoever may change them.
+                    let had = tx.person_here(had.id).await?;
+                    if !own.reaches(highest(&had.roles)) {
+                        return Err(NotAllowed::AboveOwnRole.into());
+                    }
+                }
+                if let Some(had) = had.clone().filter(|had| was != Some(had.id)) {
+                    return Err(SamlFailure::PersonIdWas(had).into());
+                }
                 let member = Named {
                     id: member,
                     name: whom.name,
@@ -272,6 +287,7 @@ impl SamlApps for Store {
                 let event = Event::SamlPersonIdChanged {
                     app,
                     member,
+                    was: had,
                     changes,
                 };
                 tx.record(by.actor(), &event).await?;
@@ -391,6 +407,28 @@ impl Tx<InOrganization> {
         .bind(member.as_uuid())
         .fetch_optional(self.connection())
         .await?;
+        if let Some(was) = &was {
+            // A row never becomes somebody else's, so there is another one.
+            sqlx::query(
+                "DELETE FROM saml_person_ids_before
+                WHERE organization_id = $1 AND app_id = $2 AND folded = saml_fold($3)",
+            )
+            .bind(self.organization())
+            .bind(app.as_uuid())
+            .bind(was)
+            .execute(self.connection())
+            .await?;
+            sqlx::query(
+                "INSERT INTO saml_person_ids_before (organization_id, app_id, folded, membership_id)
+                VALUES ($1, $2, saml_fold($3), $4)",
+            )
+            .bind(self.organization())
+            .bind(app.as_uuid())
+            .bind(was)
+            .bind(member.as_uuid())
+            .execute(self.connection())
+            .await?;
+        }
         let Some(id) = id else {
             return Ok(was);
         };
@@ -433,6 +471,33 @@ impl Tx<InOrganization> {
         }
     }
 
+    /// Who else was called so at the app last.
+    async fn had_saml_person_id(
+        &mut self,
+        app: AppId,
+        member: MembershipId,
+        id: &str,
+    ) -> Result<Option<Named<MembershipId>>> {
+        let row = sqlx::query(
+            "SELECT m.id, m.name::text FROM saml_person_ids_before b
+            JOIN memberships m ON m.organization_id = $1 AND m.id = b.membership_id
+            WHERE b.organization_id = $1 AND b.app_id = $2 AND b.folded = saml_fold($3) AND m.id <> $4",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .bind(id)
+        .bind(member.as_uuid())
+        .fetch_optional(self.connection())
+        .await?;
+        let read = |row: PgRow| {
+            Ok(Named {
+                id: MembershipId::from_uuid(row.try_get("id")?),
+                name: row.try_get("name")?,
+            })
+        };
+        row.map(read).transpose()
+    }
+
     /// What this person is called at the app, or why nobody can say it. They need not belong to the
     /// organization, which is the app's.
     async fn called_at(
@@ -462,14 +527,20 @@ impl Tx<InOrganization> {
         let Some(own) = own else {
             return Ok(Err(SamlOpened::NoAddress));
         };
-        // Somebody can have got an address since then, or come from another organization with it.
+        // Somebody can have got an address since then, or come from another organization with it. What was
+        // somebody's before is given to them only by a person's word.
         let anothers: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT FROM saml_person_ids
-                WHERE organization_id = $1 AND app_id = $2 AND folded = saml_fold($3))",
+                    WHERE organization_id = $1 AND app_id = $2 AND folded = saml_fold($3))
+                OR EXISTS (SELECT FROM saml_person_ids_before b
+                    JOIN memberships m ON m.organization_id = $1 AND m.id = b.membership_id
+                    WHERE b.organization_id = $1 AND b.app_id = $2 AND b.folded = saml_fold($3)
+                        AND m.person_id <> $4)",
         )
         .bind(self.organization())
         .bind(app.app.id.as_uuid())
         .bind(&own)
+        .bind(person.as_uuid())
         .fetch_one(self.connection())
         .await?;
         Ok(if anothers {
@@ -712,7 +783,7 @@ mod tests {
         let done = store.change_saml_app(by, &app, None, &change).await;
         walk.did("change_saml_app", done).await;
         let member = side.member.membership;
-        let done = store.set_saml_person_id(by, &app, member, Some("robin"));
+        let done = store.set_saml_person_id(by, &app, member, Some("robin"), None);
         walk.did("set_saml_person_id", done.await).await;
     }
 
@@ -785,11 +856,11 @@ mod tests {
         );
         let member = b.member.membership;
         let set = store
-            .set_saml_person_id(&in_b, &here, member, Some("x"))
+            .set_saml_person_id(&in_b, &here, member, Some("x"), None)
             .await;
         assert_eq!(set, Err(missing(Thing::App)));
         let theirs = store
-            .set_saml_person_id(&in_a, &here, member, Some("x"))
+            .set_saml_person_id(&in_a, &here, member, Some("x"), None)
             .await;
         assert_eq!(theirs, Err(missing(Thing::Person)));
         assert!(store.saml_person_ids(&in_b, &here, PAGE).await.is_err());
@@ -933,7 +1004,8 @@ mod tests {
         let by = admin(&fixture, a).await;
         let app = Ref::Id(a.app);
         let (member, other) = (a.member.membership, a.admin.membership);
-        let set = async |who, id: Option<&str>| store.set_saml_person_id(&by, &app, who, id).await;
+        let set =
+            async |who, id: Option<&str>| store.set_saml_person_id(&by, &app, who, id, None).await;
         let taken = Err(SamlFailure::PersonIdTaken.into());
         let unfit = Err(SamlFailure::PersonIdUnfit.into());
 
@@ -998,7 +1070,100 @@ mod tests {
         fixture.database.run(kept).await;
         assert_eq!(set(other, Some(left)).await, taken);
         set(ended, None).await.unwrap();
-        set(other, Some(left)).await.unwrap();
+        // They are still known to have been it.
+        let was = set(other, Some(left)).await;
+        assert!(matches!(
+            was,
+            Err(Error::Management(Failure::Saml(SamlFailure::PersonIdWas(who)))) if who.id == ended
+        ));
+    }
+
+    /// Whoever is called what somebody was at the app is them there, so a person says yes to it knowing whose
+    /// it was, whoever asks. Refusals R26 and R36.
+    #[tokio::test]
+    async fn what_somebody_was_called_is_given_to_another_only_by_whoever_knows_whose_it_was() {
+        let fixture = shown().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        fixture.database.run("DELETE FROM saml_person_ids").await;
+        let (by, app) = (admin(&fixture, a).await, Ref::Id(a.app));
+        let (me, sam) = (&a.admin, &a.member);
+        let set = async |by: &Acting, who: &Member, id, was| {
+            let set = store.set_saml_person_id(by, &app, who.membership, id, was);
+            set.await
+        };
+        let whose = |done: Result<()>| match done {
+            Err(Error::Management(Failure::Saml(SamlFailure::PersonIdWas(who)))) => who.id,
+            other => panic!("{other:?}"),
+        };
+        let was_sam = Some(sam.membership);
+        set(&by, sam, Some("Boss"), None).await.unwrap();
+        set(&by, sam, Some("sam"), None).await.unwrap();
+        // Also in other letters, and when they name somebody else.
+        for (id, was) in [
+            ("Boss", None),
+            ("BOSS", None),
+            ("boss", Some(me.membership)),
+        ] {
+            assert_eq!(whose(set(&by, me, Some(id), was).await), sam.membership);
+        }
+        let ids = store.saml_person_ids(&by, &app, PAGE).await.unwrap().items;
+        assert_eq!(ids.len(), 1);
+
+        // An agent that names them waits, and the question has both.
+        let robot = agent(store, a, "caller", [5; 32]).await.0;
+        assert_eq!(
+            whose(set(&robot, me, Some("boss"), None).await),
+            sam.membership
+        );
+        let asked = waits(set(&robot, me, Some("boss"), was_sam).await);
+        assert!(matches!(
+            asked.events.as_slice(),
+            [Event::SamlPersonIdChanged { member, was: Some(was), .. }]
+                if member.id == me.membership && was.id == sam.membership
+        ));
+        // What was an owner's takes an owner.
+        let owner = format!(
+            "INSERT INTO membership_roles (organization_id, membership_id, role_id)
+            VALUES ('{}', '{}', '{}')",
+            a.organization, sam.membership, a.roles.owner
+        );
+        fixture.database.run(owner).await;
+        let above = Err(NotAllowed::AboveOwnRole.into());
+        assert_eq!(set(&by, me, Some("boss"), was_sam).await, above);
+        let no_owner = format!(
+            "DELETE FROM membership_roles WHERE membership_id = '{}' AND role_id = '{}'",
+            sam.membership, a.roles.owner
+        );
+        fixture.database.run(no_owner).await;
+
+        set(&by, me, Some("boss"), was_sam).await.unwrap();
+        // It is known of the last who had it, and nobody is asked about what was their own.
+        set(&by, me, None, None).await.unwrap();
+        assert_eq!(
+            whose(set(&by, sam, Some("Boss"), None).await),
+            me.membership
+        );
+        set(&by, me, Some("boss"), None).await.unwrap();
+        set(&by, me, None, None).await.unwrap();
+
+        // Nobody becomes them by an address that they got since.
+        let open = async || opened(store, a.app, me).await;
+        let address = match open().await {
+            SamlOpened::Opened(sign_in) => sign_in.name,
+            other => panic!("{other:?}"),
+        };
+        let before = format!(
+            "INSERT INTO saml_person_ids_before (organization_id, app_id, membership_id, folded)
+            VALUES ('{}', '{}', '{}', saml_fold('{address}'))",
+            a.organization, a.app, sam.membership
+        );
+        fixture.database.run(before).await;
+        assert_eq!(open().await, SamlOpened::AnothersName);
+        let known = set(&by, me, Some(&address), was_sam).await;
+        known.unwrap();
+        assert!(matches!(open().await, SamlOpened::Opened(_)));
+        set(&by, me, None, None).await.unwrap();
+        assert!(matches!(open().await, SamlOpened::Opened(_)));
     }
 
     /// What an agent does about who is who waits for a person, and what is about an owner for an owner.
@@ -1011,7 +1176,7 @@ mod tests {
         let by = agent(store, a, "caller", [5; 32]).await.0;
         let app = Ref::Id(a.app);
         let member = a.member.membership;
-        let set = store.set_saml_person_id(&by, &app, member, Some("robin"));
+        let set = store.set_saml_person_id(&by, &app, member, Some("robin"), None);
         let asked = waits(set.await);
         assert_eq!(asked.risks, BTreeSet::from([Risk::ChangesWhoIsWho]));
         assert_eq!(asked.needs, Role::Admin);
@@ -1021,10 +1186,10 @@ mod tests {
             by: admin(&fixture, a).await,
             seen: asked.seen,
         });
-        let set = allowed.set_saml_person_id(&by, &app, member, Some("robin"));
+        let set = allowed.set_saml_person_id(&by, &app, member, Some("robin"), None);
         set.await.unwrap();
         // What it is already needs nobody, and to take it away does.
-        let set = async |id| store.set_saml_person_id(&by, &app, member, id).await;
+        let set = async |id| store.set_saml_person_id(&by, &app, member, id, None).await;
         set(Some("robin")).await.unwrap();
         waits(set(None).await);
 
@@ -1071,7 +1236,9 @@ mod tests {
         );
         fixture.database.run(sql).await;
         let person = admin(&fixture, a).await;
-        let set = store.set_saml_person_id(&person, &app, member, None).await;
+        let set = store
+            .set_saml_person_id(&person, &app, member, None, None)
+            .await;
         assert_eq!(set, Err(NotAllowed::AboveOwnRole.into()));
     }
 
@@ -1187,7 +1354,7 @@ mod tests {
         assert_eq!(name(opened(store, a.app, me).await), subject);
 
         let set = async |member: &Member, id| {
-            let set = store.set_saml_person_id(&by, &app, member.membership, id);
+            let set = store.set_saml_person_id(&by, &app, member.membership, id, None);
             set.await.unwrap();
         };
         set(me, Some("Robin 7")).await;

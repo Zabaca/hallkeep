@@ -205,6 +205,7 @@ async fn everything(fixture: &Fixture) -> String {
         "saml_connections",
         "saml_addresses",
         "saml_person_ids",
+        "saml_person_ids_before",
     ] {
         let sql = format!(
             "SELECT '{table} ' || md5(coalesce(string_agg(t::text, ',' ORDER BY t::text), '')) FROM {table} t"

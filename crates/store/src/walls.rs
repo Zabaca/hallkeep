@@ -79,6 +79,7 @@ saml_addresses    | siud |      |      |      | find_app s
 saml_connections  | siud |      |      |      | find_app s
 saml_keys         | siud |      |      |      |
 saml_person_ids   | siud |      |      |      |
+saml_person_ids_before | siud |      |      |      |
 saml_requests     | si   |      |      |      |
 second_steps      |      | siud | siud |      |
 session_presence  |      | siu  | su   |      |

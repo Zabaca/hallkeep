@@ -209,6 +209,7 @@ codes! {
     AppNotSaml "app_not_saml" CONFLICT "The app does not use SAML",
     SamlAddressTaken "saml_address_taken" CONFLICT "The address belongs to another app",
     SamlPersonIdTaken "saml_person_id_taken" CONFLICT "Somebody else has this id at the app",
+    SamlPersonIdWasAnothers "saml_person_id_was_anothers" CONFLICT "Somebody else had this id at the app",
     SamlPersonIdUnfit "saml_person_id_unfit" UNPROCESSABLE_ENTITY "This cannot be an id",
 
     // The end.

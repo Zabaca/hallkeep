@@ -309,6 +309,10 @@ pub struct Details {
     /// Since when that key had stood beside the one that signed.
     #[schema(value_type = Option<String>, format = DateTime, nullable = false)]
     since: Option<OffsetDateTime>,
+    // 32c
+    /// Somebody else who was called so at the app before. The member is them there from then on.
+    #[schema(nullable = false)]
+    was: Option<Who>,
 }
 
 /// What the app was answered.
@@ -609,8 +613,16 @@ pub fn did(event: &Event) -> String {
         Event::SamlKeyActivated { .. } => "began to sign with another key for SAML".to_owned(),
         Event::SamlKeyEnded { .. } => "ended a key for SAML".to_owned(),
         // 32c
-        Event::SamlPersonIdChanged { app, member, .. } => {
-            format!("changed who {} is in the app {}", member.name, app.title)
+        Event::SamlPersonIdChanged {
+            app, member, was, ..
+        } => {
+            let was = was.as_ref().map_or_else(String::new, |was| {
+                format!(", to who {} was there", was.name)
+            });
+            format!(
+                "changed who {} is in the app {}{was}",
+                member.name, app.title
+            )
         }
         // 10b
         Event::TriesRefused {

@@ -524,6 +524,9 @@ pub enum Event {
     SamlPersonIdChanged {
         app: Mention<AppId>,
         member: Named<MembershipId>,
+        /// Somebody else who was called so there last: the member is them there from then on.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        was: Option<Named<MembershipId>>,
         changes: Vec<Change>,
     },
 }
@@ -835,6 +838,11 @@ mod tests {
         };
         let saml = SamlKeyId::from_uuid(id);
         let robin = json!({ "id": id, "name": "Robin" });
+        let called = vec![Change {
+            field: "saml.person_id".to_owned(),
+            from: String::new(),
+            to: "robin-7".to_owned(),
+        }];
         let wiki = json!({ "id": id, "name": "wiki", "title": "Wiki" });
         let refused = |reason| Event::AppRefused {
             app: app.clone(),
@@ -1469,14 +1477,23 @@ mod tests {
                 Event::SamlPersonIdChanged {
                     app: app.clone(),
                     member: member.clone(),
-                    changes: vec![Change {
-                        field: "saml.person_id".to_owned(),
-                        from: String::new(),
-                        to: "robin-7".to_owned(),
-                    }],
+                    was: None,
+                    changes: called.clone(),
                 },
                 json!({
                     "kind": "saml_person_id_changed", "app": wiki, "member": robin,
+                    "changes": [{ "field": "saml.person_id", "from": "", "to": "robin-7" }],
+                }),
+            ),
+            (
+                Event::SamlPersonIdChanged {
+                    app: app.clone(),
+                    member: member.clone(),
+                    was: Some(member.clone()),
+                    changes: called,
+                },
+                json!({
+                    "kind": "saml_person_id_changed", "app": wiki, "member": robin, "was": robin,
                     "changes": [{ "field": "saml.person_id", "from": "", "to": "robin-7" }],
                 }),
             ),

@@ -340,7 +340,6 @@ impl Event {
             | Self::RoleTaken { from: member, .. }
             | Self::MembershipEnded { member, .. }
             | Self::MemberChanged { member, .. }
-            | Self::SamlPersonIdChanged { member, .. }
             | Self::AddressVouched { member }
             | Self::AddressTakenBack { member }
             | Self::InvitationAccepted { member, .. }
@@ -349,6 +348,14 @@ impl Event {
             | Self::AccessAsked { member, .. }
             | Self::AccessDeclined { member, .. }
             | Self::RecoveryLinkMade { owner: member } => names.push(person(member)),
+            Self::SamlPersonIdChanged { member, was, .. } => {
+                names.extend(
+                    [Some(member), was.as_ref()]
+                        .into_iter()
+                        .flatten()
+                        .map(person),
+                );
+            }
             Self::GroupAdded { group: one }
             | Self::GroupChanged { group: one, .. }
             | Self::GroupRemoved { group: one } => names.push(group(one)),
@@ -401,15 +408,20 @@ impl Event {
         if owner { Role::Owner } else { Role::Admin }
     }
 
-    /// Whom it changes, when that takes a role that reaches theirs.
-    pub fn changes_person(&self) -> Option<MembershipId> {
+    /// Whom it changes, when that takes a role that reaches theirs. Whoever is given what somebody else was
+    /// called at an app is them there.
+    pub fn changes_people(&self) -> Vec<MembershipId> {
         match self {
             Self::RoleGiven { to: member, .. }
             | Self::RoleTaken { from: member, .. }
             | Self::MemberChanged { member, .. }
-            | Self::SamlPersonIdChanged { member, .. }
-            | Self::RecoveryStarted { member } => Some(member.id),
-            _ => None,
+            | Self::RecoveryStarted { member } => vec![member.id],
+            Self::SamlPersonIdChanged { member, was, .. } => [Some(member), was.as_ref()]
+                .into_iter()
+                .flatten()
+                .map(|one| one.id)
+                .collect(),
+            _ => Vec::new(),
         }
     }
 
@@ -1237,6 +1249,7 @@ mod tests {
         let called = |from: &str, to: &str| Event::SamlPersonIdChanged {
             app: app(),
             member: member(),
+            was: None,
             changes: vec![change("saml.person_id", from, to)],
         };
         let kept = "audit_kept_days";
@@ -1491,6 +1504,7 @@ mod tests {
         let called = Event::SamlPersonIdChanged {
             app: app.clone(),
             member: who_is(),
+            was: None,
             changes: vec![change("saml.person_id", "", "robin")],
         };
         assert_eq!(given(0, false).risk_of(&called), who);

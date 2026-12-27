@@ -658,7 +658,7 @@ impl Tx<InOrganization> {
         .bind(ids(&did
             .events
             .iter()
-            .filter_map(Event::changes_person)
+            .flat_map(Event::changes_people)
             .collect()))
         .fetch_one(self.connection())
         .await?;
