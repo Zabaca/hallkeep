@@ -22,6 +22,7 @@ use tokio::sync::Notify;
 
 mod address;
 mod assets;
+mod hashing;
 mod home;
 mod invitations;
 mod means;
@@ -42,6 +43,8 @@ pub use pages::ChoosePage;
 pub use problem::Problem;
 pub use sign_out::SignedOutPage;
 pub use trial::{TrialFault, TrialPage};
+
+use hashing::Hashing;
 
 /// More than any of these pages sends: the largest is a new passkey.
 const LONGEST_BODY: usize = 64 * 1024;
@@ -65,11 +68,10 @@ struct App<S> {
     set_up: Arc<Notify>,
     keys: KeysNow,
     /// For what is kept sealed, such as the secret of a second step.
-    #[allow(dead_code, reason = "tickets 12 and 13 seal with it")]
     ring: Arc<KeyRing>,
     /// Whether the installation has a mail server. Without one, nothing is offered that needs a letter.
-    #[allow(dead_code, reason = "tickets 12 and 13 ask it")]
     sends_mail: bool,
+    hashing: Hashing,
 }
 
 /// The pages. `address` counts until setup has stored it, and `set_up` is told when that is done:
@@ -89,6 +91,7 @@ pub fn routes<S: Storage>(
         keys,
         ring,
         sends_mail,
+        hashing: Hashing::new(),
     };
     Router::new()
         .route("/", get(home::front::<S>))
@@ -110,12 +113,22 @@ pub fn routes<S: Storage>(
         )
         .route("/passkeys/new/start", post(home::passkey_start::<S>))
         .route("/passkeys/new/finish", post(home::passkey_finish::<S>))
+        .route("/recover", get(recover::ask::<S>).post(recover::asked::<S>))
+        .route("/recover/asked", get(recover::sent::<S>))
         .route(
             "/recover/{link}",
             get(recover::page::<S>).post(recover::page_again::<S>),
         )
         .route("/recover/{link}/start", post(recover::start::<S>))
         .route("/recover/{link}/finish", post(recover::finish::<S>))
+        .route(
+            "/recover/{link}/second-step",
+            post(recover::second_step::<S>),
+        )
+        .route(
+            "/recover/{link}/password",
+            get(recover::password_page::<S>).post(recover::password::<S>),
+        )
         .route(
             "/setup/{link}",
             get(setup::page::<S>).post(setup::page_again::<S>),

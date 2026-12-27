@@ -21,18 +21,24 @@ mod ring;
 mod second_step;
 mod signed;
 mod signing_key;
+mod unwritten;
 
 pub use cookies::{Cookies, KeptFor, sent_by_own_page};
 pub use hashes::{code_challenge, token_half_hash};
 pub use letters::{letter, mail_password_place, open_letter, own_letter};
+pub use passwords::{Checked, LONGEST, Password, SHORTEST, Unfit, is_from_elsewhere};
 pub use random::{RandomToken, TokenHash, TokenKind, WrongToken, new_reference, new_salt};
 pub use ring::{
     KeyRing, OpenError, Place, Purpose, RingCheck, RingError, RingWarning, Sealed, Secret,
 };
+pub use second_step::{RecoveryCode, SixDigits, Totp};
 pub use signed::{Binding, CheckError, KnownKeys, LONGEST_TOKEN, SignError, TokenType};
 pub use signing_key::{
     ACTIVE_FOR, Algorithm, Change, KeySet, PUBLISHED_AHEAD, PastKey, PublicKey, READ_AGAIN_WITHIN,
     RETIRED_FOR, Signer, SigningKey, SigningKeyError, StaleKeys, State, rotate,
+};
+pub use unwritten::{
+    address_asked, code_asked, open_digits, recovery_asked, recovery_started, seal_digits,
 };
 
 /// The issuer's keys as they were last read.

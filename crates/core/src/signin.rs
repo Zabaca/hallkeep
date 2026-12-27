@@ -3,8 +3,9 @@
 use std::future::Future;
 
 use time::{Duration, OffsetDateTime};
+use uuid::Uuid;
 
-use crate::{AppId, FullySignedIn, Mention, PersonId, Role, Session, Storage};
+use crate::{AppId, FullySignedIn, MeansVersion, Mention, PersonId, Role, Session, Storage, Takes};
 
 /// How long a link from the machine itself is good for.
 pub const LINK_LASTS: Duration = Duration::hours(1);
@@ -17,6 +18,8 @@ pub struct Installation {
     pub passkey_domain: String,
     /// The title of the organization, when there is only one.
     pub organization: Option<String>,
+    /// What any organization here lets people sign in with besides a passkey.
+    pub takes: Takes,
 }
 
 /// A passkey to keep. What the library knows of it is JSON that only the library reads.
@@ -50,6 +53,20 @@ pub struct Home {
     /// The apps they were given access to. Whether one opens is decided when it is
     /// opened: its organization can still ask for another proof.
     pub apps: Vec<HomeApp>,
+    /// When they last came back by a recovery. If that was not them, they are to see it.
+    pub recovered_at: Option<OffsetDateTime>,
+    /// The addresses that no app is told yet.
+    pub to_show: Vec<ToShow>,
+}
+
+/// An address that an organization shows of somebody, and that nothing has shown to be theirs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToShow {
+    /// As in [`crate::OwnAddress`].
+    pub id: Uuid,
+    pub address: String,
+    /// The title of an organization that shows it.
+    pub shown_by: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,6 +92,13 @@ pub enum SignInRefusal {
     PasskeyUnknown,
     /// Its answer was wrong: the signature, the address it was given for, or no finger or PIN.
     PasskeyFailed,
+    /// It is not theirs, or they have none. Without a person, nobody has the address.
+    PasswordWrong,
+    /// The digits of a code by mail were wrong, or it had run out. Without a person, nobody has the
+    /// address, or it is not known which it was.
+    EmailCodeWrong,
+    /// Of an app, or a recovery code. Their password or their code by mail was right.
+    SecondStepWrong,
     PersonDisabled,
     /// They came through the outside login of an organization that they are no member of, or not
     /// any more.
@@ -103,30 +127,13 @@ pub trait SignIns: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
 
-    /// The owner that a recovery link is for, with their name. None when it does not work any more,
-    /// or they are not an owner now.
-    fn recovering(
-        &self,
-        link: [u8; 32],
-        now: OffsetDateTime,
-    ) -> impl Future<Output = Result<Option<(PersonId, String)>, Self::Error>> + Send;
-
-    /// Uses the link up and adds the passkey to its owner. False as [`SignIns::recovering`] is None.
-    fn recover(
-        &self,
-        link: [u8; 32],
-        person: PersonId,
-        passkey: &NewPasskey,
-        now: OffsetDateTime,
-    ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
-
     /// What the library knows of a person's passkey. None when it is not theirs.
     fn passkey(
         &self,
         person: PersonId,
         domain: &str,
         credential_id: &[u8],
-    ) -> impl Future<Output = Result<Option<String>, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<Option<(String, MeansVersion)>, Self::Error>> + Send;
 
     /// The credential ids of all of a person's passkeys.
     fn passkey_ids(
@@ -135,7 +142,7 @@ pub trait SignIns: Storage {
         domain: &str,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, Self::Error>> + Send;
 
-    /// Adds a passkey for someone who has shown all that it takes to be them. False when their session
+    /// Adds a passkey for someone who has shown all that it takes to be them. None when their session
     /// has ended since, or they were disabled.
     fn add_passkey(
         &self,
@@ -143,7 +150,7 @@ pub trait SignIns: Storage {
         domain: &str,
         passkey: &NewPasskey,
         now: OffsetDateTime,
-    ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<Option<MeansVersion>, Self::Error>> + Send;
 
     /// Notes that a passkey was used, and what the library now knows of it. False when that is not
     /// `was` any more: then it was used elsewhere in the same moment, and its counter has moved on.

@@ -189,10 +189,11 @@ impl Store {
         let others = (all / 5).max(2);
         let signing_in = all.saturating_sub(judging + 2 * others).max(1);
         let options = PgConnectOptions::clone(&self.pool.connect_options());
-        let own = [signing_in, judging, others];
+        let connections = [signing_in, judging, others];
         Self {
+            sends_mail: self.sends_mail,
             letters_a_day: self.letters_a_day,
-            ..Self::over_new(options, self.role, self.patience, own)
+            ..Self::over_new(options, self.role, self.patience, connections)
         }
     }
 
@@ -248,6 +249,7 @@ impl Store {
             people: Arc::new(Turns::with(half(signing_in))),
             noting: Arc::new(Semaphore::new(NOTING)),
             asked_by: None,
+            sends_mail: false,
             kept: None,
             memory: Arc::default(),
             pages: Arc::default(),

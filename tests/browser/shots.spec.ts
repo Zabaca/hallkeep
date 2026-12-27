@@ -2,6 +2,7 @@
 
 import { createHash } from "node:crypto";
 import { test, setUp } from "./hallkeep.ts";
+import { tour } from "./tour.ts";
 
 test.skip(process.env.SHOTS === undefined, "pictures are taken with `bun run shots`");
 
@@ -13,6 +14,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       page,
       context,
     }) => {
+      test.slow();
       await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
       await page.setViewportSize({ width, height: width === 360 ? 780 : 900 });
       const shoot = async (name: string) => {
@@ -73,6 +75,11 @@ for (const colorScheme of ["light", "dark"] as const) {
       await page.getByRole("button", { name: "Use your passkey" }).click();
       await page.getByRole("alert").waitFor();
       await shoot("sign-in-trouble");
+      await device.recognises(true);
+      await page.goto(`${hallkeep.address}/sign-in`);
+      await page.getByRole("button", { name: "Use your passkey" }).click();
+      await page.waitForURL("**/console/northwind-dental");
+      await tour(hallkeep, page, shoot);
     });
   }
 }
