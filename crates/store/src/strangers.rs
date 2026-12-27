@@ -220,6 +220,10 @@ const HELD: &[(&str, Held)] = &[
     ("means::recovering", After(&[Try::Link])),
     ("means::code_to_send", Not("the program itself")),
     ("means::to_recover", Not("the program itself")),
+    (
+        "means::stop_recovery",
+        Not("someone who may start one, in turn"),
+    ),
     ("means::add_link_to_send", Not("the program itself")),
     ("signin::add_setup_link", Not("the machine itself")),
     ("signin::add_recovery_link", Not("the machine itself")),

@@ -826,6 +826,12 @@ async fn what_is_sent_wrong_is_refused_in_words_and_changes_nothing() {
         "apps?after=wiki",
         "apps?after=%00",
         "people?address=%00",
+        "people?after=wiki",
+        "people?after=0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+        // Without an id, and with what the database takes in no text.
+        "people?after=WyJhIiwiYiIsImMiXQ",
+        "people?after=WyJcdTAwMDAiLCJiIiwiMDE5M2UwYTItN2IxYy03YzNlLTlmNTItNmExZDJiM2M0ZDVlIl0",
+        "invitations?after=%00",
         "people?search=%00",
         "people?search=%20",
         "groups?search=",

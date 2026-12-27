@@ -1259,6 +1259,7 @@
               "recovery_codes_removed",
               "signed_out_elsewhere",
               "recovery_started",
+              "recovery_stopped",
               "recovered",
               "invitation_made",
               "invitation_ended",
@@ -2185,7 +2186,7 @@
         "type": "object"
       },
       "InvitationList": {
-        "description": "Part of a list.",
+        "description": "Part of a list that is sorted by name, without regard to capitals or to marks on letters, and then by\naddress.",
         "properties": {
           "items": {
             "items": {
@@ -2194,17 +2195,25 @@
             "type": "array"
           },
           "next": {
-            "description": "Send this as `after`, just as it is, to go on. Null when there is nothing after these.",
+            "description": "Send this as `after`, just as it is, to go on. Null when there is nothing after these. Somebody whose\nname is changed while you go through the pages can be in two of them or in none.",
             "example": null,
             "type": [
               "string",
               "null"
             ]
+          },
+          "total": {
+            "description": "How many there are in all that fit what was asked for, on every page.",
+            "example": 1,
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
           "items",
-          "next"
+          "next",
+          "total"
         ],
         "type": "object"
       },
@@ -3396,7 +3405,7 @@
         "type": "object"
       },
       "PersonList": {
-        "description": "Part of a list.",
+        "description": "Part of a list that is sorted by name, without regard to capitals or to marks on letters, and then by\naddress.",
         "properties": {
           "items": {
             "items": {
@@ -3405,17 +3414,25 @@
             "type": "array"
           },
           "next": {
-            "description": "Send this as `after`, just as it is, to go on. Null when there is nothing after these.",
+            "description": "Send this as `after`, just as it is, to go on. Null when there is nothing after these. Somebody whose\nname is changed while you go through the pages can be in two of them or in none.",
             "example": null,
             "type": [
               "string",
               "null"
             ]
+          },
+          "total": {
+            "description": "How many there are in all that fit what was asked for, on every page.",
+            "example": 1,
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
           "items",
-          "next"
+          "next",
+          "total"
         ],
         "type": "object"
       },
@@ -3544,6 +3561,42 @@
           "address"
         ],
         "type": "object"
+      },
+      "PersonToShow": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Person"
+          },
+          {
+            "properties": {
+              "address_is_verified": {
+                "description": "Whether that address is known to be theirs. Only then are apps told it, and some apps let nobody in\nwithout one. Null for a caller who may not manage people, and once they have left.",
+                "example": true,
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "recovery": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/RecoveryUnderWay",
+                    "description": "The recovery that somebody here started for them last, for as long as its link works. Null when there\nis none, when it was stopped, and for a caller who may not start one."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "address_is_verified",
+              "recovery"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "A person, with what whoever manages them has to know."
       },
       "Plan": {
         "description": "What a configuration file changes.",
@@ -3852,6 +3905,46 @@
         "required": [
           "person",
           "note"
+        ],
+        "type": "object"
+      },
+      "RecoveryStopped": {
+        "description": "A recovery that was stopped.",
+        "properties": {
+          "person": {
+            "description": "Whom it was for.",
+            "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "person"
+        ],
+        "type": "object"
+      },
+      "RecoveryUnderWay": {
+        "description": "A recovery that is under way. Whether the person got the link or used it is theirs to say.",
+        "properties": {
+          "by": {
+            "$ref": "#/components/schemas/Actor"
+          },
+          "started_at": {
+            "example": "2027-01-10T09:30:00Z",
+            "format": "date-time",
+            "type": "string"
+          },
+          "until": {
+            "description": "When the link stops working if the letter went out at once. While the mail server is away the letter\nwaits, for a day at most, and the link works for an hour from then on. Stopping the recovery stops\nthat too.",
+            "example": "2027-01-10T10:30:00Z",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "started_at",
+          "by",
+          "until"
         ],
         "type": "object"
       },
@@ -7149,6 +7242,7 @@
                 "recovery_codes_removed",
                 "signed_out_elsewhere",
                 "recovery_started",
+                "recovery_stopped",
                 "recovered",
                 "invitation_made",
                 "invitation_ended",
@@ -7370,6 +7464,7 @@
                 "recovery_codes_removed",
                 "signed_out_elsewhere",
                 "recovery_started",
+                "recovery_stopped",
                 "recovered",
                 "invitation_made",
                 "invitation_ended",
@@ -8138,7 +8233,8 @@
                       "version": 1
                     }
                   ],
-                  "next": null
+                  "next": null,
+                  "total": 1
                 },
                 "schema": {
                   "$ref": "#/components/schemas/PersonList"
@@ -8413,7 +8509,8 @@
                       "why": null
                     }
                   ],
-                  "next": null
+                  "next": null,
+                  "total": 1
                 },
                 "schema": {
                   "$ref": "#/components/schemas/InvitationList"
@@ -9646,7 +9743,8 @@
                       "version": 1
                     }
                   ],
-                  "next": null
+                  "next": null,
+                  "total": 1
                 },
                 "schema": {
                   "$ref": "#/components/schemas/PersonList"
@@ -9660,7 +9758,7 @@
             "$ref": "#/components/responses/Problem"
           }
         },
-        "summary": "Lists the people of the organization."
+        "summary": "Lists the people of the organization by name."
       }
     },
     "/api/v1/organizations/{organization}/people/{person}": {
@@ -9771,6 +9869,7 @@
               "application/json": {
                 "example": {
                   "address": "robin@example.com",
+                  "address_is_verified": true,
                   "changed": {
                     "at": "2027-01-10T09:30:00Z",
                     "by": {
@@ -9791,13 +9890,22 @@
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "joined_at": "2027-01-10T09:30:00Z",
                   "name": "Robin Vega",
+                  "recovery": {
+                    "by": {
+                      "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "kind": "agent",
+                      "name": "deploy-agent"
+                    },
+                    "started_at": "2027-01-10T09:30:00Z",
+                    "until": "2027-01-10T10:30:00Z"
+                  },
                   "roles": [
                     "admin"
                   ],
                   "version": 1
                 },
                 "schema": {
-                  "$ref": "#/components/schemas/Person"
+                  "$ref": "#/components/schemas/PersonToShow"
                 }
               }
             },
@@ -10045,6 +10153,50 @@
       }
     },
     "/api/v1/organizations/{organization}/people/{person}/recovery": {
+      "delete": {
+        "description": "A letter that waits does not go out any more, and no link works that was sent because somebody of this organization started a recovery. Whoever used one before is back in, and this does not undo it. What the person asked for themselves goes on. The answer is the same whether there was anything or not. Nobody stops one of someone with a role above their own, but for their own. Needs the permission `start_recovery`.",
+        "operationId": "stop_recovery",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person's id, from the list of people.",
+            "in": "path",
+            "name": "person",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "person": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryStopped"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Stops what was started so that a person gets back in."
+      },
       "post": {
         "description": "First make sure that it is really them who asks, such as by calling them: starting it says that you know them, and takes the place of their second step in this organization. The link goes to their own address and is shown to nobody else. It works once, for an hour. Nobody starts one for someone with a role above their own, or for themselves, and a key counts as whoever made it. Five letters go to one person in a day, those of invitations among them. It takes the mail server of whoever runs Hallkeep. Needs the permission `start_recovery`.",
         "operationId": "start_recovery",

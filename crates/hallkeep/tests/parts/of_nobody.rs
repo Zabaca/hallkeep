@@ -5,8 +5,9 @@ use super::Part;
 pub const PART: Part = Part {
     needs: "
 POST   /api/v1/organizations/{organization}/people/{person}/recovery      start_recovery
+DELETE /api/v1/organizations/{organization}/people/{person}/recovery      start_recovery
 ",
-    held: 1,
+    held: 2,
     // The admin who makes all changes is also the person whom the route names.
     left: &["own_recovery"],
     entries: &[
