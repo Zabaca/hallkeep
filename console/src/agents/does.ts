@@ -42,3 +42,29 @@ export const mostOf = <K extends Pick<Key, "id" | "does" | "apps">>(
 /** A key that ends within two weeks is worth a new one now. */
 export const endsSoon = (expiresAt: string, now = new Date()): boolean =>
   new Date(expiresAt).getTime() - now.getTime() < 14 * 24 * 60 * 60 * 1000;
+
+type Dated = Pick<Key, "id" | "does" | "created_at">;
+
+/**
+ * The keys that work, the newest first. All after the first are what a new one was made to take the
+ * place of.
+ */
+export const working = <K extends Dated>(keys: readonly K[]): K[] =>
+  keys
+    .filter((key) => key.does !== null)
+    .sort((a, b) => b.created_at.localeCompare(a.created_at) || (a.id < b.id ? 1 : -1));
+
+type Reach = Pick<Key, "role" | "read_only" | "apps">;
+
+/**
+ * Whether one was made to do what the other was. Two that differ may both be meant to stay, such as
+ * one for every app beside one for a single app.
+ */
+export const sameReach = (a: Reach, b: Reach): boolean => {
+  const apps = (key: Reach) =>
+    key.apps
+      ?.map((app) => app.id)
+      .sort()
+      .join() ?? "every";
+  return a.role === b.role && a.read_only === b.read_only && apps(a) === apps(b);
+};

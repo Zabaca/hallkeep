@@ -1,7 +1,8 @@
 {% extends "door.html" %}
 {% block script %}{% endblock %}
 {% block title %}{{ self.question() }}{% endblock %}
-{% block question %}{{ self.question() }}{% endblock %}
+{% block size %}{% if self.long() %} class="long"{% endif %}{% endblock %}
+{% block question %}{% for piece in self.pieces() %}{% match piece %}{% when Piece::Words(words) %}{{ words }}{% when Piece::Address(before, after) %}<span class="unbroken">{{ before }}</span><wbr><span class="unbroken">{{ after }}</span>{% endmatch %}{% endfor %}{% endblock %}
 {% block tone %}{% if can == Can::Nothing || can == Can::Look %}over{% else %}accent{% endif %}{% endblock %}
 {% block more %}
 <ul class="says">
