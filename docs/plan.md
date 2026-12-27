@@ -47,7 +47,8 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | | **4. SAML, provisioning, moving in** | | |
 | 30 | SAML library decision | 00 | merged |
 | 31 | Contract for stage 4 | 27, 30 | todo |
-| 32 | SAML sign-in, checked by outside judges | 31 | todo |
+| 32a | The SAML crate alone, ahead of 31 | 30 | doing |
+| 32 | SAML sign-in, checked by outside judges | 31, 32a | todo |
 | 33 | Jobs, provisioning over SCIM, with a preview | 31 | todo |
 | 34 | Offboarding with its report | 33 | todo |
 | 35 | Templates: 25 apps and two general ones | 32 | todo |

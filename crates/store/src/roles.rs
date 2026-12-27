@@ -296,21 +296,32 @@ impl Tx<InOrganization> {
 
     /// The owners who are not disabled, but for one. Nobody is told who these are.
     pub(crate) async fn owners(&mut self, but: Option<MembershipId>) -> Result<Vec<PersonId>> {
-        let owners: Vec<Uuid> = sqlx::query_scalar(
-            "SELECT m.person_id FROM memberships m
+        let owners = self.owners_since(but).await?;
+        Ok(owners.into_iter().map(|(owner, _)| owner).collect())
+    }
+
+    /// The same with when each joined or came back, whoever is here longest first.
+    pub(crate) async fn owners_since(
+        &mut self,
+        but: Option<MembershipId>,
+    ) -> Result<Vec<(PersonId, OffsetDateTime)>> {
+        let owners: Vec<(Uuid, OffsetDateTime)> = sqlx::query_as(
+            "SELECT m.person_id, greatest(m.created_at, m.came_back_at) AS since FROM memberships m
             JOIN membership_roles h ON h.organization_id = m.organization_id AND h.membership_id = m.id
             JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
             WHERE m.organization_id = $1 AND m.id IS DISTINCT FROM $2 AND m.ended_at IS NULL
-                AND r.key = 'owner'",
+                AND r.key = 'owner'
+            ORDER BY since, m.id",
         )
         .bind(self.organization())
         .bind(but.map(MembershipId::as_uuid))
         .fetch_all(self.connection())
         .await?;
         let mut enabled = Vec::new();
-        for owner in owners.into_iter().map(PersonId::from_uuid) {
+        for (owner, since) in owners {
+            let owner = PersonId::from_uuid(owner);
             if self.is_enabled(owner).await? {
-                enabled.push(owner);
+                enabled.push((owner, since));
             }
         }
         Ok(enabled)

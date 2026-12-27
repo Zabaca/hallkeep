@@ -10,6 +10,7 @@ POST   /api/v1/organizations/{organization}/invitations                   manage
 POST   /api/v1/organizations/{organization}/invitations/{invitation}/send-again manage_people
 DELETE /api/v1/organizations/{organization}/invitations/{invitation}      manage_people
 PATCH  /api/v1/organizations/{organization}/people/{person}               manage_people
+GET    /api/v1/organizations/{organization}/mail/failed-letters           read
 DELETE /api/v1/organizations/{organization}/people/{person}               manage_people
 GET    /api/v1/organizations/{organization}/people/{person}/departure     read_audit_log
 GET    /api/v1/organizations/{organization}/mail                          read
