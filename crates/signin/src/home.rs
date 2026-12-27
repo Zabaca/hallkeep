@@ -189,8 +189,10 @@ impl<S: Storage> App<S> {
         }))
     }
 
-    /// Which of their organizations ask for more before this request goes on, and for what. All that could,
-    /// when each lets them in as they are: then they were asked to sign in anew.
+    /// Which of their organizations this request can be for, and what each asks for.
+    ///
+    /// Of one that is for no app it is not known. So it can be for any of theirs: those that turn them away
+    /// come first, and then those that let them in, where a change can take a sign-in from the last minutes.
     async fn asking(
         &self,
         session: &Session,
@@ -221,21 +223,24 @@ impl<S: Storage> App<S> {
                 Decision::Refused(_) => Vec::new(),
             });
         }
-        let mut asking = Vec::new();
-        for row in means.belongs_to.iter().take(MOST_ASKED) {
-            let decided = decide_inside(&self.storage, person, row.organization, id, now).await;
-            if let Err(Refused {
-                reason: Reason::ProofMissing(missing),
-                ..
-            }) = decided.map_err(Problem::stored::<S>)?
-            {
-                asking.push((row.organization, missing));
+        let (mut asking, mut lets_in) = (Vec::new(), Vec::new());
+        for (n, row) in means.belongs_to.iter().enumerate() {
+            let organization = row.organization;
+            if n >= MOST_ASKED {
+                lets_in.push(anew(organization));
+                continue;
+            }
+            let decided = decide_inside(&self.storage, person, organization, id, now).await;
+            match decided.map_err(Problem::stored::<S>)? {
+                Err(Refused {
+                    reason: Reason::ProofMissing(missing),
+                    ..
+                }) => asking.push((organization, missing)),
+                Err(_) => {}
+                Ok(_) => lets_in.push(anew(organization)),
             }
         }
-        if asking.is_empty() {
-            let belongs_to = means.belongs_to.iter();
-            asking = belongs_to.map(|row| anew(row.organization)).collect();
-        }
+        asking.append(&mut lets_in);
         Ok(asking)
     }
 

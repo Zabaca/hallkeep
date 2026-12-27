@@ -997,6 +997,13 @@ async fn a_password_is_offered_again_only_where_it_is_enough() {
         .await;
     let body = page_at(&mut robin, &app).await;
     has(&body, &[ONCE_MORE, BY_PASSWORD], &[NOT_ENOUGH_HERE]);
+    // Elsewhere it is not known for which of the two they sign in again. It can be the one that lets them in as
+    // they are, before a change there or the yes to an agent, and then the password is what they need.
+    assert_eq!(place.inside(&mut robin).await, "in");
+    let body = page_at(&mut robin, GO).await;
+    has(&body, &[ONCE_MORE, BY_PASSWORD], &[NOT_ENOUGH_HERE]);
+    // Neither takes it.
+    place.rules(only_passkey).await;
     let body = page_at(&mut robin, GO).await;
     has(&body, &passkey, &[BY_PASSWORD, BY_CODE, ONCE_MORE]);
 }
