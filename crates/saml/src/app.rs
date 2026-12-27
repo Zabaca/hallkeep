@@ -12,6 +12,21 @@ pub struct Address {
     pub number: Option<u16>,
 }
 
+/// Addresses of one app. Real ones have a handful.
+pub const MOST_ADDRESSES: usize = 100;
+
+/// Certificates that one app signs with. Each request, by anybody, is tried against all of them.
+pub const MOST_CERTIFICATES: usize = 10;
+
+/// Where an app asks to be answered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AnswerAt {
+    /// It does not say, so at its first address.
+    First,
+    Address(String),
+    Number(u16),
+}
+
 /// What is done about signatures on an app's requests.
 #[derive(Clone, Debug)]
 pub enum Requests {
@@ -58,22 +73,17 @@ impl App {
         if !text::is_entity_id(&id) {
             return Err(Refusal::UnfitAppId);
         }
-        if addresses.is_empty() {
-            return Err(Refusal::NoAddress);
-        }
-        if !addresses
-            .iter()
-            .all(|one| library::is_address(&one.address))
-        {
-            return Err(Refusal::UnfitAddress);
-        }
+        fit(&addresses)?;
         let mut numbers = HashSet::new();
         let mut given = addresses.iter().filter_map(|one| one.number);
         if !given.all(|number| numbers.insert(number)) {
             return Err(Refusal::NumberTwice);
         }
-        if matches!(&requests, Requests::Signed(certificates) if certificates.is_empty()) {
-            return Err(Refusal::NoCertificate);
+        if let Requests::Signed(certificates) = &requests {
+            if certificates.is_empty() {
+                return Err(Refusal::NoCertificate);
+            }
+            few(certificates)?;
         }
         Ok(Self {
             id,
@@ -92,9 +102,13 @@ impl App {
         self.found(|one| one.address == sent)
     }
 
-    /// The address with this number.
-    pub(crate) fn numbered(&self, number: u16) -> Result<Registered<'_>, Refusal> {
-        self.found(|one| one.number == Some(number))
+    /// The address that a request asks for, if it is one of the app's.
+    pub fn answer_at(&self, asked: &AnswerAt) -> Result<Registered<'_>, Refusal> {
+        match asked {
+            AnswerAt::First => self.first_address(),
+            AnswerAt::Address(address) => self.address(address),
+            AnswerAt::Number(number) => self.found(|one| one.number == Some(*number)),
+        }
     }
 
     /// Where an answer goes that no request asked for, or whose request named no address.
@@ -111,6 +125,31 @@ impl App {
         let address = &own.ok_or(Refusal::NotRegistered)?.address;
         Ok(Registered { app: self, address })
     }
+}
+
+/// Whether an app can have these addresses.
+pub(crate) fn fit(addresses: &[Address]) -> Result<(), Refusal> {
+    if addresses.is_empty() {
+        return Err(Refusal::NoAddress);
+    }
+    if addresses.len() > MOST_ADDRESSES {
+        return Err(Refusal::TooManyAddresses);
+    }
+    if !addresses
+        .iter()
+        .all(|one| library::is_address(&one.address))
+    {
+        return Err(Refusal::UnfitAddress);
+    }
+    Ok(())
+}
+
+/// Whether an app can have as many certificates.
+pub(crate) fn few(certificates: &[Certificate]) -> Result<(), Refusal> {
+    if certificates.len() > MOST_CERTIFICATES {
+        return Err(Refusal::TooManyCertificates);
+    }
+    Ok(())
 }
 
 impl<'a> Registered<'a> {

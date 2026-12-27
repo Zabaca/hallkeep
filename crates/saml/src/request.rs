@@ -1,9 +1,11 @@
 //! What an app asks when it sends somebody to sign in.
 
+use std::fmt;
+
 use time::{Duration, OffsetDateTime};
 
 use crate::library::{self, Fields, Unproven};
-use crate::{App, Refusal, Registered, Requests, text};
+use crate::{AnswerAt, App, NameFormat, Refusal, Registered, Requests, text};
 
 /// Bytes that are read of a request, before and after it is unpacked. Real ones have about a
 /// thousand.
@@ -19,8 +21,9 @@ pub const LONGEST_ID: usize = 256;
 /// twice as long to notice that a request is sent again.
 pub const REQUEST_COUNTS_FOR: Duration = Duration::minutes(5);
 
-/// The two ways a request arrives, each as it was sent.
-#[derive(Clone, Copy, Debug)]
+/// The two ways a request arrives, each as it was sent. `Debug` shows neither: an app may have put
+/// anything into a `RelayState`.
+#[derive(Clone, Copy)]
 pub enum Sent<'a> {
     /// The query of the address, without the `?`. It is not decoded: a signature is over these very
     /// letters.
@@ -32,16 +35,76 @@ pub enum Sent<'a> {
     },
 }
 
-/// A request that reads, from whom it says. Anybody can write one.
-#[derive(Debug)]
+/// A request that reads, from whom it says. Anybody can write one. `Debug` leaves out the
+/// `RelayState`.
 pub struct Asked<'a> {
     unproven: Unproven<'a>,
     issuer: String,
+    to: AnswerAt,
     relay_state: Option<String>,
 }
 
-/// A request that holds against the app it is from.
-#[derive(Clone, Debug)]
+/// What an app asks for beyond an answer. Nothing here is done by this crate, and an answer says
+/// nothing of it: an app that does not look takes it as done. So whoever answers does what is asked,
+/// or says that it is not done, with [`NoAnswer`](crate::NoAnswer).
+///
+/// `Scoping` (which login servers may be asked) is missing, since the library passes over it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Wants {
+    /// How the person has to have signed in (`RequestedAuthnContext`). Every answer says
+    /// `unspecified`. If it cannot be done: [`WhyNot::AnotherWay`](crate::WhyNot::AnotherWay).
+    pub way: Option<WantedWay>,
+    /// What the person is to be called (`NameIDPolicy`), when it says anything. If the app is set up
+    /// to get another: [`WhyNot::AnotherName`](crate::WhyNot::AnotherName).
+    pub name: Option<WantedName>,
+    /// Whether the app asks for limits on the answer (`Conditions`). If they are not kept:
+    /// [`WhyNot::NotDoneHere`](crate::WhyNot::NotDoneHere), as for the next.
+    pub conditions: bool,
+    /// The number of a set of attributes in the app's metadata.
+    pub attributes: Option<u16>,
+}
+
+/// How an app wants a person to have signed in, such as with a second factor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WantedWay {
+    /// The ways it names, each as an address. One of them is enough. Empty when it names them in the
+    /// other form of the standard (`AuthnContextDeclRef`), which can never be met here.
+    pub classes: Vec<String>,
+    pub comparison: Comparison,
+}
+
+/// How the way somebody signed in has to compare with the ones named.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Comparison {
+    /// One of them. This is also what is meant when nothing is said.
+    Exact,
+    /// As strong as one of them, or stronger.
+    Minimum,
+    /// Stronger than each of them.
+    Better,
+    /// As strong as can be, and no stronger than one of them.
+    Maximum,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WantedName {
+    pub format: WantedFormat,
+    /// For whom the name is to be (`SPNameQualifier`).
+    pub meant_for: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum WantedFormat {
+    /// It leaves the kind of name to us.
+    #[default]
+    Any,
+    One(NameFormat),
+    /// One that is not made here, such as a new name at each sign-in (`transient`).
+    Another(String),
+}
+
+/// A request that holds against the app it is from. `Debug` leaves out the `RelayState`.
+#[derive(Clone)]
 pub struct Request<'a> {
     /// The answer names it. Hallkeep takes each once.
     pub id: String,
@@ -55,6 +118,39 @@ pub struct Request<'a> {
     pub quietly: bool,
     /// Whether the app is known to have sent it, by its signature.
     pub proven: bool,
+    pub wants: Wants,
+}
+
+impl fmt::Debug for Sent<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Redirect { .. } => "Redirect(..)",
+            Self::Post { .. } => "Post(..)",
+        })
+    }
+}
+
+impl fmt::Debug for Asked<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Asked")
+            .field("issuer", &self.issuer)
+            .field("to", &self.to)
+            .finish_non_exhaustive()
+    }
+}
+
+impl fmt::Debug for Request<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Request")
+            .field("id", &self.id)
+            .field("app", &self.to.app().id())
+            .field("to", &self.to.address())
+            .field("again", &self.again)
+            .field("quietly", &self.quietly)
+            .field("proven", &self.proven)
+            .field("wants", &self.wants)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<'a> Asked<'a> {
@@ -86,6 +182,7 @@ impl<'a> Asked<'a> {
         let issuer = unproven.issuer().filter(|id| text::is_entity_id(id));
         let issuer = issuer.ok_or(Refusal::NoIssuer)?.to_owned();
         Ok(Self {
+            to: unproven.to()?,
             unproven,
             issuer,
             relay_state,
@@ -95,6 +192,13 @@ impl<'a> Asked<'a> {
     /// The id of the app that it says it is from, to find the app by. Nothing shows that it is.
     pub fn issuer(&self) -> &str {
         &self.issuer
+    }
+
+    /// Where it asks to be answered, as it was sent: to find the app when several have the same id,
+    /// and to tell an admin which address is not registered. It can be up to [`LONGEST_REQUEST`]
+    /// long.
+    pub fn answer_at(&self) -> &AnswerAt {
+        &self.to
     }
 
     #[cfg(any(test, feature = "fuzz"))]
@@ -125,12 +229,12 @@ impl<'a> Asked<'a> {
             version,
             sent_at,
             destination,
-            address,
-            number,
+            to,
             binding,
             names_someone,
             again,
             quietly,
+            wants,
         } = fields;
         if version != "2.0" {
             return Err(Refusal::AnotherVersion);
@@ -156,20 +260,14 @@ impl<'a> Asked<'a> {
         if names_someone {
             return Err(Refusal::AsksForSomeone);
         }
-        let to = match (address, number) {
-            (Some(address), None) => app.address(&address)?,
-            (None, Some(number)) => app.numbered(number)?,
-            (None, None) => app.first_address()?,
-            // The standard has one or the other, and they could say different things.
-            (Some(_), Some(_)) => return Err(Refusal::Unreadable),
-        };
         Ok(Request {
             id,
-            to,
+            to: app.answer_at(&to)?,
             relay_state: self.relay_state,
             again,
             quietly,
             proven,
+            wants,
         })
     }
 }
