@@ -48,17 +48,19 @@ pub struct Asked<'a> {
 /// nothing of it: an app that does not look takes it as done. So whoever answers does what is asked,
 /// or says that it is not done, with [`NoAnswer`](crate::NoAnswer).
 ///
-/// `Scoping` (which login servers may be asked) is missing, since the library passes over it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// `Scoping` (which login servers may be asked) is missing, since the library passes over it. So is
+/// `AllowCreate="false"`, which says to make no new name for somebody: ours are not made for a request.
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Wants {
     /// How the person has to have signed in (`RequestedAuthnContext`). Every answer says
     /// `unspecified`. If it cannot be done: [`WhyNot::AnotherWay`](crate::WhyNot::AnotherWay).
     pub way: Option<WantedWay>,
-    /// What the person is to be called (`NameIDPolicy`), when it says anything. If the app is set up
-    /// to get another: [`WhyNot::AnotherName`](crate::WhyNot::AnotherName).
+    /// What the person is to be called (`NameIDPolicy`), when it says anything that the app does not get
+    /// anyway. If it is set up to get another: [`WhyNot::AnotherName`](crate::WhyNot::AnotherName).
     pub name: Option<WantedName>,
-    /// Whether the app asks for limits on the answer (`Conditions`). If they are not kept:
-    /// [`WhyNot::NotDoneHere`](crate::WhyNot::NotDoneHere), as for the next.
+    /// Whether the app asks for limits on the answer (`Conditions`). The standard leaves it to us
+    /// whether they are kept, so the person is let in, and an admin is told. The same goes for the
+    /// next.
     pub conditions: bool,
     /// The number of a set of attributes in the app's metadata.
     pub attributes: Option<u16>,
@@ -130,6 +132,20 @@ impl fmt::Debug for Sent<'_> {
     }
 }
 
+/// Cut, since it holds what was sent.
+impl fmt::Debug for Wants {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            way,
+            name,
+            conditions,
+            attributes,
+        } = self;
+        let all = format!("Wants({way:?}, {name:?}, {conditions}, {attributes:?})");
+        f.write_str(&text::cut(&all))
+    }
+}
+
 impl fmt::Debug for Asked<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Asked")
@@ -195,8 +211,7 @@ impl<'a> Asked<'a> {
     }
 
     /// Where it asks to be answered, as it was sent: to find the app when several have the same id,
-    /// and to tell an admin which address is not registered. It can be up to [`LONGEST_REQUEST`]
-    /// long.
+    /// and to tell an admin which address is not registered, in the short form that it prints as.
     pub fn answer_at(&self) -> &AnswerAt {
         &self.to
     }
@@ -234,8 +249,13 @@ impl<'a> Asked<'a> {
             names_someone,
             again,
             quietly,
-            wants,
+            mut wants,
         } = fields;
+        // A name for this app is what it gets anyway.
+        if let Some(name) = &mut wants.name {
+            name.meant_for.take_if(|id| id == app.id());
+        }
+        wants.name.take_if(|name| *name == WantedName::default());
         if version != "2.0" {
             return Err(Refusal::AnotherVersion);
         }

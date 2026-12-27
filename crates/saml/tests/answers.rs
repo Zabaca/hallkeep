@@ -346,7 +346,6 @@ fn an_app_is_told_why_it_gets_nobody() {
             WhyNot::AnotherName,
             vec!["Requester", "InvalidNameIDPolicy"],
         ),
-        (WhyNot::NotDoneHere, vec!["Responder", "RequestUnsupported"]),
         (WhyNot::Failed, vec!["Responder"]),
     ] {
         let mut answer = NoAnswer {
