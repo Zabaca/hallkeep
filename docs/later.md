@@ -18,6 +18,7 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | A long read, a dump, a `VACUUM` or a `CREATE INDEX CONCURRENTLY` on any table stops an update after a minute | The old version goes on until that is over. For the index the message says that the database went away, which is not what happened | PR 52 |
 | An update that writes a table anew shows "no access" for a moment to some who sign in during it. 0025 does | They are sent on by themselves, but for an app that asks quietly (`prompt=none`). Nobody gets in by it. Only an installation from before 0025 meets it; a test should keep later migrations from it | PR 52, 56 |
 | **Words and small gaps** | | |
+| "Going on to …" stays in the browser after an app with its own kind of address (`com.example.app:`) was opened, and its button, pressed late, says "This sign-in is over" | Reads wrong, and opening the app again helps. With a web app it is met only when that is slow | PR 118 |
 | The command cannot start or stop somebody's recovery | It takes the console or the API | 12 |
 | The settings of the mail server are not part of a configuration file | Two installations are kept alike by hand | 13 |
 | A letter can outlast two days when Hallkeep was off for days, and stopping the recovery then writes no entry | The link ends all the same | PR 56 |
@@ -72,7 +73,6 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Turning off the address in the ID token does not reach an app that somebody is signed in to until that sign-in ends | It is said at the setting. The same holds for groups | PR 104 |
 | The first page and the page to sign in take longer than in step with the number of somebody's organizations: 1,000 in 91 ms, 5,000 in 786 ms, and of 50 loads at once by such a person 40 are told to come back | Only for somebody in thousands. `judge_inside_each` copies the whole session for each organization, which is probably why (not measured apart) | PR 106 |
 | A name with a Greek capital Nu or Upsilon in place of N or Y is not taken for the same name | Two letters more in the table of `plain-addresses` | PR 41 |
-| Access in authentik that ends by itself was never seen for real, since making one takes a paid licence | It comes out for nobody and is named; only a made-up answer tests it | 36a |
 | Migration 0039 holds the table of people while it fills a column: 4 to 5 s in which nobody gets in, with 100,000 people | Nobody has that many before 0039. The next such column goes in three steps: the column and its trigger, the fill without a lock on readers, then `NOT NULL` | 17b |
 | **Tests** | | |
 | The test that a request and its answer are read by one clock catches its mutant in only 2 of 20 runs | Hold the clock, or drop the test and say so | PR 83, hk-r12-1 |
