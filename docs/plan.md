@@ -51,7 +51,8 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 32 | SAML sign-in, checked by outside judges | 31, 32a | todo |
 | 33 | Jobs, provisioning over SCIM, with a preview | 31 | todo |
 | 34 | Offboarding with its report | 33 | todo |
-| 35 | Templates: 25 apps and two general ones | 32 | todo |
+| 35a | The data of the templates, ahead of 35 | 22 | doing |
+| 35 | Templates: 25 apps and two general ones, picked and tried | 32, 35a | todo |
 | 36 | Importer from authentik | 31 | todo |
 | | **5. App login** | | |
 | 40 | Contract for stage 5 | 34 | todo |
