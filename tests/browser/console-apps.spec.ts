@@ -149,8 +149,6 @@ test("an app is added, its values copied, tried, its address mended, and others 
 });
 
 test("the walk fits a phone and a desk, light and dark", async ({ hallkeep, device: _, page }) => {
-  // Each step is looked at in four shapes.
-  test.slow();
   await setUp(hallkeep, page);
   await page.emulateMedia({ reducedMotion: "reduce" });
   const app = await walk(hallkeep, page, async (name) => {

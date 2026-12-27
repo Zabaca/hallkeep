@@ -18,7 +18,8 @@ export default defineConfig({
         "front-check.spec.ts",
         "console-apps-grafana.spec.ts",
       ],
-  timeout: containers ? 8 * 60_000 : 30_000,
+  // The machines of CI differ by nearly twice in how fast they are.
+  timeout: containers ? 8 * 60_000 : ci ? 60_000 : 30_000,
   expect: { timeout: containers ? 20_000 : 5_000 },
   fullyParallel: true,
   // Of the four cores of CI's machine. The default is two, which takes 18 percent longer; four saves
