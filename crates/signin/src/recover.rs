@@ -96,7 +96,7 @@ pub async fn asked<S: Storage>(
     let attempt = here.attempt(Try::RecoveryAsked, Some(address.as_bytes()));
     app.may_try(attempt).await?;
     let job = recovery_asked(&app.ring, address).map_err(Problem::failed)?;
-    let queued = app.storage.ask_recovery(&job).await;
+    let queued = app.storage.ask_recovery(&job, here.from).await;
     queued.map_err(Problem::stored::<S>)?;
     Ok(Redirect::to(&here.link("/recover/asked")).into_response())
 }

@@ -96,7 +96,7 @@ pub struct AppLeft {
 pub enum SignInsLeft {
     /// It could not be read, or not yet.
     Unknown,
-    /// They never opened it as far as the log goes, or it has heard of every end.
+    /// They never opened it, as far as the log goes.
     None,
     /// There is one, which would end.
     Open,
@@ -105,11 +105,15 @@ pub enum SignInsLeft {
     Ended,
     /// The app is being told of this end or of an earlier one. With what went wrong the last time.
     Telling { why: Option<String> },
+    /// It was told of the last one, and Hallkeep knows of none before that it could not be told of. They can
+    /// still be in it by one that ended while the app wanted to be told of nothing, or that nobody ended and that
+    /// was removed after 30 days or more: neither is written down.
     Told {
         #[serde(with = "time::serde::rfc3339")]
         at: OffsetDateTime,
     },
-    /// It could not be told, now or of an earlier end, and was told nothing since. That is not tried again.
+    /// It could not be told of one, now or before, and that is not tried again. It counts whatever the app was
+    /// told since, because that was about another sign-in.
     NotTold {
         #[serde(with = "time::serde::rfc3339")]
         at: OffsetDateTime,

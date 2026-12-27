@@ -11,8 +11,13 @@ import { Advanced } from "../kit/Advanced.tsx";
 import { Confirm } from "../kit/Confirm.tsx";
 import { Field, Form } from "../kit/Form.tsx";
 import { ProblemView } from "../kit/ProblemView.tsx";
+import { ProblemError } from "../lib/problem.ts";
 import { More } from "../log/Happened.tsx";
 import { moment } from "../people/moment.ts";
+import { keptDraft } from "../save/kept.ts";
+import { SavingForm } from "../save/SavingForm.tsx";
+import { useKept } from "../save/use-kept.ts";
+import { useSaving } from "../save/use-saving.ts";
 import { words as text } from "./Mail.words.ts";
 import { words } from "./words.ts";
 
@@ -36,9 +41,7 @@ export const Mail = () => {
 };
 
 const Inside = ({ settings, read }: { settings: Settings; read: Read<Settings> }) => {
-  const api = useApi();
-  const organization = useOrganization();
-  const may = organization.may("change_organization");
+  const may = useOrganization().may("change_organization");
   return (
     <>
       {settings.notes.map((note) => (
@@ -46,30 +49,7 @@ const Inside = ({ settings, read }: { settings: Settings; read: Read<Settings> }
       ))}
       <Failed />
       {may && settings.server !== null && <Test />}
-      {may ? (
-        // Fresh fields for each version, so that nothing typed rests on an older one.
-        <Server key={settings.version} settings={settings} read={read} />
-      ) : (
-        <p>{text.cannot}</p>
-      )}
-      {may && settings.server !== null && (
-        <div className="buttons">
-          <Confirm
-            trigger={text.remove.trigger}
-            title={text.remove.title}
-            lost={[...text.remove.lost]}
-            yes={{
-              label: text.remove.yes,
-              busyLabel: text.remove.busy,
-              action: async () => {
-                await api.remove("/mail", {}, { version: read.version });
-                readAgain();
-              },
-            }}
-            no={text.remove.no}
-          />
-        </div>
-      )}
+      {may ? <Server settings={settings} read={read} /> : <p>{text.cannot}</p>}
     </>
   );
 };
@@ -123,7 +103,7 @@ const next = (one: components["schemas"]["FailedLetter"]): string => {
 
 const Test = () => {
   const api = useApi();
-  const [address, setAddress] = useState("");
+  const [address, setAddress] = useKept("mail.test");
   const [tested, setTested] = useState<Tested & { address: string }>();
   return (
     <Section title={text.test.title}>
@@ -167,127 +147,217 @@ const Test = () => {
   );
 };
 
+const USUAL_PORTS: Record<string, string> = { tls: "465", starttls: "587", none: "25" };
+
+/** The password is not among them: only that one was typed is kept, so that the form can say so. */
+const fieldsOf = ({ server }: Settings) => ({
+  host: server?.host ?? "",
+  login: server?.login ?? "",
+  password_typed: false as boolean,
+  sender: server?.sender ?? "",
+  sender_name: server?.sender_name ?? "",
+  port: server === null ? "" : String(server.port),
+  security: (server?.security ?? "tls") as string,
+});
+
+/** Where a password would go, and as whom. */
+const besideIt = ({ host, login }: ReturnType<typeof fieldsOf>) => JSON.stringify([host, login]);
+
+interface Password {
+  value: string;
+  /** The version and `besideIt` when it was typed. */
+  on: string | undefined;
+  beside: string;
+  /**
+   * Why the field was emptied: somebody else changed something, another host or login was chosen,
+   * or a refusal at the field says why.
+   */
+  gone: "moved" | "elsewhere" | "refused" | undefined;
+}
+
+const noPassword = (gone?: Password["gone"]): Password => ({
+  value: "",
+  on: undefined,
+  beside: "",
+  gone,
+});
+
+const whyEmpty = (gone: Password["gone"]) =>
+  gone === "moved"
+    ? text.passwordMoved
+    : gone === "elsewhere"
+      ? text.passwordElsewhere
+      : text.passwordAgain;
+
 /** Three questions, and the rest folded. The password is typed, sent once and kept nowhere. */
 const Server = ({ settings, read }: { settings: Settings; read: Read<Settings> }) => {
   const api = useApi();
-  const was = {
-    host: settings.server?.host ?? "",
-    login: settings.server?.login ?? "",
-    sender: settings.server?.sender ?? "",
-    sender_name: settings.server?.sender_name ?? "",
-    port: settings.server === null ? "" : String(settings.server.port),
-    security: settings.server?.security ?? "tls",
-  };
-  const [typed, setTyped] = useState(was);
-  const [password, setPassword] = useState("");
-  const set = (name: keyof typeof was) => (value: string) =>
-    setTyped((all) => ({ ...all, [name]: value }));
-
-  const usualPort = typed.security === "starttls" ? "587" : "465";
-  const unusual = [typed.security !== "tls", typed.port !== "" && typed.port !== usualPort].filter(
-    Boolean,
-  ).length;
-  const changed = Object.entries(typed).filter(
-    ([name, value]) => value !== was[name as keyof typeof was],
+  const organization = useOrganization();
+  // It is for the server and the login that it was typed beside, and goes to no other. And whatever
+  // somebody else changed meanwhile, it is typed again.
+  const [password, setPassword] = useState(() => noPassword());
+  const forget = (gone?: Password["gone"]) => setPassword(noPassword(gone));
+  const saving = useSaving({
+    name: "mail",
+    read,
+    value: settings,
+    fields: fieldsOf,
+    send: async (changes, version) => {
+      const { password_typed, ...rest } = changes;
+      // Only what was changed, so that nothing set through the API is written over.
+      const body: Record<string, unknown> = { ...rest };
+      const all = { ...fieldsOf(settings), ...changes };
+      if (password_typed === true) {
+        // The version too: after a try that was too late, `settings` is not what is there.
+        const title =
+          password.value === ""
+            ? whyEmpty(password.gone)
+            : password.on !== version
+              ? text.passwordMoved
+              : password.beside !== besideIt(all)
+                ? text.passwordElsewhere
+                : undefined;
+        if (title !== undefined) {
+          forget("refused");
+          throw new ProblemError({ code: "value_missing", title, detail: "", field: "password" });
+        }
+        body["password"] = password.value;
+      }
+      if (settings.server === null) {
+        body["host"] = all.host;
+        body["sender"] = all.sender;
+      }
+      if (body["login"] === "") body["login"] = null;
+      if ("port" in body) {
+        // An emptied one is the usual one, as the help says, and the API takes no empty one.
+        const port = all.port === "" ? (USUAL_PORTS[all.security] ?? "") : all.port;
+        // What is no number is sent as it is, for the API to say what it takes.
+        body["port"] = /^\d+$/.test(port) ? Number(port) : port;
+      }
+      const sent = body as Body<"patch", "/mail">;
+      const got = await api.patch("/mail", {}, sent, { version });
+      forget();
+      return got;
+    },
+  });
+  // Folded away, what was filled in there would seem to be gone after signing in.
+  const [open] = useState(() =>
+    ["port", "security"].some((field) => field in keptDraft(organization, "mail")),
   );
 
-  const save = async () => {
-    // Only what was changed, so that nothing set through the API is written over.
-    const body: Record<string, unknown> = Object.fromEntries(changed);
-    if (settings.server === null) {
-      body["host"] = typed.host;
-      body["sender"] = typed.sender;
-    }
-    if ("login" in body && typed.login === "") body["login"] = null;
-    if ("port" in body) {
-      if (typed.port === "") delete body["port"];
-      else body["port"] = Number(typed.port);
-    }
-    if (password !== "") body["password"] = password;
-    await api.patch("/mail", {}, body as Body<"patch", "/mail">, { version: read.version });
-    setPassword("");
-    readAgain();
-  };
+  const { values } = saving;
+  // At once, or what is typed next would be added to it and take it along.
+  if (password.value !== "") {
+    if (password.on !== read.version) forget("moved");
+    else if (password.beside !== besideIt(values)) forget("elsewhere");
+  }
+  const mark = saving.field("password_typed");
+  const security = saving.field("security");
+  const unusual = [
+    values.security !== "tls",
+    values.port !== "" && values.port !== USUAL_PORTS[values.security],
+  ].filter(Boolean).length;
+  const help =
+    values.password_typed && password.value === "" && password.gone !== "refused"
+      ? whyEmpty(password.gone)
+      : settings.server?.login == null
+        ? text.passwordNew
+        : text.passwordKept;
 
   return (
-    <Section title={settings.server === null ? text.adding : text.form}>
-      <Form
-        label={text.form}
-        submit={{ label: text.save, busyLabel: text.busy, action: save }}
-        unsaved={changed.length > 0 || password !== ""}
-        advanced={
-          <Advanced count={2} unusual={unusual}>
-            <div className="field">
-              <label htmlFor="mail-security">{text.security}</label>
-              <select
-                id="mail-security"
-                name="security"
-                className="input"
-                value={typed.security}
-                onChange={(event) => set("security")(event.target.value)}
-              >
-                {["tls", "starttls", "none"].map((one) => (
-                  <option key={one} value={one}>
-                    {text.securities[one]}
-                  </option>
-                ))}
-              </select>
+    <>
+      <Section title={settings.server === null ? text.adding : text.form}>
+        <SavingForm
+          saving={{
+            ...saving,
+            undo: () => {
+              saving.undo();
+              forget();
+            },
+            take: (name) => {
+              saving.take(name);
+              if (password.value !== "") forget("moved");
+            },
+          }}
+          label={text.form}
+          submit={text.save}
+          busy={text.busy}
+          labels={{
+            host: text.host,
+            login: text.login,
+            password_typed: text.password,
+            sender: text.sender,
+            sender_name: text.senderName,
+            port: text.port,
+            security: text.security,
+          }}
+          advanced={
+            <Advanced count={2} unusual={unusual} open={open}>
+              <div className="field">
+                <label htmlFor="mail-security">{text.security}</label>
+                <select
+                  id="mail-security"
+                  name="security"
+                  className="input"
+                  value={security.value}
+                  onChange={(event) => security.onChange(event.target.value)}
+                >
+                  {["tls", "starttls", "none"].map((one) => (
+                    <option key={one} value={one}>
+                      {text.securities[one]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <Field {...saving.field("port")} label={text.port} help={text.portHelp} />
+            </Advanced>
+          }
+        >
+          <Field {...saving.field("host")} label={text.host} help={text.hostHelp} mono />
+          <Field {...saving.field("login")} label={text.login} help={text.loginHelp} mono />
+          <Field
+            name="password"
+            type="password"
+            label={text.password}
+            help={help}
+            value={password.value}
+            onChange={(value) => {
+              setPassword({ value, on: read.version, beside: besideIt(values), gone: undefined });
+              mark.onChange(value !== "");
+            }}
+            autoComplete="new-password"
+          />
+          <Field {...saving.field("sender")} type="email" label={text.sender} />
+          <Field {...saving.field("sender_name")} label={text.senderName} />
+          {values.host !== (settings.server?.host ?? "") && values.host !== "" && (
+            <div className="effect" role="status">
+              <h3>{words.does}</h3>
+              <p>{text.effect(values.host)}</p>
             </div>
-            <Field
-              name="port"
-              label={text.port}
-              help={text.portHelp}
-              value={typed.port}
-              onChange={set("port")}
-            />
-          </Advanced>
-        }
-      >
-        <Field
-          name="host"
-          label={text.host}
-          help={text.hostHelp}
-          value={typed.host}
-          onChange={set("host")}
-          mono
-        />
-        <Field
-          name="login"
-          label={text.login}
-          help={text.loginHelp}
-          value={typed.login}
-          onChange={set("login")}
-          mono
-        />
-        <Field
-          name="password"
-          type="password"
-          label={text.password}
-          help={settings.server?.login == null ? text.passwordNew : text.passwordKept}
-          value={password}
-          onChange={setPassword}
-          autoComplete="new-password"
-        />
-        <Field
-          name="sender"
-          type="email"
-          label={text.sender}
-          value={typed.sender}
-          onChange={set("sender")}
-        />
-        <Field
-          name="sender_name"
-          label={text.senderName}
-          value={typed.sender_name}
-          onChange={set("sender_name")}
-        />
-        {typed.host !== was.host && typed.host !== "" && (
-          <div className="effect" role="status">
-            <h3>{words.does}</h3>
-            <p>{text.effect(typed.host)}</p>
-          </div>
-        )}
-      </Form>
-    </Section>
+          )}
+        </SavingForm>
+      </Section>
+      {settings.server !== null && (
+        <div className="buttons">
+          <Confirm
+            trigger={text.remove.trigger}
+            title={text.remove.title}
+            lost={[...text.remove.lost]}
+            yes={{
+              label: text.remove.yes,
+              busyLabel: text.remove.busy,
+              action: async () => {
+                await api.remove("/mail", {}, { version: read.version });
+                // What was filled in was about the server that is gone.
+                saving.undo();
+                forget();
+                readAgain();
+              },
+            }}
+            no={text.remove.no}
+          />
+        </div>
+      )}
+    </>
   );
 };

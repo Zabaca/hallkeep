@@ -264,6 +264,13 @@ impl Fixture {
 
         insert(
             &mut db,
+            sqlx::query("INSERT INTO last_turns (tried, came_from, turn) VALUES (0, $1, 1)")
+                .bind(hash().to_vec()),
+        )
+        .await;
+
+        insert(
+            &mut db,
             sqlx::query("INSERT INTO removed_apps (app_id) VALUES ($1)").bind(Uuid::now_v7()),
         )
         .await;
@@ -419,7 +426,7 @@ async fn person(db: &mut PgConnection, name: &str) -> (PersonId, SessionId) {
     .await;
     insert(
         db,
-        sqlx::query("INSERT INTO recovery_links (token_hash, person_id, sent_to, expires_at) VALUES ($1, $2, $3, now() + interval '1 hour')")
+        sqlx::query("INSERT INTO recovery_links (token_hash, person_id, sent_to, job_id, expires_at) VALUES ($1, $2, $3, gen_random_uuid(), now() + interval '1 hour')")
             .bind(hash().to_vec())
             .bind(id)
             .bind(format!("{name}@example.com")),
@@ -569,6 +576,16 @@ async fn side(
     }
     for one in [&admin, &ordinary, &shared, &ended] {
         sign_in(db, &place, one).await;
+    }
+    // They asked for what they have, so that these are there and change nothing.
+    for one in [&admin, &ordinary, &shared, &ended] {
+        for sql in [
+            "INSERT INTO asked_access (person_id, app_id, id, app_title, created_at, expires_at) SELECT person_id, $2, gen_random_uuid(), 'Wiki', now(), now() + interval '37 days' FROM memberships WHERE id = $1",
+            "INSERT INTO access_requests (id, organization_id, app_id, membership_id, person_id, created_at, expires_at) SELECT gen_random_uuid(), organization_id, $2, id, person_id, now(), now() + interval '30 days' FROM memberships WHERE id = $1",
+        ] {
+            let sql = sqlx::query(sql).bind(one.membership.as_uuid());
+            insert(db, sql.bind(app.as_uuid())).await;
+        }
     }
     let left = Uuid::now_v7();
     // With what the job does that this queues.

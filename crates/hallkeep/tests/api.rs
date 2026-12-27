@@ -1309,6 +1309,16 @@ async fn the_description_is_true() {
             );
             api.fixture.database.run(again).await;
         }
+        // So did the yes with who asked.
+        if route.id == "decline_access_request" {
+            let again = format!(
+                "INSERT INTO access_requests (id, organization_id, app_id, membership_id, person_id, created_at, expires_at)
+                SELECT '{}', organization_id, '{}', id, person_id, now(), now() + interval '30 days'
+                FROM memberships WHERE organization_id = '{}' AND name = 'member'",
+                ids["request"], ids["app"], ids["organization"],
+            );
+            api.fixture.database.run(again).await;
+        }
         let said = api.ask(&route.method, &right, &admin).await;
         assert_eq!(
             said.status,
@@ -2055,6 +2065,124 @@ async fn a_group_has_members_and_a_list_goes_on_where_it_stopped() {
         (again.status, again.problem().as_str()),
         (404, "not_in_group")
     );
+}
+
+/// Ticket 25b: who waits is found by the app and by the person, a yes that cannot be is told why at its field,
+/// and the second answer finds nothing to answer.
+#[tokio::test]
+async fn whoever_asked_for_access_is_answered_once() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let admin = api.admin(a).await;
+    let requests = "/api/v1/organizations/org-a/access-requests";
+    api.post(APPS, wiki2(), &admin).await.good();
+    // The admin asked as well, for the other app.
+    let asked = format!(
+        "DELETE FROM access_requests;
+        INSERT INTO access_requests (id, organization_id, app_id, membership_id, person_id, why,
+            created_at, expires_at)
+        SELECT uuidv7(), m.organization_id, p.id, m.id, m.person_id, 'For <b>June</b>', now(),
+            now() + interval '30 days'
+        FROM memberships m, apps p
+        WHERE p.name = 'notes' AND m.id IN ('{}', '{}')",
+        a.member.membership, a.admin.membership
+    );
+    api.fixture.database.run(asked).await;
+    let list = async |filter: String| {
+        let said = api.get(&format!("{requests}?{filter}"), &admin).await;
+        said.good()["items"].as_array().unwrap().clone()
+    };
+    assert_eq!(list(String::new()).await.len(), 2);
+    assert_eq!(list("app=notes".to_owned()).await.len(), 2);
+    assert_eq!(list("app=wiki".to_owned()).await.len(), 0);
+    let member = list(format!("person={}", a.member.membership)).await;
+    let own = list(format!("app=notes&person={}", a.admin.membership)).await;
+    assert_eq!((member.len(), own.len()), (1, 1));
+    assert_eq!(member[0]["why"], "For <b>June</b>");
+    for (filter, code) in [
+        ("app=nots".to_owned(), "app_not_found"),
+        (format!("person={}", GroupId::new()), "person_not_found"),
+    ] {
+        let said = api.get(&format!("{requests}?{filter}"), &admin).await;
+        assert_eq!(said.problem(), code);
+    }
+
+    let path =
+        |one: &Value, what: &str| format!("{requests}/{}/{what}", one["id"].as_str().unwrap());
+    let group = json!({ "name": "nobody", "title": "Nobody" });
+    api.post("/api/v1/organizations/org-a/groups", group, &admin)
+        .await
+        .good();
+    let yes = path(&member[0], "accept");
+    let no = path(&member[0], "decline");
+    for (path, body, code, field, fix) in [
+        (
+            &yes,
+            json!({ "group": "nobody" }),
+            "not_in_group",
+            None,
+            "that they are in",
+        ),
+        (
+            &yes,
+            json!({ "group": "nots" }),
+            "group_not_found",
+            Some("group"),
+            "",
+        ),
+        (
+            &yes,
+            json!({ "role": "nots" }),
+            "role_not_found",
+            Some("role"),
+            "",
+        ),
+        (
+            &no,
+            json!({ "reason": "" }),
+            "request_wrong",
+            Some("reason"),
+            "one line",
+        ),
+        (
+            &no,
+            json!({ "reason": "a\nb" }),
+            "request_wrong",
+            Some("reason"),
+            "one line",
+        ),
+        (
+            &no,
+            json!({ "reason": "a".repeat(301) }),
+            "request_wrong",
+            Some("reason"),
+            "one line",
+        ),
+    ] {
+        let said = api.post(path, body.clone(), &admin).await;
+        assert_eq!(said.problem(), code, "{body}");
+        let said = said.json();
+        assert_eq!(said["field"].as_str(), field, "{said}");
+        assert!(said["fix"].as_str().unwrap().contains(fix), "{said}");
+    }
+    // Whoever asked has the right to answer, and not this one.
+    let person = api.console(a.admin.person).await;
+    for (what, body) in [("accept", json!({})), ("decline", json!({}))] {
+        let said = api.post(&path(&own[0], what), body, &person).await;
+        assert_eq!((said.status, said.problem().as_str()), (403, "own_request"));
+    }
+    assert_eq!(list(String::new()).await.len(), 2);
+
+    let given = api.post(&yes, json!({}), &admin).await.good();
+    assert_eq!(given["person"]["id"], a.member.membership.to_string());
+    for path in [&yes, &no] {
+        let again = api.post(path, json!({}), &admin).await;
+        assert_eq!(again.problem(), "access_request_not_found");
+    }
+    let said = json!({ "reason": "The office does that." });
+    let told = api.post(&path(&own[0], "decline"), said, &admin).await;
+    assert_eq!(told.good(), own[0]);
+    assert_eq!(list(String::new()).await.len(), 0);
 }
 
 /// What is typed is only ever looked for, and only among what the organization has (refusal R17).
@@ -3699,7 +3827,10 @@ async fn a_plan_that_nobody_applied_takes_no_name_out_of_a_file() {
     let apply = async |plan: &Value| {
         let id = plan["id"].as_str().unwrap();
         let apply = format!("{plans}/{id}/apply");
-        api.post(&apply, json!({}), &agent).await.good();
+        let done = api.post(&apply, json!({}), &agent).await.good();
+        // Once it is done nobody is told to do it.
+        let said = done["notes"].to_string();
+        assert!(!said.contains("file_names_not_kept"), "{said}");
     };
     // The one that offers to apply a plan that changes nothing.
     let offers = |plan: &Value| -> Option<String> {
