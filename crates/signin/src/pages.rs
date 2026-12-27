@@ -8,7 +8,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use hallkeep_core::{
     AskedState, Has, Home, Method, Next, OwnKey, OwnMeans, OwnSession, OwnSessions, RecoveryNeeds,
-    SessionId, SetUp, SignedInBy, ToShow,
+    SessionId, SetUp, ToShow,
 };
 
 use crate::asking::Ask;
@@ -349,10 +349,10 @@ impl WaysInPage {
     /// What they signed in with.
     fn signed_in_with(session: &OwnSession) -> &'static str {
         match session.signed_in_by {
-            SignedInBy::Passkey => "a passkey",
-            SignedInBy::Password => "your password",
-            SignedInBy::EmailCode => "a code by email",
-            SignedInBy::OutsideLogin(_) => "your organization's own login",
+            Method::Passkey => "a passkey",
+            Method::Password => "your password",
+            Method::EmailCode => "a code by email",
+            Method::OutsideLogin => "your organization's own login",
         }
     }
 

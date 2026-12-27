@@ -17,8 +17,7 @@ use axum::routing::{get, post};
 use axum::{Extension, Form, Router};
 use hallkeep_core::{
     Accepted, FullySignedIn, Invited, InvitedAs, JustShown, Keeps, MeansVersion, NewMeans,
-    NewPasskey, NewPerson, Opens, PendingRequest, PersonId, RequestId, Session, SignedInBy, ToJoin,
-    Try, Visitor,
+    NewPasskey, NewPerson, Opens, PersonId, RequestId, Session, SignedInBy, ToJoin, Try,
 };
 use hallkeep_keys::{TokenHash, TokenKind};
 use serde::{Deserialize, Serialize};
@@ -486,21 +485,8 @@ async fn comes_back<S: Storage>(
     here: &Here,
     link: [u8; 32],
 ) -> Result<RequestId, Problem> {
-    app.may_try(here.attempt(Try::SignInBegun, None)).await?;
-    let back = PendingRequest {
-        app: None,
-        continue_at: BACK.to_owned(),
-        data: serde_json::to_string(&Kept { link }).map_err(Problem::failed)?,
-    };
-    let now = OffsetDateTime::now_utc();
-    let visitor = Visitor {
-        browser: here.browser(),
-        also: &[],
-        from: here.from,
-        person: here.session(app).await?.map(|session| session.person),
-    };
-    let kept = app.storage.keep_request(visitor, &back, now);
-    kept.await.map_err(Problem::stored::<S>)
+    let link = serde_json::to_string(&Kept { link }).map_err(Problem::failed)?;
+    app.comes_back(here, BACK, link).await
 }
 
 /// What a button without a passkey sends.

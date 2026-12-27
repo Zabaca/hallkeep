@@ -89,6 +89,10 @@ pub enum WhyNot {
     NotSignedIn,
     /// The person may not open the app.
     Denied,
+    /// The person did not sign in the way that the app asked for, such as with a second factor.
+    AnotherWay,
+    /// The app asked for another kind of name than the one it is set up to get.
+    AnotherName,
     /// Something failed here.
     Failed,
 }

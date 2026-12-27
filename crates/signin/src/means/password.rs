@@ -13,7 +13,7 @@ use tokio::time::Instant;
 
 use crate::hashing::{BUSY, Sets};
 use crate::means::NO_ADDRESS;
-use crate::means::own::{Said, change, change_at, fresh, fresh_to_change};
+use crate::means::own::{Said, change, fresh, fresh_to_change};
 use crate::pages::{Frame, PasswordPage, SetPasswordPage, Wrong, show, show_as};
 use crate::problem::Problem;
 use crate::setup::typed_address;
@@ -216,11 +216,9 @@ pub async fn set<S: Storage>(
             return show_as(StatusCode::UNPROCESSABLE_ENTITY, &page);
         }
     };
-    let now = OffsetDateTime::now_utc();
-    let version = change_at(&app, &full, &MeansChange::SetPassword { hash }, now).await?;
-    // Whoever set it knows it. That it was at this very moment tells it from one that somebody typed to
-    // sign in: see `own_sessions`.
-    let by = SignedInBy::Password;
+    let version = change(&app, &full, &MeansChange::SetPassword { hash }).await?;
+    // Whoever set it knows it.
+    let (by, now) = (SignedInBy::Password, OffsetDateTime::now_utc());
     let shown = here.shown(&app, person, by, None, version, now);
     let cookie = shown.await?.map_err(|_| Problem::SignInAgain)?;
     let to = Said::PasswordSet.then_on(&app, &here, &asked).await?;

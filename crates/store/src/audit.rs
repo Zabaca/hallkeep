@@ -5,10 +5,11 @@ use std::collections::BTreeMap;
 
 use hallkeep_core::{
     Actor, ApprovalId, Entry as Shown, EntryActor, EntryFilter, EntryId, Event, KeyId, Listed,
-    OrganizationId, Page, Place, PlanId, Thing, Word,
+    MembershipId, Named, OrganizationId, Page, Place, PlanId, Thing, Word,
 };
 use serde_json::Value;
 use sqlx::postgres::PgRow;
+use sqlx::types::Json;
 use sqlx::{PgConnection, Postgres, QueryBuilder, Row};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -25,6 +26,7 @@ impl Tx<InOrganization> {
     /// What a plan does is written down all at once in the end, by [`Tx::write_entries`]: a trip to the
     /// database for each took longer than a large plan may.
     pub async fn record(&mut self, actor: Actor, event: &Event) -> Result<()> {
+        self.watched.saw(event);
         if self.word.plan.is_some() {
             self.entries.push((actor, event.clone()));
             return Ok(());
@@ -91,6 +93,35 @@ impl Tx<InOrganization> {
             ..Entry::by(Actor::System, event)
         };
         entry.write(self.connection()).await
+    }
+
+    /// Whoever allowed a change says so, in the log of the change itself.
+    pub(crate) async fn record_answer(
+        &mut self,
+        by: Actor,
+        approval: ApprovalId,
+        event: &Event,
+    ) -> Result<()> {
+        let entry = Entry {
+            organization: Some(self.organization()),
+            word: Word {
+                approval: Some(approval),
+                ..Word::default()
+            },
+            ..Entry::by(by, event)
+        };
+        entry.write(self.connection()).await
+    }
+
+    /// [`Tx::record_there`] for what gives an app to their people, or takes it from them. That is
+    /// weighed with the rest of the change.
+    pub(crate) async fn record_elsewhere(
+        &mut self,
+        what: &[(OrganizationId, Event)],
+        gain: bool,
+    ) -> Result<()> {
+        self.watched.saw_elsewhere(what, gain);
+        self.record_there(what).await
     }
 
     /// Writes in the logs of other organizations what this one did to each, such as closing an app that
@@ -345,7 +376,14 @@ async fn purge(connection: &mut PgConnection) -> Result<u64> {
 
 const SELECT_ENTRY: &str =
     "SELECT l.id, l.at, l.kind, l.actor, l.actor_id, l.actor_name, l.reference,
-        l.details::text, l.key_id, l.plan_id, l.approval_id
+        l.details::text, l.key_id, l.plan_id, l.approval_id,
+        (SELECT jsonb_build_array(m.id, m.name)
+            FROM keys k JOIN memberships m ON m.organization_id = k.organization_id
+                AND m.id = coalesce(k.made_by_membership, k.goes_back_to)
+            WHERE k.organization_id = l.organization_id AND k.id = l.key_id) AS on_word_of,
+        (SELECT jsonb_build_array(a.actor_id, a.actor_name) FROM audit_log a
+            WHERE a.organization_id = l.organization_id AND a.approval_id = l.approval_id
+                AND a.kind = 'approval_answered' LIMIT 1) AS allowed_by
     FROM ";
 
 /// Only what is asked for is in the query, so that Postgres reads along the index for it, which has the
@@ -517,7 +555,17 @@ fn shown(row: &PgRow) -> Result<Shown> {
                 .try_get::<Option<_>, _>("approval_id")?
                 .map(ApprovalId::from_uuid),
         },
+        on_word_of: named(row, "on_word_of")?,
+        allowed_by: named(row, "allowed_by")?,
     })
+}
+
+fn named(row: &PgRow, at: &str) -> Result<Option<Named<MembershipId>>> {
+    let found: Option<Json<(Uuid, String)>> = row.try_get(at)?;
+    Ok(found.map(|Json((id, name))| Named {
+        id: MembershipId::from_uuid(id),
+        name,
+    }))
 }
 
 impl Tx<AsPerson> {
@@ -600,20 +648,13 @@ impl<'a> Entry<'a> {
     async fn write(self, connection: &mut PgConnection) -> Result<()> {
         let (kind, details) = stored(self.event)?;
         sqlx::query(
-            // The page that turned somebody away can be loaded again. So the id of that entry is made of what
-            // it says, and the same one is not written twice. Whoever writes may not read the log, and need
-            // not here.
             "INSERT INTO audit_log
                 (id, organization_id, person_id, actor, actor_id, actor_name, reference, kind, details,
                     key_id, plan_id, approval_id)
-            VALUES (CASE WHEN $7::text <> 'app_refused' THEN $1 ELSE encode(substr(sha256(convert_to(
-                    jsonb_build_array($2::uuid, $3::uuid, $4::text, $5::uuid, $6::text, $7::text, $8::jsonb)::text,
-                    'UTF8')), 1, 16), 'hex')::uuid END,
-                $2, $3, $4, $5, coalesce(
-                    (SELECT name FROM memberships WHERE organization_id = $2 AND id = $5),
-                    (SELECT name FROM agents WHERE organization_id = $2 AND id = $5)
-                ), $6, $7, $8, $9, $10, $11)
-            ON CONFLICT DO NOTHING",
+            VALUES ($1, $2, $3, $4, $5, coalesce(
+                (SELECT name FROM memberships WHERE organization_id = $2 AND id = $5),
+                (SELECT name FROM agents WHERE organization_id = $2 AND id = $5)
+            ), $6, $7, $8, $9, $10, $11)",
         )
         .bind(Uuid::now_v7())
         .bind(self.organization)
@@ -633,7 +674,7 @@ impl<'a> Entry<'a> {
 }
 
 /// The kind has a column of its own, to filter by, and the rest is the details.
-fn stored(event: &Event) -> Result<(String, Value)> {
+pub(crate) fn stored(event: &Event) -> Result<(String, Value)> {
     if let Ok(Value::Object(mut details)) = serde_json::to_value(event)
         && let Some(Value::String(kind)) = details.remove("kind")
     {

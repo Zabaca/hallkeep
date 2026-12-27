@@ -5,9 +5,11 @@
 //!
 //! # From an app and back
 //!
-//! 1. [`Asked::read`] reads the request and says which app claims to have sent it. Nothing in it is
-//!    proven yet.
-//! 2. [`Asked::of`] holds it against that app, as it is set up, and gives a [`Request`].
+//! 1. [`Asked::read`] reads the request and says which app claims to have sent it, and where it asks
+//!    to be answered. Nothing in it is proven yet.
+//! 2. [`Asked::of`] holds it against that app, as it is set up, and gives a [`Request`]. What the app
+//!    asks for beyond an answer is in [`Request::wants`]: whoever answers does it or says that it is
+//!    not done.
 //! 3. While the person signs in, what is needed of the request is kept as text. Then
 //!    [`App::address`] holds the address against the app again, as it is set up by then.
 //! 4. [`Answer::sign`] makes the answer, or [`NoAnswer::sign`] one that says why there is none.
@@ -39,12 +41,13 @@ pub use answer::{
     Answer, Attribute, CLOCKS_APART, COUNTS_FOR, Called, Ids, NameFormat, NoAnswer, Posted, Signed,
     WhyNot,
 };
-pub use app::{Address, App, Registered, Requests};
+pub use app::{Address, AnswerAt, App, MOST_ADDRESSES, MOST_CERTIFICATES, Registered, Requests};
 pub use certificate::Certificate;
 pub use key::{LASTS_FOR, NewKey, PrivateKey, Signer};
 pub use metadata::{AppMetadata, LONGEST_METADATA, OurMetadata};
 pub use request::{
-    Asked, LONGEST_ID, LONGEST_RELAY_STATE, LONGEST_REQUEST, REQUEST_COUNTS_FOR, Request, Sent,
+    Asked, Comparison, LONGEST_ID, LONGEST_RELAY_STATE, LONGEST_REQUEST, REQUEST_COUNTS_FOR,
+    Request, Sent, WantedFormat, WantedName, WantedWay, Wants,
 };
 pub use text::LONGEST_NAME;
 
@@ -102,12 +105,20 @@ pub enum Refusal {
     UnfitAddress,
     #[error("Two addresses of the app have the same number.")]
     NumberTwice,
+    #[error("The app has more than {MOST_ADDRESSES} addresses. Leave out those it no longer uses.")]
+    TooManyAddresses,
+    #[error("The app has more than {MOST_CERTIFICATES} certificates. Leave out the old ones.")]
+    TooManyCertificates,
     #[error("There is no certificate to check the app's signature with.")]
     NoCertificate,
     #[error("A certificate does not read, or its key is too short or of a kind that is not used.")]
     UnfitCertificate,
     #[error("This is not the metadata of one app that takes SAML 2.0.")]
     NotAnApp,
+    #[error(
+        "This file describes several apps or login servers. Give the file of this one app alone, or type its id and address."
+    )]
+    SeveralApps,
 
     // What an answer is made of.
     #[error("Hallkeep's own id is empty, too long, or has letters that an id cannot have.")]

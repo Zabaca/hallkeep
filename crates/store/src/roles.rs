@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use hallkeep_core::{
     Acting, Actor, AgentId, Departure, Event, KeyId, KeyLowered, MembershipId, Named, NotAllowed,
     OrganizationFailure, Permission, PersonId, Role, RoleChange, Standing, Through, highest,
-    within_makers,
+    within_key, within_makers,
 };
 use sqlx::Row;
 use time::OffsetDateTime;
@@ -206,6 +206,8 @@ impl Tx<InOrganization> {
                 _ => None,
             }
         };
+        // On someone's word, no more than they may themselves.
+        let role = role.map(|role| self.watched.within(role));
         role.filter(|role| role.may(permission))
             .ok_or_else(|| NotAllowed::Permission.into())
     }
@@ -239,7 +241,7 @@ impl Tx<InOrganization> {
         now: Option<Role>,
     ) -> Result<Vec<KeyLowered>> {
         let rows = sqlx::query(
-            "SELECT k.id, a.id AS agent_id, a.name::text AS agent_name, r.key::text AS role,
+            "SELECT k.id, k.read_only, a.id AS agent_id, a.name::text AS agent_name, r.key::text AS role,
                 s.key::text AS agent_role
             FROM keys k
             JOIN agents a ON a.organization_id = k.organization_id AND a.id = k.agent_id
@@ -258,7 +260,7 @@ impl Tx<InOrganization> {
         .await?;
         let mut lowered = Vec::new();
         for row in rows {
-            let mut own = role(row.try_get("role")?)?;
+            let mut own = within_key(role(row.try_get("role")?)?, row.try_get("read_only")?);
             if let Some(agent) = row.try_get("agent_role")? {
                 own = own.min(role(agent)?);
             }

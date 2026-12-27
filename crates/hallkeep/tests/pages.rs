@@ -540,7 +540,27 @@ async fn a_person_is_told_why_an_app_does_not_open() {
     let off = "UPDATE apps SET disabled_at = now()";
     server.database.run(off).await;
     assert!(browser.get(&path).await.body.contains(&number[..9]));
+    browser.get(&path).await;
     assert_eq!(server.database.value(entries).await, "3");
+    // What is wrong again is written again, though it says the same as the first.
+    server
+        .database
+        .run("UPDATE apps SET disabled_at = NULL")
+        .await;
+    browser.get(&path).await;
+    browser.get(&path).await;
+    assert_eq!(server.database.value(entries).await, "4");
+    // So it is when the app was open to them in between.
+    let give = "INSERT INTO access (id, organization_id, app_id, membership_id)
+        SELECT gen_random_uuid(), m.organization_id, a.id, m.id FROM memberships m, apps a
+        WHERE a.title = 'Payroll'";
+    server.database.run(give).await;
+    let on = browser.get(&path).await.onward();
+    assert_eq!(on, format!("/continue?request={id}"));
+    server.database.run("DELETE FROM access").await;
+    browser.get(&path).await;
+    browser.get(&path).await;
+    assert_eq!(server.database.value(entries).await, "5");
 
     // Someone else can go on from here with the same request.
     let form = page.form_token();

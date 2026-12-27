@@ -195,7 +195,13 @@ fn what_is_signed_is_written_for_others_to_judge() {
         });
         add(&document, &altered, about);
     }
-    for why in [WhyNot::NotSignedIn, WhyNot::Denied, WhyNot::Failed] {
+    for why in [
+        WhyNot::NotSignedIn,
+        WhyNot::Denied,
+        WhyNot::AnotherWay,
+        WhyNot::AnotherName,
+        WhyNot::Failed,
+    ] {
         let answer = NoAnswer {
             to: app.first_address().unwrap(),
             answers: Some("_a1"),
@@ -205,6 +211,7 @@ fn what_is_signed_is_written_for_others_to_judge() {
         };
         let posted = answer.sign(&signer()).unwrap();
         let altered = posted.document().replace("Responder", "Success");
+        let altered = altered.replace("Requester", "Success");
         let about = json!({ "answer": true, "assertion": false, "name": null });
         add(posted.document(), &altered, about);
     }

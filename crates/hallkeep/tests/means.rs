@@ -1402,10 +1402,23 @@ async fn the_page_says_what_somebody_signed_in_with_and_not_what_they_set_up_sin
     let mut there = place.server.browser();
     there.sign_in("/sign-in", &mut place.passkey).await;
     says(&mut there, "a passkey").await;
+    // Once, once more, and then it is removed.
+    for typed in ["seven red kites", "eight green boats"] {
+        let typed = [("password", typed)];
+        let done = there.fill_in("/ways-in/password", &typed).await;
+        assert_eq!(done.onward(), "/ways-in?said=password-set");
+        says(&mut there, "a passkey").await;
+    }
+    let mut other = place.server.browser();
+    other.sign_in("/sign-in", &mut place.passkey).await;
     let set = [("password", "eight green boats")];
-    let done = there.fill_in("/ways-in/password", &set).await;
-    assert_eq!(done.onward(), "/ways-in?said=password-set");
-    says(&mut there, "a passkey").await;
+    other.fill_in("/ways-in/password", &set).await.onward();
+    let form = other.get("/ways-in").await.form_token();
+    let gone = other.submit("/ways-in/password/remove", format!("form={form}"));
+    assert_eq!(gone.await.status, 303);
+    says(&mut other, "a passkey").await;
+    let set = other.fill_in("/ways-in/password", &set).await;
+    assert_eq!(set.onward(), "/ways-in?said=password-set");
 
     // The other way around, and then with what they had made.
     place.rules(ONE_STEP).await;
@@ -1417,7 +1430,20 @@ async fn the_page_says_what_somebody_signed_in_with_and_not_what_they_set_up_sin
     let made = json!({ "name": "Phone" });
     there.make("/passkeys/new", made, &mut phone).await;
     says(&mut there, "your password").await;
-    there.sign_in("/sign-in?then=ways-in", &mut phone).await;
+    let id = "SELECT id FROM passkeys WHERE name = 'Phone'";
+    let remove = format!("/ways-in/passkeys/{}/remove", place.value(id).await);
+    let form = there.get("/ways-in").await.form_token();
+    let gone = there.submit(&remove, format!("form={form}")).await;
+    assert_eq!(gone.status, 303);
+    says(&mut there, "your password").await;
+    // One that an earlier version began has nothing written down.
+    place
+        .run("UPDATE sessions SET opened_by = NULL, opened_at = NULL")
+        .await;
+    says(&mut there, "your password").await;
+    there
+        .sign_in("/sign-in?then=ways-in", &mut place.passkey)
+        .await;
     says(&mut there, "a passkey").await;
 }
 
@@ -1702,7 +1728,14 @@ async fn nobody_vouches_for_themselves() {
         "{}",
         refused.body
     );
-    // Nor with a key they made, or with one that such a key made.
+    // Nor with a key they made, or with one that such a key made. A key takes a sign-in from now, and here
+    // agents wait for nobody, so that it is this that refuses them.
+    place
+        .run(
+            "UPDATE session_proofs SET proven_at = now();
+            UPDATE organizations SET agents_need_approval = false",
+        )
+        .await;
     let http = reqwest::Client::new();
     let mut by = None::<String>;
     for agent in ["first", "second"] {

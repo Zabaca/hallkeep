@@ -164,7 +164,9 @@ export async function tour(
   await at("join-password-mistake");
   // A link that was passed on does less.
   await db`UPDATE organizations SET rules = '{"methods": ["password"]}' WHERE name = 'northwind-dental'`;
-  await page.goto(linkIn(hallkeep.run("person", "invite", "kim@example.com", "--by-hand")));
+  await hallkeep.agentsWaitForNobody();
+  const handed = ["person", "invite", "kim@example.com", "--hand-me-the-link"];
+  await page.goto(linkIn(hallkeep.run(...handed)));
   await at("invitation-by-hand");
   // An owner whom only a code by mail would let in, and who gets none.
   await db`UPDATE organizations SET rules = '{"methods": ["email_code"]}' WHERE name = 'northwind-dental'`;

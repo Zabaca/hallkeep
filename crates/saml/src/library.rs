@@ -7,9 +7,14 @@ use samael::attribute::{Attribute, AttributeValue};
 use samael::crypto::{CertificateParams, CryptoError, UrlVerifierError};
 use samael::idp::{self, AuthnResponseParams, UnverifiedAuthnRequest};
 use samael::key_info::{KeyInfo, X509Data};
-use samael::metadata::{Endpoint, HTTP_POST_BINDING, IdpSsoDescriptor, KeyDescriptor};
+use samael::metadata::{
+    Endpoint, EntityDescriptorType, HTTP_POST_BINDING, IdpSsoDescriptor, KeyDescriptor,
+};
 use samael::ns::{NAMEID_FORMAT_ENTITY, SAML_PROTOCOL_NS};
-use samael::schema::{AttributeStatement, AuthnRequest, Issuer, Response, Status, StatusCode};
+use samael::schema::{
+    AttributeStatement, AuthnContextComparison, AuthnContextRefs, AuthnRequest, Issuer, Response,
+    Status, StatusCode,
+};
 use samael::signature::Signature;
 use samael::url::{percent_decode_form_strict, validate_http_endpoint_url};
 use samael::{
@@ -20,7 +25,8 @@ use samael::{
 use time::{Duration, OffsetDateTime};
 
 use crate::answer::{Called, NameFormat, Signed, WhyNot};
-use crate::{Address, AppMetadata, Refusal, Registered};
+use crate::request::{Comparison, WantedFormat, WantedName, WantedWay, Wants};
+use crate::{Address, AnswerAt, AppMetadata, Refusal, Registered};
 
 pub use samael::Certificate;
 
@@ -52,7 +58,6 @@ pub fn is_address(address: &str) -> bool {
 // Requests.
 
 /// A request that reads, with what its signature is over.
-#[derive(Debug)]
 pub struct Unproven<'a>(UnverifiedAuthnRequest<'a>);
 
 /// What a request says.
@@ -61,12 +66,12 @@ pub struct Fields {
     pub version: String,
     pub sent_at: OffsetDateTime,
     pub destination: Option<String>,
-    pub address: Option<String>,
-    pub number: Option<u16>,
+    pub to: AnswerAt,
     pub binding: Option<String>,
     pub names_someone: bool,
     pub again: bool,
     pub quietly: bool,
+    pub wants: Wants,
 }
 
 pub fn read_redirect(
@@ -101,6 +106,10 @@ impl Unproven<'_> {
         self.0.unverified_issuer().filter(|_| plain)
     }
 
+    pub fn to(&self) -> Result<AnswerAt, Refusal> {
+        to(self.0.unverified_request())
+    }
+
     #[cfg(any(test, feature = "fuzz"))]
     pub fn sent_at(&self) -> Option<OffsetDateTime> {
         ours(self.0.unverified_request().issue_instant)
@@ -128,14 +137,71 @@ impl Unproven<'_> {
     }
 }
 
-fn fields(request: AuthnRequest) -> Result<Fields, Refusal> {
+fn to(request: &AuthnRequest) -> Result<AnswerAt, Refusal> {
+    let address = &request.assertion_consumer_service_url;
+    match (address, request.assertion_consumer_service_index) {
+        (Some(address), None) => Ok(AnswerAt::Address(address.clone())),
+        (None, Some(number)) => Ok(AnswerAt::Number(number)),
+        (None, None) => Ok(AnswerAt::First),
+        // The standard has one or the other, and they could say different things.
+        (Some(_), Some(_)) => Err(Refusal::Unreadable),
+    }
+}
+
+/// The library passes over `Scoping`, so nobody hears of that one.
+fn wants(request: &mut AuthnRequest) -> Wants {
+    let way = request.requested_authn_context.take().map(|asked| {
+        let classes = match asked.refs() {
+            AuthnContextRefs::ClassRefs(classes) => classes.as_slice(),
+            AuthnContextRefs::DeclRefs(_) => &[],
+        };
+        let trimmed = |class: &String| class.trim().to_owned();
+        WantedWay {
+            classes: classes.iter().map(trimmed).collect(),
+            comparison: match asked.comparison {
+                None | Some(AuthnContextComparison::Exact) => Comparison::Exact,
+                Some(AuthnContextComparison::Minimum) => Comparison::Minimum,
+                Some(AuthnContextComparison::Better) => Comparison::Better,
+                Some(AuthnContextComparison::Maximum) => Comparison::Maximum,
+            },
+        }
+    });
+    let name = request.name_id_policy.take().map(|asked| WantedName {
+        format: match asked.format.as_deref().map(str::trim) {
+            None => WantedFormat::Any,
+            Some(sent) => named(sent),
+        },
+        meant_for: asked.sp_name_qualifier,
+    });
+    Wants {
+        way,
+        name: name.filter(|name| *name != WantedName::default()),
+        conditions: request.conditions.is_some(),
+        attributes: request.attribute_consuming_service_index,
+    }
+}
+
+fn named(sent: &str) -> WantedFormat {
+    // The standard writes it in both ways.
+    let any = "urn:oasis:names:tc:SAML:2.0:nameid-format:unspecified";
+    if [NameIdFormat::Unspecified.uri(), any].contains(&sent) {
+        return WantedFormat::Any;
+    }
+    let mut ours = [NameFormat::Email, NameFormat::Persistent].into_iter();
+    match ours.find(|one| format(*one) == sent) {
+        Some(one) => WantedFormat::One(one),
+        None => WantedFormat::Another(sent.to_owned()),
+    }
+}
+
+fn fields(mut request: AuthnRequest) -> Result<Fields, Refusal> {
     Ok(Fields {
+        to: to(&request)?,
+        wants: wants(&mut request),
         id: request.id,
         version: request.version,
         sent_at: ours(request.issue_instant).ok_or(Refusal::Unreadable)?,
         destination: request.destination,
-        address: request.assertion_consumer_service_url,
-        number: request.assertion_consumer_service_index,
         binding: request.protocol_binding,
         names_someone: request.subject.is_some(),
         again: request.force_authn.unwrap_or(false),
@@ -313,6 +379,8 @@ impl Outer<'_> {
         let (first, second) = match why {
             WhyNot::NotSignedIn => ("Responder", Some("NoPassive")),
             WhyNot::Denied => ("Responder", Some("RequestDenied")),
+            WhyNot::AnotherWay => ("Responder", Some("NoAuthnContext")),
+            WhyNot::AnotherName => ("Requester", Some("InvalidNameIDPolicy")),
             WhyNot::Failed => ("Responder", None),
         };
         let code = |name, nested| StatusCode {
@@ -454,17 +522,24 @@ pub fn write_metadata(
 }
 
 pub fn read_metadata(sent: &str, longest: usize) -> Result<AppMetadata, Refusal> {
-    let read_whole = EntityDescriptor::from_xml_with_max_bytes(sent, longest);
-    let metadata = read_whole.map_err(|why| read(idp::Error::ParseMetadata(why)))?;
+    let whole = EntityDescriptorType::from_xml_with_max_bytes(sent, longest);
+    let whole = whole.map_err(|why| read(idp::Error::ParseMetadata(why)))?;
     let speaks = |protocols: &Option<String>| {
         let mut protocols = protocols
             .iter()
             .flat_map(|all| all.split_ascii_whitespace());
         protocols.any(|one| one == SAML_PROTOCOL_NS)
     };
-    let mut roles = metadata.sp_sso_descriptors.iter();
-    let role = roles.find(|role| speaks(&role.protocol_support_enumeration));
-    let role = role.ok_or(Refusal::NotAnApp)?;
+    // A file can hold many. Login servers among them do not count.
+    let mut apps = whole.iter().filter_map(|(one, _)| {
+        let mut roles = one.sp_sso_descriptors.iter();
+        let role = roles.find(|role| speaks(&role.protocol_support_enumeration))?;
+        Some((one, role))
+    });
+    let (metadata, role) = apps.next().ok_or(Refusal::NotAnApp)?;
+    if apps.next().is_some() {
+        return Err(Refusal::SeveralApps);
+    }
 
     let mut services: Vec<_> = role.assertion_consumer_services.iter().collect();
     services.retain(|one| one.binding.trim() == POST);
@@ -515,8 +590,52 @@ fn ours(time: Timestamp) -> Option<OffsetDateTime> {
 
 #[cfg(test)]
 mod tests {
+    use aws_lc_rs::rand::SystemRandom;
+    use aws_lc_rs::signature::{
+        ECDSA_P256_SHA256_ASN1_SIGNING, ECDSA_P256_SHA256_FIXED_SIGNING,
+        ECDSA_P384_SHA384_ASN1_SIGNING, ECDSA_P384_SHA384_FIXED_SIGNING, EcdsaKeyPair,
+    };
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
+
     use super::*;
-    use crate::NewKey;
+    use crate::{App, Asked, NewKey, Requests, Sent};
+
+    /// In the form that OpenSAML writes (ASN.1), and in the one of the standard for XML (fixed).
+    #[test]
+    fn a_request_signed_with_an_elliptic_curve_is_taken_in_both_forms() {
+        let now = OffsetDateTime::from_unix_timestamp(1_798_365_600).unwrap();
+        let random = SystemRandom::new();
+        let at = "https://login.example.com/saml";
+        let plain = crate::fuzz::usual_query();
+        for (kind, name) in [
+            (&ECDSA_P256_SHA256_ASN1_SIGNING, "ecdsa-sha256"),
+            (&ECDSA_P256_SHA256_FIXED_SIGNING, "ecdsa-sha256"),
+            (&ECDSA_P384_SHA384_ASN1_SIGNING, "ecdsa-sha384"),
+            (&ECDSA_P384_SHA384_FIXED_SIGNING, "ecdsa-sha384"),
+        ] {
+            let private_key = EcdsaKeyPair::generate_pkcs8(kind, &random).unwrap();
+            let pair = EcdsaKeyPair::from_pkcs8(kind, private_key.as_ref()).unwrap();
+            let certificate = certify(private_key.as_ref(), "wiki", now, 9).unwrap();
+            let certificate = crate::Certificate::from_der(certificate.as_der()).unwrap();
+            let address = Address {
+                address: "https://wiki.example.com/saml".to_owned(),
+                number: None,
+            };
+            let signs = Requests::Signed(vec![certificate]);
+            let app = App::new("https://wiki.example.com", vec![address], signs).unwrap();
+            let algorithm = "http%3A%2F%2Fwww.w3.org%2F2001%2F04%2Fxmldsig-more%23";
+            let over = format!("{plain}&SigAlg={algorithm}{name}");
+            let signature = pair.sign(&random, over.as_bytes()).unwrap();
+            let signature = crate::fuzz::escaped(&STANDARD.encode(signature));
+            let good = format!("{over}&Signature={signature}");
+            let held = |query: &str| Asked::read(Sent::Redirect { query })?.of(&app, at, now);
+            assert!(held(&good).unwrap().proven, "{name}");
+            let altered = good.replace("RelayState=a", "RelayState=b");
+            assert_ne!(altered, good);
+            assert_eq!(held(&altered).err(), Some(Refusal::WrongSignature));
+        }
+    }
 
     /// An answer as it was meant, and the document of it.
     fn made() -> (Response, String) {

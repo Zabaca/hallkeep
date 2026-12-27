@@ -326,6 +326,9 @@ test("Grafana gets the address that its organization shows, once a code has show
   compose("up", "--detach", "--wait", "hallkeep");
   const made = compose(..."exec -T hallkeep hallkeep key create --owner --json".split(" "));
   const hallkeepRun = (line: string) => command(JSON.parse(made).secret, ...line.split(" "));
+  // An agent is handed no link of an invitation until a person says yes, which is not what this is about.
+  const alone = "UPDATE hallkeep.organizations SET agents_need_approval = false";
+  compose(..."exec -T postgres psql --username=hallkeep --quiet -c".split(" "), alone);
 
   // Kim owns another organization, and has a passkey from there.
   await aPerson(browser);
@@ -335,7 +338,7 @@ test("Grafana gets the address that its organization shows, once a code has show
   await page.waitForURL("**/console/southwind");
 
   const work = "kim.lund@example.com";
-  await page.goto(linkIn(hallkeepRun(`person invite ${work} --by-hand`)));
+  await page.goto(linkIn(hallkeepRun(`person invite ${work} --hand-me-the-link`)));
   await page.getByRole("button", { name: "Join as Kim Lund" }).click();
   await page.waitForURL("**/console**");
   await page.goto(`${hallkeep}/ways-in`);

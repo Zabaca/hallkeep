@@ -1,0 +1,60 @@
+{
+  "$schema": "../schema.json",
+  "name": "proxmox-ve",
+  "title": "Proxmox VE",
+  "plan": { "single_sign_on": "free", "from": ["users", "faq"] },
+  "blanks": [
+    {
+      "name": "app_url",
+      "title": "The address of the web interface",
+      "find": "What the browser shows when you open Proxmox VE, up to the port and with no slash after it.",
+      "example": "https://pve.example.com:8006"
+    }
+  ],
+  "connections": [
+    {
+      "type": "oidc",
+      "hallkeep": "ready",
+      "pkce": "always",
+      "add": {
+        "redirect_addresses": ["{app_url}"],
+        "public": false,
+        "pkce_required": true
+      },
+      "where": { "text": "A realm of the type openid, for instance with `pveum realm add hallkeep --type openid`, whose options have the names below." },
+      "settings": [
+        { "field": "issuer-url", "value": "{issuer}" },
+        { "field": "client-id", "value": "{client_id}" },
+        { "field": "client-key", "value": "{client_secret}" },
+        { "field": "username-claim", "value": "email", "note": "It cannot be changed later. Without it the usernames are long identifiers." },
+        { "field": "autocreate", "value": "1", "optional": true, "note": "Makes the user at the first sign-in. Without it, add each one first." },
+        { "field": "scopes", "value": "email profile groups", "optional": true, "note": "email profile is what it is unless set. Add groups for groups-claim." },
+        { "field": "groups-claim", "value": "groups", "optional": true }
+      ],
+      "scopes": ["openid", "email", "profile", "groups"],
+      "reads": [
+        { "claim": "sub", "for": "Who it is, and the username when username-claim is not set.", "required": true },
+        { "claim": "email", "for": "The username and the address, with username-claim = email.", "required": true },
+        { "claim": "groups", "for": "Groups, when groups-claim names it.", "required": false }
+      ],
+      "roles": "A new user may do nothing. Give permissions in Proxmox VE, to users or to groups. A group from the claim is called by its name with a dash and the realm after it, and has to exist, unless groups-autocreate is on.",
+      "from": ["users", "api", "library"]
+    }
+  ],
+  "provisioning": { "scim": "unknown" },
+  "notes": [
+    {
+      "text": "The redirect address is the one in the browser. Each node or name by which people open the interface needs its own redirect address in Hallkeep.",
+      "from": ["login-window"]
+    }
+  ],
+  "unknown": [{ "what": "Whether Proxmox VE has SCIM.", "looked": ["users"] }],
+  "sources": [
+    { "id": "users", "url": "https://pve.proxmox.com/pve-docs/chapter-pveum.html", "read": "2026-12-27" },
+    { "id": "api", "url": "https://git.proxmox.com/?p=pve-access-control.git;a=blob_plain;f=src/PVE/API2/OpenId.pm;hb=HEAD", "read": "2026-12-27" },
+    { "id": "library", "url": "https://git.proxmox.com/?p=proxmox.git;a=blob_plain;f=proxmox-openid/src/lib.rs;hb=HEAD", "read": "2026-12-27" },
+    { "id": "login-window", "url": "https://git.proxmox.com/?p=pve-manager.git;a=blob_plain;f=www/manager6/window/LoginWindow.js;hb=HEAD", "read": "2026-12-27" },
+    { "id": "faq", "url": "https://pve.proxmox.com/wiki/FAQ", "read": "2026-12-27" }
+  ],
+  "checked": { "kind": "read", "date": "2026-12-27", "version": "9.3.1" }
+}

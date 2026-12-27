@@ -341,6 +341,11 @@ fn an_app_is_told_why_it_gets_nobody() {
     for (why, codes) in [
         (WhyNot::NotSignedIn, vec!["Responder", "NoPassive"]),
         (WhyNot::Denied, vec!["Responder", "RequestDenied"]),
+        (WhyNot::AnotherWay, vec!["Responder", "NoAuthnContext"]),
+        (
+            WhyNot::AnotherName,
+            vec!["Requester", "InvalidNameIDPolicy"],
+        ),
         (WhyNot::Failed, vec!["Responder"]),
     ] {
         let mut answer = NoAnswer {

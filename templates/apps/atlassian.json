@@ -1,0 +1,70 @@
+{
+  "$schema": "../schema.json",
+  "name": "atlassian",
+  "title": "Atlassian (Jira, Confluence and others, hosted)",
+  "plan": {
+    "single_sign_on": "paid",
+    "needs": "A subscription to Atlassian Guard Standard. A domain that you have proved to be yours.",
+    "from": ["saml"]
+  },
+  "blanks": [],
+  "connections": [
+    {
+      "type": "saml",
+      "hallkeep": "not_yet",
+      "why": "Atlassian takes SAML only here, and Hallkeep does not sign in by SAML yet.",
+      "app": {},
+      "name_id": { "value": "The person's email address." },
+      "attributes": [
+        { "name": "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name", "value": "An identifier of the person that never changes. Not the email address.", "required": true },
+        { "name": "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/givenname", "value": "first_name", "required": false },
+        { "name": "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/surname", "value": "last_name", "required": false }
+      ],
+      "where": {
+        "text": "Atlassian Administration > Security > User security > Identity providers, your directory, Set up SAML single sign-on. Then copy the two service provider addresses back. Turning on Enforce single sign-on in an authentication policy comes last, once you have signed in through Hallkeep. If Hallkeep is down, an organization admin whose address is at a domain you have not verified gets in and turns it off."
+      },
+      "settings": [
+        { "field": "Identity provider Entity ID", "value": "{saml_issuer}" },
+        { "field": "Identity provider SSO URL", "value": "{saml_sso_address}" },
+        { "field": "Public x509 Certificate", "value": "{saml_certificate}" }
+      ],
+      "from": ["saml"]
+    }
+  ],
+  "provisioning": {
+    "scim": "yes",
+    "needs": "Atlassian Guard Standard.",
+    "habits": [
+      "Provisioned people get no invitation.",
+      "Once a directory is connected, its people can be changed from the login server only.",
+      "Somebody who is there already with the same address is linked, not made again.",
+      "Groups reach Jira, Confluence and Trello, and not yet Bitbucket."
+    ],
+    "from": ["scim"]
+  },
+  "notes": [
+    {
+      "text": "The answer must be signed and not encrypted, and the two clocks must agree.",
+      "from": ["saml"]
+    },
+    {
+      "text": "Keep an organization admin whose address is at a domain you have not verified, to get back in if SAML is wrong.",
+      "from": ["saml"]
+    },
+    {
+      "text": "With SAML, Atlassian's own password rules and two-step verification no longer apply.",
+      "from": ["saml"]
+    }
+  ],
+  "unknown": [
+    {
+      "what": "The service provider entity URL and ACS URL. Atlassian shows them while SAML is set up.",
+      "looked": ["saml"]
+    }
+  ],
+  "sources": [
+    { "id": "saml", "url": "https://support.atlassian.com/security-and-access-policies/docs/configure-saml-single-sign-on-with-an-identity-provider/", "read": "2026-12-27" },
+    { "id": "scim", "url": "https://support.atlassian.com/provisioning-users/docs/understand-user-provisioning/", "read": "2026-12-27" }
+  ],
+  "checked": { "kind": "read", "date": "2026-12-27", "version": null }
+}

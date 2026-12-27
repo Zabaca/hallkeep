@@ -473,7 +473,7 @@ impl Tx<InOrganization> {
         now: OffsetDateTime,
     ) -> Result<(Self, (AccessRequest, Option<Grant>))> {
         let (request, person) = self.request(id, now).await?;
-        if self.on_the_word_of() == Some(person) {
+        if self.is_on_the_word_of(person) {
             return Err(AskingFailure::Own.into());
         }
         let reason = match answer {
@@ -592,8 +592,8 @@ pub(crate) use tests::every_change;
 #[cfg(test)]
 mod tests {
     use hallkeep_core::{
-        AskedState, Decision, Departures, GrantFilter, GroupId, Management, NotAllowed, Role,
-        decide_access,
+        ApprovalFailure, Approvals, AskedState, Decision, Departures, GrantFilter, GroupId,
+        Management, NotAllowed, Risk, Role, Yes, decide_access,
     };
     use sqlx::Executor;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -601,6 +601,7 @@ mod tests {
     use tokio::time::sleep;
 
     use super::*;
+    use crate::approvals::{asked_for, to_ask};
     use crate::manage::tests::{agent, inside, key_by};
     use crate::testing::{Fixture, Member, Side, end_membership, patient};
 
@@ -1158,9 +1159,35 @@ mod tests {
                 assert_eq!(answers(by, of(&a.admin), answer).await, Err(own.clone()));
             }
         }
+        // Nor by a yes to somebody else's agent that answers them.
+        let (agent, _) = agent(store, a, "ops", [8; 32]).await;
+        let to_ask = to_ask(asked_for(Risk::MakesAdmin));
+        let approval = store.ask(&agent, &to_ask, now()).await.unwrap().id;
+        let allowed_by = |by: &Acting| {
+            store.with_yes(Yes {
+                approval,
+                by: by.clone(),
+                seen: to_ask.asked.seen.clone(),
+            })
+        };
+        database.run(role(&a.shared, Role::Admin)).await;
+        let other = inside(store, a, &a.shared).await;
+        for answer in [&YES, &no("Not now.")] {
+            let id = of(&a.admin);
+            let store = allowed_by(&admin);
+            let done = store.answer_access_request(&agent, id, answer, now());
+            assert_eq!(done.await.map(drop), Err(own.clone()));
+            // By somebody else's it goes further, to whether this is what they said yes to.
+            let store = allowed_by(&other);
+            let done = store.answer_access_request(&agent, id, answer, now());
+            let done = done.await.map(drop);
+            let Err(Error::Management(Failure::Approval(ApprovalFailure::Changed(_)))) = done
+            else {
+                panic!("{done:?}");
+            };
+        }
         assert_eq!(waiting(&fixture, a).await.len(), 2);
         // The machine's own key goes back to nobody, and an agent's answer is one like any other.
-        let (agent, _) = agent(store, a, "ops", [8; 32]).await;
         assert_eq!(
             answers(&agent, of(&a.admin), &no("Not now.")).await,
             Ok(false)

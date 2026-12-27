@@ -181,6 +181,10 @@ pub async fn no_access<S: Storage>(
     let decided = decide_access(&app.storage, person, wanted.id, through, session.id, now).await;
     let refused = match decided.map_err(Problem::stored::<S>)? {
         Decision::Granted(_) | Decision::Choose(_) => {
+            app.storage
+                .app_opens(id)
+                .await
+                .map_err(Problem::stored::<S>)?;
             return to(&onward(&request.continue_at, id, through));
         }
         Decision::Refused(refused) => refused,
@@ -208,7 +212,7 @@ pub async fn no_access<S: Storage>(
     let reference = reference_of(&format!("{id} {}", person.as_uuid()));
     let noted = app
         .storage
-        .app_refused(person, &wanted, &refused, None, &reference);
+        .app_refused(person, &wanted, &refused, None, Some(id), &reference);
     noted.await.map_err(Problem::stored::<S>)?;
     let home = app
         .storage

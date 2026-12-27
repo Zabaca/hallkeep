@@ -41,7 +41,7 @@ Each rule above has a test that fails without it; every route is run as organiza
 
 **For those who come after**
 
-- 17: an answer is one function, `Store::answer_access_request`, through `Store::change` like any other change, so an agent's yes can wait for a person there.
+- 17: an answer is one function, `Store::answer_access_request`, through `Store::change` like any other change, so an agent's yes is judged there. It does not wait for a person, because an agent gives access without one too. Whoever would say yes to an agent about their own request is refused like whoever answers it themselves.
 - 34: a trigger on the end of a membership ends their requests, whichever change ends it, so its `end_membership` needs no line for this.
 - 44: a session that came only through an outside login is offered nothing and shown nothing of this. Whoever runs that login could otherwise ask and read in their name.
 - A press decides again whether they are turned away, so the log has a second `app_refused` for it.

@@ -129,16 +129,7 @@ pub async fn change<S: Storage>(
     by: &FullySignedIn,
     change: &MeansChange,
 ) -> Result<MeansVersion, Problem> {
-    change_at(app, by, change, OffsetDateTime::now_utc()).await
-}
-
-/// The same for a change that shows something too, which is of the same moment.
-pub async fn change_at<S: Storage>(
-    app: &App<S>,
-    by: &FullySignedIn,
-    change: &MeansChange,
-    now: OffsetDateTime,
-) -> Result<MeansVersion, Problem> {
+    let now = OffsetDateTime::now_utc();
     let changed = app.storage.change_means(by, change, now);
     match changed.await.map_err(Problem::stored::<S>)? {
         Changed::Done(version) => Ok(version),

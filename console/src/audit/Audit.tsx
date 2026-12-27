@@ -1,7 +1,7 @@
 import { Fragment, useSyncExternalStore } from "react";
 import { useOrganization } from "../api/organization.ts";
 import { useList } from "../api/read.ts";
-import { Page } from "../app/Page.tsx";
+import { ListHeading, Page } from "../app/Page.tsx";
 import { Button, buttonClass } from "../kit/Button.tsx";
 import { Loaded } from "../kit/Loaded.tsx";
 import { subscribeAddress, tellAddress } from "../lib/address-bar.ts";
@@ -49,13 +49,13 @@ export default function Audit() {
   return (
     <Page title={words.tab}>
       <div className="stack-tight">
-        <h1 className="theirs">
+        <ListHeading className="theirs">
           {log.load.state === "ready" ? (
             <Said filters={filters} entries={log.load.value} more={log.more !== undefined} />
           ) : (
             words.tab
           )}
-        </h1>
+        </ListHeading>
         <Look filters={filters} set={set}>
           <Loaded of={log.load} what={words.tab} rows={5}>
             {(entries) =>

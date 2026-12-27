@@ -7,7 +7,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use aws_lc_rs::aead::{AES_256_GCM, Aad, Nonce, RandomizedNonceKey};
-use aws_lc_rs::{digest, rand};
+use aws_lc_rs::{digest, hmac, rand};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use uuid::Uuid;
@@ -35,6 +35,8 @@ pub struct KeyRing {
 struct RingKey {
     id: RingKeyId,
     key: RandomizedNonceKey,
+    /// Made from the key, for [`KeyRing::mark`] alone.
+    marks: hmac::Key,
 }
 
 /// Made from the key itself, so a key with a typing mistake in it is noticed when it is read.
@@ -56,6 +58,8 @@ pub enum Purpose {
     EmailCode,
     /// The password of a mail server. Its owner is the organization, and so is its row.
     MailPassword,
+    /// What an agent asked for, as it waits for a person's word. Its owner is the organization.
+    Approval,
 }
 
 /// Where a sealed value belongs. It opens nowhere else.
@@ -256,6 +260,20 @@ impl KeyRing {
         self.open_as(&place.context(), sealed)
     }
 
+    /// The same for the same value in the same place, so that it is found again, and nothing that
+    /// whoever reads the database could try guesses against. With another ring key last, it is another.
+    pub fn mark(&self, place: &Place, value: &[u8]) -> [u8; 32] {
+        let mut mark = hmac::Context::with_key(&self.newest.marks);
+        // Of the same length for each purpose, or the end of one would be the beginning of a value.
+        mark.update(digest::digest(&digest::SHA256, &place.context()).as_ref());
+        mark.update(value);
+        let mut bytes = [0; 32];
+        for (to, from) in bytes.iter_mut().zip(mark.sign().as_ref()) {
+            *to = *from;
+        }
+        bytes
+    }
+
     /// Refuses a key ring that lacks a ring key this database was used with. `checks` are all the
     /// check values the database remembers, none on the first start.
     ///
@@ -321,6 +339,9 @@ fn open(key: &RandomizedNonceKey, nonce: &[u8; 12], context: &[u8], body: &[u8])
     Some(Secret(value))
 }
 
+/// What the key that marks values is made with.
+const MARKS: &[u8] = b"hallkeep key for marks";
+
 /// What a check value is bound to. No place's context begins like it.
 const CHECK: &[u8] = b"hallkeep key ring check";
 
@@ -344,6 +365,7 @@ impl Purpose {
             Self::Job => "job",
             Self::EmailCode => "email code",
             Self::MailPassword => "mail password",
+            Self::Approval => "approval",
         }
     }
 }
@@ -356,8 +378,11 @@ impl RingKey {
         if expected.to_string() != id {
             return None;
         }
+        let marks = hmac::Key::new(hmac::HMAC_SHA256, &secret);
+        let marks = hmac::sign(&marks, MARKS);
         Some(Self {
             id: expected,
+            marks: hmac::Key::new(hmac::HMAC_SHA256, marks.as_ref()),
             key: RandomizedNonceKey::new(&AES_256_GCM, &secret).ok()?,
         })
     }
@@ -494,6 +519,22 @@ mod tests {
         let ring = ring(&[&line()]);
         let sealed = || ring.seal(&place(), b"value").unwrap();
         assert_ne!(sealed(), sealed());
+    }
+
+    #[test]
+    fn a_mark_is_the_same_only_for_the_same_value_in_the_same_place() {
+        let (first, second) = (line(), line());
+        let this = ring(&[&first]);
+        let mark = this.mark(&place(), b"value");
+        assert_eq!(mark, ring(&[&second, &first]).mark(&place(), b"value"));
+        let row = Uuid::from_u128(3);
+        for other in [
+            this.mark(&place(), b"valu"),
+            this.mark(&Place { row, ..place() }, b"value"),
+            ring(&[&second]).mark(&place(), b"value"),
+        ] {
+            assert_ne!(mark, other);
+        }
     }
 
     #[test]

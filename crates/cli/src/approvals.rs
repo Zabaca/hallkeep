@@ -1,21 +1,178 @@
 //! Approvals and agents, and what a program that speaks MCP starts (ticket 17). Its commands stand
 //! beside the others: `Command` in `commands` flattens this one.
+//!
+//! Nothing here says yes. A person does, on a page, signed in.
 
 use clap::Subcommand;
+use serde_json::Value;
 
 use crate::place::Place;
-use crate::run::Done;
-use crate::server::Server;
+use crate::run::{ALL, Done, Said, does, maker, named};
+use crate::server::{Ask, Server};
+use crate::shown::{items, pairs, table, text, time};
 
 #[derive(Subcommand)]
-pub enum Approvals {}
+pub enum Approvals {
+    /// What agents asked for and a person has to allow. They do that on its page, and not here.
+    Approval {
+        #[command(flatten)]
+        place: Place,
+        #[command(subcommand)]
+        command: ApprovalCommand,
+    },
+    /// Agents, with all their keys.
+    Agent {
+        #[command(flatten)]
+        place: Place,
+        #[command(subcommand)]
+        command: AgentCommand,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum ApprovalCommand {
+    /// List what waits, the newest first.
+    List {
+        /// Also what was answered or ran out within the last week
+        #[arg(long)]
+        all: bool,
+    },
+    /// Show one, and what has become of it.
+    Show {
+        /// Its id, from the answer that said that the change waits
+        id: String,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum AgentCommand {
+    /// Show an agent, with every key that ends when it does.
+    Show {
+        /// The agent's short name or its id
+        agent: String,
+    },
+    /// End an agent for good, with its keys and with every key that was made with one of them. "agent
+    /// show" says beforehand which those are.
+    End {
+        /// The agent's short name or its id
+        agent: String,
+    },
+}
 
 impl Approvals {
     pub(crate) fn place(&self) -> &Place {
-        match *self {}
+        match self {
+            Self::Approval { place, .. } | Self::Agent { place, .. } => place,
+        }
     }
 }
 
-pub async fn run(_: &Server, command: &Approvals) -> Done {
-    match *command {}
+pub async fn run(server: &Server, command: &Approvals) -> Done {
+    match command {
+        Approvals::Approval { command, .. } => approval(server, command).await,
+        Approvals::Agent { command, .. } => agent(server, command).await,
+    }
+}
+
+async fn approval(server: &Server, command: &ApprovalCommand) -> Done {
+    match command {
+        ApprovalCommand::List { all } => {
+            let waiting = (!all).then_some("true");
+            let ask = || Ask::get(&["approvals"]).with("waiting", waiting);
+            let found = server.list(ask, ALL).await?;
+            Ok(Said::new(found, |found| {
+                let found = items(found, "/items");
+                if found.is_empty() {
+                    return "Nothing waits for a person.".to_owned();
+                }
+                found.iter().map(one).collect::<Vec<_>>().join("\n\n")
+            }))
+        }
+        ApprovalCommand::Show { id } => {
+            let found = server.ask(Ask::get(&["approvals", named(id)?])).await?;
+            Ok(Said::new(found, one))
+        }
+    }
+}
+
+fn state(approval: &Value) -> String {
+    let by = text(approval, "/answered_by/name");
+    let at = time(approval, "/answered_at");
+    match text(approval, "/state").as_str() {
+        "waits" => format!("waits until {}", time(approval, "/expires_at")),
+        "approved" => format!("{by} said yes at {at}, and it is done"),
+        "refused" => format!("{by} said no at {at}, and nothing was changed"),
+        "expired" => "nobody answered in time, and nothing was changed".to_owned(),
+        "agent_gone" => "the agent or its key ended, and nothing was changed".to_owned(),
+        other => other.to_owned(),
+    }
+}
+
+fn one(approval: &Value) -> String {
+    let says = items(approval, "/says").iter();
+    let says: Vec<_> = says.map(|one| text(one, "")).collect();
+    let about = pairs(&[
+        ("State", state(approval)),
+        ("Asked by", text(approval, "/agent/name")),
+        ("On the word of", text(approval, "/on_word_of/name")),
+        ("Has to allow it", text(approval, "/needs_role")),
+        ("Page", text(approval, "/page")),
+        ("Id", text(approval, "/id")),
+    ]);
+    format!("{}\n{about}", says.join("\n"))
+}
+
+async fn agent(server: &Server, command: &AgentCommand) -> Done {
+    match command {
+        AgentCommand::Show { agent } => {
+            let found = server.ask(Ask::get(&["agents", named(agent)?])).await?;
+            Ok(Said::new(found, |agent| {
+                let ended = time(agent, "/ended_at");
+                let state = if ended.is_empty() {
+                    text(agent, "/says")
+                } else {
+                    format!("It ended at {ended}.")
+                };
+                format!(
+                    "The agent {}, with the role {}. {state}{}",
+                    text(agent, "/name"),
+                    text(agent, "/role"),
+                    keys(agent)
+                )
+            }))
+        }
+        AgentCommand::End { agent } => {
+            let ask = Ask::delete(&["agents", named(agent)?]);
+            let ask = ask.again("Send it again: an agent that has ended stays ended.");
+            Ok(Said::new(server.ask(ask).await?, |agent| {
+                format!(
+                    "The agent {} has ended for good, and so have {} that worked until now.{}",
+                    text(agent, "/name"),
+                    match items(agent, "/keys").len() {
+                        1 => "1 key".to_owned(),
+                        count => format!("{count} keys"),
+                    },
+                    keys(agent)
+                )
+            }))
+        }
+    }
+}
+
+fn keys(agent: &Value) -> String {
+    let keys = items(agent, "/keys");
+    if keys.is_empty() {
+        return String::new();
+    }
+    let rows = keys.iter().map(|key| {
+        [
+            text(key, "/agent/name"),
+            does(key),
+            time(key, "/expires_at"),
+            maker(key),
+            text(key, "/id"),
+        ]
+    });
+    let headings = ["AGENT", "DOES", "UNTIL", "MADE BY", "ID"];
+    format!("\n\n{}", table(headings, rows.collect()))
 }
