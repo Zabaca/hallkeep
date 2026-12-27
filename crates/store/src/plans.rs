@@ -138,6 +138,10 @@ impl Plans for Store {
         if matches!(tells, Err(Error::Reference)) {
             tells = self.do_plan(by, permission, takes_away, &work).await;
         }
+        // Another try would take as long, and a part of the file does not.
+        if matches!(tells, Err(Error::TooLong)) {
+            return Err(PlanFailure::TooLong.into());
+        }
         Ok(Plan {
             tells: tells?,
             applied_at: Some(now),
@@ -161,6 +165,11 @@ type Seen = BTreeMap<String, String>;
 /// How long one file is worked on. While it is applied, everyone who changes something in the
 /// organization waits for that.
 const WORKS_LONGEST: Duration = Duration::from_secs(4);
+
+/// How many ways in to apps one statement takes away. Each can end the sign-ins of someone to every app
+/// there is, so a thousand at once ran into the limit on a statement, however often they were tried. What
+/// limits them all together is how long a plan may take.
+const WAYS_AT_ONCE: usize = 100;
 
 /// How many bytes the plans of one person or agent take while they wait to be applied. The oldest make
 /// room.
@@ -409,7 +418,7 @@ impl<'a> Work<'a> {
         if self.judged.taking().is_none() {
             return Err(PlanFailure::Changed(Vec::new()).into());
         }
-        for some in ways.chunks(ROWS_AT_ONCE) {
+        for some in ways.chunks(WAYS_AT_ONCE) {
             let ended = tx.take_ways(some).await?;
             self.ended.push(ended.ok_or(Error::Reference)?);
         }

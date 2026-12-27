@@ -245,6 +245,100 @@ async fn a_plan_takes_only_so_much_away() {
     assert_eq!(database.value(left).await, "1");
 }
 
+/// Those who go had opened many apps, which is what a plan costs, and nobody else's are read. That goes for a
+/// database that never counted its rows too, and for one that did when they were few. What is over is
+/// written down once for each app, and no statement takes so many that it runs into its limit.
+#[tokio::test]
+async fn a_plan_takes_much_from_people_who_opened_many_apps() {
+    const PEOPLE: usize = 1000;
+    const LEAVE: usize = 250;
+    const APPS: usize = 20;
+    for (rows, pages, of_indexes) in [(0, 0, 2), (0, 500, 200), (3, 1, 1)] {
+        let mut fixture = unmanaged().await;
+        let a = &fixture.a;
+        let (own, staff) = (a.organization, a.group.as_uuid());
+        let many = format!(
+            "SET session_replication_role = replica;
+            CREATE TABLE public.many AS SELECT n, gen_random_uuid() AS member,
+                gen_random_uuid() AS person FROM generate_series(1, {PEOPLE}) n;
+            CREATE TABLE public.opened AS SELECT n, gen_random_uuid() AS app
+                FROM generate_series(1, {APPS}) n;
+            INSERT INTO people (id, name) SELECT person, 'Many' FROM public.many;
+            INSERT INTO memberships (id, organization_id, person_id, name, address)
+                SELECT member, '{own}', person, 'Many', 'many@example.com' FROM public.many;
+            INSERT INTO group_members (organization_id, group_id, membership_id)
+                SELECT '{own}', '{staff}', member FROM public.many;
+            INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                SELECT app, '{own}', '{issuer}', 'app' || n, 'App' FROM public.opened;
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                SELECT '{own}', app, '{own}' FROM public.opened;
+            INSERT INTO access (id, organization_id, app_id, group_id)
+                SELECT gen_random_uuid(), '{own}', app, '{staff}' FROM public.opened;
+            INSERT INTO admissions (id, organization_id, app_id, membership_id, person_id, ground)
+                SELECT gen_random_uuid(), '{own}', app, member, person, ground(app, '{own}')
+                FROM public.opened, public.many;
+            CREATE TABLE public.gone (at timestamptz);
+            CREATE FUNCTION public.goes() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
+                INSERT INTO public.gone VALUES (statement_timestamp()); RETURN NULL; END $$;
+            CREATE TRIGGER goes AFTER DELETE ON group_members
+                FOR EACH ROW EXECUTE FUNCTION public.goes()",
+            issuer = fixture.issuer.as_uuid(),
+        );
+        fixture.database.run(many).await;
+        fixture.count_as(rows, pages, of_indexes).await;
+        let stay = format!(
+            "SELECT string_agg(membership_id::text, ' ') FROM group_members WHERE group_id = '{staff}'
+                AND membership_id NOT IN (SELECT member FROM public.many WHERE n <= {LEAVE})"
+        );
+        let stay = fixture.database.value(stay).await;
+        let stay = stay
+            .split(' ')
+            .map(|id| MembershipId::from_uuid(id.parse().unwrap()));
+        let members = WantedGroup {
+            members: Some(stay.map(|id| at(Who::Id(id))).collect()),
+            ..group("staff")
+        };
+        let made = plan(&fixture, &of_group(members)).await;
+
+        let case = format!("{rows} rows on {pages} pages");
+        let before = fixture.all_read().await;
+        let by = Acting::operator(own);
+        let applied = fixture.store.apply_plan(&by, made.id, now()).await;
+        let read = fixture.all_read().await - before;
+        assert!(applied.is_ok(), "{case}: {applied:?}");
+        assert!(read < 100 * LEAVE * APPS, "{case}: {read}");
+        let ended = "SELECT count(*) FROM admissions JOIN public.opened ON app = app_id
+            WHERE ended_at IS NOT NULL";
+        let ended = fixture.database.value(ended).await;
+        assert_eq!(ended, (LEAVE * APPS).to_string(), "{case}");
+        let queued = "SELECT count(*) FROM jobs WHERE kind = 'end_sign_ins_to_app'";
+        assert_eq!(
+            fixture.database.value(queued).await,
+            APPS.to_string(),
+            "{case}"
+        );
+        let at_once = "SELECT max(n) || ' of ' || sum(n)
+            FROM (SELECT count(*) AS n FROM public.gone GROUP BY at) gone";
+        let at_once = fixture.database.value(at_once).await;
+        assert_eq!(at_once, format!("100 of {LEAVE}"), "{case}");
+    }
+}
+
+/// One statement of a plan that runs into its limit would do so again, so nobody is told to try again.
+#[tokio::test]
+async fn a_plan_with_a_statement_that_is_too_long_is_too_long() {
+    let fixture = unmanaged().await;
+    let made = plan(&fixture, &titled("New")).await;
+    let slow = "CREATE FUNCTION public.slow() RETURNS trigger LANGUAGE plpgsql AS
+            $$ BEGIN PERFORM pg_sleep(60); RETURN NULL; END $$;
+        CREATE TRIGGER slow_groups AFTER UPDATE ON groups
+            FOR EACH STATEMENT EXECUTE FUNCTION public.slow()";
+    fixture.database.run(slow).await;
+    let by = Acting::operator(fixture.a.organization);
+    let applied = fixture.store.apply_plan(&by, made.id, now()).await;
+    assert_eq!(applied.err(), Some(PlanFailure::TooLong.into()));
+}
+
 fn group(name: &str) -> WantedGroup {
     WantedGroup {
         name: name.to_owned(),
