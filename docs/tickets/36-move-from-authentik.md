@@ -186,3 +186,29 @@ SAML apps come after 32e, by the ids that 32c keeps.
 **Tried:** both releases by `scripts/test-authentik`, with second steps, an app that is told by code, and a group whose people can change their address. `look` and `check` by hand against that authentik, and the files read by `hallkeep check`. From `look` to an applied plan and a `check` before and after somebody left: `crates/hallkeep/tests/command.rs`, against a small server that answers as authentik does.
 
 **Not tried:** the files of a real authentik applied to a Hallkeep, since its 200 people would have to be members first, and moving an app by the guide.
+
+### 36c, before any code
+
+Read for it in the source of both releases, not run.
+
+**What the login may read.** Two tables in each release, three in all, and of each only the columns that are needed:
+
+| Release | Table | Columns |
+|---|---|---|
+| 2026.11 | `authentik_stages_password_passworddevice` | `user_id`, `password`, `password_change_date`, `locked_at` |
+| 2026.8 | `authentik_core_user` | `id`, `password`, `password_change_date` |
+| both | `authentik_stages_authenticator_totp_totpdevice` | `user_id`, `key`, `step`, `t0`, `digits`, `confirmed` |
+
+- The guide has the statements that make it: these rights and no other, read-only by default, one connection at a time, with an end tomorrow. And the one that removes it.
+- **A login that can do more is refused,** before anything is read, and the refusal names what it can: a superuser, one that may make roles or is in another role, one that may write anywhere, or read any other column of authentik's. So nobody gives authentik's own login because it is at hand.
+- It goes over TLS, or to this machine, as the token does. The password of the login comes in a variable and never by a flag.
+- A table or a column that is not as written above is a refusal, and nothing is guessed.
+
+**What is done with a hash until somebody uses it.**
+
+1. *While it is read:* one transaction that reads alone, into memory that is wiped when it goes. The type has no `Display`, no `Clone` and nothing that writes it as JSON, and its `Debug` says the form alone. In 36c nothing takes it further.
+2. *Between the look and an owner's yes* it is kept nowhere. The yes is for people, forms and the moments at which passwords were set, and its print is made of those, not of the hash. After the yes it is read anew, and a moment that is another by then needs another yes.
+3. *Once it is here* it lies in `passwords` as every other, and opens nothing until the address counts. The first right use puts one of our own making in its place. It goes with the person when they are ended. The key of the digits is sealed as soon as it is read, as those that are made here.
+4. *One that nobody used within 90 days* is removed, and that person comes by a letter. This one is for 36d to build, and not decided yet.
+
+**What a report, a log and an error may hold:** how many of each form, who comes with which, and who is locked there. Never a hash, a salt, a key of the digits, or anything worked out from one. Errors of the database are told by our own words, since its own can quote a value. A test reads a database with known ones and looks for each of them in all that comes out: the report, the JSON, every error, the log at its most talkative, and every `Debug`.
