@@ -928,6 +928,22 @@ async fn a_password_is_offered_again_only_where_it_is_enough() {
     place.rules(r#"{"methods":["passkey"]}"#).await;
     let body = page_at(&mut robin, GO).await;
     has(&body, &passkey, &[BY_PASSWORD, BY_CODE, ONCE_MORE]);
+
+    // Of two organizations, the one with the app takes a password, and only the other wants a passkey.
+    place.rules(ONE_STEP).await;
+    place
+        .run(&format!(
+            r#"INSERT INTO organizations (id, name, title, rules) VALUES (md5('vet')::uuid,
+                'lakeside-vet', 'Lakeside Vet', '{{"methods":["passkey"]}}');
+            INSERT INTO memberships (id, organization_id, person_id, name, address)
+                SELECT gen_random_uuid(), md5('vet')::uuid, person_id, name, address
+                FROM memberships WHERE address = '{ROBIN}'"#
+        ))
+        .await;
+    let body = page_at(&mut robin, &app).await;
+    has(&body, &[ONCE_MORE, BY_PASSWORD], &[NOT_ENOUGH_HERE]);
+    let body = page_at(&mut robin, GO).await;
+    has(&body, &passkey, &[BY_PASSWORD, BY_CODE, ONCE_MORE]);
 }
 
 /// The passkey after a password: what counts as shown, where it leads, and whose it is.
