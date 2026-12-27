@@ -317,14 +317,15 @@ async fn shown<S: Storage>(
         }
         None => (None, None),
     };
-    let (ways, instead, or_new_passkey) = match offered {
-        Some(Offered {
-            ways,
-            instead,
-            or_new_passkey,
-        }) => (ways, instead, or_new_passkey),
-        None => (here.site.takes, None, false),
-    };
+    // Of anybody else nothing is known, so they may have either.
+    let offered = offered.unwrap_or(Offered {
+        ways: here.site.takes,
+        instead: None,
+        has_passkey: true,
+        has_password: true,
+        or_new_passkey: false,
+    });
+    let ways = offered.ways;
     let asked = Asked {
         request: request.as_ref().map(|(id, _)| id.to_string()),
         ..asked
@@ -335,9 +336,14 @@ async fn shown<S: Storage>(
         app: app_title.map(|app| app.title),
         signed_out: asked.signed_out.is_some(),
         name,
-        new_passkey: or_new_passkey
+        has_passkey: offered.has_passkey,
+        has_password: offered.has_password,
+        new_passkey: offered
+            .or_new_passkey
             .then(|| here.link(&asked.at(page_of(Next::SetUp(SetUp::Passkey))))),
-        instead: instead.map(|next| (next, here.link(&asked.at(page_of(next))))),
+        instead: offered
+            .instead
+            .map(|next| (next, here.link(&asked.at(page_of(next))))),
         takes_password: here.site.takes.password && ways.password,
         takes_code: here.site.takes.email_code && ways.email_code && app.sends_mail,
         asked,

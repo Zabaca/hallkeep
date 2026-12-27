@@ -26,6 +26,7 @@ export const SignIn = ({ rules, read }: { rules: Rules; read: Read<Rules> }) => 
   const file = useFileWord();
   const mail = useRead("/mail", {});
   const noMail = mail.load.state === "ready" && mail.load.value.through === "nothing";
+  const mailUnknown = mail.load.state !== "ready";
   const [refused, setRefused] = useState<string>();
   const saving = useSaving({
     name: "rules.signin",
@@ -70,7 +71,10 @@ export const SignIn = ({ rules, read }: { rules: Rules; read: Read<Rules> }) => 
       stricter: [
         ...(removed.length > 0 ? [text.effect.removed(ways(removed))] : []),
         ...(second_step === true
-          ? [noMail ? text.effect.secondWithoutMail : text.effect.secondOn]
+          ? [
+              noMail ? text.effect.secondWithoutMail : text.effect.secondOn,
+              ...(mailUnknown ? [text.effect.mailUnknown] : []),
+            ]
           : []),
       ],
       signedIn: removed.length > 0 || second_step === true ? [text.effect.atOnce] : [],
