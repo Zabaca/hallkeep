@@ -59,7 +59,13 @@
       "from": ["custom-oidc"]
     }
   ],
-  "unknown": [{ "what": "Whether Tailscale sends PKCE, so it is left off.", "looked": ["custom-oidc"] }],
+  "unknown": [
+    { "what": "Whether Tailscale sends PKCE, so it is left off.", "looked": ["custom-oidc"] },
+    {
+      "what": "Whether Tailscale reads the address from userinfo. Hallkeep puts none in the ID token unless an app asks for it by name, so if it reads only the ID token, signing in fails.",
+      "looked": ["custom-oidc"]
+    }
+  ],
   "sources": [
     { "id": "custom-oidc", "url": "https://tailscale.com/docs/integrations/identity/custom-oidc", "read": "2026-12-27" },
     { "id": "pricing", "url": "https://tailscale.com/pricing", "read": "2026-12-27" }

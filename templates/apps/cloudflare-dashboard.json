@@ -18,7 +18,8 @@
   "connections": [
     {
       "type": "oidc",
-      "hallkeep": "ready",
+      "hallkeep": "no",
+      "why": "Access takes the address from the ID token and has no field for a userinfo address. Hallkeep puts the address in the ID token only when an app asks for it by name, and Cloudflare's pages do not say that Access does.",
       "pkce": "setting",
       "add": {
         "redirect_addresses": ["https://{team_name}.cloudflareaccess.com/cdn-cgi/access/callback"],
@@ -38,7 +39,7 @@
         { "field": "Proof Key for Code Exchange (PKCE)", "value": "on" }
       ],
       "scopes": ["openid", "email", "profile"],
-      "reads": [{ "claim": "email", "for": "Which member of the Cloudflare account this is.", "required": true }],
+      "reads": [{ "claim": "email", "for": "Which member of the Cloudflare account this is. Read from the ID token.", "required": true }],
       "from": ["generic-oidc", "dashboard-sso"]
     }
   ],
@@ -57,7 +58,12 @@
       "from": ["dashboard-sso"]
     }
   ],
-  "unknown": [],
+  "unknown": [
+    {
+      "what": "Whether Access sends the claims parameter and so gets the address in the ID token. If it does, this works as written.",
+      "looked": ["generic-oidc"]
+    }
+  ],
   "sources": [
     { "id": "dashboard-sso", "url": "https://developers.cloudflare.com/fundamentals/manage-members/dashboard-sso/", "read": "2026-12-27" },
     { "id": "generic-oidc", "url": "https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/generic-oidc/", "read": "2026-12-27" },
