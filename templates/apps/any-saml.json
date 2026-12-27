@@ -1,0 +1,51 @@
+{
+  "$schema": "../schema.json",
+  "name": "any-saml",
+  "title": "Any app with SAML",
+  "plan": { "single_sign_on": "unknown", "needs": "See the app's own price list: many hosted apps have single sign-on in their larger plans only." },
+  "blanks": [
+    {
+      "name": "acs_address",
+      "title": "Where the app takes the answer",
+      "find": "The app's SAML settings or metadata call it the ACS URL, reply URL or AssertionConsumerService.",
+      "example": "https://app.example.com/saml/acs"
+    },
+    {
+      "name": "entity_id",
+      "title": "What the app calls itself",
+      "find": "The app's SAML settings or metadata call it the entity ID, audience or issuer of the service provider.",
+      "example": "https://app.example.com/saml/metadata"
+    }
+  ],
+  "connections": [
+    {
+      "type": "saml",
+      "hallkeep": "not_yet",
+      "why": "Hallkeep does not sign in by SAML yet.",
+      "app": { "acs_address": "{acs_address}", "entity_id": "{entity_id}" },
+      "name_id": { "value": "What the app says it wants, most often the person's email address." },
+      "attributes": [],
+      "where": { "text": "The app's settings for SAML single sign-on. Give it Hallkeep's metadata when it takes it, and the three values below when it does not." },
+      "settings": [
+        { "field": "IdP metadata", "value": "{saml_metadata_address}", "optional": true },
+        { "field": "IdP entity ID (issuer)", "value": "{saml_issuer}" },
+        { "field": "IdP sign-in URL (SSO URL)", "value": "{saml_sso_address}" },
+        { "field": "IdP signing certificate", "value": "{saml_certificate}" }
+      ],
+      "from": ["metadata", "stage"]
+    }
+  ],
+  "provisioning": { "scim": "unknown" },
+  "notes": [
+    {
+      "text": "Ask for the app's metadata file first. It holds its entity ID, its ACS URL and the name formats that it takes.",
+      "from": ["metadata"]
+    }
+  ],
+  "unknown": [],
+  "sources": [
+    { "id": "metadata", "url": "https://docs.oasis-open.org/security/saml/v2.0/saml-metadata-2.0-os.pdf", "read": "2026-12-27" },
+    { "id": "stage", "url": "https://github.com/Zabaca/hallkeep/blob/main/docs/tickets/32-saml.md", "read": "2026-12-27" }
+  ],
+  "checked": { "kind": "read", "date": "2026-12-27", "version": null }
+}

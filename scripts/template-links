@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Asks whether the sources of the app templates are still there (tests/templates/links.ts). It goes to
+# the network, so it is run by hand or weekly, and holds up no pull request. Needs bun.
+set -euo pipefail
+cd "$(dirname "$0")/../tests/templates"
+
+bun install --frozen-lockfile --silent
+exec bun links.ts

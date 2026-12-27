@@ -1,0 +1,23 @@
+# Gitea for scripts/try-app. What is in ${SET_...} is what templates/apps/gitea.json says for app.ini.
+services:
+  proxy:
+    environment: { APP_UPSTREAM: "app:3000" }
+
+  app:
+    image: gitea/gitea:28.5.0
+    mem_limit: 4g
+    environment:
+      # As Gitea's own setup would have left it: installed, with its own address.
+      GITEA__security__INSTALL_LOCK: "true"
+      GITEA__server__ROOT_URL: https://git.example.com/
+      GITEA__database__DB_TYPE: sqlite3
+      GITEA__oauth2_client__USERNAME: ${SET_USERNAME:-}
+      GITEA__oauth2_client__ENABLE_AUTO_REGISTRATION: ${SET_ENABLE_AUTO_REGISTRATION:-false}
+      # Trusts the authority of this run, which a Hallkeep with a public certificate does not need.
+      SSL_CERT_FILE: /certs/ca.crt
+    volumes:
+      - app:/data
+      - ${TRIES}/certs/ca.crt:/certs/ca.crt:ro
+
+volumes:
+  app:

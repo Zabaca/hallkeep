@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Says whether the app templates are good (tests/templates): that each file in templates/apps fits the
+# schema, names its sources and has no address that is not https. Needs bun, and no network once ajv
+# is installed. Whether the links are alive is another question: scripts/template-links.
+set -euo pipefail
+cd "$(dirname "$0")/../tests/templates"
+
+bun install --frozen-lockfile --silent
+bun test
+exec bun check.ts

@@ -1,0 +1,37 @@
+# Paperless-ngx for scripts/try-app, with its database in a file and a cache of its own.
+services:
+  proxy:
+    environment: { APP_UPSTREAM: "app:8000" }
+
+  app:
+    image: ghcr.io/paperless-ngx/paperless-ngx:3.6.3
+    mem_limit: 3g
+    environment:
+      PAPERLESS_REDIS: redis://app-cache:6379
+      PAPERLESS_SECRET_KEY: only-for-a-run-that-is-thrown-away
+      # An admin of Paperless-ngx's own, who does not need Hallkeep.
+      PAPERLESS_ADMIN_USER: local-admin
+      PAPERLESS_ADMIN_PASSWORD: seven-green-boats-4711
+      PAPERLESS_ADMIN_MAIL: admin@example.com
+      PAPERLESS_OCR_LANGUAGE: eng
+      # What Python takes as its authorities.
+      REQUESTS_CA_BUNDLE: /certs/ca.crt
+      # From the template, set by the test. One that is not set here is not set in the container.
+      PAPERLESS_URL:
+      PAPERLESS_APPS:
+      PAPERLESS_SOCIALACCOUNT_PROVIDERS:
+      PAPERLESS_SOCIAL_AUTO_SIGNUP:
+      PAPERLESS_DISABLE_REGULAR_LOGIN:
+      PAPERLESS_SOCIAL_ACCOUNT_SYNC_GROUPS:
+      PAPERLESS_SOCIAL_ACCOUNT_SYNC_SUPERUSER_GROUP:
+    volumes:
+      - app:/usr/src/paperless/data
+      - ${TRIES}/certs/ca.crt:/certs/ca.crt:ro
+    depends_on: [app-cache]
+
+  app-cache:
+    image: valkey/valkey:9-alpine
+    mem_limit: 256m
+
+volumes:
+  app:
