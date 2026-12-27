@@ -320,3 +320,93 @@ impl NotRead {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+
+    #[test]
+    fn text_from_outside_is_one_short_line() {
+        assert_eq!(seen("Wiki & Co. \u{e9}"), "Wiki & Co. \u{e9}");
+        assert_eq!(
+            seen("a\nb\u{202e}c\u{1b}[31md\te"),
+            "a\u{fffd}b\u{fffd}c\u{fffd}[31md\u{fffd}e"
+        );
+        assert_eq!(seen(&"x".repeat(5000)).len(), LONGEST);
+    }
+
+    #[test]
+    fn every_reason_says_what_to_do_and_every_refusal_has_a_code() {
+        let names = || vec!["A".to_owned(), "B".to_owned()];
+        let policy = Condition::Policy {
+            called: "By code".to_owned(),
+            kind: "Expression Policy".to_owned(),
+        };
+        let whys = [
+            Why::Disabled,
+            Why::Program,
+            Why::NoAddress,
+            Why::SameAddress(vec![TheirPerson(1), TheirPerson(2)]),
+            Why::Below(names()),
+            Why::ForNobody(policy),
+            Why::Frozen(Frozen::OpenToAll),
+            Why::Connection("LDAP".to_owned()),
+            Why::Link,
+            Why::Saml,
+            Why::WholeDomain,
+            Why::OwnProxy,
+            Why::OpenPaths,
+            Why::Pattern(names()),
+            Why::NotTaken(names()),
+            Why::NoWayBack,
+            Why::SecretNotSeen,
+            Why::KnownBy("shoe".to_owned()),
+            Why::ToldMore("Shoe".to_owned()),
+            Why::Entitlements(names()),
+            Why::Flow,
+            Why::Source,
+            Why::Outpost,
+        ];
+        for why in &whys {
+            assert!(
+                why.to_string().ends_with('.') && why.fix().ends_with('.'),
+                "{why}"
+            );
+        }
+        assert_eq!(
+            whys[5].to_string(),
+            "Nobody can open it here, because the policy \"By code\" (Expression Policy) decides who can open it."
+        );
+        assert!(
+            whys[6]
+                .to_string()
+                .starts_with("It is open to everybody there. Here it is for those")
+        );
+        let refusals = [
+            NotRead::NoAddress,
+            NotRead::NotHttps,
+            NotRead::Unreachable,
+            NotRead::SendsOn,
+            NotRead::TokenRefused,
+            NotRead::TooFewRights(names()),
+            NotRead::NeedsSuperuser,
+            NotRead::Version("2025.1.0".to_owned()),
+            NotRead::Changed,
+            NotRead::TooMuch("bytes"),
+            NotRead::TooLong,
+            NotRead::Unreadable("core/users".to_owned()),
+            NotRead::NoSuchGate("sign-in".to_owned()),
+        ];
+        let codes: BTreeSet<_> = refusals.iter().map(NotRead::code).collect();
+        assert_eq!(codes.len(), refusals.len());
+        for refusal in refusals {
+            assert!(refusal.code().starts_with("authentik_"));
+            assert!(
+                refusal.to_string().ends_with('.') && refusal.fix().ends_with('.'),
+                "{refusal}"
+            );
+        }
+    }
+}

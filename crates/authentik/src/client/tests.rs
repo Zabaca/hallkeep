@@ -137,7 +137,7 @@ async fn a_token_that_may_not_see_everything_is_refused() {
     let (authentik, _) = server(rights("")).await;
     authentik.read(&[]).await.unwrap();
 
-    // Nor one with no role, or a 403 on the way.
+    // Nor one with no role, or one that is refused on the way.
     let none = empty_but(|path, _| (path == "core/users/me/").then(|| me(false, json!([]))));
     assert_eq!(
         refused(none).await,
@@ -154,6 +154,21 @@ async fn a_token_that_may_not_see_everything_is_refused() {
         (path == "core/users/me/").then(|| StatusCode::FORBIDDEN.into_response())
     });
     assert_eq!(refused(not_taken).await, NotRead::TokenRefused);
+}
+
+#[tokio::test]
+async fn a_token_that_is_not_taken_is_called_that() {
+    let not_taken = |status: StatusCode| empty_but(move |_, _| Some(status.into_response()));
+    for status in [StatusCode::UNAUTHORIZED, StatusCode::FORBIDDEN] {
+        assert_eq!(refused(not_taken(status)).await, NotRead::TokenRefused);
+    }
+}
+
+#[test]
+fn what_is_read_at_most_is_more_than_a_company_has() {
+    // 100 people take some 200 KB, and the largest page that was seen is under 1 MB.
+    assert_eq!((LIMITS.answer, LIMITS.all), (16 << 20, 256 << 20));
+    assert_eq!(LIMITS.whole.as_secs(), 1800);
 }
 
 /// 2026.8 counts all apps for everybody, and gives them out only to a superuser.
@@ -252,7 +267,10 @@ async fn a_server_that_never_ends_is_left() {
         });
         (path == "core/groups/").then(|| Body::from_stream(without_end).into_response())
     });
-    assert_eq!(refused(endless).await, NotRead::TooMuch("bytes"));
+    assert_eq!(
+        refused(endless).await,
+        NotRead::TooMuch("bytes in one answer")
+    );
     // Many answers, each just short enough.
     let filled = people(|number| {
         let mut one = person(number as i64);
@@ -420,6 +438,19 @@ async fn who_opens_what_is_asked_by_a_superuser_alone() {
         (differs[0].person.0, differs[0].is),
         (2, crate::Differs::GetsIn)
     );
+
+    // More questions than are asked.
+    let few = Limits { pairs: 2, ..SMALL };
+    let token = || Secret::new(TOKEN.to_owned());
+    let at = authentik.at.to_string();
+    let limited = Authentik::within(&at, token(), false, few).unwrap();
+    assert_eq!(
+        limited.says(&moving).await,
+        Err(NotRead::TooMuch("people and apps"))
+    );
+    let enough = Limits { pairs: 3, ..SMALL };
+    let enough = Authentik::within(&at, token(), false, enough).unwrap();
+    assert_eq!(enough.says(&moving).await, Ok(said));
 
     let (other, _) = server(answer(false)).await;
     assert_eq!(other.says(&moving).await, Err(NotRead::NeedsSuperuser));

@@ -320,9 +320,10 @@ impl Authentik {
         let mut body = Vec::new();
         while let Some(part) = answer.chunk().await.map_err(|_| NotRead::Unreachable)? {
             let all = self.read.fetch_add(part.len(), Ordering::Relaxed);
-            if body.len() + part.len() > self.limits.answer
-                || all.saturating_add(part.len()) > self.limits.all
-            {
+            if body.len().saturating_add(part.len()) > self.limits.answer {
+                return Err(NotRead::TooMuch("bytes in one answer"));
+            }
+            if all.saturating_add(part.len()) > self.limits.all {
                 return Err(NotRead::TooMuch("bytes"));
             }
             body.extend_from_slice(&part);

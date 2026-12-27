@@ -384,6 +384,17 @@ fn a_flow_that_can_turn_people_away_closes_the_apps_behind_it() {
             "sign-in",
             Box::new(|t| t.flows[0].authentication = "require_token".to_owned()),
         ),
+        // One that signs people in has nothing to do there either.
+        (
+            "consent",
+            Box::new(|t| {
+                t.stages.push(stage(
+                    9,
+                    CONSENT,
+                    "authentik_stages_user_login.userloginstage",
+                ))
+            }),
+        ),
         // A stage that asks for a proof has nothing to do in the app's own flow.
         (
             "consent",
@@ -743,4 +754,225 @@ proptest! {
             prop_assert_eq!(one.is, Differs::Announced);
         }
     }
+}
+
+/// What stands in the report, but for what is so in all of these tests: groups below another, apps that are
+/// open to all, and the two flows, which are home-made.
+fn whys(moving: &Moving) -> Vec<Why> {
+    let left = moving
+        .left
+        .iter()
+        .filter(|left| !matches!(left.why, Why::Below(_)));
+    left.map(|left| left.why.clone())
+        .filter(|why| !matches!(why, Why::Frozen(_) | Why::Flow))
+        .collect()
+}
+
+#[test]
+fn what_an_app_is_told_by_code_is_named() {
+    let mapping = |number: u128, name: &str, managed: Option<&str>| {
+        read(json!({ "pk": id(number), "name": name, "managed": managed }))
+    };
+    let mut theirs = behind_flows();
+    theirs.mappings = vec![
+        mapping(
+            1,
+            "OpenID",
+            Some("goauthentik.io/providers/oauth2/scope-openid"),
+        ),
+        mapping(
+            2,
+            "Lasting",
+            Some("goauthentik.io/providers/oauth2/scope-offline_access"),
+        ),
+        mapping(3, "Shoe size", None),
+        mapping(4, "From a blueprint", Some("example.com/hats")),
+    ];
+    let offline = |moving: &Moving| match &moving.apps[&TheirApp("app0".to_owned())].connection {
+        Connection::Oidc(oidc) => oidc.offline_access,
+        _ => panic!("it is no OIDC"),
+    };
+    let maps = |theirs: &mut Theirs, numbers: &[u128]| {
+        let numbers = numbers.iter().map(|number| Uuid::from_u128(*number));
+        theirs.applications[0]
+            .provider_obj
+            .as_mut()
+            .unwrap()
+            .property_mappings = numbers.collect();
+    };
+    maps(&mut theirs, &[1]);
+    assert_eq!(
+        (offline(&judged(&theirs)), whys(&judged(&theirs))),
+        (false, vec![])
+    );
+    maps(&mut theirs, &[1, 2, 3, 4]);
+    let moving = judged(&theirs);
+    assert!(offline(&moving));
+    let more = |name: &str| Why::ToldMore(name.to_owned());
+    assert_eq!(whys(&moving), [more("Shoe size"), more("From a blueprint")]);
+}
+
+#[test]
+fn a_saml_app_comes_with_its_addresses_and_is_named() {
+    let mut theirs = behind_flows();
+    theirs.applications[0].provider_obj = read(provider("authentik_providers_saml.samlprovider"));
+    for (audience, app_id) in [("https://ledger.example.com", true), ("", false)] {
+        theirs.saml = vec![read(json!({
+            "pk": 1, "acs_url": "https://ledger.example.com/saml", "audience": audience,
+        }))];
+        let moving = judged(&theirs);
+        let Connection::Saml(saml) = &moving.apps[&TheirApp("app0".to_owned())].connection else {
+            panic!("it is no SAML");
+        };
+        assert_eq!(saml.answer_at, "https://ledger.example.com/saml");
+        assert_eq!(saml.app_id.is_some(), app_id);
+        assert_eq!(whys(&moving), [Why::Saml]);
+    }
+}
+
+#[test]
+fn the_rest_of_an_app_is_kept_or_named() {
+    let mut theirs = behind_flows();
+    let app = |moving: &Moving| moving.apps[&TheirApp("app0".to_owned())].clone();
+    let told_at = |app: App| match app.connection {
+        Connection::Oidc(oidc) => oidc.tell_sign_out_address,
+        _ => panic!("it is no OIDC"),
+    };
+    theirs.applications[0].meta_launch_url = "https://app.example.com/".to_owned();
+    theirs.oauth2[0].logout_uri = Some("https://app.example.com/told".to_owned());
+    let moving = judged(&theirs);
+    assert_eq!(
+        app(&moving).launch_address.as_deref(),
+        Some("https://app.example.com/")
+    );
+    assert_eq!(
+        told_at(app(&moving)).as_deref(),
+        Some("https://app.example.com/told")
+    );
+    assert_eq!(whys(&moving), []);
+    // A browser is sent there and nobody is told.
+    theirs.oauth2[0].logout_method = "frontchannel".to_owned();
+    assert_eq!(told_at(app(&judged(&theirs))), None);
+
+    for odd in ["https://app.example.com/%(username)s", "blank://blank"] {
+        theirs.applications[0].meta_launch_url = odd.to_owned();
+        let moving = judged(&theirs);
+        assert_eq!(app(&moving).launch_address, None);
+        assert_eq!(whys(&moving), [Why::NotTaken(vec![odd.to_owned()])]);
+    }
+    theirs.applications[0].meta_launch_url = String::new();
+
+    let mut address = |count: usize| {
+        let all = (0..count).map(|number| json!({
+            "matching_mode": "strict", "url": format!("https://a.example.com/{number}"), "redirect_uri_type": "authorization",
+        }));
+        theirs.oauth2[0].redirect_uris = read(all.collect());
+        whys(&judged(&theirs))
+    };
+    assert_eq!(address(values::MOST_ADDRESSES), []);
+    assert_eq!(
+        address(values::MOST_ADDRESSES + 1),
+        [Why::NotTaken(vec!["https://a.example.com/50".to_owned()])]
+    );
+    assert_eq!(address(0), [Why::NoWayBack]);
+    // It has no secret, and needs none.
+    let mut theirs = behind_flows();
+    theirs.oauth2[0].client_type = "public".to_owned();
+    assert_eq!(whys(&judged(&theirs)), []);
+    theirs.entitlements = vec![
+        read(json!({ "pbm_uuid": id(1), "name": "Editors", "app": id(0) })),
+        read(json!({ "pbm_uuid": id(2), "name": "Of another", "app": id(1) })),
+    ];
+    assert_eq!(
+        whys(&judged(&theirs)),
+        [Why::Entitlements(vec!["Editors".to_owned()])]
+    );
+}
+
+#[test]
+fn an_app_gets_the_ids_as_they_are_there() {
+    let mut theirs = three_deep();
+    for (number, upn) in [json!("robin"), json!(17), json!(["robin"])]
+        .into_iter()
+        .enumerate()
+    {
+        theirs.users[number].attributes.upn = Some(upn);
+    }
+    let moving = judged(&theirs);
+    let upn = |number| moving.people[&TheirPerson(number)].known_as.upn.as_deref();
+    assert_eq!(
+        [upn(1), upn(2), upn(3), upn(4)],
+        [Some("robin"), Some("17"), None, None]
+    );
+}
+
+#[test]
+fn what_belongs_to_no_app_is_named_once_and_what_everybody_has_is_not() {
+    let source = |number: u128, name: &str, enabled: bool, managed: Option<&str>| {
+        read(json!({ "pk": id(number), "name": name, "enabled": enabled, "managed": managed }))
+    };
+    let mut theirs = behind_flows();
+    theirs.flows.extend([
+        flow(910, "default-recovery", "recovery", "none"),
+        flow(911, "initial-setup", "stage_configuration", "none"),
+        flow(912, "welcome", "enrollment", "none"),
+        // It turns people away, and no app is behind it.
+        flow(913, "for-admins", "authorization", "require_superuser"),
+    ]);
+    theirs.sources = vec![
+        source(1, "Built in", true, Some("goauthentik.io/sources/inbuilt")),
+        source(2, "Example login", true, None),
+        source(3, "Off", false, None),
+    ];
+    theirs.outposts = vec![read(json!({ "pk": id(1), "name": "Outpost" }))];
+    let moving = judged(&theirs);
+    let named: Vec<_> = moving
+        .left
+        .iter()
+        .filter(|left| left.about == About::Installation)
+        .map(|left| (left.called.as_str(), left.why.clone()))
+        .collect();
+    let expected = [
+        ("sign-in", Why::Flow),
+        ("consent", Why::Flow),
+        ("welcome", Why::Flow),
+        ("for-admins", Why::Flow),
+        ("Example login", Why::Source),
+        ("Outpost", Why::Outpost),
+    ];
+    assert_eq!(named, expected);
+    assert_eq!(moving.gates, []);
+}
+
+/// Whoever says yes has to know to what.
+#[test]
+fn a_gate_says_what_turns_whom_away() {
+    let deny = "authentik_stages_deny.denystage";
+    let mut theirs = behind_flows();
+    theirs
+        .stages
+        .extend([stage(8, SIGN_IN, deny), stage(9, SIGN_IN, deny)]);
+    theirs.validate[0].not_configured_action = "deny".to_owned();
+    theirs.bindings = vec![
+        binding(1, SIGN_IN, &json!({ "policy": id(1) })),
+        binding(2, SIGN_IN, &json!({ "group": id(1), "negate": true })),
+        binding(3, SIGN_IN, &json!({ "user": 2 })),
+        binding(4, 6009, &json!({ "group": id(3) })),
+        binding(5, 6009, &json!({ "policy": id(1) })),
+    ];
+    let moving = judged(&theirs);
+    let said: Vec<_> = moving.gates[0]
+        .turns_away
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    let expected = [
+        "It asks for the policy \"By code\".",
+        "It asks for not the group \"Group 1\".",
+        "It asks for the person \"person2\".",
+        "Its stage \"Stage 3\" turns away whoever has no second step.",
+        "Its stage \"Stage 8\" (Kind) can stop everybody.",
+        "Its stage \"Stage 9\" (Kind) depends on the group \"Group 3\" and the policy \"By code\".",
+    ];
+    assert_eq!(said, expected);
 }

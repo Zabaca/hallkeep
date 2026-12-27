@@ -254,7 +254,10 @@ impl<'a> Judge<'a> {
             }
             let access = self.access(app, closed_by)?;
             let (connection, known_by) = self.connection(app)?;
+            // It can have a place in it for somebody's name there, and leads nowhere without.
+            let is_plain = !app.meta_launch_url.contains("%(");
             let launch_address = values::web_address(&app.meta_launch_url).ok();
+            let launch_address = launch_address.filter(|_| is_plain);
             if launch_address.is_none() && !app.meta_launch_url.is_empty() {
                 let address = vec![seen(&app.meta_launch_url)];
                 self.leave(About::App(id.clone()), &app.name, Why::NotTaken(address));
