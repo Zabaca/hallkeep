@@ -18,11 +18,12 @@ Of the 26 apps, by what was read:
 
 - **14 can be connected today** by OpenID Connect: Google Workspace, Tailscale, Nextcloud, Immich, Jellyfin, Grafana, GitLab, Gitea, Forgejo, Vaultwarden, Paperless-ngx, Proxmox VE, Portainer, Home Assistant.
 - **10 wait for SAML** (32): Slack, GitHub, Atlassian, Notion, Zoom, Figma, Linear, HubSpot, AWS IAM Identity Center, Microsoft 365.
-- **2 do not work with Hallkeep as it is.** 1Password's apps come back to `onepassword://`, a scheme without a dot, which Hallkeep refuses. The Cloudflare dashboard reads the address from the ID token only.
+- **1 waits for [35b](35b-address-in-the-id-token.md):** the Cloudflare dashboard, which reads the address from the ID token only.
+- **1 does not work:** 1Password, whose apps come back to `onepassword://`, a scheme without a dot, which Hallkeep refuses.
 
 What this says about Hallkeep, for whoever plans next:
 
-- **The address in the ID token.** It is there only when the app asks for it by name. A setting for an app like `groups_in_id_token`, for the address, would make the Cloudflare dashboard work. It would also take the doubt from Google Workspace, Tailscale and 1Password, whose pages do not say where they read it.
+- **The address in the ID token** (35b). It is there only when the app asks for it by name. The setting would make the Cloudflare dashboard work, and take the doubt from Google Workspace, Tailscale and 1Password, whose pages do not say where they read it. Their templates should set it when it is there.
 - **A scheme of an app's own.** 1Password needs `onepassword://`, which has no dot. Immich's phone app needs `app.immich:///`, which has one, but Immich has a secret, and Hallkeep takes such a scheme only for an app without one. Immich's own override goes round this.
 - **`preferred_username`,** which Hallkeep does not send. Jellyfin lets nobody in until it is told to take the address, and the username is then the whole address. Gitea and Forgejo need `USERNAME = email`, which counts for every outside login they have. Home Assistant needs a line in its YAML file, since its form cannot say it. Immich gives a new account no storage label. Vaultwarden and Paperless-ngx get no name for a new account.
 - **A claim that an admin can shape.** Immich takes admin or user from a claim with one value, and Immich and Nextcloud take a storage quota from a claim. Hallkeep's `roles` is a list, and it has no quota.

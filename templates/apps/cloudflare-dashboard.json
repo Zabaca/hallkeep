@@ -18,8 +18,8 @@
   "connections": [
     {
       "type": "oidc",
-      "hallkeep": "no",
-      "why": "Access takes the address from the ID token and has no field for a userinfo address. Hallkeep puts the address in the ID token only when an app asks for it by name, and Cloudflare's pages do not say that Access does.",
+      "hallkeep": "not_yet",
+      "why": "Access takes the address from the ID token and has no field for a userinfo address. Hallkeep puts the address in the ID token only when an app asks for it by name, and Cloudflare's pages do not say that Access does. A setting of the app that puts it there is planned (ticket 35b).",
       "pkce": "setting",
       "add": {
         "redirect_addresses": ["https://{team_name}.cloudflareaccess.com/cdn-cgi/access/callback"],
