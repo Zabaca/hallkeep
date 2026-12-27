@@ -15,7 +15,7 @@ use crate::problem::{Exit, Problem, with_commands};
 use crate::profiles::{Profile, Profiles};
 use crate::server::{Ask, Server};
 use crate::shown::{flag, items, joined, pairs, table, text, time};
-use crate::{approvals, asking, config_files, explain, front_check, organization, people};
+use crate::{approvals, asking, config_files, explain, front_check, import, organization, people};
 
 pub(crate) const ALL: usize = usize::MAX;
 
@@ -47,6 +47,8 @@ pub async fn run<M: Args>(
         profile(place, command, variable, &profiles).await?
     } else if let Command::ConfigFiles(command) = command {
         config_files::run(command, variable, &profiles).await?
+    } else if let Command::Import(command) = command {
+        import::run(command, variable, &profiles).await?
     } else {
         let server = Server::meet(&place.find(variable, &profiles)?).await?;
         let mut said = ask(&server, command).await;
@@ -76,10 +78,11 @@ pub async fn run<M: Args>(
 
 async fn ask<M: Args>(server: &Server, command: &Command<M>) -> Done {
     match command {
-        // The last two are handled by `run`, and may have no server to ask.
-        Command::Whoami { .. } | Command::Profile { .. } | Command::ConfigFiles(_) => {
-            Ok(Said::new(server.me.clone(), whoami))
-        }
+        // The last three are handled by `run`, and may have no server to ask.
+        Command::Whoami { .. }
+        | Command::Profile { .. }
+        | Command::ConfigFiles(_)
+        | Command::Import(_) => Ok(Said::new(server.me.clone(), whoami)),
         Command::App { command, .. } => app(server, command).await,
         Command::Access { command, .. } => access(server, command).await,
         Command::Group { command, .. } => group(server, command).await,

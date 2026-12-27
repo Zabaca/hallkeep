@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 clap.workspace = true
+hallkeep-authentik.workspace = true
 hallkeep-config.workspace = true
 hallkeep-mcp.workspace = true
 reqwest.workspace = true

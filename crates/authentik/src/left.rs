@@ -63,6 +63,22 @@ pub enum Condition {
     Unknown(String),
 }
 
+impl Condition {
+    /// Whether authentik's own answer on who can open an app counts it. It judges policies, groups and dates,
+    /// and asks neither what a flow does nor whether anybody can sign in to the app at all.
+    pub fn is_answered(&self) -> bool {
+        match self {
+            Self::Policy { .. } | Self::Ends | Self::NotGiven | Self::Unknown(_) => true,
+            Self::Flow { .. }
+            | Self::NoGrant(_)
+            | Self::DeviceCode
+            | Self::NoRedirect
+            | Self::NoOutpost
+            | Self::NoFlow => false,
+        }
+    }
+}
+
 /// A flow that can turn people away, for all the apps behind it at once.
 ///
 /// authentik's own answer on who can open an app says nothing of its flow, so these apps are for nobody

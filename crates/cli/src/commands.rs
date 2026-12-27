@@ -9,6 +9,7 @@ use crate::asking::Asking;
 use crate::config_files::ConfigFiles;
 use crate::explain::Explain;
 use crate::front_check::FrontCheck;
+use crate::import::Import;
 use crate::organization::{ItsVersion, Organization, OrganizationToCreate, SettingsCommand};
 use crate::people::{Membership, People};
 use crate::place::Place;
@@ -90,6 +91,8 @@ pub enum Command<M: Args> {
     Asking(Asking),
     #[command(flatten)]
     Explain(Explain),
+    #[command(flatten)]
+    Import(Import),
 }
 
 impl<M: Args> Command<M> {
@@ -110,6 +113,7 @@ impl<M: Args> Command<M> {
             Self::Approvals(command) => command.place(),
             Self::Asking(command) => command.place(),
             Self::Explain(command) => command.place(),
+            Self::Import(command) => command.place(),
         }
     }
 
