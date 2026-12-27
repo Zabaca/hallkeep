@@ -10,6 +10,49 @@
 
 The crate alone, since it needs nothing of the others: reading a request, making and signing an answer, our metadata, reading the app's metadata, every duty of ADR 0009, with its fuzzing and `xmlsec1` in CI. No database, no pages, no route: what the rest has to give it is an argument. 31 then finds a crate that works, and this ticket goes on with storing, pages and whole sign-ins.
 
+## In parts
+
+Each goes to `main` alone and in this order, after 17. **Nothing can make a SAML app before 32e**, so what is on `main` until then can be reached by nobody. Lines are without tests and are guesses, by what the front check and OIDC took.
+
+| Part | What | Owns | Migration | Lines |
+|---|---|---|---|---|
+| **32b Keys** | One key and certificate for each organization, made when its first SAML app is. The next one beside it, the change to it, the end of the old one. `Signer` opened from one organization's rows. Ends in 60 days: found for Home | `saml_keys.rs` in `core` and `store` | 0032 | 700 |
+| **32c What is kept** | An app's connection: its id, addresses, certificates, name id, attributes, what is signed. A person's id from elsewhere for one app. The ids of requests, for ten minutes. Each new kind of log entry with its `Event::risk` | `saml.rs` in `core` and `store` | 0033 | 1,300 |
+| **32d Signing in** | Redirect and POST, from my apps, `decide_access`, the posting page, our metadata at its address. One whole sign-in with an app that python3-saml makes | a crate of its own, `crates/saml-sign-in`, so that `crates/saml` stays without a clock and a database; its lines in `server.rs` | none | 1,400 |
+| **32e Setting up** | API, command, files and plans, all at once, so that no way in lacks a setting that another has. The app's metadata, pasted or fetched through `outgoing.rs`, shown before it is saved | `saml.rs` in `api` and `cli`; the connection in `config` | 0034, if plans need one | 1,400 |
+| **32f Explaining and trying** (18) | Each refusal of `crates/saml` has its step, its reason and its fix; trying shows the name id and the attributes | `explain_saml.rs` in `core`, `store` and `api` | 0035 | 900 |
+| **32g Console** | Adding an app, its page, changing the certificate, the line on Home | `console/src/apps/saml` | none | 1,200 |
+| **32h Judges** | SimpleSAMLphp, mod_auth_mellon and GitLab, whole, once now and then weekly; GitHub's rules as its pages say them. Stage 6 runs the same against the image of a release | `tests/saml`, a weekly job | none | 500 |
+
+32f, 32g and 32h can be built side by side.
+
+**What waits for a person when an agent asks** (17; whoever does it by hand signs in again first)
+
+| Change | Waits |
+|---|---|
+| An answer or start address on a host that the app did not have | as soon as somebody was given the app, like a redirect address |
+| What people are called at the app: the kind of name id, or where its value comes from | as soon as somebody was given the app: everybody there becomes somebody else |
+| A person's id from elsewhere | always: it says who they are at the app |
+| What an attribute is filled from, when it carries groups or roles | as soon as somebody was given the app: they decide rights there |
+| Going over to the next key | always, when any SAML app was given to somebody: each app that does not know it lets nobody in |
+| The app's own id or certificate, only new addresses on a known host, what is signed, checking requests or not | with more than ten people or another organization, like a new secret |
+| Making the next key ready, showing it | never |
+
+**What each part has to hold**
+
+- **32b:** the id, the key and the certificate come from one query in the organization's own scope, and the key opens only in its own row (R29).
+- **32c:** two name ids of one app that are the same when folded (`casefold` over `normalize(.., NFKC)`, in a unique index) are refused when saved, since they may be one person there. This goes for ids from elsewhere, and for those against the permanent ones.
+- **32c:** Slack is `https://slack.com` for every workspace, and Microsoft 365 too has one id for all. So two apps of an organization may have the same id, but no address in common. The app is found by the organization, its id and the address asked for. With several and no address, the request is refused.
+- **32c:** attributes are filled from a list of sources and never with fixed text. Groups go out by short name. If titles or outside ids are ever sent, they are refused when unfit and not cleaned, because they decide rights at the app.
+- **32d:** an address goes out as a name or an attribute only when it is the person's own and they have shown so, as with OIDC. An app that calls people by it lets nobody in without one, and the page says what to do.
+- **32d:** our cookies do not come along when another site posts to us. A request by POST is read, kept and taken up again at an address of ours, or everybody would sign in anew each time.
+- **32d:** the posting page escapes the address and `RelayState`. `form-action` names the origin of the app's address for that page alone, and `frame-ancestors 'none'` stays. Without the script there is a button.
+- **32d:** the address and access are looked at again after the person signed in. An id is taken once.
+- **32d:** over about 3,000 groups there is no answer (`TooMuchToSay`): a sentence for the person, and one for the admin that says to send fewer.
+- **32e, 32g:** an app whose requests are to be checked has to send them by redirect. Slack's page says that it posts, so its check stays off, and the setting says why.
+
+**Open:** Slack, Notion, Figma, Linear, Zoom and Atlassian take a first and a last name. We keep one name, and nobody can split it rightly. Both have to be asked for as fields of their own, which OIDC's `given_name` and `family_name` need too. That is a small ticket of its own, before 35. Until then these attributes are not offered.
+
 ## Build
 
 - **Signing in** started by the app (redirect and POST) and started from my apps, through `decide_access` like every other way. The answer goes only to a registered address, never to the one in the request unless it is that one.
