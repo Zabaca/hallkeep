@@ -3,14 +3,23 @@ import { isReference } from "../find/match.ts";
 import { shortTime } from "../lib/time.ts";
 import { words } from "./Reference.words.ts";
 
-/** Its page comes with ticket 24. Until then an entry is found by its reference alone. */
 export const area: Area = {
   path: "audit-log",
   title: words.log,
   place: "more",
   order: 90,
   needs: "read_audit_log",
+  screen: () => import("./Audit.tsx"),
+  jobs: [
+    {
+      title: words.read,
+      words: words.readWords,
+      needs: "read_audit_log",
+      to: "audit-log",
+    },
+  ],
   things: {
+    entry: { title: words.entry, needs: "read_audit_log", part: () => import("./Entry.tsx") },
     reference: {
       title: words.kind,
       needs: "read_audit_log",

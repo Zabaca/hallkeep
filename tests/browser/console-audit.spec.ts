@@ -1,0 +1,146 @@
+import type { Page } from "@playwright/test";
+import { beside, held, northwind, pictures, title } from "./console.ts";
+import { expect, test } from "./hallkeep.ts";
+
+/** With SHOTS=1, what is on the screen now at both widths, light and dark, held to the rules. */
+async function shown(page: Page, name: string) {
+  const was = page.viewportSize() ?? { width: 1440, height: 900 };
+  for (const colorScheme of ["light", "dark"] as const) {
+    for (const width of [360, 1440]) {
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      await page.setViewportSize({ width, height: width === 360 ? 780 : 900 });
+      const height = await page.evaluate(() => document.documentElement.scrollHeight);
+      await page.setViewportSize({ width, height: Math.max(height, width === 360 ? 780 : 900) });
+      await held(page, name, `${width}-${colorScheme}`);
+    }
+  }
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.setViewportSize(was);
+}
+
+test("who did that, and when: looked through, opened beside, and taken along", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { home, groups } = await northwind(hallkeep, page);
+  const rules = await page.request.get(
+    `${hallkeep.address}/api/v1/organizations/northwind-dental/rules`,
+  );
+  await page.request.patch(`${hallkeep.address}/api/v1/organizations/northwind-dental/rules`, {
+    headers: { origin: hallkeep.address, "if-match": rules.headers()["etag"] ?? "" },
+    data: { longest_hours: 24 },
+  });
+
+  await page.goto(`${home}/audit-log`);
+  await expect(title(page)).toHaveText(/^\d+ things happened today$/);
+  await shown(page, "walk-audit");
+
+  // A word for what happened is one way to look.
+  await page.getByLabel("Find in the log").fill("rules");
+  await page.getByRole("button", { name: "sign-in rules", exact: true }).click();
+  await expect(page).toHaveURL(/what=sign_in_rules_changed/);
+  await expect(title(page)).toHaveText("1 change of the sign-in rules");
+  const opens = page.getByRole("button", { name: /open the entry$/ });
+  await expect(opens).toHaveCount(1);
+  await opens.click();
+  await expect(beside(page).getByRole("heading", { level: 1 })).toHaveText(
+    "The sign-in rules were changed",
+  );
+  await expect(beside(page)).toContainText("how long a sign-in counts");
+  await expect(beside(page)).toContainText("7 days");
+  await expect(beside(page)).toContainText("24 hours");
+  await shown(page, "walk-entry");
+
+  // A name is another, and what is looked for stands in the address.
+  await page.getByLabel("Find in the log").fill("front");
+  await page.getByRole("button", { name: "about Front desk" }).click();
+  await expect(page).toHaveURL(new RegExp(`about=group.${groups.get("front-desk")}`));
+  await expect(title(page).first()).toHaveText("No changes of the sign-in rules about Front desk");
+  await page.getByRole("button", { name: "Remove the filter sign-in rules" }).click();
+  await page.getByRole("button", { name: "Filter", exact: true }).click();
+  await page.getByLabel("From").fill("2020-12-01");
+  await page.reload();
+  await expect(title(page).first()).toHaveText(
+    /^\d+ things about Front desk since 1 December 2020$/,
+  );
+  await expect(page.getByRole("list", { name: "Looked for" })).toContainText("about Front desk");
+  await expect(page.locator(".entries")).toContainText(/Ana Duarte.* in .*Front desk/);
+  await shown(page, "walk-filtered");
+
+  // On a phone the arrow at the right of a line opens it too.
+  await page.setViewportSize({ width: 360, height: 780 });
+  const back = page.getByRole("button", { name: "Back to Audit log" });
+  await back.click();
+  await page.locator(".entry-arrow").first().click();
+  await expect(beside(page).getByRole("heading", { level: 1 })).toBeVisible();
+  await back.click();
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  const link = page.getByRole("link", { name: "Download as a file" });
+  await expect(link).toHaveAttribute("href", /export\?about=/);
+  const file = await page.request.get(
+    `${hallkeep.address}${await link.getAttribute("href")}`,
+  );
+  const lines = (await file.text()).trim().split("\n");
+  expect(lines.length).toBeGreaterThan(2);
+  expect(lines.every((line) => line.includes("front-desk") || line.includes("Front desk"))).toBe(
+    true,
+  );
+});
+
+/** What somebody else wrote, as long and as hostile as it gets. */
+const HOSTILE = `<img src=x onerror=alert(1)></p>\u202e\u2066${"W".repeat(5000)}\u200f &amp; {app}`;
+
+test("text that others wrote leaves every page whole", async ({ hallkeep, device: _, page }) => {
+  test.setTimeout(120_000);
+  const { groups, apps, home } = await northwind(hallkeep, page);
+  const alerts: string[] = [];
+  page.on("dialog", (dialog) => {
+    alerts.push(dialog.message());
+    dialog.dismiss();
+  });
+  const db = hallkeep.database;
+  const group = groups.get("front-desk") as string;
+  const app = apps.get("wiki") as string;
+  // A title holds 200 characters at most; the log holds what it is given.
+  const title200 = HOSTILE.slice(0, 200);
+  await db`UPDATE groups SET title = ${title200} WHERE id = ${group}`;
+  await db`UPDATE apps SET title = ${title200} WHERE id = ${app}`;
+  await db`UPDATE organizations SET title = ${title200}`;
+  const details = {
+    app: { id: app, name: "wiki", title: HOSTILE },
+    group: { id: group, name: "front-desk", title: HOSTILE },
+    address: HOSTILE,
+    changes: [{ field: HOSTILE, from: HOSTILE, to: HOSTILE }],
+  };
+  await db`INSERT INTO audit_log
+      (id, organization_id, at, kind, actor, actor_id, actor_name, details)
+    SELECT gen_random_uuid(), id, now(), 'app_changed', 'agent', gen_random_uuid(),
+      ${HOSTILE}, ${db.json(details)} FROM organizations`;
+
+  for (const width of [360, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`${home}/audit-log?about=group.${group}`);
+    await expect(page.locator(".entries")).toContainText("WWWW");
+    // The title holds the beginning of the name, and the words under it all of it.
+    await expect(title(page).first()).toContainText("…");
+    expect((await title(page).first().innerText()).length).toBeLessThan(80);
+    await expect(page.getByRole("list", { name: "Looked for" })).toContainText(title200.slice(-40));
+    await held(page, "hostile-log", `${width}`);
+    await page.locator(".entry-when").first().click();
+    await expect(beside(page).getByRole("heading", { level: 1 })).toHaveText("An app was changed");
+    await held(page, "hostile-entry", `${width}`);
+    await page.goto(`${home}/settings?open=setting.name`);
+    await expect(beside(page)).toContainText("WWWW");
+    await held(page, "hostile-settings", `${width}`);
+  }
+  expect(alerts).toEqual([]);
+  expect(await page.locator("img[src=x]").count()).toBe(0);
+});
+
+pictures(async ({ look, groups }) => {
+  await look("audit", "/audit-log");
+  await look("audit-filtered", `/audit-log?about=group.${groups.get("front-desk")}`);
+});
