@@ -6,6 +6,49 @@
 
 **Owns:** `templates/`, their check, the picker in the console, `hallkeep app add --template`, docs made from them.
 
+## 35a, ahead of the rest
+
+The data alone, since it needs nothing that is not there: the shape (JSON Schema), its check in `scripts/check`, and the files of the apps in the table, each value read in the app's own documentation. No picker, no command, no page, no containers. What stage 4 brings (SAML, provisioning) is described as the app has it, and marked as not possible with Hallkeep yet. Every file says `read` and not `tried`.
+
+### Result of 35a
+
+[`templates/`](../../templates/README.md) holds the schema and 28 files: the table's apps, with Gitea and Forgejo apart, and the two general ones. `scripts/test-templates` checks them without the network and is part of `scripts/check`. `scripts/template-links` asks after the sources; a workflow of its own runs it every week, and no pull request does.
+
+Of the 26 apps, by what was read:
+
+- **14 can be connected today** by OpenID Connect: Google Workspace, Tailscale, Nextcloud, Immich, Jellyfin, Grafana, GitLab, Gitea, Forgejo, Vaultwarden, Paperless-ngx, Proxmox VE, Portainer, Home Assistant.
+- **10 wait for SAML** (32): Slack, GitHub, Atlassian, Notion, Zoom, Figma, Linear, HubSpot, AWS IAM Identity Center, Microsoft 365.
+- **1 waits for [35b](35b-address-in-the-id-token.md):** the Cloudflare dashboard, which reads the address from the ID token only.
+- **1 does not work:** 1Password, whose apps come back to `onepassword://`, a scheme without a dot, which Hallkeep refuses.
+
+What this says about Hallkeep, for whoever plans next:
+
+- **The address in the ID token** (35b). It is there only when the app asks for it by name. The setting would make the Cloudflare dashboard work, and take the doubt from Google Workspace, Tailscale and 1Password, whose pages do not say where they read it. Their templates should set it when it is there.
+- **A scheme of an app's own.** 1Password needs `onepassword://`, which has no dot. Immich's phone app needs `app.immich:///`, which has one, but Immich has a secret, and Hallkeep takes such a scheme only for an app without one. Immich's own override goes round this.
+- **`preferred_username`,** which Hallkeep does not send. Jellyfin lets nobody in until it is told to take the address, and the username is then the whole address. Gitea and Forgejo need `USERNAME = email`, which counts for every outside login they have. Home Assistant needs a line in its YAML file, since its form cannot say it. Immich gives a new account no storage label. Vaultwarden and Paperless-ngx get no name for a new account.
+- **A claim that an admin can shape.** Immich takes admin or user from a claim with one value, and Immich and Nextcloud take a storage quota from a claim. Hallkeep's `roles` is a list, and it has no quota.
+- **For SAML (32).** Slack, Notion, Figma, Linear, Zoom and Atlassian take a first and a last name, and Hallkeep keeps one name. Slack and Microsoft 365 want an identifier that never changes, and Microsoft's is one that its own directory holds.
+- **For provisioning (33).** AWS IAM Identity Center and Microsoft 365 let nobody in who is not there already, so SAML alone is not enough for them.
+
+Nobody has signed in with any of them, and no container was started. The hosted services' pages carry no version, so their files have only the day.
+
+### Result of 35-tried
+
+Ten apps were connected for real, in containers, each by its file: Gitea 28.5.0, Forgejo 17.0.5, Nextcloud 35.0.4 (user_oidc 8.13.0), Immich 4.0.1, Paperless-ngx 3.6.3, Vaultwarden 1.38.0, Portainer 2.45.6, Home Assistant 2026.12.3 (auth_oidc 1.4.0), Grafana 13.4.1 and GitLab CE 19.7.0. Their files say `tried`. `scripts/try-app <name>` does one again. It is run by hand and is part of no check.
+
+For each, the owner signed in for the first time, somebody who was not chosen was kept out, and an admin got back in with Hallkeep stopped. In Paperless-ngx with the password form turned off, that takes the setting out and a new start.
+
+What reading alone got wrong or left out:
+
+- **Nextcloud.** The setting for private addresses that the file named is newer than the version of user_oidc it was read for.
+- **Paperless-ngx.** Its Django admin is no way back, though its documentation says so. It takes a certificate of one's own authority only with an Authority Key Identifier.
+- **GitLab.** A certificate of one's own authority is copied into its folder. Mounted read-only, it stops GitLab from starting.
+- **The rest** were mostly the names on their settings screens and how an admin gets back in. Portainer's file held as written.
+
+Not tried: signing out from either side, phone apps, taking access away from somebody who is signed in, and anything that needs a paid plan. Joining an account by its address was tried with Immich only. Jellyfin stays `read`.
+
+No fault in Hallkeep showed. One thing for whoever plans next: its access tokens last five minutes, which the Bitwarden apps take for nearly over, so with Vaultwarden they renew before about every request. It works, and it is noisy.
+
 ## Build
 
 - **One data file for an app,** with a JSON Schema: name, how it connects, address patterns with what has to be filled in, its attribute names, what our values are called on its settings page and where that page is, the plan it needs, provisioning and its habits (33), links to its own docs, when it was last checked, against which version and by which kind of check.

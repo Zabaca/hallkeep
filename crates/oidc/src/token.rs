@@ -9,7 +9,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use hallkeep_core::{
     AppSignIn, AskedAt, Attempt, CameFrom, CodeOf, CodeRow, CodeTaken, ConnectedApp, Granted,
-    Missing, Outage, Reason, RequestFault, Try, decide_again,
+    Missing, Outage, Reason, RequestFault, TOKEN_LASTS, Try, decide_again,
 };
 use hallkeep_keys::{
     Binding, Keys, RandomToken, TokenHash, TokenKind, TokenType, code_challenge, new_reference,
@@ -25,7 +25,7 @@ use crate::claims::{OFFLINE, tell_in_id_token};
 use crate::parameters::Parameters;
 use crate::problem::{AppProblem, Failed, Wrong};
 use crate::wanted::elsewhere;
-use crate::{App, Pages, Storage, TOKEN_LASTS};
+use crate::{App, Pages, Storage};
 
 /// How long after it asked an app that has not shown who it is gets its answer: longer than finding out
 /// takes, and not long for someone who sets an app up.
@@ -207,7 +207,20 @@ pub async fn exchange<S: Storage, P: Pages>(
     };
     let tokens = app.tokens(&keys, &issuer, &caller, &sent, &code).await;
     let tokens = tokens.map_err(begin_again)?;
+    if !code.is_app_known_to_work {
+        let at = OffsetDateTime::now_utc();
+        tokio::spawn(note_that_it_worked(app.storage, caller, at));
+    }
     Ok(Json(tokens).into_response())
+}
+
+/// The first time that an app gets the tokens of a sign-in, ever or after it failed. Nobody waits for it, and where it fails the next
+/// sign-in does it.
+async fn note_that_it_worked<S: Storage>(storage: S, caller: ConnectedApp, at: OffsetDateTime) {
+    let noted = storage.app_worked(caller.app.id, caller.owner, at).await;
+    if let Err(error) = noted {
+        tracing::warn!(code = "app_worked_not_noted", app = %caller.app.id, %error, "That somebody got into this app could not be written down. The next sign-in to it tries again.");
+    }
 }
 
 /// A code, with what is held against it.
@@ -663,6 +676,7 @@ mod tests {
             },
             redirect_address: ADDRESS.to_owned(),
             code_challenge: challenge.map(str::to_owned),
+            is_app_known_to_work: true,
             nonce: None,
         }
     }

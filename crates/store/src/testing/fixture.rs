@@ -1,6 +1,6 @@
 use hallkeep_core::{
-    AgentId, AppId, AppSessionId, GroupId, IssuerId, MembershipId, OrganizationId, PersonId,
-    RoleId, SessionId, Work,
+    AgentId, AppId, AppSessionId, GroupId, IssuerId, JustShown, Means, MeansVersion, MembershipId,
+    OrganizationId, PersonId, RoleId, SessionId, Work,
 };
 use serde_json::Value;
 use sqlx::postgres::PgArguments;
@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use super::TestDatabase;
 use crate::Store;
+use crate::error::Result;
 
 /// Two organizations with a row of everything in each, which the tests for the walls count on.
 ///
@@ -69,13 +70,45 @@ impl Fixture {
     pub async fn create() -> Self {
         let database = TestDatabase::ready().await;
         let store = super::open(&database.url()).await;
-        Self::fill(database, store).await
+        Self::fill(database, store.with_mail(true)).await
     }
 
-    /// How many rows of a table were read until now, from end to end or by an index. It ends every
-    /// connection of the store, because only then what it read is sure to be counted, and opens it again.
+    /// How many rows of a table were read until now, from end to end or by an index.
     #[cfg(test)]
     pub(crate) async fn rows_read(&mut self, table: &str) -> usize {
+        self.close_all().await;
+        let read = format!(
+            "SELECT coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0)
+            FROM pg_stat_user_tables WHERE relname = '{table}'"
+        );
+        let read = self.database.value(read).await;
+        self.store = super::open(&self.database.url()).await;
+        read.parse().expect("a number")
+    }
+
+    /// How much was read until now of all tables together: the rows of those that were read from end to
+    /// end, what was found in an index, and how often one was searched.
+    #[cfg(test)]
+    pub(crate) async fn all_read(&mut self) -> usize {
+        self.all_read_of("%").await
+    }
+
+    /// The same of one table.
+    #[cfg(test)]
+    pub(crate) async fn all_read_of(&mut self, table: &str) -> usize {
+        self.close_all().await;
+        let read = format!(
+            "SELECT (SELECT sum(seq_tup_read) FROM pg_stat_user_tables WHERE relname LIKE '{table}')
+            + (SELECT sum(idx_scan + idx_tup_read) FROM pg_stat_user_indexes WHERE relname LIKE '{table}')"
+        );
+        let read = self.database.value(read).await;
+        self.store = super::open(&self.database.url()).await;
+        read.parse().expect("a number")
+    }
+
+    /// Ends every connection, because only then what it read is sure to be counted.
+    #[cfg(test)]
+    async fn close_all(&self) {
         let lanes = [
             &self.store.judging,
             &self.store.reading,
@@ -95,13 +128,74 @@ impl Fixture {
             self.database.value(others).await == "0"
         })
         .await;
-        let read = format!(
-            "SELECT coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0)
-            FROM pg_stat_user_tables WHERE relname = '{table}'"
+    }
+
+    /// Postgres counts no table by itself from here on. Where a test takes long, it would do so in the
+    /// middle, and find other ways than the next time.
+    #[cfg(test)]
+    async fn stop_counting(&self) {
+        let by_itself = "DO $$ DECLARE t text; BEGIN
+            FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = 'hallkeep' LOOP
+                EXECUTE format('ALTER TABLE hallkeep.%I SET (autovacuum_enabled = off)', t);
+            END LOOP; END $$";
+        self.database.run(by_itself).await;
+    }
+
+    /// Puts so many more rows into every table, each like one that is there.
+    #[cfg(test)]
+    pub(crate) async fn fill_all(&self, many: u32) {
+        self.stop_counting().await;
+        self.database.run(include_str!("fill.sql")).await;
+        self.database.run(format!("CALL public.fill({many})")).await;
+    }
+
+    /// So many more people in the group, each of whom has opened so many more apps of the organization, which
+    /// the group gives. `public.many` has the people and `public.opened` the apps.
+    #[cfg(test)]
+    pub(crate) async fn many_open_many(&self, people: usize, apps: usize) {
+        let (own, group) = (self.a.organization, self.a.group.as_uuid());
+        let many = format!(
+            "SET session_replication_role = replica;
+            CREATE TABLE public.many AS SELECT n, gen_random_uuid() AS member,
+                gen_random_uuid() AS person FROM generate_series(1, {people}) n;
+            CREATE TABLE public.opened AS SELECT n, gen_random_uuid() AS app
+                FROM generate_series(1, {apps}) n;
+            INSERT INTO people (id, name) SELECT person, 'Many' FROM public.many;
+            INSERT INTO memberships (id, organization_id, person_id, name, address)
+                SELECT member, '{own}', person, 'Many', 'many@example.com' FROM public.many;
+            INSERT INTO group_members (organization_id, group_id, membership_id)
+                SELECT '{own}', '{group}', member FROM public.many;
+            INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                SELECT app, '{own}', '{issuer}', 'app' || n, 'App' FROM public.opened;
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                SELECT '{own}', app, '{own}' FROM public.opened;
+            INSERT INTO access (id, organization_id, app_id, group_id)
+                SELECT gen_random_uuid(), '{own}', app, '{group}' FROM public.opened;
+            INSERT INTO admissions (id, organization_id, app_id, membership_id, person_id, ground)
+                SELECT gen_random_uuid(), '{own}', app, member, person, ground(app, '{own}')
+                FROM public.opened, public.many",
+            issuer = self.issuer.as_uuid(),
         );
-        let read = self.database.value(read).await;
-        self.store = super::open(&self.database.url()).await;
-        read.parse().expect("a number")
+        self.database.run(many).await;
+    }
+
+    /// Makes Postgres believe that it counted so many rows on so many pages, in each table and index. It
+    /// goes by that until it counts again, however many there are.
+    ///
+    /// Use rows that are still open for this. Postgres strikes an entry from an index once it has found that
+    /// its row is gone, and a loop over such rows is quick the second time. It cannot while an older
+    /// transaction is open in any database of the server, and with other tests beside it one often is: so
+    /// such a test can be green here each time, and red in CI each time.
+    #[cfg(test)]
+    pub(crate) async fn count_as(&self, rows: u32, pages: u32, of_indexes: u32) {
+        self.stop_counting().await;
+        let counted = format!(
+            "SELECT pg_restore_relation_stats('schemaname', n.nspname::text, 'relname', c.relname::text,
+                'relpages', CASE c.relkind WHEN 'i' THEN {of_indexes} ELSE {pages} END, 'reltuples', {rows}::real)
+            FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'hallkeep' AND c.relkind IN ('r', 'i')"
+        );
+        self.database.run(counted).await;
     }
 
     /// The same in a database that is already set up.
@@ -170,6 +264,13 @@ impl Fixture {
 
         insert(
             &mut db,
+            sqlx::query("INSERT INTO last_turns (tried, came_from, turn) VALUES (0, $1, 1)")
+                .bind(hash().to_vec()),
+        )
+        .await;
+
+        insert(
+            &mut db,
             sqlx::query("INSERT INTO removed_apps (app_id) VALUES ($1)").bind(Uuid::now_v7()),
         )
         .await;
@@ -226,6 +327,21 @@ impl Fixture {
             };
             done.expect("the ends are written");
         }
+    }
+
+    /// Whose address this is, without the number that a sign-in goes by.
+    pub async fn person_at(&self, address: &str) -> Result<Option<PersonId>> {
+        let found = self.store.person_at(address).await?;
+        Ok(found.map(|(person, _)| person))
+    }
+
+    /// Something that this person shows now, so with the number that is read with it.
+    pub async fn shown<T>(&self, person: PersonId, what: T) -> JustShown<T> {
+        let sql = "SELECT means_version FROM people WHERE id = $1";
+        let mut db = self.database.superuser().await;
+        let version = sqlx::query_scalar(sql).bind(person.as_uuid());
+        let version = version.fetch_one(&mut db).await.expect("they are there");
+        JustShown::new(what, MeansVersion::from_i64(version))
     }
 
     /// Opens an app of `owner` to `served`, whose members have no access yet.
@@ -316,7 +432,7 @@ async fn person(db: &mut PgConnection, name: &str) -> (PersonId, SessionId) {
     .await;
     insert(
         db,
-        sqlx::query("INSERT INTO recovery_links (token_hash, person_id, sent_to, expires_at) VALUES ($1, $2, $3, now() + interval '1 hour')")
+        sqlx::query("INSERT INTO recovery_links (token_hash, person_id, sent_to, job_id, expires_at) VALUES ($1, $2, $3, gen_random_uuid(), now() + interval '1 hour')")
             .bind(hash().to_vec())
             .bind(id)
             .bind(format!("{name}@example.com")),
@@ -467,6 +583,17 @@ async fn side(
     for one in [&admin, &ordinary, &shared, &ended] {
         sign_in(db, &place, one).await;
     }
+    // They asked for what they have, so that these are there and change nothing.
+    for one in [&admin, &ordinary, &shared, &ended] {
+        for sql in [
+            "INSERT INTO asked_access (person_id, app_id, id, app_title, created_at, expires_at) SELECT person_id, $2, gen_random_uuid(), 'Wiki', now(), now() + interval '37 days' FROM memberships WHERE id = $1",
+            "INSERT INTO access_requests (id, organization_id, app_id, membership_id, person_id, created_at, expires_at) SELECT gen_random_uuid(), organization_id, $2, id, person_id, now(), now() + interval '30 days' FROM memberships WHERE id = $1",
+        ] {
+            let sql = sqlx::query(sql).bind(one.membership.as_uuid());
+            insert(db, sql.bind(app.as_uuid())).await;
+        }
+    }
+    let left = Uuid::now_v7();
     // With what the job does that this queues.
     for sql in [
         "UPDATE memberships SET ended_at = now() WHERE id = $1",
@@ -474,6 +601,23 @@ async fn side(
         "DELETE FROM jobs WHERE kind = 'end_sign_ins_to_app' AND $1::uuid IS NOT NULL",
     ] {
         insert(db, sqlx::query(sql).bind(ended.membership.as_uuid())).await;
+    }
+
+    for sql in [
+        "INSERT INTO departures (id, organization_id, membership_id, at, report) VALUES ($1, $2, $3, now(), '{}')",
+        "INSERT INTO departure_apps (organization_id, departure_id, app_id) VALUES ($2, $3, $1)",
+    ] {
+        let of = if sql.contains("_apps") {
+            app.as_uuid()
+        } else {
+            left
+        };
+        let to = if sql.contains("_apps") {
+            left
+        } else {
+            ended.membership.as_uuid()
+        };
+        insert(db, sqlx::query(sql).bind(of).bind(id).bind(to)).await;
     }
 
     // Proven by a login of this organization's own, which counts nowhere else.
@@ -542,6 +686,14 @@ async fn side(
         "INSERT INTO access_lost (organization_id, membership_id, expires_at) VALUES ($1, $7, now() + interval '1 day')",
         "INSERT INTO key_apps (organization_id, key_id, app_id) VALUES ($1, $4, $2)",
         "INSERT INTO agent_sign_ins (organization_id, key_id, client_id, redirect_address, code_challenge, code, code_ends_at) VALUES ($1, $4, 'https://agent.example.com/', 'http://127.0.0.1/', repeat('c', 43), $8, now() + interval '1 minute')",
+        "INSERT INTO known_files (organization_id, file) VALUES ($1, 'main')",
+        "INSERT INTO named_in_files (organization_id, file, membership_id) VALUES ($1, 'main', $7)",
+        "INSERT INTO named_in_plans (organization_id, file, membership_id, planned_at) VALUES ($1, 'main', $7, '2026-01-01')",
+        "INSERT INTO told_to_read (organization_id) VALUES ($1)",
+        "INSERT INTO last_told (organization_id, membership_id, app_id, told_at) VALUES ($1, $7, $2, now())",
+        "INSERT INTO log_to_read (organization_id, known_since) VALUES ($1, '2026-01-01')",
+        "INSERT INTO last_opened (organization_id, membership_id, app_id, at, name, title) VALUES ($1, $7, $2, now(), 'wiki', 'Wiki')",
+        "INSERT INTO apps_that_worked (organization_id, app_id) VALUES ($1, $2)",
         "INSERT INTO not_told (organization_id, app_id, app, job_id, why, since, given_up_at, count) VALUES ($1, gen_random_uuid(), '{\"id\": \"00000000-0000-0000-0000-000000000001\", \"name\": \"gone\", \"title\": \"Gone\"}', gen_random_uuid(), 'It is silent.', now(), 'infinity', 1)",
     ] {
         // Postgres wants to know the type of a parameter that a statement leaves out.

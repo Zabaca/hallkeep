@@ -1,0 +1,23 @@
+# Forgejo for scripts/try-app. What is in ${SET_...} is what templates/apps/forgejo.json says for app.ini.
+services:
+  proxy:
+    environment: { APP_UPSTREAM: "app:3000" }
+
+  app:
+    image: codeberg.org/forgejo/forgejo:17.0.5
+    mem_limit: 4g
+    environment:
+      # As Forgejo's own setup would have left it: installed, with its own address.
+      FORGEJO__security__INSTALL_LOCK: "true"
+      FORGEJO__server__ROOT_URL: https://git.example.com/
+      FORGEJO__database__DB_TYPE: sqlite3
+      FORGEJO__oauth2_client__USERNAME: ${SET_USERNAME:-}
+      FORGEJO__oauth2_client__ENABLE_AUTO_REGISTRATION: ${SET_ENABLE_AUTO_REGISTRATION:-false}
+      # Trusts the authority of this run, which a Hallkeep with a public certificate does not need.
+      SSL_CERT_FILE: /certs/ca.crt
+    volumes:
+      - app:/data
+      - ${TRIES}/certs/ca.crt:/certs/ca.crt:ro
+
+volumes:
+  app:

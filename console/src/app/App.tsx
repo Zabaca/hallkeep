@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { RouterProvider } from "react-aria-components";
 import type { MyOrganization } from "../api/client.ts";
 import { type Organization, OrganizationContext, organizationOf } from "../api/organization.ts";
 import { readAgain, useMe, useOutOfDate } from "../api/read.ts";
@@ -9,7 +10,7 @@ import { DeadEnd, NotAllowed, NotFound, Offline } from "../frame/States.tsx";
 import { Button, buttonClass } from "../kit/Button.tsx";
 import { Loaded } from "../kit/Loaded.tsx";
 import { ProblemView } from "../kit/ProblemView.tsx";
-import { followLinks, replaceAddress, usePath } from "../lib/address-bar.ts";
+import { followLinks, goTo, replaceAddress, usePath } from "../lib/address-bar.ts";
 import { loading } from "../lib/load.ts";
 import type { Problem } from "../lib/problem.ts";
 import { dropDraftsOfOthers } from "../save/kept.ts";
@@ -36,7 +37,14 @@ export const App = () => {
     if (signedOut) goSignIn();
   }, [signedOut]);
 
-  if (load.state === "ready") return <Inside organizations={load.value.organizations} />;
+  if (load.state === "ready") {
+    return (
+      // Without this a link in a menu loads the whole console again.
+      <RouterProvider navigate={goTo}>
+        <Inside organizations={load.value.organizations} onePasskey={load.value.only_one_passkey} />
+      </RouterProvider>
+    );
+  }
   if (load.state === "loading" || signedOut) {
     return (
       <main id="main" className="leaves alone starting">
@@ -67,18 +75,27 @@ const usualOf = (all: readonly MyOrganization[]): MyOrganization | undefined =>
   all.find((one) => one.permissions.includes("read")) ??
   all[0];
 
-const Inside = ({ organizations }: { organizations: readonly MyOrganization[] }) => {
+const Inside = ({
+  organizations,
+  onePasskey,
+}: {
+  organizations: readonly MyOrganization[];
+  onePasskey: boolean;
+}) => {
   const path = usePath();
   const [, , named = "", ...within] = path.replace(/\/+$/, "").split("/");
   const asked = organizations.find((one) => one.name === named || one.id === named);
   const mine = asked ?? usualOf(organizations);
-  const organization = mine === undefined ? undefined : organizationOf(mine);
+  const organization = mine === undefined ? undefined : organizationOf(mine, onePasskey);
 
   useEffect(() => {
     dropDraftsOfOthers(organizations);
   }, [organizations]);
   useEffect(() => {
-    if (named === "" && mine !== undefined) replaceAddress(addressIn(mine.name));
+    // What was to be opened beside it stays in the address.
+    if (named === "" && mine !== undefined) {
+      replaceAddress(`${addressIn(mine.name)}${window.location.search}`);
+    }
   }, [named, mine]);
   useEffect(() => {
     if (asked !== undefined) localStorage.setItem(LAST, asked.id);

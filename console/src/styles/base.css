@@ -35,7 +35,8 @@ ul,
 ol {
   list-style: none;
 }
-h1 {
+h1,
+h2.as-h1 {
   font-size: var(--text-h1);
   line-height: 1.08;
   font-weight: 700;

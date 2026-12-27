@@ -4,6 +4,7 @@ use std::fmt;
 
 use serde_json::{Value, json};
 
+use crate::departures::departure;
 use crate::shown::{clean, items};
 
 /// What a program sees of a command that failed. The numbers never change.
@@ -97,6 +98,14 @@ impl Problem {
             said.insert("faults".to_owned(), faults.into());
         }
         problem
+    }
+
+    /// With what would end if somebody left, to be read before it is done.
+    pub(crate) fn with_departure(mut self, would: Value) -> Self {
+        if let Some(said) = self.said.as_object_mut() {
+            said.insert("would_end".to_owned(), would);
+        }
+        self
     }
 
     /// The file that the faults are in, by their lines.
@@ -217,6 +226,9 @@ impl fmt::Display for Problem {
         let faults = faults.map(Vec::as_slice).unwrap_or_default();
         let code = clean(&self.code);
         let file = self.text("file");
+        if let Some(would) = self.said.get("would_end") {
+            write!(f, "{}\n\n", departure(would))?;
+        }
         match faults {
             // As compilers say it, so that an editor finds the place.
             [_, ..] if !file.is_empty() => {
@@ -412,11 +424,19 @@ fn command_for(request: &str) -> Option<String> {
                 ),
             }
         }
+        ("GET", [asked]) if asked.starts_with("audit-log?about=") => {
+            format!("hallkeep audit --about {}", asked.split_once('=')?.1)
+        }
         ("GET", [asked]) if asked.starts_with("audit-log?kind=") => {
             format!("hallkeep audit --kind {}", asked.split_once('=')?.1)
         }
         ("GET", ["access"]) => "hallkeep access list".to_owned(),
+        ("GET", ["access-requests"]) => "hallkeep access-request list".to_owned(),
+        ("GET", ["audit-log"]) => "hallkeep audit".to_owned(),
         ("GET", ["people", person]) => format!("hallkeep person show {person}"),
+        ("GET", ["people", person, "departure?before=true"]) => {
+            format!("hallkeep person departure {person} --before")
+        }
         ("POST", ["people", person, "roles"]) => format!("hallkeep person give-role {person}"),
         ("DELETE", ["people", "{person}"]) => "hallkeep person end PERSON".to_owned(),
         ("PATCH", ["apps", app]) => format!("hallkeep app change {app}"),

@@ -40,9 +40,12 @@ export const ProblemView = ({
         </button>
       </p>
     )}
-    <p className="problem-code">
-      <code>{problem.code}</code>
-      {problem.reference !== undefined && <span> {words.reference(problem.reference)}</span>}
-    </p>
+    {/* Of something left empty the sentence says all: there is nothing to look up. */}
+    {problem.code !== "value_missing" && (
+      <p className="problem-code">
+        <code>{problem.code}</code>
+        {problem.reference !== undefined && <span> {words.reference(problem.reference)}</span>}
+      </p>
+    )}
   </div>
 );

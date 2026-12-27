@@ -18,31 +18,68 @@ interface Begun {
   nonce: string;
 }
 
+/** Another organization that the same person belongs to, and through which the app is open too. */
+export async function anotherOrganization({ database: db }: Hallkeep) {
+  const id = crypto.randomUUID();
+  await db`INSERT INTO organizations (id, name, title) VALUES (${id}, 'southwind', 'Southwind')`;
+  await db`INSERT INTO memberships (id, organization_id, person_id, name, address)
+    SELECT gen_random_uuid(), ${id}, id, name, 'robin@example.com' FROM people`;
+  await db`INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+    SELECT organization_id, id, ${id} FROM apps`;
+  await db`INSERT INTO access (id, organization_id, app_id, membership_id)
+    SELECT gen_random_uuid(), ${id}, a.id, m.id FROM apps a, memberships m
+    WHERE m.organization_id = ${id}`;
+}
+
 export class App {
   private settings: Settings | undefined;
+  /** While true it does nothing with who is sent back to it, and never comes for the code. */
+  deaf = false;
   /** Of the last who signed in. */
   private idToken = "";
+  private refreshToken = "";
+  /** What it asks to be told. With `offline_access` in it the app gets a refresh token. */
+  scope = "openid profile email";
   private readonly begun = new Map<string, Begun>();
+
+  /** Asks for new tokens as an app at work does, and gives the status of the answer. */
+  async refresh(): Promise<number> {
+    const { issuer, client_id, client_secret } = this.settings as Settings;
+    const answer = await fetch((await found(issuer)).token_endpoint, {
+      method: "POST",
+      headers: { authorization: `Basic ${btoa(`${client_id}:${client_secret}`)}` },
+      body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: this.refreshToken }),
+    });
+    if (answer.ok) this.refreshToken = (await answer.json()).refresh_token;
+    return answer.status;
+  }
 
   private constructor(
     readonly address: string,
     private readonly server: Server,
+    /** The path that people are sent back to. */
+    private readonly callback: string,
   ) {}
 
   /** Adds an app with the command, as whoever runs Hallkeep would. Nobody has access yet. */
   static async add(hallkeep: Hallkeep, name: string): Promise<App> {
-    const server = createServer().listen(0, "127.0.0.1");
-    await once(server, "listening");
-    const { port } = server.address() as AddressInfo;
-    const app = new App(`http://127.0.0.1:${port}`, server);
-    const redirect = `${app.address}/callback`;
+    const app = await App.listen();
     const made = JSON.parse(
       hallkeep.run(
-        ...["app", "add", name, "--title", "Wiki", "--redirect", redirect],
+        ...["app", "add", name, "--title", "Wiki", "--redirect", `${app.address}/callback`],
         ...["--logout", `${app.address}/bye`, "--json"],
       ),
     );
-    app.settings = made.settings;
+    app.use(made.settings);
+    return app;
+  }
+
+  /** One that Hallkeep has not been told of: what its settings page is given comes with `use`. */
+  static async listen(callback = "/callback"): Promise<App> {
+    const server = createServer().listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const { port } = server.address() as AddressInfo;
+    const app = new App(`http://127.0.0.1:${port}`, server, callback);
     server.on("request", async (request, response) => {
       const url = new URL(request.url ?? "/", app.address);
       try {
@@ -50,16 +87,20 @@ export class App {
           response.writeHead(200, { "content-type": "text/plain" }).end("Bye.");
           return;
         }
-        const callback = url.pathname === "/callback";
-        if (!callback && url.pathname !== "/") return response.writeHead(404).end();
-        if (!callback) return response.writeHead(302, { location: await app.begin(url) }).end();
-        const said = await app.finish(url.searchParams);
+        const back = url.pathname === app.callback;
+        if (!back && url.pathname !== "/") return response.writeHead(404).end();
+        if (!back) return response.writeHead(302, { location: await app.begin(url) }).end();
+        const said = app.deaf ? "Gone." : await app.finish(url.searchParams);
         response.writeHead(200, { "content-type": "text/plain" }).end(said);
       } catch (error) {
         response.writeHead(500, { "content-type": "text/plain" }).end(String(error));
       }
     });
     return app;
+  }
+
+  use(settings: Settings) {
+    this.settings = settings;
   }
 
   /** `page` in the address comes back with the person, so that a test can tell its tabs apart. */
@@ -74,9 +115,9 @@ export class App {
     const to = new URL(authorization_endpoint);
     to.search = new URLSearchParams({
       client_id,
-      redirect_uri: `${this.address}/callback`,
+      redirect_uri: `${this.address}${this.callback}`,
       response_type: "code",
-      scope: "openid profile email",
+      scope: this.scope,
       state,
       nonce,
       code_challenge: createHash("sha256").update(verifier).digest("base64url"),
@@ -109,12 +150,13 @@ export class App {
       body: new URLSearchParams({
         grant_type: "authorization_code",
         code: answer.get("code") ?? "",
-        redirect_uri: `${this.address}/callback`,
+        redirect_uri: `${this.address}${this.callback}`,
         code_verifier: begun.verifier,
       }),
     });
     if (!sent.ok) throw new Error(await sent.text());
-    const { id_token, access_token } = await sent.json();
+    const { id_token, access_token, refresh_token } = await sent.json();
+    this.refreshToken = refresh_token ?? "";
 
     const [head, body, signature] = id_token.split(".");
     const read = (part: string) => JSON.parse(Buffer.from(part, "base64url").toString());

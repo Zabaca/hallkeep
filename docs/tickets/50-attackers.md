@@ -11,6 +11,8 @@ Seven agents, each with the code, the running program and `docs/refusals.md`, an
 - Builders who did not write the part fix it, with a test that fails first. The attacker looks once more.
 - What was tried and held is written down as well, by area, in `docs/security/tried.md`.
 
+- `docs/later.md` is worked through beside it: each line is mended, or goes to the honest list with its price.
+
 ## Done when
 
 No blocking finding is open, or it is on the owner's list with the part switched off.

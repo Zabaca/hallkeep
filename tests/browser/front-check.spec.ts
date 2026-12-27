@@ -2,13 +2,13 @@
 // configuration that docs/front-check gives out. All four go through the same list of attacks.
 // scripts/test-containers runs it, on a copy of those files.
 
-import { execFileSync } from "node:child_process";
 import { createPublicKey, randomBytes, verify } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { connect as connectPlain } from "node:net";
 import { connect } from "node:tls";
 import { type Browser, type BrowserContext, chromium, expect, test } from "@playwright/test";
 import { Device, linkIn, setUpAt } from "./device.ts";
+import { compose as composeIn } from "./network.ts";
 
 const folder = `${process.env.CHECKOUT}/tests/front-check`;
 const hallkeep = `http://localhost:${process.env.HALLKEEP_PORT}`;
@@ -29,9 +29,7 @@ const proxies = {
 type Proxy = keyof typeof proxies;
 const each = Object.keys(proxies) as Proxy[];
 
-function compose(...words: string[]): string {
-  return execFileSync("docker", ["compose", ...words], { cwd: folder, env, encoding: "utf8" });
-}
+const compose = (...words: string[]) => composeIn(folder, words, env);
 let key = "";
 const command = (line: string) =>
   compose("exec", "-T", "-e", `HALLKEEP_KEY=${key}`, "hallkeep", "hallkeep", ...line.split(" "));
@@ -130,12 +128,13 @@ test.beforeAll(async ({ browser }) => {
   // As docs/front-check says.
   const made = compose(..."exec -T hallkeep hallkeep key create --owner --json".split(" "));
   key = JSON.parse(made).secret;
-  for (const app of ["wiki", "notes"]) {
-    command(`app add ${app} --public`);
-    command(`access grant --app ${app} --person robin@example.com`);
-  }
+  for (const app of ["wiki", "notes"]) command(`app add ${app} --public`);
   const guarded = JSON.parse(command(`front-check add wiki --host ${host} --json`));
   env.HALLKEEP_PROXY_KEY = guarded.proxy_key;
+  // Last, since once somebody has the app a front check on a new host waits for a person.
+  for (const app of ["wiki", "notes"]) {
+    command(`access grant --app ${app} --person robin@example.com`);
+  }
   sql(`UPDATE memberships SET name = '${name}'; UPDATE person_emails SET verified_at = now()`);
   compose("--profile", "proxies", "up", "--detach", "--wait", "--quiet-pull");
 });
@@ -506,8 +505,8 @@ test("another organization's front check opens nothing behind this one's proxy",
   key = JSON.parse(compose(...made.split(" "))).secret;
   const theirs = `${host}:8443`;
   command(`app add wiki --public --redirect https://${theirs}/callback`);
-  command("access grant --app wiki --person sam@example.com");
   const proxyKey = JSON.parse(command(`front-check add wiki --host ${theirs} --json`)).proxy_key;
+  command("access grant --app wiki --person sam@example.com");
   key = ours;
   const said = { "x-forwarded-host": theirs, "x-forwarded-proto": "https", "hallkeep-proxy-key": proxyKey };
   const get = (path: string, headers: Record<string, string>) =>

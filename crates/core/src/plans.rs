@@ -595,9 +595,22 @@ pub struct Planned {
     pub made: Vec<AppMade>,
     /// What this file sets from then on.
     pub marks: BTreeSet<Mark>,
+    /// Whom it names.
+    pub named: BTreeSet<MembershipId>,
     /// Everything that was looked at to work it out, by its place in the file, as it was. It can hold
     /// the hash of a secret, so it is saved as a hash itself.
     pub seen: BTreeMap<String, String>,
+}
+
+/// How those whom a text names stand to those of the text of that file that was applied last.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NamesThen {
+    #[default]
+    Same,
+    Others,
+    /// Hallkeep knows of none that was applied, as of a file from before it kept that.
+    New,
 }
 
 /// What a plan says of itself, which is saved, and has to be the same again when it is applied.
@@ -632,6 +645,10 @@ pub struct Tells {
     /// Apps that get a secret which nobody knows, and their front checks a key.
     pub without_secret: Vec<String>,
     pub without_proxy_key: Vec<String>,
+    /// Whether whom the file names is written down only once this is applied. It has nothing to do with what the
+    /// plan changes.
+    #[serde(default)]
+    pub names: NamesThen,
     /// Whether only an owner can apply it.
     pub needs_owner: bool,
     /// Whether it takes something away from someone, or something that an app could do before stops.
@@ -642,6 +659,24 @@ impl Tells {
     /// Whether the organization stays just as it is.
     pub fn is_empty(&self) -> bool {
         self.changes.is_empty()
+    }
+
+    /// Why it was not done when it took too long. A plan that only takes away has no part to do first
+    /// without that, so whoever has one needs to hear something else.
+    pub fn took_too_long(&self) -> PlanFailure {
+        if self.is_empty() || self.changes.iter().any(|entry| entry.does != Does::Remove) {
+            return PlanFailure::TooLong;
+        }
+        let ways = self.changes.iter().map(|entry| match entry.kind {
+            Kind::GroupMembers | Kind::Access => entry.who.len(),
+            Kind::Group | Kind::AppRole => 1,
+            _ => 0,
+        });
+        let lose = self.effects.iter().map(|effect| effect.lose.count);
+        PlanFailure::TakesTooLong {
+            ways: ways.sum(),
+            lose: lose.max().unwrap_or_default(),
+        }
     }
 }
 
@@ -742,6 +777,9 @@ pub enum PlanFailure {
     Changed(Vec<String>),
     /// It was not done after a time that an organization can be held for.
     TooLong,
+    /// The same of one that only takes away: so many grants, places in groups, groups and roles in apps,
+    /// and one app alone is lost by so many people.
+    TakesTooLong { ways: usize, lose: usize },
 }
 
 /// What the API needs of the database for them.
@@ -808,6 +846,59 @@ pub enum Pointed {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Whoever only takes something away is told how much. With anything else in it, that would be half of it.
+    #[test]
+    fn what_a_plan_that_took_too_long_takes_is_counted() {
+        let entry = |does, kind, who: usize| {
+            let one = About::Person {
+                name: "Robin".to_owned(),
+                address: "robin@example.com".to_owned(),
+            };
+            PlanEntry {
+                does,
+                kind,
+                at: String::new(),
+                name: String::new(),
+                title: String::new(),
+                of: None,
+                role: None,
+                changes: Vec::new(),
+                who: vec![one; who],
+            }
+        };
+        let lost_by = |count| {
+            let people = |count| People {
+                count,
+                who: Vec::new(),
+            };
+            Effect {
+                name: String::new(),
+                title: String::new(),
+                gain: people(0),
+                lose: people(count),
+                other_roles: people(0),
+            }
+        };
+        let mut tells = Tells {
+            changes: vec![
+                entry(Does::Remove, Kind::Access, 100),
+                entry(Does::Remove, Kind::GroupMembers, 10),
+                entry(Does::Remove, Kind::Group, 0),
+                entry(Does::Remove, Kind::AppRole, 0),
+                entry(Does::Remove, Kind::App, 0),
+            ],
+            effects: vec![lost_by(3), lost_by(7), lost_by(5)],
+            ..Tells::default()
+        };
+        let takes = PlanFailure::TakesTooLong { ways: 112, lose: 7 };
+        assert_eq!(tells.took_too_long(), takes);
+        for does in [Does::Add, Does::Change] {
+            tells.changes[4].does = does;
+            assert_eq!(tells.took_too_long(), PlanFailure::TooLong);
+        }
+        assert_eq!(Tells::default().took_too_long(), PlanFailure::TooLong);
+    }
 
     /// A sign-in looks at a grant, its role, its group and the place in that, and waits at each for whoever
     /// takes it. A plan with another order could wait for something that the sign-in has.

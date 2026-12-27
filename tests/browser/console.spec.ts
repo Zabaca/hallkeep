@@ -1,5 +1,5 @@
-import type { Page } from "@playwright/test";
-import { addPeople, ask, beside, northwind, pictures, title } from "./console.ts";
+import type { Page, Route } from "@playwright/test";
+import { addPeople, ask, beside, listTitle, northwind, pictures, title } from "./console.ts";
 import { type Device, expect, type Hallkeep, setUp, test } from "./hallkeep.ts";
 
 /** Ends every session, as somebody does who signs out everywhere. */
@@ -20,7 +20,8 @@ test("from an empty database to Home, a group and out again", async ({
   await page.getByRole("button", { name: "Make your passkey" }).click();
 
   await expect(page).toHaveURL(`${hallkeep.address}/console/northwind-dental`);
-  await expect(title(page)).toHaveText(/^\w+ things? happened today$/);
+  // What is theirs to do stands under the title, which says so.
+  await expect(title(page)).toHaveText("Two things to do");
   await expect(page).toHaveTitle("Home · Northwind Dental");
   const log = await ask<{ items: object[] }>(page, hallkeep, "GET", "/audit-log");
   await expect(page.locator(".log li")).toHaveCount(log.items.length);
@@ -31,7 +32,7 @@ test("from an empty database to Home, a group and out again", async ({
   await expect(page.getByLabel("Short name")).toHaveValue("front-desk");
   await page.getByRole("button", { name: "Add the group" }).click();
   await expect(beside(page).getByRole("heading", { level: 1 })).toHaveText("Front desk");
-  await expect(title(page).first()).toHaveText("1 group");
+  await expect(listTitle(page)).toHaveText("1 group");
 
   await page.getByRole("button", { name: "Robin Vega" }).click();
   await page.getByRole("menuitem", { name: "My apps, and signing out" }).click();
@@ -93,7 +94,7 @@ test("a session that ends while a form is filled in loses nothing", async ({
   await expect(page.getByLabel("Short name")).toHaveValue("nights");
   await page.getByRole("button", { name: "Add the group" }).click();
   await expect(beside(page).getByRole("heading", { level: 1 })).toHaveText("Night shift");
-  await expect(title(page).first()).toHaveText("4 groups");
+  await expect(listTitle(page)).toHaveText("4 groups");
   // What was added is not in the form for the next one.
   await page.getByRole("button", { name: "Add a group" }).click();
   await expect(page.getByLabel("What people call it")).toHaveValue("");
@@ -148,11 +149,14 @@ test.describe("two people change one app", () => {
   const save = (page: Page) => page.getByRole("button", { name: "Save", exact: true });
   const both = (page: Page) => page.getByText("Someone changed this while you were at it");
   const tick = (page: Page) => page.getByRole("checkbox", { name: /Groups and roles/ });
+  /** An app's settings are under Advanced, which is closed. */
+  const advanced = (page: Page) => page.getByText("Advanced", { exact: true }).click();
 
   const opened = async (hallkeep: Hallkeep, page: Page, _device: Device) => {
     const { apps, home } = await northwind(hallkeep, page);
     const path = `/apps/${apps.get("wiki")}`;
     await page.goto(`${home}?open=app.${apps.get("wiki")}`);
+    await advanced(page);
     const now = () =>
       ask<{ title: string; version: string; oidc: { groups_in_id_token: boolean } }>(
         page,
@@ -306,7 +310,9 @@ test.describe("two people change one app", () => {
     const line = await page.locator(".offline-banner").boundingBox();
     const under = (line?.y ?? 0) + (line?.height ?? 0);
     await save(page).focus();
-    for (const before of [tick(page), field(page)]) {
+    const last = page.getByLabel("Where it is told that someone signed out");
+    const another = page.getByRole("button", { name: "Add another" }).last();
+    for (const before of [last, another]) {
       await page.keyboard.press("Shift+Tab");
       await expect(before).toBeFocused();
       const top = () => before.evaluate((it) => it.getBoundingClientRect().top);
@@ -379,6 +385,7 @@ test.describe("two people change one app", () => {
       await route.fulfill({ response: answer, json: app });
     });
     await page.reload();
+    await advanced(page);
     await expect(page.getByText("One more setting is set that has no place here")).toContainText(
       "oidc.later",
     );
@@ -427,6 +434,20 @@ test("the line finds anyone among 5,000 people, and what can be done", async ({
   await expect(page.getByLabel("What people call it")).toBeVisible();
   await line.fill("zzzz");
   await expect(page.getByText("Nothing here is called that")).toBeVisible();
+  // A question is no name. What it names that is there is offered in the log, and nothing else is.
+  await line.fill("who let Ana into Grafana");
+  const log = page.getByRole("option", { name: /Ana Duarte|Grafana/ });
+  await expect(log).toHaveText([
+    "What happened about Ana Duarte and Grafana",
+    "What Ana Duarte did about Grafana",
+    "What happened about Ana Duarte",
+    "What happened about Grafana",
+  ]);
+  await line.fill("who let qqq into zzz");
+  await expect(page.getByText("Nothing here is called that")).toBeVisible();
+  await line.fill("who let Ana into Grafana");
+  await page.getByRole("option", { name: "What happened about Ana Duarte and Grafana" }).click();
+  await expect(page).toHaveURL(/\/audit-log\?about=person\.[0-9a-f-]+&about=app\.[0-9a-f-]+$/);
 });
 
 test("a refused sign-in is found by the number that was shown", async ({
@@ -536,6 +557,8 @@ test("while it is not known who is signed in, that is shown", async ({
   });
   await page.goto(home);
   await expect(page.locator(".skeleton-row").first()).toBeVisible();
+  // Said to a screen reader once it has taken a moment, in a region that was there before the words.
+  await expect(page.getByRole("log")).toHaveText("Loading the console");
   go();
   await expect(page.locator(".log li").first()).toBeVisible();
 });
@@ -626,6 +649,12 @@ test("the way between organizations is there only for two", async ({
   await expect(page.getByRole("link", { name: "Hallkeep, Riverside Lab: home" })).toBeVisible();
 });
 
+/** Groups stands under More, among the places that are wanted less often. */
+const toGroups = async (page: Page) => {
+  await page.getByRole("button", { name: "More" }).click();
+  await page.getByRole("menuitem", { name: "Groups" }).click();
+};
+
 test("a server that is away, and one that was updated", async ({
   hallkeep,
   device: _,
@@ -636,7 +665,7 @@ test("a server that is away, and one that was updated", async ({
   await page.goto(home);
   await expect(page.locator(".log li").first()).toBeVisible();
   await page.route("**/api/v1/**/groups?**", (route) => route.abort());
-  await page.getByRole("link", { name: "Groups", exact: true }).click();
+  await toGroups(page);
   await expect(page.getByRole("alert")).toBeVisible();
   await page.unroute("**/api/v1/**/groups?**");
   await page.getByRole("button", { name: "Try again" }).click();
@@ -652,6 +681,56 @@ test("a server that is away, and one that was updated", async ({
   await expect(page.getByLabel("What people call it")).toBeVisible();
 });
 
+// Firefox and Safari drop what is loading as soon as somebody goes elsewhere, and Chromium when the
+// network changes just then.
+test("whoever leaves while a screen loads gets where they were going", async ({
+  hallkeep,
+  device: _,
+  page,
+  complaints,
+}) => {
+  await setUp(hallkeep, page);
+  await page.clock.install();
+  const part = "**/_assets/Groups-*.js";
+  const apps = `${hallkeep.address}/apps`;
+  const held = new Map<string, Route>();
+  for (const what of [part, apps]) await page.route(what, (route) => void held.set(what, route));
+  const isHeld = (what: string) => expect.poll(() => held.has(what)).toBe(true);
+  const leaves = async () => {
+    await page.getByRole("button", { name: "Robin Vega" }).click();
+    // It waits for the page that it leads to.
+    await page.getByRole("menuitem", { name: "My apps, and signing out" }).click();
+  };
+  const loads: string[] = [];
+  const loses = async () => {
+    const lost = page.waitForEvent("requestfailed", (one) => one.url().includes("/_assets/Groups-"));
+    await held.get(part)?.abort();
+    await lost;
+  };
+
+  await page.goto(`${hallkeep.address}/console`);
+  page.on("request", (one) => {
+    if (one.isNavigationRequest()) loads.push(new URL(one.url()).pathname);
+  });
+  await toGroups(page);
+  await isHeld(part);
+  const left = leaves();
+  await isHeld(apps);
+  await loses();
+  // Nothing comes of it, so they stay, are told, and can go on.
+  await held.get(apps)?.fulfill({ status: 204 });
+  await left;
+  await page.clock.runFor(15_000);
+  await expect(page.getByRole("button", { name: "Load the page again" })).toBeVisible();
+  expect(complaints.splice(0).join()).toContain("A part of the console did not arrive");
+  expect(loads).toEqual(["/apps"]);
+
+  await page.unroute(apps);
+  await page.getByRole("button", { name: "Robin Vega" }).click();
+  await page.getByRole("menuitem", { name: "My apps, and signing out" }).click();
+  await expect(page).toHaveURL(apps);
+});
+
 test("going back and forth with the browser, and with the keyboard", async ({
   hallkeep,
   device: _,
@@ -659,7 +738,7 @@ test("going back and forth with the browser, and with the keyboard", async ({
 }) => {
   const { home, groups } = await northwind(hallkeep, page);
   await page.goto(home);
-  await page.getByRole("link", { name: "Groups", exact: true }).click();
+  await toGroups(page);
   await expect(page.locator("#main")).toBeFocused();
   const row = page.getByRole("button", { name: /Front desk/ });
   await row.focus();
@@ -698,4 +777,35 @@ pictures(async ({ look, page }) => {
     await page.getByRole("button", { name: "Add the group" }).click();
     await page.getByRole("alertdialog").waitFor();
   });
+});
+
+test("while the line still looks, nothing is said of how much there is", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  // All that a screen reader is told of the list, as it is told.
+  await page.addInitScript(() => {
+    const told: string[] = [];
+    Object.assign(window, { told });
+    new MutationObserver((changes) => {
+      for (const one of changes.flatMap((change) => [...change.addedNodes])) {
+        const text = one.textContent ?? "";
+        if (/options? available/.test(text)) told.push(text);
+      }
+    }).observe(document, { childList: true, subtree: true });
+  });
+  await page.route("**/api/v1/organizations/*/apps?*", async (route) => {
+    await new Promise((done) => setTimeout(done, 1_000));
+    await route.continue();
+  });
+  await page.goto(home);
+  const line = page.getByRole("combobox", { name: "Find something, or say what you want done" });
+  await line.focus();
+  await page.keyboard.type("wiki");
+  await expect(page.getByRole("option", { name: /Wiki/ }).first()).toBeVisible();
+  const told = () => page.evaluate(() => (window as unknown as { told: string[] }).told);
+  await expect.poll(told).not.toEqual([]);
+  expect((await told()).filter((one) => one.startsWith("0 "))).toEqual([]);
 });

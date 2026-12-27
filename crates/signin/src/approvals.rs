@@ -20,6 +20,7 @@ use time::{Duration, OffsetDateTime};
 
 use crate::pages::{Frame, show};
 use crate::problem::Problem;
+use crate::sign_in::onward;
 use crate::site::{Here, Part};
 use crate::{App, Storage};
 
@@ -41,6 +42,12 @@ pub fn routes<S: Storage, A: Approves>(approver: A) -> Router<App<S>> {
 const MOST: u16 = 100;
 
 impl<S: Storage> App<S> {
+    /// Sends someone to sign in, and from there back to one of these pages.
+    async fn sign_in_first(&self, here: &Here, back: &str) -> Result<Response, Problem> {
+        let id = self.comes_back(here, back, "{}".to_owned()).await?;
+        Ok(Redirect::to(&here.link(&onward("/sign-in", id, None))).into_response())
+    }
+
     /// The person in one of their organizations, when they may read there.
     pub async fn inside(
         &self,
@@ -78,7 +85,7 @@ async fn again<S: Storage>(
     Part(names): Part<(String, String)>,
 ) -> Result<Response, Problem> {
     let to = path_of(&names).ok_or(Problem::NotFound)?;
-    app.sign_in_first(&here, &to, "{}".to_owned()).await
+    app.sign_in_first(&here, &to).await
 }
 
 /// One that waits, in the list.
@@ -115,9 +122,7 @@ async fn list<S: Storage, A: Approves>(
     Extension(approver): Extension<A>,
 ) -> Result<Response, Problem> {
     let Some(session) = here.session(&app).await? else {
-        return app
-            .sign_in_first(&here, "/approvals", "{}".to_owned())
-            .await;
+        return app.sign_in_first(&here, "/approvals").await;
     };
     let now = OffsetDateTime::now_utc();
     let mut waiting = Vec::new();
@@ -133,7 +138,9 @@ async fn list<S: Storage, A: Approves>(
         };
         let filter = ApprovalFilter { waiting: true };
         let found = app.storage.approvals(&by, filter, all, now).await;
-        for approval in found.map_err(Problem::stored::<S>)?.items {
+        let found = found.map_err(Problem::stored::<S>)?.items.into_iter();
+        // One whose agent works for somebody who is disabled is listed as over.
+        for approval in found.filter(|one| one.state == ApprovalState::Waits) {
             // What is about them is not theirs to answer, unless there is nobody else.
             let is_about_them = matches!(by.actor(), hallkeep_core::Actor::Person(member)
                 if approval.asked.about().contains(&member));
@@ -170,6 +177,8 @@ enum Can {
     SignInAgain,
     /// The agent works for them, and their role does not reach so far.
     OnlyRefuse,
+    /// It is a recovery of theirs, and nobody else could answer it. Still they do not say who they are.
+    OwnRecovery,
     /// It cannot be shown here, so nobody can say yes to it.
     Unreadable,
     /// It is about them, so somebody else answers it.
@@ -332,6 +341,7 @@ impl<S: Storage> App<S> {
             Err(Failure::Approval(ApprovalFailure::SignInAgain)) => Can::SignInAgain,
             Err(Failure::Approval(ApprovalFailure::NoLongerWaits(_))) => Can::Nothing,
             Err(Failure::Approval(ApprovalFailure::AboutThemselves)) => Can::IsAboutThem,
+            Err(Failure::NotAllowed(NotAllowed::OwnRecovery)) => Can::OwnRecovery,
             Err(Failure::NotAllowed(_)) if own => Can::OnlyRefuse,
             Err(Failure::NotAllowed(_)) => Can::Look,
             Err(error) => return Err(failed(error)),
@@ -382,7 +392,7 @@ async fn page<S: Storage, A: Approves>(
 ) -> Result<Response, Problem> {
     let Some(seen) = app.seen(&here, &names).await? else {
         let to = path_of(&names).ok_or(Problem::NotFound)?;
-        return app.sign_in_first(&here, &to, "{}".to_owned()).await;
+        return app.sign_in_first(&here, &to).await;
     };
     app.show_approval(&here, &approver, seen, None).await
 }

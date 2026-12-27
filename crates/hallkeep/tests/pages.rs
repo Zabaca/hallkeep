@@ -5,10 +5,11 @@
 
 mod support;
 
-use hallkeep_core::{AppId, Mention, PendingRequest, Visitor, Waiting};
+use hallkeep_core::{AppId, Mention};
 use serde_json::json;
-use support::{BROWSER, Browser, ISSUER, POLICY, Page, SCRIPT_LOST, SESSION, Server, link_in, run};
-use time::OffsetDateTime;
+use support::{
+    BROWSER, Browser, ISSUER, POLICY, Page, SCRIPT_LOST, SESSION, Server, link_in, pending, run,
+};
 
 /// Refusal R8, for every page there is.
 #[tokio::test]
@@ -38,6 +39,14 @@ async fn no_page_is_framed_kept_or_sent_on() {
         "/apps/",
     ] {
         seen.push(browser.get(path).await);
+    }
+    for path in ["/ways-in", "/ways-in/second-step", "/sign-in/password"] {
+        seen.push(browser.get(path).await);
+        assert_eq!(seen.last().unwrap().status, 200, "{path}");
+    }
+    for path in ["/recover", "/recover/asked", &format!("{recover}/password")] {
+        seen.push(browser.get(path).await);
+        assert_eq!(seen.last().unwrap().status, 200, "{path}");
     }
     // 303 is what makes the browser ask for the next page without sending the form again.
     let out = browser.sign_out().await;
@@ -231,6 +240,7 @@ async fn another_site_cannot_send_our_forms() {
             let answer = browser.submit(path, format!("form={form}")).await;
             assert_eq!(answer.status, 403, "{path}");
             assert!(answer.body.contains("This did not come from Hallkeep"));
+            assert!(answer.body.contains("Go to my apps"), "{}", answer.body);
         }
     }
 
@@ -243,11 +253,6 @@ async fn another_site_cannot_send_our_forms() {
             "/passkeys/new/start",
             &format!("{recover}/start"),
         ] {
-            let data = if path.contains("recover") {
-                json!(null)
-            } else {
-                data.clone()
-            };
             let answer = browser
                 .post(path, &json!({ "form": token, "data": data }))
                 .await;
@@ -332,6 +337,12 @@ async fn a_button_that_lost_its_script_gives_the_page_back_with_what_was_typed()
     let page = browser.get(&recover).await;
     let again = browser.press_without_script(&page, &[]).await;
     is_back(&again, &page);
+    assert!(!again.body.contains(" checked"), "{}", again.body);
+    let keep = [("old", "keep")];
+    let again = browser.press_without_script(&page, &keep).await;
+    is_back(&again, &page);
+    let kept = "value=\"keep\" checked";
+    assert!(again.body.contains(kept), "{}", again.body);
     let form = format!("form={}", page.form_token());
     let over = browser.submit("/recover/x", form.clone()).await;
     assert_eq!(over.status, 404);
@@ -348,7 +359,11 @@ async fn a_button_that_lost_its_script_gives_the_page_back_with_what_was_typed()
     let old = "UPDATE session_proofs SET proven_at = now() - interval '16 minutes'";
     server.database.run(old).await;
     let to = browser.press_without_script(&page, &phone).await.onward();
-    assert!(to.starts_with("/sign-in?request="), "{to}");
+    assert_eq!(to, "/sign-in?then=passkey");
+    let page = browser.get(&to).await;
+    let again = browser.press_without_script(&page, &[]).await;
+    is_back(&again, &page);
+    assert!(again.body.contains("name=\"then\" value=\"passkey\""));
 
     let wiki = app(&server, "Wiki").await;
     let mut guest = server.browser();
@@ -360,6 +375,11 @@ async fn a_button_that_lost_its_script_gives_the_page_back_with_what_was_typed()
     // It still leads to where they were going.
     let request = format!("name=\"request\" value=\"{id}\"");
     assert!(again.body.contains(&request), "{}", again.body);
+    // In another browser it is nobody's, and does not go along.
+    let page = format!("/sign-in?request={id}");
+    let page = server.browser().get(&page).await;
+    assert_eq!(page.status, 200, "{}", page.body);
+    assert!(!page.body.contains("name=\"request\""), "{}", page.body);
     let sent = json!({ "form": again.form_token(), "data": { "request": id } });
     let asked = guest.post("/sign-in/start", &sent).await.json();
     let used = passkey.sign(&asked["options"]);
@@ -426,30 +446,6 @@ async fn what_cannot_be_read_is_refused_and_nothing_breaks() {
     }
 }
 
-/// Keeps a request for a browser as the way in of an app will.
-async fn pending(server: &Server, browser: &mut Browser, app: Option<Mention<AppId>>) -> String {
-    if !browser.cookies.contains_key(BROWSER) {
-        browser.get("/sign-in").await;
-    }
-    let request = PendingRequest {
-        app,
-        continue_at: "/continue".to_owned(),
-        data: r#"{"state": "a secret of the app"}"#.to_owned(),
-    };
-    let now = OffsetDateTime::now_utc();
-    let kept = server.store.keep_request(
-        Visitor {
-            browser: browser.hash(),
-            also: &[],
-            from: None,
-            person: None,
-        },
-        &request,
-        now,
-    );
-    kept.await.unwrap().to_string()
-}
-
 async fn app(server: &Server, name: &str) -> Mention<AppId> {
     let id = AppId::new();
     server
@@ -507,6 +503,14 @@ async fn a_person_is_told_why_an_app_does_not_open() {
     let page = browser.get(&path).await;
     assert_eq!(page.status, 200);
     assert!(page.body.contains("You do not have access to Payroll"));
+    // Whoever is not signed in does that first, and by way of no page of their own.
+    let mut guest = server.browser();
+    let own = pending(&server, &mut guest, Some(payroll.clone())).await;
+    let to = format!("/no-access?request={own}&then=password");
+    assert_eq!(
+        guest.get(&to).await.onward(),
+        format!("/sign-in?request={own}")
+    );
     let (_, number) = page.body.split_once("give them this number: ").unwrap();
     let entry = format!(
         "SELECT kind || ' ' || (details ->> 'reason') || ' ' || (organization_id IS NOT NULL)
@@ -533,6 +537,117 @@ async fn a_person_is_told_why_an_app_does_not_open() {
     let (mut browser, _) = (server.browser(), ());
     assert_eq!(browser.get("/no-access").await.onward(), "/apps");
     assert_eq!(browser.get(&path).await.onward(), "/apps");
+}
+
+/// The page and its headers, without what is another one each time.
+fn seen(page: &Page, request: &str) -> String {
+    let mut body = page.body.replace(request, "REQUEST");
+    if page.body.contains("name=\"form\"") {
+        body = body.replace(&page.form_token(), "FORM");
+    }
+    if let Some((before, after)) = body.split_once("give them this number: ") {
+        body = format!("{before}{}", &after[9..]);
+    }
+    let mut headers: Vec<_> = page
+        .headers
+        .iter()
+        .filter(|(name, _)| *name != "date")
+        .map(|(name, value)| format!("{name}: {value:?}").replace(request, "REQUEST"))
+        .collect();
+    headers.sort();
+    format!("{} {headers:?} {body}", page.status)
+}
+
+/// Refusal R33: whoever is turned away can ask, and nothing on the way tells them whether anybody could say
+/// yes. Here each stands before the same app for another reason. Whoever is disabled is signed out, so they see
+/// the page only when that happens while it is made: what is kept for them is compared in the store's test
+/// `asking::asking_leaves_the_same_whatever_the_reason_was`.
+#[tokio::test]
+async fn whoever_asks_for_access_learns_nothing_of_why_they_were_turned_away() {
+    let another = "INSERT INTO organizations (id, name, title)
+        VALUES ('0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d09', 'southwind', 'Southwind')";
+    let elsewhere = "SET session_replication_role = replica;
+        UPDATE apps SET organization_id = '0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d09';
+        DELETE FROM app_organizations";
+    let mut all = Vec::new();
+    for (why, change, waits) in [
+        ("no_access", "SELECT 1", "1"),
+        // The organization that has it is not theirs, and it is not open to theirs.
+        ("not_a_member", elsewhere, "0"),
+        // They have left the only one that they were in.
+        ("ended", "UPDATE memberships SET ended_at = now()", "0"),
+    ] {
+        let server = Server::start().await;
+        let (mut browser, _) = server.set_up().await;
+        let payroll = app(&server, "Payroll").await;
+        server.database.run(another).await;
+        server.database.run(change).await;
+        let id = pending(&server, &mut browser, Some(payroll)).await;
+        let path = format!("/no-access?request={id}");
+        let mut told = Vec::new();
+        let page = browser.get(&path).await;
+        assert!(page.body.contains("Ask for access"), "{why}: {}", page.body);
+        let form = page.form_token();
+        told.push(seen(&page, &id));
+        let fields = format!("form={form}&request={id}&why=For+the+month%27s+end.");
+        let asked = browser.submit("/no-access/ask", fields.clone()).await;
+        assert_eq!((asked.status, asked.onward()), (303, path.clone()), "{why}");
+        told.push(seen(&asked, &id));
+        // What is kept and queued, but for whose it is and when.
+        let queued = "SELECT q.app_title || ' ' || q.why || ' ' || (q.expires_at - q.created_at)
+                || (SELECT string_agg(j.kind || ' ' || (j.data ->> 'asked' = q.id::text), ', ')
+                    FROM jobs j WHERE j.kind IN ('pass_on_asking', 'tell_who_waits'))
+            FROM asked_access q";
+        told.push(server.database.value(queued).await);
+        // While it is not passed on, and afterwards, when it was or was not.
+        told.push(seen(&browser.get(&path).await, &id));
+        let passed_on = "SELECT count(passed_on_at) FROM asked_access";
+        let mut tries = 0;
+        while server.database.value(passed_on).await == "0" {
+            tries += 1;
+            assert!(tries < 300, "{why}: it is not passed on");
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        let waiting = "SELECT count(*) FROM access_requests";
+        assert_eq!(server.database.value(waiting).await, waits, "{why}");
+        // Another press changes nothing.
+        told.push(seen(&browser.submit("/no-access/ask", fields).await, &id));
+        let page = browser.get(&path).await;
+        assert!(page.body.contains("You asked for <b>Payroll</b> on "));
+        assert!(!page.body.contains("Ask for access"));
+        told.push(seen(&page, &id));
+        let reason = "SELECT string_agg(DISTINCT details ->> 'reason', ' ') FROM audit_log
+            WHERE kind = 'app_refused'";
+        assert_eq!(server.database.value(reason).await, why);
+        // On the page of their apps, which has their organizations as well.
+        let apps = browser.get("/apps").await.body;
+        let (_, asks) = apps.split_once("<div class=\"stack\">").unwrap();
+        told.push(asks.split_once("</div>").unwrap().0.to_owned());
+        // Their line goes on with the name that they saw, also when a no lets them ask again.
+        let later = "SET session_replication_role = replica;
+            UPDATE apps SET title = 'Wages';
+            DELETE FROM access_requests;
+            UPDATE asked_access SET answered_at = now() - interval '8 days', reason = '<b>Not now</b>'";
+        server.database.run(later).await;
+        let apps = browser.get("/apps").await;
+        assert!(apps.body.contains("Ask for Payroll again") && !apps.body.contains("Wages"));
+        assert!(apps.body.contains("&#60;b&#62;Not now&#60;/b&#62;"));
+        let (_, line) = apps.body.split_once("name=\"asked\" value=\"").unwrap();
+        let asked = &line[..36];
+        let fields = format!("form={}&asked={asked}", apps.form_token());
+        let again = browser.submit("/apps/ask", fields).await;
+        assert_eq!((again.status, again.onward()), (303, "/apps".to_owned()));
+        told.push(seen(&again, &id));
+        let apps = browser.get("/apps").await.body;
+        assert!(apps.contains("You asked for <b>Payroll</b> on ") && !apps.contains("Wages"));
+        all.push((why, told));
+    }
+    let (_, first) = &all[0];
+    for (why, told) in &all {
+        for (one, other) in told.iter().zip(first) {
+            assert_eq!(one, other, "{why}");
+        }
+    }
 }
 
 #[tokio::test]

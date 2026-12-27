@@ -11,8 +11,8 @@ use hallkeep_core::{
     ApprovalFilter, ApprovalId, ApprovalState, Approvals, Asked, Before, Came, Did, Event, Failure,
     InvitedBy, KeyId, KeysOf, Known, KnownKind, LEADS, Listed, MOST_NAMED, MOST_WAIT,
     MOST_WAIT_OF_AGENT, MayAllow, MembershipId, NAMES_TOLD, Named, NotAllowed, OrganizationId,
-    Page, Permission, PersonId, PlanId, Reach, Ref, Risk, Role, SessionId, Thing, Through, ToAsk,
-    Yes, judge_key, origins_in, signed_in_lately,
+    OwnKey, Page, Permission, PersonId, PlanId, Reach, Ref, Risk, Role, SessionId, Thing, Through,
+    ToAsk, Yes, judge_key, origins_in, signed_in_lately,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -23,7 +23,7 @@ use uuid::Uuid;
 use crate::Store;
 use crate::error::{Error, Result};
 use crate::manage::{each, id_and_name, listed, missing, role_in, rows_of};
-use crate::scope::{InOrganization, Tx};
+use crate::scope::{AsPerson, InOrganization, Tx};
 use crate::tokens::{Ended, Gives};
 
 impl From<ApprovalFailure> for Error {
@@ -307,7 +307,7 @@ impl Tx<InOrganization> {
         // It holds the organization, so nobody else answers meanwhile.
         let role = self.still_may(&yes.by, Permission::Read).await?;
         let waits = self.may_answer(&yes.by, role, yes.approval).await?;
-        if by.through() != Through::Key(waits.key) || by.actor() != Actor::Agent(waits.agent.id) {
+        if by.through() != Through::Key(waits.key) {
             return Err(NotAllowed::Permission.into());
         }
         // Whoever cannot be shown what it is can only say no.
@@ -327,7 +327,8 @@ impl Tx<InOrganization> {
 
     /// The change that waits, when someone with this role is the one to answer it now.
     async fn may_answer(&mut self, by: &Acting, role: Role, id: ApprovalId) -> Result<Approval> {
-        let (Actor::Person(_), Through::Session { person, session }) = (by.actor(), by.through())
+        let (Actor::Person(member), Through::Session { person, session }) =
+            (by.actor(), by.through())
         else {
             return Err(ApprovalFailure::ForPeople.into());
         };
@@ -337,6 +338,10 @@ impl Tx<InOrganization> {
             return Err(NotAllowed::AboveOwnRole.into());
         }
         self.answered_by_others(&waits, by).await?;
+        // Nobody else can answer it then, and still nobody says who they are themselves.
+        if waits.asked.recovers(member) {
+            return Err(NotAllowed::OwnRecovery.into());
+        }
         // Also whoever the agent works for: they could make the change themselves, so it is their word all
         // the same, with a sign-in from now, and the log says whose it was.
         if !self.signed_in_lately(person, session, now).await? {
@@ -666,15 +671,28 @@ impl Tx<InOrganization> {
         let row = sqlx::query(
             "SELECT encode(sha256(convert_to($2, 'UTF8')), 'hex') AS seen, ARRAY(
                 SELECT jsonb_build_object('id', id, 'name', name) FROM memberships
-                WHERE organization_id = $1 AND id = ANY($3) ORDER BY name, id LIMIT $4) AS losers",
+                WHERE organization_id = $1 AND id = ANY($3) ORDER BY name, id LIMIT $4) AS losers,
+                EXISTS (SELECT FROM unnest($5::uuid[]) AS about (member) CROSS JOIN LATERAL (
+                    SELECT FROM membership_roles h
+                    JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
+                    WHERE h.organization_id = $1 AND h.membership_id = about.member
+                        AND r.key = 'owner' AND num_nulls(r.app_id) = 1 OFFSET 0) o) AS above",
         )
         .bind(self.organization())
         .bind(text)
         .bind(ids(&did.lose))
         .bind(first)
+        // Nobody but an owner changes an owner, whatever it is, and the log does not say who is one.
+        .bind(ids(&did
+            .events
+            .iter()
+            .filter_map(Event::changes_person)
+            .collect()))
         .fetch_one(self.connection())
         .await?;
         let losers: Vec<Json<Named<MembershipId>>> = row.try_get("losers")?;
+        let above: bool = row.try_get("above")?;
+        let needs = if above { Role::Owner } else { did.needs() };
         let file = did.events.iter().find_map(|event| match event {
             Event::PlanApplied { file, .. } if !file.is_empty() => Some(file.clone()),
             _ => None,
@@ -695,7 +713,7 @@ impl Tx<InOrganization> {
             lose: did.lose.len(),
             losers: losers.into_iter().map(|Json(loser)| loser).collect(),
             lately: did.lately,
-            needs: did.needs(),
+            needs,
             known,
             unchanged,
             not_known,
@@ -871,6 +889,15 @@ impl Tx<InOrganization> {
         Ok(found)
     }
 
+    /// Whether Postgres may join by going through one side again for each row of the other.
+    async fn loops(&mut self, may: bool) -> Result<()> {
+        sqlx::query("SELECT set_config('enable_nestloop', $1, true)")
+            .bind(if may { "on" } else { "off" })
+            .execute(self.connection())
+            .await?;
+        Ok(())
+    }
+
     /// Fills in for each person how they came to be here.
     async fn how_they_came(&mut self, known: &mut [Known]) -> Result<()> {
         let people = known.iter().filter(|one| one.kind == KnownKind::Person);
@@ -878,6 +905,8 @@ impl Tx<InOrganization> {
         if people.is_empty() {
             return Ok(());
         }
+        // By an old count it would go through all that it found for each of them.
+        self.loops(false).await?;
         let rows: Vec<CameRow> = sqlx::query_as(
             "WITH joined AS (
                 SELECT DISTINCT ON (l.details #>> '{member,id}') l.details #>> '{member,id}' AS member,
@@ -926,6 +955,7 @@ impl Tx<InOrganization> {
         .bind(i64::try_from(MOST_NAMES_BEFORE).unwrap_or(i64::MAX))
         .fetch_all(self.connection())
         .await?;
+        self.loops(true).await?;
         let people = rows.iter().map(|row| PersonId::from_uuid(row.1)).collect();
         let shown = self.shown_addresses(&people).await?;
         for (id, person, address, since, actor, by, handed, names, ended) in rows {
@@ -1088,6 +1118,7 @@ macro_rules! select_approvals {
                 ARRAY(SELECT r.key::text FROM membership_roles h
                     JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
                     WHERE h.organization_id = p.organization_id AND h.membership_id = m.id) AS word_roles,
+                m.person_id AS word_person,
                 p.expires_at <= $2 AS expired, p.outdated_at IS NOT NULL AS outdated,
                 k.ended_at IS NOT NULL OR a.ended_at IS NOT NULL OR k.expires_at <= $2
                     OR m.ended_at IS NOT NULL OR k.created_at <= m.last_ended_at AS gone,
@@ -1184,7 +1215,33 @@ impl Tx<InOrganization> {
             .bind(id.as_uuid())
             .fetch_optional(self.connection())
             .await?;
-        read_approval(&row.ok_or(missing(Thing::Approval))?)
+        let row = row.ok_or(missing(Thing::Approval))?;
+        let mut found = [read_approval(&row)?];
+        self.end_with_disabled(&[row.try_get("word_person")?], &mut found)
+            .await?;
+        let [found] = found;
+        Ok(found)
+    }
+
+    /// A key does nothing while the person is disabled whom it goes back to, so what it asked for cannot be
+    /// done either. The organization cannot see that by itself: see [`Tx::enabled`].
+    async fn end_with_disabled(
+        &mut self,
+        words: &[Option<Uuid>],
+        found: &mut [Approval],
+    ) -> Result<()> {
+        let waits = found.iter_mut().zip(words);
+        let waits = waits.filter(|(one, _)| one.state == ApprovalState::Waits);
+        let waits = waits.filter_map(|(one, word)| Some((one, PersonId::from_uuid((*word)?))));
+        let waits: Vec<_> = waits.collect();
+        let people = waits.iter().map(|(_, person)| *person).collect();
+        let enabled = self.enabled(&people).await?;
+        for (one, person) in waits {
+            if !enabled.contains(&person) {
+                one.state = ApprovalState::AgentGone;
+            }
+        }
+        Ok(())
     }
 
     /// The same, or why nobody can answer it any more.
@@ -1401,6 +1458,7 @@ impl Tx<InOrganization> {
             JOIN agents a ON a.organization_id = k.organization_id AND a.id = k.agent_id
             JOIN roles r ON r.organization_id = a.organization_id AND r.id = a.role_id
             WHERE k.organization_id = $1 AND k.ended_at IS NULL AND k.expires_at > $3
+                AND ($2::uuid IS NULL OR coalesce(k.made_by_membership, k.goes_back_to) = $2)
             ORDER BY k.id",
         )
         .bind(self.organization())
@@ -1418,6 +1476,86 @@ impl Tx<InOrganization> {
             Ok((key, agent, role_in(row, "role")?))
         });
         keys.collect()
+    }
+
+    /// Ends each of these that has not ended yet, and writes it down.
+    async fn end_each(
+        &mut self,
+        keys: Vec<(KeyId, Named<AgentId>, Role)>,
+        by: Actor,
+        now: OffsetDateTime,
+    ) -> Result<Vec<KeyId>> {
+        let mut ended = Vec::with_capacity(keys.len());
+        for (key, agent, _) in keys {
+            if self.mark_key_ended(key, now).await? {
+                self.record(by, &Event::KeyEnded { agent, key }).await?;
+                ended.push(key);
+            }
+        }
+        Ok(ended)
+    }
+}
+
+/// A person's own keys, wherever they belong.
+impl Tx<AsPerson> {
+    /// Their memberships that have not ended, with the titles of the organizations, in the order in which
+    /// these are held.
+    pub(crate) async fn own_places(
+        &mut self,
+    ) -> Result<Vec<(OrganizationId, MembershipId, String)>> {
+        let rows: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
+            "SELECT m.organization_id, m.id, o.title::text FROM memberships m
+            JOIN organizations o ON o.id = m.organization_id
+            WHERE m.person_id = $1 AND m.ended_at IS NULL ORDER BY m.organization_id",
+        )
+        .bind(self.person())
+        .fetch_all(self.connection())
+        .await?;
+        let place = |(organization, membership, title)| {
+            let organization = OrganizationId::from_uuid(organization);
+            (organization, MembershipId::from_uuid(membership), title)
+        };
+        Ok(rows.into_iter().map(place).collect())
+    }
+
+    /// Waits for the change that is being made in each of their organizations, and lets no other begin.
+    /// It comes before the person is held, as in every change. So no key is made while theirs are ended.
+    pub(crate) async fn hold_places(mut self) -> Result<Self> {
+        let person = PersonId::from_uuid(self.person());
+        let places = self.own_places().await?;
+        let mut tx = self.anywhere();
+        for (organization, _, _) in places {
+            let mut there = tx.in_organization(organization).await?;
+            there.hold().await?;
+            tx = there.anywhere();
+        }
+        tx.as_person(person).await
+    }
+
+    /// The keys that go back to them, with the agents and the organizations. With `end` they end here,
+    /// and each organization has it in its log.
+    pub(crate) async fn own_keys(
+        mut self,
+        end: bool,
+        now: OffsetDateTime,
+    ) -> Result<(Self, Vec<OwnKey>)> {
+        let person = PersonId::from_uuid(self.person());
+        let places = self.own_places().await?;
+        let (mut tx, mut found) = (self.anywhere(), Vec::new());
+        for (organization, membership, place) in places {
+            let mut there = tx.in_organization(organization).await?;
+            let keys = there.keys_of(KeysOf::Person(membership), now).await?;
+            found.extend(keys.iter().map(|(_, agent, _)| OwnKey {
+                agent: agent.name.clone(),
+                place: place.clone(),
+            }));
+            if end {
+                let by = Actor::Person(membership);
+                there.end_each(keys, by, now).await?;
+            }
+            tx = there.anywhere();
+        }
+        Ok((tx.as_person(person).await?, found))
     }
 }
 
@@ -1465,14 +1603,7 @@ impl Approvals for Store {
             if keys.iter().any(|(_, _, role)| !own.reaches(*role)) {
                 return Err(NotAllowed::AboveOwnRole.into());
             }
-            let mut ended = Vec::with_capacity(keys.len());
-            for (key, agent, _) in keys {
-                if tx.mark_key_ended(key, now).await? {
-                    let event = Event::KeyEnded { agent, key };
-                    tx.record(by.actor(), &event).await?;
-                    ended.push(key);
-                }
-            }
+            let ended = tx.end_each(keys, by.actor(), now).await?;
             Ok((tx, ended, Ended::no_access()))
         })
         .await
@@ -1607,10 +1738,13 @@ impl Approvals for Store {
             .bind(now)
             .bind(page.after.map(ApprovalId::as_uuid))
             .bind(filter.waiting)
-            .bind(rows_of(page))
+            .bind(rows_of(&page))
             .fetch_all(tx.connection())
             .await?;
-            let approvals = listed(rows, page.limit, read_approval)?;
+            let words = rows.iter().map(|row| row.try_get("word_person"));
+            let words: Vec<Option<Uuid>> = words.collect::<Result<_, _>>()?;
+            let mut approvals = listed(rows, page.limit, read_approval)?;
+            tx.end_with_disabled(&words, &mut approvals.items).await?;
             Ok((tx, approvals))
         })
         .await
@@ -1713,7 +1847,7 @@ impl Approvals for Store {
 
 /// This part's share of the changes that [`crate::changes`] makes.
 #[cfg(test)]
-pub(crate) use tests::every_change;
+pub(crate) use tests::{asked_for, every_change, to_ask};
 
 #[cfg(test)]
 mod tests;

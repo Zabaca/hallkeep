@@ -6,8 +6,9 @@ use std::time::Duration;
 use axum::http::{HeaderValue, Method};
 use hallkeep_config::{Faults, File, Kept, LONGEST, LONGEST_NAME, SecretKind, SecretRef};
 use hallkeep_core::{
-    AccessId, Acting, Actor, AppId, Does, Effort, Failure, GroupId, Kind, MOST_WAYS, Permission,
-    Plan, PlanEntry, PlanFailure, PlanId, Pointed, Ref, Role, Thing, Wanted, without_marks,
+    AccessId, Acting, Actor, AppId, Does, Effort, Failure, GroupId, Kind, MOST_WAYS, NamesThen,
+    Permission, Plan, PlanEntry, PlanFailure, PlanId, Pointed, Ref, Role, Thing, Wanted,
+    without_marks,
 };
 use hallkeep_keys::{RandomToken, TokenKind};
 use serde::Serialize;
@@ -41,6 +42,9 @@ const MOST_SECRETS: usize = 10_000;
 /// What stands in the place of a file's name, for a change that is no file's.
 const ONCE: &str = "once";
 /// What to do with a file that is too much at once.
+/// The database can have stood still for a moment, and only whoever tries again finds out.
+const ONCE_MORE: &str =
+    "Apply it once more: the database may only have been slow. If it takes too long again, ";
 const PART_FIRST: &str = "Plan and apply a part of the file first, such as its groups and half of its apps, without \"allow_remove\", and then the whole file under the same name.";
 /// How long a file is read. One that is as long as any may be takes a small part of this.
 const READS_LONGEST: Duration = Duration::from_secs(2);
@@ -366,6 +370,28 @@ impl PlanShown {
                 format!("The file sets {things} from now on that the file {} set before.", words::quoted(from)),
                 "Once this was applied, the file before sets nothing of that any more. Do not plan it again.",
             ));
+        }
+        // Any other plan is applied for what it does, and once this one is, they are kept.
+        if plan.applied_at.is_none()
+            && tells.is_empty()
+            && tells.takes_up == 0
+            && tells.takes_from.is_none()
+        {
+            let file = words::quoted(&plan.file);
+            let detail = match tells.names {
+                NamesThen::Same => None,
+                NamesThen::Others => Some(format!(
+                    "The text of {file} that was applied last names other people than this one."
+                )),
+                NamesThen::New => Some(format!(
+                    "Hallkeep does not know yet whom {file} names. It keeps that when a plan is applied."
+                )),
+            };
+            notes.extend(detail.map(|detail| Note::new(
+                "file_names_not_kept",
+                detail,
+                "Apply this plan although it changes nothing. Then, when somebody leaves, Hallkeep can say whether the file names them.",
+            )));
         }
         // A setting that the file has otherwise is a shorter log, and all else is there beyond the file.
         let (undone, beyond): (Vec<_>, Vec<_>) = tells
@@ -978,8 +1004,69 @@ impl From<PlanFailure> for Problem {
             PlanFailure::TooLong => Self::new(
                 Code::PlanTooLong,
                 "The plan would hold up everyone else in the organization for too long. Nothing of it was done.",
-                PART_FIRST,
+                format!("{ONCE_MORE}do it in parts. {PART_FIRST}"),
             ),
+            PlanFailure::TakesTooLong { ways, lose } => {
+                let ways = match ways {
+                    0 => String::new(),
+                    _ => format!(": {ways} grants, places in groups, groups and roles in apps"),
+                };
+                let lose = match lose {
+                    0 => String::new(),
+                    1 => ", and somebody loses an app by it".to_owned(),
+                    _ => format!(", and at least {lose} people lose an app by it"),
+                };
+                Self::new(
+                    Code::PlanTooLong,
+                    format!(
+                        "The plan takes away too much at once{ways}{lose}. It would hold up everyone else in the organization for too long. Nothing of it was done."
+                    ),
+                    format!(
+                        "{ONCE_MORE}take away a part of it first: leave the others in the file, plan and apply it, and then the next part. Of a large group, take out its people first, in parts, and the group last. The more apps the people have opened, the fewer of them go at once."
+                    ),
+                )
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whoever only takes something away has no part to do first without `allow_remove`.
+    #[test]
+    fn a_plan_that_only_takes_away_too_much_is_told_what_helps() {
+        let told = |why: PlanFailure| {
+            let problem = Problem::from(why);
+            assert_eq!(problem.code, Code::PlanTooLong);
+            (problem.detail, problem.fix)
+        };
+        let (_, fix) = told(PlanFailure::TooLong);
+        assert_eq!(fix, format!("{ONCE_MORE}do it in parts. {PART_FIRST}"));
+        for (ways, lose, says) in [
+            (
+                950,
+                940,
+                "at once: 950 grants, places in groups, groups and roles in apps, and at least 940 people lose an app by it. It",
+            ),
+            (
+                3,
+                1,
+                "at once: 3 grants, places in groups, groups and roles in apps, and somebody loses an app by it. It",
+            ),
+            (0, 0, "at once. It"),
+        ] {
+            let (detail, fix) = told(PlanFailure::TakesTooLong { ways, lose });
+            assert!(detail.contains(says), "{detail}");
+            let part = fix.strip_prefix(ONCE_MORE).unwrap();
+            assert!(
+                part.starts_with("take away a part of it first: leave the others in the file"),
+                "{fix}"
+            );
+            // One group is one way, and there are no others to leave.
+            assert!(part.contains("take out its people first"), "{fix}");
+            assert!(!fix.contains("allow_remove"), "{fix}");
         }
     }
 }

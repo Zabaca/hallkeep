@@ -11,7 +11,9 @@ use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
-use crate::{AppId, JobId, Mention, OrganizationId, PersonId, Storage};
+use crate::{
+    AppId, AskedId, JobId, MembershipId, Mention, OrganizationId, PersonId, StartedBy, Storage,
+};
 
 /// What there is to do. The name and the fields are stored, and a secret is never among them: it
 /// goes in `sealed`.
@@ -33,24 +35,47 @@ pub enum Work {
     EndSignInsOfSession { session: Uuid },
     /// Makes a recovery link and sends it to the person (12). It is made when it is sent, so nobody
     /// else has ever seen it.
-    SendRecovery,
+    SendRecovery {
+        /// The admin's organization, and for whom they started it. None when somebody typed an address,
+        /// which is sealed with it: nobody has looked yet whether anyone has it.
+        started: Option<StartedBy>,
+    },
+    /// Sends the six digits of a code, which are kept sealed in its own row (12).
+    SendCode { code: Uuid },
     /// Sends the [`crate::Mail`] that is sealed with it through the mail server of whoever runs the
     /// installation (13).
     SendMail,
     /// The same through the organization's own mail server (13). When it has none any more it goes
     /// through the installation's.
     SendOwnMail,
+    /// Looks where an admin could give someone what they asked for, and makes a request there (25b). It is
+    /// queued whatever the reason was that they were turned away, and nobody has looked yet.
+    PassOnAsking { asked: AskedId },
+    /// Tells an admin that somebody waits for access (25b). What the letter says is read when it is sent.
+    TellWhoWaits { admin: MembershipId },
 }
 
 impl Work {
+    /// Whether anybody can cause it by typing an address. Only the letter may tell whether somebody has
+    /// that, and no other work and no other letter by when it is done. So these are taken by the clock,
+    /// see [`Jobs::take_letters`].
+    pub fn is_asked_for_by_anybody(&self) -> bool {
+        matches!(self, Self::SendRecovery { .. } | Self::SendCode { .. })
+    }
+
     /// Whether nothing may come of it at all, when it could not be done for a day. What Hallkeep does
     /// by itself is always done in the end.
     pub fn can_be_given_up(&self) -> bool {
         match self {
-            Self::TellSignedOut(_) | Self::SendRecovery | Self::SendMail | Self::SendOwnMail => {
-                true
-            }
-            Self::EndSignInsToApp { .. } | Self::EndSignInsOfSession { .. } => false,
+            Self::TellSignedOut(_)
+            | Self::SendRecovery { .. }
+            | Self::SendCode { .. }
+            | Self::SendMail
+            | Self::SendOwnMail
+            | Self::TellWhoWaits { .. } => true,
+            Self::EndSignInsToApp { .. }
+            | Self::EndSignInsOfSession { .. }
+            | Self::PassOnAsking { .. } => false,
         }
     }
 }
@@ -484,6 +509,25 @@ pub trait Jobs: Storage {
         doing: &Doing,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Vec<Job>, Self::Error>> + Send;
+
+    /// The same for the letters that anybody can ask for, which [`Jobs::take_jobs`] leaves alone: so many
+    /// at most. What was never tried goes first, and only what that leaves is for those that failed before,
+    /// since one to an address that nobody has never fails. Of those that wait it is one from each network
+    /// or person in turn, and whoever had theirs goes behind all that did not.
+    fn take_letters(
+        &self,
+        most: usize,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Vec<Job>, Self::Error>> + Send;
+
+    /// Writes down that these are done, and which recovery links went out or may have, with those that did
+    /// not come to an end: in the same statements, whatever became of each.
+    fn letters_done(
+        &self,
+        done: &[Job],
+        links: &[[u8; 32]],
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
     /// Nothing comes of this, nor of [`Jobs::job_failed`], when the job was taken again meanwhile.
     fn job_done(
@@ -1000,7 +1044,7 @@ mod tests {
             assert_eq!(job.again_at(Met::Silence, late), Some(late));
             assert!(job.again_at(Met::Refusal, late).is_some_and(|at| at > late));
         }
-        for work in [Work::SendRecovery, Work::SendMail] {
+        for work in [Work::SendRecovery { started: None }, Work::SendMail] {
             assert!(work.can_be_given_up());
         }
     }

@@ -17,6 +17,7 @@ const MAY_USE: &[(&str, &[&str])] = &[
     ("hallkeep-signin", &["hallkeep-core", "hallkeep-keys"]),
     ("hallkeep-front-check", &["hallkeep-core", "hallkeep-keys"]),
     ("hallkeep-mcp", &["hallkeep-core", "hallkeep-keys"]),
+    ("hallkeep-saml", &["hallkeep-core"]),
     ("hallkeep-config", &["hallkeep-core"]),
     (
         "hallkeep-api",
@@ -171,6 +172,15 @@ fn only_the_store_gives_the_decisions_their_rows() {
     let expected =
         ["access.rs", "keys.rs"].map(|file| store.join(file).to_str().unwrap().to_owned());
     assert_eq!(files(crates, &implements_judged), expected);
+}
+
+/// So that another library can take its place (ADR 0009).
+#[test]
+fn one_module_touches_the_library_for_saml() {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let uses = |text: &str| text.contains(concat!("samael", "::"));
+    let only = crates.join("saml/src/library.rs");
+    assert_eq!(files(crates, &uses), [only.to_str().unwrap()]);
 }
 
 /// The operator may do everything, so what stands for one is made only where a command was typed at

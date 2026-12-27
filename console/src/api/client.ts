@@ -50,6 +50,8 @@ export interface Got<T> {
   value: T;
   /** To send with a change that rests on this. Only some things have it. */
   version?: string | undefined;
+  /** What the API says beside a change, such as that a configuration file sets what was changed. */
+  warning?: string | undefined;
 }
 
 export interface Extra {
@@ -133,7 +135,9 @@ export const request = async <T>(
     const { answer, text } = await send(method.toUpperCase(), path, body, extra);
     const value = read(text);
     if (answer.ok && value !== undefined) {
-      return { value: value as T, version: answer.headers.get("etag") ?? undefined };
+      const version = answer.headers.get("etag") ?? undefined;
+      const warning = answer.headers.get("hallkeep-warning") ?? undefined;
+      return { value: value as T, version, warning };
     }
     // Nothing was done, and the API says how soon it can be.
     if (answer.status === 429 && tried < TRIES) {
@@ -156,7 +160,10 @@ const address = (organization: string, path: string, params: object, query: obje
   const inside = path.replace(/\{(\w+)\}/g, (_, name) => encodeURIComponent(values[name] ?? ""));
   const sent = new URLSearchParams();
   for (const [name, value] of Object.entries(query)) {
-    if (value !== undefined) sent.set(name, String(value));
+    // What can be there more than once is a list.
+    for (const one of Array.isArray(value) ? value : [value]) {
+      if (one !== undefined) sent.append(name, String(one));
+    }
   }
   const search = sent.size === 0 ? "" : `?${sent}`;
   return `/api/v1/organizations/${encodeURIComponent(organization)}${inside}${search}`;

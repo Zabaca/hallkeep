@@ -17,6 +17,7 @@
 
 use std::collections::HashMap;
 use std::future::Future;
+use std::net::IpAddr;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration as Pause;
 
@@ -94,12 +95,22 @@ pub(crate) fn network(from: Option<CameFrom>) -> [u8; 32] {
     let address = from.map(|CameFrom(address)| address.to_canonical());
     match address {
         None => hashed("nowhere", &[]),
-        Some(std::net::IpAddr::V4(address)) => hashed("network", &[&address.octets()]),
-        Some(std::net::IpAddr::V6(address)) => {
+        Some(IpAddr::V4(address)) => hashed("network", &[&address.octets()]),
+        Some(IpAddr::V6(address)) => {
             let network = address.to_bits() >> 64 << 64;
             hashed("network", &[&network.to_be_bytes()])
         }
     }
+}
+
+/// The same for whose turn it is to have a letter sent, where nothing is refused: whoever has a site of IPv6
+/// has 65,536 networks, and all of them have one turn together.
+pub(crate) fn site(from: Option<CameFrom>) -> [u8; 32] {
+    let site = from.map(|CameFrom(address)| match address.to_canonical() {
+        IpAddr::V6(address) => IpAddr::V6((address.to_bits() >> 80 << 80).into()),
+        address => address,
+    });
+    network(site.map(CameFrom))
 }
 
 pub(crate) fn person(id: PersonId) -> [u8; 32] {
@@ -450,7 +461,7 @@ impl Tx<System> {
 impl Store {
     /// The person who signed in where this is tried, as the cookie says that the browser shows. When
     /// the try is about somebody, only if it is about them.
-    async fn known_there(&self, attempt: &Attempt<'_>) -> Result<Option<PersonId>> {
+    pub(crate) async fn known_there(&self, attempt: &Attempt<'_>) -> Result<Option<PersonId>> {
         let Some(cookie) = attempt.session else {
             return Ok(None);
         };
@@ -469,7 +480,7 @@ impl Store {
             let theirs: bool = sqlx::query_scalar(
                 "SELECT EXISTS (SELECT FROM person_emails WHERE person_id = $1
                     AND verified_at IS NOT NULL
-                    AND lower(address COLLATE \"C\") = lower($2 COLLATE \"C\"))",
+                    AND address_key = lower($2 COLLATE \"C\"))",
             )
             .bind(whose.as_uuid())
             .bind(address)
@@ -834,7 +845,6 @@ impl Asking for Store {
 
 #[cfg(test)]
 mod tests {
-    use std::net::IpAddr;
 
     use hallkeep_core::{
         CameAs, Connections, Mention, Place, Reason, Refused as TurnedAway, RequestFault, Sessions,
@@ -1075,6 +1085,12 @@ mod tests {
         let ways = ["192.0.2.1", "::ffff:192.0.2.1"].map(|one| network(from(one)));
         assert_eq!(ways[0], ways[1]);
         assert_ne!(network(None), network(from("::")));
+        // For letters in turn it is the first 48 bits that count.
+        let ways = ["2001:db8:1:2::3", "2001:db8:1:ffff::4"].map(|one| site(from(one)));
+        assert_eq!(ways[0], ways[1]);
+        assert_ne!(ways[0], site(from("2001:db8:2:2::3")));
+        assert_eq!(site(from("192.0.2.1")), site(from("::ffff:192.0.2.1")));
+        assert_ne!(site(from("192.0.2.1")), site(from("192.0.2.2")));
 
         let later = start + rate.every * 3;
         assert_eq!(use_up(store, same, later).await, 3);

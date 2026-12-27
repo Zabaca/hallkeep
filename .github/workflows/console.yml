@@ -12,7 +12,8 @@ on:
 
 concurrency:
   group: console-${{ github.ref }}
-  cancel-in-progress: true
+  # A run on main is let finish: merges came faster than it, and for hours nobody knew that main was red.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read

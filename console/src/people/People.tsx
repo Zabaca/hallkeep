@@ -1,0 +1,213 @@
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import type { Answer } from "../api/client.ts";
+import { useOrganization } from "../api/organization.ts";
+import { useList, useRead } from "../api/read.ts";
+import { thingId } from "../app/areas.ts";
+import { Page, PageHead } from "../app/Page.tsx";
+import { useOpen } from "../frame/use-open.ts";
+import { Button } from "../kit/Button.tsx";
+import { Field } from "../kit/Form.tsx";
+import { type Row, RuledList } from "../kit/RuledList.tsx";
+import { ready } from "../lib/load.ts";
+import { dayName } from "../lib/time.ts";
+import { words as time } from "../lib/time.words.ts";
+import { More } from "../log/Happened.tsx";
+import { words } from "./People.words.ts";
+import { words as shared } from "./shared.words.ts";
+import "./people.css";
+
+type Person = Answer<"get", "/people">["items"][number];
+type Invitation = Answer<"get", "/invitations/{invitation}">;
+
+/** How many of the invitations stand above the people before someone asks for all. */
+const FEW = 5;
+const PAGE = 50;
+
+/** What is typed, a moment after it stops changing. */
+const useSettled = (value: string, after: number) => {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), after);
+    return () => clearTimeout(timer);
+  }, [value, after]);
+  return settled;
+};
+
+/** Without capitals and marks, as the server searches people: "lukasz" finds Łukasz. */
+const plain = (text: string) =>
+  text
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[øłđıßæœ]/g, (letter) => WRITTEN[letter] ?? letter);
+const WRITTEN: Record<string, string> = {
+  ø: "o",
+  ł: "l",
+  đ: "d",
+  ı: "i",
+  ß: "ss",
+  æ: "ae",
+  œ: "oe",
+};
+
+/** The same as the server's search: each word has to be somewhere in the name or the address. */
+const isCalled = (one: Invitation, search: string) => {
+  const name = plain(`${one.name ?? ""} ${one.address}`);
+  return plain(search)
+    .split(/\s+/)
+    .every((word) => name.includes(word));
+};
+
+const stateOf = (one: Invitation): Row["state"] => {
+  if (one.state === "expired") return { tone: "plain", text: words.invited.expired };
+  if (one.state === "suspended") return { tone: "bad", text: words.invited.suspended };
+  if (one.letter?.state === "not_sent") return { tone: "bad", text: words.invited.notSent };
+  return { tone: "plain", text: words.invited.open };
+};
+
+const invitedRow = (one: Invitation): Row => ({
+  id: thingId("invitation", one.id),
+  kind: "person",
+  name: one.name ?? one.address,
+  meta: [one.name === null ? undefined : one.address, ...one.groups.map((group) => group.title)]
+    .filter((part) => part !== undefined)
+    .join(" · "),
+  state: stateOf(one),
+});
+
+/** The person whose page, or whose leaving, is open beside the list. */
+const openPerson = (open: string | undefined) => /^(?:person|leaving)\.(.+)$/.exec(open ?? "")?.[1];
+
+export default function People() {
+  const organization = useOrganization();
+  const { open, show } = useOpen();
+  const [typed, setTyped] = useState("");
+  const [withLeft, setWithLeft] = useState(false);
+  const [all, setAll] = useState(false);
+  const search = useSettled(typed.trim(), 200);
+  const query = {
+    ...(search === "" ? {} : { search }),
+    ...(withLeft ? { ended: true } : {}),
+  };
+  const people = useList("/people", {}, query, PAGE);
+  const waiting = useList("/invitations", {}, { state: "open" });
+  const ranOut = useList("/invitations", {}, { state: "expired" });
+
+  const stateOfPerson = (person: Person): Row["state"] => {
+    if (person.ended_at !== null) {
+      const today = dayName(new Date(person.ended_at), new Date()) === time.today;
+      return { tone: "plain", text: today ? words.leftToday : words.left };
+    }
+    return person.id === organization.caller.id ? { tone: "plain", text: words.you } : undefined;
+  };
+
+  // In the order of the server, which sorts all of them by name.
+  const rowsOf = (persons: Person[]): Row[] => {
+    // Two of the same name are told apart by their address, also where the line shows the name alone.
+    const names = persons.map((one) => one.name);
+    const twice = new Set(names.filter((name, at) => names.indexOf(name) !== at));
+    return persons.map((person) => ({
+      id: thingId("person", person.id),
+      kind: "person",
+      name: twice.has(person.name) ? `${person.name}, ${person.address}` : person.name,
+      meta: [
+        person.address,
+        ...person.groups.map((group) => group.title),
+        ...person.roles.filter((role) => role !== "member").map((role) => shared.roles[role]),
+      ].join(" · "),
+      state: stateOfPerson(person),
+      gone: person.ended_at !== null,
+    }));
+  };
+
+  const invitations =
+    waiting.load.state === "ready" && ranOut.load.state === "ready"
+      ? [...waiting.load.value, ...ranOut.load.value].filter((one) => isCalled(one, search))
+      : [];
+  const stillOpen = waiting.load.state === "ready" ? waiting.load.value.length : 0;
+  /** Whether all that stands on the page has come once: later it changes as it is asked to. */
+  const came = useRef(false);
+  if ([people, waiting, ranOut].every((one) => one.load.state !== "loading")) came.current = true;
+  const { load, total } = people;
+  const alone = search === "" && !withLeft && total === 1 && invitations.length === 0;
+  // What the list holds now, in words. While it is being read, and when nobody fits, its name.
+  const said = () => {
+    if (total === undefined || total === 0) return words.title;
+    if (search !== "") return words.found(total);
+    return withLeft ? words.countWithLeft(total) : words.count(total);
+  };
+  const shown = all ? invitations : invitations.slice(0, FEW);
+  const beside = openPerson(open);
+  const missing =
+    beside !== undefined && load.state === "ready" && !load.value.some((one) => one.id === beside);
+
+  const list = (extra: Person[]) => (
+    <RuledList
+      label={words.title}
+      of={load.state === "ready" ? ready(rowsOf([...load.value, ...extra])) : load}
+      empty={
+        search === "" ? words.empty : { title: words.nobody.title, children: words.nobody.detail }
+      }
+      selected={beside === undefined ? open : thingId("person", beside)}
+      onOpen={show}
+    />
+  );
+
+  return (
+    <Page title={words.title}>
+      <div className="stack-tight">
+        <PageHead title={said()}>
+          {organization.may("manage_people") && (
+            <Button tone="main" onClick={() => show("new-person")}>
+              {words.add}
+            </Button>
+          )}
+        </PageHead>
+        {!came.current && <span data-coming hidden />}
+        {alone && organization.may("manage_people") && <p>{words.alone}</p>}
+        {stillOpen > 0 && search === "" && <p>{words.waiting(waiting.total ?? stillOpen)}</p>}
+        {!alone && <Field name="search" label={words.find} value={typed} onChange={setTyped} />}
+        {waiting.load.state === "failed" && (
+          <RuledList label={words.invited.title} of={waiting.load} empty={words.empty} />
+        )}
+        {invitations.length > 0 && (
+          <section className="stack-tight invited" aria-label={words.invited.title}>
+            <h2>{words.invited.title}</h2>
+            <RuledList
+              label={words.invited.title}
+              of={ready(shown.map(invitedRow))}
+              empty={words.empty}
+              selected={open}
+              onOpen={show}
+            />
+            {invitations.length > FEW && (
+              <button type="button" className="link-button" onClick={() => setAll(!all)}>
+                {all ? words.invited.fewer : words.invited.all(invitations.length)}
+              </button>
+            )}
+            {all && <More of={waiting} />}
+          </section>
+        )}
+        {missing ? <WithOpen id={beside}>{list}</WithOpen> : list([])}
+        <More of={people} />
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={withLeft}
+            onChange={(event) => setWithLeft(event.target.checked)}
+          />
+          <span>{words.withLeft}</span>
+        </label>
+      </div>
+    </Page>
+  );
+}
+
+/**
+ * Whoever is open beside the list stays in it, also when the search or their leaving would drop
+ * them.
+ */
+const WithOpen = ({ id, children }: { id: string; children: (extra: Person[]) => ReactNode }) => {
+  const person = useRead("/people/{person}", { person: id });
+  return children(person.load.state === "ready" ? [person.load.value] : []);
+};

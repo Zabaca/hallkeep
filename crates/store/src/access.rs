@@ -4,9 +4,9 @@
 use std::collections::BTreeSet;
 
 use hallkeep_core::{
-    AccessRows, AccessStorage, AppId, AppRow, AppSessionId, AppSessionRows, MembershipId,
-    MembershipRow, Mention, OrganizationId, OrganizationRow, PersonId, Role, Rules, RulesRow,
-    SessionId, SessionRow, ThereRows,
+    AccessRows, AccessStorage, AppId, AppRow, AppSessionId, AppSessionRows, Has, Means,
+    MembershipId, MembershipRow, Mention, OrganizationId, OrganizationRow, PersonId, Role, Rules,
+    RulesRow, SessionId, SessionRow, ThereRows,
 };
 use serde_json::Value;
 use sqlx::postgres::PgRow;
@@ -52,6 +52,10 @@ impl AccessStorage for Store {
         let found = found.await;
         turn.done();
         found
+    }
+
+    async fn what_they_have(&self, person: PersonId) -> Result<Has> {
+        self.has(person).await
     }
 
     async fn app_session_rows(
@@ -158,6 +162,9 @@ impl FromRow<'_, PgRow> for Read<MembershipRow> {
 
 impl Tx<AsPerson> {
     /// All of the person's memberships. What an ended one led to is behind the walls.
+    ///
+    /// Each part is looked up for what was found before it. `OFFSET 0` keeps Postgres to that: by an old
+    /// count it read who belongs to any organization at all.
     async fn membership_rows(&mut self, app: Option<AppId>) -> Result<Vec<MembershipRow>> {
         let rows: Vec<Read<MembershipRow>> = sqlx::query_as(
             "SELECT m.id, m.organization_id, m.ended_at, o.name::text, o.title::text, o.rules,
@@ -173,16 +180,30 @@ impl Tx<AsPerson> {
                     WHERE i.organization_id = m.organization_id AND i.membership_id = m.id
                 ) AS groups,
                 ARRAY(
-                    SELECT r.key::text FROM access a
-                    LEFT JOIN roles r ON r.app_id = a.app_id AND r.id = a.role_id
-                    WHERE a.organization_id = m.organization_id AND a.app_id = $2
-                        AND (a.membership_id = m.id OR a.group_id IN (
-                            SELECT i.group_id FROM group_members i
-                            WHERE i.organization_id = m.organization_id
-                                AND i.membership_id = m.id))
+                    SELECT r.key::text FROM (
+                        SELECT role_id FROM access
+                        WHERE organization_id = m.organization_id AND app_id = $2
+                            AND membership_id = m.id
+                        UNION ALL
+                        SELECT a.role_id FROM (
+                            SELECT group_id FROM group_members
+                            WHERE organization_id = m.organization_id AND membership_id = m.id
+                            OFFSET 0) i
+                        CROSS JOIN LATERAL (
+                            SELECT role_id FROM access
+                            WHERE organization_id = m.organization_id AND app_id = $2
+                                AND group_id = i.group_id OFFSET 0) a
+                    ) way
+                    LEFT JOIN LATERAL (
+                        SELECT key FROM roles WHERE app_id = $2 AND id = way.role_id OFFSET 0) r
+                        ON true
                 ) AS access
-            FROM memberships m LEFT JOIN organizations o ON o.id = m.organization_id
-            WHERE m.person_id = $1 ORDER BY m.id",
+            FROM (
+                SELECT id, organization_id, ended_at FROM memberships WHERE person_id = $1 OFFSET 0) m
+            LEFT JOIN LATERAL (
+                SELECT name, title, rules FROM organizations WHERE id = m.organization_id OFFSET 0) o
+                ON true
+            ORDER BY m.id",
         )
         .bind(self.person())
         .bind(app.map(AppId::as_uuid))
@@ -295,6 +316,78 @@ mod tests {
         }
         assert_eq!(format!("{:?}", answers[0]), format!("{:?}", answers[1]));
         answers.remove(0)
+    }
+
+    /// Whoever signs in is looked up among everybody, and what the others have is not read. That goes for a
+    /// database that counted its rows when they were few or none too.
+    #[tokio::test]
+    async fn a_sign_in_does_not_read_what_everybody_has() {
+        const PEOPLE: usize = 5000;
+        const TIMES: usize = 12;
+        let mut fixture = Fixture::create().await;
+        fixture.many_open_many(PEOPLE, 1).await;
+        let role = fixture.a.roles.member.as_uuid();
+        let more = format!(
+            "SET session_replication_role = replica;
+            INSERT INTO membership_roles (organization_id, membership_id, role_id)
+                SELECT organization_id, id, '{role}' FROM memberships JOIN public.many ON member = id;
+            INSERT INTO access (id, organization_id, app_id, membership_id)
+                SELECT gen_random_uuid(), organization_id, app_id, membership_id FROM admissions
+                JOIN public.many ON member = membership_id;
+            INSERT INTO app_sessions (id, organization_id, app_id, membership_id, person_id,
+                    session_id, issuer_id, auth_time, methods, admission_id)
+                SELECT gen_random_uuid(), organization_id, app_id, membership_id, person_id,
+                    gen_random_uuid(), (SELECT id FROM issuers), now(), '{{passkey}}', id
+                FROM admissions JOIN public.many ON member = membership_id"
+        );
+        fixture.database.run(more).await;
+        let app = "SELECT app FROM public.opened";
+        let app = fixture.database.value(app).await.parse().unwrap();
+        let app = AppId::from_uuid(app);
+        let now = OffsetDateTime::now_utc();
+        let (person, cookie) = (fixture.a.member.person, [1; 32]);
+        let start = fixture
+            .store
+            .start_session(person, SignedInBy::Passkey, cookie, now);
+        start.await.unwrap().unwrap();
+        // By the third, all of an organization's memberships are still read, a key of theirs for a look-up.
+        for (rows, pages, of_indexes) in [(0, 0, 2), (0, 1, 1), (3, 500, 1), (1000, 5000, 5000)] {
+            fixture.count_as(rows, pages, of_indexes).await;
+            let tables = [
+                "group_members",
+                "membership_roles",
+                "access",
+                "app_sessions",
+                "people",
+            ];
+            let mut before = Vec::new();
+            for table in tables {
+                before.push(fixture.all_read_of(table).await);
+            }
+            for _ in 0..TIMES {
+                let store = &fixture.store;
+                let session = store.session(cookie, now).await.unwrap().unwrap();
+                let decision = decide_access(store, person, app, None, session.id, now).await;
+                assert!(matches!(decision, Ok(Decision::Granted(_))));
+                let session = &session;
+                let asked = store.as_person(person, |mut tx| async move {
+                    let home = tx.home(session).await?;
+                    // What a code or a token is written for.
+                    let theirs = "SELECT count(*) FROM person_app_sessions()";
+                    let theirs = sqlx::query_scalar::<_, i64>(theirs);
+                    let theirs = theirs.fetch_one(tx.connection()).await?;
+                    Ok((tx, (home.apps.len(), theirs)))
+                });
+                assert_eq!(asked.await, Ok((2, 1)));
+            }
+            for (table, before) in tables.into_iter().zip(before) {
+                let read = fixture.all_read_of(table).await - before;
+                assert!(
+                    read < 100 * TIMES,
+                    "{rows} rows on {pages} pages, {of_indexes} of indexes: {read} of {table}"
+                );
+            }
+        }
     }
 
     async fn granted(fixture: &Fixture, member: &Member, app: AppId) -> Granted {
@@ -470,7 +563,7 @@ mod tests {
             ),
             (
                 format!(
-                    "UPDATE session_proofs SET method = 'password' WHERE session_id = '{session}'"
+                    "UPDATE session_proofs SET passkey_id = NULL, method = 'password' WHERE session_id = '{session}'"
                 ),
                 format!(
                     "UPDATE session_proofs SET method = 'passkey' WHERE session_id = '{session}'"

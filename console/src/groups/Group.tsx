@@ -1,50 +1,65 @@
 import { useApi, useOrganization } from "../api/organization.ts";
 import { readAgain, useInLists, useList, useRead } from "../api/read.ts";
+import { thingId } from "../app/areas.ts";
 import { Line, Lines } from "../app/Lines.tsx";
 import { Handle, Section, Thing } from "../app/Page.tsx";
 import { useOpen } from "../frame/use-open.ts";
 import { Confirm } from "../kit/Confirm.tsx";
 import { Loaded } from "../kit/Loaded.tsx";
 import { byName } from "../lib/by-name.ts";
-import type { Load } from "../lib/load.ts";
 import { HappenedTo, More } from "../log/Happened.tsx";
+import { GroupSettings } from "./GroupSettings.tsx";
 import { words } from "./groups.words.ts";
 import { PutIn } from "./PutIn.tsx";
 
-const countOf = (load: Load<unknown[]>) => (load.state === "ready" ? load.value.length : undefined);
+/** How many names a question lists before it counts the rest. */
+const NAMED = 5;
 
 export default function Group({ id }: { id: string }) {
   const api = useApi();
   const organization = useOrganization();
   const inLists = useInLists();
-  const { close } = useOpen();
+  const { close, show } = useOpen();
   const group = useRead("/groups/{group}", { group: id });
   const members = useList("/groups/{group}/members", { group: id });
   const access = useList("/access", {}, { group: id });
+  const invitations = useList("/invitations", {}, { state: "open" });
   const may = organization.may("manage_groups");
-  const count = countOf(members.load);
+  const count = members.total;
   const apps = access.load.state === "ready" ? access.load.value.map(({ app }) => app.title) : [];
-  const many = members.more !== undefined;
+  const coming =
+    invitations.load.state === "ready"
+      ? invitations.load.value.filter((one) => one.groups.some((it) => it.id === id))
+      : [];
+  // In the order of the server, which sorts all of them by name.
+  const people = members.load.state === "ready" ? members.load.value : [];
+  // Two of the same name are told apart by their address.
+  const named = (person: (typeof people)[number]) =>
+    people.filter((one) => one.name === person.name).length > 1
+      ? `${person.name} (${person.address})`
+      : person.name;
 
   return (
     <Thing of={group.load} kind={words.kind} title={(it) => it.title} under={(it) => it.name}>
       {(it) => (
         <>
-          <Section title={words.members.title(count, many)}>
+          {it.set_by_file !== null && <p>{words.byFile(it.set_by_file)}</p>}
+          <Section title={words.members.title(count)}>
             <Loaded
               of={members.load}
               what={words.members.label}
               empty={{ title: words.members.none }}
             >
-              {(people) => (
+              {() => (
                 <Lines label={words.members.label}>
-                  {byName(people, (one) => one.name).map((person) => (
+                  {people.map((person) => (
                     <Line
                       key={person.id}
                       act={
                         may
                           ? {
                               label: words.members.remove,
+                              said: words.members.removeSaid(person.name),
                               busyLabel: words.members.removing,
                               action: async () => {
                                 const params = { group: id, person: person.id };
@@ -70,7 +85,8 @@ export default function Group({ id }: { id: string }) {
                           : undefined
                       }
                     >
-                      <Handle kind="person" id={person.id} name={person.name} />
+                      <Handle kind="person" id={person.id} name={person.name} />{" "}
+                      <span className="soft">{person.address}</span>
                     </Line>
                   ))}
                 </Lines>
@@ -79,6 +95,25 @@ export default function Group({ id }: { id: string }) {
             <More of={members} />
             {may && <PutIn group={it} />}
           </Section>
+
+          {invitations.load.state === "loading" && <span data-coming hidden />}
+          {coming.length > 0 && (
+            <Section title={words.coming.title}>
+              <Lines label={words.coming.title}>
+                {coming.map((one) => (
+                  <Line key={one.id}>
+                    <button
+                      type="button"
+                      className="link-button"
+                      onClick={() => show(thingId("invitation", one.id))}
+                    >
+                      {one.name ?? one.address}
+                    </button>
+                  </Line>
+                ))}
+              </Lines>
+            </Section>
+          )}
 
           <Section title={words.apps.title}>
             <Loaded of={access.load} what={words.apps.title} empty={{ title: words.apps.none }}>
@@ -102,6 +137,8 @@ export default function Group({ id }: { id: string }) {
             </Section>
           )}
 
+          <GroupSettings group={it} read={group} />
+
           {may && count !== undefined && access.load.state === "ready" && (
             <div className="buttons">
               <Confirm
@@ -109,8 +146,12 @@ export default function Group({ id }: { id: string }) {
                 title={words.remove.title(it.title)}
                 lost={[
                   words.remove.group,
-                  ...(count === 0 ? [] : [words.remove.members(count, many)]),
+                  ...(count === 0
+                    ? []
+                    : [words.remove.members(people.slice(0, NAMED).map(named), count)]),
                   ...(count === 0 || apps.length === 0 ? [] : [words.remove.apps(apps.join(", "))]),
+                  ...(coming.length === 0 ? [] : [words.remove.invitations(coming.length)]),
+                  ...(invitations.load.state === "failed" ? [words.remove.unread] : []),
                 ]}
                 yes={{
                   label: words.remove.yes(it.title),

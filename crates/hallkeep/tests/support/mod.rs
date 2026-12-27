@@ -7,19 +7,21 @@ use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use aws_lc_rs::digest::{SHA256, digest};
 use aws_lc_rs::rand::{SystemRandom, fill};
 use aws_lc_rs::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use hallkeep_core::{AppId, Mention, PendingRequest, Visitor, Waiting};
 use hallkeep_keys::{KeyRing, TokenHash, TokenKind};
 use hallkeep_store::Store;
 use hallkeep_store::testing::{TestDatabase, open};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::redirect::Policy;
 use serde_json::{Value, json};
+use time::OffsetDateTime;
 
 /// What the installations of the tests are known as. They listen elsewhere, as behind a proxy.
 pub const ISSUER: &str = "https://login.example.com";
@@ -66,6 +68,8 @@ pub struct Server {
     pub programs: &'static str,
     /// The port on this machine where its mail server is, if it has one.
     pub mail: Option<u16>,
+    /// Which addresses it believes about where a request comes from.
+    pub proxies: Option<&'static str>,
     /// How many threads answer requests, in place of one for each processor.
     pub threads: Option<u8>,
     process: Option<Child>,
@@ -111,6 +115,21 @@ impl Server {
         Self::start_with(None).await
     }
 
+    /// Stops, and starts over the same database, with a mail server or without one.
+    pub fn restart_with(&mut self, mail: Option<u16>) {
+        self.stop();
+        self.mail = mail;
+        self.start_again();
+    }
+
+    /// Starts again, and believes this machine about where a request comes from.
+    pub fn restart_behind_a_proxy(&mut self) {
+        self.stop();
+        self.proxies = Some("127.0.0.1");
+        self.start_again();
+    }
+
+    /// With a mail server at this port, which has no TLS and asks for no password.
     pub async fn start_with(mail: Option<u16>) -> Self {
         let database = TestDatabase::ready().await;
         let store = open(&database.url()).await;
@@ -131,6 +150,7 @@ impl Server {
             networks: "127.0.0.0/8",
             programs: "127.0.0.0/8",
             mail,
+            proxies: None,
             threads: None,
             process: None,
             log: Arc::default(),
@@ -151,6 +171,9 @@ impl Server {
                 .env("HALLKEEP_MAIL_PORT", port.to_string())
                 .env("HALLKEEP_MAIL_SECURITY", "none")
                 .env("HALLKEEP_MAIL_SENDER", "login@example.com");
+        }
+        if let Some(proxies) = self.proxies {
+            command.env("HALLKEEP_PROXIES", proxies);
         }
         if let Some(threads) = self.threads {
             command.env("TOKIO_WORKER_THREADS", threads.to_string());
@@ -284,6 +307,14 @@ impl Server {
             .make(&self.setup_link(), owner(), &mut passkey)
             .await;
         assert_eq!(done.status, 200, "{}", done.body);
+        // The first signing key is made a moment after setup. Until then no app gets a token, and no letter
+        // goes out. On a very busy machine Postgres can end the transaction in which it is made, and the next
+        // try is a minute later.
+        let since = Instant::now();
+        while self.browser().get("/oauth/keys").await.status != 200 {
+            assert!(since.elapsed() < Duration::from_secs(90), "no signing key");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         (browser, passkey)
     }
 }
@@ -452,6 +483,24 @@ impl Browser {
         self.send(request).await
     }
 
+    /// Opens the page at `path`, fills this in and sends it, as someone without a script does. The hidden
+    /// fields are what the address holds.
+    pub async fn fill_in(&mut self, path: &str, fields: &[(&str, &str)]) -> Page {
+        let page = self.get(path).await;
+        assert_eq!(page.status, 200, "{path}: {}", page.body);
+        self.send_in(path, &page.form_token(), fields).await
+    }
+
+    /// The same with the token of a page that is open already.
+    pub async fn send_in(&mut self, path: &str, form: &str, fields: &[(&str, &str)]) -> Page {
+        let (path, hidden) = path.split_once('?').unwrap_or((path, ""));
+        let mut body = encoded(&[&[("form", form)], fields].concat());
+        if !hidden.is_empty() {
+            body = format!("{body}&{hidden}");
+        }
+        self.submit(path, body).await
+    }
+
     /// Presses the button for a passkey on a page that lost its script: the browser sends the form
     /// itself, with what is hidden in it and what was typed.
     pub async fn press_without_script(&mut self, page: &Page, typed: &[(&str, &str)]) -> Page {
@@ -472,13 +521,11 @@ impl Browser {
 
     /// As a program sends it, or a page of another site: nothing says that it is ours.
     pub async fn send_form(&mut self, path: &str, fields: &[(&str, &str)]) -> Page {
-        let mut url = reqwest::Url::parse("https://a.example.com").unwrap();
-        url.query_pairs_mut().extend_pairs(fields);
         let request = self
             .http
             .post(format!("{}{path}", self.base))
             .header("content-type", "application/x-www-form-urlencoded")
-            .body(url.query().unwrap_or_default().to_owned());
+            .body(encoded(fields));
         self.send(request).await
     }
 
@@ -545,6 +592,12 @@ pub fn field(page: &str, name: &str) -> String {
     let mark = format!("name=\"{name}\" value=\"");
     let (_, after) = page.split_once(&mark).unwrap_or_else(|| panic!("{page}"));
     after.split_once('"').unwrap().0.to_owned()
+}
+
+fn encoded(fields: &[(&str, &str)]) -> String {
+    let mut url = reqwest::Url::parse("https://a.example.com").unwrap();
+    url.query_pairs_mut().extend_pairs(fields);
+    url.query().unwrap_or_default().to_owned()
 }
 
 /// The hidden fields of the sign-in page, which are what its address holds.
@@ -672,4 +725,32 @@ impl Passkey {
 
 pub fn text(bytes: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(bytes)
+}
+
+/// Keeps a request for a browser as the way in of an app will.
+pub async fn pending(
+    server: &Server,
+    browser: &mut Browser,
+    app: Option<Mention<AppId>>,
+) -> String {
+    if !browser.cookies.contains_key(BROWSER) {
+        browser.get("/sign-in").await;
+    }
+    let request = PendingRequest {
+        app,
+        continue_at: "/continue".to_owned(),
+        data: r#"{"state": "a secret of the app"}"#.to_owned(),
+    };
+    let now = OffsetDateTime::now_utc();
+    let kept = server.store.keep_request(
+        Visitor {
+            browser: browser.hash(),
+            also: &[],
+            from: None,
+            person: None,
+        },
+        &request,
+        now,
+    );
+    kept.await.unwrap().to_string()
 }

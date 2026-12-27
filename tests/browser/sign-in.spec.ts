@@ -1,6 +1,8 @@
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
 import { expect, setUp, test } from "./hallkeep.ts";
+import { byKeyboard } from "./keyboard.ts";
+import { tour } from "./tour.ts";
 
 test("from an empty database to signed in, out and in again", async ({
   hallkeep,
@@ -107,21 +109,43 @@ test("an owner who lost their passkey makes a new one, and then another", async 
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(
     "Make a new passkey, Robin Vega",
   );
+  await page.getByRole("radio", { name: /^Keep it/ }).check();
   await page.getByRole("button", { name: "Make your passkey" }).click();
   await expect(page).toHaveURL(`${hallkeep.address}/console/northwind-dental`);
   await page.goto(`${hallkeep.address}/apps`);
 
   // The same device is told that it has one already.
-  await page.getByRole("link", { name: "Add another passkey" }).click();
+  await page.getByRole("link", { name: "How you sign in" }).click();
+  await page.getByRole("link", { name: "Add a passkey" }).click();
   await page.getByLabel("What to call it").fill("Phone");
   await page.getByRole("button", { name: "Make a passkey" }).click();
   await expect(page.getByRole("alert")).toContainText("This device already has a passkey for you");
   await device.forgetAll();
   await page.getByRole("button", { name: "Make a passkey" }).click();
-  await expect(page).toHaveURL(`${hallkeep.address}/apps`);
+  await expect(page).toHaveURL(`${hallkeep.address}/ways-in?said=passkey-added`);
   const [found] = await hallkeep.database`
     SELECT string_agg(name, ', ' ORDER BY id) AS names FROM passkeys`;
   expect(found?.names).toBe("First passkey, Passkey made in recovery, Phone");
+});
+
+test("a name typed for a passkey comes back after the sign-in that it needs", async ({
+  hallkeep,
+  device,
+  page,
+}) => {
+  await setUp(hallkeep, page);
+  await page.goto(`${hallkeep.address}/passkeys/new`);
+  await page.getByLabel("What to call it").fill("Phone");
+  // The sign-in grows old while they are on the page.
+  await hallkeep.database`UPDATE session_proofs SET proven_at = now() - interval '16 minutes'`;
+  await page.getByRole("button", { name: "Make a passkey" }).click();
+  await expect(page).toHaveURL(`${hallkeep.address}/sign-in?then=passkey`);
+  await page.getByRole("button", { name: "Use your passkey" }).click();
+  await expect(page).toHaveURL(`${hallkeep.address}/passkeys/new`);
+  await expect(page.getByLabel("What to call it")).toHaveValue("Phone");
+  await device.forgetAll();
+  await page.getByRole("button", { name: "Make a passkey" }).click();
+  await expect(page).toHaveURL(`${hallkeep.address}/ways-in?said=passkey-added`);
 });
 
 test("at another address than its own, the page says where to go", async ({
@@ -143,6 +167,7 @@ async function fits(page: Page, where: string) {
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   );
   expect(over, where).toBe(0);
+  await byKeyboard(page, where);
 }
 
 for (const colorScheme of ["light", "dark"] as const) {
@@ -173,6 +198,18 @@ for (const colorScheme of ["light", "dark"] as const) {
       await page.getByRole("button", { name: "Use your passkey" }).click();
       await expect(page.getByRole("alert")).toBeVisible();
       await fits(page, "sign in with trouble");
+    });
+
+    test(`every page of the other ways in at ${width} px in ${colorScheme}`, async ({
+      hallkeep,
+      device: _,
+      page,
+    }) => {
+      test.slow();
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      await page.setViewportSize({ width, height: 800 });
+      await setUp(hallkeep, page);
+      await tour(hallkeep, page, (name) => fits(page, name));
     });
   }
 }

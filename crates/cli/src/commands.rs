@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use clap::{Args, Subcommand};
 
 use crate::approvals::Approvals;
+use crate::asking::Asking;
 use crate::config_files::ConfigFiles;
 use crate::explain::Explain;
 use crate::front_check::FrontCheck;
@@ -86,6 +87,8 @@ pub enum Command<M: Args> {
     #[command(flatten)]
     Approvals(Approvals),
     #[command(flatten)]
+    Asking(Asking),
+    #[command(flatten)]
     Explain(Explain),
 }
 
@@ -105,6 +108,7 @@ impl<M: Args> Command<M> {
             Self::FrontCheck(command) => command.place(),
             Self::ConfigFiles(command) => command.place(),
             Self::Approvals(command) => command.place(),
+            Self::Asking(command) => command.place(),
             Self::Explain(command) => command.place(),
         }
     }
@@ -574,9 +578,10 @@ pub struct AuditFilter {
     /// Only what this person or agent did: their id
     #[arg(long, value_name = "ID")]
     pub actor: Option<String>,
-    /// Only what names this app, group, person, agent or key: its id
+    /// Only what names this app, group, person, agent or key: its id. Given twice, only what names both,
+    /// such as an app and the person who was let into it
     #[arg(long, value_name = "ID")]
-    pub about: Option<String>,
+    pub about: Vec<String>,
     /// Only what a person was shown this reference for, when something went wrong for them
     #[arg(long)]
     pub reference: Option<String>,

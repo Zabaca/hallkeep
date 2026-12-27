@@ -7,9 +7,10 @@ use axum::body::Body;
 use axum::http::Method;
 use futures_util::stream;
 use hallkeep_core::{
-    Actor, AppId, ApprovalId, Change, Entry, EntryFilter, EntryId, Event, GroupId, Holder, KeyId,
-    Listed, MembershipId, Mention, Named, NotAllowed, OrganizationId, Page, Permission, PlanId,
-    Proven, RequestFault, SecondStep, SignInRefusal, Through, ToldApp, decide_inside,
+    Actor, AppId, ApprovalId, Change, CodesGone, Entry, EntryFilter, EntryId, Event, GroupId,
+    Holder, KeyId, Listed, MembershipId, Mention, Named, NotAllowed, OrganizationId, Page,
+    Permission, PlanId, Proven, RequestFault, SecondStep, SignInRefusal, Thing, Through, ToldApp,
+    decide_inside,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -22,7 +23,7 @@ use uuid::Uuid;
 use crate::Storage;
 use crate::caller::failed;
 use crate::description::Shape;
-use crate::fields::{Fields, Read, text, wrong};
+use crate::fields::{Fields, Read, each, text, wrong};
 use crate::problem::{Code, Problem};
 use crate::route::{Answer, Call, Parameter, Route, Takes, an_id, page};
 use crate::shown::{ActorKind, ActorShown, List, RoleShown, Short, Who};
@@ -42,6 +43,16 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
         .lists(FILTERS),
         Route::inside(
             Method::GET,
+            "/audit-log/{entry}",
+            "get_audit_entry",
+            "Shows one entry of the audit log.",
+            Permission::ReadAuditLog,
+            Shape::of::<EntryShown>(),
+            show,
+        )
+        .more("An entry stays as long as the organization keeps its log, and never changes."),
+        Route::inside(
+            Method::GET,
             "/audit-log/export",
             "export_audit_log",
             "Gives the whole log, or all of it that the filters leave, with one entry on each line.",
@@ -54,6 +65,12 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
         .in_lines(),
     ]
 }
+
+/// What the names in its paths stand for.
+pub const NAMES: &[(&str, &str)] = &[("entry", "The entry's id, from the audit log.")];
+
+/// How many things an entry can be asked to name at once.
+const MOST_ABOUT: usize = 2;
 
 /// What the list and the export can be narrowed by.
 const FILTERS: &[Parameter] = &[
@@ -71,9 +88,9 @@ const FILTERS: &[Parameter] = &[
     },
     Parameter {
         name: "about",
-        what: "Only what names this app, group, person, agent or key. Its id.",
+        what: "Only what names this app, group, person, agent or key. Its id. Given twice, only what names both, such as an app and the person who was let into it.",
         example: "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-        takes: Takes::Id,
+        takes: Takes::Ids(MOST_ABOUT),
     },
     Parameter {
         name: "reference",
@@ -450,6 +467,9 @@ pub fn did(event: &Event) -> String {
             match why {
                 SignInRefusal::PasskeyUnknown => "the passkey is not known",
                 SignInRefusal::PasskeyFailed => "the passkey's answer was wrong",
+                SignInRefusal::PasswordWrong => "the password was wrong",
+                SignInRefusal::EmailCodeWrong => "the code from the email was wrong or had run out",
+                SignInRefusal::SecondStepWrong => "the code of the second step was wrong",
                 SignInRefusal::PersonDisabled => "their sign-in is turned off",
                 SignInRefusal::NotAMember =>
                     "they are no member of the organization whose login it was",
@@ -627,7 +647,22 @@ pub fn did(event: &Event) -> String {
         Event::SecondStepSet => "set up a second step".to_owned(),
         Event::SecondStepRemoved => "removed their second step".to_owned(),
         Event::RecoveryCodesMade => "made new recovery codes".to_owned(),
+        Event::RecoveryCodesRemoved { why } => {
+            let why = match why {
+                CodesGone::StepRemoved => "removed their second step",
+                CodesGone::Recovered => "came back by a recovery",
+                CodesGone::Joined => {
+                    "joined another organization and did not say that they are theirs"
+                }
+            };
+            format!("lost their recovery codes, because they {why}")
+        }
+        Event::SignedOutElsewhere => {
+            "was signed out on their other devices, because they joined another organization"
+                .to_owned()
+        }
         Event::RecoveryStarted { member } => format!("started a recovery for {}", member.name),
+        Event::RecoveryStopped { member } => format!("stopped the recovery of {}", member.name),
         Event::Recovered => "came back by a recovery".to_owned(),
         // 13
         Event::InvitationMade { address, role, .. } => {
@@ -644,6 +679,9 @@ pub fn did(event: &Event) -> String {
         }
         Event::AddressTakenBack { member } => {
             format!("took back that the address is {}'s", member.name)
+        }
+        Event::AddressGivenUp { address } => {
+            format!("said that {address} is not theirs any more")
         }
         Event::MailSettingsChanged { changes } => {
             format!("changed {} of the mail settings", fields(changes))
@@ -732,6 +770,16 @@ pub fn did(event: &Event) -> String {
         }
         .to_owned(),
         Event::AgentEnded { agent } => format!("ended the agent {} and its keys", agent.name),
+        // 25b
+        // Whoever did it is who asked.
+        Event::AccessAsked { app: one, .. } => format!("asked for access to {}", app(one)),
+        Event::AccessDeclined { member, app: one } => {
+            format!(
+                "said no to {}, who asked for access to {}",
+                member.name,
+                app(one)
+            )
+        }
     }
 }
 
@@ -801,10 +849,21 @@ fn moment(value: &Value) -> Read<OffsetDateTime> {
 /// What was asked for, in what is left of the query.
 fn filter(mut query: Fields) -> Result<EntryFilter, Problem> {
     const WHO: &str = "the list it is in, or from \"actor\" and \"details\" of an entry";
+    let about = query.may("about", |value| {
+        let fewer = "Give two of them, and look for the others in what comes.";
+        let read = |value: &Value| an_id(value, |id| id, WHO);
+        if let Some([one]) = value.as_array().map(Vec::as_slice) {
+            return Ok(vec![read(one)?]);
+        }
+        each(value, MOST_ABOUT, fewer, read)
+    });
+    let mut about = about.into_iter().flatten();
+    let one = about.next();
     let filter = EntryFilter {
         kind: query.may("kind", kind),
         actor: query.may("actor", |value| an_id(value, |id| id, WHO)),
-        about: query.may("about", |value| an_id(value, |id| id, WHO)),
+        about: one,
+        also_about: about.next().filter(|other| Some(*other) != one),
         reference: query.may("reference", reference),
         from: query.may("from", moment),
         until: query.may("until", moment),
@@ -1003,6 +1062,12 @@ async fn export<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         }
     });
     Ok(Answer::lines(Body::from_stream(lines)))
+}
+
+async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let id = call.id("entry", EntryId::from_uuid, Thing::Entry)?;
+    let entry = call.storage.entry(&call.by, id).await.map_err(failed)?;
+    Ok(Answer::of(&EntryShown::from(entry)))
 }
 
 async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {

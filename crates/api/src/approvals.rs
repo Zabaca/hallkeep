@@ -525,6 +525,8 @@ fn for_a_person(problem: &Problem) -> Option<String> {
     let why = match problem.code {
         _ if problem.approval.is_some() => return None,
         Code::PlanOutdated => return Some(problem.detail.clone()),
+        // Nothing about it has changed, and the next time it can be quick enough.
+        Code::PlanTooLong => return None,
         code => match code.status() {
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
                 "This agent may not do this any more."
@@ -540,6 +542,18 @@ fn for_a_person(problem: &Problem) -> Option<String> {
         },
     };
     Some(format!("{why} Nothing was done."))
+}
+
+/// What whoever said yes is told when it waits still.
+fn still_waits(problem: Problem) -> Problem {
+    if problem.code != Code::PlanTooLong {
+        return problem;
+    }
+    Problem {
+        detail: "This took too long to do at once, so nothing was done.".to_owned(),
+        fix: "Try once more in a quiet moment. If it takes too long again, say no, and have the agent ask for it in smaller parts.".to_owned(),
+        ..problem
+    }
 }
 
 /// What the pages ask of the API: what waits, in words, and to make the change that a person allows.
@@ -605,7 +619,7 @@ impl<S: Storage> Approver<S> {
             shown.map_err(failed)?;
         }
         let Some(told) = for_a_person(&problem) else {
-            return Err(problem);
+            return Err(still_waits(problem));
         };
         // It can never be done as it was asked for.
         app.storage.outdate(by, id).await.map_err(failed)?;
@@ -747,4 +761,28 @@ fn capital(text: &str) -> String {
     let mut letters = text.chars();
     let first = letters.next().map(|first| first.to_ascii_uppercase());
     first.into_iter().chain(letters).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use hallkeep_core::PlanFailure;
+
+    use super::*;
+
+    /// It waits on, since nothing about it has changed, and nobody is told that somebody else did it.
+    #[test]
+    fn a_file_that_only_took_too_long_waits_still() {
+        let takes = PlanFailure::TakesTooLong { ways: 112, lose: 7 };
+        for slow in [PlanFailure::TooLong, takes] {
+            let problem = Problem::from(slow);
+            assert_eq!(for_a_person(&problem), None);
+            let told = still_waits(problem);
+            assert!(
+                told.detail.contains("took too long") && told.detail.contains("nothing was done")
+            );
+            assert!(told.fix.starts_with("Try once more"), "{}", told.fix);
+        }
+        let changed = Problem::from(PlanFailure::Changed(Vec::new()));
+        assert!(for_a_person(&changed).is_some());
+    }
 }

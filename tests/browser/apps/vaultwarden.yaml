@@ -1,0 +1,26 @@
+# Vaultwarden for scripts/try-app, with its database in a file.
+services:
+  proxy:
+    environment: { APP_UPSTREAM: "app:80" }
+
+  app:
+    image: vaultwarden/server:1.38.0
+    mem_limit: 1g
+    environment:
+      # Its authorities, as OpenSSL reads them.
+      SSL_CERT_FILE: /certs/ca.crt
+      # From the template, set by the test. One that is not set here is not set in the container.
+      DOMAIN:
+      SSO_ENABLED:
+      SSO_AUTHORITY:
+      SSO_CLIENT_ID:
+      SSO_CLIENT_SECRET:
+      SSO_SCOPES:
+      SSO_PKCE:
+      SSO_ONLY:
+    volumes:
+      - app:/data
+      - ${TRIES}/certs/ca.crt:/certs/ca.crt:ro
+
+volumes:
+  app:

@@ -1,4 +1,5 @@
-# scripts/check, the dependencies, and whether the tests notice what a pull request changed.
+# scripts/check, the dependencies, what others say of our SAML, and whether the tests notice what a pull
+# request changed.
 # Actions are pinned by commit, because a tag can be moved to other code.
 # A change to console/ alone is checked by console.yml instead, but for the files that the sign-in
 # pages have in them too.
@@ -25,7 +26,8 @@ on:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # A run on main is let finish: merges came faster than it, and for hours nobody knew that main was red.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -34,9 +36,17 @@ env:
   HALLKEEP_TEST_DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres
 
 jobs:
+  # One after the other these took up to 40 minutes. GitHub's machines differ: the slowest takes almost
+  # twice as long as the fastest.
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 35
+    strategy:
+      # One run says all that is wrong.
+      fail-fast: false
+      matrix:
+        # scripts/check compares this line with its own.
+        part: [rust, store, browser]
     services:
       postgres: &postgres
         # The version in scripts/test-postgres.
@@ -55,27 +65,43 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      # For the pages in a browser, which are part of scripts/check.
+        with:
+          key: ${{ matrix.part }}
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: matrix.part == 'browser'
         with:
           bun-version-file: tests/browser/package.json
       - run: bunx playwright@1.66.1 install-deps chromium
-      - run: scripts/check
+        if: matrix.part == 'browser'
+      - run: scripts/check --part "$PART"
+        env:
+          PART: ${{ matrix.part }}
       # Of a page that hung: what it showed, what the program logged, and what Postgres was doing.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
+        if: failure() && matrix.part == 'browser'
         with:
           name: browser-failures
           path: tests/browser/test-results
           if-no-files-found: ignore
 
+  # Beside the others, so nobody waits for it.
+  saml:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: scripts/test-saml
+
   mutants:
     # Not for a draft: they take many machines for up to two hours each.
     if: github.event_name == 'pull_request' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
-    # A share takes 14 to 114 minutes: all tests run on each mutant that survives. One that is cut off has
-    # to be judged all over again.
-    timeout-minutes: 200
+    # More than its longest step has, so that a share that is cut off can still say what it did not judge.
+    timeout-minutes: 210
     strategy:
       # One run names every survivor.
       fail-fast: false
@@ -97,9 +123,15 @@ jobs:
         with:
           tool: cargo-mutants@27.1.0,nextest@0.9.154
       # In place, because nobody else works in this checkout, so it can use the build cache.
-      - run: scripts/mutants "origin/$GITHUB_BASE_REF" --in-place --shard "$SHARD/16"
+      # In turn, since survivors are neighbours: a share of neighbours got 16 of 74, and was cut off.
+      - run: scripts/mutants "origin/$GITHUB_BASE_REF" --in-place --shard "$SHARD/16" --sharding round-robin
+        timeout-minutes: 190
         env:
           SHARD: ${{ matrix.shard }}
+      # By name, so that only those have to be judged again.
+      - run: scripts/mutants --left
+        if: ${{ !success() }}
+        timeout-minutes: 5
 
   dependencies:
     runs-on: ubuntu-latest

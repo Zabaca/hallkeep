@@ -2,10 +2,11 @@
 
 use axum::http::Method;
 use hallkeep_core::{
-    Actor, GroupId, INVITATION_LASTS, Invitation, InvitationFailure, InvitationFilter,
-    InvitationId, InvitationKind, InvitationState, LETTERS_TO_ONE_IN_A_DAY, Letter, Made, Mail,
-    MailRoute, MemberChange, MembershipId, Named, NewInvitation, NewLink, NotSentWhy,
-    OPEN_INVITATIONS, Permission, Role, Sending, Thing, Through, Whose, day_and_time,
+    Actor, FailedLetter, GroupId, INVITATION_LASTS, Invitation, InvitationFailure,
+    InvitationFilter, InvitationId, InvitationKind, InvitationState, JobId,
+    LETTERS_TO_ONE_IN_A_DAY, Letter, Made, Mail, MailRoute, MemberChange, MembershipId, Named,
+    NewInvitation, NewLink, NotSentWhy, OPEN_INVITATIONS, Permission, Role, Sending, Thing,
+    Through, Whose, could_be_a_link, day_and_time,
 };
 use hallkeep_keys::{RandomToken, TokenKind, letter, own_letter};
 use serde::Serialize;
@@ -17,12 +18,11 @@ use uuid::Uuid;
 use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::{Fields, Read, each, flag, text, wrong};
-use crate::organization::PersonLowered;
 use crate::people::Person;
 use crate::plans::words::{named, quoted};
 use crate::problem::{Code, Fault, Problem};
-use crate::route::{Answer, Call, Parameter, Route, Takes, a_reference, page};
-use crate::shown::{ActorShown, List, Note, RoleShown, Short};
+use crate::route::{Answer, Call, Parameter, Route, Takes, a_reference, page, page_by_name};
+use crate::shown::{ActorShown, List, Note, RoleShown, Short, SortedList};
 use crate::{Storage, rules};
 
 /// What the names in its paths stand for.
@@ -41,7 +41,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             "list_invitations",
             "Lists the invitations, with what became of each and of its letter.",
             Permission::Read,
-            Shape::list_of::<InvitationShown>(),
+            Shape::sorted_list_of::<InvitationShown>(),
             list,
         )
         .more("One that was accepted, ended or has expired stays in the list for three weeks after its last day.")
@@ -115,15 +115,16 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
         .versioned()
         .tells_version(),
         Route::inside(
-            Method::DELETE,
-            "/people/{person}",
-            "end_membership",
-            "Ends a person's place in the organization.",
-            Permission::ManagePeople,
-            Shape::of::<PersonLowered>(),
-            end_membership,
+            Method::GET,
+            "/mail/failed-letters",
+            "list_failed_letters",
+            "Lists the letters that did not go out lately, the newest first: to whom, why, and whether each is tried again.",
+            Permission::Read,
+            Shape::list_of::<FailedLetterShown>(),
+            failed_letters,
         )
-        .more("They are signed out of its apps, lose their roles, groups and access, and the keys that they made stop working. The answer lists those keys. The last owner cannot leave. To have them back, invite them again: they begin with nothing but what that invitation gives."),
+        .more("These are the letters with invitations, also of those that were accepted or ended since. One that was sent in the end is not among them, and each goes with its invitation, three weeks after its last day. To send one again, send its invitation again. What becomes of a recovery or a code by mail is told to nobody here: it would show what somebody did to sign in. That a mail server took a letter does not say that it arrived.")
+        .lists(&[]),
     ]
 }
 
@@ -201,6 +202,33 @@ pub struct LetterShown {
     why: Option<String>,
 }
 
+impl LetterShown {
+    /// None when there is none.
+    fn of(sending: Sending) -> Option<Self> {
+        let (state, sent_at, why) = match sending {
+            Sending::ByHand => return None,
+            Sending::Waiting { why } => (LetterState::Waiting, None, why),
+            Sending::Sent(at) => (LetterState::Sent, Some(at), None),
+            Sending::NotSent { why } => (LetterState::NotSent, None, why),
+        };
+        Some(Self {
+            state,
+            sent_at,
+            why: why.map(said),
+        })
+    }
+}
+
+/// What went wrong with a letter, and what to do about it.
+fn said(why: NotSentWhy) -> String {
+    match why {
+            NotSentWhy::Said(said) => said,
+            NotSentWhy::Installation => "Something is wrong with the mail server of whoever runs Hallkeep. Tell them. Until it works, send the invitation again with \"hand_me_the_link\": true, and pass the link on.".to_owned(),
+            NotSentWhy::InstallationUnsure => "The mail server of whoever runs Hallkeep was given this letter and did not say whether it took it, so it may have arrived. Ask the person before you send it again, and tell whoever runs Hallkeep.".to_owned(),
+            NotSentWhy::InstallationRefused => "The mail server of whoever runs Hallkeep did not take this letter. Check the address. If it is right, tell them, or send the invitation again with \"hand_me_the_link\": true, and pass the link on.".to_owned(),
+    }
+}
+
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 #[schema(example = "sent")]
@@ -210,6 +238,58 @@ pub enum LetterState {
     Sent,
     /// It was given up.
     NotSent,
+}
+
+/// A letter that did not go out the last time that it was tried.
+#[derive(Serialize, ToSchema)]
+#[schema(as = FailedLetter)]
+pub struct FailedLetterShown {
+    #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
+    id: Uuid,
+    /// The invitation whose link it brings.
+    #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5f")]
+    invitation: Uuid,
+    #[schema(example = "robin@example.com")]
+    address: String,
+    /// Null when the invitation names nobody.
+    #[schema(required = true, example = "Robin Vega")]
+    name: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime, example = "2027-01-10T09:30:00Z")]
+    written_at: OffsetDateTime,
+    /// Whether it is tried again by itself.
+    #[schema(example = true)]
+    is_tried_again: bool,
+    /// When. Null when it is not, and when it waits for the mail server to answer at all, which is asked
+    /// again every quarter of an hour at least.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, required = true, format = DateTime, example = "2027-01-10T10:30:00Z")]
+    again_at: Option<OffsetDateTime>,
+    /// When it was given up. Null while it is tried again.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, required = true, format = DateTime, example = json!(null))]
+    given_up_at: Option<OffsetDateTime>,
+    /// What went wrong the last time, with what to do about it. What the organization's own mail server
+    /// answered is in its words.
+    #[schema(example = "The mail server answered 550: no such mailbox.")]
+    why: String,
+}
+
+impl From<FailedLetter> for FailedLetterShown {
+    fn from(letter: FailedLetter) -> Self {
+        let why = LetterShown::of(letter.sending).and_then(|letter| letter.why);
+        Self {
+            id: letter.id.as_uuid(),
+            invitation: letter.invitation.as_uuid(),
+            address: letter.address,
+            name: letter.name,
+            written_at: letter.written_at,
+            is_tried_again: letter.given_up_at.is_none(),
+            again_at: letter.again_at,
+            given_up_at: letter.given_up_at,
+            why: why.unwrap_or_default(),
+        }
+    }
 }
 
 /// An invitation that was just made.
@@ -231,6 +311,8 @@ pub struct InvitationMade {
 #[schema(example = json!({ "address": "robin@example.com", "name": "Robin Vega", "groups": ["staff"] }))]
 #[allow(dead_code, reason = "it describes what `invite` reads")]
 pub struct PersonToInvite {
+    /// Plain letters before the @. A domain in another alphabet is kept and shown as `xn--`, so that no
+    /// address looks like somebody else's. Look at the answer for the one that was taken.
     #[schema(max_length = 254)]
     address: String,
     /// What to call them until they say it themselves.
@@ -276,7 +358,7 @@ pub struct PersonToChange {
     #[schema(max_length = 200, nullable = false)]
     name: Option<String>,
     /// Apps are told it once the person has shown that it is theirs. Until then they are told the first
-    /// address that the person has shown, or none.
+    /// address that the person has shown, or none. A domain in another alphabet is kept and shown as `xn--`.
     #[schema(max_length = 254, nullable = false)]
     address: Option<String>,
 }
@@ -290,20 +372,7 @@ impl From<Invitation> for InvitationShown {
             InvitationState::Ended(at) => (InvitationStateShown::Ended, Some(at)),
             InvitationState::Expired => (InvitationStateShown::Expired, None),
         };
-        let why = |why| {
-            match why {
-            NotSentWhy::Said(said) => said,
-            NotSentWhy::Installation => "Something is wrong with the mail server of whoever runs Hallkeep. Tell them. Until it works, send the invitation again with \"hand_me_the_link\": true, and pass the link on.".to_owned(),
-            NotSentWhy::InstallationUnsure => "The mail server of whoever runs Hallkeep was given this letter and did not say whether it took it, so it may have arrived. Ask the person before you send it again, and tell whoever runs Hallkeep.".to_owned(),
-            NotSentWhy::InstallationRefused => "The mail server of whoever runs Hallkeep did not take this letter. Check the address. If it is right, tell them, or send the invitation again with \"hand_me_the_link\": true, and pass the link on.".to_owned(),
-        }
-        };
-        let (letter, sent_at, why) = match one.sending {
-            Sending::ByHand => (None, None, None),
-            Sending::Waiting { why: said } => (Some(LetterState::Waiting), None, said.map(why)),
-            Sending::Sent(at) => (Some(LetterState::Sent), Some(at), None),
-            Sending::NotSent { why: said } => (Some(LetterState::NotSent), None, said.map(why)),
-        };
+        let letter = LetterShown::of(one.sending);
         let suspended = "Whoever invited may not give this any more, so the link does not work. Send the invitation again, which makes it yours, or end it.";
         let is_suspended = one.state == InvitationState::Suspended;
         let groups = one.groups.into_iter();
@@ -318,11 +387,7 @@ impl From<Invitation> for InvitationShown {
             state,
             why: is_suspended.then(|| suspended.to_owned()),
             over_at,
-            letter: letter.map(|state| LetterShown {
-                state,
-                sent_at,
-                why,
-            }),
+            letter,
             made_by: one.made_by.into(),
             created_at: one.created_at,
             expires_at: one.expires_at,
@@ -332,7 +397,7 @@ impl From<Invitation> for InvitationShown {
 
 async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let mut query = std::mem::take(&mut call.query);
-    let page = page(&mut query, InvitationId::from_uuid);
+    let page = page_by_name(&mut query);
     let state = query.may("state", |value| {
         InvitationKind::from_name(text(value)?).map_or_else(
             || {
@@ -344,21 +409,22 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
             Ok,
         )
     });
-    let address = query.may("address", |value| {
-        let address = text(value)?;
-        if address.contains('\0') {
-            return wrong(
-                "This is not an address.",
-                "Give one such as robin@example.com.",
-            );
-        }
-        Ok(address.to_owned())
-    });
+    let address = query.may("address", rules::mail_address);
     query.done(Some(()))?;
     let filter = InvitationFilter { state, address };
-    let found = call.storage.invitations(&call.by, &filter, page, call.now);
+    let found = call.storage.invitations(&call.by, &filter, &page, call.now);
     let found = found.await.map_err(failed)?;
-    let shown = List::of(found, |one| one.id.as_uuid(), InvitationShown::from);
+    let shown = SortedList::of(found, InvitationShown::from);
+    Ok(Answer::of(&shown))
+}
+
+async fn failed_letters<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let mut query = std::mem::take(&mut call.query);
+    let page = page(&mut query, JobId::from_uuid);
+    query.done(Some(()))?;
+    let found = call.storage.failed_letters(&call.by, page, call.now).await;
+    let found = found.map_err(failed)?;
+    let shown = List::of(found, |one| one.id.as_uuid(), FailedLetterShown::from);
     Ok(Answer::of(&shown))
 }
 
@@ -485,30 +551,6 @@ async fn link<S: Storage>(
     })
 }
 
-/// Whether a mail program could make a link of something in it, which it does with whatever looks like an
-/// address: `https://...`, `robin@example.com` and also `example.com` alone. A telephone makes one of a
-/// number that it could call.
-fn could_be_a_link(text: &str) -> bool {
-    // Some programs take the others for a dot.
-    let mut parts = text.split(['.', '\u{2024}', '\u{3002}', '\u{ff0e}', '\u{ff61}']);
-    let mut before = parts.next().unwrap_or_default();
-    let has_name = parts.any(|part| {
-        let joined = before.ends_with(|last: char| !last.is_whitespace());
-        before = part;
-        joined
-            && part
-                .chars()
-                .take(2)
-                .filter(|one| one.is_alphabetic())
-                .count()
-                == 2
-    });
-    let numbers = text.split(|one: char| !one.is_numeric() && !" -().+/".contains(one));
-    let mut long = numbers.map(|part| part.chars().filter(|one| one.is_numeric()).count());
-    let has_number = long.any(|digits| digits >= 7);
-    has_name || has_number || text.contains("://") || text.contains('@')
-}
-
 fn write<S>(
     call: &Call<S>,
     to: &str,
@@ -576,7 +618,11 @@ fn made(
         Note::new(
             "begins_again",
             format!("{} belonged here with this address and has left. If they sign in as they did then, that place begins again, with nothing but what this invitation gives.", quoted(&left.name)),
-            "Tell them to sign in with the passkey that they had. If they make a new one, your apps take them for somebody new, and whoever runs Hallkeep has to say again whose the address is.",
+            if is_by_hand {
+                "If it is the same person, tell them to sign in as they did then. Otherwise your apps take them for somebody new, and whoever runs Hallkeep has to say again whose the address is."
+            } else {
+                "If it is the same person, tell them to sign in as they did then. Otherwise your apps take them for somebody new."
+            },
         )
     });
     InvitationMade {
@@ -659,11 +705,16 @@ async fn change_person<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem>
         .change_person(&call.by, id, call.version, &change);
     let person = person.await.map_err(failed)?;
     // Said of every address: whether it is known to be theirs is not the organization's to learn here.
+    let fix = if call.post.has_server() {
+        "They have a code sent to it on the page about how they sign in, at /ways-in."
+    } else {
+        "Whoever runs Hallkeep can say that it is with \"hallkeep vouch\", if they belong to no other organization. Anybody else has to accept an invitation to it first."
+    };
     let shown = change.address.map(|address| {
         Note::new(
             "address_to_be_shown",
             format!("Apps are told {} once they have shown that it is theirs, and see no address of them until then.", named(&address)),
-            "Whoever runs Hallkeep can say that it is with \"hallkeep vouch\", if they belong to no other organization. Anybody else has to accept an invitation to it first.",
+            fix,
         )
     });
     let version = person.version;
@@ -672,13 +723,6 @@ async fn change_person<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem>
         notes: shown.into_iter().collect(),
     };
     Ok(Answer::of(&changed).at_version(version))
-}
-
-async fn end_membership<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
-    let id = call.id("person", MembershipId::from_uuid, Thing::Person)?;
-    let ended = call.storage.end_membership(&call.by, id, call.now).await;
-    let (person, keys) = ended.map_err(failed)?;
-    Ok(Answer::of(&PersonLowered::of(person, keys)))
 }
 
 impl From<InvitationFailure> for Problem {
@@ -728,40 +772,6 @@ impl From<InvitationFailure> for Problem {
                     "Ask them to look where unwanted mail goes. To pass the link on yourself, use \"hand_me_the_link\": true.",
                 )
             },
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn what_a_mail_program_makes_a_link_of_is_known() {
-        for link in [
-            "https://evil.example.com",
-            "ftp://x",
-            "Pay at evil.example",
-            "evil.example/pay",
-            "Northwind (evil.example)",
-            "www.evil",
-            "robin@localhost",
-            "Call 1 800 555 0100",
-            "evil\u{3002}example",
-        ] {
-            assert!(could_be_a_link(link), "{link}");
-        }
-        for name in [
-            "Northwind Dental",
-            "Dr. Vega & Co.",
-            "J.R. Vega",
-            "No. 5",
-            "Open 9.30 to 17.00",
-            "\u{6771}\u{4eac}",
-            "...",
-            "",
-        ] {
-            assert!(!could_be_a_link(name), "{name}");
         }
     }
 }

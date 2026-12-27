@@ -178,8 +178,9 @@ impl<'a> Walk<'a> {
 type Share = for<'a, 'b> fn(&'a mut Walk<'b>) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
 
 /// What each ticket's part of the store can change.
-const SHARES: [Share; 8] = [
+const SHARES: [Share; 10] = [
     |walk| Box::pin(crate::manage::tests::every_change(walk)),
+    |walk| Box::pin(crate::means::every_change(walk)),
     |walk| Box::pin(crate::invitations::every_change(walk)),
     |walk| Box::pin(crate::mail::every_change(walk)),
     |walk| Box::pin(crate::organization::every_change(walk)),
@@ -187,6 +188,7 @@ const SHARES: [Share; 8] = [
     |walk| Box::pin(crate::plans::every_change(walk)),
     |walk| Box::pin(crate::approvals::every_change(walk)),
     |walk| Box::pin(crate::agent_sign_ins::every_change(walk)),
+    |walk| Box::pin(crate::asking::every_change(walk)),
 ];
 
 /// How things are when the changes are made.
@@ -228,7 +230,9 @@ async fn every_change(when: When) -> Vec<Done> {
 }
 
 /// Someone with a stolen key can fill the line, and does not stay in by it. So whatever takes
-/// something away goes through [`Store::take_away`], and nothing else does.
+/// something away goes through [`Store::take_away`], and nothing else does. But for joining: whoever is
+/// signed out by that does not belong there yet, so they cannot fill that line, and an invitation alone
+/// lets nobody go before the others.
 #[tokio::test]
 async fn what_takes_something_away_goes_past_a_full_line() {
     // Which these are is said by what each of them writes down.
@@ -252,7 +256,7 @@ async fn what_takes_something_away_goes_past_a_full_line() {
     let done = every_change(When::FullLine).await;
     assert_eq!(done.len(), known.len());
     for (change, known) in done.iter().zip(&known) {
-        let expected = if known.noted.took_away() {
+        let expected = if known.noted.took_away() && change.name != "join" {
             Ok(())
         } else {
             Err(Error::Busy)
@@ -448,4 +452,42 @@ async fn every_change_there_is_is_among_them() {
     made.sort_unstable();
     made.dedup();
     assert_eq!(made, there);
+}
+
+/// What a change finds first is an array, `WHERE id = ANY (ARRAY(SELECT ...))`. With `WHERE id IN (SELECT`
+/// Postgres can ask that again for each row, when it counted few of them last. That took 15 seconds, and
+/// where it finds only so many it changed more: each time it asks, those that it has are passed over.
+#[test]
+fn no_change_finds_its_rows_with_in() {
+    let finds = |code: &str| {
+        let is_name = |word: &&str| word.chars().all(|c| c.is_ascii_lowercase() || c == '_');
+        let mut parts = code.split(" IN (").peekable();
+        while let Some(before) = parts.next() {
+            let name = before.trim_end_matches(" NOT").rsplit(' ').next();
+            // What it is asked of stands on the next line, if it is a long one.
+            let asks = |next: &&str| next.is_empty() || next.starts_with("SELECT");
+            if parts.peek().is_some_and(asks) && name.is_some_and(|name| is_name(&name)) {
+                return true;
+            }
+        }
+        false
+    };
+    let text = "
+fn one() {
+    \"DELETE FROM jobs WHERE id IN (
+        SELECT\"
+}
+fn two() {
+    \"DELETE FROM jobs WHERE done_at < now() AND id NOT IN (SELECT id FROM kept)\"
+}
+fn three() {
+    \"WHERE id = ANY (ARRAY(SELECT id FROM jobs WHERE (id, a) IN (SELECT\"
+}
+";
+    assert_eq!(functions_with(text, finds), ["one", "two"]);
+    let there = in_all_files(&["changes.rs", "walls.rs", "tests.rs"], |file, text| {
+        let names = functions_with(text, finds).into_iter();
+        names.map(|name| format!("{file}::{name}")).collect()
+    });
+    assert_eq!(there, [""; 0]);
 }

@@ -10,11 +10,14 @@
 //! What this cannot see: a question in the scope of a person or an organization whose id a stranger
 //! made up (`as_person`, `in_organization`). Whoever writes one looks up first whether there is such an id.
 
+use std::net::{IpAddr, Ipv4Addr};
 use std::pin::Pin;
 
 use hallkeep_core::{
-    AgentCode, AgentSignIns, AgentTokenRefused, AgentTokens, AppId, Connections, FrontChecks,
-    Invitations, KeyStorage, RequestId, Sessions, SignIns, Tokens, Try, Waiting,
+    Accepted, AgentCode, AgentSignIns, AgentTokenRefused, AgentTokens, AppId, Attempt, CameFrom,
+    CodeFor, Connections, FrontChecks, Invitations, JobId, KeyStorage, MailedCode, MayTry, Means,
+    NewInstallation, NewJob, NewMeans, NewPasskey, NewPerson, PendingRequest, PersonId, RequestId,
+    Sessions, SignInRefusal, SignIns, StepId, Tokens, Tries, Try, Visitor, Waiting, Whose, Work,
 };
 use time::OffsetDateTime;
 use tokio::task::JoinSet;
@@ -39,8 +42,8 @@ struct Known {
 enum Held {
     /// All that ask at one moment are one question.
     Together(&'static [Ask]),
-    /// Only after a try that was counted, by whoever asks for it.
-    After(&'static [Try]),
+    /// Only after a try that was counted, by whoever asks for it. And what is asked then.
+    After(&'static [Try], &'static [Ask]),
     /// Only for someone who has shown who they are, or for the program itself.
     Not(&'static str),
 }
@@ -158,6 +161,178 @@ const AGENT_REFRESH: Ask = |store, _| {
     })
 };
 
+const KEEP_REQUEST: Ask = |store, _| {
+    Box::pin(async move {
+        let request = PendingRequest {
+            app: None,
+            continue_at: "/oauth/continue".to_owned(),
+            data: "{}".to_owned(),
+        };
+        let browser = made_up();
+        let visitor = Visitor {
+            browser,
+            also: &[],
+            from: SOMEWHERE,
+            person: None,
+        };
+        let now = OffsetDateTime::now_utc();
+        store.keep_request(visitor, &request, now).await.unwrap();
+    })
+};
+const KEEP_STEP: Ask = |store, _| {
+    Box::pin(async move {
+        let now = OffsetDateTime::now_utc();
+        store
+            .keep_step(made_up(), SOMEWHERE, "{}", now)
+            .await
+            .unwrap();
+    })
+};
+const TAKE_STEP: Ask = |store, _| {
+    Box::pin(async move {
+        let now = OffsetDateTime::now_utc();
+        assert_eq!(
+            store.take_step(StepId::new(), made_up(), now).await,
+            Ok(None)
+        );
+    })
+};
+const SETUP_LINK: Ask = |store, _| {
+    let now = OffsetDateTime::now_utc();
+    Box::pin(async move { assert_eq!(store.setup_link_works(made_up(), now).await, Ok(false)) })
+};
+const SET_UP: Ask = |store, _| {
+    Box::pin(async move {
+        let new = NewInstallation {
+            issuer: "https://login.example.com".to_owned(),
+            passkey_domain: "login.example.com".to_owned(),
+            organization: "Other".to_owned(),
+            person: PersonId::new(),
+            name: "Somebody".to_owned(),
+            address: "somebody@example.com".to_owned(),
+            passkey: passkey(),
+        };
+        let now = OffsetDateTime::now_utc();
+        assert_eq!(store.set_up(made_up(), &new, now).await, Ok(false));
+    })
+};
+const RECOVERING: Ask = |store, _| {
+    let now = OffsetDateTime::now_utc();
+    Box::pin(async move {
+        let found = store.recovering(made_up(), made_up(), now).await;
+        assert_eq!(found, Ok(None));
+    })
+};
+const NOBODYS: &str = "nobody@example.com";
+const PASSWORD: Ask = |store, _| {
+    Box::pin(async move {
+        let kept = store.password_of(NOBODYS).await.unwrap();
+        assert!(kept.person.is_none() && kept.hash.is_none());
+    })
+};
+const PERSON_AT: Ask =
+    |store, _| Box::pin(async move { assert_eq!(store.person_at(NOBODYS).await, Ok(None)) });
+const FIRST_STEP: Ask = |store, _| {
+    Box::pin(async move {
+        let (id, now) = (Uuid::now_v7(), OffsetDateTime::now_utc());
+        assert_eq!(store.first_step(id, made_up(), now).await, Ok(None));
+        assert_eq!(store.take_first_step(id, made_up(), now).await, Ok(false));
+    })
+};
+const KEEP_CODE: Ask = |store, _| {
+    Box::pin(async move {
+        let id = Uuid::now_v7();
+        let code = MailedCode {
+            id,
+            browser: made_up(),
+            address: NOBODYS.to_owned(),
+            purpose: CodeFor::SignIn,
+            person: None,
+            sealed: vec![1],
+        };
+        let job = job(Work::SendCode { code: id });
+        let now = OffsetDateTime::now_utc();
+        store.keep_code(&code, &job, None, now).await.unwrap();
+    })
+};
+const TRY_CODE: Ask = |store, _| {
+    Box::pin(async move {
+        let (id, now) = (Uuid::now_v7(), OffsetDateTime::now_utc());
+        let tried = store.try_code(id, made_up(), CodeFor::SignIn, now).await;
+        assert!(tried.unwrap().is_none());
+        assert_eq!(store.use_code(id, now).await, Ok(None));
+    })
+};
+const ASK_RECOVERY: Ask = |store, _| {
+    Box::pin(async move {
+        let job = job(Work::SendRecovery { started: None });
+        store.ask_recovery(&job, None).await.unwrap();
+    })
+};
+const REFUSED: Ask = |store, _| {
+    Box::pin(async move {
+        let why = SignInRefusal::PasskeyUnknown;
+        store.sign_in_refused(None, why, "abc").await.unwrap();
+    })
+};
+const JOIN: Ask = |store, _| {
+    Box::pin(async move {
+        let person = NewPerson {
+            id: PersonId::new(),
+            name: "Somebody".to_owned(),
+            means: NewMeans::Passkey(passkey()),
+        };
+        let now = OffsetDateTime::now_utc();
+        let joined = store.join_as_new(made_up(), &person, now).await;
+        assert_eq!(joined, Ok(Accepted::LinkOver));
+    })
+};
+const PASSKEY: Ask = |store, _| {
+    Box::pin(async move {
+        let (person, made_up) = (PersonId::new(), made_up());
+        let found = store.passkey(person, "login.example.com", &made_up).await;
+        assert_eq!(found, Ok(None));
+    })
+};
+const TRY: Ask = |store, known| {
+    Box::pin(async move {
+        for what in [Try::SignInBegun, Try::AppSecret] {
+            let attempt = Attempt {
+                what,
+                about: None,
+                from: SOMEWHERE,
+                at: Some((known.owner, known.app)),
+                session: Some(made_up()),
+            };
+            let now = OffsetDateTime::now_utc();
+            assert_eq!(store.may_try(attempt, now).await, Ok(MayTry::Now));
+            store.it_worked(attempt).await;
+        }
+    })
+};
+
+const SOMEWHERE: Option<CameFrom> = Some(CameFrom(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1))));
+
+fn job(work: Work) -> NewJob {
+    let id = JobId::new();
+    NewJob {
+        id,
+        whose: Whose::Nobody,
+        app: None,
+        key: id.to_string(),
+        work,
+        sealed: None,
+    }
+}
+
+fn passkey() -> NewPasskey {
+    NewPasskey {
+        credential_id: made_up().to_vec(),
+        credential: "{}".to_owned(),
+        name: "First passkey".to_owned(),
+    }
+}
+
 const HELD: &[(&str, Held)] = &[
     (
         "agent_sign_ins::found_by_agents",
@@ -176,7 +351,7 @@ const HELD: &[(&str, Held)] = &[
     ("tokens::refresh", Together(&[REFRESH])),
     ("tokens::refresh_rows", Together(&[REFRESH_TOKEN, REFRESH])),
     (
-        "explain::works",
+        "explain::last_came",
         Not("someone who may ask why, about an app of their organization, in turn"),
     ),
     ("tokens::forget_salts", Not("the program itself")),
@@ -186,6 +361,8 @@ const HELD: &[(&str, Held)] = &[
         Not("someone whose passkey was good"),
     ),
     ("jobs::take_jobs", Not("the program itself")),
+    ("jobs::take_letters", Not("the program itself")),
+    ("jobs::letters_done", Not("the program itself")),
     ("jobs::told_now", Not("the program itself")),
     ("jobs::job_done", Not("the program itself")),
     ("jobs::job_failed", Not("the program itself")),
@@ -211,37 +388,95 @@ const HELD: &[(&str, Held)] = &[
     ("front_check::keep_host", Not("the machine itself")),
     ("front_check::free_host", Not("the machine itself")),
     ("invitations::find_invitations", Together(&[INVITATION])),
-    ("invitations::join_as_new", After(&[Try::Link])),
+    ("invitations::holder", Together(&[INVITATION])),
+    ("invitations::join_as_new", After(&[Try::Link], &[JOIN])),
+    (
+        "invitations::let_go",
+        Not("someone who joins by a link that works"),
+    ),
+    (
+        "invitations::take_back",
+        Not("someone who joins by a link that works, and the machine itself"),
+    ),
     ("mail::mail_server_of", Not("the program itself")),
     ("people::create_organization", Not("the machine itself")),
     ("people::vouch", Not("the machine itself")),
     ("people::record_of", Not("the machine itself")),
     ("people::take_back_address", Not("the machine itself")),
     ("waiting::requests", Together(&[REQUEST])),
-    ("waiting::keep_request", After(&[Try::SignInBegun])),
+    (
+        "waiting::keep_request",
+        After(&[Try::SignInBegun], &[KEEP_REQUEST]),
+    ),
     (
         "waiting::take_request",
         Not("someone who is signed in and may read what is here"),
     ),
-    ("waiting::keep_step", After(&[Try::PasskeyAsked, Try::Link])),
+    (
+        "waiting::keep_step",
+        After(&[Try::PasskeyAsked, Try::Link], &[KEEP_STEP]),
+    ),
     (
         "waiting::take_step",
-        After(&[Try::PasskeyAnswered, Try::Link]),
+        After(&[Try::PasskeyAnswered, Try::Link], &[TAKE_STEP]),
     ),
     ("signin::installation", Together(&[INSTALLATION])),
     ("signin::is_set_up", Together(&[IS_SET_UP])),
-    ("signin::setup_link_works", After(&[Try::Link])),
-    ("signin::set_up", After(&[Try::Link])),
-    ("signin::recovering", After(&[Try::Link])),
-    ("signin::sign_in_refused", After(&[Try::PasskeyAnswered])),
+    (
+        "signin::setup_link_works",
+        After(&[Try::Link], &[SETUP_LINK]),
+    ),
+    ("signin::set_up", After(&[Try::Link], &[SET_UP])),
+    (
+        "signin::sign_in_refused",
+        After(
+            &[Try::PasskeyAnswered, Try::Password, Try::SecondStep],
+            &[REFUSED, PASSKEY],
+        ),
+    ),
+    ("means::password_of", After(&[Try::Password], &[PASSWORD])),
+    ("means::person_at", After(&[Try::EmailCode], &[PERSON_AT])),
+    (
+        "means::keep_first_step",
+        Not("someone whose password or code by mail was right"),
+    ),
+    (
+        "means::first_step",
+        After(&[Try::SecondStep], &[FIRST_STEP]),
+    ),
+    (
+        "means::take_first_step",
+        After(&[Try::SecondStep], &[FIRST_STEP]),
+    ),
+    (
+        "means::keep_code",
+        After(&[Try::EmailCodeSent], &[KEEP_CODE]),
+    ),
+    ("means::try_code", After(&[Try::EmailCode], &[TRY_CODE])),
+    ("means::use_code", After(&[Try::EmailCode], &[TRY_CODE])),
+    (
+        "means::ask_recovery",
+        After(&[Try::RecoveryAsked], &[ASK_RECOVERY]),
+    ),
+    ("means::recovering", After(&[Try::Link], &[RECOVERING])),
+    ("means::code_to_send", Not("the program itself")),
+    ("means::to_recover", Not("the program itself")),
+    (
+        "means::stop_recovery",
+        Not("someone who may start one, in turn"),
+    ),
+    ("means::add_link_to_send", Not("the program itself")),
+    ("means::add_no_link", Not("the program itself")),
     ("signin::add_setup_link", Not("the machine itself")),
     ("signin::add_recovery_link", Not("the machine itself")),
-    ("signin::remove_expired", Not("the program itself")),
+    ("signin::remove_all", Not("the program itself")),
     ("signin::remove_kept_hosts", Not("the program itself")),
     ("audit::remove_old_entries", Not("the program itself")),
+    ("audit::read_logs_further", Not("the program itself")),
+    ("audit::read_told_before", Not("the program itself")),
     (
         "tries::count_together",
-        Not("the counting: what comes at once is one"),
+        Not("the counting: what comes at once is one. How much it reads: `TRY`"),
     ),
     (
         "tries::count",
@@ -315,23 +550,27 @@ fn every_question_that_a_stranger_can_ask_is_among_them() {
     assert_eq!(said, there);
 }
 
+async fn known(fixture: &Fixture) -> Known {
+    let host = "SELECT host FROM front_checks WHERE app_id = ";
+    let host = format!("{host}'{}'", fixture.a.app);
+    Known {
+        app: fixture.a.app,
+        owner: fixture.a.organization,
+        host: fixture.database.value(host).await,
+    }
+}
+
 /// What strangers ask at one moment is a few questions, and not one for each of them.
 #[tokio::test]
 async fn what_strangers_ask_at_once_is_asked_together() {
     const AT_ONCE: u32 = 200;
     let fixture = Fixture::create().await;
-    let host = "SELECT host FROM front_checks WHERE app_id = ";
-    let host = format!("{host}'{}'", fixture.a.app);
-    let known = Known {
-        app: fixture.a.app,
-        owner: fixture.a.organization,
-        host: fixture.database.value(host).await,
-    };
+    let known = known(&fixture).await;
     for (name, held) in HELD {
         let asks = match held {
             Together(asks) => asks,
             // Each of these holds, once a network has used it up.
-            After(tries) => {
+            After(tries, _) => {
                 assert!(
                     tries
                         .iter()
@@ -355,6 +594,45 @@ async fn what_strangers_ask_at_once_is_asked_together() {
             assert!(asked < AT_ONCE / 2, "{name}: {asked} for {AT_ONCE}");
             // Otherwise this counts nothing.
             assert!(asked > 0, "{name}");
+        }
+    }
+}
+
+/// Postgres chooses how it finds something by how many rows it counted last, which can be long over:
+/// none on the first day, and thousands on the next. A loop in a loop seems as good as any other way
+/// then. It once read a table again for each row in it, and nobody could sign in meanwhile.
+///
+/// So whatever was counted, each question reads no more than a few times what is there. That is counted
+/// here too, since time says more of the machine. What is found in one table to be changed there is an
+/// array for this, `= ANY (ARRAY(SELECT ...))`, and no `IN`.
+#[tokio::test]
+async fn what_strangers_ask_reads_no_table_again_and_again() {
+    const MANY: u32 = 3_000;
+    let mut fixture = Fixture::create().await;
+    let known = known(&fixture).await;
+    let asks = HELD.iter().flat_map(|(name, held)| match held {
+        Together(asks) | After(_, asks) => asks.iter().map(|ask| (*name, *ask)).collect(),
+        Not(_) => Vec::new(),
+    });
+    let asks: Vec<_> = asks.chain([("tries::may_try", TRY)]).collect();
+    // Rows, and pages of the tables and of the indexes. The first when there are few by now.
+    let counted = [(200_000, 10_000, 2_000), (0, 0, 2), (0, 500, 200)];
+    for (rows, pages, of_indexes) in counted {
+        if rows == 0 && pages == 0 {
+            fixture.fill_all(MANY).await;
+        }
+        fixture.count_as(rows, pages, of_indexes).await;
+        // What it reads to open the store again and to count.
+        let before = fixture.all_read().await;
+        let beside = fixture.all_read().await - before;
+        for (name, ask) in &asks {
+            let before = fixture.all_read().await;
+            ask(fixture.store.clone(), known.clone()).await;
+            let read = fixture.all_read().await - before - beside;
+            assert!(
+                read < 10 * MANY as usize,
+                "{name} reads {read}, where Postgres counted {rows} rows on {pages} pages"
+            );
         }
     }
 }

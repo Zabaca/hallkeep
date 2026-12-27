@@ -184,6 +184,18 @@ async fn an_app_is_added_and_opened_to_a_group_with_the_command_alone() {
     }
     let newest = agent.types("audit --limit 1").good();
     assert!(newest.contains("access to the app Grafana") && newest.contains("--limit"));
+    // Who let the group into the app, of all that names either.
+    let id = |said: &Value| said["id"].as_str().unwrap().to_owned();
+    let app = id(&agent.types("app show grafana-prod --json").json());
+    let staff = id(&agent.types("group show staff --json").json());
+    let both = agent
+        .types(&format!("audit --about {app} --about {staff}"))
+        .good();
+    let line = "deploy-agent gave the group Staff access to the app Grafana.";
+    assert!(
+        both.contains(line) && both.trim().lines().count() == 1,
+        "{both}"
+    );
 
     let said = agent
         .types("access remove --app grafana-prod --group staff")
@@ -1209,6 +1221,79 @@ async fn an_app_is_opened_to_another_organization_with_the_command_alone() {
     has(&said, "It can be offered from ");
 }
 
+/// Ticket 25b.
+#[tokio::test]
+async fn whoever_asked_for_access_is_answered_with_the_command() {
+    let server = Server::start().await;
+    server.set_up().await;
+    let owner = Someone::with(&server.base, &owner_key(&server).await);
+    let said = owner.types("access-request list").good();
+    assert!(said.contains("Nobody waits for access."), "{said}");
+    for name in ["wiki", "notes"] {
+        let add =
+            format!("app add {name} --title {name} --redirect https://{name}.example.com/callback");
+        owner.types(&add).good();
+    }
+    owner.types("group add staff").good();
+    let sam = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e";
+    for sql in [
+        format!("INSERT INTO people (id, name) VALUES ('{sam}', 'Sam Whitlock')"),
+        format!(
+            "INSERT INTO memberships (id, organization_id, person_id, name, address)
+            SELECT '{sam}', id, '{sam}', 'Sam Whitlock', 'sam@example.com' FROM organizations"
+        ),
+        format!(
+            "INSERT INTO access_requests (id, organization_id, app_id, membership_id, person_id, why,
+                created_at, expires_at)
+            SELECT uuidv7(), organization_id, id, '{sam}', '{sam}', 'For the ' || name, now(),
+                now() + interval '30 days' FROM apps"
+        ),
+    ] {
+        server.database.run(sql).await;
+    }
+    let list = owner
+        .types("access-request list --person sam@example.com")
+        .good();
+    assert!(
+        list.contains("For the wiki") && list.contains("For the notes"),
+        "{list}"
+    );
+    let id = async |app: &str| {
+        let sql = format!(
+            "SELECT r.id FROM access_requests r JOIN apps p ON p.id = r.app_id WHERE p.name = '{app}'"
+        );
+        server.database.value(sql).await
+    };
+    let (wiki, notes) = (id("wiki").await, id("notes").await);
+    let list = owner.types("access-request list --app wiki").good();
+    assert!(list.contains(&wiki) && !list.contains(&notes), "{list}");
+    let accept = format!("access-request accept {wiki}");
+    owner
+        .types(&format!("{accept} --group staff"))
+        .bad(5, "not_in_group");
+    owner
+        .types("group add-member staff --person sam@example.com")
+        .good();
+    let said = owner.types(&format!("{accept} --group staff")).good();
+    assert!(
+        said.contains("Everyone in staff can open wiki now."),
+        "{said}"
+    );
+    let said = owner.types(&accept).bad(5, "access_request_not_found");
+    assert!(said.contains("hallkeep access-request list"), "{said}");
+    let decline = format!("access-request decline {notes}");
+    let said = owner
+        .types_words(&["access-request", "decline", &notes, "--reason", "a\nb"])
+        .bad(7, "request_wrong");
+    assert!(said.contains("one line"), "{said}");
+    let said = owner.types(&decline).good();
+    assert!(
+        said.contains("Sam Whitlock is told that the answer for notes is no"),
+        "{said}"
+    );
+    owner.types(&decline).bad(5, "access_request_not_found");
+}
+
 /// Whoever takes a role is told which keys rest on it, and the key says why it is refused.
 #[tokio::test]
 async fn a_key_follows_its_maker_and_the_command_says_so() {
@@ -1348,11 +1433,44 @@ async fn somebody_is_invited_and_let_go_with_the_command() {
     owner
         .types("person change samira@example.com")
         .bad(2, "nothing_to_change");
-    owner
-        .types("person end robin@example.com")
-        .bad(6, "last_owner");
-    let said = owner.types("person end samira@example.com").good();
-    assert!(said.contains("has left the organization"));
+    for sure in ["", " --yes"] {
+        owner
+            .types(&format!("person end robin@example.com{sure}"))
+            .bad(6, "last_owner");
+    }
+    let said = owner
+        .types("person departure samira@example.com")
+        .bad(5, "departure_not_found");
+    assert!(
+        said.contains(" --before\"") && !said.contains("GET"),
+        "{said}"
+    );
+    // First it says what would end, and does nothing.
+    let said = owner
+        .types("person end samira@example.com")
+        .bad(2, "not_sure");
+    assert!(
+        said.contains("This is what ends when Samira (samira@example.com) leaves."),
+        "{said}"
+    );
+    assert!(
+        said.lines()
+            .any(|line| line.contains("Nothing was changed. [not_sure]")),
+        "{said}"
+    );
+    assert!(!said.contains('\u{fffd}'), "{said}");
+    let would = owner
+        .types("person departure samira@example.com --before --json")
+        .json();
+    assert_eq!(would["at"], Value::Null);
+    let said = owner.types("person end samira@example.com --yes").good();
+    assert!(
+        said.contains("Samira (samira@example.com) left the organization at"),
+        "{said}"
+    );
+    assert!(said.contains("They had the groups staff."), "{said}");
+    let again = owner.types("person departure samira@example.com").good();
+    assert_eq!(again, said);
 
     owner.types("person invite kim@example.com").good();
     owner.types("invitation end kim@example.com").good();

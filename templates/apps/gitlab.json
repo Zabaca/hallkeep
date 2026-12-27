@@ -1,0 +1,113 @@
+{
+  "$schema": "../schema.json",
+  "name": "gitlab",
+  "title": "GitLab Self-Managed",
+  "plan": { "single_sign_on": "free", "from": ["oidc", "saml"] },
+  "blanks": [
+    {
+      "name": "app_url",
+      "title": "GitLab's address",
+      "find": "What external_url says in /etc/gitlab/gitlab.rb, without a slash at the end.",
+      "example": "https://gitlab.example.com"
+    }
+  ],
+  "connections": [
+    {
+      "type": "oidc",
+      "hallkeep": "ready",
+      "pkce": "setting",
+      "add": {
+        "redirect_addresses": ["{app_url}/users/auth/openid_connect/callback"],
+        "public": false,
+        "pkce_required": true
+      },
+      "where": { "text": "An entry of gitlab_rails['omniauth_providers'] in /etc/gitlab/gitlab.rb (config/gitlab.yml when built from source), then reconfigure GitLab. The settings that begin with omniauth_ stand outside the entry, as gitlab_rails['omniauth_...']." },
+      "settings": [
+        { "field": "name", "value": "openid_connect", "note": "Do not change it: it stands in the redirect address." },
+        { "field": "label", "value": "Hallkeep", "optional": true },
+        { "field": "args.name", "value": "openid_connect" },
+        { "field": "args.scope", "value": "[\"openid\",\"profile\",\"email\"]" },
+        { "field": "args.response_type", "value": "code" },
+        { "field": "args.issuer", "value": "{issuer}" },
+        { "field": "args.discovery", "value": "true" },
+        { "field": "args.client_auth_method", "value": "basic", "optional": true, "note": "basic is what it is without it." },
+        { "field": "args.uid_field", "value": "sub", "optional": true, "note": "sub is what it is without it." },
+        { "field": "args.pkce", "value": "true" },
+        { "field": "args.client_options.identifier", "value": "{client_id}" },
+        { "field": "args.client_options.secret", "value": "{client_secret}" },
+        { "field": "args.client_options.redirect_uri", "value": "{app_url}/users/auth/openid_connect/callback" },
+        { "field": "omniauth_allow_single_sign_on", "value": "['openid_connect']", "optional": true, "note": "Makes accounts at the first sign-in. Without it each one has to exist and be connected by its owner." },
+        { "field": "omniauth_block_auto_created_users", "value": "false", "optional": true, "note": "Otherwise an admin has to approve each new account. Who may sign in is then decided in Hallkeep alone." },
+        { "field": "omniauth_auto_link_user", "value": "['openid_connect']", "optional": true, "note": "Joins somebody to the account with the same address, without asking them. Whoever gets the address of somebody who left gets that account. Without it, GitLab 19.4 and later asks them to sign in to the old account once and join it themselves, which GitLab's page calls more secure." }
+      ],
+      "scopes": ["openid", "profile", "email"],
+      "reads": [
+        { "claim": "sub", "for": "Who the account belongs to.", "required": true },
+        { "claim": "email", "for": "Making and finding the account.", "required": true },
+        { "claim": "name", "for": "The person's name.", "required": false },
+        { "claim": "groups", "for": "On Premium and Ultimate: who may sign in, and who is external, an admin or an auditor.", "required": false }
+      ],
+      "roles": "On Premium and Ultimate, client_options.gitlab has groups_attribute, required_groups and admin groups. It adds nobody to a GitLab group.",
+      "from": ["oidc", "omniauth"]
+    },
+    {
+      "type": "saml",
+      "hallkeep": "not_yet",
+      "why": "Hallkeep does not sign in by SAML yet. GitLab can be connected by OpenID Connect today, but SCIM wants SAML.",
+      "app": {
+        "acs_address": "{app_url}/users/auth/saml/callback",
+        "entity_id": "{app_url}"
+      },
+      "name_id": { "format": "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent", "value": "An identifier of the person that never changes." },
+      "attributes": [
+        { "name": "email", "value": "email", "required": true },
+        { "name": "name", "value": "name", "required": false },
+        { "name": "first_name", "value": "first_name", "required": false },
+        { "name": "last_name", "value": "last_name", "required": false }
+      ],
+      "where": { "text": "A provider named saml in gitlab_rails['omniauth_providers'], in /etc/gitlab/gitlab.rb." },
+      "settings": [
+        { "field": "assertion_consumer_service_url", "value": "{app_url}/users/auth/saml/callback" },
+        { "field": "idp_cert_fingerprint", "value": "The SHA256 fingerprint of {saml_certificate}." },
+        { "field": "idp_sso_target_url", "value": "{saml_sso_address}" },
+        { "field": "issuer", "value": "{app_url}", "note": "What GitLab calls itself. Any unique name will do; it is the audience." },
+        { "field": "name_identifier_format", "value": "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent" }
+      ],
+      "from": ["saml"]
+    }
+  ],
+  "provisioning": {
+    "scim": "yes",
+    "needs": "Premium or Ultimate, with SAML set up",
+    "habits": [
+      "Somebody who is removed or turned off is blocked in GitLab, not deleted.",
+      "externalId has to match what SAML sends as the NameID.",
+      "Removing somebody by SCIM leaves their SAML identity linked."
+    ],
+    "from": ["scim"]
+  },
+  "notes": [
+    {
+      "text": "If Hallkeep is down, GitLab's own accounts, root among them, still sign in with their password. Leave password sign-in on.",
+      "from": ["tried"]
+    },
+    {
+      "text": "A certificate of an authority of your own goes into /etc/gitlab/trusted-certs/. GitLab rewrites that folder, so copy the file there; a file mounted read-only stops GitLab from starting.",
+      "from": ["tried"]
+    },
+    {
+      "text": "Hallkeep tells an app an address only when it is shown to be the person's, by a letter or a code that was sent there, or by the command hallkeep vouch.",
+      "from": ["claims"]
+    }
+  ],
+  "unknown": [],
+  "sources": [
+    { "id": "oidc", "url": "https://docs.gitlab.com/administration/auth/oidc/", "read": "2026-12-27" },
+    { "id": "omniauth", "url": "https://docs.gitlab.com/integration/omniauth/", "read": "2026-12-27" },
+    { "id": "saml", "url": "https://docs.gitlab.com/integration/saml/", "read": "2026-12-27" },
+    { "id": "scim", "url": "https://docs.gitlab.com/administration/settings/scim_setup/", "read": "2026-12-27" },
+    { "id": "claims", "url": "https://github.com/Zabaca/hallkeep/blob/main/crates/oidc/src/claims.rs", "read": "2026-12-27" },
+    { "id": "tried", "url": "https://github.com/Zabaca/hallkeep/blob/main/tests/browser/apps/gitlab.spec.ts", "read": "2026-12-27" }
+  ],
+  "checked": { "kind": "tried", "date": "2026-12-27", "version": "19.7.0" }
+}

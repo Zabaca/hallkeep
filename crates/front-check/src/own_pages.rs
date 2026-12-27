@@ -199,6 +199,15 @@ impl<S: Storage, P: Pages> App<S, P> {
         if !made.map_err(Refusal::stored::<S>)? {
             return over();
         }
+        if !code.is_app_known_to_work {
+            // The first person, ever or after the app failed. Nobody waits for it, and where it fails the next sign-in does it.
+            let (storage, app, owner) = (self.storage.clone(), guarded.app, guarded.owner);
+            tokio::spawn(async move {
+                if let Err(error) = storage.app_worked(app, owner, now).await {
+                    tracing::warn!(code = "app_worked_not_noted", %app, %error, "That somebody got into this app could not be written down. The next sign-in to it tries again.");
+                }
+            });
+        }
         let to = if can_go_back_to(to) { to } else { "/" };
         let set = [cookies.clear_for(KIND, id), cookies.set(KIND, &token)];
         redirect(&format!("{}{to}", origin_of(&guarded.host)), &set)

@@ -20,10 +20,12 @@ mod access;
 mod agent_sign_ins;
 mod approvals;
 mod apps;
+mod asking;
 mod audit;
 #[cfg(test)]
 mod changes;
 mod codes;
+mod departures;
 mod error;
 mod explain;
 mod front_check;
@@ -52,6 +54,7 @@ mod strangers;
 pub mod testing;
 mod together;
 mod tokens;
+mod touches;
 mod tries;
 mod turns;
 mod waiting;
@@ -59,6 +62,7 @@ mod waiting;
 mod walls;
 
 pub use error::{Error, Result, Taken};
+pub use organization::LockedOut;
 pub use people::{Holder, NewOrganization, Vouched};
 pub use scope::{AsPerson, InOrganization, Joining, System, Tx};
 pub use setup::{FEWEST_CONNECTIONS, SetupError, USUAL_CONNECTIONS, migrate};
@@ -104,6 +108,8 @@ pub struct Store {
     asked_by: Option<AppId>,
     /// A person's yes to the one change that this copy of it is for.
     yes: Option<Arc<Yes>>,
+    /// Whether Hallkeep has a mail server. Without one a code by mail lets nobody in.
+    sends_mail: bool,
     /// The turn that a request has among those of people, if it keeps it: see
     /// [`Connections::in_one_turn`](hallkeep_core::Connections::in_one_turn).
     kept: Option<turns::Kept>,
@@ -180,6 +186,14 @@ impl Store {
     pub fn with_patience(&self, patience: Duration) -> Self {
         Self {
             patience,
+            ..self.clone()
+        }
+    }
+
+    /// The same, for a Hallkeep that has a mail server or has none. Until it is said there is none.
+    pub fn with_mail(&self, sends_mail: bool) -> Self {
+        Self {
+            sends_mail,
             ..self.clone()
         }
     }

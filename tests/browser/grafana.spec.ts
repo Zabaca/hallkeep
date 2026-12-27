@@ -6,6 +6,8 @@ import { chmodSync, existsSync, readFileSync, statSync } from "node:fs";
 import { connect } from "node:net";
 import { type Browser, expect, type Page, test } from "@playwright/test";
 import { Device, linkIn, setUpAt } from "./device.ts";
+import { compose as composeIn } from "./network.ts";
+import { Mailbox } from "./post.ts";
 
 const checkout = process.env.CHECKOUT ?? "";
 const example = `${checkout}/examples/grafana`;
@@ -17,9 +19,9 @@ function run(cwd: string, program: string, words: string[], input?: string | Buf
 }
 
 /** In the folder of the whole project. */
-const compose = (...words: string[]) => run(checkout, "docker", ["compose", ...words]);
+const compose = (...words: string[]) => composeIn(checkout, words);
 /** In the folder of the example. */
-const composeThere = (...words: string[]) => run(example, "docker", ["compose", ...words]);
+const composeThere = (...words: string[]) => composeIn(example, words);
 const container = () => compose("ps", "--quiet", "hallkeep").trim();
 const inspect = (what: string) => run(checkout, "docker", ["inspect", "-f", what, container()]);
 
@@ -298,4 +300,83 @@ test("Hallkeep ends by itself while a request is still being sent", async () => 
   const code = run(checkout, "docker", ["inspect", "-f", "{{.State.ExitCode}}", stopped]);
   expect(code).toBe("0\n");
   socket.destroy();
+});
+
+/** Where a container reaches a program on this machine. Docker on Linux has the machine at the gateway
+ * of each network, and in a virtual machine it has a name for it. */
+function thisMachine(): { host: string; listen: string } {
+  if (process.platform !== "linux") return { host: "host.docker.internal", listen: "127.0.0.1" };
+  const network = `${process.env.COMPOSE_PROJECT_NAME}_default`;
+  const gateway = "{{range .IPAM.Config}}{{.Gateway}} {{end}}";
+  const found = run(checkout, "docker", ["network", "inspect", "-f", gateway, network]);
+  const host = found.trim().split(" ")[0] ?? "";
+  return { host, listen: host };
+}
+
+test("Grafana gets the address that its organization shows, once a code has shown whose it is", async ({
+  browser,
+}) => {
+  test.setTimeout(10 * 60_000);
+  const { host, listen } = thisMachine();
+  const mailbox = await Mailbox.open(listen);
+  process.env.HALLKEEP_MAIL_HOST = host;
+  process.env.HALLKEEP_MAIL_PORT = `${mailbox.port}`;
+  process.env.HALLKEEP_MAIL_SECURITY = "none";
+  process.env.HALLKEEP_MAIL_SENDER = "login@example.com";
+  compose("up", "--detach", "--wait", "hallkeep");
+  const made = compose(..."exec -T hallkeep hallkeep key create --owner --json".split(" "));
+  const hallkeepRun = (line: string) => command(JSON.parse(made).secret, ...line.split(" "));
+  // An agent is handed no link of an invitation until a person says yes, which is not what this is about.
+  const alone = "UPDATE hallkeep.organizations SET agents_need_approval = false";
+  compose(..."exec -T postgres psql --username=hallkeep --quiet -c".split(" "), alone);
+
+  // Kim owns another organization, and has a passkey from there.
+  await aPerson(browser);
+  await page.goto(linkIn(hallkeepRun("organization create Southwind --owner kim@example.com")));
+  await page.getByLabel("Your name").fill("Kim Lund");
+  await page.getByRole("button", { name: "Make your passkey" }).click();
+  await page.waitForURL("**/console/southwind");
+
+  const work = "kim.lund@example.com";
+  await page.goto(linkIn(hallkeepRun(`person invite ${work} --hand-me-the-link`)));
+  await page.getByRole("button", { name: "Join as Kim Lund" }).click();
+  await page.waitForURL("**/console**");
+  await page.goto(`${hallkeep}/ways-in`);
+  const shown = page.getByRole("listitem").filter({ hasText: work });
+  await shown.getByRole("button", { name: "Send a code to it" }).click();
+  await page.getByLabel("The six digits").fill(await mailbox.digits(work));
+  await page.getByRole("button", { name: "This address is mine" }).click();
+  await expect(shown).toContainText("Yours.");
+  hallkeepRun(`access grant --app grafana --person ${work}`);
+  await signInToGrafana();
+  await expect(page).toHaveURL((url) => url.origin === grafana && url.pathname !== "/login");
+  const user = await (await page.request.get(`${grafana}/api/user`)).json();
+  expect(user).toMatchObject({ email: work, name: "Kim Lund" });
+
+  // Kim leaves, and the address goes over to somebody new, whom Grafana takes for a second Kim until an
+  // admin of Grafana has removed the first, as README.md there says.
+  const psql = "exec -T postgres psql --username=hallkeep --quiet -c".split(" ");
+  compose(...psql, "UPDATE hallkeep.memberships SET ended_at = now() WHERE name = 'Kim Lund'");
+  const comes = async (address: string, name: string, more: string) => {
+    hallkeepRun(`person invite ${address}${more}`);
+    await aPerson(browser);
+    await page.goto(`${await mailbox.invitation(address)}?new`);
+    await page.getByLabel("Your name").fill(name);
+    await page.getByRole("button", { name: "Make your passkey" }).click();
+    await page.waitForURL("**/apps");
+    await signInToGrafana();
+  };
+  await comes("sam@example.com", "Sam Ito", " --group grafana-admins");
+  const signedIn = (url: URL) => url.origin === grafana && url.pathname !== "/login";
+  await expect(page).toHaveURL(signedIn);
+  const admin = page;
+  await comes(work, "Lee Park", "");
+  hallkeepRun(`access grant --app grafana --person ${work}`);
+  await signInToGrafana();
+  await expect(page.getByText("User sync failed")).toBeVisible();
+  const removed = await admin.request.delete(`${grafana}/api/org/users/${user.id}`);
+  expect(removed.ok(), await removed.text()).toBe(true);
+  await signInToGrafana();
+  await expect(page).toHaveURL(signedIn);
+  mailbox.close();
 });

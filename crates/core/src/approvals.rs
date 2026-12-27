@@ -221,6 +221,9 @@ impl Event {
             | Self::SecondStepSet
             | Self::SecondStepRemoved
             | Self::RecoveryCodesMade
+            | Self::RecoveryCodesRemoved { .. }
+            | Self::SignedOutElsewhere
+            | Self::RecoveryStopped { .. }
             | Self::Recovered
             | Self::InvitationEnded { .. }
             | Self::InvitationAccepted { .. }
@@ -228,12 +231,16 @@ impl Event {
             | Self::AddressTakenBack { .. }
             | Self::HostFreed { .. }
             | Self::AddressVouched { .. }
+            | Self::AddressGivenUp { .. }
             | Self::GroupChanged { .. }
             | Self::AppRoleAdded { .. }
             | Self::AppRoleChanged { .. }
             | Self::AppRoleRemoved { .. }
             | Self::AppClosedTo { .. }
             | Self::PlanApplied { .. }
+            // Whoever asks is a person, and a no leaves everything as it is.
+            | Self::AccessAsked { .. }
+            | Self::AccessDeclined { .. }
             | Self::ApprovalAsked { .. }
             | Self::ApprovalAnswered { .. }
             | Self::AgentEnded { .. } => None,
@@ -300,6 +307,9 @@ impl Event {
             | Self::AddressTakenBack { member }
             | Self::InvitationAccepted { member, .. }
             | Self::RecoveryStarted { member }
+            | Self::RecoveryStopped { member }
+            | Self::AccessAsked { member, .. }
+            | Self::AccessDeclined { member, .. }
             | Self::RecoveryLinkMade { owner: member } => names.push(person(member)),
             Self::GroupAdded { group: one }
             | Self::GroupChanged { group: one, .. }
@@ -353,6 +363,17 @@ impl Event {
         if owner { Role::Owner } else { Role::Admin }
     }
 
+    /// Whom it changes, when that takes a role that reaches theirs.
+    pub fn changes_person(&self) -> Option<MembershipId> {
+        match self {
+            Self::RoleGiven { to: member, .. }
+            | Self::RoleTaken { from: member, .. }
+            | Self::MemberChanged { member, .. }
+            | Self::RecoveryStarted { member } => Some(member.id),
+            _ => None,
+        }
+    }
+
     /// The app that it is about, for a key that is good for named apps alone.
     pub fn app(&self) -> Option<AppId> {
         self.about_app().map(|app| app.id)
@@ -374,6 +395,8 @@ impl Event {
             | Self::FrontCheckChanged { app, .. }
             | Self::ProxyKeyMade { app }
             | Self::HostFreed { app, .. }
+            | Self::AccessAsked { app, .. }
+            | Self::AccessDeclined { app, .. }
             | Self::FrontCheckEnded { app } => Some(app),
             _ => None,
         }
@@ -667,6 +690,12 @@ impl Asked {
         &self.about | &about(&self.events)
     }
 
+    /// Whether it starts a recovery of this person, who is not the one to say who they are.
+    pub fn recovers(&self, member: MembershipId) -> bool {
+        let is_theirs = |event: &Event| matches!(event, Event::RecoveryStarted { member: whom } if whom.id == member);
+        self.events.iter().any(is_theirs)
+    }
+
     /// Who gets a role by it. Whoever answers has to have read who each of them is.
     pub fn get_a_role(&self) -> BTreeSet<Uuid> {
         let events = self.events.iter();
@@ -795,9 +824,8 @@ pub struct Yes {
 pub enum KeysOf {
     /// All there are, also the one that this is asked with.
     Organization,
-    /// Those that a member made, and those made with one of them, and so on: whoever has stolen one can
-    /// have made others. It goes by the agent that made a key, so what someone else's key for the
-    /// same agent made ends as well.
+    /// Those that a member made, and those made with one of them, and so on: whoever has stolen one can have
+    /// made others. What the same agent made with a key of somebody else is not among them.
     Person(MembershipId),
 }
 
@@ -1397,6 +1425,13 @@ mod tests {
         assert!(secret(&mine).is_within(&apps));
         assert!(!secret(&other).is_within(&apps));
         assert!(!secret(&mine).is_within(&BTreeSet::new()));
+        // Whoever may say yes to somebody who asks for an app may say no as well.
+        let declined = |app: &Mention<AppId>| Event::AccessDeclined {
+            member: who(MembershipId::new()),
+            app: app.clone(),
+        };
+        assert!(declined(&mine).is_within(&apps));
+        assert!(!declined(&other).is_within(&apps));
         let plan = Event::PlanApplied {
             plan: PlanId::new(),
             file: "main".to_owned(),

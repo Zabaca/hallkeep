@@ -1,0 +1,215 @@
+{
+  "$schema": "../schema.json",
+  "name": "gitea",
+  "title": "Gitea",
+  "plan": {
+    "single_sign_on": "free",
+    "from": [
+      "license"
+    ]
+  },
+  "blanks": [
+    {
+      "name": "app_url",
+      "title": "Gitea's address",
+      "find": "Its ROOT_URL: the address at which you open Gitea, without a slash at the end.",
+      "example": "https://git.example.com"
+    }
+  ],
+  "connections": [
+    {
+      "type": "oidc",
+      "hallkeep": "ready",
+      "why": "Gitea sends no PKCE, so the app is added without requiring it.",
+      "pkce": "never",
+      "add": {
+        "redirect_addresses": [
+          "{app_url}/user/oauth2/hallkeep/callback"
+        ],
+        "public": false,
+        "pkce_required": false
+      },
+      "where": {
+        "text": "Site Administration, a new authentication source of the type OAuth2.",
+        "address": "{app_url}/-/admin/auths/new"
+      },
+      "settings": [
+        {
+          "field": "Authentication Name",
+          "value": "hallkeep",
+          "note": "It stands in the redirect address: change both or neither."
+        },
+        {
+          "field": "OAuth2 Provider",
+          "value": "OpenID Connect"
+        },
+        {
+          "field": "Client ID (Key)",
+          "value": "{client_id}"
+        },
+        {
+          "field": "Client Secret",
+          "value": "{client_secret}"
+        },
+        {
+          "field": "OpenID Connect Auto Discovery URL",
+          "value": "{discovery_address}"
+        },
+        {
+          "field": "Additional Scopes",
+          "value": "email profile groups"
+        },
+        {
+          "field": "Claim name providing group names",
+          "value": "groups",
+          "optional": true
+        },
+        {
+          "field": "Group Claim value for administrator users",
+          "value": "git-admins",
+          "optional": true,
+          "note": "The short name of a group of yours whose people are admins here. Each sign-in sets the role anew: whoever is not in the group loses admin, except the last admin."
+        },
+        {
+          "field": "ENABLE_AUTO_REGISTRATION",
+          "value": "true",
+          "optional": true,
+          "note": "In [oauth2_client] of app.ini. Makes the account at the first sign-in. Without it, Gitea asks at the first sign-in whether to make a new account or join one that exists."
+        },
+        {
+          "field": "USERNAME",
+          "value": "email",
+          "note": "In [oauth2_client] of app.ini. It is nickname otherwise, which needs a claim that Hallkeep does not send."
+        }
+      ],
+      "scopes": [
+        "openid",
+        "email",
+        "profile",
+        "groups"
+      ],
+      "reads": [
+        {
+          "claim": "sub",
+          "for": "Who the account belongs to.",
+          "required": true
+        },
+        {
+          "claim": "email",
+          "for": "The address, and with USERNAME = email the username from its part before the @.",
+          "required": true
+        },
+        {
+          "claim": "name",
+          "for": "The person's name.",
+          "required": false
+        },
+        {
+          "claim": "preferred_username",
+          "for": "The username, unless USERNAME says otherwise. Hallkeep sends none.",
+          "required": false
+        },
+        {
+          "claim": "groups",
+          "for": "Admins and teams, when the claim's name is set.",
+          "required": false
+        }
+      ],
+      "roles": "Admins are those whose claim has the value set for administrators. Teams can follow groups too.",
+      "from": [
+        "authentication",
+        "settings",
+        "command-line",
+        "routes",
+        "provider",
+        "goth",
+        "role-sync",
+        "last-admin"
+      ]
+    }
+  ],
+  "provisioning": {
+    "scim": "unknown"
+  },
+  "notes": [
+    {
+      "text": "Hallkeep tells an app an address only when it is shown to be the person's, by a letter or a code that was sent there, or by the command hallkeep vouch.",
+      "from": ["claims"]
+    },
+    {
+      "text": "If Hallkeep is down, an account that Gitea has of its own still signs in with its password. Keep one that is an admin.",
+      "from": ["tried"]
+    },
+    {
+      "text": "An account that has the same username or address already asks for its password once before the two are joined (ACCOUNT_LINKING = login).",
+      "from": [
+        "settings"
+      ]
+    },
+    {
+      "text": "With USERNAME = email only the part before the @ counts, so two people at different domains can clash.",
+      "from": [
+        "settings"
+      ]
+    }
+  ],
+  "unknown": [
+    {
+      "what": "Whether Gitea has SCIM. The pages read say nothing of it.",
+      "looked": [
+        "authentication",
+        "settings"
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "id": "authentication",
+      "url": "https://docs.gitea.com/administration/authentication/",
+      "read": "2026-12-27"
+    },
+    {
+      "id": "command-line",
+      "url": "https://docs.gitea.com/administration/command-line/",
+      "read": "2026-12-27"
+    },
+    {
+      "id": "settings",
+      "url": "https://docs.gitea.com/administration/config-cheat-sheet/",
+      "read": "2026-12-27"
+    },
+    {
+      "id": "routes",
+      "url": "https://github.com/go-gitea/gitea/blob/v28.5.0/routers/web/web.go",
+      "read": "2026-12-27"
+    },
+    {
+      "id": "provider",
+      "url": "https://github.com/go-gitea/gitea/blob/v28.5.0/services/auth/source/oauth2/providers_openid.go",
+      "read": "2026-12-27"
+    },
+    {
+      "id": "role-sync",
+      "url": "https://github.com/go-gitea/gitea/blob/v28.5.0/routers/web/auth/oauth_signin_sync.go",
+      "read": "2026-12-27"
+    },
+    {
+      "id": "last-admin",
+      "url": "https://github.com/go-gitea/gitea/blob/v28.5.0/services/user/update.go",
+      "read": "2026-12-27"
+    },
+    {
+      "id": "goth",
+      "url": "https://github.com/markbates/goth/blob/v1.82.0/providers/openidConnect/openidConnect.go",
+      "read": "2026-12-27"
+    },
+    {
+      "id": "license",
+      "url": "https://github.com/go-gitea/gitea/blob/v28.5.0/LICENSE",
+      "read": "2026-12-27"
+    },
+    { "id": "claims", "url": "https://github.com/Zabaca/hallkeep/blob/main/crates/oidc/src/claims.rs", "read": "2026-12-27" },
+    { "id": "tried", "url": "https://github.com/Zabaca/hallkeep/blob/main/tests/browser/apps/gitea.spec.ts", "read": "2026-12-27" }
+  ],
+  "checked": { "kind": "tried", "date": "2026-12-27", "version": "28.5.0" }
+}

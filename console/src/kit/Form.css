@@ -12,6 +12,8 @@
 }
 .field > label:not(.check),
 .field legend {
+  /* A label can hold a name that others wrote. */
+  overflow-wrap: anywhere;
   font-weight: 650;
   padding: 0;
 }
@@ -29,6 +31,11 @@
 }
 .input.mono {
   font-size: 1.0625rem;
+}
+textarea.input {
+  padding-block: 0.75rem;
+  line-height: 1.45;
+  resize: vertical;
 }
 .input:focus {
   border-color: var(--ink);

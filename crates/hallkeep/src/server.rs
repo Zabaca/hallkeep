@@ -84,6 +84,7 @@ pub fn router(
     Outside { outgoing, post }: Outside,
     limits: Limits,
 ) -> Router {
+    let store = &store.with_mail(post.has_server());
     let health = Router::new()
         .route("/healthz", get(async || health(StatusCode::OK, "ok\n")))
         .route("/readyz", get(ready))

@@ -27,6 +27,10 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
 #[derive(Serialize, ToSchema)]
 pub struct Me {
     kind: Kind,
+    /// Whether the caller has one passkey and nothing else to sign in with, so that losing its device
+    /// shuts them out. False for an agent.
+    #[schema(example = false)]
+    only_one_passkey: bool,
     /// Where they can call something. Its `id` or its `name` goes in the address of every other
     /// route.
     organizations: Vec<Mine>,
@@ -59,6 +63,10 @@ pub struct Mine {
     /// What the caller is called here.
     #[schema(required = true, example = "deploy-agent")]
     caller_name: Option<String>,
+    /// Whether the address that the organization shows of the caller is known to be theirs. Only then is
+    /// an app told it, and some apps let nobody in without one. Null for an agent, and when `role` is.
+    #[schema(required = true, example = json!(null))]
+    address_is_verified: Option<bool>,
     /// Null when the caller cannot do anything here at the moment. `notes` says why.
     #[schema(required = true)]
     role: Option<RoleShown>,
@@ -94,6 +102,7 @@ pub async fn me<S: Storage>(
     let me = match caller {
         Caller::Agent(by) => Me {
             kind: Kind::Agent,
+            only_one_passkey: false,
             organizations: vec![mine(storage, &by).await?],
         },
         Caller::Person(session) => {
@@ -111,6 +120,7 @@ pub async fn me<S: Storage>(
                             title: one.title,
                             caller_id: None,
                             caller_name: None,
+                            address_is_verified: None,
                             role: None,
                             permissions: Vec::new(),
                             only_apps: None,
@@ -119,8 +129,11 @@ pub async fn me<S: Storage>(
                     }
                 });
             }
+            let means = storage.own_means(session.person).await;
+            let has = means.map_err(failed)?.has;
             Me {
                 kind: Kind::Person,
+                only_one_passkey: has.passkeys == 1 && has.password_since.is_none(),
                 organizations,
             }
         }
@@ -147,6 +160,7 @@ async fn mine<S: Storage>(storage: &S, by: &Acting) -> Result<Mine, Problem> {
         title: whoami.organization.title,
         caller_id: id,
         caller_name: Some(whoami.name),
+        address_is_verified: whoami.address_is_verified,
         role: Some(by.role().into()),
         permissions: permissions.iter().copied().map(name_of).collect(),
         only_apps: whoami.apps.map(|apps| {

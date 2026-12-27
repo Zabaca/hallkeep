@@ -1,0 +1,19 @@
+{% extends "door.html" %}
+{% block script %}{% endblock %}
+{% block title %}Your second step{% endblock %}
+{% block question %}Now your second step{% endblock %}
+{% block more %}<p class="lede">Open the app on your phone that shows six digits for {{ frame.place }}.</p>{% endblock %}
+{% block note %}Is this not you? Close this page. Nobody is signed in by what was typed so far.{% endblock %}
+{% block answer %}
+<form method="post" action="{{ frame.issuer }}{{ send_to }}">
+<input type="hidden" name="form" value="{{ frame.form }}">{% include "going.html" %}
+{% include "wrong.html" %}
+{% include "digits.html" %}
+<button class="b yes">Go on</button>
+</form>
+<details class="other">
+<summary>I do not have my phone</summary>
+<p>Type one of the recovery codes that you wrote down when you set this up. Each works once.</p>
+<p>No codes either? <a href="{{ frame.issuer }}{{ asked.at("/sign-in") }}">Use a passkey</a>, or see how to <a href="{{ frame.issuer }}{{ asked.at("/recover") }}">get back in</a>.</p>
+</details>
+{% endblock %}

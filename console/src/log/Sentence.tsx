@@ -35,18 +35,27 @@ const Who = ({ actor }: { actor: Schemas["Actor"] }) => {
   if (kind === "operator") return words.operator;
   if (kind === "system") return words.system;
   if (id === caller.id) return words.you;
-  return id === null || name === null ? (
-    (name ?? words.someone)
+  if (id === null || name === null) return name ?? words.someone;
+  // An agent is called what it is: one called "owner" would read like a person.
+  return kind === "agent" ? (
+    <>
+      {/* The mark says it where it is read aloud, so it is not said twice. */}
+      <span aria-hidden="true">{words.theAgent} </span>
+      <Handle kind={kind} id={id} name={name} />
+    </>
   ) : (
     <Handle kind={kind} id={id} name={name} />
   );
 };
 
+const Own = ({ id }: { id: string }) =>
+  useOrganization().caller.id === id ? words.yourself : words.themselves;
+
 const joined = (all: string[]): string =>
   all.length < 2 ? all.join("") : `${all.slice(0, -1).join(", ")}${words.and}${all.at(-1)}`;
 
 /** Each thing that a sentence can name, when the entry has it. */
-const namedIn = (details: Details): Record<string, ReactNode> => {
+const namedIn = (details: Details, by: string | null): Record<string, ReactNode> => {
   const { app, group, organization, member, owner, agent, to, from, role, changes, reason } =
     details;
   const why = reason === undefined ? undefined : words.reasons[reason];
@@ -58,7 +67,8 @@ const namedIn = (details: Details): Record<string, ReactNode> => {
     member: member && <Person of={member} />,
     owner: owner && <Person of={owner} />,
     agent: agent && <Handle kind="agent" id={agent.id} name={agent.name} />,
-    to: to && <Holder of={to} />,
+    // Who gave something to themselves reads "yourself", and not "you gave you".
+    to: to && ("person" in to && to.person.id === by ? <Own id={by} /> : <Holder of={to} />),
     from: from && <Holder of={from} />,
     role,
     changes: changed && joined(changed),
@@ -69,10 +79,24 @@ const namedIn = (details: Details): Record<string, ReactNode> => {
 
 /** What happened, with everything it names as something to press. */
 export const Sentence = ({ entry }: { entry: AuditEntry }) => {
-  const told = sentences[entry.kind];
-  const parts = told === undefined ? undefined : fill(told, namedIn(entry.details));
+  const mine = useOrganization().caller.id === entry.actor.id;
+  const { from } = entry.details;
+  // Nobody takes something from themselves: they give it up.
+  const gaveUp =
+    entry.kind === "access_taken" &&
+    from !== undefined &&
+    "person" in from &&
+    from.person.id === entry.actor.id;
+  const up = mine ? "access_given_up_by_you" : "access_given_up";
+  const told = sentences[gaveUp ? up : entry.kind];
+  const parts = told === undefined ? undefined : fill(told, namedIn(entry.details, entry.actor.id));
   // The API has a sentence for each kind, also for those of a later version.
-  if (parts === undefined) return entry.sentence.replace(/\.$/, "");
+  if (parts === undefined) {
+    const said = entry.sentence.replace(/\.$/, "");
+    const { kind, name } = entry.actor;
+    const bare = kind === "agent" && name !== null && said.startsWith(name);
+    return bare ? `${words.theAgent} ${said}` : said;
+  }
   return (
     <>
       <Who actor={entry.actor} />{" "}

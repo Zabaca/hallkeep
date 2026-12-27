@@ -1,0 +1,51 @@
+{
+  "$schema": "../schema.json",
+  "name": "hubspot",
+  "title": "HubSpot",
+  "plan": {
+    "single_sign_on": "paid",
+    "needs": "Professional or Enterprise, of any Hub or of Smart CRM.",
+    "from": ["sso"]
+  },
+  "blanks": [],
+  "connections": [
+    {
+      "type": "saml",
+      "hallkeep": "not_yet",
+      "why": "HubSpot takes SAML only here, and Hallkeep does not sign in by SAML yet.",
+      "app": {
+        "start_address": "https://app.hubspot.com/login/sso"
+      },
+      "name_id": { "value": "The person's email address, the same as their HubSpot user's." },
+      "attributes": [],
+      "where": {
+        "text": "As a super admin: the settings icon, Security, the Login tab, Single sign-on, Configure. Requiring it comes last: Require single sign-on is on by default, so see that it is off until you have signed in through Hallkeep. The super admin who turns it on is exempted, and it is worth exempting a second. If Hallkeep is down, an exempted super admin signs in with their HubSpot account and turns it off."
+      },
+      "settings": [
+        { "field": "Identity Provider Identifier or Issuer URL", "value": "{saml_issuer}" },
+        { "field": "Identity Provider Single Sign-On URL", "value": "{saml_sso_address}" },
+        { "field": "X.509 Certificate", "value": "{saml_certificate}", "note": "The PEM text with its first and last lines." }
+      ],
+      "from": ["sso"]
+    }
+  ],
+  "provisioning": { "scim": "unknown", "needs": "HubSpot speaks of SCIM, and takes it from one identity provider only." },
+  "notes": [
+    {
+      "text": "Require single sign-on is on once SSO is set up. Exempt at least one super admin, so that you are not locked out.",
+      "from": ["sso"]
+    },
+    {
+      "text": "HubSpot signs and wants SHA-256, and takes the answer by HTTP POST.",
+      "from": ["sso"]
+    }
+  ],
+  "unknown": [
+    { "what": "The Audience URI and the Sign on URL (ACS). HubSpot shows them in its setup panel.", "looked": ["sso"] },
+    { "what": "Which plans have SCIM, and how it behaves.", "looked": ["sso"] }
+  ],
+  "sources": [
+    { "id": "sso", "url": "https://knowledge.hubspot.com/account-security/set-up-single-sign-on-sso", "read": "2026-12-27" }
+  ],
+  "checked": { "kind": "read", "date": "2026-12-27", "version": null }
+}

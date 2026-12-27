@@ -1,0 +1,81 @@
+{
+  "$schema": "../schema.json",
+  "name": "vaultwarden",
+  "title": "Vaultwarden",
+  "plan": { "single_sign_on": "free", "from": ["sso", "license"] },
+  "blanks": [
+    {
+      "name": "app_url",
+      "title": "Vaultwarden's address",
+      "find": "It is what Vaultwarden's own setting DOMAIN says.",
+      "example": "https://vaultwarden.example.com"
+    }
+  ],
+  "connections": [
+    {
+      "type": "oidc",
+      "hallkeep": "ready",
+      "pkce": "setting",
+      "add": {
+        "redirect_addresses": ["{app_url}/identity/connect/oidc-signin"],
+        "public": false,
+        "pkce_required": true,
+        "offline_access": true
+      },
+      "where": { "text": "Variables of the environment of Vaultwarden." },
+      "settings": [
+        { "field": "DOMAIN", "value": "{app_url}", "note": "Vaultwarden makes its redirect address from this." },
+        { "field": "SSO_ENABLED", "value": "true" },
+        { "field": "SSO_AUTHORITY", "value": "{issuer}", "note": "Exactly as written, without a slash added." },
+        { "field": "SSO_CLIENT_ID", "value": "{client_id}" },
+        { "field": "SSO_CLIENT_SECRET", "value": "{client_secret}" },
+        { "field": "SSO_SCOPES", "value": "email profile offline_access", "note": "openid is added by itself. Without offline_access a session lasts no longer than the access token." },
+        { "field": "SSO_PKCE", "value": "true", "optional": true, "note": "This is what it is unless somebody changed it." },
+        { "field": "SSO_ONLY", "value": "true", "optional": true, "note": "Do this last, and only once you have signed in through Hallkeep: it turns off signing in with the address and master password alone, for everybody, also when another value here is wrong. To get back, set it to false and start Vaultwarden again. A value saved on the admin page, in config.json, counts before this one." }
+      ],
+      "scopes": ["openid", "email", "profile", "offline_access"],
+      "reads": [
+        { "claim": "sub", "for": "Who the account belongs to.", "required": true },
+        { "claim": "email", "for": "The account's address.", "required": true },
+        { "claim": "email_verified", "for": "A new account is refused without it, unless SSO_ALLOW_UNKNOWN_EMAIL_VERIFICATION is on.", "required": true },
+        { "claim": "preferred_username", "for": "A new account's name. Hallkeep sends none.", "required": false }
+      ],
+      "from": ["sso", "env", "code", "login"]
+    }
+  ],
+  "provisioning": { "scim": "unknown" },
+  "notes": [
+    {
+      "text": "Hallkeep's tokens last five minutes, which the Bitwarden apps take for nearly over: they renew before about every request, and Vaultwarden's log warns of it. Signing in and staying in worked. SSO_AUTH_ONLY_NOT_SESSION=true gives sessions of Vaultwarden's own instead, which do not end when access is taken away in Hallkeep.",
+      "from": ["auth", "tokens", "sso", "tried"]
+    },
+    {
+      "text": "Hallkeep tells an app an address only when it is shown to be the person's, by a letter or a code that was sent there, or by the command hallkeep vouch.",
+      "from": ["claims"]
+    },
+    {
+      "text": "Single sign-on does not replace the master password: each person still sets one and types it to open the vault.",
+      "from": ["sso"]
+    },
+    {
+      "text": "Somebody whose account has the same verified address is joined to it the first time (SSO_SIGNUPS_MATCH_EMAIL, on unless changed).",
+      "from": ["sso"]
+    }
+  ],
+  "unknown": [
+    { "what": "Whether Vaultwarden has SCIM.", "looked": ["sso", "env"] },
+    { "what": "Whether single sign-on gives anybody a role in Vaultwarden.", "looked": ["sso", "env"] }
+  ],
+  "sources": [
+    { "id": "sso", "url": "https://github.com/dani-garcia/vaultwarden/wiki/Enabling-SSO-support-using-OpenId-Connect", "read": "2026-12-27" },
+    { "id": "env", "url": "https://github.com/dani-garcia/vaultwarden/blob/1.38.0/.env.template", "read": "2026-12-27" },
+    { "id": "code", "url": "https://github.com/dani-garcia/vaultwarden/blob/1.38.0/src/sso.rs", "read": "2026-12-27" },
+    { "id": "login", "url": "https://github.com/dani-garcia/vaultwarden/blob/1.38.0/src/api/identity.rs", "read": "2026-12-27" },
+    { "id": "license", "url": "https://github.com/dani-garcia/vaultwarden/blob/1.38.0/LICENSE.txt", "read": "2026-12-27" },
+    { "id": "auth", "url": "https://github.com/dani-garcia/vaultwarden/blob/1.38.0/src/auth.rs", "read": "2026-12-27" },
+    { "id": "tokens", "url": "https://github.com/Zabaca/hallkeep/blob/main/crates/core/src/departure.rs", "read": "2026-12-27" },
+    { "id": "claims", "url": "https://github.com/Zabaca/hallkeep/blob/main/crates/oidc/src/claims.rs", "read": "2026-12-27" },
+    { "id": "tried", "url": "https://github.com/Zabaca/hallkeep/blob/main/tests/browser/apps/vaultwarden.spec.ts", "read": "2026-12-27" }
+  ],
+  "checked": { "kind": "tried", "date": "2026-12-27", "version": "1.38.0" }
+}

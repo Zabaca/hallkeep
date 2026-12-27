@@ -152,6 +152,8 @@ fn known(request: &str) -> Option<String> {
         ("GET", ["apps-from-others"]) => "hallkeep app from-others".to_owned(),
         ("GET", ["offers"]) => "hallkeep offer list".to_owned(),
         ("GET", ["apps", ..]) => shows("apps"),
+        ("GET", ["access-requests", ..]) => "hallkeep access-request list".to_owned(),
+        ("GET", ["people", person, "departure"]) => format!("hallkeep person departure {person}"),
         // Who is in it is told with each person.
         ("GET", ["groups", _, "members"]) | ("GET", ["people", ..]) => shows("people"),
         ("GET", ["groups", ..]) => shows("groups"),

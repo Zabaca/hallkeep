@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { type RefObject, useContext, useEffect, useRef, useState } from "react";
 import {
   ComboBox,
+  ComboBoxStateContext,
   Header,
   Input,
   Label,
@@ -13,6 +14,7 @@ import { Icon, type IconName } from "../kit/Icon.tsx";
 import { ProblemView } from "../kit/ProblemView.tsx";
 import type { Load } from "../lib/load.ts";
 import { words } from "./FindLine.words.ts";
+import "../kit/Button.css";
 import "./FindLine.css";
 
 export interface Found {
@@ -33,6 +35,36 @@ export interface FoundGroup {
   /** Whether these could not be looked through. */
   missed?: boolean | undefined;
 }
+
+/**
+ * Opens for a press, for `/`, which presses it, and once what was typed has been looked for. Not for
+ * the keyboard that only passes by: to open is to say how much there is, and to take the rest of the
+ * page away from a screen reader. Nor before there is something to say.
+ */
+const Line = ({
+  input,
+  looking,
+}: {
+  input: RefObject<HTMLInputElement | null>;
+  looking: boolean;
+}) => {
+  const state = useContext(ComboBoxStateContext);
+  /** What was typed when this last saw to it. */
+  const seen = useRef("");
+  useEffect(() => {
+    if (state === null || looking || state.inputValue === seen.current) return;
+    seen.current = state.inputValue;
+    if (state.isOpen || state.inputValue === "") return;
+    if (document.activeElement === input.current) state.open(null, "input");
+  });
+  return (
+    <Input
+      ref={input}
+      placeholder={words.placeholder}
+      onClick={() => state?.open(null, "manual")}
+    />
+  );
+};
 
 /**
  * The one line that finds people, apps, groups and entries, and offers what a person may do.
@@ -56,7 +88,13 @@ export const FindLine = ({
   const [width, setWidth] = useState<number>();
   const groups = results.state === "ready" ? results.value.filter((g) => g.items.length > 0) : [];
   const missed = results.state === "ready" ? results.value.filter((g) => g.missed) : [];
-  const found = new Map(groups.flatMap((g) => g.items.map((item) => [item.id, item])));
+  // While the next is looked for, what was there stays, so that how much there is does not change.
+  const [open, setOpen] = useState(false);
+  const stays = useRef<FoundGroup[]>([]);
+  if (results.state !== "loading" || !open) stays.current = groups;
+  const looking = results.state === "loading";
+  const shown = stays.current;
+  const found = new Map(shown.flatMap((g) => g.items.map((item) => [item.id, item])));
 
   useEffect(() => {
     const listen = (event: KeyboardEvent) => {
@@ -65,6 +103,7 @@ export const FindLine = ({
       if (at.closest("input, textarea, select, [contenteditable], [role=dialog]")) return;
       event.preventDefault();
       input.current?.focus();
+      input.current?.click();
     };
     document.addEventListener("keydown", listen);
     return () => document.removeEventListener("keydown", listen);
@@ -83,21 +122,29 @@ export const FindLine = ({
         input.current?.blur();
         onChoose(chosen);
       }}
-      menuTrigger="focus"
+      // Typing does not open it: that waits for what was typed to have been looked for.
+      menuTrigger="manual"
       // The results are as wide as the whole line; React Aria would measure the input alone.
-      onOpenChange={(open) => open && setWidth(box.current?.offsetWidth)}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (next) setWidth(box.current?.offsetWidth);
+      }}
       // The caller has already done the finding, so nothing is filtered out again here.
       defaultFilter={() => true}
       allowsCustomValue
-      allowsEmptyCollection
+      allowsEmptyCollection={!looking || shown.length > 0}
     >
       <Label className="visually-hidden">{words.label}</Label>
       <div className="find-box" ref={box}>
         <Icon name="find" />
-        <Input ref={input} placeholder={words.placeholder} />
-        <span className="find-key" aria-hidden="true">
-          /
-        </span>
+        <Line input={input} looking={looking && query !== ""} />
+        {looking && query !== "" ? (
+          <span className="spinner" aria-hidden="true" />
+        ) : (
+          <span className="find-key" aria-hidden="true">
+            /
+          </span>
+        )}
       </div>
       <Popover
         className="popover found"
@@ -113,18 +160,12 @@ export const FindLine = ({
               {results.state === "failed" ? (
                 <ProblemView problem={results.problem} onRetry={results.retry} />
               ) : (
-                <p>
-                  {results.state === "loading"
-                    ? words.looking
-                    : missed.length > 0
-                      ? words.noneInRest
-                      : words.none}
-                </p>
+                <p>{missed.length > 0 ? words.noneInRest : words.none}</p>
               )}
             </div>
           )}
         >
-          {groups.map((group) => (
+          {shown.map((group) => (
             <ListBoxSection key={group.title} id={group.title}>
               <Header>{group.title}</Header>
               {group.items.map((item) => (

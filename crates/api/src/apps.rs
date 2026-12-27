@@ -1,9 +1,12 @@
 //! Apps with their OpenID Connect connection. Whoever adds one is told everything that the app's own
 //! settings page asks for.
 
+use std::collections::HashMap;
+
 use axum::http::Method;
 use hallkeep_core::{
-    App, AppChange, AppId, Made, NewApp, OidcAddresses, Permission, Pointed, Ref, Thing,
+    App, AppChange, AppId, AppSignIns, AppStanding, Made, NewApp, NotKnown, OidcAddresses,
+    Permission, Pointed, Ref, Thing, Works,
 };
 use hallkeep_keys::{RandomToken, TokenKind};
 use serde::Serialize;
@@ -28,7 +31,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             "list_apps",
             "Lists the apps that belong to the organization.",
             Permission::Read,
-            Shape::list_of::<AppShown>(),
+            Shape::list_of::<AppListed>(),
             list,
         )
         .lists(&[SEARCH]),
@@ -186,6 +189,131 @@ impl From<App> for AppShown {
     }
 }
 
+/// An app, with how signing in to it goes.
+#[derive(Serialize, ToSchema)]
+pub struct AppListed {
+    #[serde(flatten)]
+    app: AppShown,
+    /// Null for a caller who may not read the audit log, and when it takes too long to find out.
+    #[schema(required = true)]
+    sign_ins: Option<SignIns>,
+}
+
+/// Whether an app gets people in, as it is set now. The latest that counts says it. An explanation goes by
+/// the same.
+#[derive(Clone, Serialize, ToSchema)]
+#[schema(as = AppSignIns)]
+pub struct SignIns {
+    state: SignInsState,
+    /// Whether anybody ever got in, however it was set then and however long ago that was. With
+    /// `stopped` it tells an app that was never set up right from one that worked.
+    #[schema(example = true)]
+    ever_worked: bool,
+    /// When it last got somebody of this organization in. Null in every other state, and for an app that
+    /// works and got only people of other organizations in.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, required = true, format = DateTime, example = "2027-01-10T09:30:00Z")]
+    last_at: Option<OffsetDateTime>,
+    /// Since when nobody got in. Null in every other state.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, required = true, format = DateTime, example = json!(null))]
+    stopped_since: Option<OffsetDateTime>,
+    /// Why it is not known. Null in every other state, and while somebody is on their way in for the first
+    /// time.
+    #[schema(required = true, example = json!(null))]
+    why: Option<WhyNotKnown>,
+    /// With `changed` when that was, and with `unfinished` when the first of them was. Otherwise null.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, required = true, format = DateTime, example = json!(null))]
+    why_since: Option<OffsetDateTime>,
+    /// With `unfinished` how many sign-ins, of the last ones that are looked at. Otherwise null.
+    #[schema(required = true, example = json!(null))]
+    unfinished: Option<u32>,
+    /// Of the last that went wrong, for `GET .../explanation?reference=`. Beside `works` and `not_known` it
+    /// is something that anyone can have sent in the app's name, and says nothing against it. Null when
+    /// nothing went wrong, and when the app was sent somebody and never came for them: then ask by the
+    /// person.
+    #[schema(required = true, example = json!(null))]
+    reference: Option<String>,
+}
+
+/// `never_tried`: nobody has come to it yet. `works`: it got somebody in since it was last set in another
+/// way, and nothing that counts went wrong since. `stopped`: an app that worked came with somebody's code
+/// and could not use it, and nobody got in since. Without `ever_worked` nobody ever got in, and whatever
+/// went wrong counts. `not_known`: nothing that counts is known since it was set in another way, or any more.
+/// `why` says which.
+#[derive(Clone, Copy, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(as = AppSignInsState)]
+enum SignInsState {
+    NeverTried,
+    Works,
+    Stopped,
+    NotKnown,
+}
+
+/// `changed`: nobody of this organization got in since the app was set in another way, which is usual.
+/// `long_ago`: somebody may have, and nothing that is kept says it any more. `unfinished`: at least the last
+/// three sign-ins were begun and nothing came of them, which wants a look.
+#[derive(Clone, Copy, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(as = WhyAppSignInsNotKnown)]
+enum WhyNotKnown {
+    Changed,
+    LongAgo,
+    Unfinished,
+}
+
+impl From<AppSignIns> for SignIns {
+    fn from(known: AppSignIns) -> Self {
+        let (state, last_at, stopped_since) = match known.standing {
+            AppStanding::NeverTried => (SignInsState::NeverTried, None, None),
+            AppStanding::Works(Works::At(at)) => (SignInsState::Works, Some(at), None),
+            AppStanding::Works(Works::ForOthers) => (SignInsState::Works, None, None),
+            AppStanding::Stopped { since } => (SignInsState::Stopped, None, Some(since)),
+            AppStanding::NotKnown(_) => (SignInsState::NotKnown, None, None),
+        };
+        let (why, why_since, unfinished) = match known.standing {
+            AppStanding::NotKnown(Some(why)) => match why {
+                NotKnown::Changed { at } => (Some(WhyNotKnown::Changed), Some(at), None),
+                NotKnown::LongAgo => (Some(WhyNotKnown::LongAgo), None, None),
+                NotKnown::Unfinished { times, since } => {
+                    (Some(WhyNotKnown::Unfinished), Some(since), Some(times))
+                }
+            },
+            _ => (None, None, None),
+        };
+        Self {
+            state,
+            ever_worked: known.ever_worked,
+            last_at,
+            stopped_since,
+            why,
+            why_since,
+            unfinished,
+            reference: known.reference,
+        }
+    }
+}
+
+/// How signing in goes at these apps. It is told beside them, so where it cannot be found out they are
+/// shown all the same.
+async fn sign_ins<S: Storage>(call: &Call<S>, apps: &[AppId]) -> HashMap<AppId, SignIns> {
+    if !call.by.may(Permission::ReadAuditLog) {
+        return HashMap::new();
+    }
+    match call.storage.app_standings(&call.by, apps, call.now).await {
+        Ok(standings) => standings
+            .into_iter()
+            .map(|(app, standing)| (app, standing.into()))
+            .collect(),
+        Err(error) => {
+            tracing::warn!(code = "sign_ins_not_read", %error, "Whether apps work could not be found out, so they are shown without it.");
+            HashMap::new()
+        }
+    }
+}
+
 /// An app, with what to enter in its own settings.
 #[derive(Serialize, ToSchema)]
 pub struct AppInFull {
@@ -201,6 +329,9 @@ pub struct AppInFull {
 pub struct AppToShow {
     #[serde(flatten)]
     app: AppInFull,
+    /// Null for a caller who may not read the audit log, and when it takes too long to find out.
+    #[schema(required = true)]
+    sign_ins: Option<SignIns>,
     /// The configuration file that sets this. Null when none does.
     #[schema(required = true, example = "hallkeep.toml")]
     set_by_file: Option<String>,
@@ -431,19 +562,29 @@ async fn file_of<S: Storage>(app: &App, call: &Call<S>) -> Result<Option<String>
     call.storage.set_by(&call.by, &what).await.map_err(failed)
 }
 
-fn answer<S>(app: App, call: &Call<S>, set_by_file: Option<String>) -> Answer {
-    let version = app.version;
-    let app = AppInFull::of(app, call, None);
-    Answer::of(&AppToShow { app, set_by_file }).at_version(version)
+async fn answer<S: Storage>(app: App, call: &Call<S>, set_by_file: Option<String>) -> Answer {
+    let (id, version) = (app.id, app.version);
+    let shown = AppToShow {
+        sign_ins: sign_ins(call, &[id]).await.remove(&id),
+        app: AppInFull::of(app, call, None),
+        set_by_file,
+    };
+    Answer::of(&shown).at_version(version)
 }
 
 async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let page = page(&mut call.query, AppId::from_uuid);
     let search = search(&mut call.query);
-    call.query.done(Some(()))?;
+    std::mem::take(&mut call.query).done(Some(()))?;
     let apps = call.storage.apps(&call.by, search.as_ref(), page).await;
     let apps = apps.map_err(failed)?;
-    let apps = List::of(apps, |one| one.id.as_uuid(), AppShown::from);
+    let ids: Vec<_> = apps.items.iter().map(|app| app.id).collect();
+    let sign_ins = sign_ins(&call, &ids).await;
+    let shown = |app: App| AppListed {
+        sign_ins: sign_ins.get(&app.id).cloned(),
+        app: app.into(),
+    };
+    let apps = List::of(apps, |one| one.id.as_uuid(), shown);
     Ok(Answer::of(&apps))
 }
 
@@ -451,7 +592,7 @@ async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let app = call.storage.app(&call.by, &wanted(&call)?).await;
     let app = app.map_err(failed)?;
     let file = file_of(&app, &call).await?;
-    Ok(answer(app, &call, file))
+    Ok(answer(app, &call, file).await)
 }
 
 const PKCE_NEEDED: (&str, &str) = (
@@ -551,7 +692,7 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         .storage
         .change_app(&call.by, &id, call.version, &change, call.now)
         .await;
-    Ok(answer(app.map_err(failed)?, &call, file))
+    Ok(answer(app.map_err(failed)?, &call, file).await)
 }
 
 async fn remove<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {

@@ -12,22 +12,21 @@ use std::io;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
 use clap::Args;
 use hallkeep_core::{
-    LETTERS_IN_A_DAY, MOST_LETTERS_IN_A_DAY, Mail, MailSecurity, MailServer, OrganizationId,
-    OwnMailServer, Postbox, Undelivered,
+    LETTERS_IN_A_DAY, MOST_LETTERS_IN_A_DAY, Mail, MailSecurity, MailServer, NoAddress,
+    OrganizationId, OwnMailServer, Postbox, Undelivered, mail_address,
 };
 use hallkeep_keys::KeyRing;
-use lettre::Address;
 use lettre::transport::smtp::Error as SmtpError;
 use lettre::transport::smtp::authentication::{Credentials, Mechanism};
-use lettre::transport::smtp::client::{AsyncSmtpConnection, AsyncTokioStream, TlsParameters};
+use lettre::transport::smtp::client::{AsyncSmtpConnection, AsyncTokioStream};
 use lettre::transport::smtp::commands;
-use lettre::transport::smtp::extension::{ClientId, Extension, MailParameter};
+use lettre::transport::smtp::extension::ClientId;
 use lettre::transport::smtp::response::Severity;
 use serde_json::json;
 use time::OffsetDateTime;
@@ -40,13 +39,12 @@ use zeroize::Zeroizing;
 
 use crate::config::{AddressSetting, Faults, Setting};
 use crate::jobs::letters::opened;
+use crate::links::typed_address;
 use crate::outgoing::{Counted, NotTaken, Outgoing, OutgoingSettings, tls_name, why};
 
 mod letter;
 #[cfg(test)]
 pub mod test_server;
-
-pub use letter::is_address;
 
 /// How long sending one letter takes at most.
 #[derive(Clone, Copy, Debug)]
@@ -137,7 +135,17 @@ pub struct MailSettings {
     /// A file with that in it.
     #[arg(long, env = "HALLKEEP_MAIL_LETTERS_A_DAY_FILE", value_name = "FILE")]
     mail_letters_a_day_file: Option<PathBuf>,
+    /// How many codes and recovery links are on their way at once, from 2 to 1000, and so how many
+    /// connections the mail server sees. Half as many go out each second. [default: 50]
+    #[arg(long, env = "HALLKEEP_LETTERS_AT_ONCE", value_name = "NUMBER")]
+    letters_at_once: Option<String>,
+    /// A file with that in it.
+    #[arg(long, env = "HALLKEEP_LETTERS_AT_ONCE_FILE", value_name = "FILE")]
+    letters_at_once_file: Option<PathBuf>,
 }
+
+const LETTERS_AT_ONCE: usize = 50;
+const MOST_LETTERS_AT_ONCE: usize = 1000;
 
 /// A mail server with its password, so it has no `Debug`.
 #[derive(Clone)]
@@ -168,6 +176,32 @@ impl MailSettings {
         let letters = letters.filter(|number| (1..=MOST_LETTERS_IN_A_DAY).contains(number));
         if letters.is_none() {
             faults.add(format!("HALLKEEP_MAIL_LETTERS_A_DAY cannot be used. Give a number from 1 to {MOST_LETTERS_IN_A_DAY}, or leave it out for {LETTERS_IN_A_DAY}. [mail_letters_a_day_wrong]"));
+        }
+        letters
+    }
+
+    /// None when it is wrong.
+    pub fn letters_at_once(&self, faults: &mut Faults) -> Option<usize> {
+        let setting = Setting {
+            name: "How many codes and recovery links are on their way at once",
+            variable: "HALLKEEP_LETTERS_AT_ONCE",
+            example: "",
+            given: self.letters_at_once.as_deref(),
+            file: self.letters_at_once_file.as_deref(),
+        };
+        let text = match setting.read() {
+            Ok(Some(text)) => text,
+            Ok(None) => return Some(LETTERS_AT_ONCE),
+            Err(fault) => {
+                faults.add(fault);
+                return None;
+            }
+        };
+        let letters = text.parse().ok();
+        // Half of them go out each second.
+        let letters = letters.filter(|number| (2..=MOST_LETTERS_AT_ONCE).contains(number));
+        if letters.is_none() {
+            faults.add(format!("HALLKEEP_LETTERS_AT_ONCE cannot be used. Give a number from 2 to {MOST_LETTERS_AT_ONCE}, or leave it out for {LETTERS_AT_ONCE}. [letters_at_once_wrong]"));
         }
         letters
     }
@@ -274,14 +308,19 @@ impl MailSettings {
                 "With HALLKEEP_MAIL_SECURITY=none anybody on the way could read the password at the mail server. Use tls or starttls, or take HALLKEEP_MAIL_LOGIN and HALLKEEP_MAIL_PASSWORD out. [mail_password_open]",
             );
         }
+        let sender = sender.as_ref().map(|sender| mail_address(sender));
         match &sender {
             None => wrong(
                 "The address that letters come from is not given. Set HALLKEEP_MAIL_SENDER to it, such as login@example.com. The mail server has to let Hallkeep send as it. [mail_sender_missing]",
             ),
-            Some(sender) if !is_address(sender) => wrong(
+            Some(Err(NoAddress::Malformed)) => wrong(
                 "HALLKEEP_MAIL_SENDER cannot be used. Give one address and nothing else, such as login@example.com. The name goes in HALLKEEP_MAIL_SENDER_NAME. [mail_sender_wrong]",
             ),
-            Some(_) => {}
+            Some(Err(why)) => wrong(&format!(
+                "HALLKEEP_MAIL_SENDER cannot be used. {why} {} [mail_sender_wrong]",
+                why.fix()
+            )),
+            Some(Ok(_)) => {}
         }
         if is_wrong {
             return None;
@@ -293,7 +332,7 @@ impl MailSettings {
                 port,
                 security,
                 login: login.map(kept),
-                sender: sender.map(kept)?,
+                sender: sender?.ok()?,
                 sender_name: sender_name.map_or_else(|| "Hallkeep".to_owned(), kept),
             },
             password,
@@ -308,6 +347,7 @@ pub async fn test(
     to: &str,
     json: bool,
 ) -> Result<String, String> {
+    let to = typed_address("The address", to)?;
     let mut faults = Faults::default();
     let own = settings.read(&mut faults);
     // Only organizations' mail servers are held to the networks that are allowed.
@@ -318,7 +358,7 @@ pub async fn test(
     };
     let mailer = Mailer::new(own, &outgoing, name.domain().to_owned());
     let mail = Mail {
-        to: to.trim().to_owned(),
+        to,
         subject: "A test from Hallkeep".to_owned(),
         text: "The mail server works: this letter came through it.\n\nYou need not do anything."
             .to_owned(),
@@ -349,7 +389,7 @@ pub struct Mailer {
     name: String,
     /// Another authority than those that the machine trusts.
     #[cfg(test)]
-    trusted: Option<rustls::pki_types::CertificateDer<'static>>,
+    trusted: Option<tokio_rustls::TlsConnector>,
 }
 
 /// Why a letter was not sent. It holds no secret, and nothing of who the letter is for. Whoever looks
@@ -432,7 +472,7 @@ pub enum NotSent {
     )]
     NotConfirmed,
     /// The letter itself is at fault, and no server would take it.
-    #[error("The letter is for something that is no address, or that this mail server cannot use.")]
+    #[error("The letter is for something that is no address, or that no mail server takes.")]
     NoAddress,
 }
 
@@ -575,6 +615,14 @@ impl Mailer {
         self.through(&self.anywhere, own, mail, PATIENT).await
     }
 
+    /// Writes a letter to an address that nobody has, and throws it away. The mail server hears nothing of it:
+    /// somebody could have it turn Hallkeep away by asking for thousands that are not there.
+    pub fn write_for_nobody(&self, mail: &Mail) -> Result<(), NotSent> {
+        let own = self.own.as_ref().ok_or(NotSent::NoServer)?;
+        letter::write(&own.server, mail).ok_or(NotSent::NoAddress)?;
+        Ok(())
+    }
+
     /// The same through the one that an organization named.
     pub async fn send_through(
         &self,
@@ -626,27 +674,33 @@ impl Mailer {
         let host = Host::parse(&server.host).map_err(|_| NotSent::Host)?;
         let stream = outgoing.connect(&host, server.port).await;
         let stream = stream.map_err(not_reached)?;
-        let me = ClientId::Domain(self.name.clone());
-        let stream: Box<dyn AsyncTokioStream> = if server.security == MailSecurity::Tls {
-            let name = tls_name(&host).ok_or(NotSent::Host)?;
-            let secured = self.tls(outgoing)?.connect(name, stream).await;
-            Box::new(Secured(secured.map_err(|error| not_secured(&error))?))
-        } else {
-            Box::new(Open(stream))
-        };
-        let connection = AsyncSmtpConnection::connect_with_transport(stream, &me).await;
-        let mut connection = connection.map_err(|error| at(&error, NotSent::TurnedAway))?;
-        if server.security == MailSecurity::Starttls {
-            if !connection.can_starttls() {
-                connection.abort().await;
-                return Err(NotSent::NoStarttls);
+        let mut connection = match server.security {
+            MailSecurity::None => self.hello(Open::new(stream)).await?,
+            MailSecurity::Tls => {
+                let stream = self.secure(outgoing, &host, stream).await?;
+                self.hello(Secured { first: b"", stream }).await?
             }
-            let secured = connection.starttls(self.parameters(server)?, &me).await;
-            secured.map_err(|error| match error.status() {
-                Some(_) => NotSent::NoStarttls,
-                None => not_secured(&error),
-            })?;
-        }
+            MailSecurity::Starttls => {
+                let open = Open::new(stream);
+                let mut connection = self.hello(open.clone()).await?;
+                if !connection.can_starttls() {
+                    connection.abort().await;
+                    return Err(NotSent::NoStarttls);
+                }
+                let begins = connection.command(commands::Starttls).await;
+                begins.map_err(|error| match error.status() {
+                    Some(_) => NotSent::NoStarttls,
+                    None => not_secured(&error),
+                })?;
+                // The mail library would secure it with sessions that it remembers. And nothing that was said
+                // in the clear counts any more: it goes with this, also what came after the last answer.
+                drop(connection);
+                let stream = open.take().ok_or(NotSent::HungUp)?;
+                let stream = self.secure(outgoing, &host, stream).await?;
+                let first = b"220 \r\n";
+                self.hello(Secured { first, stream }).await?
+            }
+        };
         if let Some(login) = &server.login {
             // Never without it in silence: letters that go without a login are counted.
             let Some(password) = &opened.password else {
@@ -665,27 +719,27 @@ impl Mailer {
         Ok(connection)
     }
 
-    fn tls(&self, outgoing: &Outgoing) -> Result<tokio_rustls::TlsConnector, NotSent> {
-        #[cfg(test)]
-        if let Some(trusted) = &self.trusted {
-            return Ok(test_server::trusting(trusted));
-        }
-        Ok(outgoing.tls().clone())
+    async fn hello(
+        &self,
+        stream: impl AsyncTokioStream + 'static,
+    ) -> Result<AsyncSmtpConnection, NotSent> {
+        let me = ClientId::Domain(self.name.clone());
+        let connection = AsyncSmtpConnection::connect_with_transport(Box::new(stream), &me).await;
+        connection.map_err(|error| at(&error, NotSent::TurnedAway))
     }
 
-    fn parameters(&self, server: &MailServer) -> Result<TlsParameters, NotSent> {
-        let parameters = TlsParameters::builder(server.host.clone());
+    async fn secure(
+        &self,
+        outgoing: &Outgoing,
+        host: &Host,
+        stream: Counted,
+    ) -> Result<TlsStream<Counted>, NotSent> {
+        let tls = outgoing.tls_for_letters();
         #[cfg(test)]
-        let parameters = match &self.trusted {
-            Some(trusted) => {
-                let trusted = lettre::transport::smtp::client::Certificate::from_der(
-                    trusted.as_ref().to_vec(),
-                );
-                parameters.add_root_certificate(trusted.map_err(|_| NotSent::Certificate)?)
-            }
-            None => parameters,
-        };
-        parameters.build().map_err(|_| NotSent::Certificate)
+        let tls = self.trusted.as_ref().unwrap_or(tls);
+        let name = tls_name(host).ok_or(NotSent::Host)?;
+        let secured = tls.connect(name, stream).await;
+        secured.map_err(|error| not_secured(&error))
     }
 }
 
@@ -695,16 +749,7 @@ async fn announce(
     message: &lettre::Message,
 ) -> Result<(), NotSent> {
     let envelope = message.envelope();
-    let mut parameters = Vec::new();
-    let is_ascii = |address: &Address| AsRef::<str>::as_ref(address).is_ascii();
-    if !envelope.from().is_none_or(is_ascii) || !envelope.to().iter().all(is_ascii) {
-        let info = connection.server_info();
-        if !info.supports_feature(Extension::SmtpUtfEight) {
-            return Err(NotSent::NoAddress);
-        }
-        parameters.push(MailParameter::SmtpUtfEight);
-    }
-    let sender = commands::Mail::new(envelope.from().cloned(), parameters);
+    let sender = commands::Mail::new(envelope.from().cloned(), Vec::new());
     let taken = connection.command(sender).await;
     taken.map_err(|error| at(&error, NotSent::Sender))?;
     for to in envelope.to() {
@@ -826,65 +871,107 @@ fn not_secured(error: &(dyn Error + 'static)) -> NotSent {
     }
 }
 
-/// A connection as the mail library takes one.
-#[derive(Debug)]
-struct Open(Counted);
+/// A connection as the mail library takes one. It can be taken back, to go on with it under TLS.
+#[derive(Clone, Debug)]
+struct Open(Arc<Mutex<Option<Counted>>>);
+
+impl Open {
+    fn new(stream: Counted) -> Self {
+        Self(Arc::new(Mutex::new(Some(stream))))
+    }
+
+    fn take(&self) -> Option<Counted> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
+
+    fn with<T>(&self, what: impl FnOnce(Pin<&mut Counted>) -> T) -> io::Result<T> {
+        let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let stream = held.as_mut().ok_or(io::ErrorKind::NotConnected)?;
+        Ok(what(Pin::new(stream)))
+    }
+}
 
 #[derive(Debug)]
-struct Secured(TlsStream<Counted>);
+struct Secured {
+    /// Read before all else. The mail library waits for the server's first word, and after STARTTLS a
+    /// server says none.
+    first: &'static [u8],
+    stream: TlsStream<Counted>,
+}
 
 impl AsyncTokioStream for Open {
     fn peer_addr(&self) -> io::Result<SocketAddr> {
-        self.0.peer()
+        self.with(|stream| stream.peer())?
     }
 }
 
 impl AsyncTokioStream for Secured {
     fn peer_addr(&self) -> io::Result<SocketAddr> {
-        self.0.get_ref().0.peer()
+        self.stream.get_ref().0.peer()
     }
 }
 
-macro_rules! passes_on {
-    ($name:ident) => {
-        impl AsyncRead for $name {
-            fn poll_read(
-                mut self: Pin<&mut Self>,
-                context: &mut Context<'_>,
-                into: &mut ReadBuf<'_>,
-            ) -> Poll<io::Result<()>> {
-                Pin::new(&mut self.0).poll_read(context, into)
-            }
-        }
-
-        impl AsyncWrite for $name {
-            fn poll_write(
-                mut self: Pin<&mut Self>,
-                context: &mut Context<'_>,
-                from: &[u8],
-            ) -> Poll<io::Result<usize>> {
-                Pin::new(&mut self.0).poll_write(context, from)
-            }
-
-            fn poll_flush(
-                mut self: Pin<&mut Self>,
-                context: &mut Context<'_>,
-            ) -> Poll<io::Result<()>> {
-                Pin::new(&mut self.0).poll_flush(context)
-            }
-
-            fn poll_shutdown(
-                mut self: Pin<&mut Self>,
-                context: &mut Context<'_>,
-            ) -> Poll<io::Result<()>> {
-                Pin::new(&mut self.0).poll_shutdown(context)
-            }
-        }
-    };
+impl AsyncRead for Open {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        into: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        self.with(|stream| stream.poll_read(context, into))?
+    }
 }
 
-passes_on!(Open);
-passes_on!(Secured);
+impl AsyncRead for Secured {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        into: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        if self.first.is_empty() {
+            return Pin::new(&mut self.stream).poll_read(context, into);
+        }
+        let (now, later) = self.first.split_at(self.first.len().min(into.remaining()));
+        into.put_slice(now);
+        self.first = later;
+        Poll::Ready(Ok(()))
+    }
+}
+
+impl AsyncWrite for Open {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        from: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        self.with(|stream| stream.poll_write(context, from))?
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.with(|stream| stream.poll_flush(context))?
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.with(|stream| stream.poll_shutdown(context))?
+    }
+}
+
+impl AsyncWrite for Secured {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        from: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.stream).poll_write(context, from)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_flush(context)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_shutdown(context)
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -893,7 +980,8 @@ mod tests {
 
     use super::test_server::{Answers, HANGS_UP, HANGS_UP_IN_THE_LETTER, Security, TestServer};
     use super::*;
-    use crate::outgoing::OutgoingSettings;
+    use crate::outgoing::{OutgoingSettings, remembering_nothing};
+    use tokio_rustls::TlsConnector;
 
     fn mail() -> Mail {
         Mail {
@@ -933,10 +1021,15 @@ mod tests {
         }
     }
 
+    fn trusting(certificate: &rustls::pki_types::CertificateDer<'static>) -> TlsConnector {
+        remembering_nothing(test_server::trusting(certificate).config().as_ref().clone())
+    }
+
     fn mailer(own: Option<Opened>, trusted: Option<&TestServer>) -> Mailer {
         let outgoing = OutgoingSettings::of("").read(&mut Faults::default());
         let mut mailer = Mailer::new(own, &outgoing.unwrap(), "login.example.com".to_owned());
-        mailer.trusted = trusted.and_then(|server| server.certificate.clone());
+        let certificate = trusted.and_then(|server| server.certificate.as_ref());
+        mailer.trusted = certificate.map(trusting);
         mailer
     }
 
@@ -965,6 +1058,51 @@ mod tests {
             assert_eq!(letter.logged_in, has_login);
             assert_eq!(letter.hello, "login.example.com");
         }
+    }
+
+    /// Refusal R13: whoever has a letter sent to themselves would see by a quicker one that another went out
+    /// just before, and so that its address is known.
+    #[tokio::test]
+    async fn no_letter_makes_the_next_one_quicker() {
+        for (security, how) in [
+            (MailSecurity::Tls, Security::Tls),
+            (MailSecurity::Starttls, Security::Starttls),
+        ] {
+            let server = TestServer::start(how, Answers::default()).await;
+            let mailer = mailer(Some(opened(&server, security)), Some(&server));
+            for _ in 0..3 {
+                assert_eq!(mailer.send(&mail()).await, Ok(()), "{how:?}");
+            }
+            assert_eq!((server.connections(), server.resumed()), (3, 0), "{how:?}");
+        }
+    }
+
+    /// Whoever is on the way can add to what is said in the clear, and none of it counts under TLS.
+    #[tokio::test]
+    async fn what_was_said_before_tls_does_not_count() {
+        let answers = Answers {
+            starttls: "220 go on\r\n220 mail.example.com\r\n250 mail.example.com",
+            ..Answers::default()
+        };
+        let server = TestServer::start(Security::Starttls, answers).await;
+        let own = with_login(opened(&server, MailSecurity::Starttls));
+        let sent = mailer(Some(own), Some(&server)).send(&mail()).await;
+        assert_eq!(sent, Ok(()));
+        assert!(
+            server
+                .letters()
+                .iter()
+                .all(|one| one.under_tls && one.logged_in)
+        );
+        // It thinks better of it.
+        server.answer(Answers {
+            starttls: "454 not now",
+            ..Answers::default()
+        });
+        let own = with_login(opened(&server, MailSecurity::Starttls));
+        let sent = mailer(Some(own), Some(&server)).send(&mail()).await;
+        assert_eq!(sent, Err(NotSent::NoStarttls));
+        assert_eq!((server.letters().len(), server.logins()), (1, 1));
     }
 
     /// Nothing of a letter is given to whoever is not known to be the mail server.
@@ -1202,7 +1340,7 @@ mod tests {
         let outgoing = OutgoingSettings::of("127.0.0.0/8, ::1").read(&mut Faults::default());
         let name = "login.example.com".to_owned();
         let mut mailer = Mailer::new(None, &outgoing.unwrap(), name);
-        mailer.trusted = server.certificate.clone();
+        mailer.trusted = server.certificate.as_ref().map(trusting);
         let post = Post {
             mailer,
             ring: ring.clone(),
@@ -1447,6 +1585,8 @@ mod tests {
             mail_sender_name_file: None,
             mail_letters_a_day: given("letters"),
             mail_letters_a_day_file: None,
+            letters_at_once: given("at_once"),
+            letters_at_once_file: None,
         }
     }
 
@@ -1473,6 +1613,24 @@ mod tests {
     }
 
     #[test]
+    fn whoever_runs_it_says_how_many_letters_are_on_their_way() {
+        for (given, expected) in [
+            (vec![], Some(50)),
+            (vec![("at_once", "2")], Some(2)),
+            (vec![("at_once", "1000")], Some(1000)),
+            (vec![("at_once", "1")], None),
+            (vec![("at_once", "1001")], None),
+            (vec![("at_once", "many")], None),
+        ] {
+            let mut faults = Faults::default();
+            let read = settings(&given).letters_at_once(&mut faults);
+            assert_eq!(read, expected, "{given:?}");
+            let said = faults.to_string().contains("[letters_at_once_wrong]");
+            assert_eq!(said, expected.is_none());
+        }
+    }
+
+    #[test]
     fn a_mail_server_is_read_from_the_settings() {
         let mut faults = Faults::default();
         assert!(settings(&[]).read(&mut faults).unwrap().is_none());
@@ -1488,6 +1646,17 @@ mod tests {
             assert_eq!(read.server.security.as_str(), security.unwrap_or("tls"));
             assert_eq!(read.server.sender_name, "Hallkeep");
         }
+        let typed = settings(&[host, ("sender", "login@m\u{fc}ller.example")]);
+        let read = typed.read(&mut faults).unwrap().unwrap();
+        assert_eq!(read.server.sender, "login@xn--mller-kva.example");
+        let typed = settings(&[host, ("sender", "log\u{456}n@example.com")]);
+        let mut faults = Faults::default();
+        assert!(typed.read(&mut faults).is_none());
+        let said = faults.to_string();
+        assert!(
+            said.contains("looks like \"i\"") && said.contains("[mail_sender_wrong]"),
+            "{said}"
+        );
         for (given, code) in [
             (vec![("port", "25")], "mail_host_missing"),
             (vec![host], "mail_sender_missing"),

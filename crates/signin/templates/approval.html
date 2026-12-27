@@ -42,6 +42,11 @@
 <div class="stack">
 {% include "approval_no.html" %}
 </div>
+{% when Can::OwnRecovery %}
+<p class="big">This is about how you get in yourself, so somebody else has to say who you are. Nobody else here can answer it now, and you can only say no.</p>
+<div class="stack">
+{% include "approval_no.html" %}
+</div>
 {% when Can::Unreadable %}
 <p class="big">You can only say no to this. After that, the agent can ask again.</p>
 <div class="stack">

@@ -440,9 +440,9 @@ impl Tx<System> {
     /// Those that were for a program that lost its answer, and whose half minute is over.
     pub(crate) async fn forget_salts_of_agents(&mut self, since: OffsetDateTime) -> Result<u64> {
         let forgotten = sqlx::query(
-            "UPDATE agent_sign_ins SET salt = NULL WHERE key_id IN (
+            "UPDATE agent_sign_ins SET salt = NULL WHERE key_id = ANY (ARRAY(
                 SELECT key_id FROM agent_sign_ins WHERE salt IS NOT NULL AND refreshed_at <= $1
-                ORDER BY refreshed_at LIMIT 10000 FOR NO KEY UPDATE SKIP LOCKED)",
+                ORDER BY refreshed_at LIMIT 10000 FOR NO KEY UPDATE SKIP LOCKED))",
         )
         .bind(since)
         .execute(self.connection())

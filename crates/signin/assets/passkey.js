@@ -29,6 +29,18 @@ const NO_ANSWER = new Told(
   "Nothing was done. Check your connection and press the button again.",
 );
 
+/** The last step got no answer, so what it was to do may be done: a new passkey may work already. */
+function mayBeDone() {
+  const { look } = form.dataset;
+  return new Told(
+    "Hallkeep did not answer",
+    look
+      ? "Your new passkey may be kept all the same. Look before you make another."
+      : "It may be done all the same, and your new passkey work already. Try signing in with it before you press again.",
+    { go: look ? ["See your passkeys", look] : ["Sign in", `${issuer}/sign-in`] },
+  );
+}
+
 async function send(step, data) {
   let response;
   let answer;
@@ -122,14 +134,18 @@ function describe(input) {
   else input.removeAttribute("aria-describedby");
 }
 
-function tell({ title, detail, fields = [], reference }) {
+function tell({ title, detail, fields = [], reference, go }) {
   const marked = fields.map(({ name, message }) => {
-    const input = form.elements.namedItem(name);
+    const found = form.elements.namedItem(name);
+    // A choice is several inputs of one name, and what is wrong with it stands below them all.
+    const input = found instanceof RadioNodeList ? found[0] : found;
     const wrong = document.createElement("p");
     wrong.className = "wrong";
     wrong.id = `${input.id}-wrong`;
     wrong.textContent = message;
-    input.after(wrong);
+    const choice = input.closest("fieldset");
+    if (choice) choice.append(wrong);
+    else input.after(wrong);
     input.setAttribute("aria-invalid", "true");
     describe(input);
     return input;
@@ -144,6 +160,11 @@ function tell({ title, detail, fields = [], reference }) {
     ? ` If you ask someone for help, give them this number: ${reference}.`
     : "";
   trouble.replaceChildren(strong, detail + number);
+  if (go) {
+    const link = document.createElement("a");
+    [link.textContent, link.href] = go;
+    trouble.append(" ", link);
+  }
   trouble.hidden = false;
   trouble.focus();
 }
@@ -170,9 +191,17 @@ form.addEventListener("submit", async (event) => {
     check();
     // A page with nothing to fill in sends nothing.
     const data = "empty" in form.dataset ? null : Object.fromEntries(new FormData(form));
-    const { step, options } = await send("start", data);
+    const { step, options } = await send("start", data).catch((error) => {
+      // A page that wants a sign-in from a moment ago: there and back, with what was typed.
+      if (error.code === "sign_in_again" && form.dataset.again) {
+        location.assign(form.dataset.again);
+      }
+      throw error;
+    });
     const credential = await (passkey === "new" ? make(options) : use(options));
-    const { go } = await send("finish", { step, credential });
+    const { go } = await send("finish", { step, credential }).catch((error) => {
+      throw error === NO_ANSWER && passkey === "new" ? mayBeDone() : error;
+    });
     location.assign(go);
     return;
   } catch (error) {

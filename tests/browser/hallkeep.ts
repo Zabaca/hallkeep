@@ -4,11 +4,12 @@ import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { writeFile } from "node:fs/promises";
-import { createServer } from "node:net";
+import { type AddressInfo, connect, createServer, type Server, type Socket } from "node:net";
 import { fileURLToPath } from "node:url";
 import { test as base, expect, type Page } from "@playwright/test";
 import postgres from "postgres";
 import { Device, linkIn, setUpAt } from "./device.ts";
+import { Mailbox } from "./post.ts";
 
 const program = fileURLToPath(new URL("../../target/debug/hallkeep", import.meta.url));
 const server = process.env.HALLKEEP_TEST_DATABASE_URL;
@@ -18,14 +19,21 @@ export class Hallkeep {
   private process: ChildProcess | undefined;
   private printed = "";
   private log = "";
+  /** The port that the program took, which its log names. */
+  private port = 0;
+  private stopping = false;
+  /** What to do when the program ends by itself, so that nothing goes on waiting for it. */
+  onEnd = () => {};
 
   private constructor(
     private readonly env: NodeJS.ProcessEnv,
     readonly address: string,
     readonly database: postgres.Sql,
+    private readonly front: Front,
+    readonly mailbox: Mailbox,
   ) {}
 
-  /** `more` is settings beside those that it needs. */
+  /** `more` is set over what every test has. */
   static async start(more: NodeJS.ProcessEnv = {}): Promise<Hallkeep> {
     // scripts/test-postgres removes a database with such a name when a test left it behind.
     const time = Date.now().toString(16).padStart(12, "0");
@@ -35,13 +43,18 @@ export class Hallkeep {
     await admin.end();
     const url = new URL(server as string);
     url.pathname = `/${name}`;
-    const port = await freePort();
-    const address = `http://localhost:${port}`;
+    const front = await Front.open();
+    const address = `http://localhost:${front.port}`;
+    const mailbox = await Mailbox.open();
     const env = {
       ...process.env,
+      HALLKEEP_MAIL_HOST: "127.0.0.1",
+      HALLKEEP_MAIL_PORT: `${mailbox.port}`,
+      HALLKEEP_MAIL_SECURITY: "none",
+      HALLKEEP_MAIL_SENDER: "login@example.com",
       HALLKEEP_DATABASE_URL: url.href,
       HALLKEEP_KEY_RING: ringLine(),
-      HALLKEEP_LISTEN: `127.0.0.1:${port}`,
+      HALLKEEP_LISTEN: "127.0.0.1:0",
       HALLKEEP_PUBLIC_ADDRESS: address,
       // The program that a test has let in says who it is there.
       HALLKEEP_OUTGOING_NETWORKS: "127.0.0.0/8",
@@ -49,8 +62,9 @@ export class Hallkeep {
       ...more,
     };
     const database = postgres(url.href, { max: 1, connection: { search_path: "hallkeep" } });
-    const hallkeep = new Hallkeep(env, address, database);
+    const hallkeep = new Hallkeep(env, address, database, front, mailbox);
     await hallkeep.serve();
+    front.passTo(hallkeep.port);
     return hallkeep;
   }
 
@@ -63,12 +77,27 @@ export class Hallkeep {
     // Only of this start, since it says so again after each.
     let log = "";
     await new Promise<void>((started, failed) => {
+      let serves = false;
       child.stderr.on("data", (text) => {
         log += text;
         this.log += text;
-        if (log.includes("Hallkeep has started.")) started();
+        // The whole line, or the number could be cut short.
+        const port = /Hallkeep has started\..* listening=127\.0\.0\.1:(\d+)\n/.exec(log)?.[1];
+        if (port === undefined || serves) return;
+        serves = true;
+        this.port = Number(port);
+        started();
       });
-      child.on("exit", () => failed(new Error(log)));
+      // Once all that it had to say is read.
+      child.on("close", (code, signal) => {
+        const said = `the program ended (${signal ?? code}):\n${log.slice(-4000)}`;
+        if (!serves) failed(new Error(said));
+        else if (!this.stopping) {
+          this.onEnd();
+          // Thrown from here, it is told as what failed the test that runs.
+          throw new Error(said);
+        }
+      });
     });
   }
 
@@ -97,12 +126,18 @@ export class Hallkeep {
   }
 
   /** Makes a key, so that the commands after this one can change what is in the organization, which
-   * has to be named when there are several. */
+   * has to be named when there are several. They ask the program itself: while one runs, nothing
+   * else here does, so nothing would be passed on. */
   manage(...organization: string[]) {
     const which = organization.flatMap((name) => ["--organization", name]);
     const made = this.run("key", "create", "--owner", "--json", ...which);
     this.env.HALLKEEP_KEY = JSON.parse(made).secret;
-    this.env.HALLKEEP_SERVER = this.address;
+    this.env.HALLKEEP_SERVER = `http://127.0.0.1:${this.port}`;
+  }
+
+  /** For what is not about approval: a command does at once what would wait for a person. */
+  async agentsWaitForNobody() {
+    await this.database.unsafe("UPDATE hallkeep.organizations SET agents_need_approval = false");
   }
 
   recoveryLink(): string {
@@ -124,11 +159,14 @@ export class Hallkeep {
   }
 
   async stop() {
+    this.stopping = true;
     const child = this.process;
     if (child && child.exitCode === null) {
       child.kill();
       await once(child, "exit");
     }
+    this.front.close();
+    this.mailbox.close();
     const name = new URL(this.env.HALLKEEP_DATABASE_URL as string).pathname.slice(1);
     await this.database.end();
     const admin = postgres(server as string, { max: 1 });
@@ -145,14 +183,72 @@ function ringLine(): string {
   return line;
 }
 
-async function freePort(): Promise<number> {
-  const probe = createServer().listen(0, "127.0.0.1");
-  await once(probe, "listening");
-  const address = probe.address();
-  probe.close();
-  await once(probe, "close");
-  if (address === null || typeof address === "string") throw new Error("no port");
-  return address.port;
+/**
+ * The address that a test knows Hallkeep by. The program takes a port of its own, which only its
+ * log names, and has to be told its public address before that. So this holds a port from the
+ * first and passes every connection on, as a proxy in front of it does. A port that is looked for
+ * and let go can be taken by another before the program has it.
+ */
+class Front {
+  private to = 0;
+  private readonly open = new Set<Socket>();
+  private readonly servers: Server[] = [];
+
+  /**
+   * `localhost` is 127.0.0.1 and ::1, and a browser asks ::1 first. Both are held: else whoever
+   * listens there, or on every address with this port, is asked in place of this.
+   */
+  static async open(): Promise<Front> {
+    for (let tries = 1; ; tries++) {
+      const front = new Front();
+      await front.hold("127.0.0.1", 0);
+      try {
+        await front.hold("::1", front.port);
+        return front;
+      } catch (error) {
+        // A machine without IPv6 has nobody there either.
+        if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE") return front;
+        front.close();
+        if (tries === 20) throw error;
+      }
+    }
+  }
+
+  private async hold(host: string, port: number) {
+    const server = createServer((from) => this.passOn(from));
+    server.listen(port, host);
+    await once(server, "listening");
+    this.servers.push(server);
+  }
+
+  private passOn(from: Socket) {
+    const on = connect(this.to, "127.0.0.1");
+    for (const [one, other] of [
+      [from, on],
+      [on, from],
+    ] as const) {
+      this.open.add(one);
+      one.on("error", () => other.destroy());
+      one.on("close", () => {
+        this.open.delete(one);
+        other.end();
+      });
+      one.pipe(other);
+    }
+  }
+
+  get port(): number {
+    return (this.servers[0]?.address() as AddressInfo).port;
+  }
+
+  passTo(port: number) {
+    this.to = port;
+  }
+
+  close() {
+    for (const server of this.servers) server.close();
+    for (const one of this.open) one.destroy();
+  }
 }
 
 interface Fixtures {
@@ -162,10 +258,37 @@ interface Fixtures {
   complaints: string[];
 }
 
+/** Writes down what `page` complains of. */
+export function listen(page: Page, complaints: string[]) {
+  page.on("pageerror", (error) => {
+    // WebKit tells the page of this, which other browsers keep to themselves: sizes that changed are
+    // told of a frame later, and nothing is lost by it.
+    if (!error.message.startsWith("ResizeObserver loop completed")) complaints.push(error.message);
+  });
+  page.on("console", (message) => {
+    const said = message.text();
+    // An answer that is a refusal is one of these too, and tests ask for some.
+    const refusal = said.startsWith("Failed to load resource");
+    // Firefox says this of every page whose policy takes no picture, such as the sign-in pages: it
+    // asks for a tab's picture by itself.
+    const tabPicture = said.includes("/favicon.ico") && said.includes("img-src");
+    // And this of a font whose page was left before it came: NS_BINDING_ABORTED.
+    const left = said.includes("downloadable font: download failed") && said.includes("status=2152398850");
+    // To take a picture in WebKit, Playwright adds a style sheet, which the page's policy refuses. A
+    // run without pictures still hears of a sheet of the page's own.
+    const picture = process.env.SHOTS !== undefined && said.startsWith("Refused to apply a stylesheet");
+    const fault = !refusal && !tabPicture && !left && !picture;
+    if (message.type() === "error" && fault) complaints.push(said);
+  });
+}
+
 export const test = base.extend<Fixtures>({
-  // biome-ignore lint/correctness/noEmptyPattern: Playwright reads what is asked for from here.
-  hallkeep: async ({}, use, info) => {
+  hallkeep: async ({ browser }, use, info) => {
     const hallkeep = await Hallkeep.start();
+    // With its pages closed, a test stops waiting for them.
+    hallkeep.onEnd = () => {
+      for (const context of browser.contexts()) context.close().catch(() => {});
+    };
     await use(hallkeep);
     if (info.status !== info.expectedStatus) {
       await writeFile(info.outputPath("program.txt"), await hallkeep.evidence());
@@ -178,12 +301,7 @@ export const test = base.extend<Fixtures>({
   complaints: [
     async ({ page }, use) => {
       const complaints: string[] = [];
-      page.on("pageerror", (error) => complaints.push(error.message));
-      page.on("console", (message) => {
-        // An answer that is a refusal is one of these too, and tests ask for some.
-        const refusal = message.text().startsWith("Failed to load resource");
-        if (message.type() === "error" && !refusal) complaints.push(message.text());
-      });
+      listen(page, complaints);
       await use(complaints);
       expect(complaints).toEqual([]);
     },

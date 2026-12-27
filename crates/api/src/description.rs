@@ -9,7 +9,7 @@ use utoipa::{PartialSchema, ToSchema};
 use crate::approvals::WaitsShown;
 use crate::problem::{Code, ProblemShown, name_of};
 use crate::route::{LINES, Route, Takes};
-use crate::shown::List;
+use crate::shown::{List, SortedList};
 use crate::{Storage, names, table};
 
 /// What a body looks like.
@@ -35,7 +35,16 @@ impl Shape {
 
     /// A list of these. Each kind of list has a name of its own.
     pub fn list_of<T: ToSchema>() -> Self {
-        let mut list = Self::of::<List<T>>();
+        Self::listing::<T, List<T>>()
+    }
+
+    /// The same for one that is sorted by name.
+    pub fn sorted_list_of<T: ToSchema>() -> Self {
+        Self::listing::<T, SortedList<T>>()
+    }
+
+    fn listing<T: ToSchema, L: ToSchema>() -> Self {
+        let mut list = Self::of::<L>();
         let whole = list.all.remove(&list.name).unwrap_or_default();
         list.name = format!("{}List", T::name());
         list.all.insert(list.name.clone(), whole);
@@ -116,6 +125,7 @@ fn parameters<S: Storage>(route: &Route<S>) -> Vec<Value> {
         // A number and a switch are written without quotes.
         let example = match one.takes {
             Takes::Number(..) | Takes::Flag => serde_json::from_str(one.example).ok(),
+            Takes::Ids(_) => Some(json!([one.example])),
             _ => None,
         };
         all.push(json!({
@@ -151,6 +161,9 @@ fn what_it_takes(takes: Takes) -> Value {
     match takes {
         Takes::Text => json!({ "type": "string" }),
         Takes::Id => json!({ "type": "string", "format": "uuid" }),
+        Takes::Ids(most) => json!({
+            "type": "array", "maxItems": most, "items": { "type": "string", "format": "uuid" },
+        }),
         Takes::Time => json!({ "type": "string", "format": "date-time" }),
         Takes::Flag => json!({ "type": "boolean" }),
         Takes::Number(from, to) => json!({ "type": "integer", "minimum": from, "maximum": to }),

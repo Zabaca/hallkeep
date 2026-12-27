@@ -62,15 +62,19 @@ MCP is the second part, with a Result of its own below.
 - *A new key's secret is given with the answer that it waits,* and does nothing until the yes. So is the link of an invitation, when the agent asks for it. If it is lost, a person says no and the agent asks again.
 - *No API and no command says yes.* Only the page does. No agent changes `agents_need_approval`, in either direction.
 - *A key for named apps* is judged by what it writes: each entry has to be about one of them. What it reads is not narrowed.
+- *Somebody leaves:* what their agents asked for and still waits is over, also when they come back. What they said yes to was done in that moment, so nothing of it is open, and it stays as anything that they did themselves. The report names the agents whose keys stop, and not yet what those had asked for.
+- *Giving a person access does not wait,* whichever way: by itself, to a group, or by putting somebody into a group that has it. So an agent may answer somebody who asked for access (25b) without a yes too: the answer gives nothing that it could not give by the other ways. Nobody answers for themselves, and that goes for whoever would say yes to an agent as well (`Tx::is_on_the_word_of`).
 - *Exports:* all agents of an organization have two places together, of the six there now are.
 - *Turning `offline_access` off* ends the refresh tokens from before, also when it is turned on again.
 
 **Left**
 
 - **For 24:** a page to turn approval off, a list of agents, and who allowed a change in the console's log. Until then it takes the API.
-- **For 12:** a recovery waits by the entry that it writes (`recovery_started`), which only a test of the rule itself has seen so far.
+- **What changes an owner takes the word of an owner,** as it does by hand: a role given to them or taken, their address, a recovery. The page tells an admin so and offers them no yes (`Event::changes_person`).
+- **A recovery waits** since 12 is joined. Nobody says yes to their own (`own_recovery`), whether the agent works for them or for somebody else, as nobody starts one for themselves. Their page says so and offers a no alone.
+- **After 17:** the report on somebody who leaves lists the requests that end with them.
+- **For whoever changes the sign-in rules by an agent's request:** by hand, the rules are refused when they shut out whoever changes them. With an agent that goes for the owners alone, and not for whoever says yes.
 - An agent that sets up an app gives access last, or the first address and the front check wait too.
-- **For 23:** a button in the console with which a person makes a new link for somebody who was invited. Until then it takes the API with their session, or the agent asks.
 - An agent that waits out 30 days after a new name is not found out by the name any more, only by where the app leads and how many have it.
 - A look-up of a key takes 3 trips to the database where it took 5. Under heavy load that measured about 3.4 ms against 5 to 14; it was not measured on a quiet machine.
 - Four tests that measure time failed once here with a load of 55 on the machine, and passed alone and in every later run: `a_caller_who_asks_too_much`, `others_are_answered_while_a_plan_is_worked_out`, `plans_do_not_keep_an_admin_from_ending_a_stolen_key`, `a_plan_that_loses_the_database_is_tried_again`.

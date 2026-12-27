@@ -1,0 +1,13 @@
+{% extends "door.html" %}
+{% block script %}{% endblock %}
+{% block title %}Write these codes down{% endblock %}
+{% block question %}Write these codes down{% endblock %}
+{% block more %}<p class="lede">{% if is_new_step %}Your second step is on. {% endif %}When you do not have your phone, one of these takes its place. Each works once.</p>{% endblock %}
+{% block note %}They are shown only now.{% if !is_new_step %} The ones you had before do not work any more.{% endif %}{% endblock %}
+{% block answer %}
+<ul class="codes">
+{% for code in &codes %}<li><code>{{ code }}</code></li>
+{% endfor %}</ul>
+<p>Print them, or keep them in your password manager. Not on the phone alone: they are for when it is gone.</p>
+<div class="stack"><a class="b yes" href="{{ next }}">I have written them down</a></div>
+{% endblock %}

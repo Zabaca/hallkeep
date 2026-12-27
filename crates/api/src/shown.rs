@@ -1,9 +1,11 @@
 //! What the answers of several routes are made of.
 
-use hallkeep_core::{AgentId, Listed, Maker, MembershipId, Mention, Named, Role};
+use hallkeep_core::{AgentId, Listed, Maker, MembershipId, Mention, Named, Role, Sorted};
 use serde::Serialize;
 use utoipa::ToSchema;
 use uuid::Uuid;
+
+use crate::route::packed;
 
 /// Part of a list.
 #[derive(Serialize, ToSchema)]
@@ -20,6 +22,30 @@ impl<T: ToSchema> List<T> {
         Self {
             next: last.filter(|_| listed.more).map(|id| id.to_string()),
             items: listed.items.into_iter().map(show).collect(),
+        }
+    }
+}
+
+/// Part of a list that is sorted by name, without regard to capitals or to marks on letters, and then by
+/// address.
+#[derive(Serialize, ToSchema)]
+pub struct SortedList<T: ToSchema> {
+    pub items: Vec<T>,
+    /// Send this as `after`, just as it is, to go on. Null when there is nothing after these. Somebody whose
+    /// name is changed while you go through the pages can be in two of them or in none.
+    #[schema(required = true, example = json!(null))]
+    pub next: Option<String>,
+    /// How many there are in all that fit what was asked for, on every page.
+    #[schema(example = 1)]
+    pub total: u64,
+}
+
+impl<T: ToSchema> SortedList<T> {
+    pub fn of<R>(sorted: Sorted<R>, show: impl Fn(R) -> T) -> Self {
+        Self {
+            next: sorted.next.as_ref().map(packed),
+            total: sorted.total,
+            items: sorted.items.into_iter().map(show).collect(),
         }
     }
 }

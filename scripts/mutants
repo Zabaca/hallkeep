@@ -4,6 +4,7 @@
 #
 #   scripts/mutants                  changes since origin/main, in files git knows (git add new ones)
 #   scripts/mutants <base> <args>    since another commit; the rest goes to cargo mutants
+#   scripts/mutants --left           names what the last run here did not judge, when it was cut off
 #
 # With nextest a mutant is done at the first test that fails, where `cargo test` finishes the test
 # program it is in. The tests that are named after the files of these mutants go first, then the quick
@@ -13,15 +14,37 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+first=target/mutants.first
+
+# without_verdict <names, sorted> <mutants.out>
+without_verdict() {
+  { cat "$2"/{caught,unviable,missed,timeout}.txt 2>/dev/null || true; } | LC_ALL=C sort | LC_ALL=C comm -23 "$1" -
+}
+
 # all_judged <names, sorted> <mutants.out>: a mutant without a verdict must not pass for a caught one.
 all_judged() {
   local unjudged
-  unjudged="$(LC_ALL=C sort "$2"/{caught,unviable,missed,timeout}.txt | LC_ALL=C comm -23 "$1" -)"
+  unjudged="$(without_verdict "$1" "$2")"
   if [ -n "$unjudged" ]; then
     printf 'scripts/mutants: these were not judged, which is a fault of this script:\n%s\n' "$unjudged" >&2
     exit 1
   fi
 }
+
+if [ "${1:-}" = --left ]; then
+  if [ ! -e "$first/listed" ]; then
+    echo "scripts/mutants: there is no run here that got as far as its list, so nothing was judged." >&2
+    exit 1
+  fi
+  unjudged="$(for names in "$first"/*.txt; do without_verdict "$names" "${names%.txt}/mutants.out"; done)"
+  { cat "$first"/*/mutants.out/missed.txt 2>/dev/null || true; } | LC_ALL=C sort >"$first/missed"
+  missed="$(without_verdict "$first/missed" target/mutants.out)"
+  [ -z "$unjudged" ] || printf 'Not judged, %s:\n%s\n' "$(wc -l <<<"$unjudged" | tr -d ' ')" "$unjudged"
+  [ -z "$missed" ] || printf 'No test caught these, and those of documentation were still to come:\n%s\n' "$missed"
+  [ -z "$unjudged$missed" ] || exit 1
+  echo "Every mutant was judged."
+  exit 0
+fi
 
 base="${1:-origin/main}"
 shift || true
@@ -51,8 +74,9 @@ say="--caught --unviable"
 baseline="--baseline=skip"
 limit=yes
 # `--shard` picks from what is left after `--iterate` took out what is judged, so together they give
-# a share other mutants than it had. The second pass therefore goes without it.
+# a share other mutants than it had. Whatever goes by names therefore goes without it.
 unsharded=(--in-diff target/mutants.diff)
+in_place=
 value=
 for argument in "$@"; do
   if [ -n "$value" ]; then
@@ -60,8 +84,9 @@ for argument in "$@"; do
     continue
   fi
   case "$argument" in
-    --shard) value=yes ;;
-    --shard=*) ;;
+    --shard | --sharding) value=yes ;;
+    --shard=* | --sharding=*) ;;
+    --in-place) in_place=yes unsharded+=("$argument") ;;
     # Given twice, these are an error.
     --baseline | --baseline=*) baseline='' unsharded+=("$argument") ;;
     -t | --timeout | --timeout=*) limit='' unsharded+=("$argument") ;;
@@ -75,52 +100,55 @@ for argument in "$@"; do
 done
 
 mkdir -p target
-first=target/mutants.first
 rm -rf target/mutants.out "$first"
 git diff --merge-base "$base" >target/mutants.diff
 
+# only <names> <folder>: has the next `cargo mutants --iterate` there judge these and no others. It skips
+# what an earlier run caught, so here that is all the others.
+only() {
+  mkdir -p "$2/mutants.out"
+  LC_ALL=C comm -23 "$first/all" "$1" >"$2/mutants.out/caught.txt"
+}
+
+# can_notice <names>: the tests of what is built on the crates of these. No other can notice a change in
+# them, so the tests of the store, which are many, are left out for the pages. Those that read the source
+# of other crates are in crates/hallkeep, which is built on all.
+can_notice() {
+  sed -nE 's#^crates/([^/]+)/.*#hallkeep-\1#p' "$1" | sort -u |
+    sed -E 's/^hallkeep-hallkeep$/hallkeep/; s/.*/rdeps(=&)/' | paste -sd '|' -
+}
+
 if [ "$passes" -eq 2 ]; then
   mkdir -p "$first"
-  cargo mutants --list --in-diff target/mutants.diff "$@" | LC_ALL=C sort >"$first/share.txt"
-  if [ ! -s "$first/share.txt" ]; then
+  cargo mutants --list --in-diff target/mutants.diff "$@" | LC_ALL=C sort >"$first/share"
+  if [ ! -s "$first/share" ]; then
     echo "scripts/mutants: no mutants here."
     exit 0
   fi
+  cargo mutants --list "${unsharded[@]}" | LC_ALL=C sort >"$first/all"
+  # One file after the other, each with its own tests first: those of all files of a share are so many
+  # that they put nothing first. Each is a call, which copies the code and builds it anew, unless it is
+  # `--in-place`. So without that it is one call for all.
+  if [ -n "$in_place" ]; then
+    cut -d: -f1 "$first/share" | sort -u | while read -r file; do
+      awk -F: -v file="$file" '$1 == file' "$first/share" >"$first/${file//\//-}.txt"
+    done
+  else
+    cp "$first/share" "$first/all-files.txt"
+  fi
+  touch "$first/listed"
 fi
 
 HALLKEEP_TEST_DATABASE_URL="${HALLKEEP_TEST_DATABASE_URL:-$(scripts/test-postgres)}"
 export HALLKEEP_TEST_DATABASE_URL
 
 if [ "$passes" -eq 2 ]; then
-  echo "== With nextest, until one test fails"
-  # The tests of crates/store/src/plans/setup.rs have `plans` and `setup` in their names, and so have
-  # many elsewhere that are about the same.
-  names="$(sed -nE 's#^crates/[^/]+/src/([^:]+)\.rs:.*#\1#p' "$first/share.txt" |
-    tr '/' '\n' | sort -u | sed -E '/^(lib|main|mod)$/d; s/.*/test(~&)/' | paste -sd '|' -)"
-  # Those that go through all of crates/oidc are the program crates/hallkeep/tests/oidc.rs, and their
-  # own names do not say so. They are many, so the quick ones go before them.
-  programs="$({
-    sed -nE 's#^crates/([^/]+)/src/([^:]+)\.rs:.*#\1/\2#p' "$first/share.txt" | tr '/-' '\n_'
-    # What crates/signin shows is looked at in these.
-    ! grep -q '^crates/signin/' "$first/share.txt" || printf 'pages\npasskeys\n'
-  } | sort -u | while read -r name; do
-    [ ! -e "crates/hallkeep/tests/$name.rs" ] || echo "binary(=$name)"
-  done | paste -sd '|' -)"
-  {
-    cat .config/nextest.toml
-    # Of two that fit a test the first one counts.
-    override='\n[[profile.mutants.overrides]]\nfilter = "%s"\npriority = %s\n'
-    [ -z "$names" ] || printf "$override" "$names" 100
-    [ -z "$programs" ] || printf "$override" "$programs" 40
-  } >"$first/nextest.toml"
-
   # A test that fails on the code as it is would make every mutant look caught. cargo mutants tries
-  # beforehand only the tests of the crates that it changes, so this tries them all.
+  # beforehand only the tests of the crates that it changes, so this tries all that are to judge.
   export NEXTEST_PROFILE=mutants
-  config="--config-file=$PWD/$first/nextest.toml"
   cargo test --quiet --workspace --no-run
   SECONDS=0
-  if ! cargo nextest run --workspace "$config"; then
+  if ! cargo nextest run --workspace --filterset="$(can_notice "$first/share")"; then
     echo "scripts/mutants: tests fail on the code as it is, so nothing is judged." >&2
     exit 4
   fi
@@ -128,29 +156,67 @@ if [ "$passes" -eq 2 ]; then
   least="$(sed -nE 's/^minimum_test_timeout = ([0-9]+)$/\1/p' .cargo/mutants.toml)"
   [ -z "$limit" ] || limit="--timeout=$((SECONDS * 3 > least ? SECONDS * 3 : least))"
 
-  cargo mutants --in-diff target/mutants.diff --output "$first" $say $baseline $limit \
-    --test-tool nextest --cargo-test-arg="$config" "$@" || code=$?
-  # 2 is a survivor and 3 one that ran into the limit. Anything else judged nothing.
-  case "$code" in
-    0 | 2 | 3) ;;
-    *)
-      echo "scripts/mutants: this pass did not run, so nothing is judged. What went wrong is above." >&2
-      exit "$code"
-      ;;
-  esac
-  all_judged "$first/share.txt" "$first/mutants.out"
-  LC_ALL=C sort "$first/mutants.out/missed.txt" >"$first/left.txt"
+  for list in "$first"/*.txt; do
+    part="${list%.txt}"
+    # The tests of crates/store/src/plans/setup.rs have `plans` and `setup` in their names, and so have
+    # many elsewhere that are about the same.
+    names="$(sed -nE 's#^crates/[^/]+/src/([^:]+)\.rs:.*#\1#p' "$list" |
+      tr '/' '\n' | sort -u | sed -E '/^(lib|main|mod)$/d; s/.*/test(~&)/' | paste -sd '|' -)"
+    # Those that go through all of crates/oidc are the program crates/hallkeep/tests/oidc.rs, and their
+    # own names do not say so. They are many, so the quick ones go before them.
+    programs="$({
+      sed -nE 's#^crates/([^/]+)/src/([^:]+)\.rs:.*#\1/\2#p' "$list" | tr '/-' '\n_'
+      # What crates/signin shows is looked at in all those that are not named after another crate.
+      ! grep -q '^crates/signin/' "$list" ||
+        for file in crates/hallkeep/tests/*.rs; do
+          name="$(basename "$file" .rs)"
+          [ -d "crates/${name//_/-}" ] || echo "$name"
+        done
+    } | sort -u | while read -r name; do
+      [ ! -e "crates/hallkeep/tests/$name.rs" ] || echo "binary(=$name)"
+    done | paste -sd '|' -)"
+    {
+      cat .config/nextest.toml
+      # Of two that fit a test the first one counts.
+      override='\n[[profile.mutants.overrides]]\nfilter = "%s"\npriority = %s\n'
+      [ -z "$names" ] || printf "$override" "$names" 100
+      [ -z "$programs" ] || printf "$override" "$programs" 40
+    } >"$part.toml"
+    # What nextest cannot read would fail for every mutant, which looks like caught. This comes before
+    # the first mutant, so that nothing is built anew for it.
+    if ! cargo nextest list --workspace --config-file="$PWD/$part.toml" \
+      --filterset="$(can_notice "$list")" >"$part.tests"; then
+      echo "scripts/mutants: nextest does not take $part.toml, so nothing is judged." >&2
+      exit 4
+    fi
+  done
+
+  for list in "$first"/*.txt; do
+    part="${list%.txt}"
+    echo "== ${part##*/} with nextest, until one test fails"
+    only "$list" "$part"
+    code=0
+    cargo mutants --output "$part" $say $baseline $limit --iterate "${unsharded[@]}" --test-tool nextest \
+      --cargo-test-arg="--config-file=$PWD/$part.toml" --cargo-test-arg="--filterset=$(can_notice "$list")" || code=$?
+    # 2 is a survivor and 3 one that ran into the limit. Anything else judged nothing.
+    case "$code" in
+      0 | 2 | 3) ;;
+      *)
+        echo "scripts/mutants: this pass did not run, so nothing is judged. What went wrong is above." >&2
+        exit "$code"
+        ;;
+    esac
+    all_judged "$list" "$part/mutants.out"
+  done
+  LC_ALL=C sort "$first"/*/mutants.out/missed.txt >"$first/left"
   code=0
 
-  if [ -s "$first/left.txt" ]; then
+  if [ -s "$first/left" ]; then
     echo "== The tests of documentation, for what no other test caught:"
-    cat "$first/left.txt"
-    # `--iterate` skips what an earlier run caught. Here that is every mutant but those.
-    mkdir -p target/mutants.out
-    cargo mutants --list "${unsharded[@]}" | LC_ALL=C sort |
-      LC_ALL=C comm -23 - "$first/left.txt" >target/mutants.out/caught.txt
+    cat "$first/left"
+    only "$first/left" target
     cargo mutants --output target $say --iterate "${unsharded[@]}" -- --doc || code=$?
-    case "$code" in 0 | 2 | 3) all_judged "$first/left.txt" target/mutants.out ;; esac
+    case "$code" in 0 | 2 | 3) all_judged "$first/left" target/mutants.out ;; esac
   fi
 else
   cargo mutants --in-diff target/mutants.diff --output target $say "$@" || code=$?
@@ -158,12 +224,12 @@ fi
 
 # A line that ran into the time limit was judged by no test: either the change loops without end, or
 # the tests have outgrown the limit, and then every survivor hides behind it. So it fails as well.
-timeouts="$(cat "$first/mutants.out/timeout.txt" target/mutants.out/timeout.txt 2>/dev/null || true)"
+timeouts="$(cat "$first"/*/mutants.out/timeout.txt target/mutants.out/timeout.txt 2>/dev/null || true)"
 # With nextest it is only the test that is stopped, and its log names the mutant.
-if [ -s "$first/left.txt" ]; then
-  timeouts+="$(grep -l TIMEOUT-PASS "$first"/mutants.out/log/*.log | while read -r log; do
+if [ -s "$first/left" ]; then
+  timeouts+="$(grep -l TIMEOUT-PASS "$first"/*/mutants.out/log/*.log | while read -r log; do
     sed -n 's#^\*\*\* \(crates/.*\)#\1#p' "$log"
-  done | LC_ALL=C sort | LC_ALL=C comm -12 "$first/left.txt" - || true)"
+  done | LC_ALL=C sort | LC_ALL=C comm -12 "$first/left" - || true)"
 fi
 if [ -n "$timeouts" ]; then
   echo "scripts/mutants: these ran into the time limit, so no test has judged them. One that is an endless loop goes in .cargo/mutants.toml, with the reason. If the tests take longer than minimum_test_timeout there, raise it:" >&2

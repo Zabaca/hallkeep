@@ -1,10 +1,13 @@
 import { useOrganization } from "../api/organization.ts";
-import { useList } from "../api/read.ts";
+import { type ReadList, useList } from "../api/read.ts";
 import { addressIn, areas } from "../app/areas.ts";
-import { Page } from "../app/Page.tsx";
+import { ListHeading, Page } from "../app/Page.tsx";
+import { useOpen } from "../frame/use-open.ts";
+import { buttonClass } from "../kit/Button.tsx";
 import { dayName } from "../lib/time.ts";
 import { Happened } from "../log/Happened.tsx";
 import type { AuditEntry } from "../log/Sentence.tsx";
+import { type AccessRequest, Asked, othersOf } from "./Asked.tsx";
 import { words } from "./Home.words.ts";
 import "./Home.css";
 
@@ -17,37 +20,93 @@ const titleOf = (entries: readonly AuditEntry[], more: boolean): string => {
   return words.today(count, more && count === entries.length);
 };
 
-/**
- * What waits for a yes, and what happened. What waits comes with ticket 17: it stands under the title,
- * which then says how much does.
- */
+/** What waits for a yes, and what happened. */
 export default function Home() {
+  return useOrganization().may("manage_access") ? <WhoeverAnswers /> : <Shown />;
+}
+
+const WhoeverAnswers = () => <Shown asked={useList("/access-requests", {})} />;
+
+/** What waits stands under the title, which then says how much does. */
+const Shown = ({ asked }: { asked?: ReadList<AccessRequest> }) => {
   const organization = useOrganization();
   const log = useList("/audit-log", {}, {}, PAGE);
+  const { open } = useOpen();
   const jobs = areas
     .flatMap((area) => area.jobs ?? [])
     .filter((job) => organization.may(job.needs));
   const { load } = log;
+  // Once something is open beside it, what happened is the list that it was chosen from.
+  const list = open !== undefined;
+  const waits =
+    asked?.load.state === "ready" ? othersOf(asked.load.value, organization.caller.id).length : 0;
+  const happened =
+    load.state === "ready" ? titleOf(load.value, log.more !== undefined) : words.plain;
+  // What stands over the links grows when it is read: a title of two lines on a phone, and who waits.
+  // A link that moves under a finger is not pressed, so none is offered before then.
+  const settled = load.state !== "loading" && asked?.load.state !== "loading";
+  const { unverified } = organization;
+  const onePasskey = organization.onePasskey && organization.role === "owner";
+  // What is theirs to do stands under the title, which then says so and not what happened.
+  // Said once it stands there, which is when the links may be pressed.
+  const owed = list || !settled ? 0 : Number(unverified) + Number(onePasskey);
   return (
     <Page
       title={words.title}
+      // Below the links on a phone, so it waits as they do.
       other={
-        <div className="stack-tight">
-          <h2>{words.happened}</h2>
-          <Happened of={log} />
-        </div>
+        list || !settled ? undefined : (
+          <div className="stack-tight">
+            <h2>{words.happened}</h2>
+            <Happened of={log} />
+          </div>
+        )
       }
     >
-      <h1>{load.state === "ready" ? titleOf(load.value, log.more !== undefined) : words.plain}</h1>
-      {jobs.length > 0 && (
-        <ul className="jobs" aria-label={words.jobs}>
-          {jobs.map((job) => (
-            <li key={job.to}>
-              <a href={addressIn(organization.name, job.to)}>{job.title}</a>
-            </li>
-          ))}
-        </ul>
-      )}
+      <ListHeading aria-live="polite">
+        {waits > 0
+          ? words.waiting(waits, asked?.more !== undefined)
+          : owed > 0
+            ? words.toDo(owed)
+            : happened}
+      </ListHeading>
+      {asked !== undefined && <Asked of={asked} />}
+      {list ? (
+        <div className="home-list">
+          <Happened of={log} />
+        </div>
+      ) : settled ? (
+        <>
+          {unverified && (
+            <div className="home-owed stack-tight">
+              <p>{words.unverified}</p>
+              <div className="buttons">
+                {/* A page of the server's, where the address is shown to be theirs. */}
+                <a className={buttonClass("go")} href="/ways-in">
+                  {words.verify}
+                </a>
+              </div>
+            </div>
+          )}
+          {onePasskey && (
+            <div className="home-owed stack-tight">
+              <p>{words.onePasskey}</p>
+              <p>
+                <a href="/ways-in">{words.addWay}</a>
+              </p>
+            </div>
+          )}
+          {jobs.length > 0 && (
+            <ul className="jobs" aria-label={words.jobs}>
+              {jobs.map((job) => (
+                <li key={job.to}>
+                  <a href={addressIn(organization.name, job.to)}>{job.title}</a>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      ) : null}
     </Page>
   );
-}
+};
