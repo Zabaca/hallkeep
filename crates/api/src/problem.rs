@@ -140,7 +140,7 @@ codes! {
     RulesNobodyMeets "rules_nobody_meets" UNPROCESSABLE_ENTITY "Nobody could sign in by these rules",
     RulesUnreadable "rules_unreadable" CONFLICT "The stored rules cannot be read",
     RulesShutOutMaker "rules_shut_out_maker" CONFLICT "These rules would shut out whoever makes them",
-    RulesShutOutOwners "rules_shut_out_owners" CONFLICT "These rules would shut out every owner",
+    RulesShutOutOwners "rules_shut_out_owners" CONFLICT "These rules would shut out every owner who counts",
     RulesFirst "rules_first" CONFLICT "The sign-in rules have to be mended first",
     NobodyToOffer "nobody_to_offer" UNPROCESSABLE_ENTITY "There is no organization with this id",
     AlreadyOffered "already_offered" CONFLICT "The app was offered before",

@@ -1028,7 +1028,7 @@ export interface paths {
         head?: never;
         /**
          * Changes what is sent of the sign-in rules, and leaves the rest as it is.
-         * @description They count at once, also for those who are signed in: whoever does not meet them has to sign in again. Rules that nobody can meet are refused, and so are rules that would shut out whoever sends this or every owner. An owner who joined or came back within the last seven days does not count there, unless they are the first one there is or send this themselves, signed in: otherwise the refusal would tell what somebody new has set up. The version is that of the organization. Needs the permission `change_organization`.
+         * @description They count at once, also for those who are signed in: whoever does not meet them has to sign in again. Rules that nobody can meet are refused, and so are rules that would shut out whoever sends this or every owner. An owner who joined or came back within the last seven days does not count there, unless they send this themselves, signed in, or are the first owner of an organization that is as new: otherwise the refusal would tell what somebody new has set up. The version is that of the organization. Needs the permission `change_organization`.
          */
         patch: operations["change_rules"];
         trace?: never;
@@ -3430,7 +3430,7 @@ export interface components {
          *     | `rules_nobody_meets` | 422 | Nobody could sign in by these rules |
          *     | `rules_unreadable` | 409 | The stored rules cannot be read |
          *     | `rules_shut_out_maker` | 409 | These rules would shut out whoever makes them |
-         *     | `rules_shut_out_owners` | 409 | These rules would shut out every owner |
+         *     | `rules_shut_out_owners` | 409 | These rules would shut out every owner who counts |
          *     | `rules_first` | 409 | The sign-in rules have to be mended first |
          *     | `nobody_to_offer` | 422 | There is no organization with this id |
          *     | `already_offered` | 409 | The app was offered before |

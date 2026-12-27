@@ -22,7 +22,9 @@ impl Store {
             let was = tx.rules(version).await?.rules;
             let (becomes, changes) = was.changed(change)?;
             if !changes.is_empty() {
-                tx = tx.leaves_someone_in(by, by.role(), &becomes, now).await?;
+                tx = tx
+                    .leaves_someone_in(by, by.role(), &was, &becomes, now)
+                    .await?;
             }
             // It goes from one person to the next, which with thousands takes a small server longer than a
             // list may.
@@ -91,8 +93,8 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use hallkeep_core::{
-        EntryFilter, Failure, GetIn, Management, Means, Method, OrganizationFailure, Organizations,
-        Page, Role, Worse,
+        EntryFilter, Failure, GetIn, Management, Means, MembershipId, Method, OrganizationFailure,
+        Organizations, Page, Role, Worse,
     };
     use uuid::Uuid;
 
@@ -119,8 +121,9 @@ mod tests {
         touches.unwrap()
     }
 
-    /// Everybody in the fixture joined long ago.
-    const LONG_AGO: &str = "UPDATE memberships SET created_at = now() - interval '30 days'";
+    /// Everybody in the fixture joined long ago, an organization that is as old.
+    const LONG_AGO: &str = "UPDATE memberships SET created_at = now() - interval '30 days';
+        UPDATE organizations SET created_at = now() - interval '30 days'";
 
     async fn joined_long_ago() -> Fixture {
         let fixture = Fixture::create().await;
@@ -336,8 +339,8 @@ mod tests {
         }
     }
 
-    /// Refusal R17, and whom it must not stop: of the owners who joined lately the first one there is counts,
-    /// or a new organization could not change its rules, and so does whoever is signed in and asks.
+    /// Refusal R17, and whom it must not stop: in an organization that is new itself the first owner
+    /// counts, or it could not change its rules, and in each whoever is signed in and asks.
     #[tokio::test]
     async fn a_new_owner_counts_when_they_are_the_first_or_ask_themselves() {
         let fixture = Fixture::create().await;
@@ -378,9 +381,10 @@ mod tests {
         let shut_out = Err(Error::Management(Failure::Organization(
             OrganizationFailure::RulesShutOutOwners,
         )));
-        for (what, first_since, second_since, by, change, may) in [
+        for (what, organization_since, first_since, second_since, by, change, may) in [
             (
-                "on the first day",
+                "first day",
+                "3 hours",
                 "2 hours",
                 "1 hour",
                 &key,
@@ -388,7 +392,8 @@ mod tests {
                 true,
             ),
             (
-                "on the first day, the other",
+                "first day, the other",
+                "3 hours",
                 "2 hours",
                 "1 hour",
                 &key,
@@ -396,27 +401,75 @@ mod tests {
                 false,
             ),
             (
-                "on the first day, the other first",
+                "first day, the other first",
+                "3 hours",
                 "1 hour",
                 "2 hours",
                 &key,
                 &passkey,
                 true,
             ),
-            ("by a key", "30 days", "2 days", &key, &passkey, false),
-            ("by an admin", "30 days", "2 days", &admin, &passkey, false),
+            (
+                "a week to the hour",
+                "167 hours",
+                "2 hours",
+                "1 hour",
+                &key,
+                &password,
+                true,
+            ),
+            (
+                "an old one with new owners",
+                "169 hours",
+                "2 hours",
+                "1 hour",
+                &key,
+                &password,
+                false,
+            ),
+            (
+                "the same by themselves",
+                "30 days",
+                "2 hours",
+                "1 hour",
+                &signed_in,
+                &passkey,
+                true,
+            ),
+            (
+                "by a key", "30 days", "30 days", "2 days", &key, &passkey, false,
+            ),
+            (
+                "by an admin",
+                "30 days",
+                "30 days",
+                "2 days",
+                &admin,
+                &passkey,
+                false,
+            ),
             (
                 "by themselves",
+                "30 days",
                 "30 days",
                 "2 days",
                 &signed_in,
                 &passkey,
                 true,
             ),
-            ("after a week", "30 days", "8 days", &key, &passkey, true),
+            (
+                "after a week",
+                "30 days",
+                "30 days",
+                "8 days",
+                &key,
+                &passkey,
+                true,
+            ),
         ] {
             let sql = format!(
-                "UPDATE organizations SET rules = '{{\"second_step\": false}}';
+                "UPDATE organizations SET rules = '{{\"second_step\": false}}',
+                    created_at = now() - interval '{organization_since}';
                 UPDATE memberships SET created_at = now() - interval '{first_since}'
                     WHERE id = '{}';
                 UPDATE memberships SET created_at = now() - interval '{second_since}'
@@ -430,6 +483,121 @@ mod tests {
             assert_eq!(before.map(drop), expected, "{what}");
             let done = store.change_rules(by, None, change, now()).await;
             assert_eq!(done.map(drop), expected, "{what}");
+        }
+    }
+
+    /// Refusal R17: an owner who gives the role up for a while, and has it back from a second mailbox of
+    /// their own, learns nothing of the newcomer who is then the owner that is here longest.
+    #[tokio::test]
+    async fn nobody_steps_aside_to_learn_of_a_new_owner() {
+        let mut answers = Vec::new();
+        for elsewhere in [false, true] {
+            let fixture = joined_long_ago().await;
+            let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+            let (robin, mailbox) = (&a.admin, &a.member);
+            let (key, _) = agent(store, a, "ops", [7; 32]).await;
+            // Whoever is new has a passkey alone, and whoever belongs elsewhere a password too.
+            let (newcomer, membership) = (b.member.person.as_uuid(), MembershipId::new());
+            let less = if elsewhere {
+                String::new()
+            } else {
+                format!("DELETE FROM passwords WHERE person_id = '{newcomer}';")
+            };
+            let sql = format!(
+                "UPDATE organizations SET rules = '{{\"second_step\": false}}'; {less}
+                DELETE FROM passwords WHERE person_id IN ('{}', '{}');
+                INSERT INTO memberships (id, organization_id, person_id, name, address, created_at)
+                VALUES ('{membership}', '{}', '{newcomer}', 'Sam', 'sam@example.com',
+                    now() - interval '2 hours');
+                UPDATE memberships SET created_at = now() - interval '1 hour' WHERE id = '{}'",
+                robin.person.as_uuid(),
+                mailbox.person.as_uuid(),
+                a.organization,
+                mailbox.membership
+            );
+            fixture.database.run(sql).await;
+            let by = Acting::operator(a.organization);
+            for owner in [robin.membership, membership, mailbox.membership] {
+                store.give_role(&by, owner, Role::Owner).await.unwrap();
+            }
+            let itself = inside(store, a, robin).await;
+            let gives_up = store.take_role(&itself, robin.membership, Role::Owner);
+            gives_up.await.unwrap();
+            answers.push(all_answers(&fixture, &key).await);
+            let second = inside(store, a, mailbox).await;
+            let back = store.give_role(&second, robin.membership, Role::Owner);
+            back.await.unwrap();
+        }
+        assert_eq!(answers[0], answers[1]);
+        // All but the one that leaves the ways in as they are.
+        let refused = answers[0].iter().filter(|answer| answer.is_err()).count();
+        assert_eq!(refused, 13);
+    }
+
+    /// Refusal R19 is about the ways to sign in. Where those stay as they are, no owner is asked about: an
+    /// owner whom they shut out already loses nothing by shorter sign-ins, and a refusal would tell of them.
+    #[tokio::test]
+    async fn rules_that_leave_the_ways_in_alone_are_not_refused_for_an_owner() {
+        let fixture = joined_long_ago().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let sql = format!(
+            "UPDATE organizations SET rules = '{{\"methods\": [\"password\"], \"second_step\": false}}';
+            DELETE FROM passwords WHERE person_id = '{}'",
+            a.admin.person.as_uuid()
+        );
+        fixture.database.run(sql).await;
+        let by = Acting::operator(a.organization);
+        let owner = a.admin.membership;
+        store.give_role(&by, owner, Role::Owner).await.unwrap();
+        let (key, _) = agent(store, a, "ops", [7; 32]).await;
+        let shut_out = Err(Error::Management(Failure::Organization(
+            OrganizationFailure::RulesShutOutOwners,
+        )));
+        let shorter = RulesChange {
+            idle_minutes: Some(30),
+            longest_hours: Some(3),
+            ..RulesChange::default()
+        };
+        let second_step = RulesChange {
+            second_step: Some(true),
+            ..shorter.clone()
+        };
+        let other_way = RulesChange {
+            longest_hours: Some(3),
+            ..methods(&[Method::Password, Method::EmailCode])
+        };
+        // Without mail nobody gets in by a code either.
+        let store = store.with_mail(false);
+        for (change, expected) in [
+            (&second_step, shut_out.clone()),
+            (&other_way, shut_out),
+            (&shorter, Ok(())),
+        ] {
+            let before = store.weigh_rules(&key, None, change, now()).await;
+            assert_eq!(before.map(drop), expected, "{change:?}");
+            let done = store.change_rules(&key, None, change, now()).await;
+            assert_eq!(done.map(drop), expected, "{change:?}");
+        }
+        // Where the rules cannot be read, a passkey stands in for what they say. That is no way that stays.
+        let whole = RulesChange {
+            second_step: Some(true),
+            idle_minutes: Some(30),
+            longest_hours: Some(3),
+            ..methods(&[Method::Passkey])
+        };
+        for (stored, expected) in [
+            (r#"{"methods": ["knock"]}"#, false),
+            (r#"{"methods": ["passkey"], "idle_minutes": 0}"#, true),
+        ] {
+            let sql = format!(
+                "DELETE FROM passkeys WHERE person_id = '{}';
+                ALTER TABLE organizations DROP CONSTRAINT IF EXISTS rules_can_be_met;
+                UPDATE organizations SET rules = '{stored}'",
+                a.admin.person.as_uuid()
+            );
+            fixture.database.run(sql).await;
+            let before = store.weigh_rules(&key, None, &whole, now()).await;
+            assert_eq!(before.is_ok(), expected, "{stored} {before:?}");
         }
     }
 

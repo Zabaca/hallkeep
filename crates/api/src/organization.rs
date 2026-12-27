@@ -105,7 +105,7 @@ fn of_the_organization<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<SignInRules>(),
             change_rules,
         )
-        .more("They count at once, also for those who are signed in: whoever does not meet them has to sign in again. Rules that nobody can meet are refused, and so are rules that would shut out whoever sends this or every owner. An owner who joined or came back within the last seven days does not count there, unless they are the first one there is or send this themselves, signed in: otherwise the refusal would tell what somebody new has set up. The version is that of the organization.")
+        .more("They count at once, also for those who are signed in: whoever does not meet them has to sign in again. Rules that nobody can meet are refused, and so are rules that would shut out whoever sends this or every owner. An owner who joined or came back within the last seven days does not count there, unless they send this themselves, signed in, or are the first owner of an organization that is as new: otherwise the refusal would tell what somebody new has set up. The version is that of the organization.")
         .takes::<RulesToChange>()
         .versioned()
         .tells_version(),
@@ -1391,7 +1391,7 @@ impl From<OrganizationFailure> for Problem {
             }
             OrganizationFailure::RulesShutOutOwners => Self::new(
                 Code::RulesShutOutOwners,
-                "No owner who counts here has set up what these rules want. One who joined or came back within the last seven days does not count yet, unless they are the first one there is or send this themselves, signed in. Nothing was changed.",
+                "No owner who counts here has set up what these rules want. One who joined or came back within the last seven days does not count yet, unless they send this themselves, signed in, or are the first owner of an organization that is as new. Nothing was changed.",
                 "Have an owner set up a passkey, or a second step beside their password, whichever these rules want. A code by mail counts only while Hallkeep has a mail server, and an outside login does not count yet. Then send this again.",
             ),
             OrganizationFailure::LogShortenedByOwner => Self::new(
