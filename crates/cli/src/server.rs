@@ -104,6 +104,13 @@ impl<'a> Ask<'a> {
         self
     }
 
+    /// For what goes on to a model: what others chose is marked in the sentences of the answer.
+    pub fn keeping_marks(mut self) -> Self {
+        self.headers
+            .push((hallkeep_mcp::KEEPS_MARKS, "1".to_owned()));
+        self
+    }
+
     /// For what the server does only once for each key, whether one is given or not.
     pub fn once(mut self, key: Option<&str>) -> Self {
         self.if_lost = match key {
@@ -159,7 +166,7 @@ impl Server {
             )
         })?;
         key.set_sensitive(true);
-        let mut server = Self {
+        let server = Self {
             http,
             base: found.server.clone(),
             key,
@@ -168,6 +175,25 @@ impl Server {
             warning: OnceLock::new(),
             done: Mutex::default(),
         };
+        server.met_again().await
+    }
+
+    /// The same server for another command: nothing was done yet, and it said nothing.
+    pub fn anew(&self) -> Self {
+        Self {
+            http: self.http.clone(),
+            base: self.base.clone(),
+            key: self.key.clone(),
+            me: self.me.clone(),
+            organization: self.organization.clone(),
+            warning: OnceLock::new(),
+            done: Mutex::default(),
+        }
+    }
+
+    /// With who the key is for now.
+    pub async fn met_again(&self) -> Result<Self, Problem> {
+        let mut server = self.anew();
         let me = server.send(server.at(&["me"]), &Ask::get(&[])).await?;
         let mine = me.pointer("/organizations/0").cloned();
         let mine = mine.ok_or_else(|| server.not_hallkeep("something else"))?;

@@ -15,6 +15,7 @@ use utoipa::ToSchema;
 use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::{Read, each, flag};
+use crate::plans::words::named;
 use crate::problem::{Code, Problem};
 use crate::route::{Answer, Call, Route};
 use crate::shown::{Note, Short};
@@ -173,7 +174,7 @@ pub struct FrontCheckToChange {
 impl FrontCheckShown {
     fn of<S>(front_check: FrontCheck, call: &Call<S>, key: Option<&RandomToken>) -> Self {
         let organization = call.organization();
-        let app = &front_check.app.name;
+        let app = named(&front_check.app.name);
         let mut notes = Vec::new();
         if key.is_some() {
             notes.push(Note::new(

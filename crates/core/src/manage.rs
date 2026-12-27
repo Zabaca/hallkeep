@@ -80,6 +80,8 @@ pub struct Whoami {
     pub organization: Mention<OrganizationId>,
     /// The name of the agent or of the membership.
     pub name: String,
+    /// The only apps that the key changes something of, when it is for named ones.
+    pub apps: Option<Vec<Mention<AppId>>>,
     /// Whether the address that the organization shows of them is a verified one, which is when apps are
     /// told it. None for whoever is no person.
     pub address_is_verified: Option<bool>,
@@ -131,6 +133,8 @@ pub struct MemberChanged {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MemberFilter {
     pub search: Option<Words>,
+    /// The whole of their name, in any mix of capitals. Several people can have it.
+    pub called: Option<String>,
     /// The address the organization wrote, in any mix of capitals.
     pub address: Option<String>,
     /// Only the members of this group.

@@ -29,7 +29,7 @@ DELETE /api/v1/organizations/{organization}/agents/{agent}                manage
     entries: &[
         (
             "approval_asked",
-            r#"{ "approval": "{id}", "what": "makes_admin" }"#,
+            r#"{ "approval": "{id}", "what": "makes_admin", "member": { "id": "{id}", "name": "Robin" }, "role": "admin" }"#,
         ),
         (
             "approval_answered",

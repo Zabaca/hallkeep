@@ -529,7 +529,10 @@ impl Management for Store {
 
     async fn whoami(&self, by: &Acting) -> Result<Whoami> {
         self.about_caller(by, |mut tx| async move {
-            let whoami = tx.whoami(by.actor()).await?;
+            let mut whoami = tx.whoami(by.actor()).await?;
+            if let Through::Key(key) = by.through() {
+                whoami.apps = tx.key(key).await?.apps;
+            }
             Ok((tx, whoami))
         })
         .await
@@ -886,7 +889,11 @@ impl Management for Store {
             if there.is_none() {
                 tx.create_agent(&agent, role).await?;
                 let agent = agent.clone();
-                let event = Event::AgentAdded { agent, role };
+                let event = Event::AgentAdded {
+                    agent,
+                    role,
+                    client_id: None,
+                };
                 tx.record(by.actor(), &event).await?;
             }
             let apps = match &new.apps {
@@ -908,6 +915,7 @@ impl Management for Store {
                 role: Some(role),
                 read_only: new.read_only,
                 apps,
+                client_id: None,
             };
             tx.record(by.actor(), &event).await?;
             let key = tx.key(id).await?;

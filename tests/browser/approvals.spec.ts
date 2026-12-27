@@ -102,6 +102,21 @@ for (const colorScheme of ["light", "dark"] as const) {
       await look("approval-answered");
       await page.goto(`${hallkeep.address}/apps`);
       await look("apps-with-approvals");
+      // Robin ends the agent that asked about Robin. That is said, and leads to where it is done by hand.
+      const own = ["person", "change", "robin@example.com", "--address", "robin.vega@example.com"];
+      const about = hallkeep.asks(...own);
+      await page.goto(about);
+      const organization = new URL(about).pathname.split("/")[2];
+      const ended = await page.evaluate(async (at) => {
+        const headers = { "content-type": "application/json" };
+        return (await fetch(at, { method: "DELETE", headers, body: "{}" })).status;
+      }, `/api/v1/organizations/${organization}/agents/owner`);
+      expect(ended).toBe(200);
+      await page.reload();
+      await page.getByText("ended the agent that asked for this").waitFor();
+      await look("approval-agent-ended");
+      await page.getByRole("link", { name: "Do it by hand" }).click();
+      await expect(page.getByRole("heading", { name: "Robin Vega" })).toBeVisible();
     });
   }
 }

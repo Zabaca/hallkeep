@@ -17,7 +17,8 @@ use axum::extract::DefaultBodyLimit;
 use axum::middleware::{from_fn, from_fn_with_state};
 use axum::routing::{get, post};
 use hallkeep_core::{
-    AccessStorage, Approvals, Approves, Asks, Invitations, Means, Sessions, SignIns, Tries, Waiting,
+    AccessStorage, Approvals, Approves, Asks, Invitations, LetsAgentsIn, Means, Sessions, SignIns,
+    Tries, Waiting,
 };
 use hallkeep_keys::{KeyRing, KeysNow};
 use tokio::sync::Notify;
@@ -26,6 +27,7 @@ mod address;
 mod approvals;
 mod asking;
 mod assets;
+mod connect;
 mod hashing;
 mod home;
 mod invitations;
@@ -99,8 +101,16 @@ struct App<S> {
     hashing: Hashing,
 }
 
+/// What a person decides here about agents.
+pub struct ForAgents<A, L> {
+    /// Makes the changes that they allow.
+    pub approves: A,
+    /// Lets in the programs that they say yes to.
+    pub lets_in: L,
+}
+
 /// The pages. `address` counts until setup has stored it, and `set_up` is told when that is done:
-/// setup ends when the first of `keys` is there. `approver` makes the changes that a person allows here.
+/// setup ends when the first of `keys` is there.
 pub fn routes<S: Storage>(
     storage: S,
     address: PublicAddress,
@@ -108,7 +118,7 @@ pub fn routes<S: Storage>(
     keys: KeysNow,
     ring: Arc<KeyRing>,
     sends_mail: bool,
-    approver: impl Approves,
+    for_agents: ForAgents<impl Approves, impl LetsAgentsIn>,
 ) -> Router {
     let app = App {
         storage,
@@ -165,7 +175,8 @@ pub fn routes<S: Storage>(
         .route("/setup/{link}/finish", post(setup::finish::<S>))
         .merge(means::routes())
         .merge(invitations::routes())
-        .merge(approvals::routes(approver))
+        .merge(approvals::routes(for_agents.approves))
+        .merge(connect::routes(for_agents.lets_in))
         .method_not_allowed_fallback(async || Problem::Method)
         .route_layer(from_fn_with_state(app.clone(), site::enter::<S>))
         .route("/assets/{version}/{folder}/{file}", get(assets::send))

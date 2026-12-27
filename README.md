@@ -4,6 +4,14 @@ An open source login server for companies and for the apps they build, written i
 
 **Status: not ready to use.** What works so far: you set it up, make a passkey, sign in and sign out. You can invite people, add apps and say who may open them, from the command or with the API, and people sign in to the apps with OpenID Connect. Signing out of Hallkeep also ends the sign-ins to apps that were begun from there, unless an app is set to outlast it, and tells each app that wants to know.
 
+This page is how to begin. The others are in [docs](docs), and all of it is at https://github.com/Zabaca/hallkeep:
+
+- [an app and its sign-in, with Grafana](examples/grafana/README.md), and [apps that have none of their own](docs/front-check/README.md)
+- [the setup of an organization in a file](docs/configuration-files/README.md)
+- [agents, and what waits for a person](docs/approval/README.md), and [Hallkeep for an AI model](docs/mcp/README.md)
+- [what each role may do](docs/roles.md), and [the words used here](CONTEXT.md)
+- [when the key ring is lost](docs/signing-key.md)
+
 ## Try it
 
 With Docker and a browser on the same machine:
@@ -51,7 +59,7 @@ It prints the link to standard output and keeps it out of its own log. For anyth
 
 **Connections to Postgres.** One copy of Hallkeep opens up to 20, or what `HALLKEEP_DATABASE_CONNECTIONS` says (8 at least). Two fifths are kept for people who sign in. A fifth each is for changes, for what the API reads and for finding out who calls it, so changes and lists, however many, keep nobody from signing in, and no organization has more than half of what the API reads with. Postgres allows 100 in all unless it is set up otherwise, and a small hosted one often far fewer: `SHOW max_connections` tells. Take what it allows, leave out ten for yourself, for commands and for backups, and what other programs use, and divide the rest by the number of copies. Count one copy more, because the old and the new one run side by side during an update. So with 100 and three copies, 20 each is good; with 30 and one copy, give 10.
 
-**Apps in a private network.** Hallkeep tells an app that someone signed out at the address that was given for it, if one was. Admins write those addresses, so it reaches public ones only. If apps of yours are in a private network, name that network: `HALLKEEP_OUTGOING_NETWORKS=10.20.0.0/16`, with commas between several. Whoever may add an app can then have Hallkeep send such a message to anything in there, so name no more than you need. The same setting lets an organization name a mail server of its own in there, which is reached only at port 25, 465, 587 or 2525. The mail server of your own settings can be anywhere without it. A proxy for outgoing requests is not used. When an app cannot be told, Hallkeep goes on trying for a day, and `hallkeep audit` says which app it is, what is wrong and since when, from the second try in a row that failed. Its own log says so from the first.
+**Apps in a private network.** Hallkeep tells an app that someone signed out at the address that was given for it, if one was. Admins write those addresses, so it reaches public ones only. If apps of yours are in a private network, name that network: `HALLKEEP_OUTGOING_NETWORKS=10.20.0.0/16`, with commas between several. Whoever may add an app can then have Hallkeep send such a message to anything in there, so name no more than you need. The same setting lets an organization name a mail server of its own in there, which is reached only at port 25, 465, 587 or 2525. The mail server of your own settings can be anywhere without it. Programs that people let in as agents have a setting of their own, `HALLKEEP_PROGRAM_NETWORKS` ([docs/mcp](docs/mcp/README.md)). A proxy for outgoing requests is not used. When an app cannot be told, Hallkeep goes on trying for a day, and `hallkeep audit` says which app it is, what is wrong and since when, from the second try in a row that failed. Its own log says so from the first.
 
 **Mail.** Hallkeep sends invitations through a mail server that you name with `HALLKEEP_MAIL_HOST` and `HALLKEEP_MAIL_SENDER`, and mostly `HALLKEEP_MAIL_LOGIN` and `HALLKEEP_MAIL_PASSWORD`, or `HALLKEEP_MAIL_PASSWORD_FILE`. It insists on TLS, from the first moment on (port 465). `HALLKEEP_MAIL_SECURITY=starttls` is for port 587, and `none` sends letters open, for a server on the same machine or network. A certificate authority that you add to the machine counts once Hallkeep has started again. `hallkeep test-mail you@example.com`, with the same settings, sends a letter and says in plain words what is wrong when it does not go. Without a mail server nothing is missing but the letters: whoever invites somebody gets the link to pass on.
 
@@ -94,7 +102,7 @@ A letter brings Sam the link when Hallkeep has a mail server. Without one, add `
 
 All of it can be kept in a file as well: `hallkeep export` writes what is there, `hallkeep plan` says what a changed file would do and to whom, and `hallkeep apply` does just that. [docs/configuration-files](docs/configuration-files/README.md) goes through it.
 
-The key above may do everything. An agent gets one of its own, `hallkeep key create deploy-agent --role admin`, and what could hand over your organization, such as making someone an admin, then waits until a person allows it. [docs/approval](docs/approval/README.md) says what waits, and how to end an agent.
+The key above may do everything. An agent gets one of its own, `hallkeep key create deploy-agent --role admin`, and what could hand over your organization, such as making someone an admin, then waits until a person allows it. [docs/approval](docs/approval/README.md) says what waits, and how to end an agent. An AI model can use Hallkeep directly, by the Model Context Protocol: `hallkeep mcp` with a key, or `/mcp` with your own sign-in. [docs/mcp](docs/mcp/README.md) shows both.
 
 These commands take `--json`, and their exit code says what kind of thing went wrong (`hallkeep --help`). Programs can call the API themselves: a running Hallkeep describes it at `/api/openapi.json`, and [docs/api/openapi.json](docs/api/openapi.json) is the same text.
 
