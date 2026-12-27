@@ -3516,6 +3516,39 @@ async fn somebody_who_leaves_is_reported_on_before_and_after() {
     assert!(detail.contains("before Hallkeep wrote any"), "{detail}");
 }
 
+/// The file whose place another has taken names nobody any more.
+#[tokio::test]
+async fn a_file_that_another_took_over_names_nobody() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let agent = api.admin(a).await;
+    let before = format!(
+        "{HERE}/people/{}/departure?before=true",
+        a.member.membership
+    );
+    let plans = format!("{HERE}/plans");
+    let text = "[groups.readers]\nmembers = [\"member@example.com\"]\n";
+    let first = json!({ "file": "first.toml", "text": text });
+    let second = json!({ "file": "second.toml", "text": text, "takes_over": "first.toml" });
+    let mut named = Vec::new();
+    for file in [first, second] {
+        let plan = api.post(&plans, file, &agent).await.good();
+        named.push(api.get(&before, &agent).await.good()["files"].clone());
+        let apply = format!("{plans}/{}/apply", plan["id"].as_str().unwrap());
+        api.post(&apply, json!({}), &agent).await.good();
+        named.push(api.get(&before, &agent).await.good()["files"].clone());
+    }
+    let (one, both) = (
+        json!(["first.toml", "main"]),
+        json!(["first.toml", "main", "second.toml"]),
+    );
+    // Planned alone, it has not taken anything over yet.
+    assert_eq!(
+        named,
+        [one.clone(), one, both, json!(["main", "second.toml"])]
+    );
+}
+
 /// An agent that ends whoever made its key ends itself, and somebody can end their own place. Both are told
 /// before.
 #[tokio::test]
