@@ -20,6 +20,7 @@ mod profiles;
 mod run;
 mod server;
 mod shown;
+mod templates;
 
 pub use commands::{Command, KeyToCreate};
 pub use organization::OrganizationToCreate;

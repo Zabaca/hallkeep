@@ -1,5 +1,6 @@
 use hallkeep_authentik::{
-    App, Condition, Connection, Frozen, Group, KnownAs, Person, TheirGroup, Turns, seen,
+    App, Condition, Connection, Frozen, Group, KnownAs, Oidc as TheirOidc, Person, TheirGroup,
+    Turns, seen,
 };
 
 use super::*;
@@ -167,6 +168,72 @@ fn what_stops_the_move_comes_before_all_else() {
         (&vault["open_there"], &vault["open_here"]),
         (&json!(3), &json!(0))
     );
+}
+
+fn by_oidc(title: &str, public: bool) -> App {
+    App {
+        connection: Connection::Oidc(TheirOidc {
+            number: 1,
+            client_id: "the-old-one".to_owned(),
+            public,
+            redirect_addresses: Vec::new(),
+            logout_addresses: Vec::new(),
+            tell_sign_out_address: None,
+            offline_access: false,
+            told_in_id_token: false,
+        }),
+        ..app(title, &[1])
+    }
+}
+
+#[test]
+fn where_the_three_settings_stand_is_said_for_an_app_that_we_know() {
+    let mut seen = there("Wiki");
+    assert_eq!(three_settings(&seen.moving), None);
+    let apps = [
+        ("numbers", by_oidc("Grafana", false)),
+        ("jellyfin", by_oidc("Films", false)),
+        ("proxmox", by_oidc("Machines", true)),
+        ("onepassword", by_oidc("1Password", true)),
+        ("intranet", by_oidc("Start here", false)),
+        // It asks nobody by OpenID Connect, so it has none of the three.
+        ("forgejo", app("Forgejo", &[1])),
+    ];
+    let apps = apps.map(|(name, app)| (id(name), app));
+    seen.moving.apps.extend(apps);
+    let report = report(&seen);
+    let said = words(&seen, &report);
+    println!("{said}");
+    for part in [
+        "Moving an app changes three settings in it, once: the issuer, the client id and the secret.",
+        "they are the way back for as long as authentik runs.",
+        "\n  numbers: Grafana by its name.\n",
+        "\n    issuer: auth_url (Authorization address); token_url (Token address); api_url (Userinfo address); jwk_set_url (Keys address), if it is set; signout_redirect_url (Sign-out address), if it is set\n    client id: client_id\n    secret: client_secret\n",
+        "\n  jellyfin: Jellyfin by its name. This is from its documentation, and nobody tried it.\n",
+        "\n    issuer: oidEndpoint (Issuer)\n    client id: oidClientId\n    secret: oidSecret",
+        "\n    issuer: issuer-url (Issuer)\n    client id: client-id\n    secret: none, it uses PKCE",
+        "\n  onepassword: 1Password by its name. It cannot move as it is. ",
+        "\n  intranet: no template of ours has this name.",
+    ] {
+        assert!(said.contains(part), "{part}\n{said}");
+    }
+    assert!(!said.contains("the-old-one") && !said.contains("Forgejo by"));
+
+    let of = |name: &str| {
+        let mut apps = report["apps"].as_array().unwrap().iter();
+        apps.find(|app| app["app"] == name).unwrap()["in_the_app"].clone()
+    };
+    let numbers = of("numbers");
+    assert_eq!(
+        (&numbers["template"], &numbers["tried"], &numbers["cannot"]),
+        (&json!("grafana"), &json!(true), &Value::Null)
+    );
+    assert_eq!(
+        numbers["settings"][0],
+        json!({ "setting": "auth_url", "which": "issuer", "value": "Authorization address", "optional": false })
+    );
+    assert!(of("onepassword")["cannot"].is_string());
+    assert_eq!((of("intranet"), of("forgejo")), (Value::Null, Value::Null));
 }
 
 #[test]
