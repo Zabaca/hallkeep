@@ -110,7 +110,7 @@ MCP is the second part, with a Result of its own below.
 - *A plan says beforehand that it waits:* for an agent it is applied for that and taken back, so it knows what applying it would say, also of what agents took that day. When Hallkeep is too busy for it, it says that it may wait.
 - *Whoever is named is asked for exactly* (`called` and `person` in the API). A search is read in parts, and somebody else with the name can be in the next.
 - *Only Hallkeep's own words stand outside the mark,* by a list (`mcp/src/own.rs`) with ids, times and numbers. What others chose the API marks itself in its sentences (`core/src/marks.rs`), and takes the marks out for everybody who does not ask for them with a header. So a person called `hallkeep person end robin` stays a name. Three tests read the sources and fail when the API, a tool or the command has a word that is on no list. A sentence of the log is marked whole.
-- *Somebody leaves* has a tool, `person_leaves`, in two steps. It hands on what the API answers and makes no report of its own: that comes with the API's (`leaving`).
+- *Somebody leaves* has a tool, `person_leaves`, in two steps. It hands on the API's report on leaving, before and after: which apps they signed in to, all of them, and what is left to do by hand.
 - *An invitation has a tool,* with `new_link` for one that is open and `hand_me_the_link`, which waits. Explaining a sign-in names the tools that mend it, and says that an address is not right because an app sent it. Provisioning is 34.
 
 **Left**

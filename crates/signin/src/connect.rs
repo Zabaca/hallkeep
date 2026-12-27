@@ -438,7 +438,30 @@ fn outage(outage: Outage) -> Problem {
 
 #[cfg(test)]
 mod tests {
+    use hallkeep_core::AgentId;
+    use time::macros::datetime;
+
     use super::*;
+
+    #[test]
+    fn one_from_before_says_on_which_day_it_was_used_last() {
+        let now = datetime!(2027-01-10 09:30 UTC);
+        let used = |last_used_at| {
+            let one = LetIn {
+                agent: AgentId::new(),
+                at: datetime!(2026-12-01 08:00 UTC),
+                last_used_at,
+            };
+            known_of(&one, now)
+        };
+        assert!(used(None).contains("not used yet"));
+        assert!(used(Some(datetime!(2027-01-10 00:01 UTC))).contains("last used today"));
+        let before = used(Some(datetime!(2027-01-09 23:59 UTC)));
+        assert!(
+            before.contains("last used on ") && !before.contains("today"),
+            "{before}"
+        );
+    }
 
     #[test]
     fn the_end_of_a_long_host_is_always_there() {

@@ -554,8 +554,17 @@ fn notes(answer: &Value) -> Value {
 }
 
 fn rules(rules: &Value) -> Value {
+    let has = |way: &str| items(rules, "/methods").any(|one| text(one, "") == way);
+    let mut ways = "Everybody signs in with those of these that they have set up for themselves. A passkey is the second step too.".to_owned();
+    if has("email_code") {
+        ways.push_str(" A code by email reaches nobody without a mail server.");
+    }
+    if has("outside_login") {
+        ways.push_str(" Nobody can sign in with an outside login yet: there is no page for it.");
+    }
     json!({
         "ways_to_sign_in": shown(rules, "/methods", |method| own(text(method, ""))),
+        "about_these_ways": ways,
         "second_step": rules.get("second_step"),
         "idle_minutes": rules.get("idle_minutes"),
         "longest_hours": rules.get("longest_hours"),
@@ -1498,6 +1507,89 @@ async fn give_role<A: Asks>(asks: &A, sent: GiveRole) -> Done {
 
 /// What is left for people to do when somebody leaves, also in the answer that it waits.
 const BY_HAND: &str = "left_to_do_by_hand";
+/// So many of the apps that they never opened are named.
+const UNUSED_NAMED: usize = 10;
+
+/// What Hallkeep's report on somebody who leaves has for others to do: before it ends and after.
+fn by_hand(report: &Value) -> Value {
+    let was_opened = |app: &&Value| {
+        let state = text(app, "/sign_ins/state");
+        !text(app, "/last_opened_at").is_empty() || !["none", ""].contains(&state)
+    };
+    let used: Vec<_> = items(report, "/apps")
+        .filter(was_opened)
+        .map(|app| {
+            let mut one = short(app);
+            let last = text(app, "/last_opened_at");
+            if !last.is_empty() {
+                put(&mut one, "last_signed_in", own(last));
+            }
+            put(
+                &mut one,
+                "sign_ins_there",
+                own(text(app, "/sign_ins/state")),
+            );
+            let why = text(app, "/sign_ins/why");
+            if !why.is_empty() {
+                put(&mut one, "why", theirs(why));
+            }
+            if app.get("is_here") == Some(&Value::Bool(false)) {
+                put(&mut one, "is_here", false.into());
+            }
+            one
+        })
+        .collect();
+    let unused: Vec<_> = items(report, "/apps")
+        .filter(|app| !was_opened(app))
+        .collect();
+    let mut left = json!({
+        "accounts_inside_apps": {
+            "what": "Hallkeep cannot see the accounts inside apps. Somebody has to look for theirs in each of these and remove it there. Where sign_ins_there is ended, not_told or unknown, the app may keep them signed in until then.",
+            "signed_in_to": used,
+            "known_since": own(text(report, "/log_since")),
+        },
+        "tokens": "An app that checks tokens by itself can let them in for up to five minutes more.",
+    });
+    if !unused.is_empty() {
+        let named = unused.iter().take(UNUSED_NAMED);
+        let could = json!({
+            "count": unused.len(),
+            "some": named.map(|app| short(app)).collect::<Value>(),
+        });
+        put(&mut left, "could_open_and_no_sign_in_is_known", could);
+    }
+    let mut agents: Vec<_> = items(report, "/keys")
+        .map(|key| text(key, "/agent/name"))
+        .collect();
+    agents.sort_unstable();
+    agents.dedup();
+    if !agents.is_empty() {
+        let agents: Value = agents.into_iter().map(theirs).collect();
+        put(&mut left, "agents_that_need_a_new_key", agents);
+    }
+    for (at, called) in [
+        ("/invitations", "invitations_to_send_again"),
+        ("/files", "files_to_take_them_out_of"),
+        ("/files_unknown", "files_to_look_in_for_them"),
+    ] {
+        let one = |one| match at {
+            "/invitations" => theirs(text(one, "/address")),
+            "/files" => json!({
+                "file": theirs(text(one, "/file")),
+                "is_refused_until_then": one.get("in_effect") == Some(&Value::Bool(true)),
+            }),
+            _ => theirs(text(one, "")),
+        };
+        if items(report, at).next().is_some() {
+            put(&mut left, called, shown(report, at, one));
+        }
+    }
+    if items(report, "/unread").next().is_some() {
+        let unread = shown(report, "/unread", |part| own(text(part, "")));
+        put(&mut left, "could_not_be_read_so_there_may_be_more", unread);
+    }
+    left
+}
 
 async fn person_leaves<A: Asks>(asks: &A, sent: PersonLeaves) -> Done {
     let whom = one_person(asks, &sent.person).await?;
@@ -1509,12 +1601,13 @@ async fn person_leaves<A: Asks>(asks: &A, sent: PersonLeaves) -> Done {
             "search_log with about shows when, and who ended it.",
         ));
     }
-    let by_hand = format!(
-        "Hallkeep cannot see the accounts inside apps, so somebody has to remove theirs in each app that they used: search_log with who={id} and kind=app_opened shows which those are. An app that checks tokens by itself can let them in for up to five minutes more. What ran with a key that stopped needs a new one."
-    );
+    // It is refused with the same words as the end would be.
+    let before = Ask::get(["people", id, "departure"]).with("before", Some("true"));
+    let before = ask(asks, before).await?;
+    let stops_you = before.get("stops_your_key") == Some(&Value::Bool(true));
     if !sent.now {
         let settings = ask(asks, Ask::get([])).await?;
-        let has = |role: &str| items(&whom, "/roles").any(|one| text(one, "") == role);
+        let has = |role: &str| items(&before, "/roles").any(|one| text(one, "") == role);
         let asks_first = settings.get("agents_need_approval") != Some(&Value::Bool(false));
         let will_wait = match (has("owner"), has("admin")) {
             (true, _) if asks_first => {
@@ -1525,33 +1618,46 @@ async fn person_leaves<A: Asks>(asks: &A, sent: PersonLeaves) -> Done {
             }
             _ => "No, unless agents have taken access from many people within a day.",
         };
-        return Ok(json!({
+        let mut answer = json!({
             "done": false,
             "person": person(&whom),
-            "groups": shown(&whom, "/groups", short),
-            "roles": shown(&whom, "/roles", |role| own(text(role, ""))),
+            "groups": shown(&before, "/groups", short),
+            "roles": shown(&before, "/roles", |role| own(text(role, ""))),
             "will_end": "Their membership, every sign-in of theirs to an app, their access, these groups and roles, the keys that they made, and the invitations that they sent and nobody accepted yet.",
-            BY_HAND: by_hand,
+            BY_HAND: by_hand(&before),
             "will_it_wait": will_wait,
-            "next": "Nothing was done yet. who_can_use with person says for an app whether they can open it now. Check that this is the one who leaves, then call person_leaves again with now. The last owner cannot leave.",
-        }));
+            "next": "Nothing was done yet. Check that this is the one who leaves, then call person_leaves again with now.",
+        });
+        if stops_you {
+            put(&mut answer, "your_own_key", "The key that you use goes back to them, so it stops too, and this is the last that you can do with it.".into());
+        }
+        return Ok(answer);
     }
     let ended = change(asks, Ask::delete(["people", id])).await;
     let Answer { said, warning } = ended.map_err(|error| match error {
         // Whoever reads this may not come back to it once it is allowed.
         NotDone::Waits(mut said) => {
-            put(&mut said, BY_HAND, by_hand.clone().into());
+            put(&mut said, BY_HAND, by_hand(&before));
             NotDone::Waits(said)
         }
         refused @ NotDone::Refused(_) => refused,
     })?;
-    let answer = json!({
+    let mut answer = json!({
         "done": true,
-        "person": person(&said),
-        "agents_whose_keys_do_less": shown(&said, "/keys", |key| theirs(text(key, "/agent/name"))),
-        BY_HAND: by_hand,
+        "person": person(&whom),
+        BY_HAND: by_hand(&said),
         "next": "They can sign in to nothing here any more. Tell your people what is left to do by hand. invite_person brings them back, with nothing but what the invitation gives.",
     });
+    if stops_you {
+        put(
+            &mut answer,
+            "your_own_key",
+            "The key that you used went back to them, so it does nothing any more.".into(),
+        );
+    }
+    if text(&said, "/kept_until").is_empty() {
+        put(&mut answer, "only_here", "Hallkeep could not write this report down, so nobody can read it again. Give all of it to the one you act for now.".into());
+    }
     Ok(warned(answer, warning))
 }
 

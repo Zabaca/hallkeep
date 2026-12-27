@@ -787,7 +787,8 @@ async fn somebody_leaves_with_a_tool() {
     let will = first["will_it_wait"].as_str().unwrap();
     assert!(will.starts_with("Yes. An admin or an owner"), "{first}");
     let waits = agent.does("person_leaves", json!({ "person": admin, "now": true }));
-    assert!(waits["left_to_do_by_hand"].is_string(), "{waits}");
+    let accounts = &waits["left_to_do_by_hand"]["accounts_inside_apps"];
+    assert!(accounts["signed_in_to"].is_array(), "{waits}");
     assert_eq!(
         (&waits["waits"], &waits["done"]),
         (&json!(true), &json!(false))

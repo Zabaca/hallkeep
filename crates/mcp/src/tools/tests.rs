@@ -122,7 +122,17 @@ fn hostile(ask: &Ask) -> Result<Value, NotDone> {
             put(&mut one, "groups", json!([group]));
             list(one)
         }
-        (Method::Get, ["people", _]) | (Method::Delete, ["people", _]) => {
+        (Method::Get, ["people", _, "departure"]) | (Method::Delete, ["people", _]) => json!({
+            "person": who, "roles": [ORDERS], "groups": [group], "log_since": ORDERS,
+            "apps": [
+                { "name": ORDERS, "title": ORDERS, "is_here": false, "last_opened_at": ORDERS,
+                    "sign_ins": { "state": ORDERS, "why": ORDERS } },
+                { "name": ORDERS, "title": ORDERS, "last_opened_at": null, "sign_ins": { "state": "none" } },
+            ],
+            "keys": [{ "agent": who }], "invitations": [{ "address": ORDERS }], "files": [{ "file": ORDERS }],
+            "files_unknown": [ORDERS], "unread": [ORDERS],
+        }),
+        (Method::Get, ["people", _]) => {
             let mut one = who;
             put(&mut one, "roles", json!([ORDERS]));
             put(&mut one, "groups", json!([group]));
@@ -397,38 +407,104 @@ async fn a_person_is_found_by_address_id_or_whole_name_and_never_guessed() {
     assert_eq!(before, changes());
 }
 
-/// First it says what will end, and nothing ends.
+/// First it says what will end and what is left to do, and nothing ends. The same is said of what ended, and of
+/// what waits.
 #[tokio::test]
 async fn whoever_leaves_is_told_of_before_anything_ends() {
-    let fake = Fake::new(|ask| {
-        let who = json!({ "id": ID, "roles": ["helper"], "groups": [{ "name": "staff", "title": "staff" }] });
-        Ok(match (ask.method, ask.path.len()) {
-            (Method::Delete, _) => json!({ "id": ID, "keys": [{ "agent": { "name": "ops" } }] }),
-            (_, 1) => json!({ "items": [who] }),
-            _ => json!({ "id": ID, "ended_at": "2027-01-10T09:30:00Z" }),
-        })
+    let unused = (0..30).map(|n| {
+        json!({ "name": format!("app-{n}"), "title": "Unused", "last_opened_at": null, "sign_ins": { "state": "none", "why": null } })
     });
-    let sent = |person: &str, now: bool| json!({ "person": person, "now": now });
-    let call = async |sent: Value| fake.call("person_leaves", sent).await;
-    let first = call(sent("robin@example.com", false)).await.unwrap();
-    assert_eq!(
-        (&first["done"], &first["roles"]),
-        (&json!(false), &json!(["helper"]))
+    let mut apps = vec![
+        json!({ "name": "wiki", "title": "Wiki", "is_here": true, "last_opened_at": "2027-01-08T09:30:00Z",
+            "sign_ins": { "state": "not_told", "why": "It answered with 500." } }),
+        json!({ "name": "old", "title": "old", "is_here": false, "last_opened_at": null,
+            "sign_ins": { "state": "unknown", "why": null } }),
+    ];
+    apps.extend(unused);
+    let report = json!({
+        "roles": ["helper"], "groups": [{ "name": "staff", "title": "staff" }], "apps": apps,
+        "keys": [{ "agent": { "name": "ops" } }, { "agent": { "name": "ops" } }], "stops_your_key": true,
+        "invitations": [{ "address": "sam@example.com" }], "files": [{ "file": "main.toml", "in_effect": true }],
+        "files_unknown": ["old.toml"], "log_since": "2026-01-10T00:00:00Z", "unread": ["files"],
+    });
+    for waits in [false, true] {
+        let report = report.clone();
+        let fake = Fake::new(move |ask| {
+            let mut report = report.clone();
+            Ok(match (ask.method, ask.path.len()) {
+                (Method::Delete, _) if waits => return Err(NotDone::Waits(json!({}))),
+                (Method::Delete, _) => {
+                    put(&mut report, "kept_until", "2028-01-10T00:00:00Z".into());
+                    report
+                }
+                (_, 3) => report,
+                (_, 1) => json!({ "items": [{ "id": ID }] }),
+                (_, 0) => json!({}),
+                _ => json!({ "id": ID, "ended_at": "2027-01-10T09:30:00Z" }),
+            })
+        });
+        let sent = |person: &str, now: bool| json!({ "person": person, "now": now });
+        let call = async |sent: Value| fake.call("person_leaves", sent).await;
+        let first = call(sent("robin@example.com", false)).await.unwrap();
+        assert_eq!(
+            (&first["done"], &first["roles"]),
+            (&json!(false), &json!(["helper"]))
+        );
+        assert_eq!(first["groups"], json!([{ "name": { THEIRS: "staff" } }]));
+        let asked = [
+            "GET people?address=robin@example.com".to_owned(),
+            format!("GET people/{ID}/departure?before=true"),
+            "GET ".to_owned(),
+        ];
+        assert_eq!(fake.asked(), asked);
+        let left = &first["left_to_do_by_hand"];
+        assert_eq!(
+            left["accounts_inside_apps"]["signed_in_to"],
+            json!([
+                { "name": { THEIRS: "wiki" }, "title": { THEIRS: "Wiki" }, "sign_ins_there": "not_told",
+                    "last_signed_in": "2027-01-08T09:30:00Z", "why": { THEIRS: "It answered with 500." } },
+                { "name": { THEIRS: "old" }, "sign_ins_there": "unknown", "is_here": false },
+            ])
+        );
+        let unused = &left["could_open_and_no_sign_in_is_known"];
+        assert_eq!(unused["count"], 30);
+        assert_eq!(unused["some"].as_array().unwrap().len(), UNUSED_NAMED);
+        for (at, said) in [
+            ("agents_that_need_a_new_key", json!([{ THEIRS: "ops" }])),
+            (
+                "invitations_to_send_again",
+                json!([{ THEIRS: "sam@example.com" }]),
+            ),
+            (
+                "files_to_take_them_out_of",
+                json!([{ "file": { THEIRS: "main.toml" }, "is_refused_until_then": true }]),
+            ),
+            ("files_to_look_in_for_them", json!([{ THEIRS: "old.toml" }])),
+            ("could_not_be_read_so_there_may_be_more", json!(["files"])),
+        ] {
+            assert_eq!(left[at], said, "{at}");
+        }
+        assert!(first["your_own_key"].is_string());
+
+        let ended = call(sent("robin@example.com", true)).await.unwrap();
+        assert_eq!(ended["done"], !waits);
+        assert_eq!(&ended["left_to_do_by_hand"], left);
+        assert!(ended["only_here"].is_null(), "{ended}");
+        assert_eq!(fake.asked().last().unwrap(), &format!("DELETE people/{ID}"));
+        let gone = call(sent(ID, true)).await.unwrap_err();
+        assert_eq!(gone["code"], "person_left");
+    }
+}
+
+#[test]
+fn the_rules_say_which_ways_to_sign_in_lead_nowhere_yet() {
+    let about = |ways: Value| rules(&json!({ "methods": ways }))["about_these_ways"].to_string();
+    let usual = about(json!(["passkey", "password"]));
+    assert!(!usual.contains("email") && !usual.contains("outside"));
+    assert!(about(json!(["email_code"])).contains("without a mail server"));
+    assert!(
+        about(json!(["outside_login"])).contains("Nobody can sign in with an outside login yet")
     );
-    assert_eq!(first["groups"], json!([{ "name": { THEIRS: "staff" } }]));
-    assert_eq!(
-        fake.asked(),
-        ["GET people?address=robin@example.com", "GET "]
-    );
-    let ended = call(sent("robin@example.com", true)).await.unwrap();
-    assert_eq!(ended["done"], true);
-    assert_eq!(
-        ended["agents_whose_keys_do_less"],
-        json!([{ THEIRS: "ops" }])
-    );
-    assert_eq!(fake.asked().last().unwrap(), &format!("DELETE people/{ID}"));
-    let gone = call(sent(ID, true)).await.unwrap_err();
-    assert_eq!(gone["code"], "person_left");
 }
 
 #[test]

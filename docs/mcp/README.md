@@ -60,7 +60,7 @@ The program has to say who it is by a document on its own site (a Client ID Meta
 | `give_access`, `end_access` | for one group or one person | yes |
 | `give_role` | gives one person a role inside Hallkeep, or takes it. An admin's or an owner's waits for a person | yes |
 | `invite_person` | invites somebody by a letter. To be handed the link waits for a person | yes |
-| `person_leaves` | for somebody who leaves: says what will end and what is left to do by hand, and ends it once it is told to. An admin's or an owner's waits for a person | yes |
+| `person_leaves` | for somebody who leaves: says what will end, which apps they signed in to and what is left to do by hand, and ends it once it is told to. An admin's or an owner's waits for a person | yes |
 | `plan_changes` | works out what several changes at once would do, and says whether they will wait. They are written as in a [configuration file](../configuration-files/README.md) | |
 | `apply_plan` | does all of a plan, or nothing | yes |
 

@@ -292,6 +292,16 @@ mod tests {
         assert!(!TokenKind::lets_in_with(key.expose()));
     }
 
+    /// Refusal R26: an agent is handed one of these without a person's word.
+    #[test]
+    fn whatever_lets_somebody_in_is_found_in_a_text_and_nothing_else() {
+        for kind in KINDS {
+            let token = RandomToken::new(kind).unwrap();
+            let is_found = TokenKind::lets_in_with(token.expose());
+            assert_eq!(is_found, kind.lets_somebody_in(), "{}", kind.prefix());
+        }
+    }
+
     #[test]
     fn a_token_is_found_by_its_hash() {
         for kind in KINDS {
