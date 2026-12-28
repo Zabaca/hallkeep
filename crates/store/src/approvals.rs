@@ -308,6 +308,23 @@ impl Tx<InOrganization> {
         Ok(role)
     }
 
+    /// For what is asked of one app and changes nothing here. Nothing of it is written down, so it is judged at once.
+    pub(crate) async fn may_about(
+        &mut self,
+        by: &Acting,
+        permission: Permission,
+        app: AppId,
+    ) -> Result<()> {
+        self.still_may(by, permission).await?;
+        if let (Actor::Agent(_), Through::Key(key)) = (by.actor(), by.through())
+            && let Who::Agent { apps, .. } = self.agent_with(key).await?
+            && apps.is_some_and(|apps| !apps.contains(&app))
+        {
+            return Err(ApprovalFailure::OtherApps.into());
+        }
+        Ok(())
+    }
+
     /// What is asked of an agent is read before its change, which can take an app away that its key names.
     async fn agent_with(&mut self, key: KeyId) -> Result<Who> {
         let row = sqlx::query(

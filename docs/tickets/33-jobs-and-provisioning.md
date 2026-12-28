@@ -85,7 +85,7 @@ The report has one of these for each app, and "closed" only where it was read af
 
 **Which accounts still wait stands first,** before everything that is done: each is open until somebody says yes. An account that was closed with an address in it that is not known as theirs says so beside it.
 
-**A making that ended unsure is remembered and told.** At an app that keeps no id of ours the account can be made and the answer lost. When the person leaves before the next try, `look_up` says `Nothing`, and the account stays open. So the mark is written before the request goes out, and taken away only when the account is known or was seen not to be there. Whoever leaves with it is *could not be made sure of*, with the address to look for in the app.
+**A making that ended unsure is remembered and told.** The account can be made and the answer lost, or be made late. When the person leaves before the next try, `look_up` says `Nothing`, and the account stays open. So the mark is written before the request goes out, at every kind of app, and taken away only when the account is known or was seen not to be there by a look ten minutes later. At an app that keeps no id of ours, whoever leaves with it is *could not be made sure of*, with the address to look for in the app.
 
 ### Decided here
 
@@ -111,6 +111,39 @@ Lines are without tests, and guesses by what 32 took. The tables come in one mig
 33b first, alone, with two reviewers. 33c and 33d after it, in that order. 33e to 33g side by side. **Nothing can make a connection before 33e**, so what is on main until then reaches no app.
 
 **Shown by:** each job stopped after each request, over two copies; a change in the middle of its own job; 5,000 people in one group; a leaver at each of the six words above, held against what the stand-in really has; an id that was given out again, with the index and, to see the test fail, without it.
+
+## 33d on paper (2026-12-28, agreed with the lead's limits, which are in it)
+
+**What it does.** A preview is read, kept and shown. A person says yes to it as a whole, or to one account. The jobs of 33c do what was agreed.
+
+- **Read** is a job that is held on to. It reads the list, asks for known accounts that the list leaves out, and keeps the preview with its steps, whoever waits on top. If it cannot, the connection stops and says why.
+- **A yes does nothing at the app.** It writes what was agreed beside each person's account and begins a look. Settle does a step that waits only when the account is still as it was agreed, and nobody is named whom the yes did not name. Else it waits anew. So there is one way of doing things, and it is the one that was stopped at each request in 33c.
+- **A yes counts for a day.** The preview itself can be agreed to for an hour. Any change to the connection takes away the ones that nobody agreed to.
+- **No migration.** The agreed step goes where the waiting one is (`waits`), which is JSON.
+
+**Owns.** New: `previews.rs` in the store and in `core/provisioning`, `reading.rs` in `hallkeep/provisioning`. Changed: `settling.rs` and `provisioning.rs` of 33c, events and risks in `core`, and in the crate: `SeveralPeople` and `SomebodyElses` name the account too, `take_over` can leave one person out, and a list can be shared.
+
+**What people meet.**
+
+1. **The first yes covers** whoever is made, changed or closed, and a match by address when every address in the account is theirs. **Not covered,** and said yes to by name: a strange address, an id from elsewhere, an account that is somebody else's. Those hold up nobody else. **Nor is an account covered that would be deleted:** where closing is deleting, those are agreed to apart, with their number and names. Turning off is covered. The page says how many accounts there are nobody's here, and that Hallkeep never touches them.
+2. **Up to 100 of the same kind can be agreed to at once,** each shown on both sides, for an id from elsewhere and for a strange address that nobody here has. Who comes from another login system has an id from there in every account, and 500 single yeses would not be read. **An account with an address of somebody else here is agreed to one at a time, always.**
+3. **"This is Kim's now"** takes the account from Robin. It names both, is in the log, is never an agent's to say, and takes a sign-in of the last 15 minutes by whoever may set up the connection. If Robin still works here and can open the app, Robin gets a new account. The page says that before the yes, and what Robin loses.
+4. **An agent may ask for a preview** and gets the numbers and the people here. Accounts that are nobody's here it gets as a number only. Its yes to a whole preview waits for a person, always.
+5. **Once a day** the list is compared, between 0 and 6 UTC, at an hour that differs by app. The last one is kept. It changes nothing unless putting right is switched on, and then only what waits for nobody. That is off until somebody turns it on.
+6. **At an app that cannot be asked for an address,** those who are made share one list, ten minutes old at most. Today each reads all of it twice: for 5,000 people that is 10,000 lists. Whoever was tried before gets a fresh one. An account that somebody makes by hand in those ten minutes can be doubled, if the app allows one address twice. So when a run is done, the list is read once more, and names it the same day.
+
+**Size.** The table above guesses 1,000 lines, and 33c took 1,500 where it said 900. I expect about 1,650, so it is cut:
+
+| Part | What | Lines |
+|---|---|---|
+| **33d-1** | read, keep and show; the yes to the whole; settle by a yes; the shared list | 1,000 |
+| **33d-2** | the yes to one and to many, "this is Kim's now", the daily look | 650 |
+
+33d-1 can go to main alone, since nothing connects before 33e. 33e can begin on it, and goes in after 33d-2.
+
+**To show, tests first:** a yes to a preview that is an hour old, of another connection, or after somebody came or went; an account that changed between the yes and the doing; a yes stopped at each request; an agent's yes; Robin and Kim at apps that take, keep and never take our id; 20,000 accounts.
+
+**Not known:** how long 5,000 first accounts take at a real app. At 0.3 seconds for a request, about four for each person and four people at once, it is 25 minutes.
 
 ## Build
 
@@ -268,7 +301,7 @@ Built 2026-12-27. Nothing makes a connection until 33e, so it reaches no app.
 
 - **For 33c:** all of it is in the Result of 33c.
 - **For 33d:** the yes to an account by a person, and with it the event that says whose an account is, which waits as `changes_who_is_who`. The way out of `SeveralPeople` and `SomebodyElses`, and what else stands for 33d under "Whom a step is held against". A `SomebodyElses` names the person and not the account, which the page needs as well.
-- **Before 33e lets anything connect:** an agent can still remove the app itself without a person's word, and with it go the connection and all that is known, as above. One rule for every kind of app is being built on the branch `removing-waits`. Once 33b is on main, the accounts and yeses that would go with an app join it there.
+- **An app with accounts that are known is removed by a person,** since `removing-waits` (PR 166) is on main. It counts the accounts, and not the yeses that were given.
 - **For 33e:** that the address begins with `https://` is refused by `App::new` and not by the store, which wants one with a host, and no name or password in it. Whoever saves it asks the crate first, with the token.
 
 **Not checked:** a real app; whether 30 seconds are enough for one with very many accounts.
@@ -312,3 +345,53 @@ Built 2026-12-27. The jobs run, and find no connection before 33e. No migration 
 - **Somebody who is disabled in the whole installation** keeps their accounts in apps, since an organization's scope does not see that. They get into nothing by us.
 
 **Not checked:** a real app; the jobs through `Outgoing` as a whole; what 5,000 first accounts cost in an organization of 40,000, where each step reads everybody once more, for 100 to 150 ms.
+
+## Result of 33d-1
+
+Built 2026-12-28. A list can be read, kept and shown, and a yes to the whole of it is carried out. Nothing can ask for one before 33e. No migration was needed.
+
+**What there is**
+
+| | |
+|---|---|
+| Read | `Store::ask_for_preview` queues it, and `Accounts::read` in `hallkeep`'s `provisioning/reading.rs` does it. An app that asks to wait is waited for, up to five minutes in all, and the list goes on where it stopped |
+| Show | `Store::last_look`: the last preview with its numbers, and whether another is on its way and what is wrong with it. `Store::preview_lines`: its lines by page, in the order of `Kind`, whoever needs a word first |
+| Yes | `Store::agree_to_preview`, with a `Part`: `usual`, which is the first yes, or `deletions`. In the log it is `accounts_agreed`, with how many of each kind |
+| Do | Settle of 33c, by `Waits::Agreed` beside each person's account |
+
+**Decided here**
+
+- **A yes says which preview it is to and nothing more.** Nothing in a preview ever changes, so its id is enough, and nobody has to send its print back.
+- **A yes to the whole is refused** when the preview is an hour old, had a yes before, or is of another connection, and when somebody has come to the app or lost it since. It is not refused because a name or an address changed: that person alone is asked about again. **So no second account is made** when an account was to become Robin's by an address that Robin does not have any more by then. Robin waits, with that account and what would be changed in it, until somebody says yes to that, the account is somebody else's, or a new preview is agreed to that says "made".
+- **A preview and every yes to it are of the connection as it was:** the address with its path, the token, the ways, what closing is, and whether both names are needed. With another one all previews are gone, also those with a yes, and whatever was agreed and not done yet is a question again (`take_yeses_back`). Whoever waits is looked at once more: somebody who left and waited to be deleted is out at once when closing becomes turning off. Whether nights put right is no part of it.
+- **Deletions are agreed to after the first yes,** by the same preview, so within the same hour. Later it takes a new one. **This is for those who are in the preview, and for whoever waited for a person before.** Somebody who leaves after the first yes is deleted without another word where closing is set to deleting, as 33c has it: that is what whoever chose deleting was warned of.
+- **A yes counts only while it is kept,** and that is read once more right before anything is written in the app, as in 33c.
+- **A new token before any account is known takes another yes,** as a new address does. Nothing there could tell whether it is the same customer of the app. That is so too when the first token was refused before anybody had an account.
+- **Whoever leaves before a yes was carried out is out all the same.** The yes said whose the account is, so it is closed as the app is set to, deleting too, as long as the yes counts and no address came into the account since (`provisioning/leaving.rs`). The preview says so.
+- **Whoever leaves with a question goes on waiting,** and is named in the preview, for as long as that account is open and nobody else's. So it is also when a yes was given up, refused, or taken back by another connection: what was asked or said yes to stays beside why it was not done (`Undone`). Of several accounts none is left out, also beside one that is known. A yes to the whole closes the account where no address in it is strange, and otherwise leaves the question.
+- **A yes to deleting never outlives its day,** also when the app was away or refused it meanwhile. It is a question again then. Why the app refused is not said beside it yet.
+- **An agent's yes waits for a person also where agents need no approval.** An agent sees who here is in the preview and under which kind. What the app has of them it does not see, and of all other accounts only the number. A key that is for some apps has only those read.
+- **Whoever has not shown that their address is theirs** stands there as `not_told`. The app is not told of them, and nothing is done. An account that has to do with somebody here and is not to be theirs is `of_others`, apart from those of nobody: they cannot open the app, or are `not_told`.
+- **Whoever is deleted without a word is shown as that,** `delete_at_once`: the app is on, closing is deleting, they have lost the app, and nobody was asked about them. Whoever stands under `delete` takes a yes. The yes to the whole makes no question of the former.
+- **Where the app counts more than it shows and cannot be asked for one address,** nobody new gets an account. The preview says that of each before the yes (`left_out`).
+- **A list that cannot be read stops an app that is being set up,** and says why. One that is on goes on, since only the look at the whole is missing: it is asked for one account first, and only when that is refused too it stops. Until the list can be read, the look says what was wrong.
+- **The shared list** is for whoever never had anything to do with the app, on the first try alone. Eight lists are kept at most. The fresh look comes when nobody waits for a first try any more, ten minutes after the list at the earliest.
+
+**Tried:** the kinds of app of 33c, each with a yes that is stopped at every request in three ways and carried out by another copy. 24 guards were taken out one at a time, 21 more in the round after the first reading and 39 in the second, and each made a test fail. For 20,000 people with as many accounts that are nobody's, a yes takes 2 seconds and the reading 9, both in a debug build beside a stand-in. **The first try at that size failed:** Postgres held each row against each, and the yes ran out of time. The test with 20,000 stays.
+
+**Left**
+
+- **For 33d-2:** all that the table above says, and with it `SeveralPeople` and `SomebodyElses` naming the account. Also why a deletion was refused: `provisioning_steps.outcome` is there for it, and nothing writes it yet.
+- **For 33e:** the texts of the two new refusals are there (`app_provisioning_stopped`, `preview_outdated`). An agent's yes has to get its person's within the hour.
+- **For 33e, before anything can be connected (decided by the lead, 2026-12-28): the name that an app from another login server has for somebody.** Such an app can be told a name of its own at sign-in (`known_elsewhere.name_there`, where `app_person_ids.tells_name` is set). Provisioning does not know of it: it writes the address over a `userName` like "member there", in an account with our id and with no question. An app that finds people by the name it hears at sign-in then refuses Robin, or makes a second, empty account.
+  - **Where `tells_name` is set and there is a `name_there`, that is the `userName` that we make and expect.** An account that carries it counts as right, in the preview too.
+  - It goes in where a `Profile` is made (`should` in `provisioning.rs`, `told` in `provisioning/reading.rs`), and in the crate where `userName` is written, compared and asked for (`taking.rs`, `matching.rs`, `app.rs`). The store reads it as `oidc.rs` does.
+  - **Shown by** an app moved from another login server whose people keep the name in both ways, at sign-in and in their account. 33d-1 touches none of these lines, so it is not in it.
+- **For 33f, the report on leaving** names each who waits after leaving: `app_accounts.waits` of somebody who should have none, with the account in it (`Waits::account`, or the ids of `SeveralAccounts`). Nothing in the report says it yet.
+- **For 33d-2:** where our id takes the place of another one, a yes to taking an account over is not yet one to closing it when they leave. They are asked about again.
+- **An account that was known is gone, and a yes gave another one:** whoever leaves then is asked about that one, though the yes said whose it is.
+- **An account that an app made more than ten minutes late,** for somebody who has lost the app meanwhile (33c), is found by the next preview. Where the app keeps our id it stands under what closing is, as theirs, and the yes to the whole closes it. Where it keeps none it is `of_others`, or `of_nobody` when they have left the organization too, and then somebody closes it by hand in the app.
+- **An app that sends ten accounts at a time** can be read up to nearly 20,000, since a list ends after 2,000 requests. Then it stops as `too_slow`.
+- **An address can be theirs in the preview and not when it is their turn,** since the organization does not see whether it was shown to be theirs elsewhere. Then "made" was said and nothing is.
+
+**Not checked:** a real app; the reading through `Outgoing`; memory with eight lists of the largest size.

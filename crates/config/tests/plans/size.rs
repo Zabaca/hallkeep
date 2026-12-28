@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::fmt::Write;
 use std::time::Duration;
 
-use hallkeep_config::{Code, LONGEST, SecretRef, read_within};
+use hallkeep_config::{Code, Faults, File, LONGEST, SecretRef, read_within};
 use hallkeep_core::*;
 
 use crate::model::*;
@@ -23,7 +23,7 @@ fn effort(was: &Setup, text: &str) -> (Effort, Result<Tells, PlanFailure>) {
     let hash = |_: &SecretRef| Some([1; 32]);
     let wanted = Wanted {
         allow_remove: true,
-        ..file.with_hashes(hash, |_| [2; 32])
+        ..file.with_hashes(hash, |_| [2; 32], |_| None)
     };
     let planned = work_out(was, &wanted, NOW, &mut effort);
     (effort, planned.map(|planned| planned.tells))
@@ -92,6 +92,26 @@ fn each_app_with_a_host_is_looked_at_a_few_times() {
     let faults = misfits(done);
     assert!(steps < 20 * apps, "{steps}");
     assert_eq!((faults.first.len(), faults.count), (100, apps));
+}
+
+/// Each of them would name all the others, and each address is held against all that there are.
+#[test]
+fn many_apps_with_one_id_are_looked_at_a_few_times() {
+    let app = |number: usize, addresses: std::ops::Range<usize>| {
+        let addresses = addresses.map(|one| format!("{{address=\"https://{one}.example\"}}"));
+        let addresses = addresses.collect::<Vec<_>>().join(",");
+        format!("[apps.a{number}.saml]\nid=\"urn:a\"\naddresses=[{addresses}]\n")
+    };
+    let (text, apps) = until_full(String::new(), "", |number| app(number, number..number + 1));
+    assert!(apps > 8_000);
+    let (steps, done) = work(&nothing(), &text);
+    assert!(steps < 30 * apps, "{steps}");
+    assert_eq!(done, Err(PlanFailure::TooMuch));
+    // All at the same.
+    let (text, apps) = until_full(String::new(), "", |number| app(number, 0..100));
+    let (steps, done) = work(&nothing(), &text);
+    assert!(steps < 1000 * apps, "{steps}");
+    assert_eq!(misfits(done).count, apps);
 }
 
 /// Hosts that go from one app to the next are put in their turn, however long the row is.
@@ -345,6 +365,63 @@ fn who_gains_an_app_is_looked_at_only_for_a_plan() {
     let (looked, done) = steps(&many);
     assert_eq!(done, Err(PlanFailure::TooMuch));
     assert!(looked < 20 * apps, "{looked}");
+}
+
+/// What an export says of itself is so: the parts that it is split into change nothing when each is planned
+/// by itself, and neither does a group without its list, which is too long for any file.
+#[test]
+fn an_export_that_is_too_long_says_how_to_plan_it() {
+    let says = "It is longer than the 1 MiB that a plan takes";
+    let small = hallkeep_config::write(&everyone(1000));
+    assert!(!small.contains(says) && read_within_time(&small).is_ok());
+
+    let mut is = everyone(45_000);
+    let half: BTreeSet<_> = is.people.keys().copied().step_by(2).collect();
+    for number in 0..2 {
+        let name = format!("half-{number}");
+        let group = Group {
+            id: GroupId::new(),
+            title: name.clone(),
+            name,
+            external_id: None,
+            version: 1,
+            created_at: NOW,
+        };
+        let members = half.clone();
+        is.groups.insert(group.id, GroupThere { group, members });
+    }
+    for person in is.people.values_mut().take(3) {
+        person.given_name = Some("Robin".to_owned());
+    }
+    let whole = hallkeep_config::write(&is);
+    let first: Vec<_> = whole.lines().take(12).collect();
+    let first = first.join("\n");
+    assert!(
+        first.contains(says) && first.contains("[people]"),
+        "{first}"
+    );
+    let faults = read_within_time(&whole).unwrap_err();
+    assert_eq!(faults.first[0].code, Code::TooLong);
+
+    let mut parts = 0;
+    for part in whole.split("\n[").skip(1) {
+        let mut part = format!("[{part}");
+        if part.len() > LONGEST {
+            assert!(part.starts_with("[groups.everyone]"));
+            part.truncate(part.find("members").unwrap());
+        }
+        let tells = work(&is, &part).1.unwrap();
+        assert!(
+            tells.changes.is_empty() && tells.left.is_empty(),
+            "{tells:?}"
+        );
+        parts += 1;
+    }
+    assert!(parts >= 8, "{parts}");
+}
+
+fn read_within_time(text: &str) -> Result<File, Faults> {
+    read_within(text, "a.toml", None, &mut Effort::unlimited())
 }
 
 /// Refusal R54. The place is where it is too much, and nothing after it is looked at.

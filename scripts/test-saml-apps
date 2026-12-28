@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Has whole programs of others take part in signing in by SAML, against the image: each is connected with the
+# command, as an admin would, and people sign in with a real browser. tests/browser/saml/<app>.spec.ts says what is
+# done with each, and tests/saml/<app> has its settings.
+#
+#   scripts/test-saml-apps                       SimpleSAMLphp and mod_auth_mellon, as scripts/test-saml runs them
+#   scripts/test-saml-apps gitlab                a whole GitLab, which takes 8 GB and some ten minutes: once a week
+#
+# HALLKEEP_IMAGE names an image that is built already. Needs bun, Docker and openssl. All of it is gone afterwards, unless KEEP=1 leaves it running, to look at.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+[ "$#" -gt 0 ] || set -- simplesamlphp mellon
+export CONTAINERS=1 COMPOSE_PROGRESS=quiet ROOT="$PWD"
+run="hallkeep-saml-$$"
+made=()
+finish() {
+  if [ -n "${KEEP:-}" ]; then
+    echo "Left running, as $run-..., with its files in $folder. docker compose --project-name <each> down --volumes ends it." >&2
+    return
+  fi
+  for APP in ${made[@]+"${made[@]}"}; do
+    in_its_own "$APP"
+    docker compose "${files[@]}" down --volumes --remove-orphans --rmi local || true
+    docker image rm "$COMPOSE_PROJECT_NAME-hallkeep" >/dev/null 2>&1 || true
+  done
+  docker image rm "$run" >/dev/null 2>&1 || true
+  rm -rf "$folder"
+}
+
+# in_its_own <app>: what Compose and the test are told of it.
+in_its_own() {
+  export APP="$1" APP_HOST="$1.example.com" COMPOSE_PROJECT_NAME="$run-$1" TRIES="$folder/$1"
+  export FILES="compose.yaml tests/browser/apps/compose.yaml tests/saml/compose.yaml tests/saml/$1.yaml"
+  files=()
+  for one in $FILES; do files+=(-f "$one"); done
+}
+
+folder="$(mktemp -d)"
+trap finish EXIT
+if [ -n "${HALLKEEP_IMAGE:-}" ]; then docker tag "$HALLKEEP_IMAGE" "$run"; else docker build --quiet --tag "$run" . >/dev/null; fi
+(cd tests/browser && bun install --frozen-lockfile --silent && bunx playwright install chromium-headless-shell)
+for app in "$@"; do
+  in_its_own "$app"
+  made+=("$app")
+  mkdir -p "$TRIES/given"
+  scripts/try-certificates "$TRIES/certs" login.example.com "$APP_HOST"
+  read -r HALLKEEP_PORT PROXY_PORT <<<"$(scripts/free-ports 2)"
+  export HALLKEEP_PORT PROXY_PORT
+  docker tag "$run" "$COMPOSE_PROJECT_NAME-hallkeep"
+  (cd tests/browser && bunx playwright test --workers 1 "saml/$app.spec.ts")
+done
