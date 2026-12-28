@@ -299,6 +299,34 @@ mod tests {
         }
     }
 
+    /// Refusal R54. The library would keep two hundred times the length of the second.
+    #[tokio::test]
+    async fn a_call_with_too_much_in_it_is_not_read() {
+        let send = async |sent: String| {
+            let length = sent.len();
+            let request = Request::new(Body::from(sent));
+            match no_more_than_is_read(request).await {
+                Ok(request) => {
+                    let sent = to_bytes(request.into_body(), LONGEST).await.unwrap();
+                    assert_eq!(sent.len(), length);
+                    None
+                }
+                Err(refused) => {
+                    assert_eq!(refused.status(), StatusCode::PAYLOAD_TOO_LARGE);
+                    let said = to_bytes(refused.into_body(), LONGEST).await.unwrap();
+                    Some(String::from_utf8(said.to_vec()).unwrap())
+                }
+            }
+        };
+        // A file is one text, whatever is in it.
+        let file = json!({ "text": "{a=1},\n".repeat(140_000) }).to_string();
+        assert_eq!(send(file).await, None);
+        let made = format!("[{}1]", "{\"\":0},".repeat(200_000));
+        assert!(send(made).await.unwrap().contains("too many objects"));
+        let long = format!("\"{}\"", "a".repeat(LONGEST));
+        assert!(send(long).await.unwrap().contains("longer than 2 MiB"));
+    }
+
     #[test]
     fn a_program_finds_its_way_from_the_refusal_to_the_token() {
         let issuer = "https://login.example.com";

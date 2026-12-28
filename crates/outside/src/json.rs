@@ -196,6 +196,17 @@ mod tests {
         assert!(!nested(100_000));
     }
 
+    /// Refusal R54. It would take a hundred times its length.
+    #[test]
+    fn what_takes_too_much_once_it_is_read_does_not_read() {
+        let with = |times: usize| format!(r#"{{"a":[{}1]}}"#, r#"{"":0},"#.repeat(times));
+        assert!(Object::read(with(5_000).as_bytes()).is_some());
+        let made = with(10_000);
+        assert!(made.len() < LONGEST_ANSWER && Object::read(made.as_bytes()).is_none());
+        let alone = made.strip_prefix(r#"{"a":"#).unwrap().strip_suffix('}');
+        assert!(list(alone.unwrap().as_bytes()).is_none());
+    }
+
     #[test]
     fn null_is_nothing() {
         let object = Object::read(br#"{"a": null, "b": false, "c": ["x"]}"#).unwrap();

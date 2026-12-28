@@ -517,6 +517,21 @@ mod tests {
             "a".repeat(LONGEST_ANSWER)
         );
         assert_eq!(read(&long), Some(Fault::TooMuch));
+        // Shorter, and it would take a hundred times its length (refusal R54). A full page of real accounts
+        // is read.
+        let made = format!(
+            r#"{{"totalResults":0,"a":[{}1]}}"#,
+            r#"{"":0},"#.repeat(40_000)
+        );
+        assert!(made.len() < LONGEST_ANSWER);
+        assert_eq!(read(&made), Some(Fault::TooMuch));
+        let real = r#"{"id":"a","userName":"p@a","name":{"givenName":"A"},"emails":[{"value":"p@a","primary":true}],"groups":[{"value":"a"},{"value":"b"}],"meta":{"resourceType":"User"},"active":true},"#;
+        let real = real.repeat(4_000);
+        let full = format!(
+            r#"{{"totalResults":4000,"Resources":[{}]}}"#,
+            real.trim_end_matches(',')
+        );
+        assert_eq!(read(&full), None);
 
         // One that does not read is counted, and the others are there.
         let list = json!({ "totalResults": 4, "resources": [{ "id": "a" }, { "id": "" }, 3, { "id": "b" }] });
