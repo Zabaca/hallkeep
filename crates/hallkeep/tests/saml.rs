@@ -914,3 +914,79 @@ async fn someone_in_two_organizations_chooses_and_comes_to_the_app() {
         JOIN memberships m ON m.id = s.membership_id JOIN organizations o ON o.id = m.organization_id";
     assert_eq!(server.database.value(opened).await, "south");
 }
+
+/// One whole sign-in with an app that python3-saml makes: it reads our metadata, signs what it asks, and takes
+/// the answer only when all of it is right.
+#[tokio::test]
+#[ignore = "scripts/test-saml runs it, and says where the app is"]
+async fn somebody_signs_in_to_an_app_that_python3_saml_makes() {
+    let there = std::env::var("HALLKEEP_SAML_APP").unwrap();
+    let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
+    let http = http.build().unwrap();
+    let own = http
+        .get(format!("{there}/certificate"))
+        .send()
+        .await
+        .unwrap();
+    let own = own.text().await.unwrap();
+    let pem: String = own
+        .lines()
+        .filter(|line| !line.starts_with("-----"))
+        .collect();
+    let own = certificate(&STANDARD.decode(pem).unwrap()).unwrap();
+
+    let server = Server::start().await;
+    let (_, mut passkey) = server.set_up().await;
+    server.database.run(IS_THEIRS).await;
+    let app = connect(&server, "Wiki", |connection| {
+        by_address(connection);
+        connection.id = format!("{there}/metadata");
+        connection.addresses[0].address = format!("{there}/acs");
+        connection.certificates = vec![own];
+        connection.checks_requests = true;
+        connection.attributes = vec![SamlAttribute {
+            name: "displayName".to_owned(),
+            from: SamlSource::Name,
+        }];
+    })
+    .await;
+    let metadata = server.browser().get(&app.path()).await.body;
+    let set_up = http.post(format!("{there}/set-up")).body(metadata);
+    assert_eq!(set_up.send().await.unwrap().status(), 200);
+
+    let begin = async || {
+        let sent_on = http.get(&there).send().await.unwrap();
+        let to = sent_on.headers()["location"].to_str().unwrap().to_owned();
+        to.strip_prefix(ISSUER).unwrap().to_owned()
+    };
+    let mut browser = server.browser();
+    let page = through_sign_in(&mut browser, &mut passkey, &begin().await).await;
+    let (_, form) = page.body.split_once("<form ").unwrap();
+    assert!(form.contains(&format!("action=\"{there}/acs\"")), "{form}");
+    let fields =
+        ["SAMLResponse", "RelayState"].map(|name| (name, read(&support::field(form, name))));
+    let mut body = Url::parse(ISSUER).unwrap();
+    body.query_pairs_mut().extend_pairs(&fields);
+    let sends = async || {
+        let sent = http.post(format!("{there}/acs"));
+        let sent = sent.header("content-type", "application/x-www-form-urlencoded");
+        let sent = sent
+            .body(body.query().unwrap().to_owned())
+            .send()
+            .await
+            .unwrap();
+        (sent.status().as_u16(), sent.text().await.unwrap())
+    };
+    let hello = format!("Robin Vega is robin@example.com, on {there}/first?page=1&more=<2>");
+    assert_eq!(sends().await, (200, hello));
+    assert_eq!(sends().await.0, 403);
+
+    // Refusal R49. A request that somebody changed on the way does not hold against the app's certificate.
+    let changed = begin().await.replace("RelayState=", "RelayState=a");
+    let page = browser.get(&changed).await;
+    assert_eq!(page.status, 400, "{}", page.body);
+    assert_eq!(
+        logged(&server, "app_request_refused").await["why"],
+        "app_not_proven"
+    );
+}

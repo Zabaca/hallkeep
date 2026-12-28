@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Shows what Hallkeep signs for SAML to three programs that others wrote (ADR 0009): xmlsec1,
 # python3-saml and node-saml. They get the odd names and a few hundred random ones, and for each an
-# altered copy that they have to refuse. Needs Docker. None of the three has a network while it reads.
+# altered copy that they have to refuse. None of the three has a network while it reads. Then somebody signs in
+# to an app that python3-saml makes. Needs Docker, and Postgres like scripts/check.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -10,6 +11,7 @@ image="hallkeep-saml-judge-$$"
 documents="$(mktemp -d)"
 finish() {
   rm -rf "$documents"
+  docker rm --force "$image-app" >/dev/null 2>&1 || true
   for judge in "${judges[@]}"; do docker image rm "$image-$judge" >/dev/null 2>&1 || true; done
 }
 trap finish EXIT
@@ -23,3 +25,28 @@ for judge in "${judges[@]}"; do
   docker run --rm --name "$image-$judge" --network none --read-only --tmpfs /tmp \
     --volume "$documents:/documents:ro" "$image-$judge"
 done
+
+HALLKEEP_TEST_DATABASE_URL="${HALLKEEP_TEST_DATABASE_URL:-$(scripts/test-postgres)}"
+export HALLKEEP_TEST_DATABASE_URL
+# The app has to know its own address before it starts, so the port is not Docker's to choose.
+for _ in 1 2 3 4 5; do
+  app="127.0.0.1:$((20000 + RANDOM % 10000))"
+  docker rm --force "$image-app" >/dev/null 2>&1 || true
+  if docker run --detach --name "$image-app" --publish "$app:8000" --env "APP_HOST=$app" \
+    "$image-python3-saml" python3 -I /app.py >/dev/null; then
+    break
+  fi
+  app=
+done
+tries=0
+until [ -n "$app" ] && curl --silent --fail --output /dev/null "http://$app/certificate"; do
+  tries=$((tries + 1))
+  if [ -z "$app" ] || [ "$tries" -ge 60 ]; then
+    docker logs "$image-app" >&2
+    echo "scripts/test-saml: the app did not start." >&2
+    exit 1
+  fi
+  sleep 1
+done
+HALLKEEP_SAML_APP="http://$app" \
+  cargo test --quiet --locked --package hallkeep --test saml -- --ignored
