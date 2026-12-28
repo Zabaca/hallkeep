@@ -188,6 +188,7 @@ fn entry(does: Does, kind: Kind, at: String, name: &str, title: &str) -> PlanEnt
         role: None,
         changes: Vec::new(),
         who: Vec::new(),
+        by_saml: false,
     }
 }
 
@@ -727,7 +728,11 @@ impl Work<'_> {
         };
         let (name, title) = (&there.row.name.name, &there.row.name.title);
         let at = place_of_app(name);
-        let entry = entry(Does::Remove, Kind::App, at, name, title);
+        let own = there.own.as_ref();
+        let entry = PlanEntry {
+            by_saml: own.is_some_and(|own| own.app.oidc().is_none()),
+            ..entry(Does::Remove, Kind::App, at, name, title)
+        };
         if self.is_removed(Mark::App(id), Step::RemoveApp(id), entry) {
             self.is.apps.remove(&id);
         }
@@ -1285,6 +1290,7 @@ impl Work<'_> {
             };
             let entry = PlanEntry {
                 changes: as_in_file(changes),
+                by_saml: oidc.is_none(),
                 ..entry(Does::Change, Kind::App, at.to_owned(), &name, &title)
             };
             if becomes.enabled != app.enabled {

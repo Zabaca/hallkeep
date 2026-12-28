@@ -1192,6 +1192,35 @@ async fn an_app_with_saml_stands_wherever_apps_do() {
         assert_eq!(&changed[name], value, "{name}");
     }
     assert_eq!(changed["saml"], saml);
+    // Nothing reaches the app, so nobody is out of it by this.
+    let note = &changed["notes"][0];
+    assert_eq!(note["code"], "app_is_off");
+    assert!(
+        note["detail"]
+            .as_str()
+            .unwrap()
+            .contains("stays in until it ends that itself"),
+        "{note}"
+    );
+    // A plan says so too, and what goes for good.
+    let plan = async |browser: &mut Browser, text: &str| {
+        let file = json!({ "file": "notes.toml", "allow_remove": true, "text": text });
+        browser.post(&format!("{all}/plans"), &file).await
+    };
+    browser.patch(&one, &json!({ "enabled": true })).await;
+    let off = plan(&mut browser, "[apps.memos]\nenabled = false").await;
+    assert!(
+        off.body.contains("stays in until it ends that itself"),
+        "{}",
+        off.body
+    );
+    let id = off.json()["id"].as_str().unwrap().to_owned();
+    let apply = format!("{all}/plans/{id}/apply");
+    let applied = browser.post(&apply, &json!({})).await;
+    assert_eq!(applied.status, 200, "{}", applied.body);
+    let gone = plan(&mut browser, "").await;
+    assert!(gone.body.contains("are gone for good"), "{}", gone.body);
+    assert!(!gone.body.contains("client id"), "{}", gone.body);
     // Off, it lets nobody in, and on it does again.
     server.database.run(IS_THEIRS).await;
     let off = browser.get(&app.asking("", "")).await.onward();

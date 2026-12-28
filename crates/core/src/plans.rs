@@ -549,6 +549,9 @@ pub struct PlanEntry {
     /// Who is put in, taken out or given something.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub who: Vec<About>,
+    /// Whether it is an app that uses SAML, for which turning it off and removing it mean something else.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_saml: bool,
 }
 
 /// How many are named of those whom something happens to, where there is no room for all.
@@ -907,6 +910,7 @@ mod tests {
                 role: None,
                 changes: Vec::new(),
                 who: vec![one; who],
+                by_saml: false,
             }
         };
         let lost_by = |count| {

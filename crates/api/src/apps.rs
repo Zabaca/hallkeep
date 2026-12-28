@@ -21,7 +21,7 @@ use crate::fields::flag;
 use crate::plans::words::named;
 use crate::problem::Problem;
 use crate::route::{Answer, Call, Route, SEARCH, page, search};
-use crate::saml::SamlShown;
+use crate::saml::{STAY_IN, SamlShown};
 use crate::shown::{List, Note};
 use crate::{Storage, rules};
 
@@ -82,7 +82,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<AppShown>(),
             remove,
         )
-        .more("Nobody can sign in to it any more. Adding it again gives it another client id and secret. To stop it for a while, set \"enabled\" to false instead. The answer is the app as it was.")
+        .more("Nobody can sign in to it any more. One with OpenID Connect gets another client id and secret when it is added again. Of one with SAML its addresses, its certificates and the ids by which it knows people are gone for good, also those that were given by hand: added again it starts anew, and may take people for somebody new, and whoever is in it stays in until it ends that itself. To stop it for a while, set \"enabled\" to false instead. The answer is the app as it was.")
         .versioned(),
         Route::inside(
             Method::POST,
@@ -437,9 +437,13 @@ impl AppInFull {
             ));
         }
         if !app.enabled {
+            let stay_in = match oidc {
+                Some(_) => String::new(),
+                None => format!(" {STAY_IN}"),
+            };
             notes.push(Note::new(
                 "app_is_off",
-                "The app is turned off, so nobody can open it, whatever access they have.",
+                format!("The app is turned off, so nobody can open it, whatever access they have.{stay_in}"),
                 "Change \"enabled\" to true when it should work again.",
             ));
         }
@@ -571,7 +575,8 @@ pub struct AppToChange {
     name: Option<String>,
     #[schema(max_length = 200, nullable = false)]
     title: Option<String>,
-    /// With false, nobody can sign in to it, and nothing else about it is lost.
+    /// With false, nobody can sign in to it, and nothing else about it is lost. Sign-ins to an app with
+    /// OpenID Connect end. Whoever is in one with SAML stays in until it ends that itself.
     #[schema(nullable = false)]
     enabled: Option<bool>,
     /// With null the page with a person's apps names the app and does not lead there.

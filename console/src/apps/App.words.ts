@@ -16,6 +16,9 @@ export const words = {
     trigger: (app: string) => `Turn ${app} off`,
     title: (app: string) => `Turn ${app} off?`,
     ends: (app: string) => `Every sign-in to ${app} ends.`,
+    /** Of one that uses SAML. */
+    staysIn: (app: string) =>
+      `Nobody can sign in to ${app} any more. Whoever is in it now stays in until it ends that itself, or somebody ends it there: ${app} is told nothing.`,
     kept: "Nothing else is lost: you can turn it on again at any time.",
     yes: (app: string) => `Yes, turn ${app} off`,
     busy: "Turning off…",
@@ -26,6 +29,10 @@ export const words = {
     title: (app: string) => `Remove ${app}?`,
     access: "All access to it that was given.",
     secrets: "Its client ID and secret. Added again, it gets new ones, which go into it anew.",
+    /** The two of one that uses SAML. */
+    saml: "Its connection by SAML, for good: its addresses, its certificates and the IDs by which it knows people, also those that were given by hand. Added again, it starts anew and may take people for somebody new.",
+    staysIn: (app: string) =>
+      `Whoever is in ${app} now stays in until it ends that itself, or somebody ends it there.`,
     front: "Its front check: the proxy is refused, and nobody reaches the app through it.",
     yes: (app: string) => `Yes, remove ${app}`,
     busy: "Removing…",

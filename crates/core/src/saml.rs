@@ -8,7 +8,7 @@ use std::future::Future;
 
 use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
-use url::Url;
+use url::{Host, Url};
 use uuid::Uuid;
 
 use crate::{
@@ -121,50 +121,26 @@ pub struct SamlAddress {
     pub number: Option<u16>,
 }
 
-/// Where an address leads, for whoever has to know whether two of them can be of one app. A browser and a
-/// server take many for one that differ as texts: in capitals, a port that goes without saying, a path that
-/// leads back, or a letter written as its number. So does the page behind it with what stands after a `?` or
-/// a `;`. What no server takes for one may have the same here: somebody is then asked once too often.
+/// The server that an address is at, for whoever has to know whether an app can be in the place of another.
+/// Paths are not compared: servers do not agree on which of them lead to the same page (`/saml;%2F..`,
+/// `/x%5C../saml`, capitals), so whatever is held for two places is one somewhere. Encrypted or not is one
+/// server, and so are all names of the machine itself.
 ///
 /// It is only for this. An app is answered at the address as it was given, which it compares as a text.
-pub fn saml_place(address: &str) -> String {
+pub fn saml_server(address: &str) -> String {
     let Ok(url) = Url::parse(address) else {
         return address.to_lowercase();
     };
-    let path = unescaped(url.path()).replace('\\', "/").to_lowercase();
-    let mut parts = Vec::new();
-    for part in path.split('/') {
-        match part.split(';').next().unwrap_or_default() {
-            "" | "." => {}
-            ".." => drop(parts.pop()),
-            part => parts.push(part),
-        }
+    let host = match url.host() {
+        Some(Host::Domain(name)) => name.trim_end_matches('.').to_owned(),
+        Some(Host::Ipv4(ip)) if ip.is_loopback() => "localhost".to_owned(),
+        Some(Host::Ipv6(ip)) if ip.is_loopback() => "localhost".to_owned(),
+        host => host.map(|host| host.to_string()).unwrap_or_default(),
+    };
+    match url.port() {
+        None | Some(80 | 443) => host,
+        Some(port) => format!("{host}:{port}"),
     }
-    let host = url.host_str().unwrap_or_default().trim_end_matches('.');
-    let port = url.port_or_known_default().unwrap_or_default();
-    format!("{host}:{port}/{}", parts.join("/"))
-}
-
-/// With each letter that is written as its number (`%61`) as that letter.
-fn unescaped(text: &str) -> String {
-    let mut parts = text.split('%');
-    let mut bytes = parts.next().unwrap_or_default().as_bytes().to_vec();
-    for part in parts {
-        let number = part
-            .get(..2)
-            .and_then(|two| u8::from_str_radix(two, 16).ok());
-        match number.zip(part.get(2..)) {
-            Some((letter, rest)) => {
-                bytes.push(letter);
-                bytes.extend(rest.as_bytes());
-            }
-            None => {
-                bytes.push(b'%');
-                bytes.extend(part.as_bytes());
-            }
-        }
-    }
-    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 /// One that an app signs its requests with.
@@ -609,57 +585,40 @@ pub trait SamlApps: Storage {
 mod tests {
     use super::*;
 
-    /// Refusal R44. An app at the address of another one is seen, however that address is written.
+    /// Refusal R44. An app at the server of another one is seen, however its address is written.
     #[test]
-    fn one_place_has_many_addresses() {
-        const PLACE: &str = "https://notes.example.com/saml";
+    fn one_server_has_many_addresses() {
+        const NOTES: &str = "https://notes.example.com/saml";
         for other in [
+            "https://notes.example.com/other",
+            "https://notes.example.com",
             "https://NOTES.example.com/saml",
-            "HTTPS://notes.example.com/SAML",
-            "https://notes.example.com:443/saml",
+            "HTTPS://notes.example.com:443/saml",
+            "http://notes.example.com/saml",
+            "http://notes.example.com:80/saml",
             "https://notes.example.com./saml",
-            "https://NOTES.example.com.:443/saml/",
-            "https://notes.example.com/x/../saml",
-            "https://notes.example.com/x/%2e%2E/saml",
-            "https://notes.example.com/x%2F..%2fsaml",
-            "https://notes.example.com/x/..;a=1/saml",
-            "https://notes.example.com//./saml",
-            "https://notes.example.com/s%61ml",
             "https://notes.example.com\\saml",
-            "https://notes.example.com/x%5C..%5Csaml",
-            "https://notes.example.com/sa\tml",
             "https://robin:x@notes.example.com/saml",
-            "https://notes.example.com/saml?acs=1",
-            "https://notes.example.com/saml;x=1/?y#here",
+            "https://notes.example.com?acs=1",
+            "https://notes.example.com#here",
+            "https://%6eotes.example.com/saml",
             "https://\u{ff4e}otes.example.com/saml",
         ] {
-            assert_eq!(saml_place(other), saml_place(PLACE), "{other}");
+            assert_eq!(saml_server(other), saml_server(NOTES), "{other}");
         }
-        let brackets = ["(1)", "%281%29", "%281)"];
-        let brackets = brackets.map(|one| saml_place(&format!("{PLACE}{one}")));
-        assert!(brackets.iter().all(|one| *one == brackets[0]));
+        let own = ["localhost", "127.0.0.1", "127.1", "127.0.0.2", "[::1]"];
+        let own = own.map(|host| saml_server(&format!("http://{host}:3000/saml")));
+        assert_eq!(own, ["localhost:3000"; 5].map(str::to_owned));
         for another in [
             "https://notes.example.com:8443/saml",
-            "https://notes.example.com/saml/2",
-            "https://notes.example.com/x/saml",
-            "https://notes.example.com/",
-            "https://notes.example.org/saml",
-            "https://notes.example.com/s%2561ml",
-            "https://notes.example.com/%saml",
-            "https://notes.example.com/saml%",
-            "https://notes.example.com/%e4saml",
+            "https://other.example.com/saml",
+            "https://example.com/notes.example.com",
+            "https://notes.example.com@example.com/saml",
+            "https://192.0.2.7/saml",
             "saml",
             "",
         ] {
-            assert_ne!(saml_place(another), saml_place(PLACE), "{another}");
-        }
-    }
-
-    proptest::proptest! {
-        /// Refusal R20. Anything can be sent as an address.
-        #[test]
-        fn any_address_leads_somewhere(address in "(https://)?[a-z0-9%./?#;:@\\\\ \u{e9}-]{0,24}") {
-            saml_place(&address);
+            assert_ne!(saml_server(another), saml_server(NOTES), "{another}");
         }
     }
 

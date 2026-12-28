@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use hallkeep_core::{
     Agent, AgentId, AppId, Asked, Before, Came, Change, Event, Holder, InvitedBy, Key, Known,
     KnownKind, MembershipId, Mention, Named, OrganizationId, Risk, Role, SamlAccount,
-    SamlAppBefore, SamlAppNow, SamlIdHolder, by_others, saml_place,
+    SamlAppBefore, SamlAppNow, SamlIdHolder, by_others,
 };
 use time::{OffsetDateTime, UtcOffset};
 use uuid::Uuid;
@@ -118,7 +118,7 @@ fn in_short(event: &Event, risk: Risk, known: &[Known]) -> String {
             {
                 format!("Let {app} be the same as an app before it")
             } else {
-                format!("Let {app} be taken for another app")
+                format!("Let {app} get its answers at the server of another app")
             }
         }
         Event::MemberChanged { member: one, .. } => {
@@ -910,8 +910,8 @@ fn will(event: &Event, known: &[Known]) -> String {
                     each.collect::<Vec<_>>().join(" and ")
                 }
             };
-            let places: Vec<_> = answers_to.iter().map(|one| saml_place(one)).collect();
-            let answers_to = answers_to.iter().map(|one| quoted(one));
+            let takes = answers_to;
+            let answers_to = takes.iter().map(|one| quoted(one));
             let answers_to = answers_to.collect::<Vec<_>>().join(" and ");
             let is_same = |one: &SamlAppBefore| one.account != SamlAccount::AnotherId;
             let had = if others.iter().any(is_same) {
@@ -961,7 +961,7 @@ fn will(event: &Event, known: &[Known]) -> String {
                 let both: Vec<_> = one
                     .addresses
                     .iter()
-                    .filter(|one| places.contains(&saml_place(one)))
+                    .filter(|one| takes.contains(one))
                     .collect();
                 let gets = if both.is_empty() {
                     String::new()
@@ -977,12 +977,26 @@ fn will(event: &Event, known: &[Known]) -> String {
                         "The two counted as two accounts, and do not with this address: whoever has a name there is the same person at this one."
                     }
                     SamlAccount::AnotherId => {
-                        "A service that does not look at whom an answer is for would take whoever comes from here for the one with that name there."
+                        "Where one service is behind both and does not look at whom an answer is for, it takes whoever comes from here for the one with that name there."
+                    }
+                };
+                let whose = match (is_same(one), one.now) {
+                    (true, _) => of(&one.app),
+                    (false, SamlAppNow::Removed) => {
+                        format!(
+                            "Another app, {}, got its answers at the same server. It",
+                            of(&one.app)
+                        )
+                    }
+                    (false, _) => {
+                        format!(
+                            "Another app, {}, gets or got its answers at the same server. It",
+                            of(&one.app)
+                        )
                     }
                 };
                 text += &format!(
-                    " {} {now}{with_id}, {knows} {people} and {tells} {}. It has sent people to {}{gets}. {account}",
-                    of(&one.app),
+                    " {whose} {now}{with_id}, {knows} {people} and {tells} {}. It has sent people to {}{gets}. {account}",
                     told(&one.attributes),
                     list(&all)
                 );
@@ -1485,12 +1499,12 @@ mod tests {
         let other = shared(&[], vec![taken]);
         assert_eq!(
             in_short(&other, Risk::ChangesWhoIsWho, &[]),
-            "Let \"Wiki\" be taken for another app"
+            "Let \"Wiki\" get its answers at the server of another app"
         );
         assert_eq!(
             will(&other, &[]),
             format!(
-                "{begins} \"Notes\" (wiki) is still there with the id \"https://wiki.example.com/id\", knows 2 people and tells nothing more of people. It has sent people to \"{old}\". A service that does not look at whom an answer is for would take whoever comes from here for the one with that name there."
+                "{begins} Another app, \"Notes\" (wiki), gets or got its answers at the same server. It is still there with the id \"https://wiki.example.com/id\", knows 2 people and tells nothing more of people. It has sent people to \"{old}\". Where one service is behind both and does not look at whom an answer is for, it takes whoever comes from here for the one with that name there."
             )
         );
         let itself = Event::SamlIdShared {

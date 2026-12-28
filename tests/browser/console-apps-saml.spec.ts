@@ -35,12 +35,17 @@ test("the page of an app with SAML says how it is connected and changes what eve
   await expect(app).not.toContainText("has no place for");
 
   await app.getByRole("button", { name: "Turn Handbook off" }).click();
+  // Nothing reaches the app, so nobody is out of it by this.
+  const asks = page.getByRole("alertdialog");
+  await expect(asks).toContainText("Whoever is in it now stays in until it ends that itself");
+  await expect(asks).not.toContainText("Every sign-in");
   await page.getByRole("button", { name: "Yes, turn Handbook off" }).click();
   await app.getByRole("button", { name: "Turn Handbook on" }).click();
   await expect(app.getByRole("button", { name: "Turn Handbook off" })).toBeVisible();
 
   await app.getByRole("button", { name: "Remove Handbook" }).click();
-  await expect(page.getByRole("alertdialog")).not.toContainText("secret");
+  await expect(asks).not.toContainText("secret");
+  await expect(asks).toContainText("the IDs by which it knows people");
   await page.getByRole("button", { name: "Yes, remove Handbook" }).click();
   await expect(page.getByRole("button", { name: /^App Handbook/ })).toHaveCount(0);
   wiki.stop();

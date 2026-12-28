@@ -333,7 +333,7 @@ export interface paths {
         post?: never;
         /**
          * Removes an app, and with it all access to it.
-         * @description Nobody can sign in to it any more. Adding it again gives it another client id and secret. To stop it for a while, set "enabled" to false instead. The answer is the app as it was. Needs the permission `manage_apps`.
+         * @description Nobody can sign in to it any more. One with OpenID Connect gets another client id and secret when it is added again. Of one with SAML its addresses, its certificates and the ids by which it knows people are gone for good, also those that were given by hand: added again it starts anew, and may take people for somebody new, and whoever is in it stays in until it ends that itself. To stop it for a while, set "enabled" to false instead. The answer is the app as it was. Needs the permission `manage_apps`.
          */
         delete: operations["remove_app"];
         options?: never;
@@ -1899,7 +1899,10 @@ export interface components {
          *     }
          */
         AppToChange: {
-            /** @description With false, nobody can sign in to it, and nothing else about it is lost. */
+            /**
+             * @description With false, nobody can sign in to it, and nothing else about it is lost. Sign-ins to an app with
+             *     OpenID Connect end. Whoever is in one with SAML stays in until it ends that itself.
+             */
             enabled?: boolean;
             /** @description With null the page with a person's apps names the app and does not lead there. */
             launch_address?: string | null;

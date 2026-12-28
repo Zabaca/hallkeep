@@ -9,6 +9,12 @@ use crate::approvals::words::whose_it_was;
 use crate::plans::words::quoted;
 use crate::problem::{Code, Problem};
 
+/// What turning it off, or removing it, does not do.
+pub const STAY_IN: &str = "Whoever is in it already stays in until it ends that itself: an app with SAML is told nothing.";
+
+/// What removing it takes for good.
+pub const GONE: &str = "Its addresses, its certificates and the ids by which it knows people are gone for good, also those that were given by hand. Added again it starts anew, and may take people for somebody new.";
+
 /// How an app is connected with SAML.
 #[derive(Serialize, ToSchema)]
 #[schema(as = Saml)]

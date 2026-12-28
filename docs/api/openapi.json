@@ -1290,7 +1290,7 @@
         },
         "properties": {
           "enabled": {
-            "description": "With false, nobody can sign in to it, and nothing else about it is lost.",
+            "description": "With false, nobody can sign in to it, and nothing else about it is lost. Sign-ins to an app with\nOpenID Connect end. Whoever is in one with SAML stays in until it ends that itself.",
             "type": "boolean"
           },
           "launch_address": {
@@ -8565,7 +8565,7 @@
     },
     "/api/v1/organizations/{organization}/apps/{app}": {
       "delete": {
-        "description": "Nobody can sign in to it any more. Adding it again gives it another client id and secret. To stop it for a while, set \"enabled\" to false instead. The answer is the app as it was. Needs the permission `manage_apps`.",
+        "description": "Nobody can sign in to it any more. One with OpenID Connect gets another client id and secret when it is added again. Of one with SAML its addresses, its certificates and the ids by which it knows people are gone for good, also those that were given by hand: added again it starts anew, and may take people for somebody new, and whoever is in it stays in until it ends that itself. To stop it for a while, set \"enabled\" to false instead. The answer is the app as it was. Needs the permission `manage_apps`.",
         "operationId": "remove_app",
         "parameters": [
           {
