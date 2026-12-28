@@ -23,7 +23,7 @@
 
 Browser tests at 360 px. A script with 200 addresses behind it is slowed as the ticket says while a person on the same network still gets in. 500 timed tries do not tell a known address from a new one.
 
-## On paper (2026-12-28), a proposal
+## On paper (2026-12-28), agreed
 
 By reading alone: nothing here is built, tried or measured. "Known" is somebody who signs in to this Hallkeep already, for whatever organization. "There" is the customer that the app takes people into.
 
@@ -106,7 +106,7 @@ None goes through the people of the organization. `strangers.rs` names each, and
 | Invited there, ended there | after the digits | `invitations_of_address`, `memberships_of_address`, one person's place by its unique index: all three exist |
 | Make the person | last button | the same once more under the lock, then about ten rows |
 
-**The lock is what I would measure first.** `sign_up` holds the whole organization, as each change there does, so in one that everybody goes into they come one after the other, and an admin waits with them. To measure in part 1: 50 at once into an organization of 100,000. All have to be in within the 2 seconds that a stranger's statement has. If not, sign-ups share the lock among themselves, and only what ends somebody or closes the app takes it alone. That is a change to the walls' side of 40-2, for two readers.
+**The lock, measured** (PR 187; 96,000 people in the organization, a Mac at a load of 40 to 55). A sign-up reads the same few rows however many people there are, whatever Postgres has counted, and takes 14 to 50 ms, most of it 42 statements one after the other. It holds the whole organization, as each change there does. 50 at once are all in after 1.0 to 2.6 s, over two copies of the program after 1.0 to 3.2 s, and none is turned away. So the lock stays as it is. What was wrong is the line before it: an admin's change waited behind all 50, and with 150 it was turned away once. Whoever signs up now has a line of their own, of which one at a time stands among the changes: an admin waits 0.03 to 0.7 s, and an end as long as alone. Of 150 at once 49 are told to try again, and what they typed has to stay good for that.
 
 **Not mine, but it follows:** such an organization cannot be written into one file (over 36,000 people it is refused, `later.md`), and its lists count everybody at each page (40 ms with 40,000).
 
@@ -146,7 +146,7 @@ Sizes are guesses from what invitations and codes took, tests included.
 |---|---|---|---|
 | **1** | **Somebody new signs up to a real app.** 0052 and R57: `sign_ups`, the purpose of the code, the switch by the API with its yes, which makes the organization; the link on the sign-in, both pages, the letters, the name; an invitation is taken, with the app that it carries if 42c is there first, and otherwise 42c adds that; whoever was ended is told; limits by address, network and app; the lock measured; 200 timed tries. Somebody known is signed in, and reads that signing up with what they have is not there yet. **No passkey is made on the way:** the code that they typed signs them in, and their own page offers one | 1,450 | 40-2 |
 | **2** | Known and signed in, the button on "You do not have access", `prompt=create`, a passkey at the last step, the command | 1,100 | 1; with `organization` once 42b is there |
-| **3** | Fakes: domains, the list of 41a with its three mends from `later.md`, the operator's settings, the script with 200 addresses, 500 timed tries | 900 | 1 |
+| **3** | Fakes: domains, the list of 41a with its three mends from `later.md`, the operator's settings, what nobody answered from one network, the script with 200 addresses, 500 timed tries | 950 | 1 |
 | **4** | Each a customer of their own: its title, ten for each person (those that an app's key made for them do not count, which has 5 a day for one owner's address in 42e), **one limit for the letters of all customers of an app**, and an invitation to another customer of that app is offered first (a new wall: by a shown address, over the customers of one app) | 1,200 | 2, 42a, 42c, 42f |
 | **5** | The console's form, and the file | 1,000 | 2 |
 | **6** | Only these domains, wait for a yes | 700 | 3 |
@@ -169,7 +169,7 @@ If 1 grows past 1,500, the page for whoever is invited goes first, and not the t
 
 **Not known:** how many real people have an address at a throwaway domain; whether 1,000 letters are too few for a launch; how letters to strangers do at Google and Microsoft.
 
-**What I need from the lead:** whether the first part may put everybody into one organization (2 at the top); the app's limit with its weak place; and numbers for three later migrations (parts 4, 6 and 7, of which none has a column for terms).
+**Decided by the lead (2026-12-28):** everybody goes into one organization at first; the app's limit stays, and part 3 makes it harder to use up, with a count of the letters that nobody answered from one network at one app, about 100, so that it takes ten networks and not four; turning sign-up on, and whatever lets in more, always waits for a person. Migrations: part 1 0052, part 4 0059, part 6 0060, part 7 0061. Part 1 comes before 42c. The captcha and its place are on the owner's list.
 
 ## 41a. The list alone, ahead of 40 (2026-12-27)
 
