@@ -913,6 +913,10 @@ noscript .trouble {
   .door h1 + .lede {
     margin-top: var(--space-4);
   }
+  /* With links under it, a heading that names much gives up a line, and the answer stays near. */
+  .ask:has(.links) h1.named {
+    -webkit-line-clamp: 3;
+  }
   .door h1.long {
     font-size: 2.125rem;
   }

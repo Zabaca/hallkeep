@@ -75,6 +75,8 @@ test("with a look, the sign-in page takes its colour and reads in either theme",
   device: _,
   page,
 }) => {
+  // Six pages, each read for what stands in somebody's way.
+  test.setTimeout(120_000);
   await withApp(hallkeep, page, async (app) => {
     await page.getByRole("button", { name: "Sign out" }).click();
     await expect(page.getByText("You are signed out of Hallkeep.")).toBeVisible();
