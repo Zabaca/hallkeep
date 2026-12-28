@@ -2,13 +2,15 @@
 //! the organization would, and look at who is still in, here and in an app.
 
 use hallkeep_core::{
-    AccessStorage, AppId, AppSessionId, Decision, Missing, OrganizationId, OutsideLogin, PersonId,
-    Proven, Reason, SessionId, Sessions, SignInRefusal, SignedInBy, decide_access, decide_again,
-    decide_inside,
+    AccessStorage, Acting, AgentSignIns, AppId, AppSessionId, Approvals, Decision, KeyStorage,
+    Management, Missing, NewAgentSignIn, NewKey, OrganizationId, OutsideLogin, PersonId, Proven,
+    Reason, Role, SessionId, Sessions, SignInRefusal, SignedInBy, Yes, decide_access, decide_again,
+    decide_inside, judge_key,
 };
 use sqlx::{AssertSqlSafe, Executor};
 use time::OffsetDateTime;
 
+use crate::approvals::{to_ask, waits};
 use crate::testing::{Fixture, Member, nobodys_login};
 
 const PASSKEY: Proven = Proven::SignIn(SignedInBy::Passkey);
@@ -305,11 +307,12 @@ async fn a_proof_that_names_no_login_counts_for_nothing() {
 const COUNTS: &[&str] = &["created_at", "disabled_at", "id", "organization_id"];
 
 /// What of a login does not, with the reason at `outside_login_harmless` in 0048.
-const HARMLESS: &[&str] = &["secret", "title"];
+const HARMLESS: &[&str] = &["title"];
 
 /// Refusal R51: whoever adds a column to a login says here on which side it is. What says whom the login lets in,
 /// and what is believed of them, counts: the address, the client ID, whose people come, whether its second step is
-/// trusted. Until somebody says so the database lets it count.
+/// trusted. Until somebody says so the database lets it count. A secret is on neither: it is no column of a login, and
+/// has a table of its own.
 #[tokio::test]
 async fn each_column_of_a_login_is_on_one_side() {
     let fixture = Fixture::create().await;
@@ -324,20 +327,19 @@ async fn each_column_of_a_login_is_on_one_side() {
     }
 }
 
-/// Refusal R51: a column that nobody thought of ends what was proven. A new secret or title does not, and nor
-/// does writing what is there already.
+/// Refusal R51: a column that nobody thought of ends what was proven. A new title does not, and nor does writing
+/// what is there already.
 #[tokio::test]
-async fn a_new_secret_signs_nobody_out_and_a_column_that_nobody_thought_of_does() {
+async fn a_new_title_signs_nobody_out_and_a_column_that_nobody_thought_of_does() {
     let fixture = Fixture::create().await;
     let (database, login) = (&fixture.database, fixture.a.outside);
     let more = "ALTER TABLE outside_logins ADD COLUMN IF NOT EXISTS title text,
-        ADD COLUMN IF NOT EXISTS secret text, ADD COLUMN nobody_thought_of text";
+        ADD COLUMN nobody_thought_of text";
     database.run(more).await;
     for (set, still) in [
         ("id = id", true),
         ("title = 'Company login'", true),
-        ("secret = 'sealed'", true),
-        ("secret = 'sealed again', nobody_thought_of = 'x'", false),
+        ("title = 'Another', nobody_thought_of = 'x'", false),
     ] {
         let sql = format!("UPDATE outside_logins SET {set} WHERE id = 'ID'");
         does(&fixture, login, &sql).await;
@@ -446,4 +448,106 @@ async fn a_sign_in_to_an_app_rests_on_every_login_that_let_them_in() {
     .await;
     let refused = still().await.unwrap_err();
     assert_eq!(refused.reason, Reason::ProofMissing(Missing::SignIn));
+}
+
+/// Refusal R51: a key goes on when the login goes by which its maker came. So it keeps the organization's own
+/// logins that stood in the session it was made in, also beside a passkey, and hands them on to a key that is made
+/// with it. One of an agent that was let in does the same.
+#[tokio::test]
+async fn a_key_keeps_the_logins_behind_it() {
+    let fixture = Fixture::create().await;
+    take_both(&fixture).await;
+    let (store, a, now) = (&fixture.store, &fixture.a, OffsetDateTime::now_utc());
+    let other = fixture.database.outside_login(a.organization).await;
+    let admin = format!(
+        "INSERT INTO membership_roles (organization_id, membership_id, role_id) VALUES ('{}', '{}', '{}')",
+        a.organization, a.shared.membership, a.roles.admin
+    );
+    fixture.database.run(admin).await;
+    let new_key = |agent: String, hash| NewKey {
+        agent,
+        role: Some(Role::Admin),
+        read_only: false,
+        apps: None,
+        expires_at: now + time::Duration::DAY,
+        may_end_sooner: false,
+        hash,
+    };
+    let behind = async |hash: [u8; 32]| {
+        let key = store.key_row(hash).await.unwrap().unwrap().id;
+        let logins = format!(
+            "SELECT coalesce(string_agg(l::text, ' ' ORDER BY l), '')
+            FROM keys, unnest(outside_logins) l WHERE keys.id = '{key}'"
+        );
+        fixture.database.value(logins).await
+    };
+    let ask = |asks: bool| format!("UPDATE organizations SET agents_need_approval = {asks}");
+    fixture.database.run(ask(false)).await;
+    let mut both = [a.outside.id.to_string(), other.id.to_string()];
+    both.sort();
+    let (elsewhere, person) = (by(fixture.b.outside), a.shared.person);
+    for (number, shows, expected) in [
+        (1, vec![PASSKEY], String::new()),
+        (2, vec![elsewhere, PASSKEY], String::new()),
+        (3, vec![elsewhere, by(a.outside)], a.outside.id.to_string()),
+        (4, vec![PASSKEY, by(other), by(a.outside)], both.join(" ")),
+    ] {
+        let session = comes(&fixture, person, &shows, number).await;
+        let acting = decide_inside(store, person, a.organization, session, now).await;
+        let acting = acting.unwrap().unwrap();
+        let made = new_key(format!("agent-{number}"), [number; 32]);
+        store.add_key(&acting, &made, None, now).await.unwrap();
+        assert_eq!(behind([number; 32]).await, expected, "{shows:?}");
+
+        let let_in = NewAgentSignIn {
+            agent: "claude".to_owned(),
+            role: Role::Admin,
+            read_only: false,
+            client_id: "https://agent.example.com/".to_owned(),
+            redirect_address: "http://127.0.0.1/".to_owned(),
+            code_challenge: "c".repeat(43),
+            code: [number + 10; 32],
+            key: [number + 20; 32],
+            ends: Vec::new(),
+        };
+        store.let_agent_in(&acting, &let_in, now).await.unwrap();
+        assert_eq!(behind([number + 20; 32]).await, expected, "{shows:?}");
+
+        let row = store.key_row([number; 32]).await.unwrap();
+        let with_key: Acting = judge_key(row, now).unwrap();
+        let mut made = new_key(format!("agent-{number}-more"), [number + 30; 32]);
+        made.may_end_sooner = true;
+        store.add_key(&with_key, &made, None, now).await.unwrap();
+        assert_eq!(behind([number + 30; 32]).await, expected, "{shows:?}");
+    }
+
+    // Whoever says yes to one stands behind it too: here by the other login, with a key whose maker came by one.
+    fixture.database.run(ask(true)).await;
+    let row = store.key_row([3; 32]).await.unwrap();
+    let with_key = judge_key(row, now).unwrap();
+    let mut made = new_key("agent-allowed".to_owned(), [40; 32]);
+    made.may_end_sooner = true;
+    let asked = waits(store.add_key(&with_key, &made, None, now).await);
+    let question = to_ask(asked.clone());
+    let approval = store.ask(&with_key, &question, now).await.unwrap().id;
+    let session = comes(&fixture, a.admin.person, &[by(other)], 41).await;
+    let says_yes = decide_inside(store, a.admin.person, a.organization, session, now).await;
+    let yes = Yes {
+        approval,
+        by: says_yes.unwrap().unwrap(),
+        seen: asked.seen,
+    };
+    let allowed = store.with_yes(yes);
+    allowed.add_key(&with_key, &made, None, now).await.unwrap();
+    assert_eq!(behind([40; 32]).await, both.join(" "));
+
+    let operator = Acting::operator(a.organization);
+    let made = new_key("agent-of-operator".to_owned(), [9; 32]);
+    store.add_key(&operator, &made, None, now).await.unwrap();
+    assert_eq!(behind([9; 32]).await, "");
+
+    // What stood there is still known when the login is gone, or it could not be asked for then.
+    let remove = "DELETE FROM outside_logins WHERE id = 'ID'";
+    does(&fixture, a.outside, remove).await;
+    assert_eq!(behind([4; 32]).await, both.join(" "));
 }

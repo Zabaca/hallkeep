@@ -78,6 +78,7 @@ struct Lost {
 struct Allowed {
     approval: ApprovalId,
     by: Actor,
+    through: Through,
     /// The role that they have now.
     role: Role,
     seen: String,
@@ -89,6 +90,11 @@ impl Watched {
     /// Whether a person said yes to this, and is told what became of it.
     pub(crate) fn is_allowed(&self) -> bool {
         self.allowed.is_some()
+    }
+
+    /// Where they were signed in who said yes.
+    pub(crate) fn allowed_through(&self) -> Option<Through> {
+        self.allowed.as_ref().map(|allowed| allowed.through)
     }
 
     pub(crate) fn saw(&mut self, event: &Event) {
@@ -333,6 +339,7 @@ impl Tx<InOrganization> {
         self.watched.allowed = Some(Allowed {
             approval: yes.approval,
             by: yes.by.actor(),
+            through: yes.by.through(),
             role,
             seen: yes.seen.clone(),
             of: Box::new(Answered {
@@ -2279,7 +2286,7 @@ impl Approvals for Store {
 
 /// This part's share of the changes that [`crate::changes`] makes.
 #[cfg(test)]
-pub(crate) use tests::{asked_for, every_change, to_ask};
+pub(crate) use tests::{asked_for, every_change, to_ask, waits};
 
 #[cfg(test)]
 mod tests;

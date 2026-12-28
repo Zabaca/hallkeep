@@ -488,6 +488,30 @@ impl Tx<InOrganization> {
         returned?;
         Ok(found)
     }
+
+    /// The outside logins of this organization by which the person came in this session, also one that says
+    /// nothing any more.
+    pub(crate) async fn outside_logins_of(
+        &mut self,
+        person: PersonId,
+        session: SessionId,
+    ) -> Result<Vec<Uuid>> {
+        let logins = sqlx::query_scalar(
+            "SELECT DISTINCT outside_login_id FROM session_proofs
+            WHERE person_id = $1 AND session_id = $2 AND organization_id = $3
+                AND outside_login_id IS NOT NULL",
+        )
+        .bind(person.as_uuid())
+        .bind(session.as_uuid())
+        .bind(self.organization());
+        self.visit(person).await?;
+        let found = logins.fetch_all(self.connection()).await;
+        let returned = self.come_back().await;
+        // What failed first says why.
+        let found = found?;
+        returned?;
+        Ok(found)
+    }
 }
 
 impl Tx<AsPerson> {

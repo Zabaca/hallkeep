@@ -30,13 +30,13 @@ CREATE TABLE outside_editions (
 -- The columns of a login whose change ends nothing that it proved. Every other one counts, also one that a
 -- later migration adds: whoever adds it says so here, or leaves it to count, and in the test
 -- `outside_logins::each_column_of_a_login_is_on_one_side`.
+--
+-- The secret by which the other server knows us is no column here. It gets a table of its own: a new one ends
+-- nothing then, and nobody can show it by reading a login.
 CREATE FUNCTION outside_login_harmless() RETURNS text[] LANGUAGE sql IMMUTABLE
     RETURN ARRAY[
         -- What it is called on the button.
-        'title',
-        -- By which the other server knows us. That server is the same one with a new secret, and so are its
-        -- people. Some have to be changed every year, and that would sign a whole company out.
-        'secret'];
+        'title'];
 
 CREATE FUNCTION outside_login_changed() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
@@ -116,3 +116,8 @@ ALTER POLICY person_creates ON session_proofs WITH CHECK (
 -- The editions of the logins that counted when somebody signed in to an app, each of the organization that
 -- they came through.
 ALTER TABLE app_sessions ADD COLUMN outside_editions uuid[] NOT NULL DEFAULT '{}';
+
+-- A key goes on when the login goes by which its maker had come. So it keeps which logins of the organization
+-- stood in the session that it was made in, whatever else stood there. One that is made with a key has those of
+-- that key, and of the session of whoever said yes to it. Whoever turns a login off can be shown them.
+ALTER TABLE keys ADD COLUMN outside_logins uuid[] NOT NULL DEFAULT '{}';

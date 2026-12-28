@@ -223,7 +223,7 @@ async fn everything(fixture: &Fixture) -> String {
     all + &fixture.database.value(keys).await
 }
 
-fn waits<T: std::fmt::Debug>(result: Result<T>) -> Asked {
+pub(crate) fn waits<T: std::fmt::Debug>(result: Result<T>) -> Asked {
     match result {
         Err(Error::Management(Failure::Approval(ApprovalFailure::Waits(asked)))) => *asked,
         other => panic!("it does not wait: {other:?}"),
