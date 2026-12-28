@@ -23,7 +23,7 @@ trap finish EXIT
 # What the image is built from, and no secret of an example in use.
 tar -cf - --exclude node_modules --exclude dist --exclude '.env*' \
   compose.yaml Dockerfile .dockerignore Cargo.toml Cargo.lock crates console examples \
-  docs/front-check tests/front-check |
+  templates/apps docs/front-check tests/front-check |
   tar -xf - -C "$CHECKOUT"
 mkdir "$CERTS"
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 \

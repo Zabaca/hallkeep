@@ -10,14 +10,15 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, mpsc};
 
 use hallkeep_keys::{RandomToken, TokenKind};
-use serde_json::Value;
+use serde_json::{Value, json};
 use support::{ISSUER, Server, command};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
+use uuid::Uuid;
 
 /// Whoever types: a home folder of their own, and what they have set.
 struct Someone {
@@ -1966,6 +1967,192 @@ async fn a_file_waits_as_a_whole_and_the_page_shows_all_of_it() {
     assert!(list.body.contains("Nothing waits for you"), "{}", list.body);
 }
 
+/// As much of an authentik as is asked for, with these people, of whom those in the clinic can open the wiki.
+/// Every question has to come with its token.
+async fn an_authentik(people: Arc<Mutex<Value>>) -> String {
+    let id = |number: u128| Uuid::from_u128(number).to_string();
+    let (flow, clinic) = (id(1), id(2));
+    let page = |results: Value| {
+        let count = results.as_array().unwrap().len();
+        json!({ "pagination": { "count": count, "next": 0 }, "results": results })
+    };
+    let answer = move |path: &str, query: &str| -> Value {
+        let people = people.lock().unwrap().clone();
+        let asked = query.rsplit('=').next().unwrap_or_default();
+        match path {
+            "core/users/me" => json!({ "user": { "is_superuser": true } }),
+            "admin/version" => json!({ "version_current": "2026.11.1" }),
+            "admin/settings" => json!({
+                "default_user_change_email": false, "flags": { "core_default_app_access": true },
+            }),
+            "core/users" => page(people),
+            "core/groups" => page(json!([{
+                "pk": clinic, "name": "Clinic", "is_superuser": false, "parents": [], "attributes": {},
+            }])),
+            "core/applications" => page(json!([{
+                "pk": id(3), "pbm_uuid": id(4), "name": "Wiki", "slug": "wiki",
+                "policy_engine_mode": "any", "meta_launch_url": "", "backchannel_providers_obj": [],
+                "provider_obj": {
+                    "pk": 1, "verbose_name": "OAuth2/OpenID Provider", "property_mappings": [],
+                    "meta_model_name": "authentik_providers_oauth2.oauth2provider",
+                    "authentication_flow": flow, "authorization_flow": id(5),
+                },
+            }])),
+            "policies/bindings" => page(json!([{
+                "pk": id(6), "target": id(4), "policy": null, "group": clinic, "user": null,
+                "negate": false, "enabled": true, "expiring": false, "expires": null,
+            }])),
+            "providers/oauth2" => page(json!([{
+                "pk": 1, "client_type": "confidential", "client_id": "its-id",
+                "client_secret": "its-secret-there", "grant_types": ["authorization_code"],
+                "redirect_uris": [{
+                    "matching_mode": "strict", "url": "https://wiki.example.com/back",
+                    "redirect_uri_type": "authorization",
+                }],
+                "sub_mode": "hashed_user_id", "logout_uri": "", "logout_method": "backchannel",
+                "include_claims_in_id_token": true, "signing_key": id(9), "encryption_key": null,
+                "issuer_mode": "per_provider", "jwt_federation_sources": [],
+                "jwt_federation_providers": [],
+            }])),
+            "flows/instances" => page(json!([
+                {
+                    "pk": flow, "policybindingmodel_ptr_id": id(11), "name": "In", "slug": "sign-in",
+                    "designation": "authentication", "authentication": "none", "policies": [],
+                },
+                {
+                    "pk": id(5), "policybindingmodel_ptr_id": id(12), "name": "On", "slug": "go-on",
+                    "designation": "authorization", "authentication": "require_authenticated",
+                    "policies": [],
+                },
+            ])),
+            "flows/bindings" => page(json!([{
+                "pk": id(13), "policybindingmodel_ptr_id": id(14), "target": flow, "stage": id(15),
+                "stage_obj": {
+                    "name": "In", "verbose_name": "User Login Stage",
+                    "meta_model_name": "authentik_stages_user_login.userloginstage",
+                },
+            }])),
+            "core/applications/wiki/check_access" => {
+                let mut all = people.as_array().unwrap().iter();
+                let who = all
+                    .find(|one| one["pk"] == asked.parse::<i64>().unwrap())
+                    .unwrap();
+                json!({ "passing": who["groups"] == json!([clinic]) })
+            }
+            "providers/oauth2/1/preview_user" => {
+                json!({ "preview": { "sub": format!("hash-{asked}") } })
+            }
+            "authenticators/admin/all" => json!([]),
+            _ => page(json!([])),
+        }
+    };
+    let app = axum::Router::new().fallback(move |request: axum::extract::Request| {
+        let is_known = request
+            .headers()
+            .get("authorization")
+            .is_some_and(|sent| sent == "Bearer open-sesame");
+        let path = request.uri().path().trim_start_matches("/api/v3/");
+        let said = answer(
+            path.trim_end_matches('/'),
+            request.uri().query().unwrap_or_default(),
+        );
+        let status = if is_known { 200 } else { 401 };
+        async move {
+            (
+                axum::http::StatusCode::from_u16(status).unwrap(),
+                axum::Json(said),
+            )
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    at
+}
+
+/// Ticket 36b with the command alone: looked at, planned and applied file by file, and checked, before and
+/// after something changed there.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_app_comes_from_an_authentik_with_the_command_alone() {
+    let person = |number: i64, login: &str, is_active: bool| {
+        json!({
+            "pk": number, "uuid": Uuid::nil(), "uid": format!("hash-{number}"), "username": login,
+            "name": login, "email": format!("{login}@example.com"), "is_active": is_active,
+            "type": "internal", "groups": [Uuid::from_u128(2)], "attributes": {},
+        })
+    };
+    let people = Arc::new(Mutex::new(json!([person(7, "robin", true)])));
+    let authentik = an_authentik(people.clone()).await;
+    let server = Server::start().await;
+    server.set_up().await;
+    let mut owner = Someone::with(&server.base, &owner_key(&server).await);
+
+    let look = format!("import authentik look {authentik}");
+    owner.types(&look).bad(2, "authentik_token_not_given");
+    owner.set.push(("AUTHENTIK_TOKEN", "wrong".to_owned()));
+    let said = owner.types(&look).bad(3, "authentik_token_refused");
+    assert!(!said.contains("wrong"));
+    owner.set.pop();
+    owner
+        .set
+        .push(("AUTHENTIK_TOKEN", "open-sesame".to_owned()));
+    let said = owner.types(&look).good();
+    assert!(said.contains("Wiki") && said.contains("--into FOLDER"));
+    let folder = owner
+        .home
+        .path()
+        .join("from-authentik")
+        .display()
+        .to_string();
+    let into = format!("{look} --into {folder}");
+    // Which organization the files are for has to be said too.
+    let heard = owner.types(&into);
+    assert!(heard.exit == 2 && heard.err.contains("--organization"));
+    let into = format!("{into} --organization northwind-dental");
+    let said = owner.types(&into).good();
+    assert!(said.contains(&format!("hallkeep plan {folder}/groups.toml")));
+    assert!(said.contains("End the token in authentik now."));
+    owner.types(&into).bad(7, "folder_there");
+
+    let check = format!("import authentik check {authentik}");
+    let said = owner.types(&check).good();
+    assert!(said.contains("Not here yet, or under another short name: wiki."));
+    for file in ["groups.toml", "app-wiki.toml"] {
+        let text = std::fs::read_to_string(format!("{folder}/{file}")).unwrap();
+        assert!(!text.contains("its-secret-there") && !text.contains("open-sesame"));
+        owner.types(&format!("check {folder}/{file}")).good();
+        let plan = owner.types(&format!("plan {folder}/{file} --json")).json();
+        let id = plan["id"].as_str().unwrap();
+        owner.types(&format!("apply {id}")).good();
+    }
+    // It says that a file sets this app, and that file changes nothing of the secret.
+    let heard = owner.types("app new-secret wiki");
+    assert!(heard.exit == 0 && heard.out.contains("hk_app_"));
+    let said = owner.types(&check).good();
+    assert!(said.contains("wiki: 1 person can open it in both.") && said.contains("no difference"));
+    // Read again they are the same, so nothing is there to change.
+    for file in ["groups.toml", "app-wiki.toml"] {
+        let plan = owner.types(&format!("plan {folder}/{file} --json")).json();
+        assert_eq!(plan["changes"], json!([]));
+    }
+
+    // Robin leaves there, and Sam comes.
+    *people.lock().unwrap() = json!([person(7, "robin", false), person(8, "sam", true)]);
+    let answer = owner.types(&format!("{check} wiki --json")).json();
+    assert_eq!(answer["same"], false);
+    assert_eq!(answer["disabled_there"], json!(["robin@example.com"]));
+    let app = &answer["apps"][0];
+    let robin = json!([{ "address": "robin@example.com", "why": "disabled_there" }]);
+    assert_eq!(app["only_here"], robin);
+    assert_eq!(app["not_members_yet"], json!(["sam@example.com"]));
+    let said = owner.types(&check).good();
+    assert!(said.contains("hallkeep person end robin@example.com"));
+    assert!(said.contains("hallkeep person invite sam@example.com"));
+    owner
+        .types(&format!("{check} wikki"))
+        .bad(5, "app_not_found");
+}
+
 /// The command sets, shows and takes away a first and a last name, and says of an app that needs them who
 /// here has none.
 #[tokio::test]
@@ -2023,4 +2210,11 @@ async fn first_and_last_names_are_set_and_taken_away_with_the_command() {
     let app = owner.types("app show crm").good();
     assert!(!app.contains("in this organization"), "{app}");
     owner.types(&change).bad(2, "nothing_to_change");
+
+    // What could not be looked up is said, and is not nobody.
+    owner.types("app change crm --needs-full-name true").good();
+    let gone = "ALTER TABLE memberships RENAME COLUMN given_name TO gone";
+    server.database.run(gone).await;
+    let app = owner.types("app show crm").good();
+    assert!(app.contains("could not be looked up"), "{app}");
 }

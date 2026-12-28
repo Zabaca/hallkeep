@@ -49,6 +49,17 @@ Not tried: signing out from either side, phone apps, taking access away from som
 
 No fault in Hallkeep showed. One thing for whoever plans next: its access tokens last five minutes, which the Bitwarden apps take for nearly over, so with Vaultwarden they renew before about every request. It works, and it is noisy.
 
+## 35b-1. Picking one, ahead of SAML (decided 2026-12-28)
+
+What needs nothing of 32e: an app is added from its file by the command (`hallkeep app add --template`), by the tool of the agents, by a file of settings, and by the picker in the console. **Branch `35-pick`, one reviewer.** At most 1,500 lines without tests; else the console's part is a pull request of its own.
+
+- Someone finds "Grafana" by typing, gives the one or two things that it asks for, and is told what to put where, in the words of that app's own settings page, each value with a button that copies it. An app that does not work yet stands there and says why, and is not offered.
+- **All four ways make the very same app,** by one function; nothing that a file says goes past the checks that an app added by hand passes. A file is data: nothing in it is run or shown as HTML.
+- It says "tried" only of what was signed in to for real, with the version; of the rest it says "read in its documentation".
+- Nobody gets in until somebody is chosen, as with every app.
+- `scripts/try-app` uses it: what it types by hand today comes from the picker's function, so the ten apps try the whole of it.
+- SAML and provisioning (32e, 33) add their fields to the same function later; leave the place, build nothing for them.
+
 ## Build
 
 - **One data file for an app,** with a JSON Schema: name, how it connects, address patterns with what has to be filled in, its attribute names, what our values are called on its settings page and where that page is, the plan it needs, provisioning and its habits (33), links to its own docs, when it was last checked, against which version and by which kind of check.

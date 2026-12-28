@@ -1592,4 +1592,9 @@ test("who lacks a first or a last name is named with the app, and written on the
   await page.goto(wiki);
   await expect(unnamed.getByRole("listitem")).toHaveCount(count - 1);
   await expect(unnamed.getByRole("button", { name: /Ana Duarte/ })).toHaveCount(0);
+  // Where the two cannot be looked up, the page says that and not nothing.
+  await hallkeep.database`ALTER TABLE memberships RENAME COLUMN given_name TO gone`;
+  await page.reload();
+  await expect(page.getByText("could not be looked up")).toBeVisible();
+  await expect(unnamed).toHaveCount(0);
 });

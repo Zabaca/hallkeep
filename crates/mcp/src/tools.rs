@@ -1372,12 +1372,32 @@ async fn give_access<A: Asks>(asks: &A, sent: GiveAccess) -> Done {
         said: given,
         warning,
     } = change(asks, Ask::post(["access"], body)).await?;
-    let answer = json!({
+    let mut answer = json!({
         "done": true,
         "access": access(&given, who),
         "next": "They can open it as soon as the app itself is connected: until its settings from add_app are in it, nobody gets in. who_can_use shows everyone who can.",
     });
+    if let Some(names) = lacking_names(&given) {
+        put(&mut answer, "first_and_last_names", names);
+    }
     Ok(warned(answer, warning))
+}
+
+/// Who here lacks a first or a last name that the app needs, or that this could not be looked up.
+fn lacking_names(given: &Value) -> Option<Value> {
+    if given.get("lacking_names_not_looked_up") == Some(&Value::Bool(true)) {
+        return Some(json!(
+            "Whether anybody who can open it lacks a first or a last name that it needs could not be looked up, so this does not say that nobody does."
+        ));
+    }
+    let total = given
+        .pointer("/lacking_names/total")
+        .and_then(Value::as_u64)?;
+    Some(json!({
+        "lacking_one": total,
+        "who": shown(given, "/lacking_names/people", person),
+        "next": "The app needs both, and they are let in all the same. plan_changes writes them, as [people.\"ID\"] with given_name and family_name.",
+    }))
 }
 
 async fn end_access<A: Asks>(asks: &A, sent: EndAccess) -> Done {

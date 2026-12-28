@@ -78,6 +78,8 @@ pub struct Version {
 #[derive(Debug, Default, PartialEq, Deserialize)]
 pub struct Settings {
     pub flags: Flags,
+    /// Whether people can write another address there for themselves.
+    pub default_user_change_email: bool,
 }
 
 /// What changes how the whole of it works.
@@ -97,6 +99,21 @@ impl Default for Flags {
             rest: Rest::new(),
         }
     }
+}
+
+/// Something that somebody can prove themselves with, beside a password.
+#[derive(Debug, Deserialize)]
+pub struct Device {
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// Whether it was tried once. Without that it is not asked for.
+    pub confirmed: bool,
+}
+
+/// What an app would be told of somebody.
+#[derive(Debug, Deserialize)]
+pub struct Preview {
+    pub preview: BTreeMap<String, serde_json::Value>,
 }
 
 /// Its answer on whether somebody can open an app.
@@ -121,10 +138,13 @@ pub struct User {
     pub attributes: Attributes,
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 pub struct Attributes {
     #[serde(default)]
     pub upn: Option<serde_json::Value>,
+    /// Counts before the setting. A group's is for those in it, and somebody's own counts before that.
+    #[serde(default, rename = "goauthentik.io/user/can-change-email")]
+    pub can_change_email: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -133,6 +153,7 @@ pub struct Group {
     pub name: String,
     pub is_superuser: bool,
     pub parents: Vec<Uuid>,
+    pub attributes: Attributes,
 }
 
 #[derive(Debug, Deserialize)]
@@ -196,8 +217,6 @@ pub struct OAuth2 {
     /// What it may ask for. Its sign-in page refuses everybody when that is not in here.
     pub grant_types: Vec<String>,
     pub client_id: String,
-    /// Empty when the token may not see it.
-    pub client_secret: Option<crate::Secret>,
     pub redirect_uris: Vec<RedirectUri>,
     pub sub_mode: String,
     pub logout_uri: Option<String>,
@@ -293,6 +312,8 @@ pub struct Brand {
     pub default: bool,
     #[serde(deserialize_with = "there")]
     pub flow_authentication: Option<Uuid>,
+    /// For everybody who comes by its address.
+    pub attributes: Attributes,
 }
 
 #[derive(Debug, Deserialize)]

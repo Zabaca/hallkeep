@@ -7,8 +7,8 @@ use std::collections::BTreeSet;
 
 use filled::{APPS, Authentik, Person, company};
 use hallkeep_authentik::{
-    Condition, Connection, Differs, KnownBy, Moving, NotRead, Said, Secret, TheirApp, TheirPerson,
-    Why,
+    Condition, Connection, Differs, Moving, NotRead, Said, SecondStep, Secret, TheirApp,
+    TheirPerson, Why,
 };
 use serde_json::json;
 
@@ -45,8 +45,10 @@ async fn a_real_one_is_read_and_nobody_gets_in_who_could_not() {
     what_ends_is_for_nobody(&authentik, &reader, &moving).await;
     a_yes_to_one_flow(&reader, &ids).await;
     what_does_not_come(&moving, &ids);
-    each_app_knows_them_by_what_it_did(&authentik, &moving, &ids).await;
-    the_plan_reads_the_file(&moving, &said);
+    the_plan_reads_the_files(&moving, &said);
+    each_app_knows_them_by_what_it_did(&authentik, &reader, &moving, &said).await;
+    what_people_prove_themselves_with(&authentik, &reader, &moving, &ids).await;
+    who_can_change_an_address(&authentik, &reader, &ids).await;
     a_setting_closes_what_is_given_to_nobody(&authentik, &reader, &moving).await;
     let another = as_reader(&authentik, &authentik.token_of_another().await);
     let refused = another.read(&[]).await.unwrap_err();
@@ -192,52 +194,102 @@ fn what_does_not_come(moving: &Moving, ids: &[(&Person, TheirPerson)]) {
     );
 }
 
-/// Or they would get a second account in it.
+/// Or it would take them for new ones.
 async fn each_app_knows_them_by_what_it_did(
     authentik: &Authentik,
+    reader: &hallkeep_authentik::Authentik,
     moving: &Moving,
-    ids: &[(&Person, TheirPerson)],
+    said: &Said,
 ) {
+    let begun = std::time::Instant::now();
+    let told = reader.told(moving, said).await.unwrap();
+    let asked: usize = told.keys().map(|app| said.opens[app].len()).sum();
+    println!("{asked} times what an app is told: {:?}", begun.elapsed());
     let mut ways = Vec::new();
-    for (name, app) in &moving.apps {
-        let Some(known_by) = app.known_by else {
-            continue;
-        };
-        for (_, id) in ids.iter().skip(1).step_by(37) {
-            let Some(person) = moving.people.get(id) else {
-                continue;
-            };
-            let known_as = &person.known_as;
-            let ours = match known_by {
-                KnownBy::Hashed => known_as.hashed.clone(),
-                KnownBy::Number => known_as.number.0.to_string(),
-                KnownBy::Uuid => known_as.uuid.to_string(),
-                KnownBy::Login => known_as.login.clone(),
-                KnownBy::Address => known_as.address.clone(),
-                KnownBy::Upn => known_as.upn.clone().unwrap_or(known_as.hashed.clone()),
-            };
-            assert_eq!(ours, authentik.told(&name.0, id.0).await, "{name:?}");
-        }
+    for (app, told) in &told {
+        let told = told.as_ref().unwrap();
+        assert!(
+            told.otherwise.is_empty() && told.alike.is_empty(),
+            "{app:?}: {told:?}"
+        );
+        assert_eq!(told.login, Some(false), "{app:?}");
+        let known_by = moving.apps[app].known_by.unwrap();
         if !ways.contains(&known_by) {
             ways.push(known_by);
         }
     }
-    assert_eq!(ways.len(), 6);
+    assert_eq!((told.len(), ways.len()), (10, 6));
+
+    // Code that somebody wrote decides instead, for all in one app.
+    authentik.tell_by_code("wiki").await;
+    let told = reader.told(moving, said).await.unwrap();
+    for (app, told) in &told {
+        let told = told.as_ref().unwrap();
+        let is_changed = app.0 == "wiki";
+        assert_eq!(told.login, Some(is_changed), "{app:?}");
+        let opens = if is_changed {
+            said.opens[app].clone()
+        } else {
+            BTreeSet::new()
+        };
+        assert_eq!(told.otherwise, opens, "{app:?}");
+        assert_eq!(!told.alike.is_empty(), is_changed, "{app:?}");
+    }
 }
 
-fn the_plan_reads_the_file(moving: &Moving, said: &Said) {
-    let file = moving.file("northwind", said).unwrap();
-    let read = hallkeep_config::read(&file.text, "authentik.toml", None);
-    let read = read.unwrap_or_else(|faults| panic!("{faults:?}\n{}", file.text));
-    let without: Vec<_> = file.without.iter().map(|app| app.0.as_str()).collect();
+async fn what_people_prove_themselves_with(
+    authentik: &Authentik,
+    reader: &hallkeep_authentik::Authentik,
+    moving: &Moving,
+    ids: &[(&Person, TheirPerson)],
+) {
+    authentik.give_second_steps();
+    let steps = reader.second_steps(moving).await.unwrap();
+    assert_eq!(steps.len(), moving.people.len());
+    let has = |at: usize| steps[&ids[at].1].iter().cloned().collect::<Vec<_>>();
+    assert_eq!(has(10), [SecondStep::Digits, SecondStep::RecoveryCodes]);
+    assert_eq!(has(11), [SecondStep::Passkey]);
+    assert_eq!(has(12), [SecondStep::Other("EmailDevice".to_owned())]);
+    // Begun and not finished.
+    assert_eq!(has(13), []);
+    let with = steps.values().filter(|steps| !steps.is_empty());
+    assert_eq!(with.count(), 3);
+}
+
+async fn who_can_change_an_address(
+    authentik: &Authentik,
+    reader: &hallkeep_authentik::Authentik,
+    ids: &[(&Person, TheirPerson)],
+) {
+    let can = |moving: &Moving| {
+        let people = moving.people.iter().filter(|(_, one)| one.changes_address);
+        people.map(|(id, _)| *id).collect::<BTreeSet<_>>()
+    };
+    assert_eq!(can(&reader.read(&[]).await.unwrap()), BTreeSet::new());
+    let may = json!({ "goauthentik.io/user/can-change-email": true });
+    authentik.set_attributes("Office", may).await;
+    let office = ids
+        .iter()
+        .filter(|(person, _)| comes(person) && person.is_in("Office"));
+    let moving = reader.read(&[]).await.unwrap();
+    assert_eq!(can(&moving), office.map(|(_, id)| *id).collect());
+}
+
+fn the_plan_reads_the_files(moving: &Moving, said: &Said) {
+    let files = moving.files("northwind", said).unwrap();
+    let without: Vec<_> = files.without.iter().map(|app| app.0.as_str()).collect();
     assert_eq!(without, ["ledger", "lounge", "scanner"]);
-    assert_eq!(read.wanted.apps.len(), 11);
-    assert_eq!(read.secrets.len(), file.secrets.len());
-    assert_eq!(file.secrets.len(), 10);
-    for (name, secret) in &file.secrets {
-        assert!(secret.show().len() > 20, "{name} is empty");
-        assert!(!file.text.contains(secret.show()));
+    let (mut groups, mut apps) = (0, 0);
+    for file in &files.all {
+        let read = hallkeep_config::read(&file.text, &file.name, None);
+        let read = read.unwrap_or_else(|faults| panic!("{faults:?}\n{}", file.text));
+        assert!(read.secrets.is_empty());
+        groups += read.wanted.groups.len();
+        apps += read.wanted.apps.len();
     }
+    // Two are made: one for the apps that are open to all, and one for the front desk.
+    assert_eq!((files.all.len(), apps), (12, 11));
+    assert_eq!(groups, moving.groups.len() + 2);
 }
 
 /// A setting of the whole installation decides on apps that nothing counts for.
@@ -262,6 +314,9 @@ async fn a_setting_closes_what_is_given_to_nobody(
             assert_eq!(who(&moving, app.name), who(before, app.name));
         }
     }
+    // A process of authentik that nobody asked for a while gives its first answers by the setting that it
+    // had then, however long ago, and only then reads it anew. So all of them are asked once before.
+    reader.says(&moving).await.unwrap();
     let said = reader.says(&moving).await.unwrap();
     for app in open {
         assert!(said.opens[&TheirApp(app.to_owned())].is_empty());

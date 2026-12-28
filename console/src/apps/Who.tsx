@@ -26,11 +26,14 @@ export const Who = ({
   step,
   calm,
   lacking,
+  notLookedUp,
 }: {
   app: string;
   title: string;
   /** Who of those who may lacks a first or a last name, where the app needs them. */
   lacking: Lacking;
+  /** That could not be looked up, which is not the same as nobody. */
+  notLookedUp: boolean;
   /** Whether something else waits for the reader first. */
   calm: boolean;
   /** Its number among the steps of a new app. */
@@ -110,6 +113,7 @@ export const Who = ({
             <Everyone of={opens} />
           )}
           {lacking !== null && <Unnamed of={lacking} title={title} />}
+          {notLookedUp && <p role="status">{words.lacking.notLookedUp}</p>}
         </>
       )}
       {may && access.load.state === "ready" && (
