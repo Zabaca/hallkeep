@@ -921,6 +921,15 @@ async fn what_is_sent_wrong_is_refused_in_words_and_changes_nothing() {
             .header("content-type", "application/json")
             .body(long);
         assert_eq!(api.send(request).await.problem(), "body_too_long");
+        // Shorter, and it would take a hundred times its length once it is read (refusal R54).
+        let made = format!("{{\"name\":[{}1]}}", "{\"\":0},".repeat(9_000));
+        let request = api.request(method, &good.path, &admin);
+        let request = request
+            .header("content-type", "application/json")
+            .body(made);
+        let said = api.send(request).await;
+        assert_eq!(said.problem(), "body_too_long");
+        assert!(said.text.contains("too many objects"), "{}", said.text);
     }
     let admin = api.admin(a).await;
     for path in [
@@ -1012,7 +1021,7 @@ async fn no_input_panics_or_is_answered_at_great_length() {
             api.get(&path, &admin).await.good();
         }
     }
-    let ones = json!({ "name": "notes", "oidc": { "redirect_addresses": vec![1; 32_000] } });
+    let ones = json!({ "name": "notes", "oidc": { "redirect_addresses": vec![1; 12_000] } });
     let said = short(&api.post(APPS, ones, &admin).await);
     assert_eq!(said["field"], "oidc.redirect_addresses");
     let unknown: serde_json::Map<_, _> = (0..6000).map(|at| (format!("x{at}"), json!(1))).collect();
