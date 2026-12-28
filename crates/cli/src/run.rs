@@ -293,9 +293,22 @@ async fn app(server: &Server, command: &AppCommand) -> Done {
         AppCommand::Close { app, to } => organization::close(server, app, to).await,
         AppCommand::FromOthers => organization::from_others(server).await,
         AppCommand::GiveUp { id } => organization::give_up(server, id).await,
-        AppCommand::Remove { app, version } => {
-            let ask = Ask::delete(&["apps", named(app)?]).if_version(version.if_version);
-            Ok(Said::new(server.ask(ask).await?, |app| {
+        AppCommand::Remove {
+            app,
+            for_good,
+            version,
+        } => {
+            let app = named(app)?;
+            // The server stops when something of another kind goes too, also when it came right after this look.
+            let known = if *for_good {
+                kinds(&server.ask(Ask::get(&["apps", app])).await?)
+            } else {
+                String::new()
+            };
+            let ask = Ask::delete(&["apps", app]).if_version(version.if_version);
+            let removed = server.ask(ask.with("for_good", Some(known))).await;
+            let removed = removed.map_err(|problem| problem.for_good(*for_good))?;
+            Ok(Said::new(removed, |app| {
                 format!(
                     "The app {} was removed. Nobody can sign in to it any more. All access to it is gone too: {} given.",
                     text(app, "/title"),
@@ -304,6 +317,16 @@ async fn app(server: &Server, command: &AppCommand) -> Done {
             }))
         }
     }
+}
+
+/// The kinds of what goes for good with an app, as the server names them.
+fn kinds(app: &Value) -> String {
+    let goes = app.get("for_good").and_then(Value::as_object);
+    let goes = goes.into_iter().flatten();
+    let goes = goes.filter(|(_, much)| **much != json!(false) && **much != json!(0));
+    goes.map(|(kind, _)| kind.as_str())
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 fn changes(change: &AppToChange) -> Result<Value, Problem> {

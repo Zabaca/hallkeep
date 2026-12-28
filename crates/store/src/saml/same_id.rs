@@ -835,7 +835,8 @@ mod tests {
                                 let by = &by;
                                 async move {
                                     let mention = tx.saml_app(&Ref::Id(a.app)).await?.app;
-                                    let ended = tx.remove_apps(&taking, by, &[mention]).await?;
+                                    let ended =
+                                        tx.remove_apps(&taking, by, &[mention], None).await?;
                                     Ok((tx, (), ended))
                                 }
                             });

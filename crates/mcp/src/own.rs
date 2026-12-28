@@ -215,6 +215,7 @@ const WORDS: &[&str] = &[
     "give-role",
     "give_access",
     "give_role",
+    "goes_for_good",
     "grant",
     "group",
     "group_added",

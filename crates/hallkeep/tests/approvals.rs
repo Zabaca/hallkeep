@@ -1974,11 +1974,19 @@ async fn an_app_that_goes_for_good_is_asked_about_by_what_goes_with_it() {
     };
     place.server.database.run(few.to_owned()).await;
     place.server.database.run(one(place.a.member.person)).await;
+    let goes = json!({ "ids": 1, "saml": true, "accounts": 1, "accounts_known": true });
+    let shown = place.get("/apps/wiki", &agent).await;
+    assert_eq!(shown["for_good"], goes);
+    let same = json!({ "launch_address": "https://wiki.example.com/start" });
+    let changed = place
+        .ask(Method::PATCH, "/apps/wiki", Some(same), &agent)
+        .await;
+    assert_eq!(changed.body["for_good"], goes, "{}", changed.body);
     let asked = place.ask(Method::DELETE, "/apps/wiki", None, &agent).await;
     assert_eq!(asked.status, 202, "{}", asked.body);
     let approval = &asked.body["approval"];
     assert_eq!(approval["risks"], json!(["loses_for_good"]));
-    let says = "1 person is known there by an id of their own, which nobody can make again. What was set up in it for SAML goes for good:";
+    let says = "1 person is known there by an id of their own, which nobody can make again. Added again, the app may take them for somebody new. What was set up in it for SAML goes for good:";
     assert!(
         approval["says"][0].as_str().unwrap().contains(says),
         "{approval}"
@@ -2004,9 +2012,9 @@ async fn an_app_that_goes_for_good_is_asked_about_by_what_goes_with_it() {
     let entry = &log["items"][0];
     assert_eq!(
         entry["details"]["for_good"],
-        json!({ "ids": 2, "saml": true, "accounts": 1 })
+        json!({ "ids": 2, "saml": true, "accounts": 1, "accounts_known": true })
     );
-    let says = "removed the app Wiki and all access to it, with the ids of their own by which it knew 2 people, what was set up for SAML and what was known of the accounts of 1 person in it.";
+    let says = "removed the app Wiki and all access to it, with the ids of their own by which it knew 2 people, what was set up for SAML and what was known of the accounts that 1 person had or may have had in it.";
     assert_eq!(entry["sentence"], format!("member {says}"));
 }
 

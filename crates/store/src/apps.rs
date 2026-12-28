@@ -363,7 +363,7 @@ impl Tx<InOrganization> {
     pub(crate) async fn lost_with(&mut self, ids: &[AppId]) -> Result<HashMap<AppId, ForGood>> {
         // Whoever an app was ever told of by SAML has a name there, so without one nobody came to it. An id is
         // kept for somebody whom the app knows already.
-        let rows: Vec<(Uuid, i64, bool, i64)> = sqlx::query_as(
+        let rows: Vec<(Uuid, i64, bool, i64, bool)> = sqlx::query_as(
             "SELECT one.app, own.ids,
                 EXISTS (SELECT FROM saml_connections c
                     WHERE c.organization_id = $1 AND c.app_id = one.app)
@@ -371,7 +371,9 @@ impl Tx<InOrganization> {
                     WHERE n.organization_id = $1 AND n.app_id = one.app)),
                 (SELECT count(*) FROM app_accounts k WHERE k.organization_id = $1
                     AND k.app_id = one.app
-                    AND (k.account_id IS NOT NULL OR k.known_as <> '{}'))
+                    AND (k.account_id IS NOT NULL OR k.known_as <> '{}')),
+                EXISTS (SELECT FROM app_accounts k WHERE k.organization_id = $1
+                    AND k.app_id = one.app AND k.account_id IS NOT NULL)
             FROM unnest($2::uuid[]) AS one (app)
             CROSS JOIN LATERAL (SELECT count(*) AS ids FROM (
                 SELECT m.person_id FROM saml_person_ids i
@@ -385,14 +387,17 @@ impl Tx<InOrganization> {
         .fetch_all(self.connection())
         .await?;
         let many = |count| usize::try_from(count).unwrap_or(usize::MAX);
-        let lost = rows.into_iter().map(|(app, ids, saml, accounts)| {
-            let for_good = ForGood {
-                ids: many(ids),
-                saml,
-                accounts: many(accounts),
-            };
-            (AppId::from_uuid(app), for_good)
-        });
+        let lost = rows
+            .into_iter()
+            .map(|(app, ids, saml, accounts, accounts_known)| {
+                let for_good = ForGood {
+                    ids: many(ids),
+                    saml,
+                    accounts: many(accounts),
+                    accounts_known,
+                };
+                (AppId::from_uuid(app), for_good)
+            });
         Ok(lost.collect())
     }
 
