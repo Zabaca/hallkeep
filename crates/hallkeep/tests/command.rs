@@ -12,6 +12,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 use std::sync::{Arc, Mutex, mpsc};
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use hallkeep_keys::{RandomToken, TokenKind};
 use serde_json::{Value, json};
 use support::authentik::an_authentik;
@@ -2460,4 +2462,33 @@ async fn a_printed_command_has_only_plain_words_in_it() {
     let said = export("whole.toml");
     assert!(said.contains("The file staff & co.toml sets"), "{said}");
     assert!(said.contains("with --takes-over NAME."), "{said}");
+}
+
+#[tokio::test]
+async fn a_picture_is_set_from_a_file_and_taken_away_again() {
+    let server = Server::start().await;
+    server.set_up().await;
+    let owner = Someone::with(&server.base, &owner_key(&server).await);
+    // One white dot.
+    let dot = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABAQMAAAAl21bKAAAAA1BMVEUaf2RUs9sEAAAACklEQVQI12NgAAAAAgAB4iG8MwAAAABJRU5ErkJggg==";
+    let file = owner.home.path().join("dot.png");
+    let file = file.to_str().unwrap().to_owned();
+    std::fs::write(&file, STANDARD.decode(dot).unwrap()).unwrap();
+    let said = owner.types_words(&["look", "picture", &file]).good();
+    assert!(said.contains("1 by 1"), "{said}");
+    let said = owner
+        .types_words(&["look", "picture", &file, "--dark"])
+        .good();
+    assert!(said.contains("Picture for dark"), "{said}");
+    let said = owner.types("look remove-picture").good();
+    assert!(said.contains("none"), "{said}");
+    let long = owner.home.path().join("long.png");
+    let long = long.to_str().unwrap().to_owned();
+    std::fs::write(&long, vec![0; 600 * 1024]).unwrap();
+    owner
+        .types_words(&["look", "picture", &long])
+        .bad(2, "file_not_read");
+    owner
+        .types("look picture nowhere.png")
+        .bad(2, "file_not_read");
 }
