@@ -309,3 +309,9 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | A new field in `SamlAttribute` that a question for an app does not name is seen by neither the compiler nor the test, and a new kind of name would read "a name of no stated kind" | Give the test's plain app one attribute and one certificate; no `_` in `set_up_as` | PR 194 |
 | The question for an app with SAML that has 20 addresses says the one on another host in the middle of a long sentence | The hosts first, or the one that differs from the rest | PR 194 |
 | The heading "Sign in to open TITLE" has no edge between our words and the title; the line below it has | Leave the title out where it is longer than a name is, or give it the same ground | PR 190 |
+| Somebody asks for an app without a name and has two organizations: north's no is never shown once south says yes, and an app that then names north can ask it again at once | Say each answer; the week holds for the one that said no | PR 186 |
+| Asked for an app, then taken out of the organization and in again: "You asked" for 30 days, though no request is left at the admin. Main has it too | The question goes with the request | PR 186 |
+| During an update, a press at the older copy deletes what was asked of organizations by name, a no among it | By reading; minutes long. A note for whoever updates (53) | PR 186 |
+| No test is red without "one that still holds them back goes first" in `standing`, or without `may_ask` on "My apps" | A test for each | PR 186 |
+| Where an app keeps the first id it got for good, somebody whose account was given to another ("this is Kim's now") gets no second one, and waits with the other named | Say in the page what has to be done in the app | 33d-2 |
+| The letter to somebody disabled who signs up says "sign in as you always do" | Words that fit everybody and promise nothing | PR 195 |
