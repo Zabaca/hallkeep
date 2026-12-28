@@ -15,13 +15,13 @@ A file says, in the order in which somebody needs it:
 | `notes`, `unknown` | What costs an hour if nobody says it, and what was looked for and not found |
 | `sources`, `checked` | Where each thing was read and on which day, and whether anybody signed in with it |
 
-In a value, `{name}` is a blank of the file or one of Hallkeep's own: `{issuer}`, `{client_id}`, `{client_secret}`, `{discovery_address}`, `{authorization_address}`, `{token_address}`, `{userinfo_address}`, `{keys_address}`, `{sign_out_address}`, and for SAML, which is still to come, `{saml_sso_address}`, `{saml_issuer}`, `{saml_certificate}`, `{saml_metadata_address}`.
+In a value, `{name}` is a blank of the file or one of Hallkeep's own: `{issuer}`, `{client_id}`, `{client_secret}`, `{discovery_address}`, `{authorization_address}`, `{token_address}`, `{userinfo_address}`, `{keys_address}`, `{sign_out_address}`, and for SAML, which is not set up from a template yet, `{saml_sso_address}`, `{saml_issuer}`, `{saml_certificate}`, `{saml_metadata_address}`.
 
 A blank that stands in a host name has a `pattern`, which the whole value has to match, so that no value can name another host. After a blank that is a whole address comes only `/` or nothing. `{app_url}` may be given without `https://`, loses a slash at its end, and is where the page with a person's apps then leads; any other whole address is taken letter for letter, since the app compares it so.
 
 A setting is needed unless it says `optional`. Needed are the fewest that somebody has to fill in for signing in to work; what the product already has right, and what is only nicer, is optional. A picker shows the needed ones first.
 
-`hallkeep` in a connection is `ready`, `not_yet` (it waits for something planned, such as SAML) or `no` (Hallkeep cannot do something that the product needs, and `why` says what). A product that sends no PKCE is `ready` all the same: it is added with `pkce_required` false, and `why` says so. `ready` means that by what was read nothing is missing. It does not mean that somebody tried it: `checked.kind` says `tried` only for a template that somebody signed in with.
+`hallkeep` in a connection is `ready`, `not_yet` (it waits for something planned, such as SAML from a template) or `no` (Hallkeep cannot do something that the product needs, and `why` says what). A product that sends no PKCE is `ready` all the same: it is added with `pkce_required` false, and `why` says so. `ready` means that by what was read nothing is missing. It does not mean that somebody tried it: `checked.kind` says `tried` only for a template that somebody signed in with.
 
 ## Writing one
 

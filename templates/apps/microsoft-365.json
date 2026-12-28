@@ -15,7 +15,7 @@
     {
       "type": "saml",
       "hallkeep": "not_yet",
-      "why": "Microsoft takes SAML or WS-Federation to sign in a domain elsewhere, and Hallkeep does neither yet.",
+      "why": "Microsoft takes SAML or WS-Federation to sign in a domain elsewhere. Hallkeep does not do WS-Federation, and does not set SAML up from a template yet.",
       "app": {
         "acs_address": "https://login.microsoftonline.com/login.srf",
         "entity_id": "urn:federation:MicrosoftOnline",

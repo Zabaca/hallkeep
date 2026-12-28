@@ -75,4 +75,17 @@ pub struct SamlMove {
     pub apps: u32,
     /// So many people have a name that somebody else has at another of these apps.
     pub people: u32,
+    /// People of other organizations come to them too. What those are called is not known here, so none of them
+    /// is counted, and there can be some.
+    pub of_others: bool,
+}
+
+/// What a change of how an app is connected brings with it, for whoever changes it to read before and after.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SamlDoes {
+    pub moves: SamlMove,
+    /// The other apps that have the id which this one gets, by their titles. They count as one app then.
+    pub same_id: Vec<String>,
+    /// So many people the app knows by what they are called there now, and they are called something else.
+    pub renamed: u32,
 }

@@ -172,7 +172,7 @@ fn answer<S>(call: &Call<S>, keys: Option<&SamlKeys>) -> Answer {
 }
 
 /// Of a key that signs nothing. What is wrong with it is in the log, for whoever runs Hallkeep.
-fn closed(state: SamlKeyState) -> Note {
+pub fn closed(state: SamlKeyState) -> Note {
     if state == SamlKeyState::Active {
         Note::new(
             "saml_key_closed",

@@ -494,6 +494,8 @@ const WORDS: &[&str] = &[
     "rules_unreadable",
     "saml",
     "saml.checks_requests",
+    "saml.id",
+    "saml.naming",
     "saml_address_taken",
     "saml_answer_too_long",
     "saml_certificate_ends",

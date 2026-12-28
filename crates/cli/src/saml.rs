@@ -377,18 +377,10 @@ fn its_certificate(given: &str) -> Result<Value, Problem> {
     if is_one {
         return Ok(given.into());
     }
-    let read = in_file(given, "--certificate")?;
-    // Often the two lie side by side, and the server is to know nobody's key.
-    if read.contains("PRIVATE KEY") {
-        return Err(Problem::usage(
-            "private_key_given",
-            "The file for --certificate has a private key in it. Nothing was sent.",
-            "Give a file with the certificate alone, which begins with -----BEGIN CERTIFICATE-----.",
-        ));
-    }
-    Ok(read.into())
+    Ok(in_file(given, "--certificate")?.into())
 }
 
+/// What is in a file, or on standard input, and may be sent.
 fn in_file(file: &str, flag: &str) -> Result<String, Problem> {
     let wrong = |why: String| {
         Problem::usage(
@@ -411,6 +403,14 @@ fn in_file(file: &str, flag: &str) -> Result<String, Problem> {
     let long = done.map_err(|error| wrong(format!("could not be read ({})", error.kind())))?;
     if u64::try_from(long).unwrap_or(u64::MAX) > LONGEST_FILE {
         return Err(wrong("is longer than any that an app has".to_owned()));
+    }
+    // Often it lies beside what is wanted, and the server is to know nobody's key.
+    if read.contains("PRIVATE KEY") {
+        return Err(Problem::usage(
+            "private_key_given",
+            format!("The file for {flag} has a private key in it. Nothing was sent."),
+            "Give a file without it. A certificate alone begins with -----BEGIN CERTIFICATE-----.",
+        ));
     }
     Ok(read)
 }
@@ -453,17 +453,26 @@ fn metadata(said: &Value) -> String {
     }
     shown.push_str("\n\nNothing shows that this is the app's own. People are sent to these addresses with who they are, so look whether they are the app's.");
     match adds(said) {
-        Some(command) => shown.push_str(&format!(" Then add it under a short name:\n\n  {command}")),
-        None => shown.push_str(" Something in them cannot be seen here, so there is no command to copy: take the id and the addresses from the app's own settings page."),
+        Some(command) => {
+            shown.push_str(" Then add it under a short name.");
+            if signs == "yes" || !items(said, "/certificates").is_empty() {
+                shown.push_str(" The command leaves out what the app signs with, so its requests are not checked. For an app that sends them by redirect, and only for one, that can be had: add --certificate with a file of each certificate, and --checks-requests true.");
+            }
+            shown.push_str(&format!("\n\n  {command}"));
+        }
+        None => shown.push_str(" Something in them cannot be seen here, or is not the same to every shell, so there is no command to copy. Type it by hand: \"hallkeep saml add\", a short name, --id with what the app calls itself, and --address with each place where it takes answers. Take both from the app's own settings page, and quote them as your shell wants it."),
     }
     shown
 }
 
 /// The command that adds an app as its metadata says. What stands there was written by whoever it is from,
-/// so each part is one word to a shell, whatever is in it. None when some of it cannot be shown as it is.
+/// so each part is one word to a shell, whatever is in it. None when some of it cannot be shown as it is, or when
+/// it has a quote, a backslash or an exclamation mark in it, which shells read in different ways.
 fn adds(said: &Value) -> Option<String> {
-    let quoted =
-        |text: &str| (clean(text) == text).then(|| format!("'{}'", text.replace('\'', "'\\''")));
+    let quoted = |text: &str| {
+        let is_one_word = clean(text) == text && !text.contains(['\'', '\\', '!']);
+        is_one_word.then(|| format!("'{text}'"))
+    };
     let id = said.get("id").and_then(Value::as_str)?;
     let mut command = format!("hallkeep saml add NAME --id={}", quoted(id)?);
     for one in items(said, "/addresses") {
@@ -576,15 +585,14 @@ mod tests {
                 "https://notes.example.com/saml",
             ),
             (
-                "a'; touch ran; echo '",
+                "a; touch ran; echo ",
                 "https://notes.example.com/$(touch ran)",
             ),
             (
                 "`touch ran`",
                 "https://notes.example.com/?a=1&b=2;touch ran",
             ),
-            ("'\\''", "\"\\"),
-            ("-x", "!!"),
+            ("-x", "\"#~*"),
         ] {
             let command = of(id, address).unwrap();
             let words = command.replacen("hallkeep", "printf '%s\\n'", 1);
@@ -611,6 +619,35 @@ mod tests {
             assert_eq!(of(hidden, "https://notes.example.com"), None);
             assert_eq!(of("notes", hidden), None);
         }
+        // Nor is there one to copy with what is not the same to every shell.
+        for ends in ["a'b", "a\\b", "a\\';touch ran;\\'", "'\\''", "a!!b"] {
+            assert_eq!(of(ends, "https://notes.example.com"), None);
+            assert_eq!(of("notes", ends), None);
+            let said = metadata(&json!({ "id": ends, "addresses": [
+                { "address": "https://notes.example.com/saml", "number": null },
+            ] }));
+            assert!(
+                said.contains("Type it by hand") && !said.contains("NAME"),
+                "{said}"
+            );
+        }
+    }
+
+    /// What the command does not say of the app is said beside it.
+    #[test]
+    fn a_command_without_the_certificates_says_so() {
+        let of = |signs: bool, certificates: Value| {
+            metadata(&json!({
+                "id": "notes", "signs_requests": signs, "certificates": certificates,
+                "addresses": [{ "address": "https://notes.example.com/saml", "number": null }],
+            }))
+        };
+        let left_out = "The command leaves out";
+        assert!(!of(false, json!([])).contains(left_out));
+        assert!(of(true, json!([])).contains(left_out));
+        let one =
+            json!([{ "pem": "AAAA", "fingerprint": "AB", "ends_at": "2027-01-10T12:00:00Z" }]);
+        assert!(of(false, one).contains(left_out));
     }
 
     #[test]
@@ -653,6 +690,7 @@ mod tests {
         for key in ["PRIVATE KEY", "RSA PRIVATE KEY", "ENCRYPTED PRIVATE KEY"] {
             let both = format!("-----BEGIN CERTIFICATE-----\nAAAA\n-----BEGIN {key}-----\nAAAA");
             assert!(!is_sent(&both), "{key}");
+            assert!(in_file(file.to_str().unwrap(), "--file").is_err(), "{key}");
         }
     }
 }
