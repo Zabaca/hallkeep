@@ -23,6 +23,146 @@
 
 Browser tests at 360 px. A script with 200 addresses behind it is slowed as the ticket says while a person on the same network still gets in. 500 timed tries do not tell a known address from a new one.
 
+## On paper (2026-12-28), a proposal
+
+By reading alone: nothing here is built, tried or measured. "Known" is somebody who signs in to this Hallkeep already, for whatever organization. "There" is the customer that the app takes people into.
+
+**Three things carry it**
+
+1. **Digits first, and everybody the same until then.** One page asks for an address, the next for six digits. What anybody learns, they learn after the digits, and only of the address that they came from.
+2. **At first everybody goes into one organization that is made for them** ("Customers of Notes"), as plain members. Whoever makes a customer of their own is its owner, and an owner invites 200 people a day under a title that they chose. That comes later, with a limit above all of an app's customers.
+3. **An open invitation is taken by the sign-up itself,** inside the store, and not by a page that somebody could go around. So there is no moment in which the first owner can become a plain member. One that is suspended or over counts as none.
+
+### 1. The walk
+
+It begins at an app, never at an address that somebody has to know: "New here? Sign up" on the page of the sign-in, only while the app takes people. An app's own button leads straight to it with `prompt=create` (OpenID's "Initiating User Registration", which says nothing of somebody who is signed in; what we do then is the last column below). An app by SAML or behind a front check has the link alone. One column, the pages of the sign-in, no script.
+
+**Page 1, "Sign up to Notes".** *Your email address.* Button **Send me a code**. Below: "I have been here before: sign in". Small: "You get six digits, and type them on the next page. Nobody is signed up before that." A signed-in browser sees another page (below).
+
+**Page 2, "Look at your email".** "A letter is on its way to **robin@example.com**. It can take a minute." *The six digits.* Button **Go on**. Below: "No letter? Look in the spam folder, or ask for another. If the letter says that you are here already, sign in."
+
+| | New | Known | Invited there | Ended there |
+|---|---|---|---|---|
+| **Page 1 and 2** | the same | the same | the same | the same |
+| **Letter** | "Type these digits to sign up to Notes. If you did not ask for them, do nothing" | "You are here already. These digits sign you in." When no organization of theirs takes a code: no digits, "sign in with your passkey", and how to get back in without it | as new, or as known | as new, or as known |
+| **After the digits** | "What are you called?", one name, the first and last name if they like. Button **Sign up to Notes** | They are signed in, by the way that a code by mail goes today: a second step is asked for if they have one. Then the page of somebody signed in | "You are invited to Customers of Notes, as its owner." The name is filled in as whoever invited them wrote it. Button **Join** | "You cannot sign up with this address. Somebody belonged there with it before, or still does. If that is you, sign in, or ask an admin there to invite you. If not, they can invite you too, or use another address" |
+| **Then** | Notes opens | | Notes opens. They have the role and the groups of the invitation, and access to the app | Nothing was changed |
+
+**Signed in already:** "Sign up to Notes as **Robin Vega**?" with the address that Customers of Notes will show (a choice when several count as theirs; a code first when none does), and "What of this is yours?" as at an invitation, when there is something to ask. Below, "I am not Robin Vega". Somebody with access reads "You have Notes already" and a button that opens it. Somebody who belongs there and lost access is led to asking for it. Somebody ended there reads the page above. The page that says "You do not have access to Notes" gets the same button, which is how somebody known arrives who signed in first.
+
+**That a stranger cannot tell the first four apart:**
+
+- All that is asked before the digits is asked of the app and of counts, never of the address: is sign-up on, does the domain fit, is there room. Each of these refuses alike whoever has the address.
+- A letter really goes out in all four cases, so not even the mail server's time differs, as it does today between a letter and none. They are taken by the clock, with the codes.
+- The one page for whoever was ended fits the three to whom it can happen: the person, a colleague who has the address now, and somebody who was invited again by a link passed on by hand and is in without having shown the address (both rows of `later.md`).
+- Whoever reads the mailbox learns that somebody belonged there. An invitation tells them the same today.
+
+### 2. What is kept, and what a stranger costs
+
+| What | Where | How long |
+|---|---|---|
+| Address, sealed digits, the browser's hash, the app | a row of `email_codes` with a purpose of its own. Beside an address and the digits that were sent there it needs only the app | 10 minutes; an hour once the digits were right, so that a name can be typed. Taken at the end by the change that makes the person, in one statement: of two tries one gets it |
+| Where they were going | the pending request, as at every sign-in | an hour |
+| Counts of tries | hashes, no address | a day at most |
+| The letter's job | the id of the code and the network, no address, as for every code today | 30 days |
+| The name | nowhere before the last button | |
+| Whoever signed up | person, address, membership, access, session, two entries in the customer's log: about ten rows | until somebody ends it |
+
+**Walls.** `sign_ups` (app, its organization, the organization that people go into, since when it is on) is written and read by the app's organization, and read by `find_app` with an app's id, never as a list. The half-done sign-up belongs to a browser, in the scope `sign_in`. The app's maker sees neither who began nor who gave up. That somebody signed up stands in the customer's log alone. **The store takes the row with the digits itself:** today `sign_up` believes whoever calls it that an address was shown, and after this it does not have to.
+
+**Limits.** Counted before the address is looked at, over all copies.
+
+| Counted | At once, then | Counts also when the digits were right | Whom it hits by mistake, and what they read |
+|---|---|---|---|
+| Letters to one address, all networks (what follows a `+` left out) | 6, one each 4 hours | no | Somebody whom a stranger has spent it for. "Letters enough went to this address today", when the next can go, and that somebody known signs in as always: codes for signing in are counted apart |
+| The same address from one network | 5, then a minute that doubles, 15 at most | no | Somebody whose mail is slow |
+| Letters from one network | 300, one each 10 s | **yes** | A hall of more than 300 people. "Many are signing up from where you are. Try in a minute, or from another network, such as your phone's" |
+| One domain from one network | 50, one each 5 minutes | **yes** | A class of 60 with addresses of the school. The same words |
+| One domain, all networks | 500, one a minute | **yes** | A large company on the first day. Not counted for the large mail services, which are a short list in `crates/sign-up`; today it stands only in a test there |
+| Letters of one app whose digits nobody typed | 1,000, one each 90 s | no | **Everybody new at that app, below** |
+| Tries at one code | 5 | | Asks for another |
+
+The two on domains come with part 3, the others with part 1. A right code must not give back what stands under "yes", or a script that reads its own mail would never be held up.
+
+- **A script with 200 addresses of its own domain** at one network gets 50 letters, and the other 150 take over 12 hours. The network has 100 left, so a person there still gets in. One that never stops uses up the network as well, and then whoever is new there waits, as with codes today.
+- **Ten thousand sign-ups** from many networks: a week with one domain, some eight hours with ten. This slows a script and does not stop one with money. What stops it is a yes for each, or only certain domains.
+- **The weak place is the app's own limit.** Four networks can use up its 1,000 letters, and then nobody new signs up to that app until there is room. Without it the same script writes to a million strangers through the operator's mail server, and then everybody's codes land in spam. I take the first. Whoever is known signs in meanwhile, the maker sees it on the app's page, and the operator sets the number.
+
+### 3. What a stranger asks of the store
+
+None goes through the people of the organization. `strangers.rs` names each, and holds it.
+
+| Question | When | How it stays quick with 100,000 people |
+|---|---|---|
+| Does this app take people, and where | page of a sign-in, page 1 | the key of `sign_ups`, asked together with all others of that moment |
+| Is there room | page 1 | rows of `tries` by their key; what is refused is remembered for ten seconds |
+| Keep the row and the letter | page 1 | two rows written |
+| Whose is the address, does a code let them in | when the letter is written, by the clock | one address by its unique index |
+| Are the digits right | page 2, after a count | the row's key |
+| Invited there, ended there | after the digits | `invitations_of_address`, `memberships_of_address`, one person's place by its unique index: all three exist |
+| Make the person | last button | the same once more under the lock, then about ten rows |
+
+**The lock is what I would measure first.** `sign_up` holds the whole organization, as each change there does, so in one that everybody goes into they come one after the other, and an admin waits with them. To measure in part 1: 50 at once into an organization of 100,000. All have to be in within the 2 seconds that a stranger's statement has. If not, sign-ups share the lock among themselves, and only what ends somebody or closes the app takes it alone. That is a change to the walls' side of 40-2, for two readers.
+
+**Not mine, but it follows:** such an organization cannot be written into one file (over 36,000 people it is refused, `later.md`), and its lists count everybody at each page (40 ms with 40,000).
+
+### 4. What an app's maker sets
+
+**Simple:** one switch on the app's page. "Nobody can sign up by themselves" and **Let people sign up**. Before it is pressed: "Anybody with an email address can then open Notes. They go into *Customers of Notes*, which is made for them, and not into Northwind Dental. Its owner is ops@example.com, who gets an invitation." The owner is filled in with whoever presses. Without a mail server it cannot be turned on, and the page says so. Turning it off stops new people and touches nobody who is in; turned on again it goes on with the same organization.
+
+**Advanced** (closed, with how many are not as usual):
+
+| Setting | Usually |
+|---|---|
+| Each makes a customer of their own, as its owner. It moves up to the simple ones when it is there (part 4) | off |
+| Only addresses of these domains | all |
+| New people wait for a yes: they belong there, the app is not open, and an admin is asked with what 25b built | off |
+| Terms and privacy addresses | **43's**: an empty place under the last button until then. Part 7 keeps who agreed, to which address, and when |
+
+**The operator's,** for all apps: throwaway domains (41a, off), letters a day for each app, the large mail services.
+
+| | |
+|---|---|
+| API | `GET`, `PUT` and `DELETE /apps/{app}/sign-up`, for whoever may manage apps |
+| Command | `hallkeep app sign-up notes --owner ops@example.com`, `--off`, and without either what is set |
+| File | under the app, once every setting is there. Turning it on makes an organization, so a file only turns it on where that is made already |
+| Agent | the same through the API and its tool |
+
+**What waits for a person when an agent does it:** turning it on, and whatever lets in more people than before (a domain more, no yes any more, each a customer of their own). It is the risk "opens to others", as an offer has. Turning it off, and whatever lets in fewer, goes at once. **As with an offer, it goes unasked in an organization that does not have its agents wait.** ADR 0002 and ticket 40 say "never without a yes" of making a customer, which is not so there; part 1 puts the condition in. The switch by which an app's own server makes customers is 42's, and this one does not turn it on.
+
+### 5. The cut
+
+Sizes are guesses from what invitations and codes took, tests included.
+
+| | What | Lines | Needs |
+|---|---|---|---|
+| **1** | **Somebody new signs up to a real app.** 0052 and R57: `sign_ups`, the purpose of the code, the switch by the API with its yes, which makes the organization; the link on the sign-in, both pages, the letters, the name; an invitation is taken, whoever was ended is told; limits by address, network and app; the lock measured; 200 timed tries. Somebody known is signed in, and reads that signing up with what they have is not there yet. **No passkey is made on the way:** the code that they typed signs them in, and their own page offers one | 1,450 | 40-2 |
+| **2** | Known and signed in, the button on "You do not have access", `prompt=create`, a passkey at the last step, the command | 1,100 | 1 |
+| **3** | Fakes: domains, the list of 41a with its three mends from `later.md`, the operator's settings, the script with 200 addresses, 500 timed tries | 900 | 1 |
+| **4** | Each a customer of their own: its title, ten for each person, **one limit for the letters of all customers of an app**, and an invitation to another customer of that app is offered first (a new wall: by a shown address, over the customers of one app) | 1,200 | 2, 42's pages for an owner |
+| **5** | The console's form, and the file | 1,000 | 2 |
+| **6** | Only these domains, wait for a yes | 700 | 3 |
+| **7** | What was agreed to and when | 350 | 43 |
+
+If 1 grows past 1,500, the page for whoever is invited goes first, and not the taking of the invitation. Before a real maker uses it: 1 to 3. Two readers for 1 and 4, since they let people in.
+
+**R57, as I would write it:** Somebody who signs up where the app takes nobody, or into another organization than the one it names; without digits that came back in the same browser, or twice with the same; beside an open invitation; with a role that no invitation gave them; back into a place that they were ended in; and a stranger who learns before the digits whether an address is known, invited or ended. Turned on by an agent whose organization has it wait, without a yes.
+
+**Tests that decide:** the first owner signs up first and is the owner in the end; four addresses, one of each kind, whose pages, status, headers and letters' times do not differ; 50 with the same digits make one person; the digits in another browser; sign-up turned off, the app turned off or closed there, and the invitation ended, each between the digits and the button; `for_a_person` over the API (`later.md`).
+
+### 6. Left out of the first version
+
+- **A captcha, and the place for it.** Our pages allow no script from elsewhere (ADR 0008), so it cannot stand on them. When somebody needs it: the browser goes to a page of the operator's and comes back with a signed word. Nothing in the parts above stands in the way.
+- **A yes of the app's maker to each new customer.** Whoever is asked in part 6 is the organization that people go into.
+- **Signing up without an app,** a public list of apps that take people, and links that bring somebody in without a letter.
+- **A password at sign-up,** and more fields than a name.
+- **Removing whoever signed up and never came back.** Nobody can tell them from somebody on holiday.
+- **An app's title in the letter that looks like an address or a number:** it is left out there, as in invitations, and not refused.
+
+**Not known:** how many real people have an address at a throwaway domain; whether 1,000 letters are too few for a launch; how letters to strangers do at Google and Microsoft.
+
+**What I need from the lead:** whether the first part may put everybody into one organization (2 at the top); the app's limit with its weak place; and numbers for three later migrations (parts 4, 6 and 7).
+
 ## 41a. The list alone, ahead of 40 (2026-12-27)
 
 `crates/sign-up`, which nothing uses yet, with no page, table, route or setting. **Owns:** that folder, `scripts/throwaway-domains`, its line in `crates/hallkeep/tests/dependencies.rs`, refusal R46. It was to have a sum for the browser as well, which was built, measured and left out.
