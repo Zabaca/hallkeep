@@ -63,7 +63,7 @@ async fn onwards<S: Storage>(
     } else {
         Onward::here(here.link("/apps"))
     };
-    to.answer(here)
+    to.answer(app, here).await
 }
 
 pub async fn page<S: Storage>(
@@ -92,12 +92,14 @@ pub async fn page<S: Storage>(
         Ok(_) if app.sends_mail => SaysSo::ByCode,
         Ok(_) => SaysSo::ByTheOperator,
     };
+    let for_app = request.and_then(|(_, request)| request.app);
+    let by = app.named(for_app.as_ref()).await?;
     show(&AddressPage {
-        frame: Frame::of(&here),
+        frame: Frame::of(&here).by(by),
         asked,
         organization: one.organization,
         address: one.address,
-        app: request.and_then(|(_, request)| Some(request.app?.title)),
+        app: for_app.map(|app| app.title),
         says_so,
     })
 }
@@ -130,7 +132,7 @@ pub async fn yes<S: Storage>(
     let address = one.address;
     change(&app, &full, &MeansChange::SayAddress { address, to }).await?;
     let to = Said::AddressShown.then_on(&app, &here, &asked).await?;
-    to.answer(&here)
+    to.answer(&app, &here).await
 }
 
 /// They go on without saying it, and are not asked again on the way to this app while they are signed in. The

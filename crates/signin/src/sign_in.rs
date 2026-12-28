@@ -7,8 +7,8 @@ use axum::http::header::SET_COOKIE;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form};
 use hallkeep_core::{
-    FirstStep, JustShown, Next, OrganizationId, PendingRequest, PersonId, RequestId, SetUp,
-    SignInRefusal, SignedInBy, Try, Visitor,
+    AppId, FirstStep, JustShown, Mention, Next, OrganizationId, PendingRequest, PersonId,
+    RequestId, SetUp, SignInRefusal, SignedInBy, Try, Visitor,
 };
 use hallkeep_keys::{TokenKind, new_reference};
 use serde::Deserialize;
@@ -17,7 +17,7 @@ use uuid::Uuid;
 use webauthn_rs::prelude::PublicKeyCredential;
 
 use crate::home::{Offered, page_of};
-use crate::pages::{Frame, GoingOnPage, SignInPage, show};
+use crate::pages::{AskedBy, Frame, GoingOnPage, SignInPage, show};
 use crate::problem::Problem;
 use crate::site::{Here, secret_value};
 use crate::steps::{Answer, Nothing, Posted, Sent, Step, go};
@@ -157,8 +157,8 @@ pub fn onward(path: &str, request: RequestId, through: Option<OrganizationId>) -
 /// Where someone goes on to.
 pub struct Onward {
     pub to: String,
-    /// The title of the app that it leads to.
-    app: Option<String>,
+    /// The app that it leads to.
+    app: Option<Mention<AppId>>,
 }
 
 impl Onward {
@@ -176,27 +176,35 @@ impl Onward {
     ) -> Self {
         Self {
             to: here.link(&onward(&request.continue_at, id, through)),
-            app: request.app.map(|app| app.title),
+            app: request.app,
         }
     }
 
     /// The answer to a form. `form-action` in our policy holds for every address that a form's answer leads to,
     /// and browsers stop at the app's without a word. So a page of ours goes on to an app by itself.
-    pub fn answer(self, here: &Here) -> Result<Response, Problem> {
-        let Self { to, app } = self;
-        match app {
+    pub async fn answer<S: Storage>(self, app: &App<S>, here: &Here) -> Result<Response, Problem> {
+        let Self { to, app: for_app } = self;
+        match for_app {
             None => Ok(Redirect::to(&to).into_response()),
-            Some(app) => show(&GoingOnPage {
-                frame: Frame::of(here),
-                app,
-                to,
-            }),
+            Some(for_app) => {
+                let by = app.named(Some(&for_app)).await?;
+                show(&GoingOnPage {
+                    frame: Frame::of(here).by(by),
+                    app: for_app.title,
+                    to,
+                })
+            }
         }
     }
 
     /// The same, with the session's cookie.
-    pub fn answer_with(self, here: &Here, cookie: HeaderValue) -> Result<Response, Problem> {
-        let mut response = self.answer(here)?;
+    pub async fn answer_with<S: Storage>(
+        self,
+        app: &App<S>,
+        here: &Here,
+        cookie: HeaderValue,
+    ) -> Result<Response, Problem> {
+        let mut response = self.answer(app, here).await?;
         response.headers_mut().append(SET_COOKIE, cookie);
         Ok(response)
     }
@@ -241,6 +249,30 @@ impl<S: Storage> App<S> {
         };
         let kept = self.storage.keep_request(visitor, &back, now);
         kept.await.map_err(Problem::stored::<S>)
+    }
+
+    /// What the last line of a page on the way to `app` names.
+    pub async fn named(&self, app: Option<&Mention<AppId>>) -> Result<Option<AskedBy>, Problem> {
+        let Some(app) = app else {
+            return Ok(None);
+        };
+        let owner = self.storage.owner_of(app.id).await;
+        let owner = owner.map_err(Problem::stored::<S>)?;
+        Ok(owner.map(|owner| AskedBy {
+            app: app.title.clone(),
+            owner,
+        }))
+    }
+
+    /// The same for a step of signing in: the app of the request that it is a step of. None on the way
+    /// to a page of Hallkeep's own.
+    pub async fn on_the_way(&self, here: &Here, asked: &Asked) -> Result<Option<AskedBy>, Problem> {
+        if asked.own().is_some() {
+            return Ok(None);
+        }
+        let found = self.request(here, asked.request.as_deref()).await?;
+        let app = found.and_then(|(_, request)| request.app);
+        self.named(app.as_ref()).await
     }
 
     /// Where someone goes once they have shown what they were asked for.
@@ -330,7 +362,8 @@ impl<S: Storage> App<S> {
             Ok(cookie) => cookie,
             Err(why) => return Err(self.no_session(here, person, why).await?),
         };
-        self.goes_to(here, asked).await?.answer_with(here, cookie)
+        let onward = self.goes_to(here, asked).await?;
+        onward.answer_with(self, here, cookie).await
     }
 }
 
@@ -392,10 +425,11 @@ async fn shown<S: Storage>(
         request: request.as_ref().map(|(id, _)| id.to_string()),
         ..asked
     };
-    let app_title = request.and_then(|(_, request)| request.app);
+    let for_app = request.and_then(|(_, request)| request.app);
+    let by = app.named(for_app.as_ref()).await?;
     show(&SignInPage {
-        frame,
-        app: app_title.map(|app| app.title),
+        frame: frame.by(by),
+        app: for_app.map(|app| app.title),
         signed_out: asked.signed_out.is_some(),
         name,
         has_passkey: offered.has_passkey,
