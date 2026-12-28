@@ -5,6 +5,7 @@
 //! and nothing is done.
 
 use std::collections::HashMap;
+use std::hash::Hash;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -16,8 +17,8 @@ use hallkeep_core::{
 };
 use hallkeep_keys::{KeyRing, Place, Purpose, Sealed};
 use hallkeep_scim::{
-    AccountId, Answer, App, AppAccount, ExternalIds, Fault, Method, NotSent, Person, Profile,
-    Request, Sends, Should, Step, Token, Unclear, Waits,
+    AccountId, Answer, App, AppAccount, Closing, ExternalIds, Fault, List, Listing, Method,
+    NotSent, Person, Profile, Request, Sends, Should, Step, Token, Unclear, Waits,
 };
 use hallkeep_store::Store;
 use time::OffsetDateTime;
@@ -25,6 +26,9 @@ use tokio::sync::Mutex;
 use tokio::time::sleep;
 
 use crate::jobs::NotDone;
+
+mod leaving;
+mod reading;
 
 /// How often it is looked at anew in one job when something changed in the middle of it.
 const ROUNDS: usize = 4;
@@ -35,43 +39,94 @@ const LOOKS_EVERY: Duration = Duration::from_secs(1);
 /// For how long everybody who was read serves for others too. Reading 40,000 takes a tenth of a second, and a
 /// change can be about thousands.
 const GOOD_FOR: Duration = Duration::from_secs(5);
+/// The same for an app's own list, where it cannot be asked for one address. Thousands who get their first account
+/// would each read all of it twice.
+const LIST_GOOD_FOR: Duration = Duration::from_secs(10 * 60);
+/// How many lists are kept, each of up to some ten megabytes. An app that finds no room has its own read each time.
+const MOST_LISTS: usize = 8;
 
-/// Everybody as they were read a moment ago, by app.
-#[derive(Default)]
-pub struct Readings {
-    of: Mutex<HashMap<(OrganizationId, AppId), Arc<Reading>>>,
+/// What was read a while ago, for whoever asks for the same.
+pub struct Shared<K, T> {
+    of: Mutex<HashMap<K, Arc<Reading<T>>>>,
+    good_for: Duration,
+    most: usize,
 }
 
-type Reading = Mutex<Option<(Instant, Arc<Everybody>)>>;
+type Reading<T> = Mutex<Option<(Instant, Arc<T>)>>;
+
+impl<K: Eq + Hash, T> Shared<K, T> {
+    fn new(good_for: Duration, most: usize) -> Self {
+        Self {
+            of: Mutex::default(),
+            good_for,
+            most,
+        }
+    }
+
+    /// As it was at `since` or later. Those who ask at once wait for one reading.
+    async fn get<E>(
+        &self,
+        key: K,
+        since: Instant,
+        read: impl Future<Output = Result<T, E>>,
+    ) -> Result<Arc<T>, E> {
+        let own = {
+            let mut of = self.of.lock().await;
+            of.retain(|_, one| match one.try_lock() {
+                Ok(one) => {
+                    let is_good = |at: &Instant| at.elapsed() < self.good_for;
+                    one.as_ref().is_some_and(|(at, _)| is_good(at))
+                }
+                Err(_) => true,
+            });
+            if of.len() >= self.most && !of.contains_key(&key) {
+                Arc::default()
+            } else {
+                of.entry(key).or_default().clone()
+            }
+        };
+        let mut own = own.lock().await;
+        if let Some((at, read)) = own.as_ref()
+            && *at >= since
+        {
+            return Ok(read.clone());
+        }
+        // From before it is read, since what comes while it is may not be in it.
+        let at = Instant::now();
+        let read = Arc::new(read.await?);
+        *own = Some((at, read.clone()));
+        Ok(read)
+    }
+}
+
+/// Everybody here as they were read a moment ago, by app, and the lists of apps. A list is of one address and one
+/// token, since with another one it can be another customer's of the same app.
+pub struct Readings {
+    everybody: Shared<(OrganizationId, AppId), Everybody>,
+    lists: Shared<(OrganizationId, AppId, String, Vec<u8>), List>,
+}
+
+impl Default for Readings {
+    fn default() -> Self {
+        Self {
+            everybody: Shared::new(GOOD_FOR, usize::MAX),
+            lists: Shared::new(LIST_GOOD_FOR, MOST_LISTS),
+        }
+    }
+}
 
 impl Readings {
-    /// Everybody as they were at `since` or later. Those who ask at once wait for one reading.
     async fn everybody(
         &self,
         store: &Store,
         (owner, app): (OrganizationId, AppId),
         since: Instant,
     ) -> Result<Arc<Everybody>, NotDone> {
-        let own = {
-            let mut of = self.of.lock().await;
-            of.retain(|_, one| match one.try_lock() {
-                Ok(one) => one.as_ref().is_some_and(|(at, _)| at.elapsed() < GOOD_FOR),
-                Err(_) => true,
-            });
-            of.entry((owner, app)).or_default().clone()
+        let read = async {
+            let everybody = Everybody::read(store, owner, app).await;
+            everybody.map_err(NotDone::silence)
         };
-        let mut own = own.lock().await;
-        if let Some((at, everybody)) = own.as_ref()
-            && *at >= since
-        {
-            return Ok(everybody.clone());
-        }
-        // From before it is read, since what comes while it is may not be in it.
-        let at = Instant::now();
-        let everybody = Everybody::read(store, owner, app).await;
-        let everybody = Arc::new(everybody.map_err(NotDone::silence)?);
-        *own = Some((at, everybody.clone()));
-        Ok(everybody)
+        self.everybody.get((owner, app), since, read).await
     }
 }
 
@@ -85,10 +140,21 @@ pub struct Accounts<'a, S> {
     pub app: AppId,
 }
 
+/// By what a round goes, besides what the app says just now.
+#[derive(Clone, Copy)]
+struct How {
+    /// Whatever a person has said yes to.
+    by_a_yes: bool,
+    /// The app's list as it was a while ago.
+    by_a_list: bool,
+}
+
 /// Why one round came to no end.
 enum Stop {
     /// It is not as it was read a moment ago.
     Again,
+    /// It is not as it was when a person said yes to it, so they are asked again.
+    NotAsAgreed,
     Fault(Fault),
     NotDone(NotDone),
 }
@@ -108,8 +174,32 @@ impl From<Fault> for Stop {
     }
 }
 
-fn is_waiting(step: &Step) -> bool {
-    matches!(step, Step::Unclear(_)) || step.waits_for_a_person()
+/// What a later version wrote is nothing that anybody was asked or said yes to here.
+fn waits_of(kept: Option<&str>) -> Option<Waits> {
+    serde_json::from_str(kept?).ok()
+}
+
+/// `before` is what it waited for the last time, and `said` whoever leaves with the account that a yes gave them.
+fn is_waiting(step: &Step, before: Option<&Waits>, said: Option<&Person>) -> bool {
+    let is_deletion = matches!(step, Step::Close { how, .. } if *how == Closing::Delete);
+    let waits = matches!(step, Step::Unclear(_))
+        || step.waits_for_a_person()
+        || is_deletion && before.is_some_and(Waits::is_for_a_person);
+    waits && !leaving::is_said(step, said)
+}
+
+/// The same person, as if the account that somebody was asked about for them had been theirs, or was agreed to be. It
+/// is theirs by nothing but that, so whatever is found by it waits for a person, and says what was read then.
+fn asked_about(person: &Person, before: Option<&Waits>, among: &Everybody) -> Option<Person> {
+    let account = before?.account()?;
+    // By now it can be said whose it is.
+    let is_nobodys = leaving::is_nobodys(&account.id, among);
+    let is_new = person.account.is_none() && person.should != Should::HaveNone && is_nobodys;
+    is_new.then(|| Person {
+        account: Some(account.id.clone()),
+        known_as: Vec::new(),
+        ..person.clone()
+    })
 }
 
 /// Why nothing more is asked of the whole app. None for what can be about one person.
@@ -189,7 +279,9 @@ impl<S: Sends> Accounts<'_, S> {
                     let why = of_the_app(fault).unwrap_or(Stopped::NotScim);
                     self.stop(&with, why).await?;
                 }
-                Err(Stop::Again) => return Err(NotDone::doubt(Fault::Different)),
+                Err(Stop::Again | Stop::NotAsAgreed) => {
+                    return Err(NotDone::doubt(Fault::Different));
+                }
                 Err(Stop::NotDone(why)) => return Err(why),
             }
         }
@@ -233,6 +325,10 @@ impl<S: Sends> Accounts<'_, S> {
         lets_go_first: bool,
     ) -> Result<(), NotDone> {
         let mut lets_go_first = lets_go_first;
+        let mut how = How {
+            by_a_yes: true,
+            by_a_list: job.attempts <= 1,
+        };
         for _ in 0..ROUNDS {
             let to = self.store.to_settle(self.owner, self.app, member).await;
             let Some(to) = to.map_err(NotDone::silence)? else {
@@ -243,9 +339,16 @@ impl<S: Sends> Accounts<'_, S> {
                 lets_go_first = false;
                 continue;
             }
-            let is_over = match self.once(&to).await {
+            // All that it holds between two requests is a lot for the stack.
+            let done = Box::pin(self.once(&to, how)).await;
+            how.by_a_list = false;
+            let is_over = match done {
                 Ok(settled) => self.end(job, &to, settled.as_ref()).await?,
                 Err(Stop::Again) => false,
+                Err(Stop::NotAsAgreed) => {
+                    how.by_a_yes = false;
+                    false
+                }
                 Err(Stop::NotDone(why)) => return Err(why),
                 Err(Stop::Fault(fault)) => self.met(job, &to, fault).await?,
             };
@@ -300,7 +403,7 @@ impl<S: Sends> Accounts<'_, S> {
             let settled = Settled {
                 side: to.should.side(),
                 account: None,
-                waits: Some(kept(&Waits::GivenUp(fault.to_string()))?),
+                waits: Some(kept(&Waits::GivenUp(fault.into()))?),
             };
             let and_all = matches!(fault, Fault::NoAnswer | Fault::Busy { .. });
             let of = (self.owner, self.app);
@@ -316,7 +419,7 @@ impl<S: Sends> Accounts<'_, S> {
         let settled = Settled {
             side: to.should.side(),
             account: None,
-            waits: Some(kept(&Waits::Refused(fault.to_string()))?),
+            waits: Some(kept(&Waits::Refused(fault.into()))?),
         };
         self.end(job, to, Some(&settled)).await
     }
@@ -368,14 +471,47 @@ impl<S: Sends> Accounts<'_, S> {
         )?)
     }
 
+    /// The app's list as it was in the last minutes. Whoever is made an account by it can have got one by hand since,
+    /// so it is looked at once more when all of them have theirs.
+    async fn list(&self, with: &OwnConnection, app: &App) -> Result<Arc<List>, Stop> {
+        let is = &with.connection;
+        let key = (
+            self.owner,
+            self.app,
+            is.address.clone(),
+            with.token.0.clone(),
+        );
+        let read = async {
+            let mut listing = Listing::new();
+            app.read_on(self.sends, &mut listing, now()).await?;
+            let later = self.store.look_again_later(self.owner, self.app).await;
+            later.map_err(NotDone::silence)?;
+            Ok(List::of(listing).ok_or(Fault::NotSure)?)
+        };
+        let began = Instant::now();
+        let since = began.checked_sub(LIST_GOOD_FOR).unwrap_or(began);
+        self.readings.lists.get(key, since, read).await
+    }
+
     /// Looks once, and does what is to be done. None when there is nothing to say of them now: the app is not
     /// asked, or may not be told who they are.
-    async fn once(&self, to: &ToSettle) -> Result<Option<Settled>, Stop> {
+    async fn once(&self, to: &ToSettle, how: How) -> Result<Option<Settled>, Stop> {
         let Some(should) = should(&to.should).filter(|_| to.with.state == State::On) else {
             return Ok(None);
         };
-        let person = person(&to.known, should);
-        let app = self.reached(&to.with)?;
+        let mut person = person(&to.known, should);
+        let mut app = self.reached(&to.with)?;
+        // Only for whoever never had anything to do with the app.
+        let is_new = person.should != Should::HaveNone
+            && (&person.account, person.known_as.as_slice()) == (&None, &[]);
+        if how.by_a_list && is_new && app.asks_for_whole_list() {
+            let list = self.list(&to.with, &app).await?;
+            app = app.with_list(list);
+        }
+        let before = waits_of(to.waits.as_deref());
+        let before = before.as_ref();
+        let agreed = before.filter(|_| how.by_a_yes);
+        let agreed = agreed.and_then(|waits| waits.agreed(to.read_at));
         let of = (self.owner, self.app);
         let everybody = |since| self.readings.everybody(self.store, of, since);
         let settled = |account: Option<&AppAccount>, waits: Option<Waits>| {
@@ -391,18 +527,77 @@ impl<S: Sends> Accounts<'_, S> {
 
         let began = Instant::now();
         let among = everybody(began.checked_sub(GOOD_FOR).unwrap_or(began)).await?;
-        let step = app.look_up(self.sends, &person, &among, now()).await?;
-        if is_waiting(&step) {
-            return settled(step.account(), Some(Waits::Step(step.clone())));
+        let is_free = |id: &AccountId| leaving::is_nobodys(id, &among);
+        let said = leaving::after_their_yes(&person, before, to.read_at, is_free);
+        if let Some(theirs) = &said {
+            person.clone_from(theirs);
         }
-        if step == Step::Nothing {
+        let asked = leaving::asked(&person, before, is_free);
+        let mut found = app.look_up(self.sends, &person, &among, now()).await?;
+        if to.known.id.is_none() && said.is_some() && !leaving::is_open(&found) {
+            found = Step::Nothing;
+        }
+        let is_none = matches!(
+            found,
+            Step::Make(_) | Step::Unclear(Unclear::NoFullName | Unclear::LeftOut)
+        );
+        // Another address leads to it no more. A second account beside it is nothing that anybody said yes to.
+        if is_none && let Some(asked) = asked_about(&person, before, &among) {
+            let there = app.look_up(self.sends, &asked, &among, now()).await?;
+            let is_open_question = match &there {
+                // It says itself by now whose it is, or is gone.
+                Step::Unclear(
+                    Unclear::SomebodyElses(_) | Unclear::NoFullName | Unclear::LeftOut,
+                ) => false,
+                there => there.account().is_some() || matches!(there, Step::Unclear(_)),
+            };
+            if is_open_question {
+                (found, person) = (there, asked);
+            }
+        }
+        let mut others = Vec::new();
+        for one in &asked {
+            let step = app.look_at(self.sends, one, &among, now()).await?;
+            if let Some(id) = one.account.clone().filter(|_| leaving::is_open(&step)) {
+                others.push((id, step));
+            }
+        }
+        // Whatever can be done without a word is done first, and then it is looked at once more.
+        let is_asked = !others.is_empty()
+            && (found == Step::Nothing || is_waiting(&found, before, said.as_ref()));
+        if is_asked {
+            let is_only = found == Step::Nothing && others.len() == 1;
+            found = leaving::beside_others(&found, person.account.as_ref(), &others);
+            let only = asked
+                .into_iter()
+                .find(|one| is_only && others.first().map(|(id, _)| id) == one.account.as_ref());
+            person = only.unwrap_or(person);
+        }
+        if found == Step::Nothing {
             let waits = self.may_be_there(&app, &person, to, &among).await?;
             return settled(None, waits);
         }
         // Somebody can have come, or taken an address, while the app was asked.
-        let step = app.beside(&person, &step, &*everybody(Instant::now()).await?);
-        if is_waiting(&step) {
-            return settled(step.account(), Some(Waits::Step(step.clone())));
+        let is_waiting = |step: &Step| is_asked || is_waiting(step, before, said.as_ref());
+        let agreed = agreed.filter(|_| is_waiting(&found));
+        let step = if agreed.is_none() && is_waiting(&found) {
+            found
+        } else {
+            let everybody = everybody(Instant::now()).await?;
+            let agreed = agreed.filter(|yes| app.is_agreed(&person, yes, &found, &everybody));
+            agreed
+                .cloned()
+                .unwrap_or_else(|| app.beside(&person, &found, &everybody))
+        };
+        let is_agreed = agreed == Some(&step);
+        if is_waiting(&step) && !is_agreed {
+            let is_known = to.known.id.as_deref() == person.account.as_ref().map(AccountId::as_str);
+            let waits = if person.should == Should::HaveNone {
+                leaving::question(step.clone(), before, is_known)
+            } else {
+                Waits::Step(step.clone())
+            };
+            return settled(step.account(), Some(waits));
         }
         let tells = match (&step, &person.should) {
             (Step::Make(_) | Step::Change { .. }, Should::Have(profile)) => {
@@ -420,12 +615,25 @@ impl<S: Sends> Accounts<'_, S> {
         if let Some(stopped) = sends.stopped.into_inner() {
             return Err(stopped);
         }
-        let taken = taken?;
+        let taken = match taken {
+            Err(Fault::Different) if is_agreed => return Err(Stop::NotAsAgreed),
+            taken => taken?,
+        };
+        let seen = step
+            .account()
+            .filter(|_| is_agreed || leaving::is_said(&step, said.as_ref()));
+        let names = seen.map(|seen| person.after_a_yes_to(seen).known_as);
         let found = match (&step, &taken.account) {
             (Step::Make(_), Some(account)) => Some(Found::Made(account.id.as_str())),
+            (_, Some(account)) if let Some(names) = &names => {
+                Some(Found::Agreed(account.id.as_str(), names))
+            }
             (_, Some(account)) => Some(Found::There(account.id.as_str())),
             // One that is only closed can be opened again.
             (Step::Close { .. }, None) if is_deleted(to) => Some(Found::Gone),
+            (Step::Close { account, .. }, None) if let Some(names) = &names => {
+                Some(Found::Agreed(account.id.as_str(), names))
+            }
             _ => None,
         };
         if let Some(found) = found {
@@ -436,6 +644,9 @@ impl<S: Sends> Accounts<'_, S> {
         }
         if person.should == Should::HaveNone && to.can_come_late() {
             return Err(can_come_late().into());
+        }
+        if !is_asked && !others.is_empty() {
+            return Err(Stop::Again);
         }
         settled(taken.account.as_ref(), None)
     }

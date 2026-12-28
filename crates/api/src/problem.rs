@@ -223,6 +223,8 @@ codes! {
     // 33
     AppNotProvisioned "app_not_provisioned" CONFLICT "Hallkeep does not look after the accounts in the app",
     TokenNeededAgain "token_needed_again" UNPROCESSABLE_ENTITY "The app's token is needed again",
+    AppProvisioningStopped "app_provisioning_stopped" CONFLICT "Nothing more is asked of the app",
+    PreviewOutdated "preview_outdated" CONFLICT "What was shown is not how it is any more",
 
     // The end.
 }
