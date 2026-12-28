@@ -168,14 +168,16 @@ fn wrote(shown: &str, is_too_long: bool, others: &[String]) -> String {
     }
     said += &match others {
         [] if is_too_long => String::new(),
-        [] => format!(
-            " Planned as it is, it changes nothing: \"hallkeep plan {}\".",
-            plain_or(shown, "FILE")
-        ),
-        [other] if !is_too_long => format!(
-            " The file {other} sets some of it already, and only one file can. If this one is to take its place, plan it with --takes-over {}.",
-            plain_or(other, "NAME")
-        ),
+        [] => {
+            let word = plain_or(shown, "FILE");
+            format!(" Planned as it is, it changes nothing: \"hallkeep plan {word}\".")
+        }
+        [other] if !is_too_long => {
+            let word = plain_or(other, "NAME");
+            format!(
+                " The file {other} sets some of it already, and only one file can. If this one is to take its place, plan it with --takes-over {word}."
+            )
+        }
         others => format!(
             " These files set parts of it already, and only one file can set a thing: {}. Take out of this one what they have.",
             others.join(", ")
