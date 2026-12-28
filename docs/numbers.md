@@ -28,7 +28,7 @@ These were turns on a busy machine. Asked 250 times each, with Postgres splittin
 
 Two rules came of it, and tests hold them:
 
-- Behind a wall Postgres uses no index for `id = coalesce(a, b)`. The value is worked out first, in a `LATERAL` of its own with `OFFSET 0`.
+- Behind a wall Postgres uses no index for `id = coalesce(a, b)`, nor for `at > a.changed - interval '1 hour'` where `a.changed` is a column. The value is worked out first, in a `LATERAL` or a subquery of its own with `OFFSET 0`.
 - Whoever is looked up by an id is looked up by the id alone, and their organization is compared after. With old counts Postgres goes through everybody in the organization otherwise.
 
 One night a week `scripts/large check` compares the rows with `scripts/large.rows`.
@@ -89,7 +89,7 @@ It is the same with counts that are missing or old. In a small database a person
 | groups: first page | 2.3 / 13 | 2.0 / 51 | 5.5 / 400 | 2.1 / 51 |
 | apps: first page | 3.0 / 816 | 2.5 / 3,217 | 7.9 / 1,120 | 2.9 / 2,968 |
 | apps: a name | 2.7 / 168 | 19.6 / 1,763 | 4.1 / 1,257 | 2.5 / 1,763 |
-| apps: how sign-ins to them went | 20.3 / 8,912 | 766.9 / 325,667 | 1199.0 / 353,284 | 809.0 / 325,588 |
+| apps: how sign-ins to them went | 22.9 / 7,117 | 69.6 / 51,304 | 61.1 / 44,625 | 28.6 / 51,031 |
 | app served to 2,000: first page | 3.5 / 168 | 3.9 / 4,033 | 5.9 / 4,033 | 4.4 / 2,033 |
 | access: first page | 4.4 / 470 | 36.0 / 74,088 | 44.5 / 456,447 | 70.7 / 123,986 |
 | access: of an app | 3.3 / 226 | 2.0 / 309 | 4.1 / 309 | 1.9 / 621 |
