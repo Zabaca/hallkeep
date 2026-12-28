@@ -1,6 +1,8 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use hallkeep_core::provisioning::{ConnectionChange, FindsByAddress, SealedToken, Ways};
+use hallkeep_core::provisioning::{
+    ConnectionChange, FindsByAddress, KnownAccount, Provisioning, SealedToken, Ways,
+};
 use hallkeep_core::{
     Acting, Doing, Invitations, Jobs, Management, MemberChange, Ref, Work, decide_inside,
 };
@@ -630,6 +632,101 @@ async fn a_token_of_another_customer_of_the_app_touches_nothing() {
     assert_eq!(world.value(agreed).await, "false");
     let (is_open, _) = open(&peer).await;
     assert!(!is_open.contains(&"member-a@example.com".to_owned()));
+}
+
+/// Refusal R40. Only an address says that an account in there is Robin's, and it can be somebody else's. It is not
+/// touched and no second one is made, until a person has said whose it is.
+#[tokio::test]
+async fn what_waits_for_a_person_is_not_done() {
+    let peer = StandIn::new(STRICT);
+    let world = World::new(peer_ways(&STRICT)).await;
+    let there = json!({"userName": "robin", "displayName": "Another", "active": true,
+        "emails": [{"value": "member-a@example.com"}]});
+    let id = peer.put_there(there).await;
+    let before = peer.all().await[0].clone();
+    world.works(&peer).await;
+    world.looks().await;
+    world.works(&peer).await;
+    let its = async || {
+        let all = peer.all().await;
+        all.into_iter()
+            .find(|one| one["id"] == id.as_str())
+            .unwrap()
+    };
+    assert_eq!(its().await, before);
+    assert_eq!(peer.all().await.len(), 3);
+    let waits = world.waits().await;
+    let [(name, Waits::Step(step))] = waits.as_slice() else {
+        panic!("{waits:?}")
+    };
+    assert_eq!(
+        (name.as_str(), step.account().unwrap().id.as_str()),
+        ("member", id.as_str())
+    );
+
+    let (own, app) = (world.fixture.a.organization, world.fixture.a.app);
+    let with = world
+        .store()
+        .connection_of(own, app)
+        .await
+        .unwrap()
+        .unwrap();
+    let is = KnownAccount {
+        member: world.robin().membership,
+        id: Some(id.clone()),
+        known_as: vec!["member-a@example.com".to_owned()],
+        other_id: None,
+    };
+    // Whoever says yes has our id written into it.
+    let robin = world.robin().membership.to_string();
+    peer.alter(&id, json!({ "externalId": robin })).await;
+    let said = world.store().keep_account(own, app, &with, &is);
+    said.await.unwrap();
+    world.works(&peer).await;
+    assert_eq!(world.waits().await, []);
+    assert_ne!(its().await, before);
+}
+
+/// Refusal R40. An address of an office goes from Robin to Kim while the app is asked about Robin. Then nothing is
+/// written into the account that has it before a person has looked.
+#[tokio::test]
+async fn an_address_that_goes_to_somebody_else_meanwhile_is_seen() {
+    let peer = StandIn::new(STRICT);
+    let world = World::new(peer_ways(&STRICT)).await;
+    world.finds(&peer).await;
+    let robin = world.robin().membership;
+    let office = "office@example.com";
+    let there = json!({"userName": office, "active": true, "externalId": robin.to_string(),
+        "emails": [{"value": office}]});
+    peer.put_there(there).await;
+    let told = format!(
+        "UPDATE app_accounts SET known_as = ARRAY['{office}'] WHERE membership_id = '{robin}'"
+    );
+    world.run(&told).await;
+    let jobs = world.takes().await;
+    let job = jobs
+        .iter()
+        .find(|job| job.work == Work::SettleAccount { member: robin })
+        .unwrap();
+    let kims = format!(
+        "SET session_replication_role = replica;
+        UPDATE memberships SET address = '{office}' WHERE id = '{}'",
+        world.fixture.a.admin.membership
+    );
+    let world = &world;
+    let way = Way::new(&peer, async |asked, _| {
+        if asked == 0 {
+            world.run(&kims).await;
+        }
+        None
+    });
+    world.does(&way, job).await.unwrap();
+    assert_eq!(peer.writes(), 0);
+    let waits = world.waits().await;
+    let [(_, Waits::Step(step))] = waits.as_slice() else {
+        panic!("{waits:?}")
+    };
+    assert_eq!(step.strange().len(), 1);
 }
 
 /// The app has not answered for a day. Then it is said, and nobody is asked about until something changes.
