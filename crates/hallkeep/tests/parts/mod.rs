@@ -8,6 +8,7 @@ mod front_check;
 mod mail_and_invitations;
 mod of_nobody;
 mod organization;
+mod outside_logins;
 mod plans;
 mod saml_keys;
 
@@ -62,4 +63,5 @@ pub const PARTS: &[Part] = &[
     of_nobody::PART,
     asking::PART,
     saml_keys::PART,
+    outside_logins::PART,
 ];

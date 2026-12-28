@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 use crate::caller::failed;
 use crate::description::Shape;
-use crate::fields::{Fields, Read, object, text, wrong};
+use crate::fields::{Fields, Read, text, wrong};
 use crate::problem::{Code, Fault, Problem};
 use crate::route::{Answer, Call, Route};
 use crate::shown::Note;
@@ -57,6 +57,16 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
         .more("The other server wants the return address before it gives out a client ID, so add the login without one, enter `return_address` there, and give `client_id` and `client_secret` with `PATCH`. Then a person with a role that may change the organization opens `try_address` in their browser and goes there and back with an account of their own. An agent cannot do that.")
         .takes::<OutsideLoginToAdd>()
         .creates()
+        .tells_version(),
+        Route::inside(
+            Method::GET,
+            "/outside-logins/{outside_login}",
+            "get_outside_login",
+            "Shows an outside login, without its secret.",
+            Permission::Read,
+            Shape::of::<OutsideLoginShown>(),
+            one,
+        )
         .tells_version(),
         Route::inside(
             Method::PATCH,
@@ -135,12 +145,16 @@ struct OutsideLoginsShown {
 struct KindTold {
     kind: KindShown,
     /// What the other server learns by it.
+    #[schema(example = "It learns when your people sign in with it, and from where.")]
     they_learn: String,
     /// Whose accounts can come as far as the door, unless it is narrowed.
+    #[schema(example = "Everybody with a Google account.")]
     who_could_come: String,
     /// What whoever runs the other server can do.
+    #[schema(example = "Whoever runs that server can come in as anybody here who uses it.")]
     whoever_runs_it: &'static str,
     /// Where the client ID and the secret come from.
+    #[schema(example = "In the Google Cloud console, under Clients.")]
     found_at: &'static str,
 }
 
@@ -170,6 +184,7 @@ struct OutsideLoginShown {
     /// Null until the other server has given one out.
     #[schema(required = true, example = "hallkeep")]
     client_id: Option<String>,
+    #[schema(example = true)]
     has_secret: bool,
     /// Google only: the domain whose accounts alone come in. Null for everybody with a Google account.
     #[schema(required = true, example = "northwind.example")]
@@ -179,6 +194,7 @@ struct OutsideLoginShown {
     only_with: Option<OnlyWithShown>,
     lets_in: LetsInShown,
     /// Whose accounts can come as far as the door, in words.
+    #[schema(example = "Everybody with an account of northwind.example at Google.")]
     who_could_come: String,
     /// When somebody went there and came back with all of it as it is now. Null when nobody did since it was last
     /// changed.
@@ -361,14 +377,24 @@ fn domain(value: &Value) -> Read<String> {
     }
 }
 
-fn only_with(value: &Value) -> Read<OnlyIf> {
-    object(value, |only| {
-        let claim = only.need("claim", "\"department\"", plain);
-        let is = only.need("is", "\"sales\"", plain);
-        Some(OnlyIf {
+/// Null takes it away, where there can be one already.
+fn only_with(body: &mut Fields, is_new: bool) -> Option<Option<OnlyIf>> {
+    const NAME: &str = "only_with";
+    if !is_new && body.peek(NAME).is_some_and(Value::is_null) {
+        return body.may_end(NAME, |_| wrong("This is null.", "Leave it out."));
+    }
+    let was_sent = body.has(NAME);
+    body.part(NAME, |only| {
+        if was_sent {
+            only.has_to_be_there("claim", "\"department\"");
+            only.has_to_be_there("is", "\"sales\"");
+        }
+        let claim = only.may("claim", plain);
+        let is = only.may("is", plain);
+        Some(Some(OnlyIf {
             claim: claim?,
             is: is?,
-        })
+        }))
     })
 }
 
@@ -381,27 +407,48 @@ struct Sent {
     lets_in: Option<LetsIn>,
 }
 
-/// Reads all of it. What a kind does not have is not among its fields. Null takes a condition away, where there can
-/// be one already.
-fn read(body: &mut Fields, kind: &OutsideKind, is_new: bool) -> Sent {
+/// Reads all of it, whatever the kind is, so that whoever sent something for another kind learns that and not that
+/// there is no such field. Null takes a condition away, where there can be one already.
+fn read(body: &mut Fields, kind: Option<&OutsideKind>, is_new: bool) -> Sent {
     let of_company = |is: String| OnlyIf {
         claim: GOOGLE_COMPANY.to_owned(),
         is,
     };
+    let title = body.may("title", rules::title);
+    let client_id = body.may("client_id", plain);
+    let secret = body.may("client_secret", plain);
+    let (has_domain, has_with) = (body.has("only_domain"), body.has("only_with"));
+    let domain = if is_new {
+        body.may("only_domain", domain).map(Some)
+    } else {
+        body.may_end("only_domain", domain)
+    };
+    let with = only_with(body, is_new);
+    let is_google = matches!(kind, Some(OutsideKind::Google));
+    if has_domain && kind.is_some() && !is_google {
+        let fix = "Leave it out. Another server that speaks OpenID Connect is narrowed with \"only_with\", and GitHub cannot be.";
+        body.fault(
+            "only_domain",
+            "Only Google says of which company an account is.",
+            fix,
+        );
+    }
+    if has_with && matches!(kind, Some(OutsideKind::Google | OutsideKind::GitHub)) {
+        let fix = "Leave it out. Google is narrowed with \"only_domain\", and GitHub cannot be.";
+        body.fault(
+            "only_with",
+            "This server signs nothing that could be asked for.",
+            fix,
+        );
+    }
     Sent {
-        title: body.may("title", rules::title),
-        client_id: body.may("client_id", plain),
-        secret: body.may("client_secret", plain),
-        only: match kind {
-            OutsideKind::Google if is_new => body
-                .may("only_domain", domain)
-                .map(|is| Some(of_company(is))),
-            OutsideKind::Google => body
-                .may_end("only_domain", domain)
-                .map(|is| is.map(of_company)),
-            OutsideKind::OpenId { .. } if is_new => body.may("only_with", only_with).map(Some),
-            OutsideKind::OpenId { .. } => body.may_end("only_with", only_with),
-            OutsideKind::GitHub => None,
+        title,
+        client_id,
+        secret,
+        only: if is_google {
+            domain.map(|is| is.map(of_company))
+        } else {
+            with
         },
         lets_in: body.may("lets_in", lets_in),
     }
@@ -493,20 +540,25 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
             "Give google, github, or open_id for any other that speaks OpenID Connect.",
         ),
     });
-    // What else there can be hangs on it.
-    body.stop()?;
-    let kind = match kind {
-        Some(KindShown::Google) => Some(OutsideKind::Google),
-        Some(KindShown::GitHub) => Some(OutsideKind::GitHub),
-        Some(KindShown::OpenId) => {
-            let issuer = body.need("issuer", "\"https://login.example.com\"", plain);
-            body.stop()?;
-            issuer.map(|issuer| OutsideKind::OpenId { issuer })
-        }
-        None => None,
+    if matches!(kind, Some(KindShown::OpenId)) {
+        body.has_to_be_there("issuer", "\"https://login.example.com\"");
+    }
+    let issuer = body.may("issuer", plain);
+    if issuer.is_some() && matches!(kind, Some(KindShown::Google | KindShown::GitHub)) {
+        body.fault(
+            "issuer",
+            "Google and GitHub are known by their names.",
+            "Leave it out, or give open_id as the kind for another server.",
+        );
+    }
+    let kind = match (kind, issuer) {
+        (Some(KindShown::Google), _) => Some(OutsideKind::Google),
+        (Some(KindShown::GitHub), _) => Some(OutsideKind::GitHub),
+        (Some(KindShown::OpenId), Some(issuer)) => Some(OutsideKind::OpenId { issuer }),
+        _ => None,
     };
-    let sent = kind.map(|kind| (read(&mut body, &kind, true), kind));
-    let (sent, kind) = body.done(sent)?;
+    let sent = read(&mut body, kind.as_ref(), true);
+    let (sent, kind) = body.done(kind.map(|kind| (sent, kind)))?;
     let id = OutsideLoginId::new();
     refused(judge(&kind, &sent, &outside_returns_to(&call.issuer, id)))?;
     let new = NewOutsideLogin {
@@ -538,11 +590,17 @@ async fn there<S: Storage>(call: &Call<S>) -> Result<OutsideLoginSettings, Probl
     login.ok_or_else(|| OutsideLoginFailure::NotThere.into())
 }
 
+async fn one<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let login = there(&call).await?;
+    let version = login.version;
+    Ok(Answer::of(&shown(&call, login)).at_version(version))
+}
+
 async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     // Which server it is never changes, so it is the same when the change is made.
     let OutsideLoginSettings { id, kind, .. } = there(&call).await?;
     let mut body = std::mem::take(&mut call.body);
-    let sent = read(&mut body, &kind, false);
+    let sent = read(&mut body, Some(&kind), false);
     let sent = body.done(Some(sent))?;
     refused(judge(&kind, &sent, &outside_returns_to(&call.issuer, id)))?;
     let change = sealed(&call, id, sent)?;
@@ -608,7 +666,7 @@ mod tests {
 
     fn faults(kind: OutsideKind, sent: Value) -> Vec<String> {
         let mut body = Fields::of(sent.as_object().unwrap().clone());
-        let sent = read(&mut body, &kind, true);
+        let sent = read(&mut body, Some(&kind), true);
         let faults = match body.done(Some(sent)) {
             Ok(sent) => judge(&kind, &sent, BACK),
             Err(problem) => problem.faults,

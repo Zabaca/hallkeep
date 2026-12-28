@@ -206,6 +206,9 @@ pub struct Details {
     owner: Option<Who>,
     #[schema(nullable = false)]
     agent: Option<Who>,
+    /// The outside login, by its title.
+    #[schema(nullable = false)]
+    login: Option<Who>,
     /// The id of the key.
     #[schema(nullable = false)]
     key: Option<Uuid>,

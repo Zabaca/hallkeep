@@ -556,6 +556,9 @@ async fn a_try_counts_for_the_login_as_it_was() {
     changed.unwrap();
     all.is_refused(&all.returns(&admin, &query).await, over)
         .await;
+    // And the other server was never asked, with whatever the login has now.
+    let asked = all.theirs.asked.lock().unwrap().join(" ");
+    assert!(!asked.contains("/token"), "{asked}");
 
     // Whoever may change the organization no longer finds nothing here.
     let query = all.goes(&admin).await;
