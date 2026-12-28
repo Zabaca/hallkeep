@@ -1,0 +1,104 @@
+# Moving in from authentik
+
+Hallkeep stands beside your authentik under a host name of its own, and the apps move over one by one. Until the last one has moved, nothing in authentik is changed, so each step can be taken back.
+
+**This is the first half.** It looks, writes groups and apps as files, and says where the two differ. Three things do not come yet:
+
+- **The ids by which an app knows people.** An app that you move now takes everybody for somebody new. Move one now only if it keeps nothing for each person, such as a page that is only to be closed.
+- **People, with their passwords and second steps.** Until then you invite them.
+- **Apps with SAML.**
+
+It reads authentik 2026.11, and 2026.8 from 2026.8.7 on.
+
+## 1. Make a token
+
+It has to be a superuser's. authentik shows others less and does not say so, and an app whose access is left out looks open to everybody.
+
+In authentik's admin interface, under Directory, Tokens and App passwords, make one with the intent **API Token**, for yourself, that **ends tomorrow**. Whoever has it can do everything there. So give it to the command in a variable, where no history of the shell keeps it:
+
+```sh
+read -rs AUTHENTIK_TOKEN && export AUTHENTIK_TOKEN
+```
+
+## 2. Look
+
+```sh
+hallkeep import authentik look https://authentik.example.com
+```
+
+It needs no Hallkeep, and changes nothing anywhere. For 200 people and 14 apps it takes a minute or two, and says nothing until it is done. With `--json` you get the same for a program, with everybody named.
+
+Read it from the top:
+
+| It says | Do this |
+|---|---|
+| **Settle this in authentik first** | Mend it there and look again. Two people with one address are in no file, and groups that would have one name stop all files |
+| **The table of apps** | Compare the two numbers of each. `nobody` means that its access rests on something Hallkeep cannot judge, such as a policy written as code. The reason stands further down |
+| **Moving an app changes three settings** | Nothing yet. For an app that has the name of one of [our templates](../../templates/README.md), it says what the three are called there. Step 6 is where you change them |
+| **Flows that can turn people away** | Look at each one in authentik. If everybody the apps are given to may pass, look again with `--let-past` and its name. If not, leave it: the apps stay for nobody until you say whom they are for |
+| **How people will sign in here** | How many have to get a letter, at least. If people can change their own address there, turn that off (System, Settings) |
+| **What does not come, or comes and needs a look** | Each has a line that says what to do |
+
+An app is told the groups of a person by their short names. If one gives rights by a group's name, as many do for their admins, look for "It has another name here" and write the new name into the app's own settings when you move it.
+
+## 3. Write the files
+
+```sh
+hallkeep import authentik look https://authentik.example.com --into from-authentik --organization northwind
+```
+
+Give the same `--let-past` as before. `northwind` is the short name of your organization in Hallkeep. The folder must not be there yet, and only you can open it: `groups.toml`, and a file such as `app-wiki.toml` for each app. They name people, and hold no secret.
+
+**Now end the token,** where you made it: Directory, Tokens and App passwords. Nothing below needs it but `check`, and for that you make another.
+
+```sh
+unset AUTHENTIK_TOKEN
+```
+
+For an app that comes for nobody, write into its file whom it is for, in `access`.
+
+## 4. Bring the groups and the apps
+
+Everybody in a file has to be a member before: a plan with somebody else in it is refused, and names them. `hallkeep person invite` sends each of them a link, and they are a member once they have used it. This and all that follows needs a key for your Hallkeep, as every command does: `hallkeep profile save` keeps it.
+
+Then the groups, which are in `groups-2.toml` and so on too when there are very many, and after them one app after the other:
+
+```sh
+hallkeep plan from-authentik/groups.toml       # says what it would do, and to whom
+hallkeep apply PLAN                            # does just that
+hallkeep plan from-authentik/app-wiki.toml
+```
+
+Read in each plan who gains the app. [Configuration files](../configuration-files/README.md) says all about plans.
+
+Nobody notices anything yet. The app still asks authentik.
+
+## 5. Before you move an app
+
+Make a new token as in step 1, put it into `AUTHENTIK_TOKEN` again, and hold the two against each other:
+
+```sh
+hallkeep import authentik check https://authentik.example.com wiki
+```
+
+It names whoever can open the app here and not there, with the reason, and that comes first. Whoever left meanwhile is disabled there and still a member here: end them here too. It also names who can open it there and not here, and who is no member here yet, each with the command to run next. Without the name of an app it goes through all of them, and through the groups.
+
+People are found by their address. Whoever has none there, or has one that somebody else has too, stands under **Not compared**, and then it never says that there is no difference. Look at those by hand, or mend their addresses and check again.
+
+Then try the app without touching it, with `hallkeep try wiki`.
+
+## 6. Move it, and back
+
+For each app you change **three settings, once: the issuer, the client id and the secret.** Nothing of authentik's can stay in them: Hallkeep takes no secret that it did not make, since one from elsewhere could be guessed. The three old ones are your way back for as long as authentik runs.
+
+1. Make sure that an admin of the app gets in without any login server. The app's own documentation says how.
+2. Write down what the three are now, with the names of the settings that have them. Some apps want the issuer in pieces, as an address for each thing. `look` named the settings, if it knows the app.
+3. Make the new secret with `hallkeep app new-secret wiki`, which prints all three and each of those addresses, and put them where the old ones were. Change the connection that the app has. A second one beside it has a redirect address of its own, and may give everybody a second account.
+4. If the app gives rights by a group's name, write the new name of the group into its settings, where `look` said "It has another name here". Write down the old one for the way back.
+5. Let one person sign in who is no admin, and see that they find what is theirs.
+
+An app behind a front check has none of the three. There it is your proxy that changes: make its key with `hallkeep front-check new-key wiki`, and [the front check](../front-check/README.md) says what the proxy needs. The way back is the proxy's old configuration.
+
+**Back:** the three old values from step 2, in the same settings, and the old names of groups if you changed any. authentik knows nothing of the move, so they work at once, and for as long as it runs. So keep it running, and the app in it, until you are sure of the last one.
+
+End the token when you are done with `check`.

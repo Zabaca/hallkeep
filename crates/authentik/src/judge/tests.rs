@@ -2,7 +2,7 @@ use proptest::prelude::*;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::{Differs, Secret};
+use crate::Differs;
 
 /// Ids by a number that a test can read.
 fn id(number: u128) -> Value {
@@ -29,7 +29,7 @@ fn user(number: i64, groups: &[u128]) -> crate::theirs::User {
 fn group(number: u128, above: &[u128]) -> crate::theirs::Group {
     let above: Vec<_> = above.iter().map(|group| id(*group)).collect();
     read(
-        json!({ "pk": id(number), "name": format!("Group {number}"), "is_superuser": false, "parents": above }),
+        json!({ "pk": id(number), "name": format!("Group {number}"), "is_superuser": false, "parents": above, "attributes": {} }),
     )
 }
 
@@ -86,7 +86,7 @@ fn flow(number: u128, slug: &str, designation: &str, authentication: &str) -> Fl
 /// An authentik with its own two flows, as they are from the beginning.
 fn theirs() -> Theirs {
     let oauth2 = json!({
-        "pk": 1, "client_type": "confidential", "client_id": "app", "client_secret": "hush",
+        "pk": 1, "client_type": "confidential", "client_id": "app",
         "redirect_uris": [{
             "matching_mode": "strict", "url": "https://app.example.com/in", "redirect_uri_type": "authorization",
         }],
@@ -123,7 +123,7 @@ fn theirs() -> Theirs {
             json!({ "pk": id(1), "name": "By code", "verbose_name": "Expression Policy" }),
         )],
         brands: vec![read(
-            json!({ "brand_uuid": id(1), "default": true, "flow_authentication": id(SIGN_IN) }),
+            json!({ "brand_uuid": id(1), "default": true, "flow_authentication": id(SIGN_IN), "attributes": {} }),
         )],
         oauth2: vec![read(oauth2)],
         ..Theirs::default()
@@ -590,7 +590,6 @@ fn a_connection_comes_as_far_as_hallkeep_has_it() {
     };
     assert_eq!(oidc.redirect_addresses, ["https://a.example.com/in"]);
     assert_eq!(oidc.logout_addresses, ["https://a.example.com/out"]);
-    assert_eq!(oidc.secret, Some(Secret::new("hush".to_owned())));
     assert_eq!(app(&moving).known_by, Some(KnownBy::Hashed));
     let whys: Vec<_> = moving.left.iter().map(|left| &left.why).collect();
     let patterns = ["https://.*", "https://b.example.com/in"]
@@ -604,11 +603,10 @@ fn a_connection_comes_as_far_as_hallkeep_has_it() {
 
     // A way to know people that is new would make a second account of everybody.
     theirs.oauth2[0].sub_mode = "user_shoe_size".to_owned();
-    theirs.oauth2[0].client_secret = Some(Secret::new(String::new()));
     let moving = judged(&theirs);
     assert_eq!(app(&moving).known_by, None);
     let why = |why: Why| moving.left.iter().any(|left| left.why == why);
-    assert!(why(Why::KnownBy("user_shoe_size".to_owned())) && why(Why::SecretNotSeen));
+    assert!(why(Why::KnownBy("user_shoe_size".to_owned())));
 }
 
 #[test]
@@ -1027,7 +1025,7 @@ fn without_a_brand_the_sign_in_flow_counts_all_the_same() {
         assert!(who(&moving, "app0").is_empty(), "{:?}", theirs.brands);
         because(&moving, "app0").len()
     };
-    let brand = |default, flow: Value| json!({ "brand_uuid": id(1), "default": default, "flow_authentication": flow });
+    let brand = |default, flow: Value| json!({ "brand_uuid": id(1), "default": default, "flow_authentication": flow, "attributes": {} });
     // The one that is named, and none beside it.
     assert_eq!(closed(vec![brand(true, id(SIGN_IN))]), 1);
     // The other signs nobody in, so it is named too wherever it can be the one.
@@ -1270,6 +1268,52 @@ fn a_second_step_that_everybody_has_to_have_is_named() {
     assert!(named(&theirs).is_empty());
 }
 
+/// Then nobody but they themselves says that an address there is theirs.
+#[test]
+fn whoever_can_write_another_address_there_is_known() {
+    let can = |theirs: &Theirs| {
+        let people = judged(theirs).people;
+        let can = people.into_iter().filter(|(_, one)| one.changes_address);
+        can.map(|(id, _)| id.0).collect::<Vec<_>>()
+    };
+    let yes = |yes: Value| read(json!({ "goauthentik.io/user/can-change-email": yes }));
+    // 1 is in the lowest group, 2 in the one above, 3 in none.
+    let mut theirs = three_deep();
+    theirs.users = vec![user(1, &[3]), user(2, &[2]), user(3, &[])];
+    assert_eq!(can(&theirs), [0; 0]);
+    theirs.groups[1].attributes = yes(json!(true));
+    assert_eq!(can(&theirs), [1, 2]);
+    // Which of two groups counts, their names decide there.
+    theirs.groups[2].attributes = yes(json!(false));
+    assert_eq!(can(&theirs), [1, 2]);
+    // Somebody's own counts before that.
+    theirs.users[0].attributes = yes(json!(false));
+    theirs.users[2].attributes = yes(json!("yes"));
+    assert_eq!(can(&theirs), [2, 3]);
+
+    let mut theirs = three_deep();
+    theirs.users = vec![user(1, &[3]), user(2, &[])];
+    theirs.groups[2].attributes = yes(json!(false));
+    for of_all in [true, false] {
+        theirs.settings.default_user_change_email = of_all;
+        theirs.brands[0].attributes = yes(json!(!of_all));
+        assert_eq!(can(&theirs), [2]);
+    }
+}
+
+/// Whoever left and came back has a new number there, and mostly the address of before.
+#[test]
+fn the_address_of_whoever_is_disabled_is_kept_unless_another_has_it() {
+    let mut theirs = three_deep();
+    theirs.users = (1..4).map(|number| user(number, &[])).collect();
+    theirs.users[0].is_active = false;
+    theirs.users[1].is_active = false;
+    theirs.users[1].email = "PERSON3@example.com".to_owned();
+    let disabled = judged(&theirs).disabled;
+    let kept = (TheirPerson(1), "person1@example.com".to_owned());
+    assert_eq!(disabled, BTreeMap::from([kept]));
+}
+
 /// None is called exactly that, so nobody can say which of them an app means that is told `admins`.
 #[test]
 fn groups_that_would_have_one_name_stop_the_move() {
@@ -1286,7 +1330,7 @@ fn groups_that_would_have_one_name_stop_the_move() {
         Why::SameName(vec!["Admins".to_owned(), "ADMINS".to_owned()])
     );
     let no_file = moving
-        .file("northwind", &crate::Said::default())
+        .files("northwind", &crate::Said::default())
         .unwrap_err();
     assert_eq!(no_file, crate::NoFile::SameName(vec!["admins".to_owned()]));
     // One that has it keeps it, and the other has a number: that is said and stops nothing.
@@ -1310,10 +1354,10 @@ fn a_field_that_is_missing_stops_the_reading() {
     }
     let whole = provider("authentik_providers_oauth2.oauth2provider");
     needs::<crate::theirs::Provider>(&whole, &["authentication_flow", "authorization_flow"]);
-    let whole = json!({ "brand_uuid": id(1), "default": true, "flow_authentication": null });
-    needs::<crate::theirs::Brand>(&whole, &["default", "flow_authentication"]);
+    let whole = json!({ "brand_uuid": id(1), "default": true, "flow_authentication": null, "attributes": {} });
+    needs::<crate::theirs::Brand>(&whole, &["default", "flow_authentication", "attributes"]);
     let whole = json!({
-        "pk": 1, "client_type": "public", "client_id": "", "client_secret": "", "redirect_uris": [],
+        "pk": 1, "client_type": "public", "client_id": "", "redirect_uris": [],
         "sub_mode": "", "logout_uri": "", "logout_method": "", "include_claims_in_id_token": true,
         "grant_types": [], "signing_key": null, "encryption_key": null, "issuer_mode": "",
         "jwt_federation_sources": [], "jwt_federation_providers": [],
