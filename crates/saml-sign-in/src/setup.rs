@@ -1,22 +1,34 @@
 //! What the API is handed to set apps up with (ticket 32e-2).
 
+use std::pin::Pin;
 use std::sync::Arc;
 
 use hallkeep_core::{
-    LONGEST_SAML_URI, NewSamlKey, OrganizationId, SamlCertificate, SamlCertificateText,
-    SamlConnection, SamlKey, SamlKeyId, SamlKeys, SamlSetup, SamlUnfit,
+    LONGEST_SAML_URI, NewSamlKey, OrganizationId, SamlAddress, SamlCertificate,
+    SamlCertificateText, SamlConnection, SamlKey, SamlKeyId, SamlKeys, SamlMetadata, SamlSetup,
+    SamlUnfit,
 };
 use hallkeep_keys::KeyRing;
-use hallkeep_saml::{Certificate, Refusal};
+use hallkeep_saml::{AppMetadata, Certificate, Refusal};
 use time::OffsetDateTime;
 
-use crate::{Unfit, certificate, certificates, fits, new_key};
+use crate::{Unfit, certificate, certificates, fits, is_person_id, new_key};
 
-pub struct Setup {
-    pub ring: Arc<KeyRing>,
+/// What reaches the address where an app has its metadata. It says why there is none in words for an admin, and
+/// nothing of what came back.
+pub trait ReadsMetadata: Send + Sync {
+    fn metadata_at<'a>(
+        &'a self,
+        address: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + 'a>>;
 }
 
-impl SamlSetup for Setup {
+pub struct Setup<R> {
+    pub ring: Arc<KeyRing>,
+    pub reads: R,
+}
+
+impl<R: ReadsMetadata> SamlSetup for Setup<R> {
     fn new_key(
         &self,
         organization: OrganizationId,
@@ -53,6 +65,37 @@ impl SamlSetup for Setup {
             detail: why.to_string(),
         })
     }
+
+    fn is_person_id(&self, id: &str) -> bool {
+        is_person_id(id)
+    }
+
+    fn read(&self, metadata: &str) -> Result<SamlMetadata, String> {
+        let said = AppMetadata::read(metadata).map_err(|why| why.to_string())?;
+        let certificates = said.certificates.iter().map(text);
+        Ok(SamlMetadata {
+            certificates: certificates
+                .collect::<Result<_, _>>()
+                .map_err(|why| why.to_string())?,
+            id: said.id,
+            addresses: said
+                .addresses
+                .into_iter()
+                .map(|one| SamlAddress {
+                    address: one.address,
+                    number: one.number,
+                })
+                .collect(),
+            signs: said.signs,
+        })
+    }
+
+    fn fetch<'a>(
+        &'a self,
+        address: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + 'a>> {
+        self.reads.metadata_at(address)
+    }
 }
 
 fn text(certificate: &Certificate) -> Result<SamlCertificateText, Refusal> {
@@ -84,16 +127,28 @@ fn field(connection: &SamlConnection, why: Unfit) -> &'static str {
 #[cfg(test)]
 mod tests {
     use hallkeep_core::{
-        LONGEST_SAML_URI, SamlAddress, SamlAttribute, SamlNameFormat, SamlNameFrom, SamlNaming,
-        SamlSigned, SamlSource,
+        LONGEST_SAML_URI, SamlAttribute, SamlNameFormat, SamlNameFrom, SamlNaming, SamlSigned,
+        SamlSource,
     };
 
     use super::*;
 
-    fn setup() -> Setup {
+    struct Nothing;
+
+    impl ReadsMetadata for Nothing {
+        fn metadata_at<'a>(
+            &'a self,
+            _: &'a str,
+        ) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + 'a>> {
+            Box::pin(async { Err("Nobody is reached here.".to_owned()) })
+        }
+    }
+
+    fn setup() -> Setup<Nothing> {
         let ring = KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap();
         Setup {
             ring: Arc::new(ring),
+            reads: Nothing,
         }
     }
 
@@ -174,7 +229,7 @@ mod tests {
             ends_at: new.ends_at,
             private_key: new.private_key,
         };
-        let new = |setup: &Setup| setup.new_key(organization, now).unwrap();
+        let new = |setup: &Setup<Nothing>| setup.new_key(organization, now).unwrap();
         let keys = |active, next| {
             let active = row(active, hallkeep_core::SamlKeyState::Active);
             let next = row(next, hallkeep_core::SamlKeyState::Next);

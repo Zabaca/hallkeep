@@ -333,6 +333,172 @@ async fn the_key_for_saml_is_changed_with_the_command() {
     assert!(!ended.contains(&id(0)), "{ended}");
 }
 
+/// What an app says of itself, with something in its id that a shell would run.
+const NOTES: &str = r#"<md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" entityID="https://notes.example.com/$(id)">
+<md:SPSSODescriptor AuthnRequestsSigned="true" protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">
+<md:AssertionConsumerService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" Location="https://notes.example.com/saml" index="3"/>
+</md:SPSSODescriptor></md:EntityDescriptor>"#;
+
+/// An app with SAML from its metadata to the ids of its people, by the command alone.
+#[tokio::test]
+async fn an_app_with_saml_is_read_added_and_changed_with_the_command() {
+    let server = Server::start().await;
+    server.set_up().await;
+    let owner = Someone::with(&server.base, &owner_key(&server).await);
+    let folder = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let file = folder.path().join("notes.xml");
+    std::fs::write(&file, NOTES).unwrap();
+    let file = file.to_str().unwrap();
+
+    let read = owner.types_words(&["saml", "read", "--file", file]).good();
+    let command = "hallkeep saml add NAME --id='https://notes.example.com/$(id)' --address='3=https://notes.example.com/saml'";
+    assert!(read.contains(command), "{read}");
+    assert!(
+        read.contains("for a Unix shell or PowerShell. Do not use it in cmd"),
+        "{read}"
+    );
+    // With what is not the same to every shell there is none to copy.
+    for mark in [
+        '\'', '"', '\\', '!', '\u{2018}', '\u{2019}', '\u{201a}', '\u{201b}',
+    ] {
+        let written = if mark == '"' {
+            "&quot;".to_owned()
+        } else {
+            mark.to_string()
+        };
+        std::fs::write(file, NOTES.replace("$(id)", &written)).unwrap();
+        let read = owner.types_words(&["saml", "read", "--file", file]).good();
+        assert!(!read.contains("saml add NAME"), "{read}");
+        assert!(read.contains("Type it by hand"), "{read}");
+    }
+    assert!(
+        read.contains("People are sent to these addresses"),
+        "{read}"
+    );
+    // It saved nothing.
+    assert!(
+        owner
+            .types("app list")
+            .good()
+            .contains("There are no apps yet")
+    );
+    owner
+        .types("saml read --file no-such-file")
+        .bad(2, "file_unreadable");
+    let open = "saml read --address http://notes.example.com/metadata";
+    let said = owner.types(open).bad(7, "request_wrong");
+    assert!(
+        said.contains("--address") && said.contains("begins with http://"),
+        "{said}"
+    );
+    std::fs::write(file, "<a/>").unwrap();
+    let said = owner.types_words(&["saml", "read", "--file", file]);
+    assert!(said.bad(7, "request_wrong").contains("--file"));
+
+    // The server does not get to see a key. It would answer in its own words, with a 7.
+    let key = "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n";
+    std::fs::write(file, key).unwrap();
+    let read = ["saml", "read", "--file", file];
+    let add = [
+        "saml",
+        "add",
+        "notes",
+        "--id=a",
+        "--address=b",
+        "--certificate",
+        file,
+    ];
+    for words in [&read[..], &add[..]] {
+        owner.types_words(words).bad(2, "private_key_given");
+    }
+
+    let missing = owner.types("saml add notes").bad(2, "app_incomplete");
+    assert!(
+        missing.contains("--id") && missing.contains("--address"),
+        "{missing}"
+    );
+    let add = "saml add notes --title Notes --id https://notes.example.com --address 3=https://notes.example.com/saml --attribute mail=address --needs-full-name";
+    let added = owner.types(add).good();
+    for part in [
+        "The app Notes is there, as notes.",
+        "https://notes.example.com/saml (number 3)",
+        "mail (address)",
+        "-----BEGIN CERTIFICATE-----",
+        "/sign-in",
+        "hallkeep access grant --app notes",
+    ] {
+        assert!(added.contains(part), "{part}: {added}");
+    }
+    let again =
+        "saml add other --id https://notes.example.com --address https://notes.example.com/2";
+    let shared = owner.types(again);
+    // A second app with the id waits for a person, whatever else an agent may do alone.
+    assert_eq!(shared.exit, 9, "{}", shared.err);
+    assert!(shared.out.contains("which others have or had"));
+
+    // It looks first, and what is not named stays.
+    let change = "saml change notes --address https://notes.example.com/new --signed answer";
+    let would = owner.types(&format!("{change} --look")).good();
+    assert!(would.starts_with("Nothing was changed."), "{would}");
+    assert!(would.contains("https://notes.example.com/new"), "{would}");
+    let is = owner.types("app show notes --json").json();
+    assert_eq!(is["saml"]["signed"], "both");
+    owner.types(change).good();
+    let is = owner.types("app show notes --json").json();
+    assert_eq!(is["saml"]["signed"], "answer");
+    assert_eq!(is["saml"]["attributes"][0]["name"], "mail");
+    assert_eq!(is["saml"]["addresses"][0]["number"], Value::Null);
+    owner
+        .types_words(&["saml", "change", "notes", "--attribute", ""])
+        .good();
+    let is = owner.types("app show notes --json").json();
+    assert_eq!(is["saml"]["attributes"], json!([]));
+    owner.types("saml change notes").bad(2, "nothing_to_change");
+    for (wrong, flag) in [
+        (
+            "--address 70000=https://notes.example.com/a",
+            "--address number 1",
+        ),
+        ("--signed nothing", "--signed"),
+        ("--name-from groups", "--name-from"),
+        ("--checks-requests true", "--certificate"),
+        ("--attribute mail=phone", "--attribute number 1"),
+    ] {
+        let said = owner.types(&format!("saml change notes {wrong}"));
+        assert!(said.bad(7, "request_wrong").contains(flag), "{wrong}");
+    }
+    owner
+        .types("app add plain --redirect https://plain.example.com/back")
+        .good();
+    let said = owner
+        .types("saml change plain --signed both")
+        .bad(6, "app_not_saml");
+    assert!(said.contains("hallkeep saml add"), "{said}");
+
+    // The ids by which the app knows people already.
+    let robin = "robin@example.com";
+    assert!(
+        owner
+            .types("saml people notes")
+            .good()
+            .contains("Nobody has an id")
+    );
+    let give = format!("saml give-id notes --person {robin} --id-there robin-7");
+    assert!(owner.types(&give).good().contains("is robin-7 at the app"));
+    assert!(owner.types("saml people notes").good().contains("robin-7"));
+    let nobody = "saml give-id notes --person sam@example.com --id-there sam-1";
+    owner.types(nobody).bad(5, "person_not_found");
+    owner
+        .types(&format!("saml take-id notes --person {robin}"))
+        .good();
+    assert!(
+        owner
+            .types("saml people notes")
+            .good()
+            .contains("Nobody has an id")
+    );
+}
+
 /// Where nobody is asked, the command itself says what goes for good with an app, and removes it only when that was
 /// said too.
 #[tokio::test]

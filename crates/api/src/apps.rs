@@ -128,7 +128,8 @@ pub struct AppShown {
     /// it.
     #[schema(example = 0)]
     grants: i64,
-    /// Where the page with a person's apps leads. Without one the app is named there and is no link.
+    /// Where the page with a person's apps leads. Without one the app is named there and is no link, but for one
+    /// with SAML: people come from there to where it takes answers.
     #[schema(required = true, example = "https://grafana.example.com/")]
     launch_address: Option<String>,
     /// Whether it needs a first and a last name of each person. Whoever lacks one is let in all the same,
@@ -557,7 +558,8 @@ pub struct AppToAdd {
     /// What people read. Without it, the name.
     #[schema(max_length = 200, nullable = false)]
     title: Option<String>,
-    /// Where the page with a person's apps leads. Without one the app is named there and is no link.
+    /// Where the page with a person's apps leads. Without one the app is named there and is no link, but for one
+    /// with SAML: people come from there to where it takes answers.
     #[schema(max_length = 2000, nullable = false)]
     launch_address: Option<String>,
     /// Whether it needs a first and a last name of each person, so that whoever lacks one is named.
