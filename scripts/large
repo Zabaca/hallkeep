@@ -9,6 +9,8 @@
 #   scripts/large check                  the same once, and fails when a call reads much more than scripts/large.rows
 #                                        says. Without a copy, so that it needs half the disk: it uses `large` up,
 #                                        and after it comes `make`
+#   scripts/large remove                 ends the largest organization on a copy, with 100,000 people in it, and says how
+#                                        long the program takes to remove it once its 30 days are over. Some ten minutes
 #   scripts/large psql [...]             psql in the container
 #   scripts/large stop                   removes the container with all that is in it
 #
@@ -102,6 +104,13 @@ check() {
   echo "Every call reads about what it did."
 }
 
+remove() {
+  psql -c "DROP DATABASE IF EXISTS run WITH (FORCE)" -c "CREATE DATABASE run TEMPLATE large STRATEGY file_copy"
+  HALLKEEP_LARGE_DATABASE_URL="$(url run)" \
+    cargo test --quiet --locked --release -p hallkeep-store --lib -- --ignored --nocapture large::tests::how_long_the_largest_takes_to_go
+  psql -c "DROP DATABASE run WITH (FORCE)"
+}
+
 case "${1:-}" in
   make)
     start
@@ -110,6 +119,7 @@ case "${1:-}" in
     ;;
   measure) measure "${2:-}" "${3:-}" ;;
   check) check ;;
+  remove) remove ;;
   psql) shift && psql "$@" ;;
   stop) docker rm --force --volumes "$container" >/dev/null ;;
   *)

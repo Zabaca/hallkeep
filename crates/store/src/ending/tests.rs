@@ -740,29 +740,51 @@ async fn who_loses_an_app_with_it_is_counted() {
     assert_eq!(count().await, 0);
 }
 
-/// Refusal: one with very many people does not stay for good. Each of them has changed another.
+/// Refusal: one with very many people does not stay for good. With each of them that goes Postgres looks at whatever
+/// may point to them, and here each has changed another. Read by an index that is as much for each, however many they
+/// are; read through everybody it was too slow at 100,000 (`scripts/large remove`).
 #[tokio::test]
 async fn one_with_many_people_is_removed_as_well() {
-    let fixture = Fixture::create().await;
-    let (store, a) = (&fixture.store, &fixture.a);
+    const PEOPLE: usize = 3000;
+    let mut fixture = Fixture::create().await;
+    let organization = fixture.a.organization;
     let many = format!(
         "SET session_replication_role = replica;
         INSERT INTO people (id, name)
-            SELECT md5('many ' || n)::uuid, 'Person ' || n FROM generate_series(1, 100000) n;
+            SELECT md5('many ' || n)::uuid, 'Person ' || n FROM generate_series(1, {PEOPLE}) n;
         INSERT INTO memberships (id, organization_id, person_id, name, address, changed_at,
                 changed_by_membership)
-            SELECT md5('member ' || n)::uuid, '{}', md5('many ' || n)::uuid, 'Person ' || n,
-                'person' || n || '@example.com', now(), md5('member ' || (n % 100000 + 1))::uuid
-            FROM generate_series(1, 100000) n;
-        ANALYZE people; ANALYZE memberships",
-        a.organization
+            SELECT md5('member ' || n)::uuid, '{organization}', md5('many ' || n)::uuid, 'Person ' || n,
+                'person' || n || '@example.com', now(), md5('member ' || (n % {PEOPLE} + 1))::uuid
+            FROM generate_series(1, {PEOPLE}) n;
+        ANALYZE people; ANALYZE memberships"
     );
     fixture.database.run(many).await;
-    end(&fixture, a).await;
-    ended_before(&fixture, a, "31 days").await;
-    // In small portions it would go at some time too, after hours.
-    let gone = tokio::time::timeout(std::time::Duration::from_secs(180), store.remove_ended());
-    assert_eq!(gone.await, Ok(Ok(vec![a.organization])));
+    end(&fixture, &fixture.a).await;
+    ended_before(&fixture, &fixture.a, "31 days").await;
+    let before = fixture.all_read().await;
+    assert_eq!(fixture.store.remove_ended().await, Ok(vec![organization]));
+    let read = fixture.all_read().await - before;
+    assert!(read < 200 * PEOPLE, "{read} rows for {PEOPLE} people");
+}
+
+/// The same of whatever points to a row that goes, in tables that have few rows here and can have very many. What
+/// points to it from another table went before, so an index that begins with the organization finds nothing more to
+/// read. A table that points to itself is still full, and needs one for the row.
+#[tokio::test]
+async fn whatever_points_to_what_goes_is_found_by_an_index() {
+    let fixture = Fixture::create().await;
+    let without = "WITH points AS (
+            SELECT f.*, (SELECT attnum FROM pg_attribute a WHERE a.attrelid = f.conrelid
+                AND a.attname = 'organization_id') AS whose
+            FROM pg_constraint f JOIN pg_attribute a ON a.attrelid = f.confrelid AND a.attname = 'organization_id'
+            WHERE f.contype = 'f' AND f.connamespace = 'hallkeep'::regnamespace)
+        SELECT coalesce(string_agg(conname, ' ' ORDER BY conname), '') FROM points f WHERE NOT EXISTS (
+            SELECT FROM pg_index i WHERE i.indrelid = f.conrelid AND i.indkey[0] = ANY (f.conkey)
+                AND (f.conrelid <> f.confrelid OR i.indkey[0] <> f.whose OR i.indkey[1] = ANY (f.conkey))
+                AND (i.indpred IS NULL
+                    OR pg_get_expr(i.indpred, i.indrelid) ~ '^\\(\\w+ IS NOT NULL\\)$'))";
+    assert_eq!(fixture.database.value(without).await, "");
 }
 
 /// Refusal: what takes too long in large portions goes in smaller ones, and does not stay.
