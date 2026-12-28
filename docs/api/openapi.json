@@ -1777,6 +1777,29 @@
         "example": "waits",
         "type": "string"
       },
+      "AppsGiven": {
+        "description": "Apps that somebody has, or ever had.",
+        "properties": {
+          "apps": {
+            "description": "By title, and no more than ten.",
+            "items": {
+              "$ref": "#/components/schemas/Short"
+            },
+            "type": "array"
+          },
+          "more": {
+            "description": "How many there are beside them.",
+            "example": 0,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "apps",
+          "more"
+        ],
+        "type": "object"
+      },
       "Asker": {
         "description": "Whoever asks. Two people can have the same name, and whoever joins types their own: go by the address.",
         "properties": {
@@ -1967,6 +1990,10 @@
             "$ref": "#/components/schemas/Holding",
             "description": "Who lost the role or the access."
           },
+          "given": {
+            "$ref": "#/components/schemas/AppsGiven",
+            "description": "The apps that let nobody in from then on without the certificate of the key that signs."
+          },
           "group": {
             "$ref": "#/components/schemas/Short"
           },
@@ -2052,6 +2079,11 @@
               "$ref": "#/components/schemas/Role"
             },
             "type": "array"
+          },
+          "saml": {
+            "description": "Of a request by SAML, which refusal it was, more closely than `why`. The explanation of the sign-in says\nwhat mends it.",
+            "example": "not_signed",
+            "type": "string"
           },
           "saml_id": {
             "description": "What an app calls itself that can be taken for another, where it has people sent after signing in, and\nwhat it is told of them, as `name=source`.",
@@ -2848,7 +2880,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/SignInNow",
-                "description": "What the decision says now, if the person proved all that they are asked for. Null when it is not\nknown who it was."
+                "description": "What the decision says now, if the person proved all that they are asked for. Null when it is not\nknown who it was, or when it says yes and something else kept them out that cannot be looked up here."
               },
               {
                 "type": "null"
@@ -2872,6 +2904,14 @@
           "reference": {
             "description": "What the person or the app was shown for it.",
             "example": "7F3K-20QX",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "saml": {
+            "description": "Of a request by SAML that was refused: which refusal it was, more closely than `code`. It never changes\neither. Null for everything else, and when the app is another organization's.",
+            "example": null,
             "type": [
               "string",
               "null"
@@ -2930,6 +2970,7 @@
           "steps",
           "compared",
           "told_app",
+          "saml",
           "mended",
           "fix",
           "now",
@@ -13980,6 +14021,7 @@
                     "name": "Robin Vega"
                   },
                   "reference": "7F3K-20QX",
+                  "saml": null,
                   "steps": [
                     {
                       "detail": "They signed in with a passkey.",

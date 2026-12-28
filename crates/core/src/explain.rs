@@ -21,7 +21,7 @@ use time::OffsetDateTime;
 use crate::oidc::without_port;
 use crate::{
     Acting, App, AppId, Change, Event, Holder, MembershipId, Mention, Missing, Named, Proven,
-    Reason, Ref, RequestFault, Rules, Storage,
+    Reason, Ref, RequestFault, Rules, SamlStop, Storage,
 };
 
 /// What `oidc` needs of the database to write it down, and the API to tell it.
@@ -135,6 +135,15 @@ pub struct SignInFound {
     pub got_in: Option<OffsetDateTime>,
     /// What the organization asks of people who sign in, now. None without a person.
     pub rules: Option<Rules>,
+    /// What keeps the person out of an app of the organization's own that uses SAML, though the decision lets
+    /// them in. It is asked of what a sign-in asks, and nothing is written down. None where that is not
+    /// looked at, too.
+    pub stops: Option<SamlStop>,
+    /// The groups that such an app is told of. Whether that is too much is measured where it can be signed.
+    pub groups: BTreeSet<String>,
+    /// When somebody was last sent with an answer to an app of the organization's own that uses SAML, as it is
+    /// set now. Whether the app took it is not known here. Nobody would be sent with a request that is wrong.
+    pub answered: Option<Works>,
 }
 
 /// That an app gets people in as it is set now, as its owner is told.
@@ -322,6 +331,22 @@ pub enum Cause {
     Opened,
     /// The app was sent a code and did not come for its tokens.
     NotFetched,
+    /// An app with SAML knows somebody else by what they would be called there.
+    NameOfSomeoneElse,
+    /// An app with SAML knows people by their address, and may not be told theirs.
+    AddressNeeded,
+    /// An app with SAML would be told more of them than an app takes.
+    ToldTooMuch,
+}
+
+impl From<&SamlStop> for Cause {
+    fn from(stop: &SamlStop) -> Self {
+        match stop {
+            SamlStop::AddressNeeded => Self::AddressNeeded,
+            SamlStop::NameOfSomeoneElse { .. } => Self::NameOfSomeoneElse,
+            SamlStop::ToldTooMuch => Self::ToldTooMuch,
+        }
+    }
 }
 
 /// Whether an app was opened by SAML. One that uses OpenID Connect always asks for a scope, and then comes for
@@ -339,6 +364,8 @@ impl Cause {
             Event::RefreshReplayed { .. } => Some(Self::Replayed),
             Event::AppOpened { .. } if fetched == Fetched::Never => Some(Self::NotFetched),
             Event::AppOpened { .. } => Some(Self::Opened),
+            Event::SamlNameRefused { .. } => Some(Self::NameOfSomeoneElse),
+            Event::SamlAnswerTooLong { .. } => Some(Self::ToldTooMuch),
             _ => None,
         }
     }
@@ -351,6 +378,9 @@ impl Cause {
             Self::Replayed => "refresh_replayed",
             Self::Opened => "opened",
             Self::NotFetched => "code_not_fetched",
+            Self::NameOfSomeoneElse => "name_of_someone_else",
+            Self::AddressNeeded => "address_needed",
+            Self::ToldTooMuch => "told_too_much",
         }
     }
 
@@ -361,6 +391,9 @@ impl Cause {
             Self::Request(why, asked_at) => Some(why.step(*asked_at)),
             Self::Replayed => Some(SignInStep::Renewed),
             Self::NotFetched => Some(SignInStep::Fetched),
+            Self::NameOfSomeoneElse | Self::AddressNeeded | Self::ToldTooMuch => {
+                Some(SignInStep::Answered)
+            }
             Self::Opened => None,
         }
     }
@@ -1159,6 +1192,7 @@ mod tests {
             allowed: Vec::new(),
             asked_at: Some(AskedAt::Token),
             told_app: None,
+            saml: None,
         };
         let changed = |field: &str, to: &str| Event::AppChanged {
             app: app(),

@@ -5,6 +5,7 @@
 #![cfg(test)]
 #![allow(clippy::string_slice, reason = "a test may panic")]
 
+mod saml_explained;
 mod support;
 
 use base64::Engine;
@@ -1445,8 +1446,8 @@ async fn an_app_with_saml_stands_wherever_apps_do() {
     assert_eq!(gone.status, 400, "{}", gone.body);
 }
 
-/// What there is to do about an app with SAML is not explained yet (ticket 32f). Until then nothing is said of
-/// it that goes for OpenID Connect alone.
+/// Nothing is said of an app with SAML that goes for OpenID Connect alone. That what is said mends it is held in
+/// `saml_explained`.
 #[tokio::test]
 async fn nothing_false_is_said_of_a_sign_in_by_saml() {
     let server = Server::start().await;
@@ -1483,7 +1484,6 @@ async fn nothing_false_is_said_of_a_sign_in_by_saml() {
         format!("reference={}", entry["reference"].as_str().unwrap())
     };
     let fix = |told: &Value| told["fix"]["detail"].as_str().unwrap().to_owned();
-    let not_yet = "is not explained yet";
 
     // Not signed, and it has to be.
     assert_eq!(browser.get(&app.asking("", "")).await.status, 400);
@@ -1495,8 +1495,9 @@ async fn nothing_false_is_said_of_a_sign_in_by_saml() {
             .unwrap()
             .contains("a request that is not signed")
     );
-    assert!(fix(&told).contains(not_yet), "{told}");
-    assert_eq!(told["fix"]["requests"], json!([]));
+    assert_eq!(told["saml"], "not_signed");
+    let stops = json!({ "saml": { "checks_requests": false } });
+    assert_eq!(told["fix"]["requests"][0]["body"], stops, "{told}");
 
     let free = "UPDATE saml_connections SET checks_requests = false";
     server.database.run(free).await;
@@ -1504,7 +1505,7 @@ async fn nothing_false_is_said_of_a_sign_in_by_saml() {
     browser.get(&app.asking(elsewhere, "")).await;
     let told = explained(&mut browser, &last("app_request_refused").await).await;
     assert_eq!(told["code"], "redirect_address");
-    assert!(fix(&told).contains(not_yet), "{told}");
+    assert_eq!(told["saml"], "address");
 
     let stranger = App {
         id: "https://other.example.com".to_owned(),
@@ -1532,21 +1533,21 @@ async fn nothing_false_is_said_of_a_sign_in_by_saml() {
             "1.1:nameid-format:emailAddress",
             [
                 "names that are emailAddress",
-                "\"saml.naming.from\": \"address\"",
+                "\"saml.naming.from\": \"address\" in \"PATCH",
             ],
         ),
         (
             "2.0:nameid-format:transient",
             [
                 "new at each sign-in (transient)",
-                "Have the app ask for emailAddress or persistent",
+                "have it ask for emailAddress or persistent",
             ],
         ),
         (
             "1.1:nameid-format:X509SubjectName",
             [
                 "of a kind that is not made here",
-                "Have the app ask for emailAddress or persistent",
+                "have it ask for emailAddress or persistent",
             ],
         ),
     ] {
@@ -1558,10 +1559,7 @@ async fn nothing_false_is_said_of_a_sign_in_by_saml() {
         for words in words {
             assert!(said.contains(words), "{words}: {told}");
         }
-        assert!(
-            said.contains("is set up") && said.contains("to get persistent"),
-            "{told}"
-        );
+        assert!(said.contains("was set up here to get persistent"), "{told}");
         assert!(said.contains(anyway), "{told}");
         assert!(!said.contains("X509"), "{told}");
         assert!(told["why"].as_str().unwrap().contains(words[0]), "{told}");
