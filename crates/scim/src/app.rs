@@ -5,11 +5,12 @@ use std::fmt;
 
 use aws_lc_rs::digest::{Context, SHA256};
 use hallkeep_core::MembershipId;
+use hallkeep_core::provisioning::{Everybody, compared};
 use serde::Serialize;
 use time::OffsetDateTime;
 use url::{Host, Url};
 
-use crate::matching::Whose;
+use crate::matching::{Other, Whose};
 use crate::reading::{self, Asked, Read};
 use crate::{
     AccountId, Answer, AppAccount, By, Closing, ExternalIds, Fault, FindsByAddress, LONGEST_ANSWER,
@@ -33,6 +34,17 @@ pub struct App {
     token: Token,
     ways: Ways,
     closing: Closing,
+    needs_full_name: bool,
+}
+
+/// What was found for one person.
+#[derive(Default)]
+struct Found {
+    accounts: Vec<AppAccount>,
+    /// Whether the app left accounts out of an answer.
+    is_short: bool,
+    /// Whether only its whole list could say that there is no other one.
+    is_part: bool,
 }
 
 /// An app's list of accounts, as far as it has been read. It goes on where it stopped when something came
@@ -148,7 +160,15 @@ fn letters(account: &AppAccount) -> usize {
 impl App {
     /// The address is the one below which the app has its `Users`. It begins with `https://`, since the
     /// token goes there, but on this machine itself.
-    pub fn new(address: &str, token: Token, ways: Ways, closing: Closing) -> Result<Self, Fault> {
+    ///
+    /// `needs_full_name` says that the app cannot do without a first and a last name.
+    pub fn new(
+        address: &str,
+        token: Token,
+        ways: Ways,
+        closing: Closing,
+        needs_full_name: bool,
+    ) -> Result<Self, Fault> {
         let address = Url::parse(address.trim()).map_err(|_| Fault::UnfitAddress)?;
         let is_here = match address.host() {
             Some(Host::Domain(name)) => name == "localhost",
@@ -167,6 +187,7 @@ impl App {
             token,
             ways,
             closing,
+            needs_full_name,
         })
     }
 
@@ -239,12 +260,20 @@ impl App {
 
     /// What would be done for these people, each of whom is there once. None before the list came to its
     /// end: who is missing from it would look as if they had no account.
-    pub fn preview(&self, people: &[Person], listing: &Listing) -> Option<Preview> {
+    ///
+    /// Everybody else is there so that no account is taken for one of these people's that is just as much
+    /// somebody else's, who need not have the app. They are named, and get no step.
+    pub fn preview(
+        &self,
+        people: &[Person],
+        everybody: &Everybody,
+        listing: &Listing,
+    ) -> Option<Preview> {
         if !listing.is_over || listing.filter.is_some() {
             return None;
         }
-        let (mut steps, not_known) =
-            matching::steps(people, &listing.accounts, &self.ways, self.closing);
+        let others = matching::others(everybody, people, &listing.accounts);
+        let (mut steps, not_known) = self.steps(people, &others, &listing.accounts);
         for (person, (_, step)) in people.iter().zip(&mut steps) {
             let is_missing = person
                 .account
@@ -253,7 +282,7 @@ impl App {
             // Whoever is to get one is looked up once more before it is made.
             let is_doubtful = match step {
                 Step::Nothing => is_missing || listing.unread() > 0,
-                Step::Make(_) => is_missing,
+                Step::Make(_) | Step::Unclear(Unclear::NoFullName) => is_missing,
                 _ => false,
             };
             if is_doubtful {
@@ -279,6 +308,7 @@ impl App {
             address: &'a str,
             ways: &'a Ways,
             closing: Closing,
+            needs_full_name: bool,
             steps: Vec<&'a (MembershipId, Step)>,
             not_known: Vec<&'a AppAccount>,
             unread: usize,
@@ -294,6 +324,7 @@ impl App {
             address: self.address.as_str(),
             ways: &self.ways,
             closing: self.closing,
+            needs_full_name: self.needs_full_name,
             steps,
             not_known,
             unread: preview.unread,
@@ -305,91 +336,183 @@ impl App {
     }
 
     /// What is to be done for one person now. Their account is looked up by the app's id, by ours, and by
-    /// their address for somebody who should have one. Others here are not known, so whether the account
-    /// is just as much theirs is for [`App::beside`].
+    /// their address for somebody who should have one. It says what a preview of all says, and names whom that
+    /// names, since both hold every account that was found against everybody.
+    ///
+    /// One thing is left to the next preview. Where the app cannot be asked for an id or an address, only its
+    /// whole list would show a second account beside a known one that has it. That is not read for a step that
+    /// waits for nobody. As soon as somebody would be asked, it is read, so that they are told all of it.
     pub async fn look_up(
+        &self,
+        sends: &impl Sends,
+        person: &Person,
+        everybody: &Everybody,
+        now: OffsetDateTime,
+    ) -> Result<Step, Fault> {
+        let mut found = self.find(sends, person, now).await?;
+        let alone = std::slice::from_ref(person);
+        let others = matching::others(everybody, alone, &found.accounts);
+        let step = self.of_found(person, &others, &found);
+        if !found.is_part || !matches!(step, Step::Unclear(_)) && !step.waits_for_a_person() {
+            return Ok(step);
+        }
+        self.add_to(&mut found, sends, person, None, now).await?;
+        let others = matching::others(everybody, alone, &found.accounts);
+        Ok(self.of_found(person, &others, &found))
+    }
+
+    /// The same without the others, for whoever has asked about them before.
+    pub(crate) async fn look_up_alone(
         &self,
         sends: &impl Sends,
         person: &Person,
         now: OffsetDateTime,
     ) -> Result<Step, Fault> {
-        let whose = |one: &AppAccount| matching::whose(person, one, &self.ways);
-        let mut found = Vec::new();
-        let mut is_missing = false;
-        if let Some(id) = &person.account {
-            let there = self.read_one(sends, id, now).await?;
-            is_missing = there.is_none();
-            found.extend(there.map(|read| read.account));
+        let found = self.find(sends, person, now).await?;
+        Ok(self.of_found(person, &[], &found))
+    }
+
+    fn of_found(&self, person: &Person, others: &[Other], found: &Found) -> Step {
+        match self.step_among(person, others, &found.accounts) {
+            Step::Make(_) | Step::Nothing | Step::Unclear(Unclear::NoFullName)
+                if found.is_short =>
+            {
+                Step::Unclear(Unclear::LeftOut)
+            }
+            step => step,
         }
+    }
+
+    /// The accounts that something leads to from this person.
+    async fn find(
+        &self,
+        sends: &impl Sends,
+        person: &Person,
+        now: OffsetDateTime,
+    ) -> Result<Found, Fault> {
+        let mut found = Found::default();
         // One question about the whole list answers all others.
         let mut questions = Vec::new();
-        if is_missing {
-            // That it is gone is believed when the list does not have it either.
-            questions.push(None);
+        if let Some(id) = &person.account {
+            match self.read_one(sends, id, now).await? {
+                Some(read) => found.accounts.push(read.account),
+                // That it is gone is believed when the list does not have it either.
+                None => questions.push(None),
+            }
         }
+        let known = found.accounts.first();
         if self.ways.external_ids != ExternalIds::NotKept {
-            let has_ours = found
-                .iter()
-                .any(|one| whose(one) == Whose::Theirs(By::ExternalId));
+            let has_ours = known.is_some_and(|one| {
+                matching::whose(person, one, &self.ways) == Whose::Theirs(By::ExternalId)
+            });
             let filter = self.by_external_id(person);
             // There can be a second one, which whoever leaves would keep.
             if filter.is_some() || !has_ours || person.should == Should::HaveNone {
                 questions.push(filter);
+            } else {
+                found.is_part = true;
             }
         }
         if let Should::Have(profile) = &person.should
-            && matching::compared(&profile.address).is_some()
-            // Somebody whose account has the address holds it already.
-            && !found.iter().any(|one| matching::has_their_address(person, one, &self.ways))
+            && compared(&profile.address).is_some()
         {
-            questions.extend(self.by_address(&profile.address));
+            let has_it =
+                known.is_some_and(|one| matching::has_their_address(person, one, &self.ways));
+            for filter in self.by_address(&profile.address) {
+                // Another one can have the address as well, and be somebody else's.
+                if filter.is_some() || !has_it {
+                    questions.push(filter);
+                } else {
+                    found.is_part = true;
+                }
+            }
         }
         if questions.contains(&None) {
             questions = vec![None];
         }
-        let mut is_short = false;
         for filter in questions {
-            let listing = self.search(sends, filter, now).await?;
-            is_short |= !listing.is_whole();
-            // Some apps know no such filter and send everybody.
-            let accounts = listing.accounts.into_iter();
-            found.extend(accounts.filter(|one| whose(one) != Whose::NotTheirs));
+            self.add_to(&mut found, sends, person, filter, now).await?;
         }
-        let mut ids = HashSet::new();
-        found.retain(|account| ids.insert(account.id.clone()));
-        Ok(match self.step_for(person, &found) {
-            Step::Make(_) | Step::Nothing if is_short => Step::Unclear(Unclear::LeftOut),
-            step => step,
-        })
+        Ok(found)
     }
 
-    /// The step of one person who was looked up alone, with others here beside them: whoever has the same
-    /// address, one of those that lead to the account ([`AppAccount::leads_from`]), or the id of it. When it
-    /// is just as much theirs, or theirs alone, the step is [`Step::Unclear`]. Otherwise it is the same step,
-    /// and says whose the strange addresses are, as a preview of all of them does.
-    pub fn beside(&self, person: &Person, step: &Step, others: &[Person]) -> Step {
+    /// Asks one question more.
+    async fn add_to(
+        &self,
+        found: &mut Found,
+        sends: &impl Sends,
+        person: &Person,
+        filter: Option<String>,
+        now: OffsetDateTime,
+    ) -> Result<(), Fault> {
+        found.is_part &= filter.is_some();
+        let listing = self.search(sends, filter, now).await?;
+        found.is_short |= !listing.is_whole();
+        for account in listing.accounts {
+            // Some apps know no such filter and send everybody.
+            let is_led_to = matching::whose(person, &account, &self.ways) != Whose::NotTheirs;
+            if is_led_to && !found.accounts.iter().any(|one| one.id == account.id) {
+                found.accounts.push(account);
+            }
+        }
+        Ok(())
+    }
+
+    /// A step that was worked out before, held against everybody as they are now. When the account is just as
+    /// much somebody else's by now, or theirs alone, it is [`Step::Unclear`]. Otherwise it is the same step, and
+    /// says whose the strange addresses are now.
+    ///
+    /// It is asked right before [`App::take`], which knows nobody but the one person. That is no doubled work: the
+    /// step came with everybody of then, and a yes can be an hour old. When this one names somebody whom that one
+    /// did not, the yes was to something else, and a person is asked again.
+    pub fn beside(&self, person: &Person, step: &Step, everybody: &Everybody) -> Step {
         let account = match step {
             Step::Unclear(Unclear::AnotherId(account)) => Some(account),
+            // Nothing is done for any of these.
             Step::Unclear(_) | Step::Nothing => return step.clone(),
             _ => step.account(),
         };
-        let others = others.iter().filter(|other| other.id != person.id);
-        let people: Vec<_> = std::iter::once(person).chain(others).cloned().collect();
-        let account = account.map(std::slice::from_ref);
-        let accounts = account.unwrap_or_default();
-        let (steps, _) = matching::steps(&people, accounts, &self.ways, self.closing);
-        match steps.into_iter().next() {
-            None | Some((_, Step::Make(_) | Step::Nothing)) => step.clone(),
-            Some((_, among)) => among,
+        let accounts = account.map(std::slice::from_ref).unwrap_or_default();
+        let others = matching::others(everybody, std::slice::from_ref(person), accounts);
+        match self.step_among(person, &others, accounts) {
+            Step::Make(_) | Step::Nothing => step.clone(),
+            among => among,
         }
     }
 
     /// The step for this person if these are all the accounts there are.
     pub(crate) fn step_for(&self, person: &Person, accounts: &[AppAccount]) -> Step {
-        let alone = std::slice::from_ref(person);
-        let (steps, _) = matching::steps(alone, accounts, &self.ways, self.closing);
+        self.step_among(person, &[], accounts)
+    }
+
+    pub(crate) fn step_among(
+        &self,
+        person: &Person,
+        others: &[Other],
+        accounts: &[AppAccount],
+    ) -> Step {
+        let (steps, _) = self.steps(std::slice::from_ref(person), others, accounts);
         let step = steps.into_iter().next().map(|(_, step)| step);
         step.unwrap_or(Step::Nothing)
+    }
+
+    fn steps(
+        &self,
+        people: &[Person],
+        others: &[Other],
+        accounts: &[AppAccount],
+    ) -> (Vec<(MembershipId, Step)>, Vec<AppAccount>) {
+        let (mut steps, not_known) =
+            matching::steps(people, others, accounts, &self.ways, self.closing);
+        for (_, step) in &mut steps {
+            if let Step::Make(profile) = step
+                && self.needs_full_name
+                && !matches!(profile.in_two(), (Some(_), Some(_)))
+            {
+                *step = Step::Unclear(Unclear::NoFullName);
+            }
+        }
+        (steps, not_known)
     }
 
     /// The question that finds our id, or the whole list.

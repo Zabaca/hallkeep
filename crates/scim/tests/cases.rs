@@ -155,6 +155,12 @@ fn told(all: &[Value]) -> Vec<Value> {
     all
 }
 
+/// With both names said, since one of the apps takes nobody without.
+fn has(address: &str, name: &str) -> Person {
+    let (given, family) = name.rsplit_once(' ').unwrap();
+    named(common::has(address, name), given, family)
+}
+
 /// Look, preview, act. Whoever is not known here is not touched.
 async fn a_first_connection(peer: &impl Peer, ways: &Ways) {
     let app = app(peer, ways, Closing::Deactivate);
@@ -165,6 +171,7 @@ async fn a_first_connection(peer: &impl Peer, ways: &Ways) {
         (LEE, "Lee Park"),
     ]
     .map(|(address, name)| has(address, name));
+    let kim = named(kim, "Kim", "de Vries");
     // In other capitals and under an older name.
     let robins = account("Robin@Example.COM", "Robin Old");
     let robins = peer.put_there(robins).await;
@@ -232,7 +239,10 @@ async fn a_first_connection(peer: &impl Peer, ways: &Ways) {
 
     for (person, (_, step)) in people.iter_mut().zip(&first.steps) {
         // The same alone as in the whole list.
-        assert_eq!(app.look_up(peer, person, NOW).await.unwrap(), *step);
+        assert_eq!(
+            app.look_up(peer, person, &nobody(), NOW).await.unwrap(),
+            *step
+        );
         let taken = take(&app, peer, person, step).await;
         if matches!(step, Step::Unclear(_)) {
             assert_eq!(taken, Err(Fault::Unclear));
@@ -252,7 +262,7 @@ async fn a_first_connection(peer: &impl Peer, ways: &Ways) {
     );
     let kims = find(&all, KIM);
     assert_eq!(kims.len(), 1);
-    assert_eq!(kims[0]["name"]["familyName"], "Vries");
+    assert_eq!(kims[0]["name"]["familyName"], "de Vries");
     assert_eq!(kims[0]["displayName"], "Kim de Vries");
     if ways.external_ids != ExternalIds::NotKept {
         assert_eq!(kims[0]["externalId"], id(&people[1]));
@@ -324,7 +334,7 @@ async fn what_is_there_stays(peer: &impl Peer, ways: &Ways) {
         })
         .collect();
     assert_eq!(emails, [(ROBIN, true), ("home@example.org", false)]);
-    let again = app.look_up(peer, &robin, NOW).await.unwrap();
+    let again = app.look_up(peer, &robin, &nobody(), NOW).await.unwrap();
     assert!(matches!(again, Step::Matched { .. }), "{again:?}");
     // The other address of theirs becomes the main one, and is there once.
     let home = has("home@example.org", "Robin Vega");
@@ -339,7 +349,7 @@ async fn what_is_there_stays(peer: &impl Peer, ways: &Ways) {
             .count(),
         1
     );
-    let again = app.look_up(peer, &robin, NOW).await.unwrap();
+    let again = app.look_up(peer, &robin, &nobody(), NOW).await.unwrap();
     assert!(matches!(again, Step::Matched { .. }), "{again:?}");
 }
 
@@ -368,7 +378,7 @@ async fn a_closed_account_opens_again(peer: &impl Peer, ways: &Ways) {
 
     // Somebody else gets the address: their account is another one only where the app allows it.
     let next = has(ROBIN, "Robin Roy");
-    let step = app.look_up(peer, &next, NOW).await.unwrap();
+    let step = app.look_up(peer, &next, &nobody(), NOW).await.unwrap();
     let taken = take(&app, peer, &next, &step).await;
     assert_eq!(taken.is_err(), matches!(step, Step::Unclear(_)));
     let all = peer.all().await;
@@ -394,7 +404,7 @@ async fn a_closed_account_opens_again(peer: &impl Peer, ways: &Ways) {
 /// Between the look and the act something else happened.
 async fn what_was_seen_before_is_not_done_blindly(peer: &impl Peer, ways: &Ways) {
     let app = app(peer, ways, Closing::Deactivate);
-    let look = async |person: &Person| app.look_up(peer, person, NOW).await.unwrap();
+    let look = async |person: &Person| app.look_up(peer, person, &nobody(), NOW).await.unwrap();
     let take = async |person: &Person, step: &Step| take(&app, peer, person, step).await;
 
     // Somebody made the account in the app meanwhile.
@@ -465,7 +475,7 @@ async fn a_name_cannot_end_a_filter_or_a_path(peer: &impl Peer, ways: &Ways) {
         job(&app, peer, &person).await.unwrap();
         let all = peer.all().await;
         assert_eq!(find(&all, odd).len(), 1, "{odd}");
-        let step = app.look_up(peer, &person, NOW).await.unwrap();
+        let step = app.look_up(peer, &person, &nobody(), NOW).await.unwrap();
         assert!(matches!(step, Step::Matched { .. }), "{step:?}");
     }
     let mut robin = left(&has(ROBIN, "Robin Vega"));
@@ -478,7 +488,7 @@ async fn a_name_cannot_end_a_filter_or_a_path(peer: &impl Peer, ways: &Ways) {
         "%2e%2e".to_owned(),
     ] {
         robin.account = Some(id.try_into().unwrap());
-        let step = app.look_up(peer, &robin, NOW).await;
+        let step = app.look_up(peer, &robin, &nobody(), NOW).await;
         assert!(matches!(step, Ok(Step::Nothing) | Err(_)), "{step:?}");
     }
     assert_eq!(find(&peer.all().await, SAM), find(&before, SAM));
@@ -525,7 +535,7 @@ async fn stopped_at_each_request<P: Peer>(new: &impl AsyncFn() -> P, ways: &Ways
                 _ => {
                     assert_eq!(all.len(), 1, "{work} {how:?} {after}: {all:?}");
                     assert!(is_open(&all[0]));
-                    let step = app.look_up(&peer, &person, NOW).await.unwrap();
+                    let step = app.look_up(&peer, &person, &nobody(), NOW).await.unwrap();
                     assert!(matches!(step, Step::Matched { .. }), "{step:?}");
                 }
             }

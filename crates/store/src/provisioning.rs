@@ -1,10 +1,13 @@
 //! How the apps are connected whose accounts Hallkeep looks after, and what is known of each account (ticket 33).
 
 use hallkeep_core::provisioning::{
-    Closing, Connection, ConnectionChange, KnownAccount, OwnConnection, ProvisionedApp,
-    Provisioning, ProvisioningFailure, SealedToken, State, Stopped, disconnected,
+    Closing, Connection, ConnectionChange, EverybodyStorage, KnownAccount, OwnConnection,
+    ProvisionedApp, Provisioning, ProvisioningFailure, SealedToken, Somebody, State, Stopped, Who,
+    disconnected,
 };
-use hallkeep_core::{Acting, AppId, Event, Failure, MembershipId, OrganizationId, Permission, Ref};
+use hallkeep_core::{
+    Acting, AppId, Event, Failure, InvitationId, MembershipId, OrganizationId, Permission, Ref,
+};
 use serde_json::Value;
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -14,7 +17,7 @@ use crate::Store;
 use crate::error::{Error, Result};
 use crate::manage::{each, mention};
 use crate::organization::expected;
-use crate::scope::{InOrganization, System, Tx};
+use crate::scope::{InOrganization, Tx};
 
 impl From<ProvisioningFailure> for Error {
     fn from(why: ProvisioningFailure) -> Self {
@@ -120,12 +123,15 @@ impl Provisioning for Store {
         owner: OrganizationId,
         app: AppId,
     ) -> Result<Option<OwnConnection>> {
-        self.system(System::Jobs, |mut tx| async move {
+        self.in_organization(owner, |mut tx| async move {
             let row = sqlx::query(
-                "SELECT address, token, ways, closing, puts_right, agreed_at, stopped
-                FROM provisioning WHERE organization_id = $1 AND app_id = $2",
+                "SELECT c.address, c.token, c.ways, c.closing, c.puts_right, c.agreed_at, c.stopped,
+                    a.needs_full_name
+                FROM provisioning c
+                JOIN apps a ON a.organization_id = c.organization_id AND a.id = c.app_id
+                WHERE c.organization_id = $1 AND c.app_id = $2",
             )
-            .bind(owner.as_uuid())
+            .bind(tx.organization())
             .bind(app.as_uuid())
             .fetch_optional(tx.connection())
             .await?;
@@ -134,6 +140,7 @@ impl Provisioning for Store {
                     connection: connection(row)?,
                     token: SealedToken(row.try_get("token")?),
                     state: state(row)?,
+                    needs_full_name: row.try_get("needs_full_name")?,
                 })
             };
             let found = row.as_ref().map(read).transpose()?;
@@ -269,6 +276,49 @@ impl Provisioning for Store {
     }
 }
 
+impl EverybodyStorage for Store {
+    async fn everybody_rows(&self, owner: OrganizationId, app: AppId) -> Result<Vec<Somebody>> {
+        self.in_organization(owner, |mut tx| async move {
+            // One statement, so that nobody who joins by an invitation meanwhile is in neither half of it. Whoever
+            // has left counts for as long as an account is known as theirs, and a yes takes that from them.
+            let rows = sqlx::query(
+                "SELECT m.id, false AS is_invited,
+                    CASE WHEN m.ended_at IS NULL THEN m.address::text END AS address,
+                    k.account_id, coalesce(k.known_as, '{}') AS known_as, k.other_id
+                FROM memberships m
+                LEFT JOIN app_accounts k ON k.organization_id = m.organization_id
+                    AND k.app_id = $2 AND k.membership_id = m.id
+                WHERE m.organization_id = $1 AND (m.ended_at IS NULL OR k.account_id IS NOT NULL)
+                UNION ALL
+                SELECT id, true, address::text, NULL, '{}', NULL FROM invitations
+                WHERE organization_id = $1 AND used_at IS NULL AND revoked_at IS NULL
+                    AND expires_at > now()",
+            )
+            .bind(tx.organization())
+            .bind(app.as_uuid())
+            .fetch_all(tx.connection())
+            .await?;
+            let read = |row: &PgRow| -> Result<Somebody> {
+                let id = row.try_get("id")?;
+                Ok(Somebody {
+                    who: if row.try_get("is_invited")? {
+                        Who::Invited(InvitationId::from_uuid(id))
+                    } else {
+                        Who::Member(MembershipId::from_uuid(id))
+                    },
+                    address: row.try_get("address")?,
+                    account: row.try_get("account_id")?,
+                    known_as: row.try_get("known_as")?,
+                    other_id: row.try_get("other_id")?,
+                })
+            };
+            let all = rows.iter().map(read).collect::<Result<_>>()?;
+            Ok((tx, all))
+        })
+        .await
+    }
+}
+
 fn ways(connection: &Connection) -> Result<Value> {
     known(serde_json::to_value(&connection.ways).ok())
 }
@@ -364,7 +414,7 @@ pub(crate) use tests::every_change;
 mod tests {
     use std::sync::Arc;
 
-    use hallkeep_core::provisioning::{ExternalIds, Ways};
+    use hallkeep_core::provisioning::{Everybody, ExternalIds, Ways};
     use hallkeep_core::{ApprovalFailure, KnownKind, NotAllowed, Risk, Role, Thing};
     use tokio::sync::Barrier;
     use tokio::task::JoinSet;
@@ -696,6 +746,123 @@ mod tests {
         fixture.database.run(sql).await;
         let shown = store.provisioning(&by, &app).await;
         assert_eq!(shown, Err(Failure::Fault.into()));
+    }
+
+    /// Refusal R40. An account that is just as much somebody else's is nobody's to change, so nobody is missing
+    /// among those it is held against: not whoever lacks the app, and not whoever is only invited.
+    #[tokio::test]
+    async fn everybody_is_who_belongs_here_and_who_is_invited() {
+        let fixture = unconnected().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        for side in [a, b] {
+            let by = admin(&fixture, side).await;
+            let app = Ref::Id(side.app);
+            let change = first();
+            let made = store.change_provisioning(&by, &app, None, &change);
+            made.await.unwrap();
+        }
+        let (own, app) = (a.organization, a.app);
+        let [admin, member, shared, ended] =
+            [&a.admin, &a.member, &a.shared, &a.ended].map(|one| one.membership);
+        let rows = async |owner, app| {
+            let mut all = store.everybody_rows(owner, app).await.unwrap();
+            all.sort_by_key(|one| one.who);
+            all
+        };
+        let members = async || {
+            let all = rows(own, app).await;
+            let ids = all.into_iter().filter_map(|one| match one.who {
+                Who::Member(id) => Some(id),
+                Who::Invited(_) => None,
+            });
+            ids.collect::<Vec<_>>()
+        };
+        let sorted = |mut ids: Vec<MembershipId>| {
+            ids.sort();
+            ids
+        };
+        // Nobody can open the app any more, and all of them are there.
+        fixture.database.run("DELETE FROM access").await;
+        assert_eq!(members().await, sorted(vec![admin, member, shared]));
+
+        // An invitation counts until it is used, taken back or over.
+        let addresses = async || {
+            let all = rows(own, app).await;
+            let invited = all
+                .into_iter()
+                .filter(|one| matches!(one.who, Who::Invited(_)));
+            invited.map(|one| one.address.unwrap()).collect::<Vec<_>>()
+        };
+        assert_eq!(addresses().await, ["invited@example.com"]);
+        for over in ["used_at", "revoked_at"] {
+            let sql = format!(
+                "INSERT INTO invitations (id, organization_id, address, role_id, token_hash, expires_at,
+                    created_at, {over})
+                SELECT gen_random_uuid(), organization_id, '{over}@example.com', role_id,
+                    sha256(('{over}' || id)::bytea), expires_at, created_at, now() FROM invitations
+                WHERE address = 'invited@example.com'"
+            );
+            fixture.database.run(&sql).await;
+        }
+        let sql = "INSERT INTO invitations (id, organization_id, address, role_id, token_hash, expires_at,
+                created_at)
+            SELECT gen_random_uuid(), organization_id, 'late@example.com', role_id,
+                sha256(('late' || id)::bytea), now() - interval '1 hour', now() - interval '1 day'
+            FROM invitations WHERE address = 'invited@example.com'";
+        fixture.database.run(sql).await;
+        assert_eq!(addresses().await, ["invited@example.com"]);
+
+        // Whoever has left is among them for as long as an account is known as theirs.
+        let keep = async |is: &KnownAccount| store.keep_account(own, app, is).await.unwrap();
+        keep(&account(ended, None, &["ended@example.com"])).await;
+        assert_eq!(members().await, sorted(vec![admin, member, shared]));
+        let kept = KnownAccount {
+            other_id: Some("other-system-7".to_owned()),
+            ..account(ended, Some("7"), &["ended@example.com"])
+        };
+        keep(&kept).await;
+        assert_eq!(members().await, sorted(vec![admin, member, shared, ended]));
+        let all = rows(own, app).await;
+        let left = all.iter().find(|one| one.who == Who::Member(ended));
+        let left = left.unwrap();
+        assert_eq!(left.address, None);
+        assert_eq!(
+            (left.account.as_deref(), left.other_id.as_deref()),
+            (Some("7"), Some("other-system-7"))
+        );
+        assert_eq!(left.known_as, ["ended@example.com"]);
+        assert!(!format!("{left:?}").contains("example.com"));
+        assert_eq!(keep(&account(member, Some("7"), &[])).await, Some(ended));
+        assert_eq!(members().await, sorted(vec![admin, member, shared]));
+
+        // What leads to somebody, and only to them. What is known of an account in one app is of that app.
+        let everybody = Everybody::read(store, own, app).await.unwrap();
+        fn who<'a>(found: impl Iterator<Item = &'a Somebody>) -> Vec<Who> {
+            found.map(|one| one.who).collect()
+        }
+        assert_eq!(who(everybody.with_account("7")), [Who::Member(member)]);
+        assert_eq!(who(everybody.with_account("8")), []);
+        let id = admin.as_uuid().to_string().to_uppercase();
+        assert_eq!(who(everybody.with_id(&id)), [Who::Member(admin)]);
+        assert_eq!(who(everybody.with_id("other-system-7")), []);
+        let invited = who(everybody.with_address("invited@example.com"));
+        assert!(matches!(invited[..], [Who::Invited(_)]));
+        assert_eq!(format!("{everybody:?}"), "Everybody(4)");
+
+        // Nobody of another organization, and nothing of another one's app.
+        let theirs = rows(b.organization, b.app).await;
+        assert!(theirs.iter().all(|one| one.account.is_none()));
+        assert!(
+            theirs
+                .iter()
+                .all(|one| !all.iter().any(|own| own.who == one.who))
+        );
+        assert!(
+            rows(own, b.app)
+                .await
+                .iter()
+                .all(|one| one.account.is_none())
+        );
     }
 
     /// Refusal R40. An app can give an id out again, so the one who left has none from the same moment on.

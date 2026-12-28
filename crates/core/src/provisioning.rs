@@ -15,6 +15,10 @@ use crate::manage::Setter;
 use crate::saml::words;
 use crate::{Acting, AppId, Change, MembershipId, Mention, OrganizationId, Ref, Storage};
 
+mod everybody;
+
+pub use everybody::{Everybody, EverybodyStorage, Somebody, Who, compared};
+
 /// How an app does what the standard leaves open. What is left out is as most apps have it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -32,7 +36,6 @@ pub struct Ways {
     /// address is opened again, unless it has an id from somewhere else, because the app would refuse a
     /// second one. Where it does not, a closed account is somebody's only if it is known by an id.
     pub closed_holds_address: bool,
-    pub names: Names,
     /// Whether the app has groups that can be filled from here. Nothing uses it yet.
     pub groups: bool,
     /// Whether the app wants `application/json` where the standard has `application/scim+json`.
@@ -48,7 +51,6 @@ impl Default for Ways {
             finds_by_address: FindsByAddress::Standard,
             changes: Changes::Patch,
             closed_holds_address: true,
-            names: Names::InTwo,
             groups: true,
             plain_json: false,
         }
@@ -98,20 +100,6 @@ words!(
         /// PUT, for an app that takes no PATCH. It erases what is left out, so the account is read right
         /// before, and everything that the app said of it goes back with it.
         Put = "put",
-    }
-);
-
-words!(
-    /// What an app is told of somebody's name. Hallkeep keeps it as one.
-    #[derive(Serialize, Deserialize)]
-    #[serde(rename_all = "snake_case")]
-    Names {
-        /// Whole, and in two as well, since many apps refuse an account without both. Where nobody said which
-        /// is which, the last word is taken as the family's. That is wrong for many people, so a preview shows
-        /// it like everything else.
-        InTwo = "in_two",
-        /// Whole, and in two only where somebody said which is which.
-        Whole = "whole",
     }
 );
 
@@ -192,7 +180,6 @@ mod field {
     pub const FINDS_BY_ADDRESS: &str = "provisioning.finds_by_address";
     pub const CHANGES: &str = "provisioning.changes";
     pub const CLOSED_HOLDS_ADDRESS: &str = "provisioning.closed_holds_address";
-    pub const NAMES: &str = "provisioning.names";
     pub const GROUPS: &str = "provisioning.groups";
     pub const PLAIN_JSON: &str = "provisioning.plain_json";
 }
@@ -274,7 +261,6 @@ impl Ways {
             finds_by_address,
             changes,
             closed_holds_address,
-            names,
             groups,
             plain_json,
         } = self;
@@ -288,9 +274,6 @@ impl Ways {
             one.as_str().to_owned()
         });
         set.set(field::CHANGES, &mut becomes.changes, Some(changes), |one| {
-            one.as_str().to_owned()
-        });
-        set.set(field::NAMES, &mut becomes.names, Some(names), |one| {
             one.as_str().to_owned()
         });
         for (field, now, to) in [
@@ -374,6 +357,9 @@ pub struct OwnConnection {
     pub connection: Connection,
     pub token: SealedToken,
     pub state: State,
+    /// Whether the app cannot do without a first and a last name. It is a setting of the app itself, which
+    /// every way of telling it who somebody is goes by.
+    pub needs_full_name: bool,
 }
 
 /// What is known of somebody's account in an app. `Debug` shows none of their addresses.
@@ -686,12 +672,6 @@ mod tests {
             ),
             (
                 &usual,
-                change(|ways| ways.names = Names::Whole),
-                "names: in_two -> whole",
-                false,
-            ),
-            (
-                &usual,
                 change(|ways| ways.groups = false),
                 "groups: true -> false",
                 false,
@@ -744,7 +724,6 @@ mod tests {
         both(ExternalIds::ALL, |one| one.as_str());
         both(FindsByAddress::ALL, |one| one.as_str());
         both(Changes::ALL, |one| one.as_str());
-        both(Names::ALL, |one| one.as_str());
         both(Closing::ALL, |one| one.as_str());
         let read = serde_json::from_str::<Ways>("{}").unwrap();
         assert_eq!(read, Ways::default());

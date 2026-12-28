@@ -8,15 +8,16 @@ use std::pin::pin;
 use std::sync::Mutex;
 use std::task::{Context, Poll, Waker};
 
-use hallkeep_core::{MembershipId, is_unseen};
+use hallkeep_core::provisioning::{EverybodyStorage, Somebody};
+use hallkeep_core::{AppId, MembershipId, OrganizationId, Outage, Storage, is_unseen};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::matching::{self, Whose};
 use crate::{
-    AccountId, Answer, App, AppAccount, By, Changes, Closing, ExternalIds, Fault, FindsByAddress,
-    Listing, Method, Names, NotSent, Person, Preview, Profile, Request, Sends, Should, Step, Token,
-    Unclear, Ways,
+    AccountId, Answer, App, AppAccount, By, Changes, Closing, Everybody, ExternalIds, Fault,
+    FindsByAddress, Listing, Method, NotSent, Person, Preview, Profile, Request, Sends, Should,
+    Step, Token, Unclear, Ways,
 };
 
 const TOKEN: &str = "the-token-of-this-app";
@@ -126,7 +127,6 @@ fn ways() -> [Ways; 5] {
         },
         Ways {
             closed_holds_address: false,
-            names: Names::Whole,
             plain_json: true,
             ..usual
         },
@@ -141,7 +141,13 @@ pub fn answers(sent: &[u8]) {
     let app = |closing| {
         let token = Token::new(TOKEN)?;
         let ways = ways.clone();
-        App::new("https://wiki.example.com/scim/", token, ways, closing)
+        App::new(
+            "https://wiki.example.com/scim/",
+            token,
+            ways,
+            closing,
+            sent.len() % 2 == 1,
+        )
     };
     let apps = [app(Closing::Deactivate), app(Closing::Delete)];
     let has = Should::Have(Profile {
@@ -169,6 +175,27 @@ fn unfit(fault: Fault) -> App {
     panic!("{fault}")
 }
 
+/// An organization with nobody else in it.
+struct Alone;
+
+#[derive(Debug, thiserror::Error)]
+#[error("nothing is asked that could go wrong")]
+struct Never;
+
+impl Storage for Alone {
+    type Error = Never;
+
+    fn outage(_: &Never) -> Option<Outage> {
+        None
+    }
+}
+
+impl EverybodyStorage for Alone {
+    async fn everybody_rows(&self, _: OrganizationId, _: AppId) -> Result<Vec<Somebody>, Never> {
+        Ok(Vec::new())
+    }
+}
+
 async fn held(app: &App, sends: &Anything<'_>, should: Should, is_over: &Cell<bool>) {
     let now = OffsetDateTime::UNIX_EPOCH;
     let mut person = Person {
@@ -178,12 +205,15 @@ async fn held(app: &App, sends: &Anything<'_>, should: Should, is_over: &Cell<bo
         other_id: None,
         should,
     };
+    let Ok(everybody) = Everybody::read(&Alone, OrganizationId::new(), AppId::new()).await else {
+        return;
+    };
     let mut listing = Listing::new();
     let mut steps = Vec::new();
     if app.read_on(sends, &mut listing, now).await.is_ok() {
         let known = std::slice::from_ref(&person);
         let _ = app.ask_for(sends, known, &mut listing, now).await;
-        let preview = app.preview(std::slice::from_ref(&person), &listing);
+        let preview = app.preview(std::slice::from_ref(&person), &everybody, &listing);
         assert!(preview.is_some());
         if let Some(preview) = preview {
             is_told_once(&preview);
@@ -191,15 +221,15 @@ async fn held(app: &App, sends: &Anything<'_>, should: Should, is_over: &Cell<bo
         }
     } else {
         assert!(
-            app.preview(std::slice::from_ref(&person), &listing)
+            app.preview(std::slice::from_ref(&person), &everybody, &listing)
                 .is_none()
         );
     }
-    steps.extend(app.look_up(sends, &person, now).await);
+    steps.extend(app.look_up(sends, &person, &everybody, now).await);
     for step in steps {
         // What a person's yes leads to is ours afterwards, whatever the app answered.
         if let Step::Unclear(Unclear::AnotherId(seen)) = &step
-            && let Ok(after) = app.take_over(sends, &person, seen, &[], now).await
+            && let Ok(after) = app.take_over(sends, &person, seen, &everybody, now).await
         {
             is_fit(&after);
             let whose = matching::whose(&person, &after, app.ways());
@@ -292,7 +322,7 @@ mod tests {
         };
         let token = Token::new(TOKEN).unwrap();
         let at = "https://wiki.example.com/scim/";
-        let app = App::new(at, token, Ways::default(), Closing::Deactivate).unwrap();
+        let app = App::new(at, token, Ways::default(), Closing::Deactivate, false).unwrap();
         let mut listing = Listing::new();
         let read = app.read_on(&sends, &mut listing, OffsetDateTime::UNIX_EPOCH);
         assert_eq!(done(read), Some(Ok(())));
@@ -304,7 +334,10 @@ mod tests {
             other_id: None,
             should: Should::HaveNone,
         };
-        let preview = app.preview(&[person], &listing).unwrap();
+        let nobody = done(Everybody::read(&Alone, OrganizationId::new(), AppId::new()));
+        let preview = app
+            .preview(&[person], &nobody.unwrap().unwrap(), &listing)
+            .unwrap();
         assert!(matches!(preview.steps[0].1, Step::Close { .. }));
         assert_eq!(preview.not_known.len(), 1);
     }

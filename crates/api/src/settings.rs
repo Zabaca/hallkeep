@@ -108,10 +108,6 @@ fn one(change: &Change) -> (String, Option<String>) {
             let now = format!("It is told a change of an account {}.", tells(to));
             return (now, Some(tells(from)));
         }
-        "provisioning.names" => {
-            let now = format!("It is told names {}.", names(to));
-            return (now, Some(names(from)));
-        }
         "provisioning.keeps_user_name" => "It keeps the user name that it is told",
         "provisioning.finds_by_external_id" => {
             "It finds an account by the id that Hallkeep gave it"
@@ -221,14 +217,6 @@ fn tells(word: &str) -> String {
         "patch" => "field by field".to_owned(),
         "patch_together" => "with all fields that change in one".to_owned(),
         "put" => "with the whole account".to_owned(),
-        other => quoted(other),
-    }
-}
-
-fn names(word: &str) -> String {
-    match word {
-        "in_two" => "whole, and as a given name and a family name".to_owned(),
-        "whole" => "whole".to_owned(),
         other => quoted(other),
     }
 }
@@ -370,7 +358,7 @@ mod tests {
     /// The same for an app whose accounts are looked after.
     #[test]
     fn what_becomes_of_accounts_is_said_in_words() {
-        use hallkeep_core::provisioning::{Changes, Closing, ExternalIds, FindsByAddress, Names};
+        use hallkeep_core::provisioning::{Changes, Closing, ExternalIds, FindsByAddress};
         let words = |all: Vec<&str>, says: fn(&str) -> String| {
             for one in all {
                 assert!(!says(one).starts_with('"'), "{one}");
@@ -385,7 +373,6 @@ mod tests {
             finds,
         );
         words(Changes::ALL.iter().map(|one| one.as_str()).collect(), tells);
-        words(Names::ALL.iter().map(|one| one.as_str()).collect(), names);
         let [to_deactivate, to_delete] = Closing::ALL else {
             panic!("there is another way of closing")
         };
@@ -439,10 +426,10 @@ mod tests {
                 "The id that Hallkeep gives an account in it is not kept. Before: kept, and can be given later.",
             ),
             (
-                "names",
-                "whole",
+                "changes",
+                "patch",
                 "of_tomorrow",
-                "It is told names \"of_tomorrow\". Before: whole.",
+                "It is told a change of an account \"of_tomorrow\". Before: field by field.",
             ),
         ] {
             assert_eq!(said(&format!("provisioning.{field}"), from, to), words);

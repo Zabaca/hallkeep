@@ -6,10 +6,11 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use hallkeep_core::MembershipId;
+use hallkeep_core::provisioning::{EverybodyStorage, Somebody};
+use hallkeep_core::{AppId, MembershipId, OrganizationId, Outage, Storage};
 use hallkeep_scim::{
-    Answer, App, AppAccount, Changes, Closing, ExternalIds, Fault, Listing, Method, NotSent,
-    Person, Preview, Profile, Request, Sends, Should, Step, Token, Ways,
+    Answer, App, AppAccount, Changes, Closing, Everybody, ExternalIds, Fault, Listing, Method,
+    NotSent, Person, Preview, Profile, Request, Sends, Should, Step, Token, Ways,
 };
 use serde_json::{Map, Value, json};
 use time::OffsetDateTime;
@@ -600,14 +601,14 @@ pub async fn take(
 
 /// What 33 does for one person when something about them changed.
 pub async fn job(app: &App, sends: &impl Sends, person: &Person) -> Result<Step, Fault> {
-    let step = app.look_up(sends, person, NOW).await?;
+    let step = app.look_up(sends, person, &nobody(), NOW).await?;
     take(app, sends, person, &step).await?;
     Ok(step)
 }
 
 pub fn app(peer: &impl Peer, ways: &Ways, closing: Closing) -> App {
     let token = Token::new(TOKEN).unwrap();
-    App::new(&peer.address(), token, ways.clone(), closing).unwrap()
+    App::new(&peer.address(), token, ways.clone(), closing, false).unwrap()
 }
 
 pub fn has(address: &str, name: &str) -> Person {
@@ -643,7 +644,16 @@ pub async fn preview(app: &App, peer: &impl Peer, people: &[Person]) -> Preview 
     let mut listing = Listing::new();
     app.read_on(peer, &mut listing, NOW).await.unwrap();
     app.ask_for(peer, people, &mut listing, NOW).await.unwrap();
-    app.preview(people, &listing).unwrap()
+    app.preview(people, &here(people), &listing).unwrap()
+}
+
+/// The same person, of whom the organization has said both names.
+pub fn named(mut person: Person, given: &str, family: &str) -> Person {
+    if let Should::Have(profile) = &mut person.should {
+        profile.given_name = Some(given.to_owned());
+        profile.family_name = Some(family.to_owned());
+    }
+    person
 }
 
 /// An account as the app's own people would have made it.
@@ -664,4 +674,58 @@ pub fn with(mut account: Value, more: Value) -> Value {
     let account_too = account.as_object_mut().unwrap();
     account_too.extend(more.as_object().unwrap().clone());
     account
+}
+
+/// What the store has of these people. Whoever should have no account has left.
+struct Here(Vec<Somebody>);
+
+impl Storage for Here {
+    type Error = std::io::Error;
+
+    fn outage(_: &std::io::Error) -> Option<Outage> {
+        None
+    }
+}
+
+impl EverybodyStorage for Here {
+    async fn everybody_rows(
+        &self,
+        _: OrganizationId,
+        _: AppId,
+    ) -> Result<Vec<Somebody>, std::io::Error> {
+        Ok(self.0.clone())
+    }
+}
+
+/// These are all the people that there are.
+pub fn here(people: &[Person]) -> Everybody {
+    everybody(people.iter().map(somebody).collect())
+}
+
+pub fn nobody() -> Everybody {
+    here(&[])
+}
+
+pub fn somebody(person: &Person) -> Somebody {
+    let address = match &person.should {
+        Should::Have(profile) => Some(profile.address.clone()),
+        Should::HaveNone => None,
+    };
+    Somebody {
+        who: person.id.into(),
+        address,
+        account: person.account.clone().map(String::from),
+        known_as: person.known_as.clone(),
+        other_id: person.other_id.clone(),
+    }
+}
+
+pub fn everybody(all: Vec<Somebody>) -> Everybody {
+    let here = Here(all);
+    let read = Everybody::read(&here, OrganizationId::new(), AppId::new());
+    // Nothing in it waits.
+    match std::pin::pin!(read).poll(&mut std::task::Context::from_waker(std::task::Waker::noop())) {
+        std::task::Poll::Ready(read) => read.unwrap(),
+        std::task::Poll::Pending => panic!("it waits"),
+    }
 }

@@ -8,10 +8,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use common::*;
+use hallkeep_core::InvitationId;
+use hallkeep_core::provisioning::Somebody;
 use hallkeep_scim::{
     Again, Answer, App, By, Changes, Closing, ExternalIds, Fault, Field, FindsByAddress,
     LONGEST_ANSWER, Listing, MOST_ACCOUNTS, Method, NotSent, Person, Preview, Request, Sends,
-    Should, Step, Token, Unclear, Ways,
+    Should, Step, Token, Unclear, Ways, Who,
 };
 use serde_json::{Value, json};
 
@@ -55,7 +57,7 @@ fn list(total: usize, accounts: &[Value]) -> Result<Answer, NotSent> {
 }
 
 fn at(address: &str, ways: Ways, closing: Closing) -> Result<App, Fault> {
-    App::new(address, Token::new(TOKEN).unwrap(), ways, closing)
+    App::new(address, Token::new(TOKEN).unwrap(), ways, closing, false)
 }
 
 fn usual() -> App {
@@ -87,7 +89,7 @@ async fn steps(there: &[Value], people: &[Person], ways: &Ways) -> (Vec<Step>, P
 /// and otherwise nobody knows who is missing.
 #[tokio::test]
 async fn an_error_past_the_last_page_is_the_end_when_all_are_there() {
-    let nobody = |n: usize| json!({ "id": n.to_string() });
+    let nameless = |n: usize| json!({ "id": n.to_string() });
     let whole = Ok(());
     for (total, status, expected) in [
         (3, 400, whole),
@@ -101,8 +103,8 @@ async fn an_error_past_the_last_page_is_the_end_when_all_are_there() {
         (3, 302, Err(Fault::Redirect)),
     ] {
         let ends = says(|before, _| match before {
-            0 => list(total, &[nobody(0), nobody(1)]),
-            1 => list(total, &[nobody(2)]),
+            0 => list(total, &[nameless(0), nameless(1)]),
+            1 => list(total, &[nameless(2)]),
             _ => plain(status, &json!({})),
         });
         let mut listing = Listing::new();
@@ -113,7 +115,7 @@ async fn an_error_past_the_last_page_is_the_end_when_all_are_there() {
     }
     // One account in it does not read, so it is not known who that is.
     let unfit = says(|before, _| match before {
-        0 => list(2, &[nobody(0), json!({ "id": "" })]),
+        0 => list(2, &[nameless(0), json!({ "id": "" })]),
         _ => plain(400, &json!({})),
     });
     let read = usual().read_on(&unfit, &mut Listing::new(), NOW).await;
@@ -128,19 +130,19 @@ async fn an_error_past_the_last_page_is_the_end_when_all_are_there() {
 
 #[tokio::test]
 async fn a_list_that_never_ends_is_given_up_on() {
-    let nobody = |n: usize| json!({ "id": n.to_string() });
+    let nameless = |n: usize| json!({ "id": n.to_string() });
     // The same page again and again, as an app sends that knows no pages.
-    let same = says(|_, _| list(500, &[nobody(1), nobody(2)]));
+    let same = says(|_, _| list(500, &[nameless(1), nameless(2)]));
     let mut listing = Listing::new();
     let read = usual().read_on(&same, &mut listing, NOW).await;
     assert_eq!(read, Err(Fault::Endless));
     assert_eq!(same.asked.load(Ordering::Relaxed), 2);
-    assert!(!listing.is_whole() && usual().preview(&[], &listing).is_none());
+    assert!(!listing.is_whole() && usual().preview(&[], &nobody(), &listing).is_none());
 
     // Always somebody new, a few at a time and many at once.
     for (each, most) in [(1, 2_000), (100, MOST_ACCOUNTS / 100 + 1), (5_000, 5)] {
         let new = says(|before, _| {
-            let page: Vec<_> = (0..each).map(|n| nobody(before * each + n)).collect();
+            let page: Vec<_> = (0..each).map(|n| nameless(before * each + n)).collect();
             list(usize::MAX, &page)
         });
         let mut listing = Listing::new();
@@ -157,7 +159,7 @@ async fn a_list_that_never_ends_is_given_up_on() {
         } else {
             0
         };
-        let page: Vec<_> = (0..each).map(|n| nobody(before * 5_000 + n)).collect();
+        let page: Vec<_> = (0..each).map(|n| nameless(before * 5_000 + n)).collect();
         list(MOST_ACCOUNTS, &page)
     });
     let mut listing = Listing::new();
@@ -212,14 +214,14 @@ async fn a_list_goes_on_where_it_stopped() {
         let wait = Duration::from_secs(7);
         assert_eq!(fault, Fault::Busy { wait: Some(wait) });
         assert_eq!(fault.again(), Again::After(wait));
-        assert!(app.preview(&[], &listing).is_none());
+        assert!(app.preview(&[], &nobody(), &listing).is_none());
         stops += 1;
         assert!(stops < 10);
     }
     assert_eq!(stops, 4);
     // Four pages, and one that says that there is nobody else.
     assert_eq!(peer.asked().len(), 5, "no page is asked for twice");
-    let whole = app.preview(&[], &listing).unwrap();
+    let whole = app.preview(&[], &nobody(), &listing).unwrap();
     assert_eq!((whole.not_known.len(), whole.unread), (35, 0));
 }
 
@@ -245,7 +247,7 @@ async fn what_an_app_left_out_is_said() {
     });
     let mut listing = Listing::new();
     usual().read_on(&short, &mut listing, NOW).await.unwrap();
-    let whole = usual().preview(&[], &listing).unwrap();
+    let whole = usual().preview(&[], &nobody(), &listing).unwrap();
     // One without an id, and two that never came.
     assert_eq!((whole.not_known.len(), whole.unread), (2, 3));
 }
@@ -285,7 +287,7 @@ async fn one_address_for_two_people_stops_those_two_alone() {
     // Also when neither has an account yet.
     for there in [vec![], vec![account("ROBIN@example.com", "Robin Vega")]] {
         let (steps, whole) = steps(&there, &people, &Ways::default()).await;
-        let of = |person: &Person| Step::Unclear(Unclear::SeveralPeople(vec![person.id]));
+        let of = |person: &Person| Step::Unclear(Unclear::SeveralPeople(vec![person.id.into()]));
         assert_eq!(steps[0], of(&other));
         assert_eq!(steps[1], of(&robin));
         assert!(matches!(steps[2], Step::Make(_)));
@@ -302,11 +304,11 @@ async fn one_address_for_two_people_stops_those_two_alone() {
         let (steps, _) = steps(&there, &people, &Ways::default()).await;
         assert_eq!(
             steps[0],
-            Step::Unclear(Unclear::SeveralPeople(vec![kim.id]))
+            Step::Unclear(Unclear::SeveralPeople(vec![kim.id.into()]))
         );
         assert_eq!(
             steps[1],
-            Step::Unclear(Unclear::SeveralPeople(vec![robin.id]))
+            Step::Unclear(Unclear::SeveralPeople(vec![robin.id.into()]))
         );
     }
 }
@@ -324,7 +326,10 @@ async fn an_account_that_is_somebody_elses_is_not_taken_over() {
             &Ways::default(),
         )
         .await;
-        assert_eq!(steps[0], Step::Unclear(Unclear::SomebodyElses(kim.id)));
+        assert_eq!(
+            steps[0],
+            Step::Unclear(Unclear::SomebodyElses(kim.id.into()))
+        );
         assert!(matches!(
             steps[1],
             Step::Change {
@@ -360,7 +365,8 @@ async fn nobody_is_closed_by_an_address() {
     let gone = left(&robin);
     assert_eq!(job(&app, &peer, &gone).await, Ok(Step::Nothing));
     // Not with a step that somebody put together either.
-    let Step::Change { account, .. } = app.look_up(&peer, &robin, NOW).await.unwrap() else {
+    let Step::Change { account, .. } = app.look_up(&peer, &robin, &nobody(), NOW).await.unwrap()
+    else {
         panic!("it has no id of ours yet")
     };
     let step = Step::Close {
@@ -479,7 +485,7 @@ async fn an_answer_about_somebody_else_is_not_taken() {
         )
     });
     assert_eq!(
-        usual().look_up(&other, &robin, NOW).await,
+        usual().look_up(&other, &robin, &nobody(), NOW).await,
         Err(Fault::NotScim)
     );
     let mut theirs = has(ROBIN, "Robin Vega");
@@ -670,39 +676,157 @@ async fn a_print_is_of_everything_that_a_preview_was_worked_out_from() {
     assert_ne!(usual(&people).await, first);
 }
 
+/// Which part of a name is which is never guessed, not even for an app that cannot do without both.
 #[tokio::test]
-async fn names_that_somebody_took_apart_are_told_as_they_are() {
-    let tell = async |name: &str, given: Option<&str>, family: Option<&str>| {
-        let peer = StandIn::new(STRICT);
-        let mut person = has(ROBIN, name);
+async fn a_name_is_never_taken_apart() {
+    let named = |given: Option<&str>, family: Option<&str>| {
+        let mut person = has(ROBIN, "Kim de la Cruz");
         if let Should::Have(profile) = &mut person.should {
             profile.given_name = given.map(str::to_owned);
             profile.family_name = family.map(str::to_owned);
         }
-        let app = app(&peer, &Ways::default(), Closing::Deactivate);
-        job(&app, &peer, &person).await.unwrap();
-        let again = app.look_up(&peer, &person, NOW).await.unwrap();
-        assert!(matches!(again, Step::Matched { .. }), "{again:?}");
-        let name = peer.all().await[0]["name"].clone();
-        (name["givenName"].clone(), name["familyName"].clone())
+        person
     };
-    let two = |given: &str, family: &str| (json!(given), json!(family));
-    let kim = "Kim de la Cruz";
-    assert_eq!(
-        tell(kim, Some("Kim"), Some("de la Cruz")).await,
-        two("Kim", "de la Cruz")
+    let (kim, cruz) = (Some("Kim"), Some("de la Cruz"));
+    for (given, family) in [
+        (kim, cruz),
+        (None, None),
+        (None, cruz),
+        (kim, None),
+        (Some(" "), cruz),
+    ] {
+        let person = named(given, family);
+        let given = given.filter(|given| *given != " ");
+        for needs_full_name in [false, true] {
+            let peer = StandIn::new(STRICT);
+            let token = Token::new(TOKEN).unwrap();
+            let (at, ways) = (peer.address(), Ways::default());
+            let app = App::new(&at, token, ways, Closing::Deactivate, needs_full_name).unwrap();
+            let people = std::slice::from_ref(&person);
+            let shown = preview(&app, &peer, people).await.steps[0].1.clone();
+            let step = app.look_up(&peer, &person, &nobody(), NOW).await.unwrap();
+            assert_eq!(shown, step);
+            let lacks_one = given.is_none() || family.is_none();
+            if needs_full_name && lacks_one {
+                assert_eq!(step, Step::Unclear(Unclear::NoFullName));
+                let taken = take(&app, &peer, &person, &step).await;
+                assert_eq!((taken, peer.writes()), (Err(Fault::Unclear), 0));
+                // Whoever has one already keeps the names that stand in it, and the rest is told.
+                peer.put_there(account(ROBIN, "Robin Vega")).await;
+                let change = app.look_up(&peer, &person, &nobody(), NOW).await.unwrap();
+                let names = [Field::GivenName, Field::FamilyName];
+                let told = [given, family]
+                    .into_iter()
+                    .zip(names)
+                    .filter(|(own, _)| own.is_some());
+                let told: Vec<_> = told.map(|(_, field)| field).collect();
+                let mut fields = fields(&change);
+                fields.retain(|field| names.contains(field));
+                assert_eq!(fields, told);
+                continue;
+            }
+            assert!(take(&app, &peer, &person, &step).await.is_ok());
+            let again = app.look_up(&peer, &person, &nobody(), NOW).await.unwrap();
+            assert!(matches!(again, Step::Matched { .. }), "{again:?}");
+            let name = &peer.all().await[0]["name"];
+            assert_eq!(name["formatted"], "Kim de la Cruz");
+            assert_eq!(
+                (name["givenName"].as_str(), name["familyName"].as_str()),
+                (given, family)
+            );
+        }
+    }
+}
+
+fn fields(step: &Step) -> Vec<Field> {
+    let Step::Change { differences, .. } = step else {
+        panic!("{step:?}")
+    };
+    differences.iter().map(|one| one.field).collect()
+}
+
+/// Whoever is looked up alone is held against everybody here, by all accounts that were found and not only by
+/// one of them, and so is a preview: also against those who do not have the app, and who are only invited.
+#[tokio::test]
+async fn both_ways_of_looking_name_whoever_has_as_much_to_do_with_an_account() {
+    let robin = has(ROBIN, "Robin Vega");
+    let ours = with(
+        account("old@example.com", "Robin Vega"),
+        json!({ "externalId": id(&robin) }),
     );
-    assert_eq!(tell(kim, None, None).await, two("Kim de la", "Cruz"));
-    assert_eq!(tell("Kim", None, None).await, two("Kim", "Kim"));
-    // Half of it is not completed by a guess.
-    assert_eq!(
-        tell(kim, None, Some("de la Cruz")).await,
-        (Value::Null, json!("de la Cruz"))
+    let emails = json!([{ "value": ROBIN, "primary": true }, { "value": KIM }]);
+    let another = with(
+        account(ROBIN, "Robin Vega"),
+        json!({ "externalId": "other-system-7", "emails": emails }),
     );
-    assert_eq!(
-        tell(kim, Some("Kim"), None).await,
-        (json!("Kim"), Value::Null)
-    );
+    let invited = Who::Invited(InvitationId::new());
+    let kim = has(KIM, "Kim Roy");
+    let kims = |who: Who, address: Option<&str>, account: Option<&str>| Somebody {
+        who,
+        address: address.map(str::to_owned),
+        account: account.map(str::to_owned),
+        ..somebody(&kim)
+    };
+    let member = Who::from(kim.id);
+    for has_ours in [false, true] {
+        let peer = StandIn::new(STRICT);
+        let app = app(&peer, &Ways::default(), Closing::Deactivate);
+        if has_ours {
+            peer.put_there(ours.clone()).await;
+        }
+        let at = peer.put_there(another.clone()).await;
+        let several = |who| Some(Step::Unclear(Unclear::SeveralPeople(vec![who])));
+        for (other, expected) in [
+            // It has an address of theirs too.
+            (kims(member, Some(KIM), None), several(member)),
+            (
+                kims(invited, Some("KIM@example.com"), None),
+                several(invited),
+            ),
+            // It was known as theirs, whether they work here or have left.
+            (
+                kims(member, Some("k@example.com"), Some(&at)),
+                several(member),
+            ),
+            (kims(member, None, Some(&at)), several(member)),
+            // They have nothing to do with it.
+            (kims(member, Some("k@example.com"), None), None),
+            (kims(member, None, None), None),
+        ] {
+            let case = format!("{has_ours} {other:?}");
+            let everybody = everybody(vec![somebody(&robin), other]);
+            let mut listing = Listing::new();
+            app.read_on(&peer, &mut listing, NOW).await.unwrap();
+            let people = std::slice::from_ref(&robin);
+            let shown = app.preview(people, &everybody, &listing).unwrap();
+            let alone = app.look_up(&peer, &robin, &everybody, NOW).await.unwrap();
+            assert_eq!(shown.steps[0].1, alone, "{case}");
+            if let Some(expected) = expected {
+                assert_eq!(alone, expected, "{case}");
+                // The print is of whom it names.
+                let without = app.preview(people, &nobody(), &listing).unwrap();
+                assert_ne!(shown.print, without.print, "{case}");
+            } else {
+                let is_as_alone = match &alone {
+                    Step::Unclear(Unclear::SeveralAccounts(ids)) => has_ours && ids.len() == 2,
+                    Step::Unclear(Unclear::AnotherId(_)) => !has_ours,
+                    _ => false,
+                };
+                assert!(is_as_alone, "{case} {alone:?}");
+            }
+        }
+
+        // The other one has our id for Kim, who has no address here that is in it.
+        let kims_own = json!({ "externalId": id(&kim) });
+        peer.alter(&at, kims_own).await;
+        let everybody = everybody(vec![kims(member, None, None)]);
+        let mut listing = Listing::new();
+        app.read_on(&peer, &mut listing, NOW).await.unwrap();
+        let shown = app.preview(std::slice::from_ref(&robin), &everybody, &listing);
+        let alone = app.look_up(&peer, &robin, &everybody, NOW).await.unwrap();
+        assert_eq!(alone, Step::Unclear(Unclear::SomebodyElses(member)));
+        assert_eq!(shown.unwrap().steps[0].1, alone);
+    }
 }
 
 #[tokio::test]
@@ -789,7 +913,10 @@ async fn an_account_that_went_to_somebody_else_is_not_closed_for_who_had_it() {
     assert!(job(&app, &peer, &kim).await.unwrap().waits_for_a_person());
     let kims = peer.all().await;
     assert_eq!(kims[0]["active"], true);
-    let again = app.look_up(&peer, &left(&robin), NOW).await.unwrap();
+    let again = app
+        .look_up(&peer, &left(&robin), &nobody(), NOW)
+        .await
+        .unwrap();
     assert!(matches!(again, Step::Unclear(Unclear::AnotherId(_))));
     let taken = take(&app, &peer, &left(&robin), &again).await;
     assert_eq!(taken, Err(Fault::Unclear));
@@ -829,15 +956,15 @@ async fn one_account_is_not_two_peoples() {
     let people = [has(ROBIN, "Robin Vega"), has(KIM, "Kim Roy")];
     let steps = preview(&app, &peer, &people).await.steps;
     for ((person, other), (_, step)) in people.iter().zip(people.iter().rev()).zip(steps) {
-        let both = Step::Unclear(Unclear::SeveralPeople(vec![other.id]));
+        let both = Step::Unclear(Unclear::SeveralPeople(vec![other.id.into()]));
         assert_eq!(step, both);
         assert_eq!(take(&app, &peer, person, &step).await, Err(Fault::Unclear));
         // Alone, it takes whoever has one of the addresses that lead to it.
-        let alone = app.look_up(&peer, person, NOW).await.unwrap();
+        let alone = app.look_up(&peer, person, &nobody(), NOW).await.unwrap();
         let addresses = alone.account().unwrap().leads_from();
         assert_eq!(addresses.into_iter().collect::<Vec<_>>(), [KIM, ROBIN]);
-        assert_eq!(app.beside(person, &alone, &people), both);
-        assert_eq!(app.beside(person, &alone, &[]), alone);
+        assert_eq!(app.beside(person, &alone, &here(&people)), both);
+        assert_eq!(app.beside(person, &alone, &here(&[])), alone);
     }
     assert_eq!(peer.writes(), 0);
 }
@@ -850,23 +977,26 @@ async fn a_step_for_one_alone_is_held_against_the_others() {
     let robin = has(ROBIN, "Robin Vega");
     let same = has("ROBIN@example.com", "Robin Roy");
     let kim = has(KIM, "Kim Roy");
-    let make = app.look_up(&peer, &robin, NOW).await.unwrap();
-    let several = Step::Unclear(Unclear::SeveralPeople(vec![same.id]));
+    let make = app.look_up(&peer, &robin, &nobody(), NOW).await.unwrap();
+    let several = Step::Unclear(Unclear::SeveralPeople(vec![same.id.into()]));
     assert_eq!(
-        app.beside(&robin, &make, std::slice::from_ref(&same)),
+        app.beside(&robin, &make, &here(std::slice::from_ref(&same))),
         several
     );
     assert_eq!(
-        app.beside(&robin, &make, &[kim.clone(), robin.clone()]),
+        app.beside(&robin, &make, &here(&[kim.clone(), robin.clone()])),
         make
     );
     let there = peer.put_there(account(ROBIN, "Robin Vega")).await;
-    let change = app.look_up(&peer, &robin, NOW).await.unwrap();
+    let change = app.look_up(&peer, &robin, &nobody(), NOW).await.unwrap();
     let mut owner = kim.clone();
     owner.account = Some(there.try_into().unwrap());
-    let theirs = Step::Unclear(Unclear::SomebodyElses(kim.id));
-    assert_eq!(app.beside(&robin, &change, &[owner]), theirs);
-    assert_eq!(app.beside(&robin, &Step::Nothing, &[same]), Step::Nothing);
+    let theirs = Step::Unclear(Unclear::SomebodyElses(kim.id.into()));
+    assert_eq!(app.beside(&robin, &change, &here(&[owner])), theirs);
+    assert_eq!(
+        app.beside(&robin, &Step::Nothing, &here(&[same])),
+        Step::Nothing
+    );
 }
 
 /// Every address answers 404: the app moved, or its SCIM was turned off.
@@ -880,7 +1010,7 @@ async fn an_app_that_is_not_there_has_closed_nothing() {
     let mut robin = left(&has(ROBIN, "Robin Vega"));
     robin.account = Some("a".to_owned().try_into().unwrap());
     let gone = says(|_, _| plain(404, &json!("not found")));
-    assert!(app.look_up(&gone, &robin, NOW).await.is_err());
+    assert!(app.look_up(&gone, &robin, &nobody(), NOW).await.is_err());
 }
 
 /// The app counts one and shows none that reads.
@@ -891,7 +1021,7 @@ async fn one_that_does_not_read_is_not_none() {
         Method::Post => plain(201, &json!({ "id": "second", "externalId": id(&robin) })),
         _ => list(1, &[]),
     });
-    assert!(usual().look_up(&hides, &left(&robin), NOW).await != Ok(Step::Nothing));
+    assert!(usual().look_up(&hides, &left(&robin), &nobody(), NOW).await != Ok(Step::Nothing));
     assert!(job(&usual(), &hides, &robin).await.is_err());
 }
 

@@ -410,7 +410,6 @@ const HELD: &[(&str, Held)] = &[
         Not("someone who joins by a link that works, and the machine itself"),
     ),
     ("mail::mail_server_of", Not("the program itself")),
-    ("provisioning::connection_of", Not("the program itself")),
     ("people::create_organization", Not("the machine itself")),
     ("people::vouch", Not("the machine itself")),
     ("people::record_of", Not("the machine itself")),

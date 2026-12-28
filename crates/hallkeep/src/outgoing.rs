@@ -986,7 +986,7 @@ mod tests {
     /// The first request to an app at this address, with the token `sesame-opens`.
     async fn first(address: &str) -> hallkeep_scim::Request {
         let token = Token::new("sesame-opens").unwrap();
-        let app = App::new(address, token, Ways::default(), Closing::Deactivate).unwrap();
+        let app = App::new(address, token, Ways::default(), Closing::Deactivate, false).unwrap();
         let keeps = Keeps(Mutex::new(None));
         let now = OffsetDateTime::now_utc();
         app.read_on(&keeps, &mut Listing::new(), now)

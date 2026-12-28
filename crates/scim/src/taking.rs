@@ -6,11 +6,12 @@
 
 use std::collections::BTreeMap;
 
+use hallkeep_core::provisioning::{Everybody, compared};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value, json};
 use time::OffsetDateTime;
 
-use crate::matching::Whose;
+use crate::matching::{Other, Whose};
 use crate::reading::{self, Asked, Read, field, key};
 use crate::{
     AccountId, App, AppAccount, By, Changes, Closing, Difference, ExternalIds, Fault, Field,
@@ -103,9 +104,9 @@ impl App {
     /// person allows it, and nothing here calls it by itself. `seen` is the account as they saw it. When
     /// anything about it is different by now, it is [`Fault::Different`].
     ///
-    /// `others` are all others who work here, as for [`App::beside`]. When the id in it is ours for one of
-    /// them, or the account is just as much theirs, nothing is sent. Whoever has left is not among them, so
-    /// that their id gives way. Nothing is sent either for a person who has an account with our id already.
+    /// When the id in it is ours for somebody else who works here, or the account is just as much theirs, nothing is
+    /// sent. Whoever has left is not asked about: their id gives way. Nothing is sent either for a person who has an
+    /// account with our id already.
     ///
     /// An app that keeps an id as it was made keeps the other one. There the caller keeps the yes, which is
     /// [`Person::after_a_yes_to`] the account as it was seen, and the account counts as theirs by that.
@@ -114,7 +115,7 @@ impl App {
         sends: &impl Sends,
         person: &Person,
         seen: &AppAccount,
-        others: &[Person],
+        everybody: &Everybody,
         now: OffsetDateTime,
     ) -> Result<AppAccount, Fault> {
         let Should::Have(profile) = &person.should else {
@@ -125,13 +126,16 @@ impl App {
             return Err(Fault::Unclear);
         }
         let asked = Step::Unclear(Unclear::AnotherId(seen.clone()));
-        if self.beside(person, &asked, others) != asked {
+        let account = std::slice::from_ref(seen);
+        let mut others = matching::others(everybody, std::slice::from_ref(person), account);
+        others.retain(Other::is_here);
+        if self.step_among(person, &others, account) != asked {
             return Err(Fault::Different);
         }
         if self.ways().external_ids == ExternalIds::KeptAsMade {
             return self.take_as_it_is(sends, person, seen, now).await;
         }
-        match self.look_up(sends, person, now).await? {
+        match self.look_up_alone(sends, person, now).await? {
             Step::Unclear(Unclear::AnotherId(there)) if there == *seen => {}
             // Done before, when nobody was there any more to hear of it.
             Step::Matched { account, by, .. } | Step::Change { account, by, .. }
@@ -166,7 +170,7 @@ impl App {
         now: OffsetDateTime,
     ) -> Result<AppAccount, Fault> {
         let person = &person.after_a_yes_to(seen);
-        let step = self.look_up(sends, person, now).await?;
+        let step = self.look_up_alone(sends, person, now).await?;
         let there = step.account().ok_or(Fault::Different)?;
         // Done before, when nobody was there any more to hear of it.
         let is_done = matches!(step, Step::Matched { .. })
@@ -189,7 +193,7 @@ impl App {
         if person.should != Should::Have(profile.clone()) {
             return Err(Fault::Different);
         }
-        match self.look_up(sends, person, now).await? {
+        match self.look_up_alone(sends, person, now).await? {
             Step::Make(_) => {}
             // Made before, when nobody was there any more to hear of it.
             Step::Matched { account, by, .. } | Step::Change { account, by, .. }
@@ -220,7 +224,7 @@ impl App {
         }
         // When this gets no answer either, the next try begins by looking.
         let or_first = |why| fault.unwrap_or(why);
-        let step = self.look_up(sends, &named, now).await;
+        let step = self.look_up_alone(sends, &named, now).await;
         match step.map_err(or_first)? {
             Step::Matched { account, by, .. } | Step::Change { account, by, .. }
                 if self.is_made(&named, &account, by, is_new) =>
@@ -444,7 +448,7 @@ impl App {
 
     fn new_account(&self, person: &Person, profile: &Profile) -> Value {
         let mut name = Map::from_iter([("formatted".to_owned(), json!(profile.name))]);
-        let (given, family) = profile.in_two(self.ways().names);
+        let (given, family) = profile.in_two();
         for (part, own) in [("givenName", given), ("familyName", family)] {
             if let Some(own) = own.filter(|own| !own.is_empty()) {
                 name.insert(part.to_owned(), json!(own));
@@ -510,7 +514,7 @@ fn emails(raw: &Map<String, Value>, address: &str) -> Value {
         let says_address = reading::address(&Value::Object(entry.clone())).is_some();
         set(&mut entry, &["primary"], Value::Bool(false));
         let value = field(&entry, "value").and_then(Value::as_str);
-        if value.and_then(matching::compared) == matching::compared(address) {
+        if value.and_then(compared) == compared(address) {
             own = Some(entry);
         } else {
             if says_address && says_main && main.is_none() {

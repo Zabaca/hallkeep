@@ -32,14 +32,14 @@ async fn a_step_that_was_taken_before_is_taken_as_done() {
     let peer = StandIn::new(STRICT);
     let app = app(&peer, &Ways::default(), Closing::Deactivate);
     let robin = has(ROBIN, "Robin Vega");
-    let make = app.look_up(&peer, &robin, NOW).await.unwrap();
+    let make = app.look_up(&peer, &robin, &nobody(), NOW).await.unwrap();
     let first = take(&app, &peer, &robin, &make).await.unwrap();
     assert_eq!(take(&app, &peer, &robin, &make).await.unwrap(), first);
     let roy = Person {
         should: has(ROBIN, "Robin Roy").should,
         ..robin
     };
-    let change = app.look_up(&peer, &roy, NOW).await.unwrap();
+    let change = app.look_up(&peer, &roy, &nobody(), NOW).await.unwrap();
     let first = take(&app, &peer, &roy, &change).await.unwrap();
     assert_eq!(first.as_ref().unwrap().name.as_deref(), Some("Robin Roy"));
     assert_eq!(take(&app, &peer, &roy, &change).await.unwrap(), first);
@@ -61,12 +61,12 @@ async fn a_match_that_lost_our_id_is_no_match_any_more() {
     let a1 = peer
         .put_there(with(account(ROBIN, "Robin Vega"), ours(&robin)))
         .await;
-    let step = app.look_up(&peer, &robin, NOW).await.unwrap();
+    let step = app.look_up(&peer, &robin, &nobody(), NOW).await.unwrap();
     assert!(matches!(step, Step::Matched { .. }) && !step.waits_for_a_person());
     peer.alter(&a1, json!({ "externalId": null })).await;
     let taken = take(&app, &peer, &robin, &step).await;
     assert_eq!(taken, Err(Fault::Different));
-    let step = app.look_up(&peer, &robin, NOW).await.unwrap();
+    let step = app.look_up(&peer, &robin, &nobody(), NOW).await.unwrap();
     assert!(matches!(step, Step::Matched { .. }) && step.waits_for_a_person());
 }
 
@@ -86,7 +86,7 @@ async fn a_known_account_with_our_id_needs_no_list_unless_somebody_leaves() {
         .await;
     let robin = keeps(&robin, &a1);
     let asked = async |person: &Person| {
-        app.look_up(&peer, person, NOW).await.unwrap();
+        app.look_up(&peer, person, &nobody(), NOW).await.unwrap();
         let asked = peer.asked();
         let lists = asked.iter().filter(|one| one.contains("startIndex"));
         (lists.count(), asked.len())
@@ -110,22 +110,25 @@ async fn a_known_account_that_is_nowhere_is_gone_once_it_was_asked_for() {
     let mut listing = Listing::new();
     app.read_on(&peer, &mut listing, NOW).await.unwrap();
     assert!(listing.is_whole());
-    let unasked = app.preview(&people, &listing).unwrap();
+    let unasked = app.preview(&people, &nobody(), &listing).unwrap();
     for (_, step) in &unasked.steps {
         assert_eq!(step, &Step::Unclear(Unclear::LeftOut));
     }
     app.ask_for(&peer, &people, &mut listing, NOW)
         .await
         .unwrap();
-    let asked = app.preview(&people, &listing).unwrap();
+    let asked = app.preview(&people, &nobody(), &listing).unwrap();
     assert!(matches!(asked.steps[0].1, Step::Make(_)));
     assert_eq!(asked.steps[1].1, Step::Nothing);
     assert_eq!((asked.unread, asked.left_out.len()), (0, 0));
     assert!(matches!(
-        app.look_up(&peer, &people[0], NOW).await,
+        app.look_up(&peer, &people[0], &nobody(), NOW).await,
         Ok(Step::Make(_))
     ));
-    assert_eq!(app.look_up(&peer, &people[1], NOW).await, Ok(Step::Nothing));
+    assert_eq!(
+        app.look_up(&peer, &people[1], &nobody(), NOW).await,
+        Ok(Step::Nothing)
+    );
 }
 
 /// The way to an app on which every change goes wrong once it is there, or before.
@@ -208,7 +211,7 @@ async fn how_an_account_is_afterwards_is_read() {
         } else {
             robin.clone()
         };
-        let step = app.look_up(&peer, &person, NOW).await.unwrap();
+        let step = app.look_up(&peer, &person, &nobody(), NOW).await.unwrap();
         let fails = Fails {
             peer: &peer,
             gets_there,
@@ -274,7 +277,7 @@ async fn addresses_are_kept_however_an_app_writes_them() {
         let there = with(there, json!({ "emails": emails, "userName": null }));
         peer.put_there(there).await;
         let app = app(&peer, &Ways::default(), Closing::Deactivate);
-        let step = app.look_up(&peer, &robin, NOW).await.unwrap();
+        let step = app.look_up(&peer, &robin, &nobody(), NOW).await.unwrap();
         let Step::Change { differences, .. } = &step else {
             panic!("{step:?}")
         };
@@ -314,7 +317,7 @@ async fn an_account_without_an_id_is_counted_whatever_the_app_counts() {
     let mut listing = Listing::new();
     app.read_on(&Page, &mut listing, NOW).await.unwrap();
     assert!(!listing.is_whole());
-    assert!(app.preview(&[], &listing).unwrap().unread > 0);
+    assert!(app.preview(&[], &nobody(), &listing).unwrap().unread > 0);
 }
 
 /// Some apps put the name that they are sent in the place of the whole one, so it is sent whole, and only
@@ -348,7 +351,7 @@ async fn a_name_is_sent_only_when_it_changes() {
     let name = json!({ "formatted": "Robin Vega", "givenName": "Robin", "familyName": "Vega", "middleName": "J" });
     peer.put_there(with(there, json!({ "name": name }))).await;
     job(&app, &sees, &robin).await.unwrap();
-    robin.should = has(ROBIN, "Robin Roy").should;
+    robin.should = named(has(ROBIN, "Robin Roy"), "Robin", "Roy").should;
     job(&app, &sees, &robin).await.unwrap();
     let sent = sees.1.into_inner().unwrap();
     assert_eq!(sent[0].get("name"), None);
@@ -401,7 +404,7 @@ async fn a_put_gives_back_letter_by_letter_what_it_does_not_change() {
     let step = job(&app, &sends, &robin).await.unwrap();
     assert!(matches!(step, Step::Change { .. }), "{step:?}");
     let roy = Person {
-        should: has(ROBIN, "Robin Roy").should,
+        should: named(has(ROBIN, "Robin Roy"), "Robin", "Roy").should,
         ..robin
     };
     job(&app, &sends, &roy).await.unwrap();
