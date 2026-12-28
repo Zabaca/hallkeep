@@ -319,3 +319,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Whoever was ended in a company can sign up as somebody new to an app of that company that anybody may sign up to, and only the customers' log says so | The report on leaving (34) names such apps: an app that goes by the address gives them their old account | PR 195 |
 | Adding an app with SAML by clicking: an address's `number` is not shown, and no test is red without the look for a key before one is made, "Look at the addresses", the words on two keys or a closed one, "Left empty, it is" | With 32g-1 | PR 196 |
 | Moving from authentik: `not_read_of` names those who would come by now and those who were added and stay behind; no test is red without the second kind (`stay` in `moving/bring.rs`) | One test | PR 180 |
+| Many who sign up at once from one network: the page says "in a minute", `Retry-After` says 1 second | One and the same time | PR 195 |
