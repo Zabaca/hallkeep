@@ -231,3 +231,7 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | An app of an ended organization still shows a stranger "Sign in to open Wiki", as an app does that is off; R53 reads as if nothing told | Words of R53 | PR 178 |
 | After an organization is removed, `asked_access` keeps the app's title and the person's words until they expire, and `removed_apps` the app's id | Remove them with it, or say in the ADR that they stay, and until when | PR 178 |
 | The end of an organization: no test notices when a second wall goes behind one that is tested (the 30 days in `removal_reads` and `removal_removes`, `is_to_be_removed` in `keep_audit_log` and `refuse_unless_removed`, the 30 days in `bring_back` itself) | One test that deletes in the scope `removal` directly, on an organization that ended 2 days ago, holds the first three | PR 178 |
+| `people --move`, broken off for good, counts this run alone: "0 people were brought by then, of 5, and stay" after an earlier run brought 3 | Say how many of the list are here | PR 180 |
+| `people --move`: somebody who is ended here while the command runs is still counted as brought | Rare; the console shows who is here | PR 180 |
+| When the only app with a kind of id is taken out in authentik after the yes, everybody is left out for "an id" | By reading; safe, but puzzling. Say that an app is gone | PR 180 |
+| The yes to a move holds authentik's address and not which database was read for the passwords | By reading. Only whoever runs the command gives it | PR 180 |
