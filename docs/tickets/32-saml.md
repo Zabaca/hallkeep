@@ -438,3 +438,29 @@ Built 2026-12-28, on 32e-2.
 **Not checked:** the metadata of a real service at its address (32h). The printed commands in PowerShell itself; a Unix shell reads them in a test. The mutants of the new files.
 
 **Left:** for 32e-4 what the table says. A person's id at an app is in no file; it is said for one person at a time.
+
+## Result of 32h
+
+Built 2026-12-28. Nothing in the program was changed: none of the three programs found a wrong answer of ours.
+
+- **`scripts/test-saml-apps`** starts a Hallkeep from the image and one whole program of others beside it, both over https by an authority of that run. Each is added by the very command that `hallkeep saml read` prints for the metadata at the app's address, and gets ours from our address. Then real browsers go through it: from the app, from my apps, somebody who was not chosen, a new certificate with both in between, one that the app was not told of (it has to let nobody in, or its signature check would be worth nothing), and the app turned off and on.
+- **SimpleSAMLphp 2.5.6 and mod_auth_mellon 0.19.1** run at the end of `scripts/test-saml`: about a minute for both, and all of it 4 min 26 s on a busy Mac with the image there already. mellon signs its requests, which are checked, and has two apps under one id, each with people of its own.
+- **GitLab CE 19.7.0** runs once a week (`.github/workflows/gitlab.yml`, and by the sweep when the timer did not come), in some ten minutes. The name id is the permanent id; address and name arrive; `external_groups` reads our groups in the free edition; somebody with an account from before gets it, but only where GitLab is told to join by address.
+- **GitHub Enterprise** by its two pages: `saml::github_is_told_what_its_pages_ask_for`, with our template's own connection.
+- All images and the release of SimpleSAMLphp are fixed by digest. mod_auth_mellon and Apache come from Debian's packages of the day.
+
+**Found, all theirs**
+
+- **mod_auth_mellon asks for a new name at each sign-in (`transient`) as long as its metadata says nothing of names,** which is how `mellon_create_metadata` makes it. Nobody gets in then, and Apache says "Unauthorized" and no more. `saml read` warns of just that beforehand, and `hallkeep explain` names it with the remedy: a `NameIDFormat` in the app's metadata. It reads our metadata only at a start or a reload.
+- **SimpleSAMLphp's page says that it asks for `transient` unless told otherwise. It does not:** nothing in its request speaks of names, and it works as it comes. It takes our metadata from a file, which somebody has to fetch anew for a new certificate.
+- **GitLab's page has room for one certificate alone** (`idp_cert_fingerprint`), so everybody is out while the key is changed. `idp_cert_multi`, which the page does not name, takes both. This and the three `omniauth_` settings that new and older accounts need are in `templates/apps/gitlab.json` now.
+
+- **GitLab's joining by address (`omniauth_auto_link_saml_user`) gives an account to whoever has its address next.** Tried with somebody new at the address of somebody who had left here: they came into that account, although it was joined to the other's permanent id, and GitLab wrote theirs over it. Without the setting they are told that there is an account already, and whoever was joined before still gets in. So it is for the move alone, which the guide says now, and accounts of people who left are blocked in GitLab: then it lets nobody in, joining or not. Hallkeep cannot see any of this.
+
+**`Origin: null` with the answer** (left by 32d): none of the three minds. The page stays as it is.
+
+**Not checked:** GitHub itself. Groups at GitLab that need its paid edition. The same id at two apps with SimpleSAMLphp and GitLab. How long the judge takes on GitHub's machines, and whether GitLab fits there.
+
+**Left:** whoever is invited to an address that somebody had before reads "No app here will know you from before". An app that goes by the address does, as GitLab above.
+
+Somebody whom mellon turns away reads no reference to give to an admin, since the status that the app is told carries no message. `StatusMessage` could have it.
