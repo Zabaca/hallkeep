@@ -294,9 +294,9 @@ impl<S: Storage, P: Pages> App<S, P> {
             Ok((wanted, address)) => {
                 let (person, session) = (session.person, session.id);
                 let through = tried.tells.organization.id;
-                let profile = self
-                    .storage
-                    .profile(person, session, app.owner, Some(through));
+                let profile =
+                    self.storage
+                        .profile(person, session, app.owner, app.app.id, Some(through));
                 let profile = profile.await;
                 let profile = profile.map_err(Failed::stored::<S>)?;
                 let claims = wanted.claims_for(&app);

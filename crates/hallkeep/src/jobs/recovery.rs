@@ -40,6 +40,7 @@ async fn write_and_send(
         address: address.unwrap_or_else(|| "nobody@example.com".to_owned()),
         name: "Nobody".to_owned(),
         needs: None,
+        lasts: LINK_LASTS,
     });
     let installation = with.store.installation().await;
     let installation = installation
@@ -106,8 +107,12 @@ fn letter(to: &ToRecover, by_an_admin: bool, link: String, now: OffsetDateTime) 
         }
     };
     let hello = greeting(&to.name);
+    let within = match to.lasts.whole_days() {
+        0 => "for one hour".to_owned(),
+        days => format!("within {days} days"),
+    };
     let text = format!(
-        "{hello}\n\n{asked} Open the link to choose a new way to sign in. It works once, for one hour.{needs}\n\nIf this was not you, do nothing. Nothing has changed, and nobody else has this link. Never pass it on."
+        "{hello}\n\n{asked} Open the link to choose a new way to sign in. It works once, {within}.{needs}\n\nIf this was not you, do nothing. Nothing has changed, and nobody else has this link. Never pass it on."
     );
     Mail {
         to: to.address.clone(),
@@ -115,13 +120,14 @@ fn letter(to: &ToRecover, by_an_admin: bool, link: String, now: OffsetDateTime) 
         text,
         code: None,
         link: Some(("Get back in".to_owned(), link)),
-        good_until: Some(now + LINK_LASTS),
+        good_until: Some(now + to.lasts),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use hallkeep_core::PersonId;
+    use time::Duration;
 
     use super::*;
 
@@ -138,6 +144,7 @@ mod tests {
                 address: "robin@example.com".to_owned(),
                 name: "Robin".to_owned(),
                 needs,
+                lasts: LINK_LASTS,
             };
             let now = OffsetDateTime::UNIX_EPOCH;
             let mail = letter(
@@ -149,6 +156,14 @@ mod tests {
             assert!(mail.text.contains(says), "{}", mail.text);
             assert_eq!(mail.to, "robin@example.com");
             assert_eq!(mail.good_until, Some(now + LINK_LASTS));
+            assert!(mail.text.contains("once, for one hour."));
+            let first = ToRecover {
+                lasts: Duration::days(7),
+                ..to
+            };
+            let mail = letter(&first, true, String::new(), now);
+            assert_eq!(mail.good_until, Some(now + Duration::days(7)));
+            assert!(mail.text.contains("once, within 7 days."), "{}", mail.text);
         }
     }
 
@@ -159,6 +174,7 @@ mod tests {
             address: "robin@example.com".to_owned(),
             name: "Robin".to_owned(),
             needs: Some(RecoveryNeeds::AnInvitation),
+            lasts: LINK_LASTS,
         });
         assert!(mail.link.is_none() && !mail.text.contains("://"));
         assert!(mail.text.contains("An invitation is the way in"));

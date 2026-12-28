@@ -291,7 +291,7 @@ impl Invitations for Store {
             }
             let mut tx = finding.joining(id, new.id).await?;
             let verified_at = used.by_mail.then_some(now);
-            let made = tx.join_as_new_person(&new.name, &used.address, verified_at, now);
+            let made = tx.join_as_new_person(&new.name, &used.address, true, verified_at, now);
             let membership = made.await?;
             tx.set_name_parts(membership, &new.parts).await?;
             let mut tx = tx.as_person(new.id).await?;
@@ -383,7 +383,7 @@ impl Invitations for Store {
                     joining.begin_again(id, &name, &used).await?;
                     id
                 }
-                None => joining.join_as(&name, &used.address).await?,
+                None => joining.join_as(&name, &used.address, true).await?,
             };
             // Also when they give none: what somebody who came back was called before stands beside another
             // name now.
@@ -1271,7 +1271,7 @@ impl Tx<InOrganization> {
     }
 
     /// Someone's place here, and when they left it, if they did.
-    async fn place_of(
+    pub(crate) async fn place_of(
         &mut self,
         person: PersonId,
     ) -> Result<Option<(MembershipId, Option<OffsetDateTime>)>> {
@@ -1446,7 +1446,7 @@ impl Tx<System> {
 
     /// Frees an address for whoever has just shown that it is theirs. Somebody who belongs nowhere any more
     /// loses it: who reads the mail there now need not be who they were. False when it is not free.
-    async fn let_go(self, address: &str, now: OffsetDateTime) -> Result<(Self, bool)> {
+    pub(crate) async fn let_go(self, address: &str, now: OffsetDateTime) -> Result<(Self, bool)> {
         let (tx, holder) = self.holder(address).await?;
         let Holder::Left(person) = holder else {
             return Ok((tx, holder == Holder::Nobody));
@@ -1588,20 +1588,26 @@ impl Tx<AsPerson> {
 }
 
 impl Tx<Joining> {
-    /// Makes the membership of somebody who was never here. That they join with this address says that it is
-    /// theirs, so this is only for what the person does themselves.
-    pub(crate) async fn join_as(&mut self, name: &str, address: &str) -> Result<MembershipId> {
+    /// Makes the membership of somebody who was never here. `said` is that the address is theirs, as whoever
+    /// joins with it says, so it is only for what the person does themselves.
+    pub(crate) async fn join_as(
+        &mut self,
+        name: &str,
+        address: &str,
+        said: bool,
+    ) -> Result<MembershipId> {
         let (organization, person) = self.both();
         let id = MembershipId::new();
         sqlx::query(
             "INSERT INTO memberships (id, organization_id, person_id, name, address, address_said)
-            VALUES ($1, $2, $3, $4, $5, true)",
+            VALUES ($1, $2, $3, $4, $5, $6)",
         )
         .bind(id.as_uuid())
         .bind(organization)
         .bind(person)
         .bind(name)
         .bind(address)
+        .bind(said)
         .execute(self.connection())
         .await?;
         Ok(id)

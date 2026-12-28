@@ -325,6 +325,7 @@ mod tests {
                 given_name: None,
                 family_name: None,
                 address: None,
+                name_there: None,
             },
         };
         assert!(session.is_for(&guarded, NOW));
