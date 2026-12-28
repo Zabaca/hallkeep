@@ -9,11 +9,10 @@ use hallkeep_authentik::{
 use serde_json::{Value, json};
 
 use super::{IDS, many, not_read, some, with};
-use crate::explain::quoted;
 use crate::problem::{Exit, Problem};
 use crate::run::{ALL, Done, Said};
 use crate::server::{Ask, Server};
-use crate::shown::{flag, items, joined, text};
+use crate::shown::{flag, is_plain, items, joined, text};
 
 /// What Hallkeep has. People are named by their addresses in small letters, as they are compared.
 #[derive(Default)]
@@ -323,6 +322,12 @@ fn names(value: &Value, at: &str) -> Vec<String> {
     items(value, at).iter().map(|one| text(one, "")).collect()
 }
 
+/// A word of a command that is there to be copied. People can write their own address in authentik, so what a shell
+/// could read in another way is not in it: they stand in the line above.
+fn plain_or(word: &str, instead: &str) -> String {
+    if is_plain(word) { word } else { instead }.to_owned()
+}
+
 fn words(answer: &Value) -> String {
     let apps = items(answer, "/apps");
     let mut said = vec![format!(
@@ -336,7 +341,7 @@ fn words(answer: &Value) -> String {
         said.push(format!(
             "Disabled there, and still a member here:\n  {}\n    If they left: hallkeep person end {}",
             some(&disabled),
-            quoted(first)
+            plain_or(first, "ADDRESS")
         ));
     }
     let (here, missing): (Vec<_>, Vec<_>) = apps.iter().partition(|app| flag(app, "/is_here"));
@@ -376,7 +381,7 @@ fn words(answer: &Value) -> String {
                 "members"
             },
             some(&not_yet),
-            quoted(first)
+            plain_or(first, "ADDRESS")
         ));
     }
     let not_known = not_compared(answer);
@@ -439,7 +444,7 @@ fn app(app: &Value) -> String {
     if !only_here.is_empty() {
         said.push_str(&format!(
             "\n    By which access they can: hallkeep access who {} --opens true",
-            quoted(&name)
+            plain_or(&name, "NAME")
         ));
     }
     let only_there = names(app, "/only_there");
@@ -447,8 +452,8 @@ fn app(app: &Value) -> String {
         said.push_str(&format!(
             "\n  There, and not here: {}\n    Why not: hallkeep explain --person {} --app {}",
             some(&only_there),
-            quoted(first),
-            quoted(&name)
+            plain_or(first, "ADDRESS"),
+            plain_or(&name, "NAME")
         ));
     }
     let not_yet = names(app, "/not_members_yet");
@@ -456,7 +461,7 @@ fn app(app: &Value) -> String {
         said.push_str(&format!(
             "\n  There, and not a member here yet: {}\n    hallkeep person invite {}",
             some(&not_yet),
-            quoted(first)
+            plain_or(first, "ADDRESS")
         ));
     }
     for not_known in not_compared(app) {
@@ -479,16 +484,16 @@ fn group(group: &Value) -> String {
         said.push_str(&format!(
             "\n    In it here, and not there: {}\n      hallkeep group remove-member {} --person {}",
             some(&only_here),
-            quoted(&name),
-            quoted(first)
+            plain_or(&name, "NAME"),
+            plain_or(first, "ADDRESS")
         ));
     }
     if let Some(first) = only_there.first() {
         said.push_str(&format!(
             "\n    In it there, and not here: {}\n      hallkeep group add-member {} --person {}",
             some(&only_there),
-            quoted(&name),
-            quoted(first)
+            plain_or(&name, "NAME"),
+            plain_or(first, "ADDRESS")
         ));
     }
     said

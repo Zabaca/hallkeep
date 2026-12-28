@@ -274,6 +274,25 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
         Ok(&[|they| they.opens(&format!("/approvals/northwind/{}/sign-in", Uuid::now_v7()))]),
     ),
     (
+        "signin \"/moves/{organization}/{move}\"",
+        Ok(&[
+            |they| they.opens(&format!("/moves/northwind/{}", Uuid::now_v7())),
+            |they| {
+                let path = format!("/moves/northwind/{}", Uuid::now_v7());
+                let body = format!("form={}&seen=x", they.form);
+                they.sends(&path, "application/x-www-form-urlencoded", body)
+            },
+        ]),
+    ),
+    (
+        "signin \"/moves/{organization}/{move}/sign-in\"",
+        Ok(&[|they| they.opens(&format!("/moves/northwind/{}/sign-in", Uuid::now_v7()))]),
+    ),
+    (
+        "signin \"/moves/{organization}/{move}/{names}\"",
+        Ok(&[|they| they.opens(&format!("/moves/northwind/{}/people", Uuid::now_v7()))]),
+    ),
+    (
         "signin \"/no-access\"",
         Ok(&[|they| they.opens(&format!("/no-access?request={}", Uuid::now_v7()))]),
     ),

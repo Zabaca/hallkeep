@@ -38,12 +38,13 @@ pub fn routes<S: Storage, A: Approves>(approver: A) -> Router<App<S>> {
         .layer(Extension(approver))
 }
 
+const AT: &str = "/approvals";
 /// How many of one organization are listed. No more than these wait at once.
 const MOST: u16 = 100;
 
 impl<S: Storage> App<S> {
     /// Sends someone to sign in, and from there back to one of these pages.
-    async fn sign_in_first(&self, here: &Here, back: &str) -> Result<Response, Problem> {
+    pub async fn sign_in_first(&self, here: &Here, back: &str) -> Result<Response, Problem> {
         let id = self.comes_back(here, back, "{}".to_owned()).await?;
         Ok(Redirect::to(&here.link(&onward("/sign-in", id, None))).into_response())
     }
@@ -70,12 +71,11 @@ impl<S: Storage> App<S> {
     }
 }
 
-/// The path of the page of one. None for what is no address of one, whoever wrote it.
-fn path_of((organization, approval): &(String, String)) -> Option<String> {
+/// The path of the page of one, under `at`. None for what is no address of one, whoever wrote it.
+pub fn path_of(at: &str, (organization, approval): &(String, String)) -> Option<String> {
     let plain = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-';
     let whole = |part: &str| (1..=63).contains(&part.len()) && part.bytes().all(plain);
-    (whole(organization) && whole(approval))
-        .then(|| format!("/approvals/{organization}/{approval}"))
+    (whole(organization) && whole(approval)).then(|| format!("{at}/{organization}/{approval}"))
 }
 
 /// For a yes, which takes a sign-in from the last minutes. It leads back to what was asked.
@@ -84,7 +84,7 @@ async fn again<S: Storage>(
     Extension(here): Extension<Here>,
     Part(names): Part<(String, String)>,
 ) -> Result<Response, Problem> {
-    let to = path_of(&names).ok_or(Problem::NotFound)?;
+    let to = path_of(AT, &names).ok_or(Problem::NotFound)?;
     app.sign_in_first(&here, &to).await
 }
 
@@ -186,6 +186,8 @@ struct ApprovalPage {
     trouble: Option<(String, String)>,
     /// The reason that was typed with a no that was not taken, so that it is not typed again.
     typed: String,
+    /// Of one that waits and was refused before: who said no and when, and why in their words.
+    no_before: Option<(String, Option<String>)>,
     now: OffsetDateTime,
 }
 
@@ -307,7 +309,7 @@ fn lower(title: &str) -> String {
 }
 
 /// A time in words. Nobody has to know in which zone the server is.
-fn long(time: Duration) -> String {
+pub fn long(time: Duration) -> String {
     let minutes = time.whole_minutes();
     // To the nearest one, or a day would be 23 hours as soon as it began.
     let hours = if minutes < 60 { 0 } else { (minutes + 30) / 60 };
@@ -321,7 +323,7 @@ fn long(time: Duration) -> String {
     }
 }
 
-fn ago(time: Duration) -> String {
+pub fn ago(time: Duration) -> String {
     if time < Duration::MINUTE {
         "just now".to_owned()
     } else {
@@ -337,23 +339,35 @@ struct Seen {
 }
 
 impl<S: Storage> App<S> {
-    /// None when they have to sign in first. What is not theirs to see is not there.
-    async fn seen(
+    /// Whoever looks, in the organization that is named. None when they have to sign in first. What is not theirs
+    /// to see is not there.
+    pub async fn in_organization(
         &self,
         here: &Here,
-        (organization, approval): &(String, String),
-    ) -> Result<Option<Seen>, Problem> {
+        organization: &str,
+    ) -> Result<Option<(Acting, Mention<OrganizationId>)>, Problem> {
         let Some(session) = here.session(self).await? else {
             return Ok(None);
         };
         let own = self.organizations(&session).await?.into_iter();
         let organization = own
             .into_iter()
-            .find(|own| own.name == *organization || own.id.to_string() == *organization)
+            .find(|own| own.name == organization || own.id.to_string() == organization)
             .ok_or(Problem::NotFound)?;
         let by = self.inside(&session, organization.id).await?;
+        Ok(Some((by.ok_or(Problem::NotFound)?, organization)))
+    }
+
+    async fn seen(
+        &self,
+        here: &Here,
+        (organization, approval): &(String, String),
+    ) -> Result<Option<Seen>, Problem> {
+        let Some((by, organization)) = self.in_organization(here, organization).await? else {
+            return Ok(None);
+        };
         Ok(Some(Seen {
-            by: by.ok_or(Problem::NotFound)?,
+            by,
             organization,
             approval: approval.parse().map_err(|_| Problem::NotFound)?,
         }))
@@ -385,6 +399,23 @@ impl<S: Storage> App<S> {
             notes: vec![not.fix],
         });
         let compared = approver.compared(&seen.by, &approval).await;
+        let no_before = approval.said_no_before.as_deref().map(|no| {
+            let who = match &no.by {
+                Some(by) if is_them(&by.id) => "You",
+                Some(by) => &by.name,
+                None => "Someone",
+            };
+            let more = if no.or_more { " or more" } else { "" };
+            let often = match no.times {
+                1 => String::new(),
+                times => format!(" It was refused {times} times{more} this week."),
+            };
+            let said = format!(
+                "{who} said no to the same request {}.{often}",
+                ago(now - no.at)
+            );
+            (said, no.reason.clone())
+        });
         let path = format!("/approvals/{}/{}", seen.organization.name, seen.approval);
         show(&ApprovalPage {
             frame: Frame::of(here),
@@ -399,17 +430,18 @@ impl<S: Storage> App<S> {
             about_them,
             trouble,
             typed,
+            no_before,
             now,
         })
     }
 }
 
-fn failed(error: Failure) -> Problem {
+pub fn failed(error: Failure) -> Problem {
     Problem::failed(format!("{error:?}"))
 }
 
 /// What is not there is not there for them, and all else is as it always is.
-fn stored_or_missing<S: Storage>(error: S::Error) -> Problem {
+pub fn stored_or_missing<S: Storage>(error: S::Error) -> Problem {
     if S::outage(&error).is_some() {
         return Problem::stored::<S>(error);
     }
@@ -426,7 +458,7 @@ async fn page<S: Storage, A: Approves>(
     Part(names): Part<(String, String)>,
 ) -> Result<Response, Problem> {
     let Some(seen) = app.seen(&here, &names).await? else {
-        let to = path_of(&names).ok_or(Problem::NotFound)?;
+        let to = path_of(AT, &names).ok_or(Problem::NotFound)?;
         return app.sign_in_first(&here, &to).await;
     };
     app.show_approval(&here, &approver, seen, None, String::new())
@@ -515,7 +547,7 @@ mod tests {
     #[test]
     fn someone_comes_back_only_to_a_page_of_ours() {
         let path = |organization: &str, approval: &str| {
-            path_of(&(organization.to_owned(), approval.to_owned()))
+            path_of(AT, &(organization.to_owned(), approval.to_owned()))
         };
         let id = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e";
         assert_eq!(

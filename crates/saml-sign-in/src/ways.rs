@@ -50,7 +50,7 @@ pub fn is_possible(asked: &WantedWay) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::OrganizationId;
+    use hallkeep_core::{OrganizationId, OutsideLogin, OutsideLoginId};
     use hallkeep_saml::Comparison;
 
     use super::*;
@@ -64,7 +64,11 @@ mod tests {
     /// Refusal R48.
     #[test]
     fn only_what_was_proven_meets_what_an_app_asks_for() {
-        let elsewhere = Proven::SignIn(SignedInBy::OutsideLogin(OrganizationId::new()));
+        let elsewhere = Proven::SignIn(SignedInBy::OutsideLogin(OutsideLogin::of(
+            OrganizationId::new(),
+            OutsideLoginId::new(),
+            OrganizationId::new().as_uuid(),
+        )));
         // Whether it meets the protected password, the password, and several factors.
         for (taken, met) in [
             (vec![], [false, false, false]),

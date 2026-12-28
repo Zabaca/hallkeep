@@ -3,6 +3,7 @@ import { useOrganization } from "../api/organization.ts";
 import type { Read } from "../api/read.ts";
 import { Values } from "../kit/Values.tsx";
 import { ready } from "../lib/load.ts";
+import { oneWord } from "./as-text.ts";
 import { words } from "./Connect.words.ts";
 import { GiveBack } from "./GiveBack.tsx";
 import type { OidcApp } from "./oidc.ts";
@@ -29,7 +30,7 @@ export const Connect = ({
   const { settings } = app;
   const exact = (label: string, value: string) => ({ label, value, exact: true });
   const [back] = app.oidc.redirect_addresses;
-  const command = `hallkeep app add ${app.name} --public --redirect '${back ?? "ADDRESS"}'`;
+  const command = `hallkeep app add ${app.name} --public --redirect ${oneWord(back ?? "ADDRESS") ?? "ADDRESS"}`;
   // What the app's template said, when it was added by one on this visit.
   const told = toldOf(app);
   if (told !== undefined) {

@@ -11,8 +11,8 @@ use uuid::Uuid;
 use crate::session::Counted;
 use crate::{
     Acting, AppId, AppSessionId, AppSessionRow, Has, MembershipId, Mention, Method, Named,
-    OrganizationId, Permission, PersonId, ProofRow, Proven, Role, Rules, RulesRow, SecondStep,
-    SessionId, SessionRow, SignedInBy, Storage, Through,
+    OrganizationId, OutsideLogin, OutsideLoginId, Permission, PersonId, ProofRow, Proven, Role,
+    Rules, RulesRow, SecondStep, SessionId, SessionRow, SignedInBy, Storage, Through,
 };
 
 /// Where the decision reads. Only the `store` crate implements this.
@@ -349,11 +349,12 @@ pub fn judge_opening(
     now: OffsetDateTime,
 ) -> Result<BTreeSet<String>, Reason> {
     let organization = member.organization;
+    let any = OutsideLogin::of(organization, OutsideLoginId::new(), Uuid::nil());
     let proofs = [
         Proven::SignIn(SignedInBy::Passkey),
         Proven::SignIn(SignedInBy::Password),
         Proven::SignIn(SignedInBy::EmailCode),
-        Proven::SignIn(SignedInBy::OutsideLogin(organization)),
+        Proven::SignIn(SignedInBy::OutsideLogin(any)),
         Proven::SecondStep(SecondStep::Totp),
     ];
     let session = SessionRow {
@@ -873,12 +874,22 @@ mod tests {
         (1_u128..4).prop_map(organization)
     }
 
+    /// By one of the outside logins of an organization, which can have several.
+    fn outside(of: OrganizationId, login: u128) -> Proven {
+        let id = OutsideLoginId::from_uuid(Uuid::from_u128(login));
+        Proven::SignIn(SignedInBy::OutsideLogin(OutsideLogin::of(
+            of,
+            id,
+            Uuid::nil(),
+        )))
+    }
+
     fn proof() -> impl Strategy<Value = ProofRow> {
         let proven = prop_oneof![
             Just(Proven::SignIn(SignedInBy::Passkey)),
             Just(Proven::SignIn(SignedInBy::Password)),
             Just(Proven::SignIn(SignedInBy::EmailCode)),
-            an_organization().prop_map(|of| Proven::SignIn(SignedInBy::OutsideLogin(of))),
+            (an_organization(), 1_u128..3).prop_map(|(of, login)| outside(of, login)),
             Just(Proven::SecondStep(SecondStep::Totp)),
         ];
         let idle_by = vec(weighted(0.2, 0_i64..200), 3);
@@ -993,8 +1004,8 @@ mod tests {
         ) -> AppSessionRow {
             // Only what counts for its organization is written down.
             let methods = proofs.into_iter().map(|proof| match proof.proven {
-                Proven::SignIn(SignedInBy::OutsideLogin(_)) => {
-                    Proven::SignIn(SignedInBy::OutsideLogin(organization))
+                Proven::SignIn(SignedInBy::OutsideLogin(login)) => {
+                    outside(organization, login.id.as_uuid().as_u128())
                 }
                 other => other,
             }).collect();
@@ -1037,7 +1048,7 @@ mod tests {
         !rules.unread
             && rules.methods.iter().any(|method| match method {
                 Method::Passkey => has(Proven::SignIn(SignedInBy::Passkey)),
-                Method::OutsideLogin => has(Proven::SignIn(SignedInBy::OutsideLogin(organization))),
+                Method::OutsideLogin => (1..3).any(|login| has(outside(organization, login))),
                 Method::Password => stepped && has(Proven::SignIn(SignedInBy::Password)),
                 Method::EmailCode => stepped && has(Proven::SignIn(SignedInBy::EmailCode)),
             })
@@ -1045,7 +1056,10 @@ mod tests {
 
     fn signed_in_for(session: &SessionRow, organization: OrganizationId) -> bool {
         session.proofs.iter().any(|proof| match proof.proven {
-            Proven::SignIn(SignedInBy::OutsideLogin(of)) => of == organization,
+            Proven::SignIn(SignedInBy::OutsideLogin(by)) => {
+                (1..3).any(|login| proof.proven == outside(organization, login))
+                    && by.organization() == organization
+            }
             Proven::SignIn(_) => true,
             Proven::SecondStep(_) => false,
         })
@@ -1199,7 +1213,7 @@ mod tests {
                     Proven::SignIn(SignedInBy::Passkey),
                     Proven::SignIn(SignedInBy::Password),
                     Proven::SignIn(SignedInBy::EmailCode),
-                    Proven::SignIn(SignedInBy::OutsideLogin(of)),
+                    outside(of, 1),
                     Proven::SecondStep(SecondStep::Totp),
                 ] {
                     proofs.push(ProofRow::new(proven, NOW));
@@ -1381,8 +1395,8 @@ mod tests {
             let here = organization(1);
             let mut both = rows;
             for proof in both.session.iter_mut().flat_map(|session| &mut session.proofs) {
-                if let Proven::SignIn(by) = &mut proof.proven {
-                    *by = SignedInBy::OutsideLogin(here);
+                if let Proven::SignIn(_) = proof.proven {
+                    proof.proven = outside(here, 1);
                 }
             }
             let mut only_here = both.clone();
@@ -1662,8 +1676,7 @@ mod tests {
             rows.app.as_mut().unwrap().serves = theirs.filter(|it| known.contains(it)).collect();
         };
         let mut only_a = good();
-        let outside = Proven::SignIn(SignedInBy::OutsideLogin(organization(1)));
-        only_a.session.as_mut().unwrap().proofs[0].proven = outside;
+        only_a.session.as_mut().unwrap().proofs[0].proven = outside(organization(1), 1);
         only_a.memberships.truncate(1);
         let rules = &mut only_a.memberships[0].shown.as_mut().unwrap().rules;
         rules.methods.insert(Method::OutsideLogin);

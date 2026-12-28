@@ -39,11 +39,12 @@ A key for named apps still reads all that its role reads.
 | take an app or a role in it from the people of another organization | their own admins have not asked for it |
 | change where letters are sent from | that server reads the links in them |
 | keep the audit log for a shorter time | what is older is gone for good |
+| remove an app that knows somebody by an id of their own, that somebody came to by SAML, or where Hallkeep knows of an account of somebody's or told it their address | the ids, what was set up for SAML, and what is known of the accounts with any yes to them, are gone for good |
 | take something from more than ten people | it is hard to undo |
 
 The last one counts all agents of the organization together, over a day. Ten people one at a time are ten people. Whoever has again what was taken does not count.
 
-An app that nobody was ever given can be set up without a yes, but for the two that are about an id: what stands behind one at the app was somebody's before.
+An app that nobody was ever given can be set up without a yes, but for the two that are about an id: what stands behind one at the app was somebody's before. One that holds nothing of the kind can be removed again. A yes to removing an app is to what kinds of things go with it: if one person more has an id there by then, it still counts.
 
 Nobody says yes to a recovery of their own, also when nobody else is there to: a yes says that you know them, and nobody can say that of themselves.
 
