@@ -2684,3 +2684,30 @@ async fn first_and_last_names_are_set_and_taken_away_with_the_command() {
     let app = owner.types("app show crm").good();
     assert!(app.contains("could not be looked up"), "{app}");
 }
+
+/// What stands in a command that is there to be copied is one plain word, and what is none stands beside it.
+#[tokio::test]
+async fn a_printed_command_has_only_plain_words_in_it() {
+    let server = Server::start().await;
+    server.set_up().await;
+    let owner = Someone::with(&server.base, &owner_key(&server).await);
+    let role = ["person", "give-role", "robin&sam@example.com", "owner"];
+    let said = owner.types_words(&role).bad(7, "owner_by_address");
+    let command = "\"hallkeep person show ADDRESS\" with robin&sam@example.com for ADDRESS:";
+    assert!(said.contains(command), "{said}");
+
+    let at = |name: &str| owner.home.path().join(name).display().to_string();
+    let export = |name: &str| owner.types_words(&["export", &at(name)]).good();
+    let said = export("all & more.toml");
+    assert!(said.contains("all & more.toml. Planned"), "{said}");
+    assert!(said.contains("\"hallkeep plan FILE\""), "{said}");
+    let staff = at("staff & co.toml");
+    std::fs::write(&staff, "[groups.staff]\ntitle = \"Staff\"\n").unwrap();
+    let plan = owner.types_words(&["plan", &staff, "--json"]).json();
+    owner
+        .types(&format!("apply {}", plan["id"].as_str().unwrap()))
+        .good();
+    let said = export("whole.toml");
+    assert!(said.contains("The file staff & co.toml sets"), "{said}");
+    assert!(said.contains("with --takes-over NAME."), "{said}");
+}

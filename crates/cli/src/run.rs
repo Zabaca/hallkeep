@@ -817,12 +817,18 @@ fn owner_by_address(address: &str) -> Problem {
     let address = address.trim();
     let address = hallkeep_config::values::mail_address(address)
         .unwrap_or_else(|_| crate::shown::clean(address));
+    let word = hallkeep_core::plain_or(&address, "ADDRESS");
+    let beside = if word == address {
+        String::new()
+    } else {
+        format!(" with {address} for ADDRESS")
+    };
     Problem::new(
         Exit::Refused,
         "owner_by_address",
         "An owner is made by their id, because an admin can change with which address somebody is shown. Nothing was done.",
         format!(
-            "Look at \"hallkeep person show {address}\": it says who has the address now, and who changed their name or address last. If that is who you mean, give the id from there."
+            "Look at \"hallkeep person show {word}\"{beside}: it says who has the address now, and who changed their name or address last. If that is who you mean, give the id from there."
         ),
     )
 }
