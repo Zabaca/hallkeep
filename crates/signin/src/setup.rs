@@ -142,10 +142,11 @@ pub async fn finish<S: Storage>(
         return Err(Problem::StepOver);
     }
     let person = PersonId::from_uuid(person);
-    let passkey =
-        here.site
-            .passkeys
-            .read_new(&answer.credential, &state, "First passkey".to_owned())?;
+    let (passkeys, title) = (&here.site.passkeys, "First passkey".to_owned());
+    let passkey = app
+        .new_passkeys
+        .read(passkeys, &answer.credential, &state, title);
+    let passkey = passkey.await?;
     // Nobody new has lost anything.
     let version = MeansVersion::default();
     let by = JustShown::with(SignedInBy::Passkey, version, &passkey.credential_id);

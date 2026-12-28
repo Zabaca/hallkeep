@@ -816,7 +816,11 @@ async fn finish<S: Storage>(
     }
     let person = PersonId::from_uuid(person);
     let passkeys = &here.site.passkeys;
-    let passkey = passkeys.read_new(&answer.credential, &state, "First passkey".to_owned())?;
+    let title = "First passkey".to_owned();
+    let passkey = app
+        .new_passkeys
+        .read(passkeys, &answer.credential, &state, title);
+    let passkey = passkey.await?;
     let Some(name) = name else {
         let full = fresh_to_change(&app, &here).await?;
         // The browser can have changed hands between the two steps.

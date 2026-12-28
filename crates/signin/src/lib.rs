@@ -57,6 +57,7 @@ pub use sign_out::SignedOutPage;
 pub use trial::{TrialFault, TrialPage};
 
 use hashing::Hashing;
+use passkeys::NewPasskeys;
 
 /// More than any of these pages sends (refusal R55): the most is a reason of 500 letters that take twelve
 /// signs each in a form, a list of some hundred agents to end, or a new passkey. What is read of a form with
@@ -110,6 +111,7 @@ struct App<S> {
     /// Whether the installation has a mail server. Without one, nothing is offered that needs a letter.
     sends_mail: bool,
     hashing: Hashing,
+    new_passkeys: NewPasskeys,
 }
 
 /// What the rest of the program does for the pages.
@@ -141,6 +143,7 @@ pub fn routes<S: Storage>(
         ring,
         sends_mail,
         hashing: Hashing::new(),
+        new_passkeys: NewPasskeys::default(),
     };
     Router::new()
         .route("/", get(home::front::<S>))

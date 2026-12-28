@@ -104,7 +104,7 @@ async fn a_new_passkey_that_lies_is_not_kept() {
 async fn a_passkey_that_says_too_much_is_refused() {
     let server = Server::start().await;
     let mut new = Passkey::new();
-    for (says, browser_says, status) in [(4097, 0, 422), (0, 4097, 422), (4096, 4096, 200)] {
+    for (says, browser_says, status) in [(8193, 0, 422), (0, 4097, 422), (7000, 4096, 200)] {
         (new.says, new.browser_says) = (says, browser_says);
         let mut browser = server.browser();
         let link = server.setup_link();
@@ -122,6 +122,39 @@ async fn a_passkey_that_says_too_much_is_refused() {
         assert_eq!(entry, "sign_in_refused passkey_failed true");
     }
     (new.says, new.browser_says) = (1024, 4096);
+    let answer = server.browser().sign_in("/sign-in", &mut new).await;
+    assert_eq!(answer.onward(), "/");
+}
+
+/// Refusal R55, the other way round: as much as an honest one can say. The key is one by RSA, as Windows Hello
+/// makes them, and a new one comes with two certificates of its maker, for which nobody asked. A real one had
+/// 4,416 bytes.
+#[tokio::test]
+async fn the_largest_passkey_that_is_honest_signs_in() {
+    // What a browser says at most, in a frame of another site, with the words that Chrome adds.
+    let longest = format!("https://{}:65535", "a".repeat(253));
+    let browser_says = serde_json::json!({
+        "type": "webauthn.create",
+        "challenge": "a".repeat(43),
+        "origin": longest,
+        "crossOrigin": true,
+        "topOrigin": longest,
+        "other_keys_can_be_added_here": "do not compare clientDataJSON against a template. See https://goo.gl/yabPex",
+    });
+    let browser_says = browser_says.to_string().len();
+    assert!(browser_says < 1024, "{browser_says}");
+    let server = Server::start().await;
+    let mut new = Passkey::by_rsa();
+    new.browser_says = browser_says;
+    let link = server.setup_link();
+    for (with_statement, status) in [(8193, 422), (8192, 200)] {
+        new.with_statement = with_statement;
+        let mut browser = server.browser();
+        let answer = browser.make(&link, support::owner(), &mut new).await;
+        assert_eq!(answer.status, status, "{with_statement} {}", answer.body);
+    }
+    // The hash of the domain, flags and a count are 37 bytes, and the rest is for extensions.
+    new.says = 1024;
     let answer = server.browser().sign_in("/sign-in", &mut new).await;
     assert_eq!(answer.onward(), "/");
 }
