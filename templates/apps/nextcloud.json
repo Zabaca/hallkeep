@@ -45,14 +45,12 @@
     {
       "type": "saml",
       "hallkeep": "not_yet",
-      "why": "Hallkeep does not sign in by SAML yet. Nextcloud can be connected by OpenID Connect today.",
-      "app": {
-        "acs_address": "{app_url}/apps/user_saml/saml/acs",
-        "entity_id": "{app_url}/apps/user_saml/saml/metadata",
-        "metadata_address": "{app_url}/apps/user_saml/saml/metadata",
-        "sign_out_address": "{app_url}/apps/user_saml/saml/sls"
+      "why": "Hallkeep does not set SAML up from a template yet. Nextcloud can be connected by OpenID Connect today.",
+      "add": {
+        "id": "{app_url}/apps/user_saml/saml/metadata",
+        "addresses": ["{app_url}/apps/user_saml/saml/acs"]
       },
-      "attributes": [],
+      "metadata_address": "{app_url}/apps/user_saml/saml/metadata",
       "where": { "text": "The app SSO & SAML authentication (user_saml). The names below are those of `occ saml:config:set`. Without pretty URLs each address has /index.php before /apps. Configure it last: once it is set up, the login page sends people to the SAML sign-in. The login address with ?direct=1 after it still shows Nextcloud's own form, which is the way back." },
       "settings": [
         { "field": "idp-entityId", "value": "{saml_issuer}" },

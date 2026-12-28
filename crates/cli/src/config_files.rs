@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use clap::{Args, Subcommand};
 use hallkeep_config::{EXAMPLE, Faults, File, Kept, LONGEST, SecretKind, SecretRef, schema};
+use hallkeep_core::plain_or;
 use serde_json::{Map, Value, json};
 
 use crate::place::Place;
@@ -167,11 +168,13 @@ fn wrote(shown: &str, is_too_long: bool, others: &[String]) -> String {
     }
     said += &match others {
         [] if is_too_long => String::new(),
-        [] => {
-            format!(" Planned as it is, it changes nothing: \"hallkeep plan {shown}\".")
-        }
+        [] => format!(
+            " Planned as it is, it changes nothing: \"hallkeep plan {}\".",
+            plain_or(shown, "FILE")
+        ),
         [other] if !is_too_long => format!(
-            " The file {other} sets some of it already, and only one file can. If this one is to take its place, plan it with --takes-over {other}."
+            " The file {other} sets some of it already, and only one file can. If this one is to take its place, plan it with --takes-over {}.",
+            plain_or(other, "NAME")
         ),
         others => format!(
             " These files set parts of it already, and only one file can set a thing: {}. Take out of this one what they have.",

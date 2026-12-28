@@ -11,6 +11,7 @@ publish.workspace = true
 clap.workspace = true
 hallkeep-authentik.workspace = true
 hallkeep-config.workspace = true
+hallkeep-core.workspace = true
 hallkeep-mcp.workspace = true
 reqwest.workspace = true
 serde.workspace = true

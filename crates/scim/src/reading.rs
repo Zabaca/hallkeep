@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use hallkeep_core::{CUT, is_unseen};
+use hallkeep_core::{CUT, is_unseen, json_takes};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 use time::OffsetDateTime;
@@ -17,6 +17,8 @@ const ERROR: &str = "urn:ietf:params:scim:api:messages:2.0:Error";
 const SHOWN: usize = 300;
 /// Addresses that are kept of one account.
 const MOST_ADDRESSES: usize = 20;
+/// Bytes that the values in an answer may take once they are read, beside its texts.
+const MOST_TAKEN: usize = 20 * LONGEST_ANSWER;
 const LONGEST_WAIT: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Takes the place of a letter that nobody sees. No id or address of ours has it, so a text that had one is
@@ -141,7 +143,7 @@ pub fn one(body: &[u8], token: &Token) -> Result<Read, Fault> {
 }
 
 fn object(body: &[u8]) -> Result<Map<String, Value>, Fault> {
-    if body.len() > LONGEST_ANSWER {
+    if body.len() > LONGEST_ANSWER || json_takes(body) > MOST_TAKEN {
         return Err(Fault::TooMuch);
     }
     match serde_json::from_slice(body) {
@@ -515,6 +517,20 @@ mod tests {
             "a".repeat(LONGEST_ANSWER)
         );
         assert_eq!(read(&long), Some(Fault::TooMuch));
+        // Shorter, with too much in it (refusal R54). A full page of real accounts is read.
+        let made = format!(
+            r#"{{"totalResults":0,"a":[{}1]}}"#,
+            r#"{"":0},"#.repeat(40_000)
+        );
+        assert!(made.len() < LONGEST_ANSWER);
+        assert_eq!(read(&made), Some(Fault::TooMuch));
+        let real = r#"{"id":"a","userName":"p@a","name":{"givenName":"A"},"emails":[{"value":"p@a","primary":true}],"groups":[{"value":"a"},{"value":"b"}],"meta":{"resourceType":"User"},"active":true},"#;
+        let real = real.repeat(4_000);
+        let full = format!(
+            r#"{{"totalResults":4000,"Resources":[{}]}}"#,
+            real.trim_end_matches(',')
+        );
+        assert_eq!(read(&full), None);
 
         // One that does not read is counted, and the others are there.
         let list = json!({ "totalResults": 4, "resources": [{ "id": "a" }, { "id": "" }, 3, { "id": "b" }] });

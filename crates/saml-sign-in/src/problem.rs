@@ -1,12 +1,17 @@
 //! What a person is told on a page when an app with SAML does not open, and what the app and the
 //! organization's log are told of it.
 
-use hallkeep_core::{Outage, RequestFault, SamlConnection, ToldApp};
+use hallkeep_core::{
+    Outage, RequestFault, SamlConnection, SamlNameAsked, SamlNameFormat, SamlNameFrom, ToldApp,
+};
 use hallkeep_saml::{AnswerAt, Refusal, WhyNot};
 use hallkeep_visits::{Failed, Stop};
 use time::Duration;
 
 use crate::NoApp;
+use crate::answer::kind_of;
+use crate::kept::KeptRequest;
+use crate::ways::is_possible;
 
 /// What is on the page. None of it is what an app sent.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -154,28 +159,96 @@ impl Wrong {
     }
 
     /// What the person does not do, or the app is not set up to get. The app is told in the standard's words,
-    /// which have no place for ours.
-    pub fn not_as_asked(why: WhyNot) -> Self {
+    /// which have no place for ours: those are for whoever has to mend it.
+    pub fn not_as_asked(why: WhyNot, request: &KeptRequest, connection: &SamlConnection) -> Self {
         let (fault, error, sent, detail) = match why {
-            WhyNot::AnotherName => (
-                RequestFault::NotSupported,
-                "InvalidNameIDPolicy",
-                "a wish for another kind of name than the app is set up to get",
-                "The app asks for another kind of name than the one that it is set up to get here. Set both to the same.",
-            ),
-            _ => (
-                RequestFault::WayOfSignIn,
-                "NoAuthnContext",
-                "a wish for another way to sign in",
-                "The person did not sign in the way that the app asks for (RequestedAuthnContext).",
-            ),
+            WhyNot::AnotherName => {
+                let (sent, detail) = another_name(request, connection);
+                (
+                    RequestFault::NotSupported,
+                    "InvalidNameIDPolicy",
+                    sent,
+                    detail,
+                )
+            }
+            _ => {
+                let can_be = request.wants.way.as_ref().is_some_and(is_possible);
+                let who = if can_be {
+                    "The person did not sign in the way that the app asks for (RequestedAuthnContext). A passkey, or a password with a second step, meets most of what apps ask for."
+                } else {
+                    "The app asks for a way to sign in that there is not here (RequestedAuthnContext), so nobody gets in to it."
+                };
+                (
+                    RequestFault::WayOfSignIn,
+                    "NoAuthnContext",
+                    "a wish for another way to sign in".to_owned(),
+                    format!("{who} {ANYWAY}"),
+                )
+            }
         };
         Self {
             told: Some(ToldApp {
                 error: error.to_owned(),
-                detail: detail.to_owned(),
+                detail,
             }),
-            ..Self::new(fault, sent)
+            ..Self::new(fault, &sent)
         }
     }
+}
+
+/// What helps with an app that cannot be told to ask for less.
+const ANYWAY: &str = "If the app cannot be told to ask for something else, \"saml.answers_anyway\": true lets people in all the same.";
+
+/// What was sent, and what is to be done. Which kind of name it was is one of our own words.
+fn another_name(request: &KeptRequest, connection: &SamlConnection) -> (String, String) {
+    const SOMEBODY_ELSE: &str = "Whoever is called something else is somebody else to the app.";
+    let naming = &connection.naming;
+    let gets = match naming.format {
+        SamlNameFormat::Unspecified => "unspecified",
+        SamlNameFormat::Email => "emailAddress",
+        SamlNameFormat::Persistent => "persistent",
+    };
+    let asked = request.wants.name.as_ref();
+    let asked = asked.map_or(SamlNameAsked::Unspecified, |name| kind_of(&name.format));
+    if asked.is_met_by(naming.format) {
+        return (
+            "a wish for names that are for somebody else (SPNameQualifier) than the app is set up to get".to_owned(),
+            format!("The app asks for names that are for somebody else (SPNameQualifier) than it is set up to get. Set \"saml.naming.meant_for\" to what the app has there. {ANYWAY}"),
+        );
+    }
+    // Where they come from decides the kind, unless somebody set both.
+    let (kind, (from, word)) = match asked {
+        SamlNameAsked::Unspecified | SamlNameAsked::Email => (
+            "emailAddress",
+            (SamlNameFrom::Address, SamlNameFormat::Email),
+        ),
+        SamlNameAsked::Persistent => (
+            "persistent",
+            (SamlNameFrom::PermanentId, SamlNameFormat::Persistent),
+        ),
+        SamlNameAsked::Transient | SamlNameAsked::Other => {
+            let kind = if asked == SamlNameAsked::Transient {
+                "new at each sign-in (transient)"
+            } else {
+                "of a kind that is not made here"
+            };
+            return (
+                format!("a wish for names that are {kind}, and it is set up to get {gets}"),
+                format!(
+                    "The app asks for names that are {kind}. No such name is made here, and it is set up to get {gets}. Have the app ask for emailAddress or persistent (NameIDFormat). {ANYWAY}"
+                ),
+            );
+        }
+    };
+    let set = if naming.from == from {
+        format!("\"saml.naming.format\": \"{}\"", word.as_str())
+    } else {
+        format!("\"saml.naming.from\": \"{}\"", from.as_str())
+    };
+    (
+        format!("a wish for names that are {kind}, and it is set up to get {gets}"),
+        format!(
+            "The app asks for names that are {kind}, and is set up here to get {gets}. Give it those with {set}, or have the app ask for {gets}. {SOMEBODY_ELSE} {ANYWAY}"
+        ),
+    )
 }

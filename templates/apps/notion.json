@@ -7,27 +7,41 @@
     "needs": "Business or Enterprise.",
     "from": ["saml"]
   },
-  "blanks": [],
+  "blanks": [
+    {
+      "name": "entity_id",
+      "title": "Entity ID",
+      "find": "It is https://notion.com/sso/saml unless Notion's page shows another.",
+      "example": "https://app.example.com/saml/notion",
+      "usual": "https://notion.com/sso/saml",
+      "pattern": "^[!-~]{1,1024}$"
+    },
+    {
+      "name": "acs_address",
+      "title": "ACS URL",
+      "find": "Notion shows it in the dialog SAML SSO Configuration.",
+      "example": "https://app.example.com/saml/acs"
+    }
+  ],
   "connections": [
     {
       "type": "saml",
-      "hallkeep": "not_yet",
-      "why": "Notion takes SAML only here, and Hallkeep does not sign in by SAML yet.",
-      "app": {
-        "entity_id": "https://notion.com/sso/saml"
-      },
-      "name_id": {
-        "format": "urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress",
-        "value": "The person's email address."
-      },
-      "attributes": [
-        { "name": "emailAddress", "value": "email", "required": true },
-        { "name": "firstName", "value": "first_name", "required": false },
-        { "name": "lastName", "value": "last_name", "required": false },
-        { "name": "profilePhoto", "value": "picture", "required": false }
+      "hallkeep": "ready",
+      "first": [
+        "A domain verified in Notion."
       ],
+      "add": {
+        "id": "{entity_id}",
+        "addresses": ["{acs_address}"],
+        "naming": { "format": "email", "from": "address" },
+        "attributes": [
+          { "name": "emailAddress", "from": "address", "required": true },
+          { "name": "firstName", "from": "given_name" },
+          { "name": "lastName", "from": "family_name" }
+        ]
+      },
       "where": {
-        "text": "Settings, Identity (Business) or the organization's General tab (Enterprise). Verify a domain, then turn on Enable SAML SSO with the Login method Any method. Only SAML SSO comes last, once you have signed in through Hallkeep: it signs members out and turns every other way off for them. An owner can still sign in with email and password, and turn it off."
+        "text": "Settings, Identity (Business) or the organization's General tab (Enterprise). Turn on Enable SAML SSO with the Login method Any method. Only SAML SSO comes last, once you have signed in through Hallkeep: it signs members out and turns every other way off for them. An owner can still sign in with email and password, and turn it off."
       },
       "settings": [
         { "field": "IdP metadata URL", "value": "{saml_metadata_address}" }
@@ -65,9 +79,9 @@
     }
   ],
   "sources": [
-    { "id": "saml", "url": "https://www.notion.com/help/saml-sso-configuration", "read": "2026-12-27" },
-    { "id": "idp-setup", "url": "https://www.notion.com/help/set-up-identity-provider-for-saml-sso", "read": "2026-12-27" },
+    { "id": "saml", "url": "https://www.notion.com/help/saml-sso-configuration", "read": "2026-12-28" },
+    { "id": "idp-setup", "url": "https://www.notion.com/help/set-up-identity-provider-for-saml-sso", "read": "2026-12-28" },
     { "id": "scim", "url": "https://www.notion.com/help/provision-users-and-groups-with-scim", "read": "2026-12-27" }
   ],
-  "checked": { "kind": "read", "date": "2026-12-27", "version": null }
+  "checked": { "kind": "read", "date": "2026-12-28", "version": null }
 }

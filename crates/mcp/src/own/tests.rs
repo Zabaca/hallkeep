@@ -18,6 +18,7 @@ const CHOSEN: &[&str] = &[
     "groups.staff]\\ntitle",
     "https://app.example.com/scim/v2",
     "https://grafana.example.com/login/generic_oauth",
+    "https://notes.example.com/saml",
     "login@example.com",
     "smtp.example.com",
     "staff",
@@ -80,6 +81,8 @@ fn every_word_that_the_api_puts_in_quotes_is_known() {
     let here = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
     sources(&here.join("../api/src"), &mut files);
+    // What to do about a request is said there, and the API passes it on.
+    files.push(here.join("../saml-sign-in/src/problem.rs"));
     let mut unknown = BTreeSet::new();
     let mut seen = 0;
     for file in files {

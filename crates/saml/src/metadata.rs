@@ -1,6 +1,6 @@
 //! What each side says of itself in a file, so that nobody has to type it.
 
-use crate::{Address, Certificate, Refusal, app, library, text};
+use crate::{Address, Certificate, Refusal, WantedFormat, app, library, text};
 
 /// Bytes that are read of an app's metadata. Real ones have a few thousand.
 pub const LONGEST_METADATA: usize = 256 * 1024;
@@ -32,7 +32,7 @@ impl OurMetadata<'_> {
     }
 }
 
-/// The four things that are read of an app's metadata. Whoever pastes it sees them before they are
+/// The five things that are read of an app's metadata. Whoever pastes it sees them before they are
 /// saved. Nothing shows that the file is the app's, and what else it says is passed over, also until
 /// when it counts: what is saved is a copy.
 #[derive(Clone, Debug)]
@@ -44,6 +44,9 @@ pub struct AppMetadata {
     pub certificates: Vec<Certificate>,
     /// Whether the app says that it signs its requests.
     pub signs: bool,
+    /// The kinds of name that it says it takes, in its order. Some apps ask for the first in each request, and
+    /// some that say none ask for one all the same.
+    pub names: Vec<WantedFormat>,
 }
 
 impl AppMetadata {

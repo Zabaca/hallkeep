@@ -258,27 +258,29 @@ fn whoever_cannot_be_compared_is_no_proof_that_there_is_no_difference() {
 
 /// People can write their own address there, and whoever moves copies what stands here.
 #[test]
-fn an_address_is_one_word_of_a_command_that_is_copied() {
+fn an_address_that_a_shell_could_read_in_another_way_is_in_no_command() {
     let evil = |number: i64| format!("'$(id)'{number}@example.com");
     let (mut moving, says) = there();
     moving.people.get_mut(&TheirPerson(1)).unwrap().address = Some(evil(1));
     moving.disabled = BTreeMap::from([(TheirPerson(5), evil(5))]);
     let there = (moving, says);
-    let is_quoted = |ours: &Here, command: &str, number: i64| {
+    let is_left_out = |ours: &Here, command: &str, number: i64| {
         let said = words(&answer(&there, ours));
         let line = said.lines().find(|line| line.contains(command));
         let line = line.unwrap_or_else(|| panic!("{command}\n{said}"));
-        assert!(line.contains(&quoted(&evil(number))), "{line}");
+        assert!(line.contains("ADDRESS"), "{line}");
+        assert!(!line.contains(&evil(number)), "{line}");
+        assert!(said.contains(&evil(number)), "{said}");
     };
     let mut ours = here(&[2, 3, 4], &[2]);
-    is_quoted(&ours, "hallkeep person invite", 1);
+    is_left_out(&ours, "hallkeep person invite", 1);
     ours.people.insert("1".to_owned(), evil(1));
     ours.people.insert("5".to_owned(), evil(5));
-    is_quoted(&ours, "hallkeep person end", 5);
-    is_quoted(&ours, "hallkeep explain --person", 1);
-    is_quoted(&ours, "hallkeep group add-member clinic --person", 1);
+    is_left_out(&ours, "hallkeep person end", 5);
+    is_left_out(&ours, "hallkeep explain --person", 1);
+    is_left_out(&ours, "hallkeep group add-member clinic --person", 1);
     ours.groups[0].members.insert(evil(5));
-    is_quoted(&ours, "hallkeep group remove-member clinic --person", 5);
+    is_left_out(&ours, "hallkeep group remove-member clinic --person", 5);
 }
 
 /// authentik says yes to everybody of whom its flow turns some away.

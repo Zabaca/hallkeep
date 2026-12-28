@@ -11,10 +11,12 @@ use std::sync::Arc;
 
 use hallkeep_api::{Api as Mounted, Code, Route, description, table};
 use hallkeep_core::{
-    ASKS, Acting, Asking, Event, GroupId, KeyId, Mail, Management, MayTry, NewKey, OrganizationId,
-    Organizations, OwnMailServer, PersonId, Postbox, Role, Sessions, SignedInBy, Undelivered,
+    ASKS, Acting, Asking, Customers, Event, ForCustomer, GroupId, KeyId, Mail, Management, MayTry,
+    NewCustomer, NewKey, NewLink, OrganizationId, Organizations, OwnMailServer, PersonId, Postbox,
+    Ref, Role, SamlLogins, SamlSetup, Sessions, SignedInBy, Undelivered, decide_for_customer,
 };
 use hallkeep_keys::{KeyRing, RandomToken, TokenHash, TokenKind};
+use hallkeep_saml_sign_in::{ReadsMetadata, Setup};
 use hallkeep_store::Store;
 use hallkeep_store::testing::{Fixture, Side, keys_after_ending};
 use reqwest::{Method, RequestBuilder};
@@ -24,6 +26,7 @@ use time::{Duration, OffsetDateTime};
 use parts::PARTS;
 
 mod parts;
+mod saml_set_up;
 
 const ISSUER: &str = "https://login.example.com";
 const LINES: &str = "application/x-ndjson";
@@ -53,6 +56,23 @@ impl Postbox for Post {
             Ok(())
         };
         Box::pin(async { sent })
+    }
+}
+
+/// The metadata of one app. At any other address there is none.
+struct Metadata;
+
+impl ReadsMetadata for Metadata {
+    fn metadata_at<'a>(
+        &'a self,
+        address: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + 'a>> {
+        let read = if address == "https://notes.example.com/metadata" {
+            Ok(saml_set_up::METADATA.to_owned())
+        } else {
+            Err("It answered with 404.".to_owned())
+        };
+        Box::pin(async { read })
     }
 }
 
@@ -141,7 +161,21 @@ impl Api {
         let fixture = Fixture::create().await;
         fixture.agents_need_no_approval().await;
         let ring = KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap();
-        let router = Mounted::new(fixture.store.clone(), ring.into(), Arc::new(Post)).routes();
+        let ring = Arc::new(ring);
+        let saml = Setup {
+            ring: ring.clone(),
+            reads: Metadata,
+        };
+        // Those of the fixture do not open.
+        fixture.database.run("DELETE FROM saml_keys").await;
+        for side in [&fixture.a, &fixture.b] {
+            let now = OffsetDateTime::now_utc();
+            let key = saml.new_key(side.organization, now).unwrap();
+            let by = Acting::operator(side.organization);
+            fixture.store.begin_saml(&by, &key, now).await.unwrap();
+        }
+        let store = fixture.store.clone();
+        let router = Mounted::new(store, ring, Arc::new(Post), Arc::new(saml)).routes();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async { axum::serve(listener, router).await.unwrap() });
@@ -544,6 +578,95 @@ async fn no_route_reaches_another_organization() {
     assert_eq!(api.all_of(a, &admin_a).await, before);
 }
 
+/// The routes by which a key of an app does something at a customer of it, and what each does there. Ticket 42
+/// makes them. Every other route knows nothing of customers.
+const AT_A_CUSTOMER: &[(&str, ForCustomer)] = &[];
+
+/// Refusal R52: a key of the app that an organization was made for gets into it by no route but those that ask
+/// `decide_for_customer`. To the others the organization is not there, as to anybody else.
+#[tokio::test]
+async fn an_apps_key_reaches_a_customer_by_no_other_route() {
+    let api = Api::start().await;
+    let (a, store) = (&api.fixture.a, &api.fixture.store);
+    let now = OffsetDateTime::now_utc();
+    let new = NewCustomer {
+        id: OrganizationId::new(),
+        app: a.app,
+        title: "Lakeside Bakery".to_owned(),
+        owner: "owner@example.com".to_owned(),
+        link: NewLink {
+            hash: [7; 32],
+            letter: None,
+            handed: false,
+        },
+    };
+    let owner = Acting::operator(a.organization);
+    store.make_customer(&owner, &new, now).await.unwrap();
+    let ids = api.ids(a).await;
+    let customer = new.id.to_string();
+    let short_name = format!("SELECT name FROM organizations WHERE id = '{customer}'");
+    let short_name = api.fixture.database.value(short_name).await;
+    let there = ["organizations", "app_organizations", "invitations", "audit_log"].map(|table| {
+        let whose = match table {
+            "organizations" => "id",
+            "app_organizations" => "served_organization_id",
+            _ => "organization_id",
+        };
+        format!(
+            "(SELECT string_agg(t::text, ' ' ORDER BY t::text) FROM {table} t WHERE {whose} = '{customer}')"
+        )
+    });
+    let there = format!("SELECT concat_ws(' ', {})", there.join(", "));
+    let before = api.fixture.database.value(&there).await;
+
+    let routes = table::<Store>();
+    let of_customers = |route: &&Route<Store>| AT_A_CUSTOMER.iter().any(|(id, _)| *id == route.id);
+    assert_eq!(
+        routes.iter().filter(of_customers).count(),
+        AT_A_CUSTOMER.len()
+    );
+    let mut tried = 0;
+    for route in routes.iter().filter(|route| route.needs().is_some()) {
+        if of_customers(&route) {
+            continue;
+        }
+        // One for each, or it would soon ask for more than a key may.
+        let secret = RandomToken::new(TokenKind::Key).unwrap();
+        let hash = *secret.hash().as_bytes();
+        let key = NewKey {
+            agent: "app".to_owned(),
+            role: Some(Role::Admin),
+            read_only: false,
+            apps: Some(vec![Ref::Id(a.app)]),
+            expires_at: now + Duration::HOUR,
+            may_end_sooner: false,
+            hash,
+        };
+        store.add_key(&owner, &key, None, now).await.unwrap();
+        // It is good, and for this very customer.
+        let door = decide_for_customer(store, hash, a.app, new.id, now).await;
+        assert_eq!(door.unwrap().unwrap().customer(), new.id);
+        let by = As::Key(secret.expose().to_owned());
+        for named in [&customer, &short_name] {
+            let said = api
+                .ask(&route.method, &asked(route, &ids, named), &by)
+                .await;
+            assert_eq!(
+                (said.status, said.problem().as_str()),
+                (404, "organization_not_found"),
+                "{} as {named}",
+                route.id
+            );
+        }
+        tried += 1;
+        // An agent has only so many keys at once.
+        let end = "UPDATE keys SET ended_at = now() WHERE ended_at IS NULL AND only_named_apps";
+        api.fixture.database.run(end).await;
+    }
+    assert!(tried > 50, "{tried}");
+    assert_eq!(api.fixture.database.value(&there).await, before);
+}
+
 /// Someone who belongs to both acts in the one that the address names, with the role they have there.
 #[tokio::test]
 async fn someone_in_two_organizations_acts_in_the_one_they_name() {
@@ -887,6 +1010,15 @@ async fn what_is_sent_wrong_is_refused_in_words_and_changes_nothing() {
             .header("content-type", "application/json")
             .body(long);
         assert_eq!(api.send(request).await.problem(), "body_too_long");
+        // Shorter, and it would take a hundred times its length once it is read (refusal R54).
+        let made = format!("{{\"name\":[{}1]}}", "{\"\":0},".repeat(9_000));
+        let request = api.request(method, &good.path, &admin);
+        let request = request
+            .header("content-type", "application/json")
+            .body(made);
+        let said = api.send(request).await;
+        assert_eq!(said.problem(), "body_too_long");
+        assert!(said.text.contains("too many objects"), "{}", said.text);
     }
     let admin = api.admin(a).await;
     for path in [
@@ -978,7 +1110,7 @@ async fn no_input_panics_or_is_answered_at_great_length() {
             api.get(&path, &admin).await.good();
         }
     }
-    let ones = json!({ "name": "notes", "oidc": { "redirect_addresses": vec![1; 32_000] } });
+    let ones = json!({ "name": "notes", "oidc": { "redirect_addresses": vec![1; 12_000] } });
     let said = short(&api.post(APPS, ones, &admin).await);
     assert_eq!(said["field"], "oidc.redirect_addresses");
     let unknown: serde_json::Map<_, _> = (0..6000).map(|at| (format!("x{at}"), json!(1))).collect();
@@ -1345,6 +1477,12 @@ async fn the_description_is_true() {
             );
             api.fixture.database.run(again).await;
         }
+        // The key that is asked for signs already, and the one that was made before this is the next.
+        if route.id == "sign_with_saml_key" {
+            let next = "SELECT id::text FROM saml_keys WHERE NOT signs";
+            let next = api.fixture.database.value(next).await;
+            right.path = right.path.replace(&ids["saml_key"], &next);
+        }
         let said = api.ask(&route.method, &right, &admin).await;
         assert_eq!(
             said.status,
@@ -1383,7 +1521,11 @@ async fn the_description_is_true() {
         (*kind, serde_json::from_str(&details).unwrap())
     });
     for (kind, details) in [
-        ("organization_made", json!({ "organization": wiki })),
+        (
+            "organization_made",
+            json!({ "organization": wiki, "for_app": wiki }),
+        ),
+        ("signed_up", json!({ "member": robin, "app": wiki })),
         ("recovery_link_made", json!({ "owner": robin })),
         ("app_opened", json!({ "app": wiki })),
         (
@@ -1683,7 +1825,11 @@ async fn an_app_of_a_template_is_made_of_what_the_template_asks_for() {
         (&Value::Null, &json!("app_url"))
     );
     let slack = called("slack").unwrap();
-    assert!(slack["cannot"].as_str().unwrap().contains("SAML"));
+    let cannot = slack["cannot"].as_str().unwrap();
+    assert!(
+        cannot.contains("SAML alone. Hallkeep can do that"),
+        "{cannot}"
+    );
     assert_eq!(slack["blanks"], json!([]));
     assert!(called("any-oidc").is_none() && called("any-saml").is_none());
 }

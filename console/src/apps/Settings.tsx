@@ -31,6 +31,8 @@ const OF_ANY = Object.keys({
   grants: true,
   created_at: true,
   settings: true,
+  // What goes into an app that uses SAML, which is read with the command: nothing here changes it.
+  saml_settings: true,
   notes: true,
   launch_address: true,
   set_by_file: true,
@@ -60,7 +62,7 @@ const KNOWN_BY_SAML = [
   ...OF_ANY,
   ...["oidc", "saml.id", "saml.addresses", "saml.certificates", "saml.checks_requests"],
   ...["format", "from", "within", "meant_for"].map((name) => `saml.naming.${name}`),
-  ...["saml.attributes", "saml.signed"],
+  ...["saml.attributes", "saml.signed", "saml.answers_anyway"],
 ];
 
 const CHECK_KNOWN = [

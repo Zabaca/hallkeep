@@ -150,6 +150,8 @@ Ten at once are not ten times one. One file of an organization is worked on at a
 | 1,566, limit 256 MB | 50, 2, 5, 2 | 128 | 261 |
 | 1,566, limit 256 MB | 200, 4, 10, 2 | 142 | ended in the second round |
 
+Measured a second time, by somebody else and with a plan that names 33,000 people going on beside the rest, 40,000 people took 306, also at the limit of 512 MB. So allow for some 300, not for the 264 and 182 above.
+
 Not in it: connections that are open and ask nothing, and more of them than these.
 
 **It comes to rest.** 500 exports one after another held 93 at most and 61 at the end, 500 plans of the small file 97 and 62; from the first 50 on the most did not grow. Without the settings it was 249 and 250, and about as much stayed taken.

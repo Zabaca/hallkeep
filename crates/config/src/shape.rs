@@ -475,6 +475,27 @@ pub const COVERED: &[(&str, &str)] = &[
 /// without is a whole route.
 pub const LEFT_OUT: &[(&str, &str)] = &[
     (
+        "add_app.saml",
+        "A file does not say yet how an app uses SAML. An export names each app that does.",
+    ),
+    ("change_app.saml", "As for adding one."),
+    (
+        "add_saml_key",
+        "What it signs with is a secret that nobody is shown, so no file has it.",
+    ),
+    (
+        "sign_with_saml_key",
+        "It is done once, when each app has the certificate, which no file knows.",
+    ),
+    ("end_saml_key", "It ends for good, and is done once."),
+    ("read_saml_metadata", "It only looks."),
+    ("check_saml_change", "It only looks."),
+    (
+        "set_saml_person_id",
+        "Whose something at an app is, is said by somebody who knows, for one person at a time.",
+    ),
+    ("end_saml_person_id", "As for giving one."),
+    (
         "change_organization.name",
         "Files, commands and addresses find the organization by it, so it is changed by itself and by hand. In a file it says which organization the file is for.",
     ),

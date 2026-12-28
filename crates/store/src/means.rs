@@ -984,7 +984,11 @@ impl Tx<AsPerson> {
             .bind(address)
             .execute(both.connection())
             .await?;
-            is_said |= said.rows_affected() == 1;
+            if said.rows_affected() == 1 {
+                is_said = true;
+                // From now on their apps there may be told it.
+                both.begin_finds(organization.as_uuid(), None, None).await?;
+            }
             own = both.as_person(person).await?;
         }
         Ok((own, is_said))

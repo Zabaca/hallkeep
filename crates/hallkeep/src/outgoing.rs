@@ -24,6 +24,7 @@ use std::time::Duration;
 
 use clap::Args;
 use hallkeep_mcp::ReadsAddresses;
+use hallkeep_saml_sign_in::ReadsMetadata;
 use hallkeep_scim::{Answer, LONGEST_ANSWER, Method, NotSent, Sends};
 use http_body_util::BodyExt;
 use hyper::client::conn::http1;
@@ -60,8 +61,8 @@ const READS: usize = 256 * 1024;
 #[derive(Args)]
 pub struct OutgoingSettings {
     /// The networks that are not public in which Hallkeep may reach apps, to tell them that someone
-    /// signed out, and mail servers that organizations name, such as 10.20.0.0/16, with commas
-    /// between them. Without it, it reaches only public addresses.
+    /// signed out or to read the metadata of one with SAML, and mail servers that organizations name,
+    /// such as 10.20.0.0/16, with commas between them. Without it, it reaches only public addresses.
     #[arg(long, env = "HALLKEEP_OUTGOING_NETWORKS", value_name = "NETWORKS")]
     outgoing_networks: Option<String>,
     /// A file with that in it.
@@ -213,6 +214,21 @@ impl Allowed {
     fn takes(&self, address: IpAddr) -> bool {
         let meant = meant(address);
         is_public(meant) || self.0.iter().any(|network| network.contains(&meant))
+    }
+
+    /// Whether nobody on the way can answer for whoever is at this address: it is asked by https, or by its
+    /// number in one of these networks.
+    fn is_safe(&self, address: &str) -> bool {
+        let is_named = |address: &Url| {
+            let number = match address.host() {
+                Some(Host::Ipv4(four)) => IpAddr::from(four),
+                Some(Host::Ipv6(six)) => IpAddr::from(six),
+                Some(Host::Domain(_)) | None => return false,
+            };
+            let number = meant(number);
+            self.0.iter().any(|network| network.contains(&number))
+        };
+        Url::parse(address).is_ok_and(|address| address.scheme() == "https" || is_named(&address))
     }
 }
 
@@ -483,20 +499,7 @@ impl ReadsAddresses for Outgoing {
         let request = Request::get("/").header(header::ACCEPT, "application/json");
         // Over plain http anybody on the way could answer for the program. So that is for the networks that
         // the operator named, and not for what is public.
-        let is_named = |address: &Url| {
-            let number = match address.host()? {
-                Host::Ipv4(four) => IpAddr::from(four),
-                Host::Ipv6(six) => IpAddr::from(six),
-                Host::Domain(_) => return None,
-            };
-            let named = self.programs.0.iter();
-            named
-                .into_iter()
-                .any(|network| network.contains(&meant(number)))
-                .then_some(())
-        };
-        let is_safe = Url::parse(address)
-            .is_ok_and(|address| address.scheme() == "https" || is_named(&address).is_some());
+        let is_safe = self.programs.is_safe(address);
         if !is_safe {
             return Err("Its address does not begin with https. Only in a network that whoever runs Hallkeep names with HALLKEEP_PROGRAM_NETWORKS it can be without.".to_owned());
         }
@@ -567,6 +570,45 @@ impl Sends for Outgoing {
         })
     }
 }
+
+impl ReadsMetadata for Outgoing {
+    fn metadata_at<'a>(
+        &'a self,
+        address: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + 'a>> {
+        Box::pin(async move {
+            // Whoever answers says where the app's people go, so it has to be the app.
+            if !self.allowed.is_safe(address) {
+                return Err("The address does not begin with https, so anybody on the way could answer for the app.".to_owned());
+            }
+            let request =
+                Request::get("/").header(header::ACCEPT, "application/samlmetadata+xml, */*;q=0.5");
+            // One byte more, to see that there is more.
+            let answer = self.ask(address, request, String::new(), LONGEST_METADATA + 1, LASTS);
+            let answer = answer.await.map_err(|why| match why {
+                NotTaken::TooMuch => TOO_LONG.to_owned(),
+                why => why.to_string(),
+            })?;
+            let (status, body) = (answer.status(), answer.into_body());
+            if status.is_redirection() {
+                return Err(format!(
+                    "The address leads on to another one ({status}), and Hallkeep does not follow. Give the one that it leads to."
+                ));
+            }
+            if status != StatusCode::OK {
+                return Err(NotTaken::Refused(status).to_string());
+            }
+            if body.len() > LONGEST_METADATA {
+                return Err(TOO_LONG.to_owned());
+            }
+            String::from_utf8(body).map_err(|_| "What stands there is no text in UTF-8.".to_owned())
+        })
+    }
+}
+
+/// Bytes of an app's metadata that are read. Real ones have a few thousand.
+const LONGEST_METADATA: usize = 128 * 1024;
+const TOO_LONG: &str = "What stands there is longer than Hallkeep reads.";
 
 /// It asks no proxy that a variable of the machine names, which would look the name up itself.
 fn connector(allowed: &Allowed) -> HttpConnector<Resolver> {
@@ -809,7 +851,10 @@ mod tests {
     async fn answers(listener: &TcpListener, answer: &str) -> String {
         let (mut stream, _) = listener.accept().await.unwrap();
         let mut read = Vec::new();
-        while !String::from_utf8_lossy(&read).ends_with("token=abc") {
+        // The last of what a form has, or of a request without a body.
+        while !(read.ends_with(b"token=abc")
+            || read.starts_with(b"GET") && read.ends_with(b"\r\n\r\n"))
+        {
             assert_ne!(stream.read_buf(&mut read).await.unwrap(), 0);
         }
         stream.write_all(answer.as_bytes()).await.unwrap();
@@ -1163,5 +1208,66 @@ mod tests {
         };
         let (sent, ()) = tokio::join!(asked, drips);
         assert_eq!(sent.unwrap_err(), NotTaken::TooSlow);
+    }
+
+    /// Refusal: an app's metadata that somebody on the way could have written, that is inside the network, that
+    /// is somewhere else than was said, or that has no end.
+    #[tokio::test]
+    async fn metadata_is_read_from_the_address_that_was_given_and_no_other() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let elsewhere = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let address = format!("http://127.0.0.1:{port}/metadata?of=wiki");
+        for (address, allowed, why) in [
+            ("http://203.0.114.9/", "", "does not begin with https"),
+            (
+                "http://wiki.example.com/",
+                "10.0.0.0/8",
+                "does not begin with https",
+            ),
+            ("ftp://203.0.114.9/", "", "does not begin with https"),
+            (&address, "", "does not begin with https"),
+            (&address.replace("http", "https"), "", "not public"),
+            ("wiki", "", "does not begin with https"),
+        ] {
+            let said = outgoing(allowed).metadata_at(address).await.unwrap_err();
+            assert!(said.contains(why), "{address}: {said}");
+        }
+        assert!(futures_free(&listener));
+
+        let there = elsewhere.local_addr().unwrap();
+        let long = "a".repeat(LONGEST_METADATA);
+        for (status, body, expected) in [
+            ("200 OK", "<wiki/>", Ok("<wiki/>")),
+            ("200 OK", long.as_str(), Ok(long.as_str())),
+            ("200 OK", &format!("{long}a"), Err("longer than Hallkeep")),
+            ("404 Not Found", "secret", Err("404")),
+            (
+                &format!("302 Found\r\nLocation: http://{there}/"),
+                "",
+                Err("leads on to another"),
+            ),
+        ] {
+            let length = body.len();
+            let answer = format!(
+                "HTTP/1.1 {status}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}"
+            );
+            let outgoing = outgoing("127.0.0.0/8");
+            let (said, read) =
+                tokio::join!(outgoing.metadata_at(&address), answers(&listener, &answer));
+            assert!(
+                read.starts_with("GET /metadata?of=wiki HTTP/1.1\r\n"),
+                "{read}"
+            );
+            match (said, expected) {
+                (Ok(said), Ok(expected)) => assert_eq!(said, expected),
+                (Err(said), Err(expected)) => {
+                    assert!(said.contains(expected), "{said}");
+                    assert!(!said.contains("secret"), "{said}");
+                }
+                (said, expected) => panic!("{said:?} {expected:?}"),
+            }
+        }
+        assert!(futures_free(&elsewhere));
     }
 }

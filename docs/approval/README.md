@@ -31,6 +31,11 @@ A key for named apps still reads all that its role reads.
 | send people who open an app to a host that it did not have, once somebody was given the app | whoever has that place can act as them |
 | change someone's address, or start a recovery for them | with the two together, somebody else gets in as them |
 | give an app that more than ten people have another secret, another key for its proxy or only new addresses, or end its front check | nobody can sign in to it until it has been told |
+| sign with another key for SAML, once somebody was given an app that uses it | each of those apps lets nobody in until it has the new certificate |
+| change what people are called at an app that uses SAML, or what it is told of them, once somebody was given it | the app takes them for somebody else, or gives them other rights |
+| let people in to an app that uses SAML also where it asks for a second step, for another way to sign in or for another kind of name than they have, once somebody was given it | the app asked for more than your own rules do, and no longer gets it |
+| add an app under a SAML id that another app has or had, or give an app such an id | whoever has a name at the one is taken for the same person at the other |
+| give somebody an id at an app that belonged to somebody else | they open what was theirs |
 | take an app or a role in it from the people of another organization | their own admins have not asked for it |
 | change where letters are sent from | that server reads the links in them |
 | keep the audit log for a shorter time | what is older is gone for good |
@@ -39,7 +44,7 @@ A key for named apps still reads all that its role reads.
 
 The last one counts all agents of the organization together, over a day. Ten people one at a time are ten people. Whoever has again what was taken does not count.
 
-An app that nobody was ever given can be set up without a yes, and one that holds nothing of the kind can be removed again. A yes to removing an app is to what kinds of things go with it: if one person more has an id there by then, it still counts.
+An app that nobody was ever given can be set up without a yes, but for the two that are about an id: what stands behind one at the app was somebody's before. One that holds nothing of the kind can be removed again. A yes to removing an app is to what kinds of things go with it: if one person more has an id there by then, it still counts.
 
 Nobody says yes to a recovery of their own, also when nobody else is there to: a yes says that you know them, and nobody can say that of themselves.
 

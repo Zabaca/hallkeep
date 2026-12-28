@@ -7,24 +7,47 @@
     "needs": "Enterprise.",
     "from": ["saml"]
   },
-  "blanks": [],
+  "blanks": [
+    {
+      "name": "entity_id",
+      "title": "Entity ID",
+      "find": "Linear shows it on its SAML setup page.",
+      "example": "https://app.example.com/saml/linear",
+      "pattern": "^[!-~]{1,1024}$"
+    },
+    {
+      "name": "acs_address",
+      "title": "ACS URL",
+      "find": "Linear shows it on the same page.",
+      "example": "https://app.example.com/saml/acs"
+    }
+  ],
   "connections": [
     {
       "type": "saml",
-      "hallkeep": "not_yet",
-      "why": "Linear takes SAML only here, and Hallkeep does not sign in by SAML yet.",
-      "app": {},
-      "name_id": { "value": "The person's email address." },
-      "attributes": [
-        { "name": "name", "value": "name", "required": false },
-        { "name": "firstName", "value": "first_name", "required": false },
-        { "name": "lastName", "value": "last_name", "required": false }
+      "hallkeep": "ready",
+      "first": [
+        "Your email domain proved to Linear with a TXT record."
       ],
+      "add": {
+        "id": "{entity_id}",
+        "addresses": ["{acs_address}"],
+        "naming": { "format": "email", "from": "address" },
+        "attributes": [
+          { "name": "name", "from": "name" },
+          { "name": "firstName", "from": "given_name" },
+          { "name": "lastName", "from": "family_name" }
+        ]
+      },
       "where": {
-        "text": "Settings > Administration > Security, under Authentication methods, Configure next to SAML & SCIM. Adding your email domain and proving it with a TXT record comes last: from then on members at that domain sign in through Hallkeep. Admins and owners may keep another way in, by the workspace's authentication settings: see first that one of yours has it, since that is the way back."
+        "text": "Settings > Administration > Security, under Authentication methods, Configure next to SAML & SCIM. Adding your email domain comes last: from then on members at that domain sign in through Hallkeep. Admins and owners may keep another way in, by the workspace's authentication settings: see first that one of yours has it, since that is the way back."
       },
       "settings": [
-        { "field": "Metadata URL", "value": "{saml_metadata_address}", "note": "The XML itself can be pasted instead." }
+        {
+          "field": "Metadata URL",
+          "value": "{saml_metadata_address}",
+          "note": "The XML itself can be pasted instead."
+        }
       ],
       "from": ["saml"]
     }
@@ -54,8 +77,8 @@
     { "what": "The ACS URL and the entity ID. Linear shows them on its SAML setup page.", "looked": ["saml"] }
   ],
   "sources": [
-    { "id": "saml", "url": "https://linear.app/docs/saml-and-access-control", "read": "2026-12-27" },
+    { "id": "saml", "url": "https://linear.app/docs/saml-and-access-control", "read": "2026-12-28" },
     { "id": "scim", "url": "https://linear.app/docs/scim", "read": "2026-12-27" }
   ],
-  "checked": { "kind": "read", "date": "2026-12-27", "version": null }
+  "checked": { "kind": "read", "date": "2026-12-28", "version": null }
 }

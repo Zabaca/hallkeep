@@ -40,15 +40,12 @@
     {
       "type": "saml",
       "hallkeep": "not_yet",
-      "why": "Hallkeep does not sign in by SAML yet. Google Workspace takes OpenID Connect too.",
-      "app": {},
-      "name_id": {
-        "format": "urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress",
-        "value": "The person's primary address in Google, in the same letters."
+      "why": "Hallkeep does not set SAML up from a template yet. Google Workspace takes OpenID Connect too.",
+      "add": {
+        "naming": { "format": "email", "from": "address" }
       },
-      "attributes": [],
       "where": {
-        "text": "Admin console, Security, Authentication, SSO with third party IdP, Add SAML profile. Copy the Entity ID and ACS URL from its SP details. Assigning the profile to organizational units or groups comes last: try it on one unit or group with one person first. To go back, a super admin turns SSO off for that unit or group: Google's page gives single sign-on for super admins with its legacy profile only.",
+        "text": "Admin console, Security, Authentication, SSO with third party IdP, Add SAML profile. Copy the Entity ID and ACS URL from its SP details. The name that Google takes is the person's primary address there, in the same letters. Assigning the profile to organizational units or groups comes last: try it on one unit or group with one person first. To go back, a super admin turns SSO off for that unit or group: Google's page gives single sign-on for super admins with its legacy profile only.",
         "address": "https://admin.google.com/ac/security/sso"
       },
       "settings": [

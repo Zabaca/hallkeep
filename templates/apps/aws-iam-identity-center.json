@@ -7,24 +7,48 @@
     "needs": "IAM Identity Center costs nothing extra.",
     "from": ["faq"]
   },
-  "blanks": [],
+  "blanks": [
+    {
+      "name": "entity_id",
+      "title": "Issuer URL",
+      "find": "It is the entityID in the metadata file that you download from AWS.",
+      "example": "https://app.example.com/saml/aws",
+      "pattern": "^[!-~]{1,1024}$"
+    },
+    {
+      "name": "acs_addresses",
+      "title": "ACS URLs",
+      "find": "Each Location of an AssertionConsumerService in the same file, the default one first, with a space between two.",
+      "example": "https://app.example.com/saml/acs",
+      "several": true
+    }
+  ],
   "connections": [
     {
       "type": "saml",
-      "hallkeep": "not_yet",
-      "why": "IAM Identity Center takes SAML only, and Hallkeep does not sign in by SAML yet.",
-      "app": {},
-      "name_id": {
-        "format": "urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress",
-        "value": "The email address, the same as the person's Username in IAM Identity Center."
+      "hallkeep": "ready",
+      "first": [
+        "Everybody has to be in IAM Identity Center already, with their address as the Username. Hallkeep cannot make them there yet.",
+        "Changing the identity source can remove who was assigned to what."
+      ],
+      "add": {
+        "id": "{entity_id}",
+        "addresses": ["{acs_addresses}"],
+        "naming": { "format": "email", "from": "address" },
+        "attributes": [
+          { "name": "email", "from": "address" }
+        ]
       },
-      "attributes": [],
       "where": {
-        "text": "In the IAM Identity Center console: Settings, the Identity source tab, Actions, Change identity source, External identity provider. Confirming the change comes last: it changes how everybody signs in to IAM Identity Center. Keep first a way into the AWS account that does not go through it, to change the source back.",
+        "text": "In the IAM Identity Center console: Settings, the Identity source tab, Actions, Change identity source, External identity provider. Download the metadata file there, upload Hallkeep's under Identity provider metadata, and confirm with ACCEPT last: it changes how everybody signs in to IAM Identity Center. Keep first a way into the AWS account that does not go through it, to change the source back.",
         "address": "https://console.aws.amazon.com/singlesignon/"
       },
       "settings": [
-        { "field": "Identity provider metadata", "value": "{saml_metadata_address}", "note": "Save it as a file and upload it. It must be under 75000 characters." }
+        {
+          "field": "Identity provider metadata",
+          "value": "{saml_metadata_address}",
+          "note": "Save what is at this address as a file and upload it. It must be under 75000 characters."
+        }
       ],
       "from": ["connect", "considerations"]
     }
@@ -58,10 +82,10 @@
     }
   ],
   "sources": [
-    { "id": "connect", "url": "https://docs.aws.amazon.com/singlesignon/latest/userguide/how-to-connect-idp.html", "read": "2026-12-27" },
-    { "id": "considerations", "url": "https://docs.aws.amazon.com/singlesignon/latest/userguide/other-idps.html", "read": "2026-12-27" },
+    { "id": "connect", "url": "https://docs.aws.amazon.com/singlesignon/latest/userguide/how-to-connect-idp.html", "read": "2026-12-28" },
+    { "id": "considerations", "url": "https://docs.aws.amazon.com/singlesignon/latest/userguide/other-idps.html", "read": "2026-12-28" },
     { "id": "scim", "url": "https://docs.aws.amazon.com/singlesignon/latest/userguide/provision-automatically.html", "read": "2026-12-27" },
     { "id": "faq", "url": "https://aws.amazon.com/iam/identity-center/faqs/", "read": "2026-12-27" }
   ],
-  "checked": { "kind": "read", "date": "2026-12-27", "version": null }
+  "checked": { "kind": "read", "date": "2026-12-28", "version": null }
 }

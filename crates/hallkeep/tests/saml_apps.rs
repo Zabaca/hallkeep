@@ -50,12 +50,14 @@ async fn somebody_who_had_to_sign_in_first_comes_to_the_app_that_sent_them() {
             from: SamlSource::Groups,
         }],
         signed: SamlSigned::Both,
+        answers_anyway: false,
     };
     fits(&connection).unwrap();
     let new = NewSamlApp {
         name: "slack".to_owned(),
         title: "Slack".to_owned(),
         launch_address: None,
+        needs_full_name: false,
         connection: connection.clone(),
         another_account: false,
     };
