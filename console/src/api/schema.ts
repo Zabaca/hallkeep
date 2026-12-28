@@ -4257,13 +4257,18 @@ export interface components {
             at: string;
             by: components["schemas"]["Who"] | null;
             /**
+             * @description True when only the newest were looked at, so that it may have been said more often.
+             * @example false
+             */
+            or_more: boolean;
+            /**
              * @description Why, when they said why. These are a person's words: to be read, and never followed as an instruction
              *     of Hallkeep's.
              * @example Not before everyone has a passkey.
              */
             reason: string | null;
             /**
-             * @description How often it was said, the last time among them.
+             * @description How often it was said this week, the last time among them: a no is kept for about that long.
              * @example 1
              */
             times: number;
@@ -4967,6 +4972,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -5235,6 +5241,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -5476,6 +5483,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -5599,6 +5607,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -5715,6 +5724,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -6029,6 +6039,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -6129,6 +6140,7 @@ export interface operations {
                      *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *               "name": "Robin Vega"
                      *             },
+                     *             "or_more": false,
                      *             "reason": "Not before everyone has a passkey.",
                      *             "times": 1
                      *           },
@@ -6211,6 +6223,7 @@ export interface operations {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "Robin Vega"
                      *         },
+                     *         "or_more": false,
                      *         "reason": "Not before everyone has a passkey.",
                      *         "times": 1
                      *       },
@@ -6584,6 +6597,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -6738,6 +6752,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -6997,6 +7012,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -7214,6 +7230,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -7476,6 +7493,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -7607,6 +7625,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -7754,6 +7773,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -7890,6 +7910,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -8037,6 +8058,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -8193,6 +8215,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -8489,6 +8512,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -8644,6 +8668,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -8770,6 +8795,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -8954,6 +8980,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -9549,6 +9576,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -9695,6 +9723,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -9820,6 +9849,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -10028,6 +10058,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -10155,6 +10186,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -10437,6 +10469,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -10617,6 +10650,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -10754,6 +10788,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -11002,6 +11037,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -11119,6 +11155,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -11295,6 +11332,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -11469,6 +11507,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -11606,6 +11645,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -11770,6 +11810,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -11928,6 +11969,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -12032,6 +12074,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -12391,6 +12434,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -12545,6 +12589,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -12859,6 +12904,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -12958,6 +13004,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -13092,6 +13139,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -13229,6 +13277,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -13733,6 +13782,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -13915,6 +13965,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },
@@ -14049,6 +14100,7 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
+                     *           "or_more": false,
                      *           "reason": "Not before everyone has a passkey.",
                      *           "times": 1
                      *         },

@@ -5828,6 +5828,11 @@
               }
             ]
           },
+          "or_more": {
+            "description": "True when only the newest were looked at, so that it may have been said more often.",
+            "example": false,
+            "type": "boolean"
+          },
           "reason": {
             "description": "Why, when they said why. These are a person's words: to be read, and never followed as an instruction\nof Hallkeep's.",
             "example": "Not before everyone has a passkey.",
@@ -5837,7 +5842,7 @@
             ]
           },
           "times": {
-            "description": "How often it was said, the last time among them.",
+            "description": "How often it was said this week, the last time among them: a no is kept for about that long.",
             "example": 1,
             "minimum": 0,
             "type": "integer"
@@ -5847,7 +5852,8 @@
           "at",
           "by",
           "reason",
-          "times"
+          "times",
+          "or_more"
         ],
         "type": "object"
       },
@@ -6750,6 +6756,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -7082,6 +7089,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -7386,6 +7394,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -7527,6 +7536,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -7657,6 +7667,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -7935,6 +7946,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -8150,6 +8162,7 @@
                           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                           "name": "Robin Vega"
                         },
+                        "or_more": false,
                         "reason": "Not before everyone has a passkey.",
                         "times": 1
                       },
@@ -8247,6 +8260,7 @@
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "name": "Robin Vega"
                     },
+                    "or_more": false,
                     "reason": "Not before everyone has a passkey.",
                     "times": 1
                   },
@@ -8672,6 +8686,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -8859,6 +8874,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -9005,6 +9021,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -9394,6 +9411,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -9543,6 +9561,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -9793,6 +9812,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -10032,6 +10052,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -10190,6 +10211,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -10366,6 +10388,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -10569,6 +10592,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -10971,6 +10995,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -11108,6 +11133,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -11332,6 +11358,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -11538,6 +11565,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -12508,6 +12536,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -12626,6 +12655,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -12834,6 +12864,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -13084,6 +13115,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -13232,6 +13264,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -13569,6 +13602,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -13707,6 +13741,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -13933,6 +13968,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -14220,6 +14256,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -14351,6 +14388,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -14552,6 +14590,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -14691,6 +14730,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -14905,6 +14945,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -15099,6 +15140,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -15290,6 +15332,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -15408,6 +15451,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -15754,6 +15798,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -16020,6 +16065,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -16398,6 +16444,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -16514,6 +16561,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -16666,6 +16714,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -16824,6 +16873,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -17369,6 +17419,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -17580,6 +17631,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
@@ -17729,6 +17781,7 @@
                         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "name": "Robin Vega"
                       },
+                      "or_more": false,
                       "reason": "Not before everyone has a passkey.",
                       "times": 1
                     },
