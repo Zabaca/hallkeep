@@ -52,6 +52,14 @@ pub fn title(value: &Value) -> Read<String> {
     held(value, values::title)
 }
 
+/// A first or a last name, where empty text stands for none.
+pub fn name_part(value: &Value) -> Read<Option<String>> {
+    if value.as_str() == Some("") {
+        return Ok(None);
+    }
+    title(value).map(Some)
+}
+
 /// An email address.
 pub fn mail_address(value: &Value) -> Read<String> {
     held(value, values::mail_address)

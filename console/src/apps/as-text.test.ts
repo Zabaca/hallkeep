@@ -15,6 +15,7 @@ const wiki: AsText = {
   offline_access: false,
   outlasts_sign_out: false,
   tell_sign_out_address: null,
+  needs_full_name: false,
   front: undefined,
   roles: [{ name: "editor", title: "Editor" }],
   access: [
@@ -47,6 +48,12 @@ describe("an app as text", () => {
     );
     expect(file).toContain("groups_in_id_token = true\nprofile_in_id_token = true");
     expect(file).toContain('[apps.wiki.roles]\neditor = "Editor"');
+  });
+
+  test("says that an app needs a first and a last name", () => {
+    const app = { ...wiki, needs_full_name: true };
+    expect(commandOf(app)).toContain("--needs-full-name");
+    expect(fileOf(app)).toContain("needs_full_name = true");
   });
 
   test("leaves out a list that would not be the whole one", () => {

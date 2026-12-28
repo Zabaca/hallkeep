@@ -120,6 +120,10 @@
               "type": "array",
               "uniqueItems": true
             },
+            "needs_full_name": {
+              "description": "Whether it needs a first and a last name of each person, so that whoever lacks one is named on its page. They are let in all the same.",
+              "type": "boolean"
+            },
             "offline_access": {
               "description": "Whether it gets a refresh token when it asks for one.",
               "type": "boolean"
@@ -341,6 +345,30 @@
           "maxLength": 200,
           "minLength": 1,
           "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "people": {
+      "additionalProperties": false,
+      "description": "The first and last names of people who belong here, each by their address or id.",
+      "patternProperties": {
+        "@|^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$": {
+          "additionalProperties": false,
+          "description": "The first and last name of somebody who belongs here. A file makes nobody, and says nothing else of them.",
+          "properties": {
+            "family_name": {
+              "description": "Their last name. Empty text for none.",
+              "maxLength": 200,
+              "type": "string"
+            },
+            "given_name": {
+              "description": "Their first name, as apps that want one are told it. Empty text for none.",
+              "maxLength": 200,
+              "type": "string"
+            }
+          },
+          "type": "object"
         }
       },
       "type": "object"
