@@ -1903,6 +1903,10 @@
             "example": "3F:0A:99",
             "type": "string"
           },
+          "for_app": {
+            "$ref": "#/components/schemas/Short",
+            "description": "The app that an organization was made for, as a customer of whoever has the app."
+          },
           "for_good": {
             "$ref": "#/components/schemas/GoneForGood",
             "description": "What went with an app that was removed and that nobody can make again. Absent when there was nothing."
@@ -2228,7 +2232,8 @@
               "app_person_id_kept",
               "saml_name_refused",
               "saml_answer_too_long",
-              "saml_id_shared"
+              "saml_id_shared",
+              "signed_up"
             ],
             "examples": [
               "app_added"
@@ -13274,7 +13279,8 @@
                 "app_person_id_kept",
                 "saml_name_refused",
                 "saml_answer_too_long",
-                "saml_id_shared"
+                "saml_id_shared",
+                "signed_up"
               ],
               "type": "string"
             }
@@ -13520,7 +13526,8 @@
                 "app_person_id_kept",
                 "saml_name_refused",
                 "saml_answer_too_long",
-                "saml_id_shared"
+                "saml_id_shared",
+                "signed_up"
               ],
               "type": "string"
             }

@@ -15,6 +15,7 @@ use std::fmt::Display;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use hallkeep_core::provisioning::Stopped;
 use hallkeep_core::{Doing, Job, Jobs, Met, PassesOn, SessionId, Whose, Work};
 use hallkeep_keys::{KeyRing, Keys, KeysNow};
 use hallkeep_store::Store;
@@ -25,6 +26,7 @@ use tokio::time::{sleep, timeout};
 
 use crate::mail::{Mailer, NotSent};
 use crate::outgoing::Outgoing;
+use crate::provisioning::{Accounts, Readings};
 
 mod asking;
 pub mod beat;
@@ -37,6 +39,22 @@ mod sign_out;
 const LOOKS_EVERY: Duration = Duration::from_secs(1);
 /// Less than the two minutes for which a job is this copy's.
 const LONGEST: Duration = Duration::from_secs(110);
+/// What reads the accounts in an app can take longer, since some send a list of thousands by the dozen. It is held
+/// on to while it is under way.
+#[derive(Clone, Copy)]
+struct Pace {
+    holds_every: Duration,
+    /// After this long without a word from the database, another copy may have it.
+    lost_after: Duration,
+    /// Whoever takes longer is too slow for all of it.
+    longest: Duration,
+}
+
+const PACE: Pace = Pace {
+    holds_every: Duration::from_secs(30),
+    lost_after: LONGEST,
+    longest: Duration::from_secs(10 * 60),
+};
 /// How long the end waits for what is still under way, such as for the mail server's word on a letter.
 const LAST_WORK: Duration = Duration::from_secs(2);
 /// How often it is seen whether something that was counted is to be written down.
@@ -46,9 +64,10 @@ const COUNTED_FOR: Duration = Duration::from_secs(60 * 60);
 
 /// Why work could not be done, for whoever looks after the place it goes to. It holds no secret and
 /// names nobody.
+#[derive(Debug)]
 pub struct NotDone {
-    met: Met,
-    why: String,
+    pub met: Met,
+    pub why: String,
 }
 
 impl NotDone {
@@ -56,6 +75,15 @@ impl NotDone {
     pub fn silence(why: impl Display) -> Self {
         Self {
             met: Met::Silence,
+            why: why.to_string(),
+        }
+    }
+
+    /// The same, and the place said for how long.
+    pub fn busy(why: impl Display, wait: Duration) -> Self {
+        let wait = time::Duration::try_from(wait).unwrap_or(time::Duration::DAY);
+        Self {
+            met: Met::Busy(wait),
             why: why.to_string(),
         }
     }
@@ -128,6 +156,7 @@ pub struct With {
     pub keys: KeysNow,
     pub mailer: Mailer,
     pub outgoing: Outgoing,
+    pub readings: Readings,
 }
 
 /// How many letters go through the mail server of the installation at once, and what for. It is said
@@ -349,7 +378,81 @@ async fn take(with: &With, doing: &Doing) -> Vec<Job> {
     })
 }
 
+/// What looks after the accounts in an app.
+async fn look_after(with: &With, job: &Job) -> Result<(), NotDone> {
+    let (Some(app), Whose::Organization(owner)) = (job.app, job.whose) else {
+        return Err(NotDone::silence("It does not say in which app."));
+    };
+    let accounts = Accounts {
+        store: &with.store,
+        ring: &with.ring,
+        sends: &with.outgoing,
+        readings: &with.readings,
+        owner,
+        app,
+    };
+    let asked_with = accounts.connection().await?;
+    let work = async {
+        match &job.work {
+            Work::FindAccounts { changed } => accounts.find(job, changed).await,
+            Work::SettleAccount { member } => accounts.settle(job, *member, true).await,
+            Work::CloseAccount { member } => accounts.settle(job, *member, false).await,
+            _ => Err(NotDone::silence("It is about no account.")),
+        }
+    };
+    match hold(&with.store, job, PACE, work).await {
+        Ok(done) => done,
+        Err(LetGo::Lost) => Err(ended::too_late()),
+        Err(LetGo::TooLong) => {
+            if let Some(asked_with) = asked_with {
+                accounts.stop(&asked_with, Stopped::TooSlow).await?;
+            }
+            Err(NotDone::silence(
+                "The app takes longer to answer than there is time for.",
+            ))
+        }
+    }
+}
+
+/// Why work on a job was given up in the middle of it.
+#[derive(Debug, PartialEq, Eq)]
+enum LetGo {
+    /// It is another copy's by now, or that cannot be told.
+    Lost,
+    TooLong,
+}
+
+/// Holds on to a job until the work is done.
+async fn hold<T>(
+    store: &Store,
+    job: &Job,
+    pace: Pace,
+    work: impl Future<Output = T>,
+) -> Result<T, LetGo> {
+    let hold_on = async || {
+        loop {
+            sleep(pace.holds_every).await;
+            match store.hold_job(job, OffsetDateTime::now_utc()).await {
+                Ok(held) => return held,
+                Err(error) => tracing::warn!(code = error.code(), "{error}"),
+            }
+        }
+    };
+    let until_lost = async { while let Ok(true) = timeout(pace.lost_after, hold_on()).await {} };
+    tokio::select! {
+        done = work => Ok(done),
+        () = until_lost => Err(LetGo::Lost),
+        () = sleep(pace.longest) => Err(LetGo::TooLong),
+    }
+}
+
 async fn do_one(with: &With, job: &Job) -> Result<(), NotDone> {
+    if matches!(
+        job.work,
+        Work::FindAccounts { .. } | Work::SettleAccount { .. } | Work::CloseAccount { .. }
+    ) {
+        return look_after(with, job).await;
+    }
     let done = async {
         match (&job.work, job.whose) {
             (Work::TellSignedOut(end), _) => sign_out::tell(with, end).await,
@@ -386,6 +489,10 @@ async fn do_one(with: &With, job: &Job) -> Result<(), NotDone> {
             (Work::SendRecovery { .. } | Work::SendCode { .. }, _) => {
                 Err(NotDone::silence("It is taken by the clock."))
             }
+            (
+                Work::FindAccounts { .. } | Work::SettleAccount { .. } | Work::CloseAccount { .. },
+                _,
+            ) => Err(NotDone::silence("It is held on to.")),
             (Work::SendMail, _) => letters::send(with, job).await,
             (Work::SendOwnMail, Whose::Organization(id)) => letters::send_own(with, job, id).await,
             (Work::SendOwnMail, _) => Err(NotDone::silence("It does not say whose letter it is.")),
@@ -461,6 +568,14 @@ fn what(work: &Work) -> (&'static str, Option<&str>) {
             "Whoever asked for access could not be told the answer",
             None,
         ),
+        Work::FindAccounts { .. } => (
+            "Who should have an account in an app could not be found",
+            None,
+        ),
+        Work::SettleAccount { .. } => {
+            ("An account in an app could not be brought up to date", None)
+        }
+        Work::CloseAccount { .. } => ("An account in an app could not be closed", None),
         Work::SendMail | Work::SendOwnMail => ("A letter could not be sent", None),
     }
 }
@@ -468,8 +583,60 @@ fn what(work: &Work) -> (&'static str, Option<&str>) {
 #[cfg(test)]
 mod tests {
     use hallkeep_core::{JobId, Line};
+    use hallkeep_store::testing::Fixture;
 
     use super::*;
+
+    /// Work that can take longer than any other keeps its job from the other copies, and ends when it has lost it.
+    #[tokio::test]
+    async fn a_job_is_held_for_as_long_as_the_work_on_it_goes_on() {
+        let fixture = Fixture::create().await;
+        let (store, database) = (&fixture.store, &fixture.database);
+        let queued = format!(
+            "DELETE FROM jobs; INSERT INTO jobs (id, organization_id, kind, app_id, key)
+                VALUES (gen_random_uuid(), '{}', 'find_accounts', '{}', 'one')",
+            fixture.a.organization, fixture.a.app
+        );
+        database.run(queued).await;
+        let take = async || {
+            let soon = OffsetDateTime::now_utc() + time::Duration::seconds(5);
+            store.take_jobs(&Doing::default(), soon).await.unwrap()
+        };
+        let job = &take().await[0];
+        let quick = Pace {
+            holds_every: Duration::from_millis(20),
+            lost_after: Duration::from_secs(60),
+            longest: Duration::from_secs(120),
+        };
+        let held = "SELECT (next_at > now() + interval '1 minute')::text FROM jobs";
+        // It had run out, and is held again in a moment.
+        database.run("UPDATE jobs SET next_at = now()").await;
+        let until_held = async {
+            while database.value(held).await != "true" {
+                sleep(Duration::from_millis(5)).await;
+            }
+            take().await.len()
+        };
+        assert_eq!(hold(store, job, quick, until_held).await, Ok(0));
+
+        let longest = Duration::from_millis(100);
+        let short = Pace { longest, ..quick };
+        let never = std::future::pending::<()>;
+        assert_eq!(hold(store, job, short, never()).await, Err(LetGo::TooLong));
+        let lost_after = Duration::from_millis(100);
+        let silent = Pace {
+            holds_every: Duration::from_secs(60),
+            lost_after,
+            ..quick
+        };
+        assert_eq!(hold(store, job, silent, never()).await, Err(LetGo::Lost));
+        database.run("UPDATE jobs SET next_at = now()").await;
+        assert_eq!(take().await.len(), 1);
+        assert_eq!(hold(store, job, quick, never()).await, Err(LetGo::Lost));
+        // Nobody else takes it before this copy has let go of it.
+        assert!(PACE.lost_after + PACE.holds_every < Duration::from_secs(150));
+        assert!(PACE.lost_after < Duration::from_secs(120));
+    }
 
     fn job(place: &str) -> Job {
         Job {

@@ -4,6 +4,7 @@
 use std::iter::Peekable;
 use std::str::Chars;
 
+use hallkeep_core::is_plain;
 use serde_json::Value;
 
 /// The text on one line, without what cannot be seen. A whole sequence that a terminal would obey
@@ -44,14 +45,6 @@ pub fn one_word(word: &str) -> Option<String> {
     } else {
         in_quotes(word)
     }
-}
-
-/// Whether every shell reads it as it is, also cmd.
-pub fn is_plain(word: &str) -> bool {
-    word.starts_with(|first: char| first.is_ascii_alphanumeric() || "/._".contains(first))
-        && word
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"-_./:@+=".contains(&byte))
 }
 
 /// Stands beside a command with quotes in it.

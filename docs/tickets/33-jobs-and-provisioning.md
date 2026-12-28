@@ -74,7 +74,7 @@ The yes is to its print. It is refused when the settings or who can open the app
 | A match by address after that; an account that no longer says it is theirs | the same, for that account. A list of them at once shows each on both sides |
 | An account with another id: of another login system, or **of somebody who has left here** | the same, by name or by such a list. Then `App::take_over`; where the app never takes our id later, the yes is kept with the id that stands there (Result of 33a) |
 | **An address in the account that is not known as theirs**, before a change, opening again, deleting, and closing without our id in it | a person who reads the address, and the name of whoever shows it here. One yes settles it |
-| Another host for the connection; closing by deleting; nights that put right; how the app keeps ids | a person, when an agent asks. A new token for the same host does not wait |
+| Another address for the connection, also at the same host; closing by deleting; nights that put right; how the app keeps ids | a person, when an agent asks. A new token for the same address does not wait |
 | Several accounts, or several people, for one | nobody here: the page says what to put right in the app, and looks again |
 
 An agent never says whose an account is, also not where an organization lets agents do everything at once. That is 32c's rule for ids from elsewhere, and the same reason, `changes_who_is_who`.
@@ -266,13 +266,49 @@ Built 2026-12-27. Nothing makes a connection until 33e, so it reaches no app.
 
 **Left**
 
-- **For 33c:** the held job, `find` and `settle`; the marks `wanted` and `unsure_since`; that a stopped or not yet agreed connection is not used (`connection_of` says which it is, and holds nobody back). And:
-  - **A new token can be another app at the same address,** since some have one address for all their customers. After a new token the accounts that are known are asked for first. When none of them is there, the connection is being set up again, and nothing is written, made or closed. With at least one there it goes on, and when none was known yet nothing changes. Another path at the same host can be the same thing, and what is known stays then as well.
-  - **A late `keep_account` for Robin does not take the account back from Kim,** nor the yes that was given for Kim (`other_id`): by `wanted`. The `place` does not help there, since it is the same.
-  - **`stop_provisioning` compares `ways` as JSON,** so a row from before a new field is never stopped. What was read is to be compared, field by field with its defaults.
-  - **Another path at the same host waits for a person like another host,** when an agent asks. It ends the yes, so closing stops until somebody looks.
+- **For 33c:** all of it is in the Result of 33c.
 - **For 33d:** the yes to an account by a person, and with it the event that says whose an account is, which waits as `changes_who_is_who`. The way out of `SeveralPeople` and `SomebodyElses`, and what else stands for 33d under "Whom a step is held against". A `SomebodyElses` names the person and not the account, which the page needs as well.
-- **Before 33e lets anything connect:** an agent can still remove the app itself without a person's word, and with it go the connection and all that is known, as above. For that to wait, an approval has to see that somebody else removed the app meanwhile (`is_so` in the store's `approvals.rs` takes a change of a setting for done only while the app is there), and a person who removes such an app is asked to sign in again.
+- **Before 33e lets anything connect:** an agent can still remove the app itself without a person's word, and with it go the connection and all that is known, as above. One rule for every kind of app is being built on the branch `removing-waits`. Once 33b is on main, the accounts and yeses that would go with an app join it there.
 - **For 33e:** that the address begins with `https://` is refused by `App::new` and not by the store, which wants one with a host, and no name or password in it. Whoever saves it asks the crate first, with the token.
 
 **Not checked:** a real app; whether 30 seconds are enough for one with very many accounts.
+
+## Result of 33c
+
+Built 2026-12-27. The jobs run, and find no connection before 33e. No migration was needed.
+
+**What there is**
+
+| | |
+|---|---|
+| Find | `Store::find_accounts`. It is begun where an event is written down (`Tx::follow` in the store's `audit.rs`), so a new way to change access has it by itself. By hand it is begun by `say_theirs`, by a change to the connection and by `keep_account` |
+| Settle | `Accounts` in `hallkeep`'s `provisioning.rs`: one look, one step, and what came of it in `seen` or `waits`. `Waits` in the crate says what a person has to do |
+| The held job | `hold` in `jobs.rs`: held on to every 30 seconds, let go of when the database has not said yes for 110, and after ten minutes the connection stops as `TooSlow` |
+
+**Decided here**
+
+- **The hourly look is a chain.** Each look queues the next while the connection is on. So the jobs' own scope reads no connection, and an app that is stopped costs nothing.
+- **Closing has its own kind of job,** and with it a line of its own that no making can fill. Making waits for it, up to a minute in the job and then as when the app is silent. Somebody about whom the app has answered, and who is tried again later, holds up nobody.
+- **A connection that is stopped or being set up is not used,** but whose name or address changed is counted all the same. When it goes on, that is found.
+- **After a new token** the state is `NewToken`: the look asks for the hundred accounts that were seen last, one by one, and one that is there and still theirs is enough. With none, the connection is being set up again. What is known stays, for whoever gives the right token after all.
+- **What was found by itself takes nobody's account,** with one exception: an app that has just made an account with an id gives that id to whom it was made for. A yes by a person since the look began stands above that too.
+- **Only the token stops the connection at once.** For a 403, a redirect or an answer that is no SCIM, the app is asked for something that is about nobody. When that is answered, it is said of the one person.
+- **Before a step is taken, everybody is read again,** after the app has answered. Those who ask at once share a reading, and the look before may use one of the last five seconds.
+- **Right before anything is written in the app,** how it should be, the connection and the known account are read once more (`AsRead`). When one of them is another by then, nothing is sent, and it is looked at anew. **What is left:** the one request that writes. Whoever comes back while the app has it is deleted all the same, and gets a new account.
+- **"May have been made" is noted at every app,** right before the request, since an app can make an account after we have stopped waiting. That none is there counts only when the look began ten minutes after the request (`MADE_LATE`). Until then the closing is tried again, and holds up nobody. **So it is also when an account was found meanwhile,** since the next try can have made that one, and the first request be done after it is closed. An app that takes longer than that is not seen.
+- **After a day without an answer** all that is as old in that line is given up with it. **A closing has a day of its own,** from when somebody was to be out, also when their job was about something else before.
+- **An agent asks before it removes a connection as soon as the app was told anybody's address,** and not only once an account is known by its id. So `known` counts people of whom either is there.
+
+**Tried:** each job stopped at each request and ended by another copy, against three kinds of app (our program ends, the request does not get there, or the app does it and nobody hears of it; an app that says it failed is the same to a job, and the crate tries that); somebody who leaves at each request of the job that makes their account; a copy that comes back after another did its job; a change before and after the look that finds it; an id that is given out again; the token of another customer of the same app. Whatever changes who can open an app is looked for: the walk over every change in the store compares it with a look at everybody. 28 guards were taken out one at a time, and each made a test fail. 5,000 people in one group are found and queued in 2 seconds (a debug build).
+
+**An app that is removed** (`removing-waits`) counts the accounts whose id or address is known, with the connection's row held. Whatever writes those holds it too. What a look or the end of a job writes does not count, and does not hold it.
+
+**Left**
+
+- **Somebody who is still to have an account** is made one again at the next try when none is there, as 33a has it. An app that does the first one late, and takes an address twice, then has two. **Where it keeps our id,** the next preview shows that, and so does the day when they leave: a person is asked. **Where it keeps none,** nobody sees the second one but in the ten minutes, and it stays open when they leave.
+- **For 33f, a sentence in the report on leaving,** only for an app that keeps no id of ours: "This app does not keep Hallkeep's id, so a second account there with the same address would not be seen. Look for one in the app."
+- **For 33d:** at an app that cannot be asked for an address the whole list is read for each person. A first run over many needs one reading of the list for all.
+- **For 33f:** an account that a job makes, changes or closes has no entry in the log yet, only `seen` and `waits`. And the button that begins anew: it counts up `wanted` and begins a look.
+- **Somebody who is disabled in the whole installation** keeps their accounts in apps, since an organization's scope does not see that. They get into nothing by us.
+
+**Not checked:** a real app; the jobs through `Outgoing` as a whole; what 5,000 first accounts cost in an organization of 40,000, where each step reads everybody once more, for 100 to 150 ms.

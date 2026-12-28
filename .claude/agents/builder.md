@@ -41,6 +41,7 @@ You build one ticket, prove it, and open a pull request. The ticket is the spec.
 - Name the repository in every `gh` call (`-R Zabaca/hallkeep`): from another folder `gh pr edit 137` changes pull request 137 of whatever repository stands there, as it did once.
 - GitHub counts requests for all of the owner's sessions together, 5,000 an hour, and on 2026-12-28 they were used up. Do not wait for checks: push, report and end your turn, since the lead is told when one is red. Where you must know, ask once a minute at most, and never with `gh run watch`, which asks every three seconds.
 - A container that you start by hand goes with its volume: `docker run --rm`, or `docker rm --force --volumes <name>`. Without it each Postgres leaves one of up to 4 GB with no name.
+- **A message reaches you only when your turn ends.** So while a pull request of yours is being read and you build the next part, look into `../hallkeep-wt/letters/<branch>.md` before each new step and before each push: the lead writes there what holds it. It counts as the message does, and goes before what you are at. On 2026-12-28 two rounds waited two hours behind a long turn.
 - Do not start agents of your own.
 
 ## Report
