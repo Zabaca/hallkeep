@@ -85,7 +85,7 @@ impl Kept {
             ),
             Self::Came => format!(
                 "INSERT INTO saml_names (organization_id, app_id, entity_id, name, turn, person_id)
-                VALUES ('{here}', {id}, 'https://{app}.example.com', sha256('robin'), 1, '{person}')"
+                VALUES ('{here}', {id}, 'https://{app}.example.com', pg_catalog.sha256('robin'::bytea), 1, '{person}')"
             ),
             Self::IdByHand => format!(
                 "INSERT INTO saml_person_ids (organization_id, app_id, membership_id, called)
@@ -94,7 +94,7 @@ impl Kept {
             ),
             Self::Brought(more) => format!(
                 "INSERT INTO app_person_ids (organization_id, app_id, person_id, called)
-                SELECT '{here}', {id}, '{person}'::uuid, 'before'
+                SELECT '{here}'::uuid, {id}, '{person}'::uuid, 'before'
                 UNION ALL SELECT '{here}', {id}, md5('p' || n)::uuid, 'before ' || n
                     FROM generate_series(1, {more}) AS n
                 ON CONFLICT DO NOTHING"
@@ -214,13 +214,50 @@ async fn a_yes_to_removing_an_app_is_to_what_kinds_of_things_go_with_it() {
 /// What becomes of a table's rows when an app of theirs is removed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Side {
-    /// They go and nobody can make them again: [`ForGood`] counts them, and removing waits.
+    /// They go, at once or when all that waited for the app was told, and nobody can make them again. So they are
+    /// counted in [`ForGood`], and removing the app waits.
     ForGood,
-    /// They go, and somebody can make the same again, or they are of no use without the app.
+    /// They go with it, and somebody can make the same again, or they are of no use without it.
     Again,
-    /// They stay, at least until all that waits for the app was told.
+    /// They stay, or go in their own time.
     Stay,
 }
+
+const SIDES: [(&str, Side); 32] = [
+    ("access", Side::Again),
+    ("access_lost", Side::Stay),
+    ("access_requests", Side::Again),
+    ("admissions", Side::Stay),
+    ("app_offers", Side::Again),
+    ("app_organizations", Side::Again),
+    ("app_person_ids", Side::ForGood),
+    ("app_sessions", Side::Stay),
+    ("apps_that_worked", Side::Again),
+    ("asked_access", Side::Stay),
+    ("auth_codes", Side::Stay),
+    ("departure_apps", Side::Stay),
+    ("front_checks", Side::Again),
+    ("front_sessions", Side::Stay),
+    ("jobs", Side::Stay),
+    ("key_apps", Side::Again),
+    ("keys", Side::Stay),
+    ("last_opened", Side::Stay),
+    ("last_told", Side::Stay),
+    ("not_told", Side::Stay),
+    ("oidc_connections", Side::Again),
+    ("pending_requests", Side::Stay),
+    ("refresh_tokens", Side::Stay),
+    ("removed_apps", Side::Stay),
+    ("roles", Side::Again),
+    ("saml_addresses", Side::ForGood),
+    // To the app, one that is added again is the same, and it is held to what the first was told.
+    ("saml_app_ids", Side::Stay),
+    ("saml_connections", Side::ForGood),
+    ("saml_names", Side::Stay),
+    ("saml_other_accounts", Side::Stay),
+    ("saml_person_ids", Side::ForGood),
+    ("saml_requests", Side::Again),
+];
 
 /// Refusal R26. A new table that says something of an app is red here until it is said on which side it is.
 #[tokio::test]
@@ -231,19 +268,26 @@ async fn whatever_is_kept_with_an_app_is_on_one_side() {
             SELECT 'hallkeep.apps'::regclass::oid AS id
             UNION SELECT c.conrelid FROM pg_constraint c JOIN goes g ON g.id = c.confrelid
             WHERE c.contype = 'f' AND c.confdeltype = 'c')
-        SELECT string_agg(concat_ws(' ', c.relname, g.id IS NOT NULL), ', ' ORDER BY c.relname)
+        SELECT string_agg(concat_ws(' ', c.relname, CASE WHEN g.id IS NULL THEN 'stays' ELSE 'goes' END),
+            ', ' ORDER BY c.relname)
         FROM pg_class c LEFT JOIN goes g ON g.id = c.oid
         WHERE c.relnamespace = 'hallkeep'::regnamespace AND c.relkind IN ('r', 'p')
             AND c.relname <> 'apps' AND (g.id IS NOT NULL OR EXISTS (
                 SELECT FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0
                     AND NOT a.attisdropped AND a.attname ~ '(^|_)apps?(_|$)'))";
     let found = fixture.database.value(found).await;
-    let named = SIDES.iter().map(|(table, _)| *table);
-    println!("{found}");
-    assert_eq!(
-        found.split(", ").collect::<Vec<_>>(),
-        named.collect::<Vec<_>>()
-    );
+    let found = found.split(", ").map(|one| one.split_once(' ').unwrap());
+    let (found, become_of): (Vec<_>, Vec<_>) = found.unzip();
+    assert_eq!(found, SIDES.map(|(table, _)| table));
+    for ((table, side), becomes) in SIDES.into_iter().zip(become_of) {
+        let is_so = match side {
+            Side::ForGood => true,
+            Side::Again => becomes == "goes",
+            Side::Stay => becomes == "stays",
+        };
+        assert!(
+            is_so,
+            "{table} {becomes}, and is said to be on the side {side:?}"
+        );
+    }
 }
-
-const SIDES: &[(&str, Side)] = &[("", Side::ForGood), ("", Side::Again), ("", Side::Stay)];

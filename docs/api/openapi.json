@@ -1752,6 +1752,10 @@
             "example": "3F:0A:99",
             "type": "string"
           },
+          "for_good": {
+            "$ref": "#/components/schemas/GoneForGood",
+            "description": "What went with an app that was removed and that nobody can make again. Absent when there was nothing."
+          },
           "from": {
             "$ref": "#/components/schemas/Holding",
             "description": "Who lost the role or the access."
@@ -3045,6 +3049,25 @@
             "type": "boolean"
           }
         },
+        "type": "object"
+      },
+      "GoneForGood": {
+        "properties": {
+          "ids": {
+            "description": "How many people it knew by an id of their own.",
+            "example": 37,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "saml": {
+            "description": "Whether it signed people in by SAML, so that its addresses and certificates went too.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ids",
+          "saml"
+        ],
         "type": "object"
       },
       "Group": {
@@ -5511,6 +5534,7 @@
           "opens_to_others",
           "takes_in_app",
           "shortens_log",
+          "loses_for_good",
           "takes_from_many",
           "takes_from_others",
           "stops_sign_in",

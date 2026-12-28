@@ -356,6 +356,19 @@ pub struct Details {
     /// addresses. This app itself is among them when it got another id than the one that it had people under.
     #[schema(nullable = false)]
     others: Option<Vec<AppBefore>>,
+    /// What went with an app that was removed and that nobody can make again. Absent when there was nothing.
+    #[schema(nullable = false)]
+    for_good: Option<GoneForGood>,
+}
+
+#[derive(ToSchema)]
+#[allow(dead_code, reason = "it describes what the log holds")]
+pub struct GoneForGood {
+    /// How many people it knew by an id of their own.
+    #[schema(example = 37)]
+    ids: usize,
+    /// Whether it signed people in by SAML, so that its addresses and certificates went too.
+    saml: bool,
 }
 
 #[derive(ToSchema)]

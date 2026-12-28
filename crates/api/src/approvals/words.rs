@@ -1543,7 +1543,23 @@ mod tests {
         };
         let here = "https://wiki.example.com/saml";
         let there = "https://wiki.example.com/two";
+        let removed = |ids, saml| Event::AppRemoved {
+            app: app("Wiki"),
+            for_good: ForGood { ids, saml },
+        };
         for (event, risk, short, words) in [
+            (
+                removed(37, false),
+                Risk::LosesForGood,
+                "Remove \"Wiki\" for good",
+                "Remove the app \"Wiki\" (wiki), with all access to it. 37 people are known there by an id of their own, which nobody can make again.",
+            ),
+            (
+                removed(1, true),
+                Risk::LosesForGood,
+                "Remove \"Wiki\" for good",
+                "Remove the app \"Wiki\" (wiki), with all access to it. 1 person is known there by an id of their own, which nobody can make again. People sign in to it by SAML, and what was set up for that goes for good: its addresses and its certificates.",
+            ),
             (
                 changed("saml.attribute", "", "groups=name"),
                 Risk::ChangesWhoIsWho,
