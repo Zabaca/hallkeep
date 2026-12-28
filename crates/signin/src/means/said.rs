@@ -93,9 +93,10 @@ pub async fn page<S: Storage>(
         Ok(_) => SaysSo::ByTheOperator,
     };
     let for_app = request.and_then(|(_, request)| request.app);
-    let by = app.named(for_app.as_ref()).await?;
+    let way = app.named(for_app.as_ref()).await?;
+    let way = app.or_the_only_look(way).await?;
     show(&AddressPage {
-        frame: Frame::of(&here).by(by),
+        frame: Frame::of(&here).on(way),
         asked,
         organization: one.organization,
         address: one.address,

@@ -1,11 +1,13 @@
 //! The styles, fonts and scripts, built into the program. The colours, type and fonts are the
 //! console's own files (ADR 0008).
 
+use std::borrow::Cow;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::OnceLock;
 
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
+use hallkeep_look::colour::accent_for;
 
 use crate::Problem;
 use crate::site::Part;
@@ -89,6 +91,8 @@ pub fn version() -> &'static str {
     VERSION.get_or_init(|| {
         let mut hasher = DefaultHasher::new();
         FILES.hash(&mut hasher);
+        // The sheet of a colour is not among them: it is made by these sums when it is asked for.
+        include_bytes!("../../look/src/colour.rs").hash(&mut hasher);
         format!("{:016x}", hasher.finish())
     })
 }
@@ -97,7 +101,11 @@ pub async fn send(Part((asked, folder, file)): Part<(String, String, String)>) -
     let found = FILES
         .iter()
         .find(|(in_folder, name, ..)| *in_folder == folder && *name == file);
-    let Some((_, _, kind, content)) = found else {
+    let found = match found {
+        Some((_, _, kind, content)) => Some((*kind, Cow::Borrowed(*content))),
+        None => sheet(&folder, &file).map(|sheet| (CSS, Cow::Owned(sheet.into_bytes()))),
+    };
+    let Some((kind, content)) = found else {
         return Problem::NotFound.into_response();
     };
     // While copies of two versions run, one can be asked for the other's. What it has will do, and
@@ -108,8 +116,30 @@ pub async fn send(Part((asked, folder, file)): Part<(String, String, String)>) -
         "no-store"
     };
     let headers = [
-        (header::CONTENT_TYPE, *kind),
+        (header::CONTENT_TYPE, kind),
         (header::CACHE_CONTROL, caching),
     ];
-    (headers, *content).into_response()
+    (headers, content).into_response()
+}
+
+/// The stylesheet of one colour, which is named by its six digits. It says the five things of
+/// `tokens.css` that are the accent, and nothing else; no name but such digits is taken.
+fn sheet(folder: &str, file: &str) -> Option<String> {
+    let digits = file.strip_suffix(".css")?;
+    let is_colour = digits.len() == 6
+        && digits
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
+    if folder != "look" || !is_colour {
+        return None;
+    }
+    let shades = accent_for(&format!("#{digits}")).ok()?;
+    Some(format!(
+        ":root{{--accent:{};--accent-hover:{};--on-accent:{};--on-accent-soft:{};--in-accent:{}}}\n",
+        shades.accent,
+        shades.accent_hover,
+        shades.on_accent,
+        shades.on_accent_soft,
+        shades.in_accent,
+    ))
 }

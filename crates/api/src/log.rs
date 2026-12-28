@@ -632,6 +632,9 @@ fn fields(changes: &[Change]) -> String {
         "given_name" => "first name".to_owned(),
         "family_name" => "last name".to_owned(),
         "needs_full_name" => "whether it needs a first and a last name".to_owned(),
+        "help_address" => "the address for help".to_owned(),
+        "terms_address" => "the address of the terms".to_owned(),
+        "privacy_address" => "the address of the privacy notice".to_owned(),
         other => other.to_owned(),
     };
     let fields: Vec<_> = changes.iter().map(word).collect();
@@ -713,6 +716,10 @@ fn asked_for(what: &str, about: &Gravest) -> String {
         }
         ("changes_way_in", Some(member), None, _) => Some(format!("start a recovery for {member}")),
         ("changes_mail", ..) => Some("change how letters are sent".to_owned()),
+        ("changes_sign_in_page", _, _, Some(app)) => {
+            Some(format!("change what the sign-in page of {app} links to"))
+        }
+        ("changes_sign_in_page", ..) => Some("change what the sign-in page links to".to_owned()),
         // From before it was written down, or by a later version.
         _ => None,
     };
@@ -1144,6 +1151,10 @@ pub fn did(event: &Event) -> String {
             format!("changed {} of the mail settings", fields(changes))
         }
         Event::MailSettingsRemoved => "removed the mail settings".to_owned(),
+        Event::LookChanged { app: one, changes } => {
+            let whose = one.as_ref().map_or_else(|| "the organization".to_owned(), app);
+            format!("changed {} of the look of {whose}", fields(changes))
+        }
         // 14
         Event::OrganizationChanged { changes } => {
             format!("changed {} of the organization", fields(changes))

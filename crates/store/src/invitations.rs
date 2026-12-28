@@ -629,6 +629,7 @@ impl Store {
                     };
                     let to = inside.settings(None).await?.organization.title;
                     let rules = inside.rules(None).await?.rules;
+                    let look = inside.look_set(None).await?;
                     let was_here = inside.who_left(&used.address).await?.is_some();
                     let mut finding = inside.enter(System::FindPerson).await?;
                     let mut holder = Holder::Nobody;
@@ -645,6 +646,7 @@ impl Store {
                         was_here,
                         by_mail: used.by_mail,
                         takes: rules.methods,
+                        look,
                         expires_at,
                     };
                     found.insert(link, OfLink::Says(Box::new(invited)));

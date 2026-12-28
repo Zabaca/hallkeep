@@ -11,7 +11,7 @@ use axum::extract::Request;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use hallkeep_core::{
+use hallkeep_core::{OfApp, 
     AccessStorage, AppId, Attempt, CameAs, CameFrom, Choice, Decision, MayTry, OrganizationId,
     Outage, PendingRequest, PersonId, REQUEST_LASTS, REQUESTS_OF_A_BROWSER, RequestId, Session,
     Sessions, SignIns, Tries, Try, Visitor, Waiting, decide_access,
@@ -37,8 +37,8 @@ pub struct Choosing {
     pub issuer: String,
     /// The app's title.
     pub app: String,
-    /// The title of the organization that the app belongs to.
-    pub owner: Option<String>,
+    /// Whose the app is, and how it looks.
+    pub of: Option<OfApp>,
     pub choices: Vec<Choose>,
 }
 
@@ -56,7 +56,7 @@ impl Choosing {
     pub fn of(
         issuer: String,
         app: String,
-        owner: Option<String>,
+        of: Option<OfApp>,
         choices: Vec<Choice>,
         go_on: &str,
     ) -> Self {
@@ -67,7 +67,7 @@ impl Choosing {
         Self {
             issuer,
             app,
-            owner,
+            of,
             choices: choices.collect(),
         }
     }

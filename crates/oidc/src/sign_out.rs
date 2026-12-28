@@ -20,7 +20,7 @@ use axum::extract::rejection::{QueryRejection, RawFormRejection};
 use axum::extract::{Query, RawForm, RawQuery, State};
 use axum::http::HeaderMap;
 use axum::response::Response;
-use hallkeep_core::{
+use hallkeep_core::{Look, 
     AskedAt, CameFrom, ConnectedApp, OidcAddresses, PendingRequest, PersonId, RequestFault,
     SessionId, ToSignOut,
 };
@@ -51,6 +51,8 @@ pub struct SignedOut {
     pub issuer: String,
     /// The title of the app they came from, and the address there that they can go back to.
     pub back: Option<(String, String)>,
+    /// That app's look.
+    pub look: Look,
 }
 
 /// What is kept while the person is asked. It is held against the app again when they have answered.
@@ -275,34 +277,40 @@ impl<S: Storage, P: Pages> App<S, P> {
                 let now = OffsetDateTime::now_utc();
                 let ended = self.storage.end_session(here.person, here.session, now);
                 ended.await.map_err(Failed::stored::<S>)?;
-                let mut response = self.go_back(&issuer, &asked)?;
+                let mut response = self.go_back(&issuer, &asked).await?;
                 let cleared = Cookies::of(&issuer).clear(TokenKind::Session);
                 set_cookie(&mut response, &cleared)?;
                 Ok(response)
             }
-            None => self.go_back(&issuer, &asked),
+            None => self.go_back(&issuer, &asked).await,
         }
     }
 
     /// By itself only when an app showed whose it is. Otherwise any site could send people on from our
     /// address.
-    fn go_back(&self, issuer: &str, asked: &Asked) -> Result<Response, PageProblem> {
+    async fn go_back(&self, issuer: &str, asked: &Asked) -> Result<Response, PageProblem> {
         match (asked.back(), &asked.hint) {
             (Some(back), Some(_)) => Ok(redirect(&back)?),
-            (back, _) => Ok(self.last_page(issuer, asked.app.as_ref(), back)),
+            (back, _) => Ok(self.last_page(issuer, asked.app.as_ref(), back).await),
         }
     }
 
-    fn last_page(
+    async fn last_page(
         &self,
         issuer: &str,
         app: Option<&ConnectedApp>,
         back: Option<String>,
     ) -> Response {
+        // They are signed out, and are told so also where the look cannot be read.
+        let of = match app {
+            Some(app) => self.storage.of_app(app.app.id).await.ok().flatten(),
+            None => None,
+        };
         let title = app.map(|app| app.app.title.clone());
         self.pages.signed_out(SignedOut {
             issuer: issuer.to_owned(),
             back: title.zip(back),
+            look: of.map(|of| of.look).unwrap_or_default(),
         })
     }
 
@@ -348,18 +356,18 @@ impl<S: Storage, P: Pages> App<S, P> {
             return Ok(redirect(&format!("{issuer}/sign-out"))?);
         }
         let Some(Query(asked)) = asked else {
-            return Ok(self.last_page(&issuer, None, None));
+            return Ok(self.last_page(&issuer, None, None).await);
         };
         let kept: Kept = match self.visits().kept(headers, &asked, SIGNED_OUT).await {
             Ok((kept, _)) => kept,
             // They are signed out all the same.
-            Err(Stop::RequestOver) => return Ok(self.last_page(&issuer, None, None)),
+            Err(Stop::RequestOver) => return Ok(self.last_page(&issuer, None, None).await),
             Err(stop) => return Err(stop.into()),
         };
         let app = self.app(Some(&kept.client_id)).await?;
         let back = app
             .as_ref()
             .and_then(|app| after_sign_out(app, &kept.address, kept.state.as_deref()));
-        Ok(self.last_page(&issuer, app.as_ref(), back))
+        Ok(self.last_page(&issuer, app.as_ref(), back).await)
     }
 }

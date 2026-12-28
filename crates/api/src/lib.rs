@@ -22,7 +22,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodFilter, MethodRouter, any, get, on};
 use hallkeep_core::{
     AccessStorage, Answers, Approvals, Asking, Departures, Explains, FrontChecks, Installation,
-    Invitations, KeyStorage, Mailing, Management, Means, Organizations, Plans, Postbox, SamlApps,
+    Invitations, KeyStorage, Looks, Mailing, Management, Means, Organizations, Plans, Postbox, SamlApps,
     SamlLogins, SamlSetup, Sessions, SignIns, Tries,
 };
 use hallkeep_keys::KeyRing;
@@ -41,6 +41,7 @@ mod front_check;
 mod groups;
 mod invitations;
 mod json;
+mod looks;
 mod keys;
 mod limits;
 mod log;
@@ -81,6 +82,7 @@ pub trait Storage:
     + Mailing
     + Organizations
     + FrontChecks
+    + Looks
     + Plans
     + Approvals
     + Explains
@@ -106,6 +108,7 @@ impl<S> Storage for S where
         + Mailing
         + Organizations
         + FrontChecks
+        + Looks
         + Plans
         + Approvals
         + Explains
@@ -166,6 +169,7 @@ pub fn table<S: Storage>() -> Vec<Route<S>> {
         mail::routes(),
         organization::routes(),
         front_check::routes(),
+        looks::routes(),
         plans::routes(),
         approvals::routes(),
         explain::routes(),
@@ -186,6 +190,7 @@ fn names() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
         mail::NAMES,
         organization::NAMES,
         front_check::NAMES,
+        looks::NAMES,
         plans::NAMES,
         approvals::NAMES,
         explain::NAMES,

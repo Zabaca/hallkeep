@@ -4,6 +4,7 @@
 use askama::Template;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
+use hallkeep_core::{Look, OfApp};
 
 use crate::assets;
 use crate::pages::Line;
@@ -34,6 +35,7 @@ const POLICIES: [(&str, HeaderValue); 2] = [
 pub struct AnswerPage {
     pub assets: &'static str,
     pub line: Line,
+    pub look: Look,
     /// The app's title.
     pub app: String,
     /// Where the app takes answers.
@@ -43,15 +45,15 @@ pub struct AnswerPage {
 }
 
 impl AnswerPage {
-    /// `owner` is the organization that the app belongs to, and `issuer` this server's address.
+    /// `of` says whose the app is and how it looks, and `issuer` is this server's address.
     pub fn answer(
         issuer: &str,
         app: String,
-        owner: Option<String>,
+        of: Option<OfApp>,
         address: String,
         fields: Vec<(&'static str, String)>,
     ) -> Response {
-        let line = Line::to(issuer, &app, owner);
+        let (line, look) = Line::and_look(issuer, &app, of);
         let begins = |scheme: &str| {
             let sent = address.as_bytes().get(..scheme.len());
             sent.is_some_and(|sent| sent.eq_ignore_ascii_case(scheme.as_bytes()))
@@ -62,6 +64,7 @@ impl AnswerPage {
             let mut page = show(&Self {
                 assets: assets::version(),
                 line,
+                look,
                 app,
                 address,
                 fields,

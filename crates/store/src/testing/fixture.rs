@@ -716,6 +716,9 @@ async fn side(
     // hash.
     for sql in [
         "INSERT INTO invitation_groups (organization_id, invitation_id, group_id) VALUES ($1, $6, $5)",
+        "INSERT INTO pictures (organization_id, hash, png, width, height) VALUES ($1, sha256($1::text::bytea), $8, 1, 1)",
+        "INSERT INTO looks (organization_id, colour, picture) VALUES ($1, '#1a7f64', sha256($1::text::bytea))",
+        "INSERT INTO looks (organization_id, app_id, help_address) VALUES ($1, $2, 'https://wiki.example.com/help')",
         "INSERT INTO mail_settings (organization_id, host, port, sender) VALUES ($1, 'mail.example.com', 587, 'login@example.com')",
         // To itself, as in `app_organizations`: what one organization offers another, a test of its
         // own shows.

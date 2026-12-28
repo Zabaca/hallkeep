@@ -385,6 +385,7 @@ async fn page_again<S: Storage>(
     }
     if joins.opens.is_empty() || !parts.faults().is_empty() {
         let page = join_page(&app, &here, named, invited, &session, Some(&joins), &keeps).await?;
+        let frame = frame.looking(&page.invited.look);
         return show(&JoinPage {
             frame,
             typed: parts,
@@ -441,7 +442,7 @@ async fn shown<S: Storage>(
             None => (invited.name.clone().unwrap_or_default(), Typed::default()),
         };
         return show(&InvitationPage {
-            frame,
+            frame: frame.looking(&invited.look),
             link,
             name,
             typed,
@@ -491,7 +492,7 @@ fn stops_page<S: Storage>(
     let is_address = |one: &&Opens| matches!(one, Opens::Address { .. });
     StopsPage {
         typed: Typed::default(),
-        frame,
+        frame: frame.looking(&invited.look),
         link,
         invited,
         session: session.id.as_uuid().to_string(),
@@ -523,7 +524,7 @@ async fn join_page<S: Storage>(
     };
     let asks: Vec<_> = opens.map(row).collect();
     Ok(JoinPage {
-        frame: Frame::of(here),
+        frame: Frame::of(here).looking(&invited.look),
         link,
         invited,
         name: home.map_err(Problem::stored::<S>)?.name,
@@ -867,7 +868,7 @@ async fn password_page<S: Storage>(
 ) -> Result<Response, Problem> {
     let (_, invited) = with_password(&app, &here, &link).await?;
     show(&JoinPasswordPage {
-        frame: Frame::of(&here),
+        frame: Frame::of(&here).looking(&invited.look),
         link,
         name: invited.name.clone().unwrap_or_default(),
         address: invited.address.clone(),
@@ -903,7 +904,7 @@ async fn password<S: Storage>(
     let (parts_typed, parts) = Typed::read(&typed.given_name, &typed.family_name);
     let again = |wrong_name, wrong| {
         let page = JoinPasswordPage {
-            frame: Frame::of(&here),
+            frame: Frame::of(&here).looking(&invited.look),
             link: link.clone(),
             name: typed.name.trim().to_owned(),
             address: invited.address.clone(),

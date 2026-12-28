@@ -17,7 +17,7 @@ use uuid::Uuid;
 use webauthn_rs::prelude::PublicKeyCredential;
 
 use crate::home::{Offered, page_of};
-use crate::pages::{AskedBy, Frame, GoingOnPage, SignInPage, show};
+use crate::pages::{Frame, GoingOnPage, SignInPage, Way, show};
 use crate::problem::Problem;
 use crate::site::{Here, secret_value};
 use crate::steps::{Answer, Nothing, Posted, Sent, Step, go};
@@ -187,9 +187,9 @@ impl Onward {
         match for_app {
             None => Ok(Redirect::to(&to).into_response()),
             Some(for_app) => {
-                let by = app.named(Some(&for_app)).await?;
+                let way = app.named(Some(&for_app)).await?;
                 show(&GoingOnPage {
-                    frame: Frame::of(here).by(by),
+                    frame: Frame::of(here).on(way),
                     app: for_app.title,
                     to,
                 })
@@ -251,28 +251,40 @@ impl<S: Storage> App<S> {
         kept.await.map_err(Problem::stored::<S>)
     }
 
-    /// What the last line of a page on the way to `app` names.
-    pub async fn named(&self, app: Option<&Mention<AppId>>) -> Result<Option<AskedBy>, Problem> {
+    /// What a page on the way to `app` shows of it. Nothing where there is no app.
+    pub async fn named(&self, app: Option<&Mention<AppId>>) -> Result<Way, Problem> {
         let Some(app) = app else {
-            return Ok(None);
+            return Ok(Way::default());
         };
-        let owner = self.storage.owner_of(app.id).await;
-        let owner = owner.map_err(Problem::stored::<S>)?;
-        Ok(owner.map(|owner| AskedBy {
-            app: app.title.clone(),
-            owner,
-        }))
+        let of = self.storage.of_app(app.id).await;
+        let of = of.map_err(Problem::stored::<S>)?;
+        Ok(Way::to(&app.title, of))
     }
 
-    /// The same for a step of signing in: the app of the request that it is a step of. None on the way
-    /// to a page of Hallkeep's own.
-    pub async fn on_the_way(&self, here: &Here, asked: &Asked) -> Result<Option<AskedBy>, Problem> {
+    /// The same for a page that is on the way somewhere: the app of the request that it is a step of.
+    /// Nothing on the way to a page of Hallkeep's own.
+    pub async fn on_the_way(&self, here: &Here, asked: &Asked) -> Result<Way, Problem> {
         if asked.own().is_some() {
-            return Ok(None);
+            return Ok(Way::default());
         }
         let found = self.request(here, asked.request.as_deref()).await?;
         let app = found.and_then(|(_, request)| request.app);
         self.named(app.as_ref()).await
+    }
+
+    /// The same for a page that signs somebody in.
+    pub async fn at_sign_in(&self, here: &Here, asked: &Asked) -> Result<Way, Problem> {
+        let way = self.on_the_way(here, asked).await?;
+        self.or_the_only_look(way).await
+    }
+
+    /// A sign-in for no app looks as the only organization does.
+    pub async fn or_the_only_look(&self, mut way: Way) -> Result<Way, Problem> {
+        if way.by.is_none() {
+            let look = self.storage.only_look().await;
+            way.look = look.map_err(Problem::stored::<S>)?;
+        }
+        Ok(way)
     }
 
     /// Where someone goes once they have shown what they were asked for.
@@ -426,9 +438,10 @@ async fn shown<S: Storage>(
         ..asked
     };
     let for_app = request.and_then(|(_, request)| request.app);
-    let by = app.named(for_app.as_ref()).await?;
+    let way = app.named(for_app.as_ref()).await?;
+    let way = app.or_the_only_look(way).await?;
     show(&SignInPage {
-        frame: frame.by(by),
+        frame: frame.on(way),
         app: for_app.map(|app| app.title),
         signed_out: asked.signed_out.is_some(),
         name,

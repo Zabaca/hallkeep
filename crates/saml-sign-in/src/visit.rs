@@ -404,9 +404,9 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
                 let (issuer, id) = (&turn.issuer, returned.request);
                 let title = turn.app.app.title.clone();
                 let go_on = format!("{issuer}{CONTINUE}?request={id}");
-                let owner = self.storage.owner_of(turn.app.app.id).await;
-                let owner = owner.map_err(Failed::stored::<S>)?;
-                let choosing = Choosing::of(issuer.to_string(), title, owner, choices, &go_on);
+                let of = self.storage.of_app(turn.app.app.id).await;
+                let of = of.map_err(Failed::stored::<S>)?;
+                let choosing = Choosing::of(issuer.to_string(), title, of, choices, &go_on);
                 Ok(self.pages.choose(choosing))
             }
         }
@@ -593,11 +593,11 @@ impl<S: Storage, P: Pages> Visiting<S, P> {
     }
 
     async fn post(&self, turn: &Turn, posted: &Posted) -> Result<Response, Failed> {
-        let owner = self.storage.owner_of(turn.app.app.id).await;
+        let of = self.storage.of_app(turn.app.app.id).await;
         Ok(self.pages.post(Posting {
             issuer: turn.issuer.to_string(),
             app: turn.app.app.title.clone(),
-            owner: owner.map_err(Failed::stored::<S>)?,
+            of: of.map_err(Failed::stored::<S>)?,
             address: posted.address().to_owned(),
             answer: posted.field(),
             relay_state: turn.request.relay_state.clone(),

@@ -58,6 +58,27 @@ fn one(change: &Change) -> (String, Option<String>) {
             let now = format!("The audit log is kept for {}.", time(to, 24 * 60));
             return (now, Some(time(from, 24 * 60)));
         }
+        "colour" if to.is_empty() => return (
+            "No colour is set any more.".to_owned(),
+            Some(from.to_owned()),
+        ),
+        "colour" => {
+            let before = (!from.is_empty()).then(|| from.to_owned());
+            return (format!("The colour is {to}."), before);
+        }
+        part @ ("help_address" | "terms_address" | "privacy_address") => {
+            let what = match part {
+                "help_address" => "help",
+                "terms_address" => "the terms",
+                _ => "the privacy notice",
+            };
+            let now = if to.is_empty() {
+                format!("There is no link to {what} set any more.")
+            } else {
+                format!("The link to {what} leads to {}.", quoted(to))
+            };
+            return (now, (!from.is_empty()).then(|| quoted(from)));
+        }
         "methods" => {
             let now = format!("To sign in, people can use {}.", methods(to));
             return (now, Some(methods(from)));

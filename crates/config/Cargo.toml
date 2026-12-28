@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 hallkeep-core.workspace = true
+hallkeep-look.workspace = true
 ipnet.workspace = true
 regex-lite.workspace = true
 serde.workspace = true

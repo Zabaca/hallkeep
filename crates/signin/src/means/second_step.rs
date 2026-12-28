@@ -133,7 +133,8 @@ pub async fn page_after<S: Storage>(
     asked: Result<Query<Asked>, QueryRejection>,
 ) -> Result<Response, Problem> {
     let mut page = page_of(&here, Asked::of(asked), after(id), None);
-    page.frame.line.by = app.on_the_way(&here, &page.asked).await?;
+    let way = app.at_sign_in(&here, &page.asked).await?;
+    page.frame.set_way(way);
     show(&page)
 }
 
@@ -156,7 +157,8 @@ pub async fn typed_after<S: Storage>(
         Ok(second) => second,
         Err(reference) => {
             let mut page = page_of(&here, asked, after(id), Some(wrong_code(reference)));
-            page.frame.line.by = app.on_the_way(&here, &page.asked).await?;
+            let way = app.at_sign_in(&here, &page.asked).await?;
+            page.frame.set_way(way);
             return show_as(StatusCode::FORBIDDEN, &page);
         }
     };
@@ -188,7 +190,8 @@ pub async fn page<S: Storage>(
         return Ok(Redirect::to(&to).into_response());
     }
     let mut page = page_of(&here, asked, FROM_A_SESSION.to_owned(), None);
-    page.frame.line.by = app.on_the_way(&here, &page.asked).await?;
+    let way = app.at_sign_in(&here, &page.asked).await?;
+    page.frame.set_way(way);
     show(&page)
 }
 
@@ -207,7 +210,8 @@ pub async fn typed<S: Storage>(
         Err(reference) => {
             let to = FROM_A_SESSION.to_owned();
             let mut page = page_of(&here, asked, to, Some(wrong_code(reference)));
-            page.frame.line.by = app.on_the_way(&here, &page.asked).await?;
+            let way = app.at_sign_in(&here, &page.asked).await?;
+            page.frame.set_way(way);
             return show_as(StatusCode::FORBIDDEN, &page);
         }
     };
@@ -264,7 +268,7 @@ async fn set_as<S: Storage>(
     let address = address.map_err(Problem::failed)?;
     let (outline, side) = picture(&address)?;
     Ok(SetSecondStepPage {
-        frame: Frame::of(here).by(app.on_the_way(here, &asked).await?),
+        frame: Frame::of(here).on(app.on_the_way(here, &asked).await?),
         asked,
         id: id.to_string(),
         outline,
@@ -348,7 +352,7 @@ pub async fn set<S: Storage>(
     let whole = whole.await?;
     let (_, cookie) = whole.ok_or(Problem::SignInAgain)?;
     let page = RecoveryCodesPage {
-        frame: Frame::of(&here).by(app.on_the_way(&here, &asked).await?),
+        frame: Frame::of(&here).on(app.on_the_way(&here, &asked).await?),
         codes: written,
         is_new_step: true,
         next: Said::SecondStepSet.then_on(&app, &here, &asked).await?.to,

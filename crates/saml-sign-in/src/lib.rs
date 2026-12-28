@@ -19,7 +19,7 @@ use axum::http::HeaderMap;
 use axum::middleware::from_fn;
 use axum::response::Response;
 use axum::routing::get;
-use hallkeep_core::{
+use hallkeep_core::{OfApp, 
     AccessStorage, CameFrom, Connections, SamlApps, SamlLogins, Sessions, SignIns, Tries, Waiting,
 };
 use hallkeep_keys::KeyRing;
@@ -84,8 +84,8 @@ pub struct Posting {
     pub issuer: String,
     /// The app's title.
     pub app: String,
-    /// The title of the organization that the app belongs to.
-    pub owner: Option<String>,
+    /// Whose the app is, and how it looks.
+    pub of: Option<OfApp>,
     /// The one address of the app's that this answer is for.
     pub address: String,
     /// The field `SAMLResponse`.

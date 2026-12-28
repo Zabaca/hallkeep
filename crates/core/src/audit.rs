@@ -611,6 +611,14 @@ pub enum Event {
         attributes: Vec<String>,
         others: Vec<SamlAppBefore>,
     },
+    // 43
+    /// What the pages of the way in show of an app, or of the organization itself, was set anew.
+    LookChanged {
+        /// None when it is the organization's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        app: Option<Mention<AppId>>,
+        changes: Vec<Change>,
+    },
 }
 
 /// What an app that uses SAML asked for, and Hallkeep leaves out, as the standard lets it.
@@ -821,6 +829,7 @@ impl Event {
             | Self::AppRequestRefused { .. }
             | Self::OrganizationMade { .. }
             | Self::SignedUp { .. }
+            | Self::LookChanged { .. }
             | Self::RecoveryLinkMade { .. }
             | Self::RoleGiven { .. }
             | Self::GroupAdded { .. }
@@ -981,6 +990,8 @@ impl Event {
         "saml_id_shared",
         // 40
         "signed_up",
+        // 43
+        "look_changed",
     ];
 }
 
@@ -1814,6 +1825,13 @@ mod tests {
                     app: app.clone(),
                 },
                 json!({ "kind": "signed_up", "member": robin, "app": wiki }),
+            ),
+            (
+                Event::LookChanged {
+                    app: Some(app.clone()),
+                    changes: changes(),
+                },
+                json!({ "kind": "look_changed", "app": wiki, "changes": changed }),
             ),
         ] {
             assert_eq!(serde_json::to_value(&event).unwrap(), stored);
