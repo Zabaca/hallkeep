@@ -59,7 +59,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 35a | The data of the templates, ahead of 35, ten of them tried with the real app | 22 | merged b6a3bbf |
 | 35b | [An app can get the address in its ID token](tickets/35b-address-in-the-id-token.md) | 17, 35a | merged 58ca771 |
 | 35c | First and last name, beside the name (`given_name`, `family_name`, SAML) | 32c | merged d0fdfaa |
-| 35 | Templates: 25 apps and two general ones, picked and tried (those of OpenID Connect first) | 35a, then 32 | doing |
+| 35 | Templates: 25 apps and two general ones, picked and tried (those of OpenID Connect first) | 35a, then 32 | merged 1dc49a9 |
 | 36a | Reading an authentik, ahead of 31 | 16 | merged 2b698a6 |
 | 36 | Importer from authentik | 31, 36a | doing |
 | | **5. App login** | | |
@@ -75,7 +75,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 41 | Open sign-up, protection from fake sign-ups | 40 | doing |
 | 42 | Customer organizations | 40 | doing |
 | 43 | Look for each organization and app | 40 | doing |
-| 44 | Outside logins: Google, GitHub, any OIDC | 40, 44a | todo |
+| 44 | Outside logins: Google, GitHub, any OIDC | 40, 44a | doing |
 | 45 | A customer's own SAML login, with its decision | 44, 32 | todo |
 | 46 | TypeScript library and example app | 41 | todo |
 | | **6. Hardening** | | |
