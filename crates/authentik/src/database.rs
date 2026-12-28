@@ -30,6 +30,9 @@ use crate::secret::Secret;
 
 /// For all of it. Rows that somebody holds are given up on sooner.
 const PATIENCE: Duration = Duration::from_secs(120);
+/// Our login lets in one at a time, and Postgres still counts the one before for a moment after it has gone.
+const TRIES: usize = 50;
+const BETWEEN_TRIES: Duration = Duration::from_millis(100);
 /// More rows than there are people that the API is asked for.
 const MOST: i64 = 200_000;
 /// How many tables a refusal names.
@@ -250,6 +253,8 @@ pub enum NotOpened {
     NotSafe,
     #[error("The database does not take this login.")]
     LoginRefused,
+    #[error("Somebody else is using the login {0}.")]
+    InUse(String),
     #[error("There is no database with this name.")]
     NoDatabase,
     #[error("This login can do more than read what is needed: {}.", .0.join(", "))]
@@ -290,6 +295,7 @@ impl NotOpened {
             Self::LedElsewhere(_) => "authentik_database_led_elsewhere",
             Self::NotSafe => "authentik_database_not_safe",
             Self::LoginRefused => "authentik_database_login_refused",
+            Self::InUse(_) => "authentik_database_login_in_use",
             Self::NoDatabase => "authentik_database_not_found",
             Self::CanDoMore(_) => "authentik_database_login_can_do_more",
             Self::MayNotRead { .. } => "authentik_database_login_cannot_read",
@@ -319,6 +325,9 @@ impl NotOpened {
             }
             Self::NotSafe => {
                 "Name your own authority's certificate in PGSSLROOTCERT, or bring the database to this machine with ssh -L."
+            }
+            Self::InUse(_) => {
+                "It lets in one at a time, so wait until they are done. If nobody should be using it, give it another password. If nobody is, the database has no room for anybody more: try again later."
             }
             Self::LoginRefused => {
                 "Look at its name and its password, and whether it has ended. docs/moving has the statements that make one."
@@ -447,7 +456,13 @@ impl Database {
                 PgSslMode::VerifyFull
             })
             .disable_statement_logging();
-        Ok(options.connect().await?)
+        connect(&options).await.map_err(|error| {
+            if is_full(&error) {
+                NotOpened::InUse(seen(&self.login))
+            } else {
+                error.into()
+            }
+        })
     }
 
     async fn read_with(&self, layout: &Layout, moving: &Moving) -> Result<Proofs, NotOpened> {
@@ -473,6 +488,23 @@ impl Database {
         let _ = connection.close().await;
         read
     }
+}
+
+/// too_many_connections, whether of this login or of all.
+fn is_full(error: &sqlx::Error) -> bool {
+    let error = error.as_database_error();
+    error.and_then(|error| error.code()).as_deref() == Some("53300")
+}
+
+/// Waits its turn, for some seconds at most.
+async fn connect(options: &PgConnectOptions) -> Result<PgConnection, sqlx::Error> {
+    for _ in 1..TRIES {
+        match options.connect().await {
+            Err(error) if is_full(&error) => tokio::time::sleep(BETWEEN_TRIES).await,
+            done => return done,
+        }
+    }
+    options.connect().await
 }
 
 /// All tables as they are at one moment, and nothing can be written, whatever goes wrong here.
