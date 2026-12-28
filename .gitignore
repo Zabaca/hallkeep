@@ -23,3 +23,7 @@ tests/browser/test-results/
 # Types made of the API's description (node_modules is above)
 tests/api-types/made/
 tests/browser/said/
+
+# The library of packages/js, as built (node_modules is above)
+packages/js/dist/
+packages/js/test/app/made/

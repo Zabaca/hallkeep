@@ -13,3 +13,4 @@ One file per decision, numbered in the order they were recorded. When one is wri
 | [0007](0007-one-issuer-and-one-access-decision.md) | An installation has one issuer, and one function decides every access |
 | [0008](0008-sign-in-pages-are-html-and-the-console-is-a-client.md) | Sign-in pages are HTML from the server, and the console is a separate React client |
 | [0009](0009-samael-makes-and-reads-saml.md) | `samael` makes our SAML answers and reads the requests, and CI checks them with `xmlsec1` |
+| [0010](0010-samael-reads-a-customers-signed-saml.md) | `samael` reads a customer's signed SAML, and `xmlsec1` judges it in CI |
