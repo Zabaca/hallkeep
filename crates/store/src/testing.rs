@@ -87,6 +87,17 @@ pub async fn until_waiting(store: &Store, line: Uuid, count: usize) {
     until("so many wait in the line", there).await;
 }
 
+/// Lets nothing be changed in the organization until this is dropped, and whatever was read before it stays so.
+pub async fn hold_changes(store: &Store, of: hallkeep_core::OrganizationId) -> impl Sized + use<> {
+    all_turns(async || store.turns.wait(of.as_uuid(), None, Instant::now()).await).await
+}
+
+/// Until so many changes wait there.
+pub async fn until_changes_wait(store: &Store, of: hallkeep_core::OrganizationId, count: usize) {
+    let there = async || store.turns.changes_waiting(of.as_uuid()) >= count;
+    until("so many changes wait", there).await;
+}
+
 /// Waits there behind those who do, and has a turn until this is dropped.
 pub async fn turn_in(store: &Store, line: Uuid) -> impl Sized + use<> {
     let until = Instant::now() + Duration::from_secs(60);

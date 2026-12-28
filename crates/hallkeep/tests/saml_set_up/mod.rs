@@ -1,5 +1,7 @@
 //! Apps with SAML by the API: what is refused of them, and what an app is told.
 
+use hallkeep_store::testing::{hold_changes, until_changes_wait};
+
 use super::*;
 
 const SAML: &str = "/api/v1/organizations/org-a/saml";
@@ -506,4 +508,37 @@ async fn a_check_says_what_the_change_itself_does() {
     );
     api.fixture.database.run(own).await;
     assert_eq!(both(id("https://new.example.com")).await, ["saml_id_fixed"]);
+}
+
+/// Each is right with what it read, and the two together would be an app that checks requests and has nothing to
+/// check them with. The database does not take that. Whoever comes second is told that it was changed meanwhile,
+/// which they can do something about.
+#[tokio::test]
+async fn of_two_changes_at_once_the_second_is_told_of_the_first() {
+    let (api, admin) = start().await;
+    let made = api.post(APPS, notes(), &admin).await.good();
+    let own = made["saml_settings"]["certificates"][0]["pem"].clone();
+    let at = format!("{APPS}/notes");
+    let with = json!({ "saml": { "certificates": [own] } });
+    api.patch(&at, with, &admin).await.good();
+
+    let (store, here) = (&api.fixture.store, api.fixture.a.organization);
+    let held = hold_changes(store, here).await;
+    let none = json!({ "saml": { "certificates": [] } });
+    let checks = json!({ "saml": { "checks_requests": true } });
+    let ((), none, checks) = tokio::join!(
+        async {
+            // Both have read the app by then.
+            until_changes_wait(store, here, 2).await;
+            drop(held);
+        },
+        api.patch(&at, none, &admin),
+        api.patch(&at, checks, &admin),
+    );
+    let mut said = [none.status, checks.status];
+    said.sort_unstable();
+    assert_eq!(said, [200, 412], "{} {}", none.text, checks.text);
+    let saml = api.get(&at, &admin).await.good()["saml"].clone();
+    let has_none = saml["certificates"] == json!([]);
+    assert!(!(has_none && saml["checks_requests"] == true), "{saml}");
 }

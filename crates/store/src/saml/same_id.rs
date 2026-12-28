@@ -201,9 +201,10 @@ impl Tx<InOrganization> {
 
     /// What [`Tx::end_other_accounts`] would do with these addresses, in numbers. A name is kept as a hash that
     /// is another one for each app, so those that two of them can have in common are looked for by what people
-    /// are called: by their address, by the id that never changes, and by one that they were given.
+    /// are called: by their address, by the id that never changes, and by one that they were given. What people of
+    /// other organizations are called stays there, so of them it is only said that they come to two of the apps.
     pub(super) async fn saml_move(&mut self, app: AppId, addresses: &[String]) -> Result<SamlMove> {
-        let (apps, people): (i64, i64) = sqlx::query_as(
+        let (apps, people, of_others): (i64, i64, bool) = sqlx::query_as(
             "WITH word AS MATERIALIZED (
                 SELECT o.entity_id, CASE WHEN o.app_id = $2 THEN o.other_app_id ELSE o.app_id END AS app_id
                 FROM saml_other_accounts o JOIN saml_connections c ON c.organization_id = $1
@@ -234,10 +235,22 @@ impl Tx<InOrganization> {
                         WHERE over.app = other.app_id AND over.turn >= other.turn)
                     AND NOT EXISTS (SELECT FROM unnest(other.over_apps, other.over_turns) AS over (app, turn)
                         WHERE over.app = one.app_id AND over.turn >= one.turn)
+            ), came AS (
+                SELECT DISTINCT n.app_id, n.person_id FROM both_apps b JOIN saml_names n
+                    ON n.organization_id = $1 AND n.app_id = b.app_id AND n.entity_id = b.entity_id
+            ), of_each AS MATERIALIZED (
+                SELECT c.app_id, min(c.person_id::text COLLATE \"C\") AS first,
+                    max(c.person_id::text COLLATE \"C\") AS last,
+                    bool_or(NOT EXISTS (SELECT FROM memberships m
+                        WHERE m.organization_id = $1 AND m.person_id = c.person_id)) AS has_others
+                FROM came c GROUP BY c.app_id
             )
             SELECT (SELECT count(DISTINCT app_id) FROM word), (SELECT count(DISTINCT person_id) FROM meet
                 WHERE NOT EXISTS (SELECT FROM memberships m WHERE m.organization_id = $1
-                    AND m.person_id = meet.person_id AND m.ended_at IS NOT NULL))",
+                    AND m.person_id = meet.person_id AND m.ended_at IS NOT NULL)),
+                EXISTS (SELECT FROM of_each this JOIN of_each other ON other.app_id <> this.app_id
+                    WHERE this.app_id = $2 AND (this.has_others OR other.has_others)
+                        AND least(this.first, other.first) <> greatest(this.last, other.last))",
         )
         .bind(self.organization())
         .bind(app.as_uuid())
@@ -248,6 +261,7 @@ impl Tx<InOrganization> {
         Ok(SamlMove {
             apps: number(apps),
             people: number(people),
+            of_others,
         })
     }
 
@@ -851,7 +865,11 @@ mod tests {
             does.moves
         };
         let none = SamlMove::default();
-        let word = |people| SamlMove { apps: 1, people };
+        let word = |people| SamlMove {
+            apps: 1,
+            people,
+            of_others: false,
+        };
         for app in [&first, &second] {
             // "boss" is Sam's at the first and mine at the second.
             assert_eq!(does(app, &[ASIDE]).await, word(2));
@@ -904,6 +922,71 @@ mod tests {
             refused,
             Err(Error::Management(Failure::NotFound(Thing::App)))
         ));
+    }
+
+    /// What people of another organization are called is not known here, so it is not said that nobody waits.
+    #[tokio::test]
+    async fn a_move_does_not_say_that_nobody_of_another_organization_waits() {
+        let fixture = shown().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let (first, second) = (
+            a.app,
+            new("second", connection(ID, "https://notes.example.com/second")),
+        );
+        let by = admin(&fixture, a).await;
+        let same = SamlChange {
+            another_account: false,
+            ..with_id(ID)
+        };
+        store
+            .change_saml_app(&by, &Ref::Id(first), None, &same)
+            .await
+            .unwrap();
+        let mut second = second;
+        second.another_account = true;
+        let second = add(store, &by, &second).await.unwrap().app.id;
+        open_to_b(&fixture).await;
+        let aside = answers_at("https://notes.example.com/aside");
+        let does = async || {
+            let does = store.saml_would(&by, &Ref::Id(second), &aside).await;
+            does.unwrap().moves
+        };
+        let none = SamlMove {
+            apps: 1,
+            ..SamlMove::default()
+        };
+        assert_eq!(does().await, none);
+
+        // Their address was somebody else's there, who came to the second by it.
+        let called = opened(store, first, &b.member).await;
+        let SamlOpened::Opened(called) = called else {
+            panic!("{called:?}");
+        };
+        // One of them who comes to one of the two is nobody else at the other.
+        assert_eq!(does().await, none);
+        let was = format!(
+            "INSERT INTO saml_names (organization_id, app_id, entity_id, name, turn, person_id)
+            VALUES ('{}', '{second}', '{ID}', saml_name('{second}', '{ID}', '{}'), 1, '{}')",
+            a.organization,
+            called.name,
+            b.admin.person.as_uuid(),
+        );
+        fixture.database.run(was).await;
+        assert!(matches!(
+            opened(store, first, &b.member).await,
+            SamlOpened::Opened(_)
+        ));
+        let unknown = SamlMove {
+            of_others: true,
+            ..none
+        };
+        assert_eq!(does().await, unknown);
+        store
+            .change_saml_app(&by, &Ref::Id(second), None, &aside)
+            .await
+            .unwrap();
+        let now = opened(store, first, &b.member).await;
+        assert_eq!(now, SamlOpened::AnothersName);
     }
 
     async fn opened_by(fixture: &Fixture, app: &Ref<AppId>, who: &Member) -> SamlOpened {
