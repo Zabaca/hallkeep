@@ -539,7 +539,6 @@ mod tests {
         for elsewhere in [
             "https://evil.example.com/scim/v2",
             "https://app.example.com.evil.example.com/scim/v2",
-            "https://app.example.com@evil.example.com/scim/v2",
             "https://app.example.com:444/scim/v2",
             "http://app.example.com/scim/v2",
         ] {
@@ -563,7 +562,7 @@ mod tests {
             "https://",
             "?",
             "https://robin:sesame@app.example.com/scim",
-            "https://robin@app.example.com/scim",
+            "https://app.example.com@evil.example.com/scim/v2",
             "https://:sesame@app.example.com/scim",
         ] {
             for was in [None, Some(&was)] {

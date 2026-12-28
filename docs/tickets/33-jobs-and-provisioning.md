@@ -259,6 +259,6 @@ Built 2026-12-27. Nothing makes a connection until 33e, so it reaches no app.
 
 - **For 33c:** the held job, `find` and `settle`; the marks `wanted` and `unsure_since`; that a stopped or not yet agreed connection is not used (`connection_of` says which it is, and holds nobody back).
 - **For 33d:** the yes to an account by a person, and with it the event that says whose an account is, which waits as `changes_who_is_who`. The way out of `SeveralPeople` and `SomebodyElses`.
-- **For 33e:** that the address begins with `https://` is refused by `App::new` and not by the store, which only wants one with a host. Whoever saves it asks the crate first, with the token.
+- **For 33e:** that the address begins with `https://` is refused by `App::new` and not by the store, which wants one with a host, and no name or password in it. Whoever saves it asks the crate first, with the token.
 
 **Not checked:** a real app; whether 30 seconds are enough for one with very many accounts.
