@@ -193,12 +193,14 @@ fn page_of(here: &Here, asked: Asked, id: Uuid, wrong: Option<Wrong>) -> CodePag
 
 /// The same for whoever opens it: that a code was asked for says nothing of anyone.
 pub async fn page<S: Storage>(
-    State(_): State<App<S>>,
+    State(app): State<App<S>>,
     Extension(here): Extension<Here>,
     Part(id): Part<Uuid>,
     asked: Result<Query<Asked>, QueryRejection>,
 ) -> Result<Response, Problem> {
-    show(&page_of(&here, Asked::of(asked), id, None))
+    let mut page = page_of(&here, Asked::of(asked), id, None);
+    page.frame.line.by = app.on_the_way(&here, &page.asked).await?;
+    show(&page)
 }
 
 #[derive(Deserialize)]
@@ -251,7 +253,8 @@ pub async fn typed<S: Storage>(
     let Some((person, version)) = person.filter(|_| right.is_some()) else {
         let whose = person.map(|(person, _)| person);
         let reference = app.refused(whose, SignInRefusal::EmailCodeWrong).await?;
-        let page = page_of(&here, asked, id, Some(wrong_digits(Some(reference))));
+        let mut page = page_of(&here, asked, id, Some(wrong_digits(Some(reference))));
+        page.frame.line.by = app.on_the_way(&here, &page.asked).await?;
         return show_as(StatusCode::FORBIDDEN, &page);
     };
     app.storage.it_worked(attempt).await;
@@ -326,12 +329,14 @@ fn verify_page_of(here: &Here, asked: Asked, id: Uuid, wrong: Option<Wrong>) -> 
 }
 
 pub async fn verify_page<S: Storage>(
-    State(_): State<App<S>>,
+    State(app): State<App<S>>,
     Extension(here): Extension<Here>,
     Part(id): Part<Uuid>,
     asked: Result<Query<Asked>, QueryRejection>,
 ) -> Result<Response, Problem> {
-    show(&verify_page_of(&here, Asked::of(asked), id, None))
+    let mut page = verify_page_of(&here, Asked::of(asked), id, None);
+    page.frame.line.by = app.on_the_way(&here, &page.asked).await?;
+    show(&page)
 }
 
 pub async fn verified<S: Storage>(
@@ -347,7 +352,8 @@ pub async fn verified<S: Storage>(
     // Someone else can have signed in to this browser since it was asked for.
     let own = tried.filter(|tried| tried.person == Some(full.person()));
     let (Some(own), Some(right)) = (own, right) else {
-        let page = verify_page_of(&here, asked, id, Some(wrong_digits(None)));
+        let mut page = verify_page_of(&here, asked, id, Some(wrong_digits(None)));
+        page.frame.line.by = app.on_the_way(&here, &page.asked).await?;
         return show_as(StatusCode::FORBIDDEN, &page);
     };
     app.storage.it_worked(attempt).await;
@@ -356,5 +362,5 @@ pub async fn verified<S: Storage>(
     let shown = MeansChange::VerifyAddress { address, to };
     change(&app, &full, &shown).await?;
     let to = Said::AddressShown.then_on(&app, &here, &asked).await?;
-    to.answer(&here)
+    to.answer(&app, &here).await
 }

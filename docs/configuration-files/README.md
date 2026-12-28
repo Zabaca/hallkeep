@@ -45,6 +45,21 @@ proxy_key = { variable = "STATUS_PROXY_KEY" }
 ```
 
 - **An app that Hallkeep knows** takes a template and what it asks for, and the template says the rest: `template = "grafana"` and `blanks = { app_url = "https://grafana.example.com" }` under `[apps.grafana]`. `hallkeep app templates` lists them. What the file says beside it counts before the template, and a plan shows the app as it will be. **A template counts when the app is made and never after.** For an app that is there, `template` and `blanks` change nothing and the plan says so: the file manages what it says itself. So write into the file what is to be kept, or take `hallkeep export`, which writes the app out in full.
+- **An app that uses SAML** has a table for that, and nothing of OpenID Connect, no template and no front check beside it:
+
+  ```toml
+  [apps.wiki]
+  title = "Wiki"
+  access = ["office"]
+
+  [apps.wiki.saml]
+  id = "https://wiki.example.com/metadata"
+  addresses = [{ address = "https://wiki.example.com/acs" }]
+  ```
+
+  A new one needs these two, which the app's settings page or its metadata has (`hallkeep saml read` shows them). In one that is there, what the table does not say stays. An app never goes from OpenID Connect to SAML or back: add it under another name. Certificates are whole, in PEM, and are no secret; a private key in the file is refused before anything is sent. What the app has to be told of Hallkeep is in `hallkeep app show wiki` once the plan was applied.
+
+  When another app has the same id, the two count as one: whoever has a name at one of them is the same person at the other. If they are two accounts at the service, say `another_account = true`. It is a word about that moment, so it counts only in a plan that makes the app or changes its id or an address. Of two that the plan makes, either can say it. An export has it in a comment at the one that said it, and says at the other that it was said. The plan says for which apps this matters, and how many people would wait or be called something else.
 - **What the file does not say stays as it is.** A group without `members` keeps those it has. A list that is there is the whole list.
 - **People are named and not added.** They are in the organization already, and a file names them by their address. Where two people have one address, use the id from `hallkeep person list`. When an admin changes somebody's address, change it in the files too: the next plan refuses the old one as `person_not_found`. A domain in another alphabet can be written as people type it, and an exported file has it in its plain form (`xn--`).
 - **A new owner is named by their id**, not by their address (`owner_by_address`). An admin can change with which address somebody is shown, and may not make an owner. `hallkeep person show` says who changed the name or the address of somebody last. For whoever is an owner already the address will do, since only an owner changes that one. An admin can still give the same address to somebody else, and then the file is refused (`several_people`) until it has the id.
@@ -112,12 +127,14 @@ jq --raw-output '.changes[].says, .effects[].says, (.left[] | "Not done: " + .sa
 hallkeep apply "$(jq --raw-output .id plan.json)"
 ```
 
-With `--json`, `empty` says whether the organization is as the file says already (a shorter log that is not allowed yet makes it false, though nothing changes), `takes_away` whether someone loses something or something that an app could do before stops, `needs_role` who can apply it, and `effects` who can open what from then on. `left` is what the file has otherwise and what stays all the same, and `notes` is what comes with the changes and does not show in them, such as that apps are told the new name of a group. The answer to `apply` has `new_apps`: each app that it added, with the `client_id` and the `issuer` that its own settings ask for next. An error has a `code` that never changes, `done` when something was done all the same, and in `faults` each thing that is wrong with its `line`, its `column` and what to write there. The exit codes are in `hallkeep --help`.
+With `--json`, `empty` says whether the organization is as the file says already (a shorter log that is not allowed yet makes it false, though nothing changes), `takes_away` whether someone loses something or something that an app could do before stops, `needs_role` who can apply it, and `effects` who can open what from then on. `left` is what the file has otherwise and what stays all the same, and `notes` is what comes with the changes and does not show in them, such as that apps are told the new name of a group. The answer to `apply` has `new_apps`: each app that it added, with the `client_id` and the `issuer` that its own settings ask for next. For one that uses SAML a note says where that is (`saml_app_to_be_told`). An error has a `code` that never changes, `done` when something was done all the same, and in `faults` each thing that is wrong with its `line`, its `column` and what to write there. The exit codes are in `hallkeep --help`.
 
 ## What is not in a file
 
 People and their invitations, keys and agents, and what one organization offers to another. They are given once, end by themselves or need someone else's answer, so there is no state to keep in a file. No plan puts anybody out of the organization: `hallkeep person end` does.
 
 An organization's own mail server is not in one either. Only a letter shows whether a server, its login and its password work together, so they are set with `hallkeep mail change` and tried with `hallkeep mail test`. No plan changes or removes them.
+
+For apps that use SAML, the organization's key is not in one, and neither are the ids that people have at an app from before. A plan that adds such an app makes the key if there is none. The ids are given with `hallkeep saml give-id`, and an app that has some keeps its id.
 
 An exported file says all this in its first lines, and whether there is such a mail server. To set up the same organization elsewhere, invite its people first, set the mail server, and give its owners by the ids that they have there.

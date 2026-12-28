@@ -326,7 +326,7 @@ answers_anyway = false
 - With it a new app is made, and `id` and `addresses` have to be there. In an app that is there, what the file does not say stays. Beside a field of OpenID Connect or a template it is refused, and an app never goes from the one way to the other.
 - An export writes all of it. Applied again it changes nothing; elsewhere it makes the app, whose own settings page then needs the values of that Hallkeep.
 - A plan says and refuses what `saml/check` does, from the same code, and waits for a person where the API waits.
-- **`another_account = true`** counts only in a plan that makes the app or changes its id or addresses. It is a word about a moment: if it held for good, a third app with the same id would be set apart without anybody saying so. An export leaves it out and has a comment where it was said.
+- **`another_account = true`** counts only in a plan that makes the app or changes its id or addresses. It is a word about a moment: if it held for good, a third app with the same id would be set apart without anybody saying so. An export leaves it out and has a comment where it was said, and one at the other app.
 - Not in a file: the organization's keys, and the ids that people have at an app.
 
 **`answers_anyway`, "do not hold this app to what it asks for".** Some apps ask for a way of signing in, or for a kind of name, that nobody here can meet, and cannot be told not to. Today such an app is told no and nobody gets in. With this on:
@@ -360,7 +360,35 @@ Built 2026-12-28, on 32e-3. Migration 0034.
 | transient, also with persistent after it | said before that nobody gets in, and so it is | in |
 | none (it asks for transient then) | said before that nobody may get in, and so it is | in |
 
-**Left:** files, plans and exports, on the joined 32e-2. An explained sign-in says what to set also after somebody has set it (32f).
+**Left:** files, plans and exports (part two, below). An explained sign-in says what to set also after somebody has set it (32f).
+
+## Result of 32e-4, part two
+
+Built 2026-12-28, on part one. No migration.
+
+- **`[apps.NAME.saml]`** in a file has all that the API has, by the same names. With it a new app is made, off if the file says so; in one that is there, only what differs is changed, in the one entry of the plan that the app has. What does not go with it (OpenID Connect, a template, a front check) is told by its name, six of the settings of OpenID Connect at the line of the app's table as before, and a private key is refused before anything is sent.
+- **An export** writes all of it, so the same organization comes out of its file again, also where the app was removed. A word of two accounts and ids that people have there are in comments.
+- **A plan says what `saml/check` says,** app by app and with what to write into the file: whose id it shares, a word of two accounts that ends, who is called something else. How many people that is, is counted when the plan is made and again when it is applied, since it changes with everybody who signs in; a plan is not outdated by it.
+- **What does not fit is told with its line,** everything at once: an id or address that is missing, no certificate for requests that are to be checked, an id that is fixed, an address that another app has before the plan or after it, and each value that the API would refuse.
+- **An agent waits** with a plan where it waits with the change alone, since both go through the same place in the store. A plan that is only tried leaves nothing, not even a key.
+- **The first key** is made with the plan that adds the first such app, before the organization is held. The answer then says where the values for the app's own settings are (`saml_app_to_be_told`).
+- **`hallkeep saml read`** says beside `--name-from permanent_id` that an app with people from another login server may take each for somebody new, and how to give them their ids from before; and that the metadata is read again once the app asks for another kind of name.
+- **Whoever is asked for a yes to removing an app that people came to by SAML,** and the agent that asks, read that whoever is in it stays in until the app ends that itself.
+
+**Decided here**
+
+- **`another_account` is a change of its own in the plan** (`saml.another_account`), so whoever reads it sees that it is said. Once applied, the file cannot say it later, and the note then names the change by itself.
+- **An address that moves between two apps with one id takes two plans.** Each step is done by itself, so the plan names the app that still has it.
+
+**Found on the way:** a yes to an agent's plan that made the organization's first key for SAML did nothing, since that key has another id each time and so the change was never the one that was shown. The key now counts among what is made (`Event::made`), and `approvals::an_app_with_saml_from_a_file_is_made_by_a_persons_yes` holds it.
+
+**From the first round:** the word of two accounts was kept only against apps that were there already, so it was lost when the app that says it came first by its name, or when the other one got the id in the same plan. A plan now says it once all of its apps have their ids, and only then writes down who shares an id with whom. No note says "the same app" of two of which either says otherwise, nor that a word ends that the plan says again. The question on the approval page says "have the id of an app before it, as another account" where that is so.
+
+**Tried:** the model of `config` with files by chance that have apps with SAML (`any_file`), against Postgres (`saml::in_a_plan`), and through the API from export to export (`api::parts::plans`).
+
+**Not checked:** a real app from a file (32h). The mutants. Of the store's suite only what is about SAML, approvals and plans ran here.
+
+**Left:** that a plan is told one note for each app, however many it adds with one id.
 
 ## Result of 32e-2
 
@@ -410,3 +438,29 @@ Built 2026-12-28, on 32e-2.
 **Not checked:** the metadata of a real service at its address (32h). The printed commands in PowerShell itself; a Unix shell reads them in a test. The mutants of the new files.
 
 **Left:** for 32e-4 what the table says. A person's id at an app is in no file; it is said for one person at a time.
+
+## Result of 32h
+
+Built 2026-12-28. Nothing in the program was changed: none of the three programs found a wrong answer of ours.
+
+- **`scripts/test-saml-apps`** starts a Hallkeep from the image and one whole program of others beside it, both over https by an authority of that run. Each is added by the very command that `hallkeep saml read` prints for the metadata at the app's address, and gets ours from our address. Then real browsers go through it: from the app, from my apps, somebody who was not chosen, a new certificate with both in between, one that the app was not told of (it has to let nobody in, or its signature check would be worth nothing), and the app turned off and on.
+- **SimpleSAMLphp 2.5.6 and mod_auth_mellon 0.19.1** run at the end of `scripts/test-saml`: about a minute for both, and all of it 4 min 26 s on a busy Mac with the image there already. mellon signs its requests, which are checked, and has two apps under one id, each with people of its own.
+- **GitLab CE 19.7.0** runs once a week (`.github/workflows/gitlab.yml`, and by the sweep when the timer did not come), in some ten minutes. The name id is the permanent id; address and name arrive; `external_groups` reads our groups in the free edition; somebody with an account from before gets it, but only where GitLab is told to join by address.
+- **GitHub Enterprise** by its two pages: `saml::github_is_told_what_its_pages_ask_for`, with our template's own connection.
+- All images and the release of SimpleSAMLphp are fixed by digest. mod_auth_mellon and Apache come from Debian's packages of the day.
+
+**Found, all theirs**
+
+- **mod_auth_mellon asks for a new name at each sign-in (`transient`) as long as its metadata says nothing of names,** which is how `mellon_create_metadata` makes it. Nobody gets in then, and Apache says "Unauthorized" and no more. `saml read` warns of just that beforehand, and `hallkeep explain` names it with the remedy: a `NameIDFormat` in the app's metadata. It reads our metadata only at a start or a reload.
+- **SimpleSAMLphp's page says that it asks for `transient` unless told otherwise. It does not:** nothing in its request speaks of names, and it works as it comes. It takes our metadata from a file, which somebody has to fetch anew for a new certificate.
+- **GitLab's page has room for one certificate alone** (`idp_cert_fingerprint`), so everybody is out while the key is changed. `idp_cert_multi`, which the page does not name, takes both. This and the three `omniauth_` settings that new and older accounts need are in `templates/apps/gitlab.json` now.
+
+- **GitLab's joining by address (`omniauth_auto_link_saml_user`) gives an account to whoever has its address next.** Tried with somebody new at the address of somebody who had left here: they came into that account, although it was joined to the other's permanent id, and GitLab wrote theirs over it. Without the setting they are told that there is an account already, and whoever was joined before still gets in. So it is for the move alone, which the guide says now, and accounts of people who left are blocked in GitLab: then it lets nobody in, joining or not. Hallkeep cannot see any of this.
+
+**`Origin: null` with the answer** (left by 32d): none of the three minds. The page stays as it is.
+
+**Not checked:** GitHub itself. Groups at GitLab that need its paid edition. The same id at two apps with SimpleSAMLphp and GitLab. How long the judge takes on GitHub's machines, and whether GitLab fits there.
+
+**Left:** whoever is invited to an address that somebody had before reads "No app here will know you from before". An app that goes by the address does, as GitLab above.
+
+Somebody whom mellon turns away reads no reference to give to an admin, since the status that the app is told carries no message. `StatusMessage` could have it.

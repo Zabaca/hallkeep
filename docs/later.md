@@ -220,8 +220,6 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Accounts at an app: asking for a look again while it is being tried does not bring the next try forward, which can be 2 hours away | A person who asks is looked after at once | PR 172 |
 | Approval to turn `answers_anyway` off: "until the same is changed at the app". What has to change there is what the app asks for | Words, in `approvals/words.rs` | PR 177 |
 | An approval says "is open to nobody here yet" of an app that people had and lost | Words | found with PR 177 |
-| `hallkeep saml read` prints `--name-from permanent_id` without saying what it means: an app that already has people from another login server may take each of them for somebody new | One sentence beside the command, with the way by ids from before. For 32e-4's second part, which touches it | PR 177 |
-| Its note says to have the app ask for `emailAddress` or `persistent`, but not to run `read` again afterwards; the command printed below is for the old kind | Words, likewise | PR 177 |
 | For an app that is here already at the same address `saml read` prints an `add` that is refused (`saml_address_taken`), where `saml change` is what helps | Older than PR 177 | PR 177 |
 | The example for `saml/metadata` in `openapi.json` shows the note `nobody_has_access`, which that call never gives | The example | PR 177 |
 | An agent can add an app with `answers_anyway` on without a person's word, since nobody has it yet; whether whoever then gives access is told of it was not tried | The organization's own rules hold with it on or off | PR 177 |
@@ -296,3 +294,38 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | Trying a connection says "What mends it: hallkeep explain" and does not mention the organization that the app named | Name it in the command | PR 186 |
 | Somebody with 200 groups or fewer that an app is told under 50 attributes gets a 500 in place of the page that says it is too much: so few are never measured | Measure by letters and not by groups | PR 192 |
 | When a key for SAML goes over, an app that is turned off is among those to "open once"; and "Nothing left to do here" stands also when the same request has a second fault | Leave it out; say "the next try tells" | PR 192 |
+| An app that shows what a refusal by SAML says (mod_auth_mellon) has no reference to show: our status has no `StatusMessage` | The number that somebody can quote, in `StatusMessage` | PR 193 |
+| No test is red when the apps of which it is not clear whether they are told sign-in names drop out of `told_logins()`; what it does is right | One test on the page with such an app | PR 180 |
+| When an app asks by SAML for a way to sign in that does not exist here, the log of an app's other organization says "a stronger way than Kim had used" | Say that there is no such way | PR 192 |
+| "My apps" can show two lines for one app that somebody asked for at two organizations, without saying which is which | The organization's name in the line, with 42f | PR 186 |
+| No test holds that somebody who asked at two organizations gets a letter for each yes (tried by hand: one from each) | hk-b22's store test, with 42c | PR 186 |
+| The line that says whose sign-in it is has the app's title in the middle, and somebody who hears the page is told no edge of it | The owner before the app ("an app of Southwind, called Notes"), so that a title comes last; with 54's words | PR 190 |
+| Whoever is invited to an address that somebody had before reads "No app here will know you from before". An app that goes by the address does know them, and may give them the old account (GitLab, tried) | Words there; and the admin who invites to such an address, and the report on leaving (34), say to close the old account in the apps first | PR 193 |
+| In the console nobody can give somebody the ID that they had in an app with SAML: the page shows who has one, and the command | "Somebody was there before" in ticket 32 is drawn and ready (32g-3) | 32g |
+| `scripts/due` passes over runs that were cancelled, and GitHub calls a run cancelled whose job reached its time limit (seen on 2026-12-28): a weekly job that always takes too long begins again at each push | Count what ran longer than some minutes as run; one at a time by its `concurrency`, so it costs one machine | PR 193 |
+| `scripts/test-saml-apps` that is broken off while containers start leaves some of them; `gitlab.spec.ts` writes its settings by hand, though its header says it takes the template's | End the children first, then `down`; read the template | PR 193 |
+| GitHub calls a "human-readable" name important in an answer, and our template for it sends the permanent id; "GitLab asks people to sign in to the old account once" holds from 19.4 | Words of the two templates | PR 193 |
+| When an app stops deleting accounts and turns them off while a leaver's job runs, the question about deleting stays until a yes, though turning off needs none. The account is named | Ask anew by the new setting | PR 172 |
+| A new field in `SamlAttribute` that a question for an app does not name is seen by neither the compiler nor the test, and a new kind of name would read "a name of no stated kind" | Give the test's plain app one attribute and one certificate; no `_` in `set_up_as` | PR 194 |
+| The question for an app with SAML that has 20 addresses says the one on another host in the middle of a long sentence | The hosts first, or the one that differs from the rest | PR 194 |
+| The heading "Sign in to open TITLE" has no edge between our words and the title; the line below it has | Leave the title out where it is longer than a name is, or give it the same ground | PR 190 |
+| Somebody asks for an app without a name and has two organizations: north's no is never shown once south says yes, and an app that then names north can ask it again at once | Say each answer; the week holds for the one that said no | PR 186 |
+| Asked for an app, then taken out of the organization and in again: "You asked" for 30 days, though no request is left at the admin. Main has it too | The question goes with the request | PR 186 |
+| During an update, a press at the older copy deletes what was asked of organizations by name, a no among it | By reading; minutes long. A note for whoever updates (53) | PR 186 |
+| No test is red without "one that still holds them back goes first" in `standing`, or without `may_ask` on "My apps" | A test for each | PR 186 |
+| Where an app keeps the first id it got for good, somebody whose account was given to another ("this is Kim's now") gets no second one, and waits with the other named | Say in the page what has to be done in the app | 33d-2 |
+| The letter to somebody disabled who signs up says "sign in as you always do" | Words that fit everybody and promise nothing | PR 195 |
+| Two people turn open sign-up on at the same moment: the second may read that a letter goes to an owner who was not invited (by reading) | Say who the owner is, from what is there | PR 195 |
+| Whoever was ended in a company can sign up as somebody new to an app of that company that anybody may sign up to, and only the customers' log says so | The report on leaving (34) names such apps: an app that goes by the address gives them their old account | PR 195 |
+| Adding an app with SAML by clicking: an address's `number` is not shown, and no test is red without the look for a key before one is made, "Look at the addresses", the words on two keys or a closed one, "Left empty, it is" | With 32g-1 | PR 196 |
+| Moving from authentik: `not_read_of` names those who would come by now and those who were added and stay behind; no test is red without the second kind (`stay` in `moving/bring.rs`) | One test | PR 180 |
+| Many who sign up at once from one network: the page says "in a minute", `Retry-After` says 1 second | One and the same time | PR 195 |
+| The test that the system keeps little of a connection compares with the constants themselves: larger ones stay green (`sockets.rs`) | Hold it against `KEPT_BY_THE_SYSTEM` | PR 185 |
+| README, open connections: "A request may take 20" seconds, and the API gives up after 15 | The number of the API, where long files go | PR 185 |
+| Whoever reads very slowly (12 kbit/s) loses the console's largest file after 80 s, and with room taken up completely sooner; loading again mends it. To a proxy on the same machine a long file takes 40 to 85 ms in place of 1 to 10 | Look again with 52, beside a larger buffer for what is sent | PR 185 |
+| A file with a template for SAML: one address twice in `acs_addresses` passes `check`, and `plan` refuses it at the template's line without naming the blank | Name the blank, in `check` already | PR 197 |
+| `naming = { format = "email" }` beside a template that has `persistent`: the plan does not show that they differ | One line in the plan | PR 197 |
+| `template = "slak"` does not suggest "slack" | As for other names | PR 197 |
+| `hallkeep app templates NAME` says "before it is added" also when the app is there, and names only `hallkeep app add`, not the file | Two sentences | PR 197 |
+| A no of one organization that was asked by name holds back asking without a name for its seven days, also when others of theirs could still say yes. Asking those by name works | Ask the others | PR 186 |
+| Turning an app with SAML off and on counts as setting it anew, so a stranger's link gets commands offered again until somebody is sent there | On and off is no setting | PR 192 |

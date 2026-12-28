@@ -1,4 +1,5 @@
-//! What tickets 31 and 32 have in the API. The routes of 31 come with 36d.
+//! What tickets 31 and 32 have in the API, and what 33d writes to the log. The routes of 31 come with 36d, those of 33 with
+//! 33e.
 
 use super::Part;
 use crate::saml_set_up::METADATA;
@@ -70,6 +71,11 @@ DELETE /api/v1/organizations/{organization}/apps/{app}/saml/people/{person} mana
                 "others": [{ "id": "{id}", "name": "wiki-2", "title": "Second wiki", "now": "there",
                     "people": 2, "attributes": [], "addresses": ["https://wiki.example.com/2"],
                     "account": "same", "saml_id": "https://wiki.example.com" }] }"#,
+        ),
+        (
+            "accounts_agreed",
+            r#"{ "app": { "id": "{id}", "name": "wiki", "title": "Wiki" }, "preview": "{id}",
+                "part": "usual", "counts": { "make": 40, "turn_off": 2 } }"#,
         ),
     ],
     ..Part::NONE

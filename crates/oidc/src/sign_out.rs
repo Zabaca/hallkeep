@@ -47,6 +47,8 @@ pub const PARAMETERS: &[&str] = &[
 /// What the last page says.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SignedOut {
+    /// This server's address.
+    pub issuer: String,
     /// The title of the app they came from, and the address there that they can go back to.
     pub back: Option<(String, String)>,
 }
@@ -273,27 +275,33 @@ impl<S: Storage, P: Pages> App<S, P> {
                 let now = OffsetDateTime::now_utc();
                 let ended = self.storage.end_session(here.person, here.session, now);
                 ended.await.map_err(Failed::stored::<S>)?;
-                let mut response = self.go_back(&asked)?;
+                let mut response = self.go_back(&issuer, &asked)?;
                 let cleared = Cookies::of(&issuer).clear(TokenKind::Session);
                 set_cookie(&mut response, &cleared)?;
                 Ok(response)
             }
-            None => self.go_back(&asked),
+            None => self.go_back(&issuer, &asked),
         }
     }
 
     /// By itself only when an app showed whose it is. Otherwise any site could send people on from our
     /// address.
-    fn go_back(&self, asked: &Asked) -> Result<Response, PageProblem> {
+    fn go_back(&self, issuer: &str, asked: &Asked) -> Result<Response, PageProblem> {
         match (asked.back(), &asked.hint) {
             (Some(back), Some(_)) => Ok(redirect(&back)?),
-            (back, _) => Ok(self.last_page(asked.app.as_ref(), back)),
+            (back, _) => Ok(self.last_page(issuer, asked.app.as_ref(), back)),
         }
     }
 
-    fn last_page(&self, app: Option<&ConnectedApp>, back: Option<String>) -> Response {
+    fn last_page(
+        &self,
+        issuer: &str,
+        app: Option<&ConnectedApp>,
+        back: Option<String>,
+    ) -> Response {
         let title = app.map(|app| app.app.title.clone());
         self.pages.signed_out(SignedOut {
+            issuer: issuer.to_owned(),
             back: title.zip(back),
         })
     }
@@ -340,18 +348,18 @@ impl<S: Storage, P: Pages> App<S, P> {
             return Ok(redirect(&format!("{issuer}/sign-out"))?);
         }
         let Some(Query(asked)) = asked else {
-            return Ok(self.last_page(None, None));
+            return Ok(self.last_page(&issuer, None, None));
         };
         let kept: Kept = match self.visits().kept(headers, &asked, SIGNED_OUT).await {
             Ok((kept, _)) => kept,
             // They are signed out all the same.
-            Err(Stop::RequestOver) => return Ok(self.last_page(None, None)),
+            Err(Stop::RequestOver) => return Ok(self.last_page(&issuer, None, None)),
             Err(stop) => return Err(stop.into()),
         };
         let app = self.app(Some(&kept.client_id)).await?;
         let back = app
             .as_ref()
             .and_then(|app| after_sign_out(app, &kept.address, kept.state.as_deref()));
-        Ok(self.last_page(app.as_ref(), back))
+        Ok(self.last_page(&issuer, app.as_ref(), back))
     }
 }
