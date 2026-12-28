@@ -358,7 +358,8 @@ impl Tx<InOrganization> {
                 AND (own.ids > 0 OR EXISTS (SELECT FROM saml_names n
                     WHERE n.organization_id = $1 AND n.app_id = one.app)),
                 (SELECT count(*) FROM app_accounts k WHERE k.organization_id = $1
-                    AND k.app_id = one.app AND k.account_id IS NOT NULL)
+                    AND k.app_id = one.app
+                    AND (k.account_id IS NOT NULL OR k.known_as <> '{}'))
             FROM unnest($2::uuid[]) AS one (app)
             CROSS JOIN LATERAL (SELECT count(*) AS ids FROM (
                 SELECT m.person_id FROM saml_person_ids i

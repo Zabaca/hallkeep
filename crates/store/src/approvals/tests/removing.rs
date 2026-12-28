@@ -72,6 +72,8 @@ enum Kept {
     Accounts,
     /// It was told of the member of A, and it is not known which account is theirs.
     Told,
+    /// The member of A is to be looked after, and nothing is known of them there.
+    Wanted,
     /// It is known which account is that of each: of the member of A and of so many others.
     Known(usize),
     /// The member of A and so many others had one before the app came here.
@@ -105,6 +107,11 @@ impl Kept {
             Self::Told => format!(
                 "INSERT INTO app_accounts (organization_id, app_id, membership_id, known_as)
                 VALUES ('{here}', {id}, '{}', ARRAY['robin@example.com'])",
+                member.membership
+            ),
+            Self::Wanted => format!(
+                "INSERT INTO app_accounts (organization_id, app_id, membership_id, wanted)
+                VALUES ('{here}', {id}, '{}', 1)",
                 member.membership
             ),
             Self::Known(more) => format!(
@@ -155,9 +162,12 @@ async fn an_app_with_what_nobody_can_make_again_is_removed_by_a_person() {
         (&[Kept::Saml, Kept::Brought(36)], saml(37)),
         // It is one person who has both.
         (&[Kept::IdByHand, Kept::Brought(2)], ids(3)),
-        // Whoever connected it can do so again, and an address that it was told is no account.
+        // Whoever connected it can do so again.
         (&[Kept::Accounts], nothing),
-        (&[Kept::Accounts, Kept::Told], nothing),
+        // There can be an account with an address that it was told.
+        (&[Kept::Accounts, Kept::Told], accounts(1)),
+        // Only that something is to be done is known.
+        (&[Kept::Accounts, Kept::Wanted], nothing),
         (&[Kept::Accounts, Kept::Known(0)], accounts(1)),
         (&[Kept::Accounts, Kept::Known(2)], accounts(3)),
     ] {
