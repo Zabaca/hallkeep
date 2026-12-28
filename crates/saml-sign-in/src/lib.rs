@@ -80,8 +80,12 @@ impl<S> Storage for S where
 
 /// An answer on its way to an app. Whoever posts it is signed in there, so it goes into no log.
 pub struct Posting {
+    /// This server's address.
+    pub issuer: String,
     /// The app's title.
     pub app: String,
+    /// The title of the organization that the app belongs to.
+    pub owner: Option<String>,
     /// The one address of the app's that this answer is for.
     pub address: String,
     /// The field `SAMLResponse`.
