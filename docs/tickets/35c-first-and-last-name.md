@@ -48,4 +48,4 @@ Built on 2026-12-27, migration 0036.
 - The API does not warn that a file sets something else of a person, since no file does.
 - Whoever signs in here already and joins another organization may give the two there, though the name is not asked on that page.
 
-**Measured:** the console's kit is 143.9 KB of 150, unchanged.
+**Measured:** the console's kit is 143.9 KB of 150, unchanged. Who lacks a name, with 20,000 people who have access: about 110 ms in a debug build, also before Postgres has counted the tables. Asked as one statement it took over a second there and was cut off, so the program puts the two lists together.

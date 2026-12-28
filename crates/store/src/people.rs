@@ -1,6 +1,6 @@
 //! People as their organization knows them, which is by their memberships, and whoever is asking.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use hallkeep_core::{
     Acting, Actor, AppId, ByName, Event, GroupId, Invitation, InvitationId, LINK_LASTS, Lacking,
@@ -624,29 +624,44 @@ impl Tx<InOrganization> {
     /// Those here who were given access to the app, and lack a first or a last name that it needs. Nobody of
     /// another organization is among them or counted.
     pub(crate) async fn lacking_names(&mut self, app: AppId) -> Result<Option<Lacking>> {
-        let rows = sqlx::query(
-            "SELECT m.id, m.name::text, count(*) OVER () AS total FROM memberships m
-            WHERE m.organization_id = $1 AND m.ended_at IS NULL
-                AND (m.given_name IS NULL OR m.family_name IS NULL)
-                AND EXISTS (SELECT FROM apps p WHERE p.id = $2 AND p.needs_full_name)
-                AND m.id IN (
-                    SELECT a.membership_id FROM access a
-                        WHERE a.organization_id = $1 AND a.app_id = $2
-                    UNION ALL
-                    SELECT i.membership_id FROM access a JOIN group_members i
-                            ON i.organization_id = a.organization_id AND i.group_id = a.group_id
-                        WHERE a.organization_id = $1 AND a.app_id = $2)
-            ORDER BY m.name_key, m.address_key, m.id LIMIT $3",
+        // Who was given access and who lacks a name are put together here and not by Postgres, which before
+        // it has counted an organization would go through the ones again for each of the others.
+        let given: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT a.membership_id FROM access a
+                JOIN apps p ON p.id = a.app_id AND p.needs_full_name
+                WHERE a.organization_id = $1 AND a.app_id = $2 AND a.membership_id IS NOT NULL
+            UNION ALL
+            SELECT i.membership_id FROM access a
+                JOIN apps p ON p.id = a.app_id AND p.needs_full_name
+                JOIN group_members i ON i.organization_id = a.organization_id AND i.group_id = a.group_id
+                WHERE a.organization_id = $1 AND a.app_id = $2",
         )
         .bind(self.organization())
         .bind(app.as_uuid())
-        .bind(i64::try_from(MOST_LACKING_NAMED).unwrap_or(i64::MAX))
         .fetch_all(self.connection())
         .await?;
-        let Some(one) = rows.first() else {
+        if given.is_empty() {
             return Ok(None);
-        };
-        let total: i64 = one.try_get("total")?;
+        }
+        let given: HashSet<Uuid> = given.into_iter().collect();
+        let mut rows = sqlx::query(
+            "SELECT m.id, m.name::text FROM memberships m
+            WHERE m.organization_id = $1 AND m.ended_at IS NULL
+                AND (m.given_name IS NULL OR m.family_name IS NULL)
+            ORDER BY m.name_key, m.address_key, m.id",
+        )
+        .bind(self.organization())
+        .fetch_all(self.connection())
+        .await?;
+        let mut kept = Vec::with_capacity(rows.len());
+        for row in rows.drain(..) {
+            if given.contains(&row.try_get("id")?) {
+                kept.push(row);
+            }
+        }
+        if kept.is_empty() {
+            return Ok(None);
+        }
         let named = |row: &PgRow| {
             Ok(Named {
                 id: MembershipId::from_uuid(row.try_get("id")?),
@@ -654,8 +669,12 @@ impl Tx<InOrganization> {
             })
         };
         Ok(Some(Lacking {
-            total: u64::try_from(total).unwrap_or(0),
-            first: rows.iter().map(named).collect::<Result<_>>()?,
+            total: u64::try_from(kept.len()).unwrap_or(u64::MAX),
+            first: kept
+                .iter()
+                .take(MOST_LACKING_NAMED)
+                .map(named)
+                .collect::<Result<_>>()?,
         }))
     }
 
