@@ -1,4 +1,4 @@
-//! Apps that sign people in with SAML (ticket 32c). The routes come with 32e.
+//! Apps that sign people in with SAML (ticket 32c). The routes that set one up come with 32e-2.
 
 use hallkeep_core::{SamlConnection, SamlFailure, shown_fingerprint};
 

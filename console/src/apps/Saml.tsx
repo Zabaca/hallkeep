@@ -43,7 +43,7 @@ export const BySaml = ({
         calm={false}
       />
       <Section title={words.title}>
-        <Values label={words.title} of={ready(connectionOf(saml))} />
+        <Values label={words.label} of={ready(connectionOf(saml))} />
       </Section>
       {organization.may("read_audit_log") && (
         <Section title={appWords.lately}>

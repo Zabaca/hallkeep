@@ -1,0 +1,56 @@
+import type { Page } from "@playwright/test";
+import { ask, beside, northwind, pictures } from "./console.ts";
+import { expect, type Hallkeep, test } from "./hallkeep.ts";
+import { SamlApp } from "./saml-app.ts";
+
+/** A wiki that uses SAML, in the place of the one that is there. */
+async function addWiki(hallkeep: Hallkeep, page: Page): Promise<SamlApp> {
+  await ask(page, hallkeep, "DELETE", "/apps/wiki");
+  return SamlApp.add(hallkeep);
+}
+
+test("the page of an app with SAML says how it is connected and changes what every app has", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  const wiki = await addWiki(hallkeep, page);
+  await page.goto(`${home}/apps`);
+  await page.getByRole("button", { name: /^App Wiki/ }).click();
+  const app = beside(page);
+  await expect(app.getByRole("heading", { level: 1 })).toHaveText("Wiki");
+  const connection = app.getByLabel("How it is connected");
+  await expect(connection).toContainText(`${wiki.address}/metadata`);
+  await expect(connection).toContainText(`${wiki.address}/acs`);
+  await expect(connection).toContainText("their address, as email");
+  // Nothing of OpenID Connect, with which nobody could connect it.
+  await expect(app).not.toContainText(/client|issuer|PKCE|has not (been )?tried/i);
+
+  await app.getByText("Advanced").click();
+  await app.getByLabel("What people call it").fill("Handbook");
+  await app.getByLabel("Where the list of apps leads").fill("https://wiki.example.com/");
+  await app.getByRole("button", { name: "Save" }).click();
+  await expect(app.getByRole("heading", { level: 1 })).toHaveText("Handbook");
+  await expect(app).not.toContainText("has no place for");
+
+  await app.getByRole("button", { name: "Turn Handbook off" }).click();
+  await page.getByRole("button", { name: "Yes, turn Handbook off" }).click();
+  await app.getByRole("button", { name: "Turn Handbook on" }).click();
+  await expect(app.getByRole("button", { name: "Turn Handbook off" })).toBeVisible();
+
+  await app.getByRole("button", { name: "Remove Handbook" }).click();
+  await expect(page.getByRole("alertdialog")).not.toContainText("secret");
+  await page.getByRole("button", { name: "Yes, remove Handbook" }).click();
+  await expect(page.getByRole("button", { name: /^App Handbook/ })).toHaveCount(0);
+  wiki.stop();
+});
+
+pictures(async ({ look, page, hallkeep }) => {
+  const wiki = await addWiki(hallkeep, page);
+  const { id } = await ask(page, hallkeep, "GET", "/apps/wiki");
+  await look("app-saml", `/apps?open=app.${id}`, async () => {
+    await beside(page).getByText("Advanced").click();
+  });
+  wiki.stop();
+});

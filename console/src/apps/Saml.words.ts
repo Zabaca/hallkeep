@@ -17,6 +17,7 @@ const parts: Record<string, string> = {
 
 export const words = {
   title: "Connection by SAML",
+  label: "How it is connected",
   id: "What the app calls itself (entity ID)",
   address: "Where it takes answers (ACS URL)",
   name: "What it knows people by (name ID)",

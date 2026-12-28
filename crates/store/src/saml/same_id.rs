@@ -585,6 +585,43 @@ mod tests {
         [first, second]
     }
 
+    /// Refusal R44. Said alone, of two that stay where they are, it is said of just these two and from then on.
+    #[tokio::test]
+    async fn two_that_stay_where_they_are_are_apart_once_that_is_said() {
+        let fixture = shown().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let by = admin(&fixture, a).await;
+        let first = Ref::Id(notes(&fixture).await.app.id);
+        let second = new("second", connection(ID, "https://notes.example.com/second"));
+        let second = add(store, &by, &second).await.unwrap();
+        let was = second.connection;
+        let second = Ref::Id(second.app.id);
+        let (sam, me) = (a.member.membership, a.admin.membership);
+        let set = async |app, who| {
+            let set = store.set_saml_person_id(&by, app, who, Some("boss"), &[]);
+            set.await
+        };
+        assert_eq!(whose(set(&second, me).await), [sam]);
+        let apart = SamlChange {
+            another_account: true,
+            ..SamlChange::default()
+        };
+        let said = store.change_saml_app(&by, &second, None, &apart).await;
+        assert_eq!(said.unwrap().connection, was);
+        set(&second, me).await.unwrap();
+        let to = Holder::Person(me);
+        let given = store.grant(&by, &second, &to, None, None, now()).await;
+        given.unwrap();
+        // Each is still who they were at their own.
+        for (app, who) in [(&first, &a.member), (&second, &a.admin)] {
+            let opens = opened_by(&fixture, app, who).await;
+            let SamlOpened::Opened(sign_in) = opens else {
+                panic!("{opens:?}");
+            };
+            assert_eq!(sign_in.name, "boss");
+        }
+    }
+
     /// Refusals R26 and R44. That two are two accounts was said of the addresses that they had. Whichever of the
     /// two gets another one, each boss could come as the other.
     #[tokio::test]
