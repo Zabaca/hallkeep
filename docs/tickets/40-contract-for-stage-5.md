@@ -154,6 +154,23 @@ A customer is made for an app in one step, somebody can sign up to one, and a ke
 - One address can be invited as the owner of many customers in a day. Only the number of customers is limited, not that of letters to one address.
 - When `make_customer` waits for a person's word, the yes has to find the same id again. Nobody has tried that, since no route asks for it.
 
+### Result of 40-3 (2026-12-28)
+
+An organization can be ended, brought back for 30 days, and is removed after them. Refusal R53, migration 0050, and [ADR 0002](../adr/0002-everything-belongs-to-an-organization.md) says why.
+
+**How to:** `POST /api/v1/organizations/{organization}/end` with its short name, for an owner who signed in within the last 15 minutes. `hallkeep end-organization NAME --yes` at the machine, `--take-back` for the way back, and without a name the list of those that have ended. There is no page in the console yet (42).
+
+**What shuts it.** `organization_ends` holds a row for each end. Every transaction that enters an organization asks `refuse_ended_organization` first, and a change asks again once it holds the organization, so that one that waited for the end is not made. What is found before an organization is entered is left out by the walls. The few that may still go in say so by name: `in_one_that_may_have_ended`, for signing people out, telling apps and removing.
+
+**What removes it.** `ending::TABLES` names every table with something of an organization, in the order in which rows can go. The program's upkeep takes 1,000 rows at a time and 2,000 at each go, and goes on at the next one. `a_new_table_that_is_not_in_the_list_is_found` goes red for a table that points at `organizations` and is not named. Should one be forgotten all the same, the last step is refused by the foreign key, and nothing is half gone without a word: the upkeep writes the error each time.
+
+**What it costs:** one more question for each transaction into an organization, by a key of an index. Not measured on the large database. Eight tables have no index that begins with the organization (`jobs`, `refresh_tokens`, `auth_codes`, `session_proofs`, `front_sessions`, `session_presence`, `app_organizations`, `kept_hosts`), so removing reads them whole.
+
+**What later tickets have to know**
+
+- **A new table with something of an organization** goes into `ending::TABLES` and gets the policies `removal_reads` and `removal_removes`, as at the end of 0050.
+- **A new way in that finds an organization before it enters one** has to leave out those that have ended. `no_way_leads_into_an_organization_that_has_ended` tries each way there is now.
+
 ## Build
 
 - **One migration:** sign-up settings of an app, tries and scores against fake sign-ups, look of an organization and of an app, outside logins with their sealed settings, outside identities (unique on login and their subject), the state of a sign-in that is away at another server, domains an organization has proven. Walls, policies, rows in the walking tests.

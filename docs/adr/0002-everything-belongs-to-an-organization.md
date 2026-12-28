@@ -37,6 +37,15 @@ Memberships, groups, apps, access, rules and look belong to exactly one organiza
 - **It ends when the customer closes the app.** Opening it again by an offer and a yes makes an opening like any other, since the yes was to the app and not to its maker's key.
 - **A key that is good for everything is not taken,** though its role would allow more. Whoever writes a key into an app's server should have written one that can do nothing else.
 
+## Amended 2026-12-28: the end of an organization
+
+- **An owner ends it, or whoever runs Hallkeep.** Never the maker of an app that it is a customer of, whose word there is about the app alone, and never a key, whatever its role: it cannot be undone from inside. An owner has to have signed in just now and sends its short name once more.
+- **From that moment it is one that never was,** for everybody but the operator. The database holds that and not each question: whoever enters its scope is refused, and what is found without a scope (a key, an invitation, a person's memberships) is not found. Its apps are off, also at the organizations that they were open to, and apps of others are told that its people are out.
+- **It is a row of its own, `organization_ends`, and not a column of the organization.** The walls by which a person sees their memberships ask whether the organization has ended. Asked of `organizations`, whose own wall asks for the memberships, that would go round in a circle.
+- **For 30 days the operator can bring it back.** What it had set up is there again, its agents' keys too. Sign-ins from before stay over, and so do offers from it and to it. Its short name stays taken as long.
+- **Then what it had is removed, its audit log with it,** table by table in small portions, an hour later than the last moment to bring it back, so that the two never meet. A person is not the organization's and stays, also one who belongs to none any more. What is left of it is one line in the program's own log, with its id and no name.
+- **The export comes before the end, since nobody reads anything there after it.** To let an owner in for the export alone would be a door into something that has ended.
+
 ## Amended 2026-12-23: whom the database shows a person to
 
 - **An organization never reads the record of a person, their addresses, their sign-in methods or their sessions,** also not of its own members: when they were made, and what is in them, would tell that the person belongs to others. A membership holds the name and address that its organization is shown.

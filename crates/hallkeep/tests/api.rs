@@ -508,6 +508,8 @@ async fn no_route_reaches_another_organization() {
             held += 1;
             assert_eq!(said.status, 404, "{place}: {}", said.text);
             assert!(said.problem().ends_with("_not_found"), "{place}");
+        } else if route.id == "end_organization" {
+            assert_eq!(said.problem(), "ended_by_owner", "{place}");
         } else if said.status == 409 {
             // The key made the same before.
             assert!(console, "{place}: {}", said.text);

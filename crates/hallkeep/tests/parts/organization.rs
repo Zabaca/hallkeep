@@ -83,6 +83,8 @@ DELETE /api/v1/organizations/{organization}/apps-from-others/{opened}     manage
         // An offer is answered once, and an app takes its roles and its offers along.
         "offer_not_found",
         "app_not_found",
+        // An admin is no owner.
+        "ended_by_owner",
     ],
     entries: &[
         (
