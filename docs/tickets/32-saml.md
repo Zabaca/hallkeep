@@ -796,6 +796,7 @@ Built 2026-12-28. An app goes over to another key for SAML by itself; the others
 | GitLab CE 19.7.0 | reads no metadata: both by hand as `idp_cert_multi` | nobody is out |
 | the same with room for one (`idp_cert_fingerprint`) | | out from the moment it has the new one until the command |
 | one that reads metadata again by itself and keeps only the first (none was found) | works while it stays, and is out once it goes over, until the old key ends | last of all, with the certificate by hand |
+| passport-saml-metadata 5.0.0 with node-saml, as it comes: reads metadata again and keeps only the last | out once it reads it with the new key ready, while it stays, and after all went over; in once it went over by itself | first of all, with `--app`, or `multipleCerts: true`: then it is in throughout |
 
 The two lines on GitLab are what `tests/browser/saml/gitlab.spec.ts` asks for. It passed for this branch on GitHub's machines, all eight in 12.6 minutes.
 

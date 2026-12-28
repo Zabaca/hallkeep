@@ -195,7 +195,7 @@ pub async fn run(server: &Server, command: &Saml) -> Done {
         ),
         SamlCommand::NewKey => (
             Ask::post(&["saml", "keys"], json!({})),
-            "There is a new key. If there was one before, that one goes on signing: give the new certificate to each app, and then go over with \"hallkeep saml sign-with\".",
+            "There is a new key. If there was one before, that one goes on signing. Most apps have room for one certificate, so go over app by app: \"hallkeep saml sign-with KEY --apps-stay\" begins with the new one, where KEY is its id. Then give each app the certificate, and at once say so of it: \"hallkeep saml sign-with KEY --app APP\".",
         ),
         SamlCommand::SignWith {
             saml_key,
