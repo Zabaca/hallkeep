@@ -286,3 +286,4 @@ The one list of what reviews and builders found and nobody has mended. Nothing h
 | No test is red when the line that says whose sign-in it is loses its app after a wrong password or at the second step | One journey | PR 190 |
 | Titles of 200 of the very widest letters (U+FDFD) push the passkey button to 2,400 px on a phone | Cut titles by height too | PR 190 |
 | The limit of memory is read once, at the start: a container whose limit is made smaller while it runs goes on with the old number of connections | Read it again each minute, or say it in the README | PR 185 |
+| The guide on moving from authentik, read cold by somebody who does it once: ten sentences that made them stop (how people sign in afterwards, which entry on the phone, when the login of the database ends, steps without numbers, four words for two things) | With 36d-4 or 54; the list is in the lead's folder, `lists/r180w/words-for-later.md` | PR 180 |
