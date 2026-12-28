@@ -73,10 +73,15 @@ while IFS=: read -r reader named; do
   if [ "$folder" = hallkeep ]; then touched "$path" 'package(=hallkeep)'; else touched "$path" "package(=hallkeep-$folder)"; fi
 done < <(git grep -oE '"(\.\./)+[^" ]+"' -- 'crates/*.rs' | tr -d '"' | grep -v templates/apps/ | sort -u)
 [ "$count" -ge 10 ] || wrong "only $count files were found that a crate takes in from elsewhere"
-touched templates/apps/new.json 'package(=hallkeep-cli)'
+# One that is part of the program, and one that so far only the test meets that looks for all of them.
+touched templates/apps/grafana.json 'package(=hallkeep-config)' 'package(=hallkeep-cli)' 'package(=hallkeep)'
+touched templates/apps/new.json 'package(=hallkeep-config)'
 
 # Pages.
 touched console/src/people/Person.tsx 'check console' 'console-people.spec' 'no:console-apps.spec' 'no:tests others'
+# Named after no folder of the console, so it goes with every page.
+touched console/src/people/Person.tsx 'console-picker.spec' ' console.spec'
+touched console/src/apps/Picker.tsx 'console-picker.spec' 'console-apps.spec' 'no:console-people.spec'
 touched console/src/kit/Button.tsx 'console-people.spec' 'console-apps.spec' 'no: sign-in.spec'
 touched console/src/styles/tokens.css 'console-people.spec' ' sign-in.spec' 'package(=hallkeep-signin)'
 touched tests/browser/ways-in.spec.ts 'browser 1/1 ways-in.spec'

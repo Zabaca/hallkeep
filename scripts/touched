@@ -129,17 +129,25 @@ place_readers() {
   done
 }
 
-# place_page <folder of console/src>: the files of tests/browser that are named after it.
+# place_page <folder of console/src>: the files of tests/browser that are named after it, and those that are
+# named after no folder, since nobody can say whose they are. `console.spec.ts`, the frame around every
+# page, is one of them.
 place_page() {
-  local area="$1" found one
-  found="$(cd tests/browser && find . -maxdepth 1 -name "console-${area%s}*.spec.ts" ! -name '*-grafana*' | sed 's#^\./##' | sort)"
-  if [ -z "$found" ]; then
-    need pages console
-  else
-    for one in $found; do need page "$one"; done
-    # The frame around every page.
-    need page console.spec.ts
-  fi
+  local area="$1" found='' one folder whose
+  for one in tests/browser/console*.spec.ts; do
+    one="${one#tests/browser/}"
+    whose=
+    for folder in console/src/*/; do
+      folder="$(basename "$folder")"
+      if [[ "$one" == "console-${folder%s}"* ]]; then whose="$whose $folder"; fi
+    done
+    if [ -z "$whose" ]; then need page "$one"; fi
+    if [[ " $whose " == *" $area "* ]]; then
+      need page "$one"
+      found=yes
+    fi
+  done
+  [ -n "$found" ] || need pages console
 }
 
 all_pages() {
