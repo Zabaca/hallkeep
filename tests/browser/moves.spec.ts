@@ -60,6 +60,8 @@ const app = (title: string, count: number) => ({
 function list(count: number) {
   const people = Array.from({ length: count }, (_, number) => [id(number), person(number)] as const);
   return {
+    // `MoveList::PAGE`: a list of another page is not shown.
+    page: 1,
     from: "https://authentik.example.com",
     release: "2026.11.1",
     people: Object.fromEntries(people),
@@ -87,7 +89,7 @@ function odd() {
   all.changed.people = [changed(1, 2), changed(11, 40), changed(5, 200)];
   all.changed.signed_up = [changed(8, 20)];
   all.changed.before = [id(9), id(10)];
-  all.changed.logins = [id(8)];
+  all.changed.logins = [id(8), id(9), id(10)];
   all.login = { everybody_may: ["make things in the schema public"], has_no_end: true };
   all.owners_wait = [{ name: "Noor Haddad", address: "noor.haddad@example.com" }];
   of(2).here = "member";
@@ -98,7 +100,7 @@ function odd() {
   of(4).comes_in = { letter: "no_password" };
   const stays = (name: string, why: string) => {
     const login = name.toLowerCase().replace(" ", ".");
-    return { name, login, address: `${login}@example.com`, why };
+    return { person: null, name, login, address: `${login}@example.com`, why };
   };
   all.stay = [
     stays("Rosa Marin", "writes_address"),
@@ -199,7 +201,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       const at = await shows(hallkeep, odd());
       await page.goto(at);
       await expect(page.getByText("signs in at the old login as snyberg").first()).toBeVisible();
-      await expect(page.getByText('First read the 2 things marked "Look at this before you say yes"')).toBeVisible();
+      await expect(page.getByText('First read the 3 things marked "Look at this before you say yes"')).toBeVisible();
       await expect(page.getByText("can wait until an app is switched, but no longer")).toBeVisible();
       await look("move-odd");
       const closed = page.locator("details:not([open]) > summary");
