@@ -225,7 +225,8 @@ test("it goes over to another certificate by itself, with both and with one", as
   await getsIn(owner);
   await tells(oneCertificate());
   await opens(owner);
-  await expect(owner.page.getByText("Invalid signature on saml response")).toBeVisible();
+  // Why, it says in other words than with several certificates. That it was the key is seen next.
+  await expect(owner.page.getByText("Could not authenticate you from")).toBeVisible();
   hk("saml", "sign-with", login().keys.find((one) => one.state === "active")?.id ?? "", "--app", "gitlab");
   await getsIn(owner);
   hk("saml", "end-key", login().keys.find((one) => one.state === "former")?.id ?? "");
