@@ -157,8 +157,8 @@ test("no title can pass for Hallkeep's own words in the last line", async ({
     const painted = () =>
       page.locator("body").evaluate((body) =>
         [body, ...body.querySelectorAll(".line, .line bdi")].map((one) => {
-          const { color, backgroundColor, borderTopColor } = getComputedStyle(one);
-          return `${color} ${backgroundColor} ${borderTopColor}`;
+          const { color, backgroundColor, boxShadow } = getComputedStyle(one);
+          return `${color} ${backgroundColor} ${boxShadow}`;
         }),
       );
     await page.emulateMedia({ forcedColors: "none" });
