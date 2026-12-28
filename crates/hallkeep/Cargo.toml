@@ -20,6 +20,7 @@ hallkeep-front-check.workspace = true
 hallkeep-keys.workspace = true
 hallkeep-mcp.workspace = true
 hallkeep-oidc.workspace = true
+hallkeep-scim.workspace = true
 hallkeep-signin.workspace = true
 hallkeep-store.workspace = true
 hyper-util.workspace = true

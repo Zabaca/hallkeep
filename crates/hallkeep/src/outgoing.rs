@@ -24,10 +24,12 @@ use std::time::Duration;
 
 use clap::Args;
 use hallkeep_mcp::ReadsAddresses;
+use hallkeep_scim::{Answer, LONGEST_ANSWER, Method, NotSent, Sends};
 use http_body_util::BodyExt;
 use hyper::client::conn::http1;
+use hyper::header::HeaderValue;
 use hyper::http::request::Builder;
-use hyper::{Request, StatusCode, Uri, header};
+use hyper::{Request, Response, StatusCode, Uri, header};
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::client::legacy::connect::dns::Name;
 use hyper_util::rt::TokioIo;
@@ -47,6 +49,8 @@ use crate::config::{Faults, Setting};
 
 /// How long an app has to answer, from the first moment on.
 const LASTS: Duration = Duration::from_secs(10);
+/// The same where it looks after accounts. It can have thousands of them to look through.
+const LASTS_FOR_ACCOUNTS: Duration = Duration::from_secs(30);
 const CONNECTS_WITHIN: Duration = Duration::from_secs(5);
 /// How much is read of whatever an app sends, its certificates included. All that is looked at is
 /// whether it took what it was told.
@@ -389,6 +393,15 @@ impl Outgoing {
     /// Connects, to nothing but what is allowed. It takes [`CONNECTS_WITHIN`] at most, but for the
     /// look-up of the name.
     pub async fn connect(&self, host: &Host, port: u16) -> Result<Counted, NotTaken> {
+        self.connect_to_read(host, port, READS).await
+    }
+
+    async fn connect_to_read(
+        &self,
+        host: &Host,
+        port: u16,
+        left: usize,
+    ) -> Result<Counted, NotTaken> {
         // An address that is no name is not looked up, so it would just be connected to.
         let number = match host {
             Host::Domain(_) => None,
@@ -403,7 +416,7 @@ impl Outgoing {
         let stream = self.connector.clone().call(to).await;
         Ok(Counted {
             stream: stream.map_err(|error| why(&error))?.into_inner(),
-            left: READS,
+            left,
         })
     }
 
@@ -411,22 +424,23 @@ impl Outgoing {
     pub async fn send_form(&self, address: &str, form: String) -> Result<(), NotTaken> {
         let kind = "application/x-www-form-urlencoded";
         let request = Request::post("/").header(header::CONTENT_TYPE, kind);
-        let (status, _) = self.ask(address, request, form, 0).await?;
-        match status {
+        match self.ask(address, request, form, 0, LASTS).await?.status() {
             StatusCode::OK | StatusCode::NO_CONTENT => Ok(()),
             status if status.is_redirection() => Err(NotTaken::Redirect(status)),
             status => Err(NotTaken::Refused(status)),
         }
     }
 
-    /// Sends to an address, and reads as much as `reads` of the answer.
+    /// Sends to an address, and reads as much as `reads` of what the answer holds. All of it together has
+    /// to come within `lasts`.
     async fn ask(
         &self,
         address: &str,
         request: Builder,
         body: String,
         reads: usize,
-    ) -> Result<(StatusCode, Vec<u8>), NotTaken> {
+        lasts: Duration,
+    ) -> Result<Response<Vec<u8>>, NotTaken> {
         let address = Url::parse(address).map_err(|_| NotTaken::Address)?;
         let is_https = match address.scheme() {
             "https" => true,
@@ -448,7 +462,8 @@ impl Outgoing {
             .map_err(|_| NotTaken::Address)?;
 
         let asked = async {
-            let stream = self.connect(&to, port).await?;
+            // What comes along with it is counted as well.
+            let stream = self.connect_to_read(&to, port, READS + reads).await?;
             if !is_https {
                 return ask(stream, request, reads).await;
             }
@@ -456,7 +471,7 @@ impl Outgoing {
             let stream = self.tls.connect(name, stream).await;
             ask(stream.map_err(|error| why(&error))?, request, reads).await
         };
-        timeout(LASTS, asked).await.map_err(|_| NotTaken::TooSlow)?
+        timeout(lasts, asked).await.map_err(|_| NotTaken::TooSlow)?
     }
 }
 
@@ -488,8 +503,8 @@ impl ReadsAddresses for Outgoing {
         // Whoever follows a link brings this about, so it goes nowhere on the word of another setting.
         let there = self.within(self.programs.clone());
         // One byte more, to see that there is more.
-        let answer = there.ask(address, request, String::new(), LONGEST_DOCUMENT + 1);
-        let (status, document) = answer.await.map_err(|error| {
+        let answer = there.ask(address, request, String::new(), LONGEST_DOCUMENT + 1, LASTS);
+        let answer = answer.await.map_err(|error| {
             match error {
                 NotTaken::Address => "Its address is none that Hallkeep can use.",
                 NotTaken::NotPublic => "Its address leads into a network that is not public. If the program belongs there, whoever runs Hallkeep can allow that network with HALLKEEP_PROGRAM_NETWORKS.",
@@ -499,15 +514,57 @@ impl ReadsAddresses for Outgoing {
             }
             .to_owned()
         })?;
+        let status = answer.status();
         if status != StatusCode::OK {
             // What it said is for whoever runs Hallkeep: the page is read by whoever made the link.
             tracing::info!("a program that wants to be let in answered with {status} at {address}");
             return Err("What stands there is nothing that Hallkeep can read.".to_owned());
         }
+        let document = answer.into_body();
         if document.len() > LONGEST_DOCUMENT {
             return Err("It sent more than Hallkeep reads.".to_owned());
         }
         Ok(document)
+    }
+}
+
+/// The accounts that people have in an app.
+impl Sends for Outgoing {
+    async fn send(&self, request: hallkeep_scim::Request) -> Result<Answer, NotSent> {
+        let asks = match request.method {
+            Method::Get => Request::get("/"),
+            Method::Post => Request::post("/"),
+            Method::Put => Request::put("/"),
+            Method::Patch => Request::patch("/"),
+            Method::Delete => Request::delete("/"),
+        };
+        let token = HeaderValue::from_str(&request.authorization());
+        let mut token = token.map_err(|_| NotSent::Address)?;
+        token.set_sensitive(true);
+        let mut asks = asks
+            .header(header::AUTHORIZATION, token)
+            .header(header::ACCEPT, request.media_type);
+        if request.body.is_some() {
+            asks = asks.header(header::CONTENT_TYPE, request.media_type);
+        }
+        let body = request.body.unwrap_or_default();
+        let address = request.address.as_str();
+        // One byte more, to see that there is more.
+        let answer = self.ask(address, asks, body, LONGEST_ANSWER + 1, LASTS_FOR_ACCOUNTS);
+        let answer = answer.await.map_err(|error| match error {
+            NotTaken::Address | NotTaken::NotPublic => NotSent::Address,
+            NotTaken::TooMuch => NotSent::TooMuch,
+            _ => NotSent::NoAnswer,
+        })?;
+        if answer.body().len() > LONGEST_ANSWER {
+            return Err(NotSent::TooMuch);
+        }
+        let retry_after = answer.headers().get(header::RETRY_AFTER);
+        Ok(Answer {
+            status: answer.status().as_u16(),
+            retry_after: retry_after.and_then(|after| after.to_str().ok().map(str::to_owned)),
+            body: answer.into_body(),
+        })
     }
 }
 
@@ -532,7 +589,7 @@ async fn ask(
     stream: impl AsyncRead + AsyncWrite + Send + Unpin + 'static,
     request: Request<String>,
     reads: usize,
-) -> Result<(StatusCode, Vec<u8>), NotTaken> {
+) -> Result<Response<Vec<u8>>, NotTaken> {
     let (mut sender, connection) = http1::handshake(TokioIo::new(stream))
         .await
         .map_err(|error| why(&error))?;
@@ -546,7 +603,7 @@ async fn ask(
                 body.extend_from_slice(data.get(..reads - body.len()).unwrap_or(&data));
             }
         }
-        Ok::<_, hyper::Error>((answer.status(), body))
+        Ok::<_, hyper::Error>(answer.map(|_| body))
     };
     let mut asked = pin!(asked);
     let answer = tokio::select! {
@@ -588,6 +645,10 @@ pub fn outgoing(allowed: &str) -> Outgoing {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
+    use hallkeep_scim::{App, Closing, Listing, Token, Ways};
+    use time::OffsetDateTime;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
@@ -910,5 +971,195 @@ mod tests {
                 "{address}: {why}"
             );
         }
+    }
+
+    /// Keeps what it is given to send.
+    struct Keeps(Mutex<Option<hallkeep_scim::Request>>);
+
+    impl Sends for Keeps {
+        async fn send(&self, request: hallkeep_scim::Request) -> Result<Answer, NotSent> {
+            *self.0.lock().unwrap() = Some(request);
+            Err(NotSent::NoAnswer)
+        }
+    }
+
+    /// The first request to an app at this address, with the token `sesame-opens`.
+    async fn first(address: &str) -> hallkeep_scim::Request {
+        let token = Token::new("sesame-opens").unwrap();
+        let app = App::new(address, token, Ways::default(), Closing::Deactivate).unwrap();
+        let keeps = Keeps(Mutex::new(None));
+        let now = OffsetDateTime::now_utc();
+        app.read_on(&keeps, &mut Listing::new(), now)
+            .await
+            .unwrap_err();
+        keeps.0.into_inner().unwrap().unwrap()
+    }
+
+    /// Takes one request whole, answers it with this and is gone. It gives what it was sent.
+    async fn takes(listener: &TcpListener, answer: &[u8]) -> String {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut read = Vec::new();
+        loop {
+            let text = String::from_utf8_lossy(&read).to_lowercase();
+            if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                let length = head.split_once("content-length: ");
+                let length = length.map_or("0", |(_, after)| after.lines().next().unwrap());
+                if body.len() >= length.parse().unwrap() {
+                    break;
+                }
+            }
+            assert_ne!(stream.read_buf(&mut read).await.unwrap(), 0);
+        }
+        // Whoever has read enough goes, and then the rest cannot be written.
+        drop(stream.write_all(answer).await);
+        String::from_utf8(read).unwrap()
+    }
+
+    /// Refusals R7 and R40: an app's address inside the network gets no token.
+    #[tokio::test]
+    async fn no_token_for_accounts_goes_inside_the_network() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        for host in ["127.0.0.1", "localhost", "[::ffff:127.0.0.1]"] {
+            let request = first(&format!("https://{host}:{port}/scim")).await;
+            let sent = outgoing("").send(request).await;
+            assert_eq!(sent.unwrap_err(), NotSent::Address, "{host}");
+        }
+        assert!(futures_free(&listener), "something was connected");
+    }
+
+    #[tokio::test]
+    async fn an_app_is_asked_about_accounts_as_the_request_says() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}/scim/v2", listener.local_addr().unwrap());
+        let outgoing = outgoing("127.0.0.0/8");
+        let request = first(&address).await;
+        for (method, name, body) in [
+            (Method::Get, "GET", None),
+            (Method::Post, "POST", Some("{\"a\":\"é\"}")),
+            (Method::Put, "PUT", Some("{}")),
+            (Method::Patch, "PATCH", Some("{}")),
+            (Method::Delete, "DELETE", None),
+        ] {
+            let mut request = request.clone();
+            request.method = method;
+            request.body = body.map(str::to_owned);
+            let (path, query) = (request.address.path(), request.address.query().unwrap());
+            let line = format!("{name} {path}?{query} HTTP/1.1\r\n");
+            let media_type = request.media_type;
+            let answer = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}";
+            let (sent, read) = tokio::join!(outgoing.send(request), takes(&listener, answer));
+            let sent = sent.unwrap();
+            assert_eq!((sent.status, sent.body.as_slice()), (200, &b"{}"[..]));
+            assert_eq!(sent.retry_after, None);
+            assert!(read.starts_with(&line), "{read}");
+            assert!(read.contains("\r\nauthorization: Bearer sesame-opens\r\n"));
+            assert!(read.contains(&format!("\r\naccept: {media_type}\r\n")));
+            let says_type = read.contains(&format!("\r\ncontent-type: {media_type}\r\n"));
+            assert_eq!(says_type, body.is_some(), "{read}");
+            assert!(read.ends_with(&format!("\r\n\r\n{}", body.unwrap_or_default())));
+        }
+    }
+
+    /// Refusal R40: the token follows no redirect. What an app says is given back whatever its number is, and
+    /// one that says nothing whole is not asked again.
+    #[tokio::test]
+    async fn an_app_is_heard_out_and_asked_once() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let elsewhere = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let there = elsewhere.local_addr().unwrap();
+        let address = format!("http://{}/scim", listener.local_addr().unwrap());
+        let outgoing = outgoing("127.0.0.0/8");
+        let request = first(&address).await;
+        for (status, header, after) in [
+            ("302 Found", format!("Location: http://{there}/"), None),
+            (
+                "307 Temporary Redirect",
+                format!("Location: http://{there}/"),
+                None,
+            ),
+            ("401 Unauthorized", "X: y".to_owned(), None),
+            (
+                "429 Too Many Requests",
+                "Retry-After: 120".to_owned(),
+                Some("120"),
+            ),
+            (
+                "503 Service Unavailable",
+                "Retry-After: \u{e9}".to_owned(),
+                None,
+            ),
+        ] {
+            let answer = format!("HTTP/1.1 {status}\r\n{header}\r\nContent-Length: 3\r\n\r\nwhy");
+            let asked = outgoing.send(request.clone());
+            let (sent, _) = tokio::join!(asked, takes(&listener, answer.as_bytes()));
+            let sent = sent.unwrap();
+            assert!(status.starts_with(&sent.status.to_string()), "{status}");
+            assert_eq!(sent.retry_after.as_deref(), after, "{status}");
+            assert_eq!(sent.body, b"why", "{status}");
+        }
+        for broken in [
+            "",
+            "HTTP/1.1 200 OK\r\n",
+            "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nwh",
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nwhy\r\n",
+            "nothing of the kind\r\n\r\n",
+        ] {
+            let asked = outgoing.send(request.clone());
+            let (sent, _) = tokio::join!(asked, takes(&listener, broken.as_bytes()));
+            assert_eq!(sent.unwrap_err(), NotSent::NoAnswer, "{broken}");
+        }
+        assert!(futures_free(&listener), "it was asked again");
+        assert!(futures_free(&elsewhere), "it was followed");
+        drop(listener);
+        let sent = outgoing.send(request).await;
+        assert_eq!(sent.unwrap_err(), NotSent::NoAnswer);
+    }
+
+    #[tokio::test]
+    async fn a_whole_page_of_accounts_is_read_and_no_more() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}/scim", listener.local_addr().unwrap());
+        let outgoing = outgoing("127.0.0.0/8");
+        let request = first(&address).await;
+        let sized = |length: usize| {
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n\r\n");
+            [head.into_bytes(), vec![b'a'; length]].concat()
+        };
+        for (length, read) in [
+            (LONGEST_ANSWER, Ok(LONGEST_ANSWER)),
+            (LONGEST_ANSWER + 1, Err(NotSent::TooMuch)),
+            (3 * LONGEST_ANSWER, Err(NotSent::TooMuch)),
+        ] {
+            let answer = sized(length);
+            let asked = outgoing.send(request.clone());
+            let (sent, _) = tokio::join!(asked, takes(&listener, &answer));
+            assert_eq!(sent.map(|answer| answer.body.len()), read);
+        }
+        // Nor when it comes before the answer.
+        let hints = "HTTP/1.1 103 Early Hints\r\nLink: </a.css>\r\n\r\n".repeat(50_000);
+        let asked = outgoing.send(request);
+        let (sent, _) = tokio::join!(asked, takes(&listener, hints.as_bytes()));
+        assert_eq!(sent.unwrap_err(), NotSent::TooMuch);
+    }
+
+    /// Also one that goes on saying a little.
+    #[tokio::test]
+    async fn an_app_has_so_long_for_all_of_its_answer() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}/", listener.local_addr().unwrap());
+        let outgoing = outgoing("127.0.0.0/8");
+        let lasts = Duration::from_millis(200);
+        let asked = outgoing.ask(&address, Request::get("/"), String::new(), 1000, lasts);
+        let drips = async {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let head = b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n";
+            stream.write_all(head).await.unwrap();
+            while stream.write_all(b"a").await.is_ok() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        let (sent, ()) = tokio::join!(asked, drips);
+        assert_eq!(sent.unwrap_err(), NotTaken::TooSlow);
     }
 }
