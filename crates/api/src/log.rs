@@ -1404,6 +1404,14 @@ mod tests {
                 "asked for an approval (makes admin)",
             ),
             (
+                json!({ "approval": id, "what": "stops_sign_in" }),
+                "asked for an approval (stops sign in)",
+            ),
+            (
+                json!({ "approval": id, "what": "stops_sign_in", "saml_key": id }),
+                "asked to sign with another key for SAML, whose certificate each app has to have",
+            ),
+            (
                 json!({ "approval": id, "what": "of_tomorrow", "member": ana, "more": 2 }),
                 "asked for an approval (of tomorrow)",
             ),

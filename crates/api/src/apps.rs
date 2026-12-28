@@ -780,9 +780,10 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
             launch_address,
             needs_full_name,
         };
-        let (app, before) = saml::add(&call, basics, saml).await?;
+        let (app, before, note) = saml::add(&call, basics, saml).await?;
         let version = app.version;
-        let app = AppInFull::of(app, &call, None).await;
+        let mut app = AppInFull::of(app, &call, None).await;
+        app.notes.extend(note);
         return Ok(Answer::made(&app, before).at_version(version));
     }
     let new = name.zip(oidc).map(|(name, oidc)| NewApp {

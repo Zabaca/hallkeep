@@ -7729,7 +7729,7 @@
     },
     "/api/v1/organizations/{organization}/access/{access}": {
       "delete": {
-        "description": "Someone who was also given access in another way, such as through a group, keeps that. The answer is what was taken away. Needs the permission `manage_access`.",
+        "description": "Someone who was also given access in another way, such as through a group, keeps that. An app with SAML is told nothing: whoever is in it stays in until it ends that itself. The answer is what was taken away. Needs the permission `manage_access`.",
         "operationId": "remove_access",
         "parameters": [
           {

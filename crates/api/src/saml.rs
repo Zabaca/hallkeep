@@ -500,12 +500,13 @@ pub struct Basics {
     pub needs_full_name: bool,
 }
 
-/// Adds an app, with the organization's first key for SAML if there is none.
+/// Adds an app, with the organization's first key for SAML if there is none. Beside it, whether it was made
+/// before, and what is to be known of others with its id.
 pub async fn add<S: Storage>(
     call: &Call<S>,
     basics: Basics,
     sent: Sent,
-) -> Result<(App, bool), Problem> {
+) -> Result<(App, bool, Option<Note>), Problem> {
     let (change, connection) = sent.of(&nothing_yet(), &*call.saml)?;
     let new = NewSamlApp {
         name: basics.name,
@@ -524,7 +525,36 @@ pub async fn add<S: Storage>(
     let before = matches!(made, hallkeep_core::Made::Before(_));
     let id = Ref::Id(made.into_inner().app.id);
     let app = call.storage.app(&call.by, &id).await.map_err(failed)?;
-    Ok((app, before))
+    let note = if new.another_account {
+        None
+    } else {
+        same_id(call, &app, &new.connection.id).await
+    };
+    Ok((app, before, note))
+}
+
+/// What goes for people when apps have one id, which nobody may have meant.
+async fn same_id<S: Storage>(call: &Call<S>, app: &App, id: &str) -> Option<Note> {
+    let same = call.storage.saml_apps_called(call.by.organization(), id);
+    let same = match same.await {
+        Ok(same) => same,
+        Err(error) => {
+            tracing::warn!(code = "saml_apps_not_read", %error, "Which apps have the same id could not be read, so whoever added one is not told.");
+            return None;
+        }
+    };
+    let others = same.iter().filter(|one| one.app.id != app.id);
+    let others: Vec<_> = others.map(|one| quoted(&one.app.title)).collect();
+    let (few, more) = others.split_at(others.len().min(3));
+    let more = match more.len() {
+        0 => String::new(),
+        more => format!(" and {more} more"),
+    };
+    (!few.is_empty()).then(|| Note::new(
+        "saml_id_shared",
+        format!("This id is also that of {}{more}. They count as the same app: whoever has a name at one of them is the same person at the others. A request to sign in that does not say where its answer goes is refused.", few.join(", ")),
+        "If this one is another account at the service, with people of its own, say so before anybody opens it: \"another_account\": true.",
+    ))
 }
 
 /// Changes how an app is connected. Gives the app as it is then, and what else that did.
@@ -549,9 +579,11 @@ pub async fn change<S: Storage>(
     let (change, _) = sent.of(was, &*call.saml)?;
     let id = Ref::Id(app.id);
     let does = moves(call, &id, &change).await?;
+    // What was held together above is this version, and the store does not look at that again.
+    let version = call.version.or(Some(app.version));
     let changed = call
         .storage
-        .change_saml_app(&call.by, &id, call.version, &change);
+        .change_saml_app(&call.by, &id, version, &change);
     let changed = changed.await.map_err(failed)?;
     let app = App {
         version: changed.version,

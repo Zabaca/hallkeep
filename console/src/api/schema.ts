@@ -161,7 +161,7 @@ export interface paths {
         post?: never;
         /**
          * Takes away access that was given.
-         * @description Someone who was also given access in another way, such as through a group, keeps that. The answer is what was taken away. Needs the permission `manage_access`.
+         * @description Someone who was also given access in another way, such as through a group, keeps that. An app with SAML is told nothing: whoever is in it stays in until it ends that itself. The answer is what was taken away. Needs the permission `manage_access`.
          */
         delete: operations["remove_access"];
         options?: never;

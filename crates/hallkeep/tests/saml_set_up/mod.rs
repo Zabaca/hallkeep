@@ -109,9 +109,12 @@ async fn an_app_with_saml_is_told_what_to_enter_and_changed_by_parts() {
     assert_eq!(login["id"], id);
     assert_eq!(login["sign_in_address"], format!("{id}/sign-in"));
 
-    let said = api.post(APPS, notes(), &admin).await;
+    let mut new = notes();
+    new["needs_full_name"] = json!(true);
+    let said = api.post(APPS, new, &admin).await;
     assert_eq!(said.status, 201, "{}", said.text);
     let app = said.good();
+    assert_eq!(app["needs_full_name"], true);
     let settings = &app["saml_settings"];
     assert_eq!(
         (&settings["id"], &app["settings"]),
@@ -267,6 +270,44 @@ async fn an_address_that_ends_a_word_says_so_before_and_after() {
             .starts_with("With this address the word ended")
     );
     assert_eq!(told(&api.get(&at, &admin).await.good()), None);
+}
+
+#[tokio::test]
+async fn whoever_adds_an_app_with_the_id_of_others_is_told() {
+    let (api, admin) = start().await;
+    let shared = |app: &Value| {
+        let mut notes = app["notes"].as_array().unwrap().iter();
+        let shared = notes.find(|note| note["code"] == "saml_id_shared");
+        shared.map(|note| note["detail"].as_str().unwrap().to_owned())
+    };
+    for (at, told) in [
+        (1, None),
+        (2, Some("that of \"Notes 1\".")),
+        (5, Some("\"Notes 1\", \"Notes 2\".")),
+        (6, Some("and 1 more.")),
+    ] {
+        let mut new = notes();
+        new["name"] = json!(format!("notes-{at}"));
+        new["title"] = json!(format!("Notes {at}"));
+        new["saml"]["addresses"][0]["address"] = json!(format!("https://notes.example.com/{at}"));
+        let app = api.post(APPS, new.clone(), &admin).await.good();
+        let said = shared(&app);
+        match told {
+            None => assert_eq!(said, None),
+            Some(told) => assert!(
+                said.as_ref().is_some_and(|said| said.contains(told)),
+                "{said:?}"
+            ),
+        }
+        // Whoever said that it is another one knows of the others.
+        if at == 5 {
+            new["name"] = json!("notes-7");
+            new["saml"]["addresses"][0]["address"] = json!("https://notes.example.com/7");
+            new["saml"]["another_account"] = json!(true);
+            let app = api.post(APPS, new, &admin).await.good();
+            assert_eq!(shared(&app), None);
+        }
+    }
 }
 
 /// Refusal R37.
