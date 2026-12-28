@@ -5,6 +5,7 @@
 //! can make them somebody else there, and no two people may have names that an app could take for one.
 
 use std::future::Future;
+use std::net::IpAddr;
 
 use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
@@ -132,14 +133,27 @@ pub fn saml_server(address: &str) -> String {
         return address.to_lowercase();
     };
     let host = match url.host() {
-        Some(Host::Domain(name)) => name.trim_end_matches('.').to_owned(),
-        Some(Host::Ipv4(ip)) if ip.is_loopback() => "localhost".to_owned(),
-        Some(Host::Ipv6(ip)) if ip.is_loopback() => "localhost".to_owned(),
-        host => host.map(|host| host.to_string()).unwrap_or_default(),
+        Some(Host::Domain(name)) => {
+            let name = name.trim_end_matches('.');
+            let is_own = name.ends_with(".localhost");
+            if is_own { "localhost" } else { name }.to_owned()
+        }
+        Some(Host::Ipv4(ip)) => ip_server(ip.into()),
+        Some(Host::Ipv6(ip)) => ip_server(ip.into()),
+        None => String::new(),
     };
     match url.port() {
         None | Some(80 | 443) => host,
         Some(port) => format!("{host}:{port}"),
+    }
+}
+
+/// An IPv4 address can be written as one of IPv6 (`::ffff:192.0.2.7`), and a browser goes to the same server.
+fn ip_server(ip: IpAddr) -> String {
+    match ip.to_canonical() {
+        ip if ip.is_loopback() || ip.is_unspecified() => "localhost".to_owned(),
+        IpAddr::V4(ip) => ip.to_string(),
+        IpAddr::V6(ip) => format!("[{ip}]"),
     }
 }
 
@@ -606,9 +620,26 @@ mod tests {
         ] {
             assert_eq!(saml_server(other), saml_server(NOTES), "{other}");
         }
-        let own = ["localhost", "127.0.0.1", "127.1", "127.0.0.2", "[::1]"];
+        let four = saml_server("http://192.0.2.7:8000/saml");
+        for same in [
+            "192.0.519",
+            "0xc0000207",
+            "[::ffff:192.0.2.7]",
+            "[::ffff:c000:207]",
+        ] {
+            assert_eq!(saml_server(&format!("http://{same}:8000/")), four, "{same}");
+        }
+        let own = [
+            "localhost",
+            "app.localhost",
+            "127.0.0.1",
+            "127.1",
+            "0.0.0.0",
+            "[::1]",
+            "[::ffff:127.0.0.1]",
+        ];
         let own = own.map(|host| saml_server(&format!("http://{host}:3000/saml")));
-        assert_eq!(own, ["localhost:3000"; 5].map(str::to_owned));
+        assert_eq!(own, ["localhost:3000"; 7].map(str::to_owned));
         for another in [
             "https://notes.example.com:8443/saml",
             "https://other.example.com/saml",
