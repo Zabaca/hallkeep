@@ -118,10 +118,11 @@ test("what a change does to people is said with how many, the gravest first", as
   const { home } = await northwind(hallkeep, page);
   const counts = { ready: 6, second_step: 0, another_way: 0, no_way: 1 };
   const none = { second_step: 0, another_way: 0, no_way: 0 };
-  const touches = (worse: Partial<typeof none>, joined_lately = 0) => ({
+  const touches = (worse: Partial<typeof none>, joined_lately = 0, address_not_said = 0) => ({
     json: {
       people: 7,
       joined_lately,
+      address_not_said,
       now: counts,
       // biome-ignore lint/suspicious/noThenProperty: the API's word, beside "now"
       then: counts,
@@ -158,13 +159,14 @@ test("what a change does to people is said with how many, the gravest first", as
   await passkey.check();
 
   // The totals are as they were: it is said by who stands lower.
-  answer = async () => touches({ second_step: 1, another_way: 1, no_way: 2 }, 2);
+  answer = async () => touches({ second_step: 1, another_way: 1, no_way: 2 }, 2, 1);
   await passkey.uncheck();
   await expect(said.locator("p")).toHaveText([
     "2 people could not get in any more and would need a recovery.",
     "1 person has to set up something else first, such as a passkey.",
     "1 person has no second step and will be asked for one.",
     "2 people who joined in the last seven days are not counted here.",
+    "1 person has not said yet that their address is theirs, so this cannot be told for them.",
     "It counts at once, also for those who are signed in: whoever does not meet it has to sign in again.",
   ]);
   expect(asked.at(-1)?.body).toEqual({ methods: ["password"] });

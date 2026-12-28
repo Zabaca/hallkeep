@@ -84,8 +84,8 @@ It is the same with counts that are missing or old. In a small database a person
 | a person | 4.1 / 129 | 3.3 / 707 | 8.3 / 315 | 5.6 / 5,466 |
 | a person, with what is known of them | 2.9 / 21 | 1.9 / 1 | 4.1 / 1 | 2.9 / 1 |
 | what somebody can open | 9.1 / 1,053 | 16.2 / 17,192 | 28.0 / 16,800 | 42.4 / 77,559 |
-| who can open an app of everybody | 6.2 / 642 | 28.8 / 18,064 | 36.9 / 46,691 | 34.7 / 73,999 |
-| who cannot open an app of everybody | 7.1 / 764 | 968.3 / 5,577,767 | 838.1 / 832,006 | 1145.1 / 5,725,006 |
+| who can open an app of everybody | 18.8 / 654 | 18.9 / 18,062 | 13.6 / 7,725 | 35.8 / 73,997 |
+| who cannot open an app of everybody | 24.6 / 776 | 245.7 / 95,219 | 218.6 / 84,119 | 224.6 / 318,927 |
 | groups: first page | 2.3 / 13 | 2.0 / 51 | 5.5 / 400 | 2.1 / 51 |
 | apps: first page | 3.0 / 816 | 2.5 / 3,217 | 7.9 / 1,120 | 2.9 / 2,968 |
 | apps: a name | 2.7 / 168 | 19.6 / 1,763 | 4.1 / 1,257 | 2.5 / 1,763 |
@@ -103,9 +103,9 @@ It is the same with counts that are missing or old. In a small database a person
 | log: of a kind that there is none of | 2.2 / 0 | 2.5 / 0 | 9.7 / 0 | 3.6 / 0 |
 | log: about a person | 10.1 / 0 | 3.9 / 0 | 14.7 / 0 | 4.5 / 0 |
 | log: about an app | 3.9 / 106 | 4.5 / 104 | 6.3 / 104 | 5.9 / 104 |
-| log: about a group and a person | 4.5 / 3 | 5.6 / 3 | 32.6 / 3 | 5.0 / 3 |
-| log: about an app by a person | 4.1 / 140 | 3.8 / 140 | 64.8 / 140 | 5.9 / 140 |
-| log: about an app of a kind that there is none of | 7.6 / 3 | 2.5 / 3 | 60.8 / 3 | 4.7 / 3 |
+| log: about a group and a person | 8.2 / 4 | 6.4 / 4 | 5.3 / 4 | 4.7 / 4 |
+| log: about an app by a person | 10.2 / 177 | 6.1 / 183 | 7.5 / 183 | 6.7 / 183 |
+| log: about an app of a kind that there is none of | 8.9 / 4 | 7.8 / 4 | 7.1 / 4 | 5.0 / 4 |
 | log: by a reference | 4.6 / 2 | 4.1 / 2 | 11.4 / 2 | 3.6 / 2 |
 | log: 200 days ago | 3.3 / 102 | 3.1 / 102 | 26.1 / 102 | 7.9 / 102 |
 | why somebody did not get in | 21.2 / 1,864 | 29.6 / 9,646 | 96.3 / 9,011 | 28.3 / 14,805 |

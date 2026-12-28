@@ -23,7 +23,7 @@ pub enum Error {
     Busy,
     /// A query took longer than any should. Nothing was done.
     #[error(
-        "This takes too long to find, and nothing was changed. Ask for less at once: a smaller limit, or in the audit log a shorter time."
+        "This takes too long to find, and nothing was changed. Ask for less at once: in the audit log a shorter time, elsewhere a smaller limit."
     )]
     TooLong,
     /// The connection was lost while the change was being saved.

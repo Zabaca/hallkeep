@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 use crate::place::Found;
 use crate::problem::{Exit, Problem};
+use crate::run::ALL;
 use crate::shown::{clean, text};
 
 /// Longer than Hallkeep takes to give up by itself.
@@ -263,7 +264,11 @@ impl Server {
             let ask = ask()
                 .with("limit", Some(part.to_string()))
                 .with("after", next.take());
-            let mut answer = self.ask(ask).await?;
+            let answer = self.ask(ask).await;
+            let mut answer = answer.map_err(|problem| match most {
+                ALL => problem.without_a_limit(),
+                _ => problem,
+            })?;
             let Some(Value::Array(some)) = answer.get_mut("items").map(Value::take) else {
                 return Err(self.not_hallkeep("something that is no list"));
             };
