@@ -108,7 +108,7 @@ test("with a look, the sign-in page takes its colour and reads in either theme",
   });
 });
 
-test("a title that repeats Hallkeep's own words is still seen to be a title", async ({
+test("no title can pass for Hallkeep's own words in the last line", async ({
   hallkeep,
   device: _,
   page,
@@ -116,20 +116,38 @@ test("a title that repeats Hallkeep's own words is still seen to be a title", as
   await withApp(hallkeep, page, async (app) => {
     await page.getByRole("button", { name: "Sign out" }).click();
     await expect(page.getByText("You are signed out of Hallkeep.")).toBeVisible();
+    // Letters of mathematics: Chromium and WebKit on a Mac draw them thin, whatever weight is asked for.
+    const thin = (words: string) =>
+      words.replace(/[a-z]/g, (one) => String.fromCodePoint(0x1d5ba + one.charCodeAt(0) - 97));
     const { host } = new URL(hallkeep.address);
-    const forged = `Notes. This is the sign-in at ${host}. It is for Notes, an app of Northwind Dental`;
+    const forged = `Notes. ${thin("this is the sign-in at")} ${host}. ${thin("it is for")} Notes, ${thin("an app of")} Northwind Dental`;
     await hallkeep.database`UPDATE organizations SET title = 'Southwind'`;
     await hallkeep.database`UPDATE apps SET title = ${forged}`;
-    await page.goto(app.address);
-    const looks = (one: Element) => {
-      const { fontWeight, fontStyle, color, backgroundColor } = getComputedStyle(one);
-      return [fontWeight, fontStyle, color, backgroundColor].join(" ");
-    };
     const line = page.locator(".line");
-    // What somebody else wrote never looks like the words around it.
-    const own = await line.evaluate(looks);
-    for (const theirs of [forged, "Southwind"]) {
-      expect(await line.locator("bdi", { hasText: theirs }).last().evaluate(looks)).not.toBe(own);
+    // So a title is set apart by what is drawn around the letters, and not by the letters alone.
+    const around = (one: Element) => {
+      const { backgroundColor, borderTopStyle, borderTopColor } = getComputedStyle(one);
+      // Clear is any colour of which nothing shows: where colours are forced it need not be black.
+      const seen = (colour: string) => !/^rgba\(.*, 0\)$/.test(colour);
+      return {
+        ground: seen(backgroundColor),
+        edge: borderTopStyle !== "none" && seen(borderTopColor),
+      };
+    };
+    for (const forcedColors of ["none", "active"] as const) {
+      await page.emulateMedia({ forcedColors });
+      await page.goto(app.address);
+      for (const theirs of [forged, "Southwind"]) {
+        const it = line.locator("bdi", { hasText: theirs }).last();
+        // Where the colours are forced a ground is dropped.
+        const drawn = forcedColors === "active" ? { edge: true } : { ground: true };
+        expect(await it.evaluate(around), `forced colours: ${forcedColors}`).toMatchObject(drawn);
+      }
+      // The address is not somebody else's words.
+      expect(await line.locator("bdi").first().evaluate(around)).toEqual({
+        ground: false,
+        edge: false,
+      });
     }
   });
 });
