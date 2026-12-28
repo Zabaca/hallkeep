@@ -57,6 +57,20 @@ impl Looks for Store {
     }
 }
 
+/// This part's share of the changes that [`crate::changes`] makes.
+#[cfg(test)]
+pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
+    let (store, by, app) = (walk.store, walk.by, Ref::Id(walk.side.app));
+    let change = LookChange {
+        help_address: Some(Some("https://example.com/help".to_owned())),
+        ..LookChange::default()
+    };
+    let done = store.change_look(by, None, None, &change).await;
+    walk.did("change_look", done).await;
+    let done = store.change_look(by, Some(&app), None, &change).await;
+    walk.did("change_look of an app", done).await;
+}
+
 impl Tx<InOrganization> {
     /// What is set for the app, or for the organization itself where `app` is None.
     pub(crate) async fn look_set(&mut self, app: Option<AppId>) -> Result<Look> {
