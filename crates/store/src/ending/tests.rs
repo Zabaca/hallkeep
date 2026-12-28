@@ -613,6 +613,32 @@ async fn all_that_it_had_is_removed_after_30_days_and_nothing_of_another() {
     assert_eq!(store.remove_ended().await, Ok(Vec::new()));
 }
 
+/// Two copies of the program come to it at the same time, and neither says that something went wrong.
+#[tokio::test]
+async fn two_copies_remove_one_together() {
+    let fixture = Fixture::create().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    end(&fixture, a).await;
+    ended_before(&fixture, a, "31 days").await;
+    let many = format!(
+        "SET session_replication_role = replica;
+        INSERT INTO groups (id, organization_id, name, title)
+            SELECT gen_random_uuid(), '{0}', 'many-' || n, 'Many ' || n FROM generate_series(1, 9000) n",
+        a.organization
+    );
+    fixture.database.run(many).await;
+    let done = tokio::join!(
+        store.remove_ended(),
+        store.remove_ended(),
+        store.remove_ended()
+    );
+    for one in [done.0, done.1, done.2] {
+        assert!(one.is_ok(), "{one:?}");
+    }
+    let left = rows_of(&fixture, a).await;
+    assert!(left.iter().all(|(_, count)| *count == 0), "{left:?}");
+}
+
 /// Refusal: nothing is removed of one that goes on, whatever this asks for.
 #[tokio::test]
 async fn nothing_is_removed_of_one_that_has_not_ended_long_ago() {

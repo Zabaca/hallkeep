@@ -1,11 +1,15 @@
 //! The end of an organization, the way back and what is left of it, against the running program (refusal R53).
 
 #![cfg(test)]
+#![allow(clippy::string_slice, reason = "a test may panic")]
 
 mod support;
 
+use std::time::Duration;
+
 use serde_json::{Value, json};
 use support::{Server, run};
+use tokio::time::sleep;
 
 const HERE: &str = "/api/v1/organizations/northwind-dental";
 const NAME: &str = "northwind-dental";
@@ -70,7 +74,7 @@ async fn an_owner_ends_it_and_nobody_gets_in_until_it_is_brought_back() {
 
 #[tokio::test]
 async fn the_command_says_first_what_would_end() {
-    let server = Server::start().await;
+    let mut server = Server::start().await;
     let (mut owner, _) = server.set_up().await;
     let (good, said) = command(&server, &[]);
     assert!(
@@ -97,4 +101,20 @@ async fn the_command_says_first_what_would_end() {
     server.database.run(long_ago).await;
     let (good, said) = command(&server, &[NAME, "--take-back"]);
     assert!(!good && said.contains("[ended_too_long_ago]"), "{said}");
+
+    // The program itself removes it then, and nobody has to ask.
+    server.start_again();
+    let there = "SELECT count(*) FROM hallkeep.organizations";
+    for _ in 0..1500 {
+        if server.database.value(there).await == "0" {
+            break;
+        }
+        sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(server.database.value(there).await, "0");
+    let (good, said) = command(&server, &[]);
+    assert!(
+        good && said.contains("No organization here has ended"),
+        "{said}"
+    );
 }

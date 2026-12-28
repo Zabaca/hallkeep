@@ -285,6 +285,12 @@ impl Store {
                 let sql = &sql;
                 let is_log = sql == log;
                 let some = self.system(System::Removal, |mut tx| async move {
+                    // Two copies take turns, each with a look of its own afterwards. Otherwise one finds the rows
+                    // gone that it chose, takes that for the end of the table, and fails at a later one.
+                    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('removes ' || $1::uuid::text, 0))")
+                        .bind(id)
+                        .execute(tx.connection())
+                        .await?;
                     let some = if is_log {
                         let some: i64 = sqlx::query_scalar(AssertSqlSafe(sql.clone()))
                             .bind(id)
