@@ -8,6 +8,7 @@ use time::OffsetDateTime;
 
 use crate::{
     NewSamlKey, OrganizationId, SamlAddress, SamlCertificate, SamlConnection, SamlKeyId, SamlKeys,
+    SamlNameAsked,
 };
 
 pub trait SamlSetup: Send + Sync {
@@ -66,6 +67,8 @@ pub struct SamlMetadata {
     pub certificates: Vec<SamlCertificateText>,
     /// Whether the app says that it signs its requests.
     pub signs: bool,
+    /// The kinds of name that it takes, the one that it asks for first. Often it says none.
+    pub names: Vec<SamlNameAsked>,
 }
 
 /// What becomes of those whom two apps with one id know, when one of the two gets another address.

@@ -5,9 +5,9 @@ use axum::http::Method;
 use hallkeep_core::{
     App, AppChange, AppId, MOST_SAML_ATTRIBUTES, MembershipId, NewSamlApp, Permission, Ref,
     SamlAddress, SamlAttribute, SamlCertificate, SamlCertificateText, SamlChange, SamlConnection,
-    SamlDoes, SamlFailure, SamlKeyState, SamlMove, SamlNameFormat, SamlNameFrom, SamlNaming,
-    SamlPersonId, SamlSetup, SamlSigned, SamlSource, Thing, saml_login_id, saml_signs_in_at,
-    shown_fingerprint,
+    SamlDoes, SamlFailure, SamlKeyState, SamlMove, SamlNameAsked, SamlNameFormat, SamlNameFrom,
+    SamlNaming, SamlPersonId, SamlSetup, SamlSigned, SamlSource, Thing, saml_login_id,
+    saml_signs_in_at, shown_fingerprint,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -115,6 +115,10 @@ pub struct SamlShown {
     /// Which parts of an answer are signed: `both`, `answer` or `assertion`.
     #[schema(example = "both")]
     signed: &'static str,
+    /// Whether people get in also where the app asks for a way to sign in, or for a kind of name, that it does
+    /// not get. The answer says of both what is so.
+    #[schema(example = false)]
+    answers_anyway: bool,
 }
 
 /// Where an app takes answers.
@@ -184,6 +188,7 @@ impl From<SamlConnection> for SamlShown {
             },
             attributes: attributes.collect(),
             signed: saml.signed.as_str(),
+            answers_anyway: saml.answers_anyway,
         }
     }
 }
@@ -292,6 +297,11 @@ pub struct SamlToAdd {
     /// Which parts of an answer are signed: `both`, `answer` or `assertion`. Without this, `both`.
     #[schema(nullable = false)]
     signed: Option<String>,
+    /// For an app that cannot be told to ask for less: with true, people get in also where it asks for a second
+    /// step, for another way to sign in or for another kind of name than they have. Whom your own rules let in
+    /// stays the same. Without this, false.
+    #[schema(nullable = false)]
+    answers_anyway: Option<bool>,
     /// Another app has or had this id, and this one is another account at the service, with people of its own,
     /// such as a second workspace. Without this the two count as one: whoever has a name at the one is the same
     /// person at the other. It cannot be taken back. It is over when one of the two gets another address.
@@ -329,6 +339,11 @@ pub struct SamlToChange {
     /// `both`, `answer` or `assertion`.
     #[schema(nullable = false)]
     signed: Option<String>,
+    /// For an app that cannot be told to ask for less: with true, people get in also where it asks for a second
+    /// step, for another way to sign in or for another kind of name than they have. Whom your own rules let in
+    /// stays the same. False counts from the next sign-in on.
+    #[schema(nullable = false)]
+    answers_anyway: Option<bool>,
     /// With true, it is another account at its service than every app that has or had its id, with people of
     /// its own. It cannot be taken back.
     #[schema(nullable = false)]
@@ -495,6 +510,7 @@ impl Sent {
             signed: part.may("signed", |value| {
                 word(value, SamlSigned::ALL, SamlSigned::as_str)
             }),
+            answers_anyway: part.may("answers_anyway", flag),
             another_account: part.may("another_account", flag).unwrap_or(false),
         };
         sent
@@ -547,6 +563,7 @@ fn nothing_yet() -> SamlConnection {
         },
         attributes: Vec::new(),
         signed: SamlSigned::Both,
+        answers_anyway: false,
     }
 }
 
@@ -669,6 +686,18 @@ fn about(does: &SamlDoes, is_done: bool) -> Vec<Note> {
     notes.into_iter().flatten().collect()
 }
 
+/// What an app no longer gets that is answered whatever it asks for. It is said as long as that is so.
+pub fn answered_anyway(app: &str) -> Note {
+    Note::new(
+        "saml_answered_anyway",
+        format!(
+            "If {} asks for a second step, for another way to sign in or for another kind of name, people get in without that, unless your own rules ask for it.",
+            quoted(app)
+        ),
+        "Once the app asks for nothing more than it gets, change \"saml.answers_anyway\" to false. That counts from the next sign-in on.",
+    )
+}
+
 /// An app that is told another name takes whoever comes for somebody else.
 fn about_names(renamed: u32, is_done: bool) -> Option<Note> {
     let who = match renamed {
@@ -757,11 +786,15 @@ async fn check<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let id = Ref::Id(was.app.id);
     let does = call.storage.saml_would(&call.by, &id, &change).await;
     let does = does.map_err(failed)?;
+    let mut notes = about(&does, false);
+    if becomes.answers_anyway && !was.connection.answers_anyway {
+        notes.push(answered_anyway(&was.app.title));
+    }
     Ok(Answer::of(&SamlChecked {
         saml: becomes.into(),
         accounts_over: does.moves.apps,
         people_who_would_wait: does.moves.people,
-        notes: about(&does, false),
+        notes,
     }))
 }
 
@@ -792,9 +825,65 @@ pub struct MetadataShown {
     /// Whether it says that it signs its requests.
     #[schema(example = false)]
     signs_requests: bool,
+    /// The kinds of name that it says it takes: `unspecified`, `email`, `persistent`, `transient` (a new one at
+    /// each sign-in) or `other`. Some apps ask for the first.
+    #[schema(example = json!(["email"]))]
+    name_formats: Vec<&'static str>,
+    /// What to add it with, so that it gets the first of those that there is here.
+    naming: NamingToAdd,
     /// The apps here that call themselves the same. Added beside them it counts as the same app, unless
     /// `another_account` says that it has people of its own.
     same_id: Vec<Short>,
+    /// Whether what it asks for could keep everybody out. Often there is nothing.
+    notes: Vec<Note>,
+}
+
+/// What people are to be called at an app, as its metadata wants it.
+#[derive(Serialize, ToSchema)]
+#[schema(as = SamlNamingToAdd)]
+pub struct NamingToAdd {
+    /// `email` or `persistent`.
+    #[schema(example = "email")]
+    format: &'static str,
+    /// `address`, or `permanent_id`: the one that never changes.
+    #[schema(example = "address")]
+    from: &'static str,
+}
+
+/// How to add an app that takes these kinds of name, and what to know before.
+fn as_it_asks(names: &[SamlNameAsked]) -> (NamingToAdd, Option<Note>) {
+    let made = names.iter().find_map(|one| match one {
+        SamlNameAsked::Persistent => Some((SamlNameFormat::Persistent, SamlNameFrom::PermanentId)),
+        SamlNameAsked::Email | SamlNameAsked::Unspecified => {
+            Some((SamlNameFormat::Email, SamlNameFrom::Address))
+        }
+        SamlNameAsked::Transient | SamlNameAsked::Other => None,
+    });
+    let (format, from) = made.unwrap_or((SamlNameFormat::Email, SamlNameFrom::Address));
+    let naming = NamingToAdd {
+        format: format.as_str(),
+        from: from.as_str(),
+    };
+    const FIX: &str = "Have the app ask for emailAddress or persistent, in its own settings or as the NameIDFormat of its metadata. If it cannot be told to, add it with \"answers_anyway\": true, and look whether the app takes the name that it gets.";
+    let note = match names.first() {
+        None => Note::new(
+            "saml_name_format_not_said",
+            "The metadata does not say which kind of name the app asks for. Most take what they get. Some ask for a new name at each sign-in (transient) then, which is not made here, and nobody gets in to those.",
+            FIX,
+        ),
+        Some(SamlNameAsked::Transient) => Note::new(
+            "saml_name_format_not_made",
+            "The app says first that it takes a new name at each sign-in (transient), which is not made here. If it asks for that, nobody gets in.",
+            FIX,
+        ),
+        Some(SamlNameAsked::Other) => Note::new(
+            "saml_name_format_not_made",
+            "The app says first that it takes a kind of name that is not made here. If it asks for that, nobody gets in.",
+            FIX,
+        ),
+        Some(_) => return (naming, None),
+    };
+    (naming, Some(note))
 }
 
 async fn metadata<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
@@ -836,7 +925,17 @@ async fn metadata<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         address: one.address,
         number: one.number,
     });
+    let mut name_formats: Vec<_> = Vec::new();
+    for one in &said.names {
+        if !name_formats.contains(&one.as_str()) {
+            name_formats.push(one.as_str());
+        }
+    }
+    let (naming, note) = as_it_asks(&said.names);
     Ok(Answer::of(&MetadataShown {
+        name_formats,
+        naming,
+        notes: note.into_iter().collect(),
         addresses: addresses.collect(),
         certificates: said.certificates.into_iter().map(Into::into).collect(),
         signs_requests: said.signs,

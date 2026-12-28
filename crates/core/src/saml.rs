@@ -66,6 +66,31 @@ words!(
 );
 
 words!(
+    /// What kind of name an app asks for, in a request or in its metadata.
+    SamlNameAsked {
+        /// It leaves that to us.
+        Unspecified = "unspecified",
+        Email = "email",
+        Persistent = "persistent",
+        /// A new one at each sign-in. None is made here, nor any of the next.
+        Transient = "transient",
+        Other = "other",
+    }
+);
+
+impl SamlNameAsked {
+    /// Whether an app that asks for this is content with what it is set up to get.
+    pub fn is_met_by(self, format: SamlNameFormat) -> bool {
+        match self {
+            Self::Unspecified => true,
+            Self::Email => format == SamlNameFormat::Email,
+            Self::Persistent => format == SamlNameFormat::Persistent,
+            Self::Transient | Self::Other => false,
+        }
+    }
+}
+
+words!(
     /// Where what people are called at an app comes from. For whoever has an id from elsewhere at the app, it
     /// is that one, whichever of these is set.
     SamlNameFrom {
@@ -189,6 +214,9 @@ pub struct SamlConnection {
     pub naming: SamlNaming,
     pub attributes: Vec<SamlAttribute>,
     pub signed: SamlSigned,
+    /// Whether it is answered also where it asks for a way to sign in, or for a kind of name, that it does not
+    /// get. The answer says of both only what is so. Whom the organization's own rules let in is not touched.
+    pub answers_anyway: bool,
 }
 
 /// What to change of it. What is None stays as it is.
@@ -201,6 +229,7 @@ pub struct SamlChange {
     pub naming: Option<SamlNaming>,
     pub attributes: Option<Vec<SamlAttribute>>,
     pub signed: Option<SamlSigned>,
+    pub answers_anyway: Option<bool>,
     /// See [`NewSamlApp::another_account`]. It is said once, and never taken back.
     pub another_account: bool,
 }
@@ -221,6 +250,7 @@ pub(crate) mod field {
     /// One for each attribute that changes, as `name=source`. No source has a `=` in it.
     pub const ATTRIBUTE: &str = "saml.attribute";
     pub const SIGNED: &str = "saml.signed";
+    pub const ANSWERS_ANYWAY: &str = "saml.answers_anyway";
 
     /// What nobody at the app is the same person without.
     pub const NAMES: [&str; 4] = [NAME_FORMAT, NAME_FROM, NAME_WITHIN, NAME_MEANT_FOR];
@@ -299,6 +329,8 @@ impl SamlConnection {
             change.signed.as_ref(),
             |signed| signed.as_str().to_owned(),
         );
+        let anyway = &mut becomes.answers_anyway;
+        set.switch(field::ANSWERS_ANYWAY, anyway, change.answers_anyway);
         (becomes, changes)
     }
 
@@ -689,6 +721,7 @@ mod tests {
             })
             .to_vec(),
             signed: SamlSigned::Both,
+            answers_anyway: false,
         }
     }
 
@@ -722,6 +755,7 @@ mod tests {
             naming: Some(was.naming.clone()),
             attributes: Some(was.attributes.clone()),
             signed: Some(SamlSigned::Both),
+            answers_anyway: Some(false),
         };
         assert_eq!(was.changed(&same), (was.clone(), vec![]));
 
@@ -758,6 +792,7 @@ mod tests {
                 },
             ],
             signed: SamlSigned::Assertion,
+            answers_anyway: true,
         };
         let change = SamlChange {
             another_account: false,
@@ -768,6 +803,7 @@ mod tests {
             naming: Some(becomes.naming.clone()),
             attributes: Some(becomes.attributes.clone()),
             signed: Some(becomes.signed),
+            answers_anyway: Some(true),
         };
         let (is, changes) = was.changed(&change);
         assert_eq!(is, becomes);
@@ -790,6 +826,7 @@ mod tests {
                 (field::ATTRIBUTE, "", "id=permanent_id"),
                 (field::ATTRIBUTE, "mail=address", ""),
                 (field::SIGNED, "both", "assertion"),
+                (field::ANSWERS_ANYWAY, "false", "true"),
             ]
         );
     }

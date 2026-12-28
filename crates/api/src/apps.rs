@@ -494,6 +494,9 @@ impl AppInFull {
                 "If the app posts its requests, change \"saml.checks_requests\" to false.",
             ));
         }
+        if app.saml().is_some_and(|one| one.answers_anyway) {
+            notes.push(saml::answered_anyway(&app.title));
+        }
         notes.extend(key_closed.flatten());
         let settings = oidc.map(|oidc| Settings::of(oidc, call, secret));
         Self {

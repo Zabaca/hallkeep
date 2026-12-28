@@ -79,6 +79,16 @@ fn one(change: &Change) -> (String, Option<String>) {
             let now = format!("What it is told is signed: {}.", signed(to));
             return (now, Some(signed(from)));
         }
+        "saml.answers_anyway" if on => {
+            return alone(
+                "If it asks for a second step, for another way to sign in or for another kind of name, people get in without that, unless the organization's own rules ask for it.",
+            );
+        }
+        "saml.answers_anyway" => {
+            return alone(
+                "Nobody gets in without the way to sign in and the kind of name that it asks for.",
+            );
+        }
         "provisioning.closing" if to == "delete" => {
             return alone(
                 "Whoever is to have no account in it any more has theirs deleted there, with whatever the app deletes along with it.",
@@ -383,6 +393,18 @@ mod tests {
                 "true",
                 "false",
                 "A request that it did not sign is refused: no. Before: yes.",
+            ),
+            (
+                "saml.answers_anyway",
+                "false",
+                "true",
+                "If it asks for a second step, for another way to sign in or for another kind of name, people get in without that, unless the organization's own rules ask for it.",
+            ),
+            (
+                "saml.answers_anyway",
+                "true",
+                "false",
+                "Nobody gets in without the way to sign in and the kind of name that it asks for.",
             ),
         ] {
             assert_eq!(said(field, from, to), words);

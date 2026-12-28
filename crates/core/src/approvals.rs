@@ -44,6 +44,7 @@ pub enum Risk {
     HandsLink,
     /// Another agent, or the same one, gets a key that changes what an admin can change.
     MakesKey,
+    /// Everybody signs in by other rules, or an app that asks for more than those is not held to it any more.
     ChangesSignInRules,
     /// An app of the organization is opened to another one, or is on again there.
     OpensToOthers,
@@ -242,6 +243,8 @@ impl Event {
                     Some(Risk::SendsElsewhere)
                 } else if self.changes_who_is_who() {
                     Some(Risk::ChangesWhoIsWho)
+                } else if self.asks_less() {
+                    Some(Risk::ChangesSignInRules)
                 } else {
                     self.stops_sign_in().then_some(Risk::StopsSignIn)
                 }
@@ -380,6 +383,12 @@ impl Event {
         })
     }
 
+    /// Whether an app lets people in from now on who did not sign in as it asks.
+    pub fn asks_less(&self) -> bool {
+        let less = |one: &Change| one.field == saml::ANSWERS_ANYWAY && one.to == "true";
+        matches!(self, Self::AppChanged { changes, .. } if changes.iter().any(less))
+    }
+
     /// Whether somebody can open at an app what was somebody's: by the id that this one had there, or since it is
     /// another app that takes the place of the one they had. It waits for a person also where agents do
     /// everything else at once: whose it was is all that says whether it is right.
@@ -427,14 +436,17 @@ impl Event {
 
     /// Whether nobody can sign in to the app with this until something is changed at the app too: it has
     /// another secret or key, or none of the addresses that it had, or with SAML something else that the app
-    /// holds an answer against.
+    /// holds an answer against, or it is held again to a wish that may not be met.
     pub fn stops_sign_in(&self) -> bool {
         match self {
             Self::AppSecretMade { .. }
             | Self::ProxyKeyMade { .. }
             | Self::FrontCheckEnded { .. } => true,
             Self::AppChanged { changes, .. } => {
-                let held = |change: &Change| saml::HELD.contains(&change.field.as_str());
+                let held = |change: &Change| {
+                    saml::HELD.contains(&change.field.as_str())
+                        || change.field == saml::ANSWERS_ANYWAY && change.to != "true"
+                };
                 self.replaces_every_address() || changes.iter().any(held)
             }
             _ => false,
@@ -690,6 +702,8 @@ impl Did {
             Some(Risk::SendsElsewhere)
         } else if event.changes_who_is_who() && given {
             Some(Risk::ChangesWhoIsWho)
+        } else if event.asks_less() && given {
+            Some(Risk::ChangesSignInRules)
         } else {
             (event.stops_sign_in() && stops).then_some(Risk::StopsSignIn)
         }
@@ -894,11 +908,13 @@ impl Asked {
     pub fn risk_of(&self, event: &Event) -> Option<Risk> {
         let has = |risk: &Risk| self.risks.contains(risk);
         let who = event.changes_who_is_who().then_some(Risk::ChangesWhoIsWho);
+        let less = event.asks_less().then_some(Risk::ChangesSignInRules);
         let stops = event.stops_sign_in().then_some(Risk::StopsSignIn);
         event
             .risk()
             .filter(has)
             .or(who.filter(has))
+            .or(less.filter(has))
             .or(stops.filter(has))
     }
 
@@ -1800,6 +1816,7 @@ mod tests {
             Some(Risk::ChangesWhoIsWho),
             Some(Risk::StopsSignIn),
         );
+        let less = Some(Risk::ChangesSignInRules);
         let (here, there) = (
             "https://wiki.example.com/saml",
             "https://evil.example.com/saml",
@@ -1836,6 +1853,24 @@ mod tests {
             (one("saml.checks_requests", "false", "true"), None, stops),
             (one("saml.checks_requests", "true", "false"), None, stops),
             (one("saml.signed", "both", "answer"), None, stops),
+            (one("saml.answers_anyway", "false", "true"), less, less),
+            (one("saml.answers_anyway", "true", "false"), None, stops),
+            (
+                of(vec![
+                    change("saml.signed", "both", "answer"),
+                    change("saml.answers_anyway", "false", "true"),
+                ]),
+                less,
+                less,
+            ),
+            (
+                of(vec![
+                    change("saml.answers_anyway", "false", "true"),
+                    change("saml.name_from", "address", "permanent_id"),
+                ]),
+                who,
+                who,
+            ),
             // The worst of several is told, and none hides behind another.
             (
                 of(vec![

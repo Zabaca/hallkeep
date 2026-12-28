@@ -4516,6 +4516,12 @@ export interface components {
         Saml: {
             /** @description Where the app takes answers (assertion consumer service). The first is used where a sign-in names none. */
             addresses: components["schemas"]["SamlAddress"][];
+            /**
+             * @description Whether people get in also where the app asks for a way to sign in, or for a kind of name, that it does
+             *     not get. The answer says of both what is so.
+             * @example false
+             */
+            answers_anyway: boolean;
             /** @description What the app is told of a person beside their name. */
             attributes: components["schemas"]["SamlAttribute"][];
             /**
@@ -4687,6 +4693,18 @@ export interface components {
              */
             id: string;
             /**
+             * @description The kinds of name that it says it takes: `unspecified`, `email`, `persistent`, `transient` (a new one at
+             *     each sign-in) or `other`. Some apps ask for the first.
+             * @example [
+             *       "email"
+             *     ]
+             */
+            name_formats: string[];
+            /** @description What to add it with, so that it gets the first of those that there is here. */
+            naming: components["schemas"]["SamlNamingToAdd"];
+            /** @description Whether what it asks for could keep everybody out. Often there is nothing. */
+            notes: components["schemas"]["Note"][];
+            /**
              * @description The apps here that call themselves the same. Added beside them it counts as the same app, unless
              *     `another_account` says that it has people of its own.
              */
@@ -4719,6 +4737,19 @@ export interface components {
              * @example null
              */
             within: string | null;
+        };
+        /** @description What people are to be called at an app, as its metadata wants it. */
+        SamlNamingToAdd: {
+            /**
+             * @description `email` or `persistent`.
+             * @example email
+             */
+            format: string;
+            /**
+             * @description `address`, or `permanent_id`: the one that never changes.
+             * @example address
+             */
+            from: string;
         };
         /** @description What people are called at the app. Without any of it, their address. */
         SamlNamingToSet: {
@@ -4785,6 +4816,12 @@ export interface components {
              *     person at the other. It cannot be taken back. It is over when one of the two gets another address.
              */
             another_account?: boolean;
+            /**
+             * @description For an app that cannot be told to ask for less: with true, people get in also where it asks for a second
+             *     step, for another way to sign in or for another kind of name than they have. Whom your own rules let in
+             *     stays the same. Without this, false.
+             */
+            answers_anyway?: boolean;
             /** @description What the app is told of a person beside their name. */
             attributes?: components["schemas"]["SamlAttributeToSet"][];
             /** @description Those that the app signs its requests with, each in PEM. They count only with `checks_requests`. */
@@ -4819,6 +4856,12 @@ export interface components {
              *     its own. It cannot be taken back.
              */
             another_account?: boolean;
+            /**
+             * @description For an app that cannot be told to ask for less: with true, people get in also where it asks for a second
+             *     step, for another way to sign in or for another kind of name than they have. Whom your own rules let in
+             *     stays the same. False counts from the next sign-in on.
+             */
+            answers_anyway?: boolean;
             /** @description All of them. */
             attributes?: components["schemas"]["SamlAttributeToSet"][];
             /** @description All of them, each in PEM. For one that the app has already, its fingerprint is enough. */
@@ -6881,6 +6924,7 @@ export interface operations {
                      *                 "number": null
                      *               }
                      *             ],
+                     *             "answers_anyway": false,
                      *             "attributes": [
                      *               {
                      *                 "from": "address",
@@ -7028,6 +7072,7 @@ export interface operations {
                      *             "number": null
                      *           }
                      *         ],
+                     *         "answers_anyway": false,
                      *         "attributes": [
                      *           {
                      *             "from": "address",
@@ -7157,6 +7202,7 @@ export interface operations {
                      *             "number": null
                      *           }
                      *         ],
+                     *         "answers_anyway": false,
                      *         "attributes": [
                      *           {
                      *             "from": "address",
@@ -7543,6 +7589,7 @@ export interface operations {
                      *             "number": null
                      *           }
                      *         ],
+                     *         "answers_anyway": false,
                      *         "attributes": [
                      *           {
                      *             "from": "address",
@@ -7680,6 +7727,7 @@ export interface operations {
                      *             "number": null
                      *           }
                      *         ],
+                     *         "answers_anyway": false,
                      *         "attributes": [
                      *           {
                      *             "from": "address",
@@ -7893,6 +7941,7 @@ export interface operations {
                      *             "number": null
                      *           }
                      *         ],
+                     *         "answers_anyway": false,
                      *         "attributes": [
                      *           {
                      *             "from": "address",
@@ -9654,6 +9703,7 @@ export interface operations {
                      *             "number": null
                      *           }
                      *         ],
+                     *         "answers_anyway": false,
                      *         "attributes": [
                      *           {
                      *             "from": "address",
@@ -10105,6 +10155,7 @@ export interface operations {
                      *             "number": null
                      *           }
                      *         ],
+                     *         "answers_anyway": false,
                      *         "attributes": [
                      *           {
                      *             "from": "address",
@@ -15811,6 +15862,20 @@ export interface operations {
                      *         }
                      *       ],
                      *       "id": "https://notes.example.com",
+                     *       "name_formats": [
+                     *         "email"
+                     *       ],
+                     *       "naming": {
+                     *         "format": "email",
+                     *         "from": "address"
+                     *       },
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
                      *       "same_id": [
                      *         {
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",

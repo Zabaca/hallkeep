@@ -375,6 +375,18 @@ async fn an_app_with_saml_is_read_added_and_changed_with_the_command() {
         read.contains("People are sent to these addresses"),
         "{read}"
     );
+    // The kind of name that it asks for goes into the command. Where there is none, it says so before.
+    assert!(read.contains("does not say which kind of name"), "{read}");
+    assert!(read.contains("--answers-anyway true"), "{read}");
+    let service = "<md:AssertionConsumerService ";
+    let persistent =
+        "<md:NameIDFormat>urn:oasis:names:tc:SAML:2.0:nameid-format:persistent</md:NameIDFormat>";
+    let asks = NOTES.replace(service, &format!("{persistent}{service}"));
+    std::fs::write(file, asks).unwrap();
+    let read = owner.types_words(&["saml", "read", "--file", file]).good();
+    let with = format!("{command} --name-from permanent_id\n");
+    assert!(format!("{read}\n").contains(&with), "{read}");
+    assert!(!read.contains("--answers-anyway"), "{read}");
     // It saved nothing.
     assert!(
         owner
@@ -453,6 +465,16 @@ async fn an_app_with_saml_is_read_added_and_changed_with_the_command() {
         .good();
     let is = owner.types("app show notes --json").json();
     assert_eq!(is["saml"]["attributes"], json!([]));
+    let anyway = "saml change notes --answers-anyway";
+    let on = owner.types(&format!("{anyway} true")).good();
+    assert!(on.contains("people get in without that"), "{on}");
+    assert!(on.contains("change \"--answers-anyway\" to false"), "{on}");
+    assert!(
+        !owner
+            .types(&format!("{anyway} false"))
+            .good()
+            .contains("get in without")
+    );
     owner.types("saml change notes").bad(2, "nothing_to_change");
     for (wrong, flag) in [
         (

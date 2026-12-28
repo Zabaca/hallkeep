@@ -1633,6 +1633,18 @@ mod tests {
                 "Change the app \"Wiki\" (wiki). What it is told is signed: the answer. Before: the answer and what it says of the person. Nobody may be able to sign in to it until the same is changed at the app.",
             ),
             (
+                changed("saml.answers_anyway", "false", "true"),
+                Risk::ChangesSignInRules,
+                "Change how people sign in to \"Wiki\"",
+                "Change the app \"Wiki\" (wiki). If it asks for a second step, for another way to sign in or for another kind of name, people get in without that, unless the organization's own rules ask for it.",
+            ),
+            (
+                changed("saml.answers_anyway", "true", "false"),
+                Risk::StopsSignIn,
+                "Change how people sign in to \"Wiki\"",
+                "Change the app \"Wiki\" (wiki). Nobody gets in without the way to sign in and the kind of name that it asks for. Nobody may be able to sign in to it until the same is changed at the app.",
+            ),
+            (
                 changed("saml.addresses", here, there),
                 Risk::StopsSignIn,
                 "Replace every address of \"Wiki\"",

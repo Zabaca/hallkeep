@@ -580,6 +580,9 @@ pub(crate) fn by_saml(app: &Value) -> Vec<(&'static str, String)> {
     ] {
         about.extend(Some((called, text(app, at))).filter(|(_, text)| !text.is_empty()));
     }
+    if flag(app, "/saml/answers_anyway") {
+        about.push(("Lets in", "also who does not sign in as it asks".to_owned()));
+    }
     about.extend([
         ("Is told", listed("/saml/attributes", told, "nothing more")),
         ("What is signed", text(app, "/saml/signed")),

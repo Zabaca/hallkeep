@@ -133,6 +133,7 @@ pub enum RiskShown {
     HandsLink,
     /// An agent gets a key that changes something.
     MakesKey,
+    /// Everybody signs in by other rules. Or an app that uses SAML lets people in who did not sign in as it asks.
     ChangesSignInRules,
     /// An app is opened to another organization.
     OpensToOthers,

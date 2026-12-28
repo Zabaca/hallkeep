@@ -10,8 +10,8 @@ mod support;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use hallkeep_core::{
-    Acting, NewSamlApp, OrganizationId, SamlAddress, SamlApp, SamlApps, SamlAttribute,
-    SamlConnection, SamlNameFormat, SamlNameFrom, SamlNaming, SamlSigned, SamlSource,
+    Acting, NewSamlApp, OrganizationId, Ref, SamlAddress, SamlApp, SamlApps, SamlAttribute,
+    SamlChange, SamlConnection, SamlNameFormat, SamlNameFrom, SamlNaming, SamlSigned, SamlSource,
 };
 use hallkeep_saml_sign_in::{certificate, new_key};
 use reqwest::Url;
@@ -71,6 +71,7 @@ async fn connect(server: &Server, name: &str, change: impl FnOnce(&mut SamlConne
         },
         attributes: Vec::new(),
         signed: SamlSigned::Both,
+        answers_anyway: false,
     };
     change(&mut connection);
     let new = NewSamlApp {
@@ -701,6 +702,126 @@ async fn an_app_that_asks_for_a_way_to_sign_in_gets_it_or_no_name() {
     }
 }
 
+/// Refusal R48. An app that cannot be told to ask for less is answered with what is so, and with nothing that it
+/// asked for in vain. Nothing else is let through by that: not what the organization's rules do not take, and
+/// not what does not hold against the app.
+#[tokio::test]
+async fn an_app_that_is_answered_anyway_is_told_what_is_so_and_nothing_else_is_let_through() {
+    const UNSPECIFIED: &str = "urn:oasis:names:tc:SAML:2.0:ac:classes:unspecified";
+    let server = Server::start().await;
+    let (mut browser, mut passkey) = server.set_up().await;
+    let app = connect(&server, "Wiki", |connection| {
+        connection.answers_anyway = true;
+    })
+    .await;
+    let run = async |sql: &str| server.database.run(sql).await;
+    let by_password = "SET session_replication_role = replica; UPDATE organizations SET rules =
+            '{\"methods\": [\"passkey\", \"password\"], \"second_step\": false}';
+        UPDATE session_proofs SET method = 'password', passkey_id = NULL, proven_at = now()";
+    let policy =
+        |format: &str| format!("<p:NameIDPolicy Format=\"urn:oasis:names:tc:SAML:{format}\"/>");
+    let email = policy("1.1:nameid-format:emailAddress");
+
+    run(by_password).await;
+    for (asks, class, not_kept) in [
+        (wants(&[PASSWORD]), PASSWORD, None),
+        // Nobody is sent to prove more, whether they could or not.
+        (wants(&[SEVERAL]), UNSPECIFIED, Some(json!(["way"]))),
+        (wants(&[KERBEROS]), UNSPECIFIED, Some(json!(["way"]))),
+        (email.clone(), UNSPECIFIED, Some(json!(["name"]))),
+        (
+            policy("2.0:nameid-format:transient"),
+            UNSPECIFIED,
+            Some(json!(["name"])),
+        ),
+        (
+            format!("{email}{}", wants(&[SEVERAL])),
+            UNSPECIFIED,
+            Some(json!(["way", "name"])),
+        ),
+        (
+            format!("{email}{}", wants(&[PASSWORD])),
+            PASSWORD,
+            Some(json!(["name"])),
+        ),
+    ] {
+        let page = browser.get(&app.asking("", &asks)).await;
+        assert_eq!(app.class(&page), class, "{asks}");
+        let said = app.answer(&page).said;
+        assert!(
+            !said.contains(SEVERAL) && !said.contains(KERBEROS),
+            "{said}"
+        );
+        // The true kind of name, whichever it asked for.
+        let name = said.split_once("<saml2:NameID ").unwrap().1;
+        let name = name.split_once('>').unwrap().0;
+        assert!(name.contains("nameid-format:persistent"), "{said}");
+        let opened = logged(&server, "app_opened").await;
+        assert_eq!(opened.get("not_kept").cloned(), not_kept, "{opened}");
+    }
+
+    // What it asks beside these two is heeded as before.
+    let again = browser.get(&app.asking("ForceAuthn=\"true\"", "")).await;
+    assert!(again.onward().starts_with("/sign-in?"), "{}", again.body);
+    let quiet = app.asking("IsPassive=\"true\"", &wants(&[SEVERAL]));
+    let nobody = server.browser().get(&quiet).await;
+    assert_eq!(app.error(&nobody), "NoPassive");
+
+    // The organization's own rules.
+    run("UPDATE organizations SET rules = '{\"methods\": [\"passkey\"], \"second_step\": false}'")
+        .await;
+    assert_eq!(app.error(&browser.get(&quiet).await), "NoPassive");
+    run("UPDATE organizations SET rules =
+        '{\"methods\": [\"passkey\", \"password\"], \"second_step\": true}'")
+    .await;
+    assert_eq!(app.error(&browser.get(&quiet).await), "NoPassive");
+    run(by_password).await;
+    app.answer(&browser.get(&quiet).await);
+
+    // Another address, and a signature that the app has to have.
+    let elsewhere = "AssertionConsumerServiceURL=\"https://wiki.example.com/other\"";
+    let page = browser.get(&app.asking(elsewhere, &email)).await;
+    assert_eq!(page.status, 400, "{}", page.body);
+    let checks = |checks: bool| format!("UPDATE saml_connections SET checks_requests = {checks}");
+    run(&checks(true)).await;
+    let page = browser.get(&app.asking("", &email)).await;
+    assert_eq!(page.status, 400, "{}", page.body);
+    run(&checks(false)).await;
+
+    // Another organization, where they belong too and which does not have the app; and whoever has no access.
+    const THERE: &str = "00000000-0000-7000-8000-0000000000b0";
+    run(&format!(
+        "INSERT INTO organizations (id, name, title) VALUES ('{THERE}', 'there', 'There');
+        INSERT INTO memberships (id, organization_id, person_id, address, name)
+            SELECT '{THERE}', '{THERE}', person_id, address, name FROM memberships;
+        DELETE FROM access"
+    ))
+    .await;
+    assert_eq!(app.error(&browser.get(&quiet).await), "RequestDenied");
+    let access = "INSERT INTO access (id, organization_id, app_id, membership_id)
+        SELECT gen_random_uuid(), a.organization_id, a.id, m.id FROM apps a
+        JOIN memberships m ON m.organization_id = a.organization_id";
+    run(access).await;
+
+    // Turned off, it is held to what it asks for from the next sign-in on, also one that has begun.
+    let sign_in = server.browser().get(&app.asking("", &email)).await.onward();
+    assert!(sign_in.starts_with("/sign-in?"));
+    let mut waits = server.browser();
+    let sign_in = waits.get(&app.asking("", &email)).await.onward();
+    let off = SamlChange {
+        answers_anyway: Some(false),
+        ..SamlChange::default()
+    };
+    let (by, which) = (Acting::operator(app.organization), Ref::Id(app.saml.app.id));
+    let changed = server.store.change_saml_app(&by, &which, None, &off);
+    changed.await.unwrap();
+    let done = waits.sign_in(&sign_in, &mut passkey).await.onward();
+    assert_eq!(app.error(&waits.get(&done).await), "InvalidNameIDPolicy");
+    assert_eq!(app.error(&browser.get(&quiet).await), "NoAuthnContext");
+    let page = browser.get(&app.asking("", &email)).await;
+    assert_eq!(app.error(&page), "InvalidNameIDPolicy");
+}
+
 /// What the standard leaves to us is not kept, and whoever looks after the app can read that.
 #[tokio::test]
 async fn what_is_not_kept_of_a_request_is_in_the_log() {
@@ -1141,6 +1262,7 @@ async fn an_app_with_saml_stands_wherever_apps_do() {
         "certificates": [fingerprint], "checks_requests": false,
         "naming": { "format": "email", "from": "address", "within": "T1", "meant_for": null },
         "attributes": [{ "name": "team", "from": "groups" }], "signed": "both",
+        "answers_anyway": false,
     });
     for said in [listed, &shown] {
         assert_eq!(said["title"], "Notes");
@@ -1333,7 +1455,58 @@ async fn nothing_false_is_said_of_a_sign_in_by_saml() {
     browser.get(&app.asking("", &wants(&[KERBEROS]))).await;
     let told = explained(&mut browser, &last("app_request_refused").await).await;
     assert_eq!(told["code"], "way_of_sign_in");
-    assert!(fix(&told).contains(not_yet), "{told}");
+    let anyway = "\"saml.answers_anyway\": true";
+    let said = fix(&told);
+    assert!(
+        said.contains("a way to sign in that there is not here") && said.contains(anyway),
+        "{told}"
+    );
+    // Which kind of name it asked for, which it is set up to get, and what to change.
+    for (kind, words) in [
+        (
+            "1.1:nameid-format:emailAddress",
+            [
+                "names that are emailAddress",
+                "\"saml.naming.from\": \"address\"",
+            ],
+        ),
+        (
+            "2.0:nameid-format:transient",
+            [
+                "new at each sign-in (transient)",
+                "Have the app ask for emailAddress or persistent",
+            ],
+        ),
+        (
+            "1.1:nameid-format:X509SubjectName",
+            [
+                "of a kind that is not made here",
+                "Have the app ask for emailAddress or persistent",
+            ],
+        ),
+    ] {
+        let asks = format!("<p:NameIDPolicy Format=\"urn:oasis:names:tc:SAML:{kind}\"/>");
+        browser.get(&app.asking("", &asks)).await;
+        let told = explained(&mut browser, &last("app_request_refused").await).await;
+        assert_eq!(told["code"], "not_supported");
+        let said = fix(&told);
+        for words in words {
+            assert!(said.contains(words), "{words}: {told}");
+        }
+        assert!(
+            said.contains("is set up") && said.contains("to get persistent"),
+            "{told}"
+        );
+        assert!(said.contains(anyway), "{told}");
+        assert!(!said.contains("X509"), "{told}");
+        assert!(told["why"].as_str().unwrap().contains(words[0]), "{told}");
+        let noted = logged(&server, "app_request_refused").await;
+        let sent = noted["sent"].as_str().unwrap();
+        assert!(
+            sent.contains(words[0]) && sent.contains("to get persistent"),
+            "{noted}"
+        );
+    }
 
     // Somebody who got in, whom the app fetches nothing for.
     app.answer(&browser.get(&app.asking("", "")).await);
